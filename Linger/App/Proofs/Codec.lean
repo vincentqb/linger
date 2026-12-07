@@ -21,12 +21,13 @@ open ExactJSON ExactJSON.Derive
 
 /-! ## Lawfulness -/
 
-/-- **An id's codec is lawful**: it reads an integer or a string as the id it is, and nothing
+/-- **An id's codec is lawful**: it reads a string, a number or null as the id it is, and nothing
 else, so it sees all of what it reads. -/
 instance : LawfulValue Id where
   fromValue_iff id w := by
-    show (fromValue? w : Except String Id) = .ok id ↔ w = id.json
-    cases w <;> cases id <;> simp [fromValue?, Id.of, Id.json]
+    show (fromValue? w : Except String Id) = .ok id ↔ w = id.value
+    cases w <;> cases id <;>
+      simp [fromValue?, ExactJSON.RPC.RequestId.of?, ExactJSON.RPC.RequestId.value]
   view_toValue _ := rfl
   view_part w := Value.Part.refl w
   view_max _ _ h := h
@@ -78,24 +79,6 @@ open ExactJSON ExactJSON.Derive
 
 /-! ## What each codec writes -/
 
-/-- A value is read exactly as `α` writes it just when it is what `α` writes of the value read. -/
-theorem exactly_iff {α : Type} [ToValue α] [FromValue α] [LawfulValue α] (value : Value) (a : α) :
-    exactly value = some a ↔ toValue a = value := by
-  unfold exactly
-  constructor
-  · intro h
-    split at h
-    · rename_i b _
-      split at h
-      · rename_i same
-        cases h
-        exact beq_iff_eq.mp same
-      · cases h
-    · cases h
-  · intro h
-    subst h
-    simp [LawfulValue.fromValue_toValue]
-
 theorem present_opt (k : String) (s : List (String × Bool)) (o : Option Value)
     (es : List (Option Value)) :
     present ((k, true) :: s) (o :: es) = (o.map (k, ·)).toList ++ present s es := by cases o <;> rfl
@@ -119,7 +102,7 @@ theorem toValue_nat (n : Nat) : toValue n = .integer n := rfl
 theorem toValue_hue (h : Hue) : toValue h = h.json := rfl
 
 @[simp]
-theorem toValue_id (id : Id) : toValue id = id.json := rfl
+theorem toValue_id (id : Id) : toValue id = id.value := rfl
 
 theorem table_mk (l l' : List (String × Value)) (h : l = l') :
     Value.table ⟨l⟩ = Value.table l'.toArray := by

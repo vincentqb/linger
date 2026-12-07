@@ -3,6 +3,7 @@ module
 public import Linger.App.CoreCode.Api
 public import Linger.App.CoreCode.Entry
 public import Linger.App.CoreCode.Serve
+public import Linger.App.CoreCode.Codec
 public import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreCode.View
 public import Linger.Import.CoreCode.Resurrect
@@ -226,27 +227,33 @@ theorem op_meaning_applies :
   ⟨["detach", "x"], ["detach", "x"], .detach "x", .done, App.Api.route_detach, App.Api.parse_detach⟩
 
 theorem serve_refuses_unread_applies :
-    ∃ (_ : App.Serve.State) (bytes : ByteArray) (e : ExactJSON.ReadError),
-      ExactJSON.Value.read Listing.depth bytes = Except.error e := by
-  -- the empty line is no JSON text
-  obtain ⟨e, refused⟩ := App.Serve.read_empty_refused
-  exact ⟨App.Serve.State.init, _, e, refused⟩
+    ∃ (_ : App.Serve.State) (read : Except ExactJSON.ReadError ExactJSON.Value),
+      App.Serve.Calls App.Serve.Method.reader read = [] :=
+  -- a line that is no JSON text holds no call
+  ⟨App.Serve.State.init, .error ⟨0, "x"⟩, App.Serve.Calls_error _ _⟩
 
-theorem serve_reads_any_spelling_applies :
-    ∃ (bytes : ByteArray) (v : ExactJSON.Value),
-      ExactJSON.Value.read Listing.depth bytes = Except.ok v :=
-  -- ` 1`, a space before the integer 1
-  ⟨_, _, App.Serve.read_spaced_one⟩
-
-theorem serve_refuses_params_applies :
-    ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : String) (_ :
-      ExactJSON.Value), s.phase = App.Serve.Phase.ready version :=
-  ⟨{ stage := .ready "1" }, "1", .number 1, "session/kill", .null, rfl⟩
+theorem serve_responds_applies :
+    ∃ (s : App.Serve.State) (read : Except ExactJSON.ReadError ExactJSON.Value) (_ :
+      Nat → App.Api.Found × App.Serve.Shows) (order : List Nat) (_ :
+      ∀ (id : App.Serve.Id) (method : String) (request : App.Api.Request) (input : List UInt8)
+        (client : String),
+        App.Serve.Effect.perform (.stream id) method request input client ∉
+          (App.Serve.step s (.received read)).2),
+      order.Perm (App.Serve.tickets (App.Serve.step s (.received read)).2) := by
+  -- a line that is no JSON text performs nothing
+  have stepped := App.Serve.refuses_unread App.Serve.State.init (.error ⟨0, "x"⟩) rfl
+  rw [App.Serve.respondIn_error] at stepped
+  refine ⟨App.Serve.State.init, .error ⟨0, "x"⟩, fun _ => (.done, {}), [], ?_, ?_⟩
+  · intro id method request input client held
+    rw [stepped] at held
+    simp at held
+  · rw [stepped]
+    simp [App.Serve.tickets]
 
 theorem version_one_source_applies :
     ∃ (s : App.Serve.State) (_ : App.Serve.Id) (_ : App.Serve.Initialize),
       s.phase = App.Serve.Phase.fresh :=
-  ⟨App.Serve.State.init, .number 1,
+  ⟨App.Serve.State.init, .integer 1,
     { capabilities? := none, clientInfo := { name := "leanvim", version? := none },
       protocolVersion := "1" },
     rfl⟩
@@ -269,14 +276,14 @@ theorem history_log_exact_applies :
     ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : App.Serve.Log App.Serve.Line)
       (_ : App.Serve.Log App.Serve.Line) (_ : App.Serve.Screen),
       s.phase = App.Serve.Phase.ready version :=
-  ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", .number 1, {}, {},
+  ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", .integer 1, {}, {},
     { lines := [], cursor := ⟨0, 0, true⟩, title := "" }, rfl⟩
 
 theorem serve_attach_exact_applies :
     ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : Session.Wire.Decoder) (_ :
       List UInt8) (_ : List UInt8) (_ : List UInt8) (_ : App.Api.Found) (_ : App.Serve.Log String),
       s.phase = App.Serve.Phase.ready version :=
-  ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", .number 1, {}, [], [], [], .done, {}, rfl⟩
+  ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", .integer 1, {}, [], [], [], .done, {}, rfl⟩
 
 theorem dismiss_hides_applies :
     ∃ (records : Session.Records) (later : Session.Records) (pane : Import.Resurrect.Pane) (_ :
@@ -484,15 +491,15 @@ theorem changed_exactly_applies :
     ∃ (s : App.Serve.State) (version : String) (id : App.Serve.Id) (told : List App.Serve.Record)
       (latest : List App.Serve.Record) (_ : s.phase = App.Serve.Phase.ready version) (_ :
       s.subscription = some id) (_ : s.told = some told), s.latest = some latest :=
-  ⟨{ stage := .ready "1", open? := some (.number 1), toldRecords := some [],
+  ⟨{ stage := .ready "1", open? := some (.integer 1), toldRecords := some [],
      latestRecords := some [] },
-    "1", .number 1, [], [], rfl, rfl, rfl, rfl⟩
+    "1", .integer 1, [], [], rfl, rfl, rfl, rfl⟩
 
 theorem screen_table_exact_applies :
     ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : App.Serve.Screen) (_ :
       App.Serve.Screen) (_ : App.Serve.Screen) (_ : App.Serve.Log App.Serve.Line),
       s.phase = App.Serve.Phase.ready version :=
-  ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", .number 1,
+  ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", .integer 1,
     { lines := [], cursor := ⟨0, 0, true⟩, title := "" },
     { lines := [], cursor := ⟨0, 0, true⟩, title := "" },
     { lines := [], cursor := ⟨0, 0, true⟩, title := "" }, {}, rfl⟩

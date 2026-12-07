@@ -57,31 +57,47 @@ reply.
 
 `linger serve` speaks linger's operations as JSON-RPC 2.0 on its standard input and output, one
 JSON value a line, for a client that runs it as a child with pipes, through
-[ExactJSON](https://github.com/vincentqb/exact-json). It reads a line as any JSON text, RFC
-8259's, nested at most 64 deep: whitespace between tokens, object keys in any order, a number with
-a fraction or an exponent and a string's characters as themselves or escaped in either case, so
-`{"jsonrpc": "2.0", "id": 1, …}` is the request `{"id":1,"jsonrpc":"2.0",…}` is; a key given twice
-makes no JSON text. Every line it writes is canonical JSON, the one text ExactJSON writes of a
-value: no whitespace, object keys in increasing code-point order, integers in decimal with no
-leading zero, no `+` and no `-0`, and a string's characters as themselves but `"`, `\`, the C0
-controls (below U+0020), DEL and the C1 controls (U+007F to U+009F), U+2028 and U+2029, each with
-its one escape (`\"`, `\\`, `\b`, `\t`, `\n`, `\f`, `\r`, otherwise `\u` and four lowercase
-hexadecimal digits). A request reads `{"id":1,"jsonrpc":"2.0","method":"sessions/list","params":{}}`;
-a line that is no JSON text, such as `{"id":1,"jsonrpc":"2.0","method":"sessions/list"`, cut
-short, gets error -32700 with no id and changes nothing, its `data` linger's usage answer and
-ExactJSON's reason, at the byte where the text stops being JSON:
-`{"answer":"usage","code":2,"reason":"at byte 48: the text ends early"}`. A JSON value
-that is no request, one with a member JSON-RPC does not define or an `id` that is neither an
-integer nor a string, gets -32600, and a request whose `params` hold a member its method does not
-define, a value of another type, such as `1.0` where an integer belongs, or `null` for a member it
-leaves out gets -32602, each changing nothing.
+[ExactJSON](https://github.com/vincentqb/exact-json) and its JSON-RPC, which reads each line and
+writes its response. It reads a line as any JSON text, RFC 8259's, nested at most 64 deep:
+whitespace between tokens, object keys in any order, a number with a fraction or an exponent and a
+string's characters as themselves or escaped in either case, so `{"jsonrpc": "2.0", "id": 1, …}` is
+the request `{"id":1,"jsonrpc":"2.0",…}` is; a key given twice makes no JSON text. Every line it
+writes is canonical JSON, the one text ExactJSON writes of a value: no whitespace, object keys in
+increasing code-point order, integers in decimal with no leading zero, no `+` and no `-0`, and a
+string's characters as themselves but `"`, `\`, the C0 controls (below U+0020), DEL and the C1
+controls (U+007F to U+009F), U+2028 and U+2029, each with its one escape (`\"`, `\\`, `\b`, `\t`,
+`\n`, `\f`, `\r`, otherwise `\u` and four lowercase hexadecimal digits). A request reads
+`{"id":1,"jsonrpc":"2.0","method":"sessions/list","params":{}}`: its `id` is a string, a number or
+null, which its response carries back as ExactJSON writes its value, `2.50` as `2.5`, and its
+`params` the object of its named arguments, `{}` when left out; a member JSON-RPC does not define is
+ignored, and so is a member of `params` its method does not define. A message without an `id` is a
+notification, which gets no response. A line may hold a batch, an array of messages, which gets one
+array of the responses to its members, in order, and none when they are all notifications. A line's
+response waits for each request it holds, and a line performs at most 64 requests.
+
+Each error is JSON-RPC's object, its `code`, its `message` and, when it says why, its `data`, and
+changes nothing. A line that is no JSON text, such as
+`{"id":1,"jsonrpc":"2.0","method":"sessions/list"`, cut short, or one longer than 1 MiB, gets
+-32700, `Parse error`, with id null, its `data` ExactJSON's reason and the byte where the text stops
+being JSON: `{"message":"the text ends early","offset":48}`. A JSON value that is no request, such
+as one without `"jsonrpc":"2.0"` or whose `id` is an array, and an empty batch get -32600, `Invalid
+Request`, with id null. A method `serve` does not know gets -32601, `Method not found`, and params
+its method does not read, a member missing, a value of another type, such as `1.0` where an integer
+belongs, or `null` for a member it may leave out, get -32602, `Invalid params`, its `data` why:
+`session/resize: cols: expected a natural number, found decimal 1.0`. The handshake's messages and
+each subscription's request are messages of their own, and a subscription is a request, with an id:
+one in a batch gets -32600, its `data` saying so, as does each request of a line past its 64, `a
+line performs at most 64 requests`.
+
 The client sends `initialize`
 with the `protocolVersion` it speaks (`"1"`) and `clientInfo`, its `name` and optional `version`,
 gets the version, the methods in `capabilities` and `serverInfo`,
 `{"build":N,"name":"linger","version":"0.1.0"}`, N this binary's build, a JSON integer, as
 `linger --version` prints it, and sends the `initialized` notification; before that every other
-request gets error -32002. An `initialize` without `clientInfo`, or whose name is not clean text,
-holding a control character or more than 255 bytes, gets -32602 and changes nothing. A session a
+request gets error -32002, `not initialized`, with no `data`. An `initialize` in a version `serve`
+does not speak gets -32602, its `data` the versions it speaks, and one without `clientInfo`, or
+whose name is not clean text, holding a control character or more than 255 bytes, gets -32602, its
+`data` why. A session a
 client's request starts, by `session/start` or by a `session/attach` that starts one, records the
 client's name as its starter, `started_by`; one the command line starts records `cli`. Each method is one command's request: `sessions/list` (optional `names`),
 `session/start` (`name`, `program`, optional `args`), `session/resume`, `session/send` (`name`,
@@ -96,8 +112,7 @@ went, the latest when the client reads late, never a backlog; `sessions/unsubscr
 (`subscription`) closes it. A result carries the answer the command would exit with, as
 `{"answer":"done","code":0}`, with what it shows: a listing's `records`, a capture's bytes in
 base64 as `data`, how a session ended as `ending`, and what the command said as `said`, its last
-32 lines, with `saidDropped` counting the rest. An
-unknown method and wrong params get JSON-RPC's errors, with linger's answer in their `data`.
+32 lines, with `saidDropped` counting the rest.
 `ls --porcelain` prints exactly the records `sessions/list` sends, one canonical JSON object a line,
 each flag, such as `running`, a JSON boolean, each count, such as `pid` or `wire`, the wire
 protocol level the session's daemon speaks, a JSON integer, every other field a string, and each

@@ -4,6 +4,7 @@ public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec
 public import Linger.Display.CoreSpec
 public import ExactJSON.Value
+public import ExactJSONRPC.Spec
 
 public section
 
@@ -678,43 +679,18 @@ def protocolVersion : String := "1"
 @[expose]
 def versions : List String := [protocolVersion]
 
-/-- A request's id: an integer or a string. -/
-inductive Id where
-  /-- An integer. -/
-  | number (value : Int)
-  /-- A string. -/
-  | str (text : String)
-  deriving Repr, DecidableEq
-
-/-- An id as JSON: an integer, or a string. -/
-@[expose]
-def Id.json : Id → Value
-  | .number value => .integer value
-  | .str text => .string text
-
-/-- A JSON value as a request id: an integer or a string. -/
-@[expose]
-def Id.of : Value → Option Id
-  | .integer value => some (.number value)
-  | .string text => some (.str text)
-  | _ => none
-
-/-- **An id as JSON**: an integer as an integer and a string as a string. -/
-instance : ToValue Id := ⟨Id.json⟩
-
-/-- **An id read from JSON**: an integer or a string, and no other value. -/
-instance : FromValue Id where
-  fromValue? value :=
-    match Id.of value with
-    | some id => .ok id
-    | none => .error "an id that is neither an integer nor a string"
+/-- A request's id, as JSON-RPC 2.0 has it (`RPC.RequestId`): a string, a number, an integer or a
+decimal of the value the request gave, however it spelled it, or null. A subscription is named by
+the id of the request that opened it. -/
+abbrev Id : Type := ExactJSON.RPC.RequestId
 
 /-! ## A method's params
 
-Each method `methods` lists takes one typed value as its params (`Call`), and each of the
-requests of an attach's conversation, `initialize` and `sessions/unsubscribe` its own: a member
-the method does not define, a member of another type and `null` for a member left out are no params
-of it, which `serve` refuses as invalid. -/
+Each method `serve` answers is one constructor of `Method`, named by the method, whose named
+arguments are its params, so that ExactJSON's codec of `Method` reads a call, `{method: params}`,
+as JSON-RPC's `call` reads it: the members of a method's params by name, each of its type, an
+optional one left out when absent, and no other member seen. Each method `methods` lists is a
+command's request (`Call`), with its own typed params, which the method's are. -/
 
 /-- The params of a method that takes none: `{}`. -/
 structure NoParams where
@@ -895,18 +871,18 @@ def Resizing.json (p : Resizing) : Value :=
 
 /-- The params that name a subscription as JSON. -/
 @[expose]
-def Subscription.json (p : Subscription) : Value := .table #[("subscription", p.subscription.json)]
+def Subscription.json (p : Subscription) : Value := .table #[("subscription", p.subscription.value)]
 
 /-- `session/input`'s params as JSON. -/
 @[expose]
 def Keys.json (p : Keys) : Value :=
-  .table #[("data", .string p.data), ("subscription", p.subscription.json)]
+  .table #[("data", .string p.data), ("subscription", p.subscription.value)]
 
 /-- `session/resize`'s params of an attach as JSON. -/
 @[expose]
 def Sized.json (p : Sized) : Value :=
   .table
-    #[("cols", .integer p.cols), ("rows", .integer p.rows), ("subscription", p.subscription.json)]
+    #[("cols", .integer p.cols), ("rows", .integer p.rows), ("subscription", p.subscription.value)]
 
 /-- Who a client is, as JSON. -/
 @[expose]
@@ -920,6 +896,106 @@ def Initialize.json (p : Initialize) : Value :=
     (optional "capabilities" NoParams.json p.capabilities? ++
         [("clientInfo", p.clientInfo.json),
           ("protocolVersion", Value.string p.protocolVersion)]).toArray
+
+/-- **The methods `serve` answers**, one constructor each, named by the method, whose named
+arguments are its params: the handshake, `initialize` and the `initialized` notification, the
+methods `methods` lists, `sessions/unsubscribe`, and the requests of an attach's conversation,
+`session/input`, and `session/resize` and `session/detach` naming the attach by its subscription,
+which with a name in its place are the command line's `resize` and `detach`. -/
+inductive Method where
+  /-- `initialize`: what the client can do, who it is and the protocol version it speaks. -/
+  | initialize (capabilities? : Option NoParams) (clientInfo : Info) (protocolVersion : String)
+  /-- `initialized`, the notification that ends the handshake. -/
+  | initialized
+  /-- `sessions/list`: the names it lists, every session when none. -/
+  | «sessions/list» (names? : Option (List String))
+  /-- `sessions/subscribe`. -/
+  | «sessions/subscribe»
+  /-- `sessions/unsubscribe` of the subscription the id of the request that opened it names. -/
+  | «sessions/unsubscribe» (subscription : Id)
+  /-- `session/screen` of a session. -/
+  | «session/screen» (name : String)
+  /-- `session/history` of a session. -/
+  | «session/history» (name : String)
+  /-- `session/attach` of a session: the command a new session under the name runs, the shell when
+  none, and whether the attach is read-only. -/
+  | «session/attach» (command? : Option (List String)) (name : String) (readOnly? : Option Bool)
+  /-- `session/start` of a session: its program's arguments, its name and its program. -/
+  | «session/start» (args? : Option (List String)) (name : String) (program : String)
+  /-- `session/resume` of a session. -/
+  | «session/resume» (name : String)
+  /-- `session/send` of bytes in base64 to a session. -/
+  | «session/send» (data : String) (name : String)
+  /-- `session/input` of keys in base64 to the attach its subscription names. -/
+  | «session/input» (data : String) (subscription : Id)
+  /-- `session/detach` of a session by name, or of the attach its subscription names. -/
+  | «session/detach» (name? : Option String) (subscription? : Option Id)
+  /-- `session/kill` of a session. -/
+  | «session/kill» (name : String)
+  /-- `session/rename` of a session to its new name. -/
+  | «session/rename» (name : String) (new : String)
+  /-- `session/capture` of a session, with its history or not. -/
+  | «session/capture» (history? : Option Bool) (name : String)
+  /-- `session/resize` of a session by name, or of the terminal of the attach its subscription
+  names, to its columns and rows. -/
+  | «session/resize» (cols : Nat) (name? : Option String) (rows : Nat) (subscription? : Option Id)
+  /-- `session/wait` of a session. -/
+  | «session/wait» (name : String)
+  /-- `session/upgrade` of a session. -/
+  | «session/upgrade» (name : String)
+  deriving DecidableEq, Repr
+
+/-- **A call as JSON**: the object of one member, its method, that holds its params, the object
+of its named arguments by increasing key, an optional one left out when absent, as JSON-RPC's
+`call` reads a method and its params. -/
+@[expose]
+def Method.json : Method → Value
+  | .initialize capabilities? clientInfo protocolVersion =>
+    .table #[("initialize", Initialize.json { capabilities?, clientInfo, protocolVersion })]
+  | .initialized => .table #[("initialized", .table #[])]
+  | .«sessions/list» names? => .table #[("sessions/list", Listed.json { names? })]
+  | .«sessions/subscribe» => .table #[("sessions/subscribe", .table #[])]
+  | .«sessions/unsubscribe» subscription =>
+    .table #[("sessions/unsubscribe", Subscription.json { subscription })]
+  | .«session/screen» name => .table #[("session/screen", Named.json { name })]
+  | .«session/history» name => .table #[("session/history", Named.json { name })]
+  | .«session/attach» command? name readOnly? =>
+    .table #[("session/attach", Attaching.json { command?, name, readOnly? })]
+  | .«session/start» args? name program =>
+    .table #[("session/start", Starting.json { args?, name, program })]
+  | .«session/resume» name => .table #[("session/resume", Named.json { name })]
+  | .«session/send» data name => .table #[("session/send", Sending.json { data, name })]
+  | .«session/input» data subscription =>
+    .table #[("session/input", Keys.json { data, subscription })]
+  | .«session/detach» name? subscription? =>
+    .table
+      #[("session/detach",
+          .table
+            (optional "name" Value.string name? ++
+                optional "subscription" ExactJSON.RPC.RequestId.value subscription?).toArray)]
+  | .«session/kill» name => .table #[("session/kill", Named.json { name })]
+  | .«session/rename» name new => .table #[("session/rename", Renaming.json { name, new })]
+  | .«session/capture» history? name =>
+    .table #[("session/capture", Capturing.json { history?, name })]
+  | .«session/resize» cols name? rows subscription? =>
+    .table
+      #[("session/resize",
+          .table
+            ([("cols", Value.integer cols)] ++ optional "name" Value.string name? ++
+                [("rows", Value.integer rows)] ++
+                optional "subscription" ExactJSON.RPC.RequestId.value subscription?).toArray)]
+  | .«session/wait» name => .table #[("session/wait", Named.json { name })]
+  | .«session/upgrade» name => .table #[("session/upgrade", Named.json { name })]
+
+/-- A wrong part: a reader of calls that reads `session/detach` of a session by name as
+`session/kill` of it, and any other call as `reader` reads it. -/
+@[expose, instance_reducible]
+def Method.crossed (reader : FromValue Method) : FromValue Method where
+  fromValue? value :=
+    match reader.fromValue? value with
+    | .ok (.«session/detach» (some name) none) => .ok (.«session/kill» name)
+    | read => read
+  view := reader.view
 
 /-- **A request of a method `methods` lists**: the method, as one constructor each, and its typed
 params. -/
@@ -975,19 +1051,6 @@ def Call.method : Call → String
   | .wait _ => "session/wait"
   | .upgrade _ => "session/upgrade"
 
-/-- **A call's params as JSON**: its typed params' object. -/
-@[expose]
-def Call.params : Call → Value
-  | .list p => p.json
-  | .subscribe p => p.json
-  | .screen p | .history p | .resume p | .detach p | .kill p | .wait p | .upgrade p => p.json
-  | .attach p => p.json
-  | .start p => p.json
-  | .send p => p.json
-  | .rename p => p.json
-  | .capture p => p.json
-  | .resize p => p.json
-
 /-- The words of a call's command line after its command's: its options from its params and its
 target last, after `--` where the command reads one, so that a name that starts with `-` stays a
 name. `session/send` is `send NAME -`, whose standard input is `input`'s, a watch is
@@ -1018,6 +1081,36 @@ base64 (`Base64.decode`), none for text that is no base64, and nothing for any o
 def Call.input : Call → Option (List UInt8)
   | .send p => Base64.decode p.data.toList
   | _ => some []
+
+/-- A wrong part: a call that is `session/detach` of a session by name taken as `session/kill` of
+that session, and any other call as it is. -/
+@[expose]
+def Call.crossed : Call → Call
+  | .detach params => .kill params
+  | call => call
+
+/-- **The command line's request a call is**: each method `methods` lists, as its `Call`, with
+its typed params, `session/detach` and `session/resize` when they name a session and no
+subscription; none for the handshake, `sessions/unsubscribe` and the requests of an attach's
+conversation. -/
+@[expose]
+def Method.call? : Method → Option Call
+  | .«sessions/list» names? => some (.list { names? })
+  | .«sessions/subscribe» => some (.subscribe {})
+  | .«session/screen» name => some (.screen { name })
+  | .«session/history» name => some (.history { name })
+  | .«session/attach» command? name readOnly? => some (.attach { command?, name, readOnly? })
+  | .«session/start» args? name program => some (.start { args?, name, program })
+  | .«session/resume» name => some (.resume { name })
+  | .«session/send» data name => some (.send { data, name })
+  | .«session/detach» (some name) none => some (.detach { name })
+  | .«session/kill» name => some (.kill { name })
+  | .«session/rename» name new => some (.rename { name, new })
+  | .«session/capture» history? name => some (.capture { history?, name })
+  | .«session/resize» cols (some name) rows none => some (.resize { cols, name, rows })
+  | .«session/wait» name => some (.wait { name })
+  | .«session/upgrade» name => some (.upgrade { name })
+  | _ => none
 
 /-! ## The sessions table -/
 
@@ -1067,7 +1160,7 @@ structure Changed where
 def Changed.json (c : Changed) : Value :=
   .table
     #[("records", .array (c.records.map Record.json).toArray), ("removed", strings c.removed),
-      ("subscription", c.subscription.json)]
+      ("subscription", c.subscription.value)]
 
 /-- **The params of `sessions/changed`**: the records that replace those under their keys, the
 keys that go, and the subscription it updates, the request id that opened it. -/
@@ -1419,10 +1512,9 @@ def Cursor.json (c : Cursor) : Value :=
   .table #[("visible", .boolean c.visible), ("x", .integer c.x), ("y", .integer c.y)]
 
 /-- What a result shows beside its answer, each member only when it shows it: a screen's `cursor`,
-`rows` and `title`, a capture's bytes in base64, `data`, how a session ended, `ending`, why a line
-or params were refused, `reason`, a listing's `records`, the last lines a request said, `said`, and
-how many before them it dropped, `saidDropped`, the versions `serve` speaks, `supported`, any other
-text, `text`, and the sessions an upgrade carried over, `upgraded`. -/
+`rows` and `title`, a capture's bytes in base64, `data`, how a session ended, `ending`, a listing's
+`records`, the last lines a request said, `said`, and how many before them it dropped,
+`saidDropped`, any other text, `text`, and the sessions an upgrade carried over, `upgraded`. -/
 structure Shows where
   /-- A screen's cursor. -/
   cursor? : Option Cursor := none
@@ -1430,8 +1522,6 @@ structure Shows where
   data? : Option String := none
   /-- How a session ended, as `ls` gives it. -/
   ending? : Option Record := none
-  /-- Why a line or params were refused. -/
-  reason? : Option String := none
   /-- A listing's records. -/
   records? : Option (List Record) := none
   /-- A screen's lines, top first. -/
@@ -1440,8 +1530,6 @@ structure Shows where
   said? : Option (List String) := none
   /-- How many lines before them it dropped. -/
   saidDropped? : Option Nat := none
-  /-- The protocol versions `serve` speaks. -/
-  supported? : Option (List String) := none
   /-- Any other text. -/
   text? : Option String := none
   /-- A screen's window title. -/
@@ -1454,12 +1542,10 @@ structure Shows where
 def Shows.members (s : Shows) : List (String × Value) :=
   optional "cursor" Cursor.json s.cursor? ++ optional "data" Value.string s.data? ++
     optional "ending" Record.json s.ending? ++
-    optional "reason" Value.string s.reason? ++
     optional "records" (fun records => .array (records.map Record.json).toArray) s.records? ++
     optional "rows" (fun rows => .array (rows.map Numbered.json).toArray) s.rows? ++
     optional "said" strings s.said? ++
     optional "saidDropped" (fun (n : Nat) => Value.integer n) s.saidDropped? ++
-    optional "supported" strings s.supported? ++
     optional "text" Value.string s.text? ++
     optional "title" Value.string s.title? ++
     optional "upgraded" strings s.upgraded?
@@ -1511,7 +1597,7 @@ def ScreenChanged.json (u : ScreenChanged) : Value :=
     (optional "closed" Result.json u.closed? ++ optional "cursor" Cursor.json u.cursor? ++
         [("removed", .array (u.removed.map fun (y : Nat) => .integer y).toArray),
           ("rows", .array (u.rows.map Numbered.json).toArray),
-          ("subscription", u.subscription.json)] ++
+          ("subscription", u.subscription.value)] ++
         optional "title" Value.string u.title?).toArray
 
 /-- **The params of `session/screen/changed`**: the subscription it updates, the id of the request
@@ -1542,7 +1628,7 @@ def HistoryChanged.json (u : HistoryChanged) : Value :=
   .table
     (optional "closed" Result.json u.closed? ++
         [("dropped", .integer u.dropped), ("lines", .array (u.lines.map Scrolled.json).toArray),
-          ("subscription", u.subscription.json)]).toArray
+          ("subscription", u.subscription.value)]).toArray
 
 /-- **The params of `session/history/changed`**: the subscription it updates, the id of the request
 that opened it, the `lines` that left the screen since the last update, oldest first, and how many
@@ -1567,35 +1653,86 @@ structure Output where
 def Output.json (u : Output) : Value :=
   .table
     (optional "closed" Result.json u.closed? ++
-        [("data", .string u.data), ("subscription", u.subscription.json)]).toArray
+        [("data", .string u.data), ("subscription", u.subscription.value)]).toArray
 
-/-- What one line from the client is, as `serve` reads it. -/
-inductive Message where
-  /-- A request, which one response answers, by its id. -/
-  | request (id : Id) (method : String) (params : Value)
-  /-- A notification, which nothing answers. -/
-  | notification (method : String) (params : Value)
-  /-- No message: a line that is no JSON text, with the reason the reader gave, or a text that is
-  no request, with the id it carried, if any. -/
-  | invalid (id : Option Id) (unparsed : Option String)
+/-! ## Lines as JSON-RPC 2.0
 
-/-- A wrong part: a reading of lines that takes one that is no JSON text as JSON that is no
-request, without the reader's reason, and reads any other line as `decode` does. -/
+`serve` answers each line as ExactJSON's JSON-RPC answers it (`RPC.respond`), so the envelope is
+JSON-RPC's as ExactJSON writes it: a text that is no JSON gets the parse error, -32700, whose data
+says where reading stopped and why; a value that is no request object, and an empty batch, an
+invalid request, -32600; a call `Method`'s codec does not read, of a method it does not know, a
+method not found, -32601, and otherwise invalid params, -32602, whose data says why; a request's
+response carries the id it gave, a string, null or a number of its value, as ExactJSON writes that
+value (`1.50` as `1.5`); a notification gets none; and a batch gets one array of the responses to
+its members, in order. What linger answers is each call's answer: an error of its own, a result at
+once, or the result of the request it performs, so the response waits for each request it
+performs. -/
+
+/-- A request object, as JSON-RPC writes it: its id, `jsonrpc` `"2.0"`, its method and its params,
+its members by increasing key. -/
 @[expose]
-def unreasoned (decode : ByteArray → Message) (line : ByteArray) : Message :=
-  match decode line with
-  | .invalid id (some _) => .invalid id none
-  | message => message
+def request (id : Id) (method : String) (params : Value) : Value :=
+  .table
+    #[("id", id.value), ("jsonrpc", .string "2.0"), ("method", .string method), ("params", params)]
 
-/-- What `serve` writes, one line each. -/
-inductive Outgoing where
-  /-- The result of the request with this id. -/
-  | result (id : Id) (value : Value)
-  /-- The error that answers the request with this id, or a line whose id it could not read, with
-  a JSON-RPC code, a message and linger's answer in `data`. -/
-  | error (id : Option Id) (code : Int) (message : String) (data : Value)
-  /-- A notification. -/
-  | notify (method : String) (params : Value)
+/-- A notification `serve` sends: `jsonrpc` `"2.0"`, its method and its params, its members by
+increasing key. -/
+@[expose]
+def notification (method : String) (params : Value) : Value :=
+  .table #[("jsonrpc", .string "2.0"), ("method", .string method), ("params", params)]
+
+/-- The error of a request before the handshake ends, -32002, the code LSP gives it. -/
+@[expose]
+def notInitialized : ExactJSON.RPC.Error := { code := -32002, message := "not initialized" }
+
+/-- JSON-RPC's invalid request, -32600, with why `serve` refuses the request as its data. -/
+@[expose]
+def refused (why : String) : ExactJSON.RPC.Error :=
+  { ExactJSON.RPC.invalidRequest with data? := some (.string why) }
+
+/-- Why `serve` refuses the handshake, or a subscription, sent as no message of its own. -/
+@[expose]
+def alone : String :=
+  "the handshake and each subscription are messages of their own, outside any batch, and a \
+    subscription is a request, with an id"
+
+/-- The handler that answers each call with the next of the answers it holds, in turn: given the
+answers of a line's calls, in the order `respond` makes them, it answers each with its own. -/
+@[expose]
+def inTurn (_ : Method) :
+    StateM (List (Except ExactJSON.RPC.Error Value)) (Except ExactJSON.RPC.Error Value) :=
+  modifyGet fun answers =>
+    match answers with
+    | answer :: rest => (answer, rest)
+    | [] => (.error ExactJSON.RPC.invalidRequest, [])
+
+/-- **The response JSON-RPC gives a line** read as `read`, whose calls `reader` reads, each
+answered in turn with the next of `answers` (`inTurn`): ExactJSON's `RPC.respond`, so a text that
+is no JSON gets the parse error, a value that is no request object or an empty batch an invalid
+request, a call the reader does not read a method not found or invalid params, a request its call's
+answer with its id, a notification none, and a batch the array of its members' responses, in
+order, none when there are none. -/
+@[expose]
+def respondIn (reader : FromValue Method) (read : Except ExactJSON.ReadError Value)
+    (answers : List (Except ExactJSON.RPC.Error Value)) : Option Value :=
+  (@ExactJSON.RPC.respond (StateM (List (Except ExactJSON.RPC.Error Value))) _ Method reader inTurn
+        read).run'
+    answers
+
+/-- **The calls `respond` makes for a line** read as `read`, its calls read by `reader`, in the
+order it makes them: each request object's and each notification's whose method and params the
+reader reads, alone or in a batch, in its order. -/
+@[expose]
+def Calls (reader : FromValue Method) (read : Except ExactJSON.ReadError Value) : List Method :=
+  ((@ExactJSON.RPC.respond (StateM (List Method)) _ Method reader
+          (fun call => modifyGet fun calls => (.ok .null, call :: calls)) read).run
+      []).2.reverse
+
+/-- The results among the response objects of a response: its own, or each of a batch's. -/
+@[expose]
+def results : Value → List Value
+  | .array items => items.toList.filterMap (member? "result")
+  | response => (member? "result" response).toList
 
 /-- Where a connection stands in its handshake: before `initialize`, answered with the version it
 chose and waiting for `initialized`, or ready. -/
@@ -1608,10 +1745,23 @@ inductive Phase where
   | ready (version : String)
   deriving Repr, DecidableEq
 
+/-- What a performed request answers: the call with this ticket of a line that waits for its
+calls' answers, or the subscription with this id, whose request it answers. -/
+inductive Asker where
+  /-- The call with this ticket. -/
+  | call (ticket : Nat)
+  /-- The subscription with this id. -/
+  | stream (id : Id)
+  deriving DecidableEq, Repr
+
 /-- What a connection hears. -/
 inductive Event where
-  /-- A line from the client, as `serve` read it. -/
-  | received (message : Message)
+  /-- A line from the client, as `serve` read it: the JSON value its text holds, or why it holds
+  none. -/
+  | received (read : Except ExactJSON.ReadError Value)
+  /-- A request performed for what `asker` names answered: what it found, and what it shows, which
+  its result tells (`result`). -/
+  | answered (asker : Asker) (found : Api.Found) (shows : Shows)
   /-- The records the listing of the subscription the request with this id opened found, which
   its result tells the subscriber: the table as the subscriber first holds it. -/
   | opened (id : Id) (records : List Record)
@@ -1637,16 +1787,62 @@ inductive Event where
 
 /-- What a connection does. -/
 inductive Effect where
-  /-- Write this message. -/
-  | send (message : Outgoing)
+  /-- Write the response to a line, as `RPC.respond` gives it. -/
+  | respond (response : Value)
+  /-- Write the response to the request that opened the subscription with this id, its result. -/
+  | answer (id : Id) (result : Value)
+  /-- Write the notification of this method with these params. -/
+  | notify (method : String) (params : Value)
   /-- Perform this request, the command line's (`words`) with this standard input (`input`), as
   the command line does but as the client named `client`, whose name a session the request starts
-  records as its starter, and answer the request with this id from its reply. -/
+  records as its starter, and answer what `asker` names from its reply. -/
   |
-  perform (id : Id) (method : String) (request : Api.Request) (input : List UInt8) (client : String)
+  perform (asker : Asker) (method : String) (request : Api.Request) (input : List UInt8)
+    (client : String)
   /-- Write these messages, in order, on the connection of the attach with this id, as an attach
   client writes its keys and its terminal's size. -/
   | relay (id : Id) (messages : List Session.Wire.Msg)
+
+/-- **The line an effect writes**: a response, the response to a subscription's request, carrying
+its id, or a notification; none for a perform or a relay, which write on no line of the client's.
+-/
+@[expose]
+def Effect.line? : Effect → Option Value
+  | .respond response => some response
+  | .answer id result => some (ExactJSON.RPC.response id (.ok result))
+  | .notify method params => some (notification method params)
+  | .perform .. | .relay .. => none
+
+/-- The tickets of the requests effects perform for the calls of a line, in order. -/
+@[expose]
+def tickets (effects : List Effect) : List Nat :=
+  effects.filterMap fun
+    | .perform (.call ticket) .. => some ticket
+    | _ => none
+
+/-- The responses to lines among effects, in order. -/
+@[expose]
+def responses (effects : List Effect) : List Value :=
+  effects.filterMap fun
+    | .respond response => some response
+    | _ => none
+
+/-- **The responses a connection writes to a line**, of the connection whose transition is `step`,
+at `s`, reading the line as `read`, each request it performs for the line's calls answering with
+what `results` of its ticket found and shows, in the order `order` gives: those of the step that
+reads the line, then those of the steps that hear each of the line's performs answer, one at a
+time, in that order. -/
+@[expose]
+def Responses {σ : Type} (step : σ → Event → σ × List Effect) (s : σ)
+    (read : Except ExactJSON.ReadError Value) (results : Nat → Api.Found × Shows)
+    (order : List Nat) : List Value :=
+  (order.foldl
+      (fun (acc : σ × List Value) ticket =>
+        ((step acc.1 (.answered (.call ticket) (results ticket).1 (results ticket).2)).1,
+          acc.2 ++
+            responses
+              (step acc.1 (.answered (.call ticket) (results ticket).1 (results ticket).2)).2))
+      ((step s (.received read)).1, responses (step s (.received read)).2)).2
 
 /-- What `serve` can do, as `initialize`'s result says: the methods it answers and the
 notifications it may send. -/
@@ -1715,28 +1911,31 @@ send. -/
 def welcome (version linger : String) (build : Nat) : Value :=
   (Welcome.of version linger build).json
 
-/-- What a connection may write before it is ready: an error, or the result of `initialize`. -/
+/-- What a connection may write before it is ready: a response whose results are each the result
+of `initialize`, and whose other answers are errors. -/
 @[expose]
 def Effect.Negotiating : Effect → Prop
-  | .send (.error ..) => True
-  | .send (.result _ value) => ∃ version linger build, value = welcome version linger build
+  | .respond response =>
+    ∀ result ∈ results response, ∃ version linger build, result = welcome version linger build
   | _ => False
 
-/-- Whether an effect answers the request with this id: a response to it, or performing it, whose
-reply the response gives. -/
+/-- Whether an effect answers the request with this id: a response to it, or performing a request
+for a line's call, whose reply the line's response gives, or for the subscription the id names. -/
 @[expose]
 def Effect.Answers (id : Id) : Effect → Prop
-  | .send (.result answered _) => answered = id
-  | .send (.error answered ..) => answered = some id
-  | .perform answered .. => answered = id
-  | .send (.notify ..) => False
-  | .relay .. => False
+  | .respond response => ∃ answer, response = ExactJSON.RPC.response id answer
+  | .perform (.call _) .. => True
+  | .perform (.stream opened) .. => opened = id
+  | .answer .. | .notify .. | .relay .. => False
 
-/-- A wrong part: a connection that answers every request at once with an empty result, whatever
-its handshake says, and otherwise steps as `step` does. -/
+/-- A wrong part: a connection that answers every request object at once with an empty result,
+whatever its handshake says, and otherwise steps as `step` does. -/
 @[expose]
 def eager {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .received (.request id _ _) => (s, [.send (.result id .null)])
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some id, _, _) => (s, [.respond (ExactJSON.RPC.response id (.ok .null))])
+    | _ => step s (.received (.ok v))
   | ev => step s ev
 
 /-- A wrong part: a connection that performs every request as the command line, `cli`, whatever
@@ -1745,14 +1944,14 @@ name its client gave, and otherwise steps as `step` does. -/
 def asCli {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) : σ × List Effect :=
   ((step s ev).1,
     (step s ev).2.map fun
-      | .perform id method request input _ => .perform id method request input "cli"
+      | .perform asker method request input _ => .perform asker method request input "cli"
       | e => e)
 
 /-- A wrong part: a connection that sends an update each time the writer is free, whether or not
 a subscription is open or anything changed, and otherwise steps as `step` does. -/
 @[expose]
 def chatty {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .writable => ((step s .writable).1, [.send (.notify "sessions/changed" (.table #[]))])
+  | .writable => ((step s .writable).1, [.notify "sessions/changed" (.table #[])])
   | ev => step s ev
 
 /-- A wrong part: a connection that queues each listing's records as an update when it comes,
@@ -1762,45 +1961,74 @@ def queued {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Ev
   | .sampled records =>
     ((step s (.sampled records)).1,
       (step s (.sampled records)).2 ++
-        [.send
-            (.notify "sessions/changed"
-              (.table #[("records", .array (records.map Record.json).toArray)]))])
+        [.notify "sessions/changed"
+            (.table #[("records", .array (records.map Record.json).toArray)])])
+  | ev => step s ev
+
+/-- A wrong part: a connection that answers a line that is no JSON text with JSON-RPC's parse
+error without its data, where reading stopped and why, and otherwise steps as `step` does. -/
+@[expose]
+def dataless {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.error e) =>
+    (s,
+      [.respond
+          (ExactJSON.RPC.response .null
+            (.error { ExactJSON.RPC.parseError e with data? := none }))])
+  | ev => step s ev
+
+/-- A wrong part: a connection that answers each value of a batch as a line of its own, and
+otherwise steps as `step` does. -/
+@[expose]
+def oneByOne {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.ok (.array items)) =>
+    items.toList.foldl
+      (fun (acc : σ × List Effect) item =>
+        ((step acc.1 (.received (.ok item))).1, acc.2 ++ (step acc.1 (.received (.ok item))).2))
+      (s, [])
   | ev => step s ev
 
 /-- **A connection negotiates before it acts, and notifies only subscriptions open**, of the
-connection whose first state is `init`, whose states read as `phase`, `subscription` and
-`watching` and whose transition is `step`, at `s` hearing `ev`: it starts before its handshake;
-until it is ready it writes nothing but errors and the result of `initialize`, and performs
-nothing; it is ready only once the client said `initialized` after `initialize` was answered;
-`initialize`'s result goes only to `initialize`, with the version the client asked for, one it
-speaks; it answers or performs every request; each notification names a subscription open, of its
+connection whose calls `reader` reads, whose first state is `init`, whose states read as `phase`,
+`subscription` and `watching` and whose transition is `step`, at `s` hearing `ev`: it starts before
+its handshake; until it is ready it writes nothing but responses whose only results are
+`initialize`'s, and performs nothing; it is ready only once the client sent `initialized`, a
+notification of its own, after `initialize` was answered; `initialize`'s result goes only to
+`initialize`, a request of its own, with the version the client asked for, one it speaks; it
+answers or performs every request of its own; each notification names a subscription open, of its
 kind; it relays messages only to an attach open; the sessions table opens only by its
-`sessions/subscribe`, which opens it in a ready connection, and a watch only by its request; and
-`sessions/unsubscribe` closes the subscription it names. -/
+`sessions/subscribe`, a request of its own, which opens it in a ready connection, and a watch only
+by its request of its own; and `sessions/unsubscribe` closes the subscription it names. -/
 @[expose]
-def Negotiated {σ : Type} (init : σ) (phase : σ → Phase) (subscription : σ → Option Id)
-    (watching : σ → Id → Option Watch) (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
-    Prop :=
+def Negotiated {σ : Type} (reader : FromValue Method) (init : σ) (phase : σ → Phase)
+    (subscription : σ → Option Id) (watching : σ → Id → Option Watch)
+    (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) : Prop :=
   phase init = .fresh ∧
     ((∀ version, phase s ≠ .ready version) → ∀ e ∈ (step s ev).2, e.Negotiating) ∧
     (∀ version,
       phase (step s ev).1 = .ready version →
         phase s = .ready version ∨
           phase s = .negotiated version ∧
-            ∃ params, ev = .received (.notification "initialized" params)) ∧
+            ∃ v params,
+              ev = .received (.ok v) ∧
+                ExactJSON.RPC.request? v = some (none, "initialized", params)) ∧
     (∀ id version linger build,
-      Effect.send (.result id (welcome version linger build)) ∈ (step s ev).2 →
+      Effect.respond (ExactJSON.RPC.response id (.ok (welcome version linger build))) ∈
+          (step s ev).2 →
         version ∈ versions ∧
-          ∃ params : Initialize,
-            ev = .received (.request id "initialize" params.json) ∧
-              params.protocolVersion = version) ∧
-    (∀ id method params,
-      ev = .received (.request id method params) → ∃ e ∈ (step s ev).2, e.Answers id) ∧
+          ∃ v params capabilities clientInfo,
+            ev = .received (.ok v) ∧
+              ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
+              reader.fromValue? (.table #[("initialize", params)]) =
+                .ok (.initialize capabilities clientInfo version)) ∧
+    (∀ v id method params,
+      ev = .received (.ok v) →
+        ExactJSON.RPC.request? v = some (some id, method, params) →
+        ∃ e ∈ (step s ev).2, e.Answers id) ∧
     (∀ e ∈ (step s ev).2,
       ∀ method params,
-        e = .send (.notify method params) →
+        e = .notify method params →
           ∃ id,
-            member? "subscription" params = some id.json ∧
+            member? "subscription" params = some id.value ∧
               (method = "sessions/changed" ∧ subscription s = some id ∨
                 method = "session/screen/changed" ∧
                   (∃ told latest, watching s id = some (.screen told latest)) ∨
@@ -1816,29 +2044,32 @@ def Negotiated {σ : Type} (init : σ) (phase : σ → Phase) (subscription : σ
     (∀ id,
       subscription (step s ev).1 = some id →
         subscription s = some id ∨
-          ∃ params version,
-            phase s = .ready version ∧ ev = .received (.request id "sessions/subscribe" params)) ∧
+          ∃ v params version,
+            phase s = .ready version ∧
+              ev = .received (.ok v) ∧
+              ExactJSON.RPC.request? v = some (some id, "sessions/subscribe", params)) ∧
     (∀ id version,
       phase s = .ready version →
-        ev = .received (.request id "sessions/subscribe" (NoParams.json {})) →
+        ev = .received (.ok (request id "sessions/subscribe" (.table #[]))) →
         subscription (step s ev).1 = some id) ∧
-    (∀ id request version,
+    (∀ id other version,
       phase s = .ready version →
         subscription s = some id →
-        ev = .received (.request request "sessions/unsubscribe" (Subscription.json ⟨id⟩)) →
+        ev = .received (.ok (request other "sessions/unsubscribe" (Subscription.json ⟨id⟩))) →
         subscription (step s ev).1 = none) ∧
     (∀ id,
       (watching (step s ev).1 id).isSome →
         (watching s id).isSome ∨
-          ∃ params version,
+          ∃ v params version,
             phase s = .ready version ∧
-              (ev = .received (.request id "session/screen" params) ∨
-                ev = .received (.request id "session/history" params) ∨
-                ev = .received (.request id "session/attach" params))) ∧
-    ∀ id request version,
+              ev = .received (.ok v) ∧
+              (ExactJSON.RPC.request? v = some (some id, "session/screen", params) ∨
+                ExactJSON.RPC.request? v = some (some id, "session/history", params) ∨
+                ExactJSON.RPC.request? v = some (some id, "session/attach", params))) ∧
+    ∀ id other version,
       phase s = .ready version →
         (watching s id).isSome →
-        ev = .received (.request request "sessions/unsubscribe" (Subscription.json ⟨id⟩)) →
+        ev = .received (.ok (request other "sessions/unsubscribe" (Subscription.json ⟨id⟩))) →
         watching (step s ev).1 id = none
 
 /-- **A screen's table is exact**, of the connection whose states read as `watching`, whose
@@ -1853,15 +2084,14 @@ def ScreenTable {σ : Type} (watching : σ → Id → Option Watch) (step : σ �
     (result : Api.Found → Shows → Value) (changes : Screen → Screen → Screen.Update) (s : σ)
     (id : Id) (told latest screen : Screen) (left : Log Line) : Prop :=
   (watching s id = some (.asked false) →
-      (step s (.watched id screen left)).2 = [.send (.result id (result .done screen.shows))] ∧
+      (step s (.watched id screen left)).2 = [.answer id (result .done screen.shows)] ∧
         watching (step s (.watched id screen left)).1 id = some (.screen screen screen)) ∧
     (watching s id = some (.screen told latest) →
       (step s (.watched id screen left)).2 = [] ∧
         watching (step s (.watched id screen left)).1 id = some (.screen told screen) ∧
         (step s (.flush id)).2 =
           (if told = latest then []
-          else
-            [.send (.notify "session/screen/changed" (Screen.update id (changes told latest)))]) ∧
+          else [.notify "session/screen/changed" (Screen.update id (changes told latest))]) ∧
         watching (step s (.flush id)).1 id = some (.screen latest latest)) ∧
     Screen.Exact told latest (changes told latest)
 
@@ -1883,7 +2113,7 @@ def HistoryLog {σ : Type} (watching : σ → Id → Option Watch) (step : σ �
     (result : Api.Found → Shows → Value) (s : σ) (id : Id) (pending : Log Line) (screen : Screen)
     (left : Log Line) : Prop :=
   (watching s id = some (.asked true) →
-      (step s (.watched id screen left)).2 = [.send (.result id (result .done {}))] ∧
+      (step s (.watched id screen left)).2 = [.answer id (result .done {})] ∧
         ∃ kept,
           watching (step s (.watched id screen left)).1 id = some (.history kept) ∧
             Log.Masks kept.reads left.reads) ∧
@@ -1894,7 +2124,7 @@ def HistoryLog {σ : Type} (watching : σ → Id → Option Watch) (step : σ �
             Log.Masks kept.reads (pending.reads ++ left.reads)) ∧
         (step s (.flush id)).2 =
           (if pending.tail = [] ∧ pending.dropped = 0 then []
-          else [.send (.notify "session/history/changed" (Log.update id pending))]) ∧
+          else [.notify "session/history/changed" (Log.update id pending)]) ∧
         watching (step s (.flush id)).1 id = some (.history {}))
 
 /-! ## A session's terminal as bytes
@@ -1913,7 +2143,7 @@ stream's last update says so. -/
 their `data` is text that decodes as base64 (`Base64.decode`) to exactly those bytes. -/
 @[expose]
 def Carries (id : Id) (bytes : List UInt8) (params : Value) : Prop :=
-  member? "subscription" params = some id.json ∧
+  member? "subscription" params = some id.value ∧
     ∃ text, member? "data" params = some (.string text) ∧ Base64.decode text.toList = some bytes
 
 /-- **What one read of an attach's connection does**, for the attach `id`, whose connection's
@@ -1933,13 +2163,13 @@ def Streamed
   if (feed dec bytes).1.errored then
     after = none ∧
       ∃ params,
-        sent = [.send (.notify "session/output" params)] ∧
+        sent = [.notify "session/output" params] ∧
           Carries id pending params ∧ (member? "closed" params).isSome
   else
     if (feed dec bytes).2.any Session.Wire.Msg.ends then
       after = none ∧
         ∃ params,
-          sent = [.send (.notify "session/output" params)] ∧
+          sent = [.notify "session/output" params] ∧
             Carries id (pending ++ Session.Wire.shown (feed dec bytes).2) params ∧
             (member? "closed" params).isSome
     else
@@ -1970,12 +2200,11 @@ def AttachStream {σ : Type} (watching : σ → Id → Option Watch) (step : σ 
     (found : Api.Found) (said : Log String) : Prop :=
   (watching s id = some .attaching →
       (∃ rest,
-          (step s (.read id bytes)).2 = .send (.result id (result .done {})) :: rest ∧
+          (step s (.read id bytes)).2 = .answer id (result .done {}) :: rest ∧
             Streamed feed id {} [] bytes rest (watching (step s (.read id bytes)).1 id)) ∧
-        (step s (.read id (paint screen))).2 = [.send (.result id (result .done {}))] ∧
+        (step s (.read id (paint screen))).2 = [.answer id (result .done {})] ∧
         watching (step s (.read id (paint screen))).1 id = some (.stream {} screen) ∧
-        (∃ shows,
-          (step s (.unwatched id found said)).2 = [.send (.result id (result found shows))]) ∧
+        (∃ shows, (step s (.unwatched id found said)).2 = [.answer id (result found shows)]) ∧
         watching (step s (.unwatched id found said)).1 id = none) ∧
     (watching s id = some (.stream dec pending) →
       Streamed feed id dec pending bytes (step s (.read id bytes)).2
@@ -1983,11 +2212,11 @@ def AttachStream {σ : Type} (watching : σ → Id → Option Watch) (step : σ 
         (pending = [] → (step s (.flush id)).2 = []) ∧
         (pending ≠ [] →
           ∃ params,
-            (step s (.flush id)).2 = [.send (.notify "session/output" params)] ∧
+            (step s (.flush id)).2 = [.notify "session/output" params] ∧
               Carries id pending params ∧ member? "closed" params = none) ∧
         watching (step s (.flush id)).1 id = some (.stream dec []) ∧
         (∃ (params : Value) (closed : Result),
-          (step s (.unwatched id found said)).2 = [.send (.notify "session/output" params)] ∧
+          (step s (.unwatched id found said)).2 = [.notify "session/output" params] ∧
             Carries id pending params ∧
             member? "closed" params = some closed.json ∧
             closed.answer = answerName (answerOf found) ∧
@@ -2062,7 +2291,8 @@ has one. -/
 @[expose]
 def Remote.answerOf (messages : List Value) (n : Int) (key : String) : Option Value :=
   (messages.find? fun message =>
-        (member? "id" message).bind Id.of == some (.number n) && (member? key message).isSome).bind
+        (member? "id" message).bind ExactJSON.RPC.RequestId.of? == some (.integer n) &&
+          (member? key message).isSome).bind
     (member? key)
 
 /-- **A host's `serve` shook hands**: it answered `initialize`, request 1, with its result, exactly
@@ -2074,16 +2304,17 @@ def Remote.Shook (messages : List Value) : Prop :=
 
 /-- **What a host answered the call**, request 2, of the answers whose codes `code` gives: its
 result, exactly a `Result` whose `answer` and `code` are the answer's name and code, and which shows
-`shows`; or, where no result answered it, the `data` of the error that did, in the same form, as a
-method a `serve` does not answer or params it does not take get. -/
+`shows`; or, where no result answered it and an error did, as a method a `serve` does not answer or
+params it does not take get, the usage answer, showing nothing. -/
 @[expose]
 def Remote.Answered (code : Os.Answer → UInt32) (messages : List Value) (answer : Os.Answer)
     (shows : Shows) : Prop :=
-  ∃ result : Result,
-    (Remote.answerOf messages 2 "result").or
-          ((Remote.answerOf messages 2 "error").bind (member? "data")) =
-        some result.json ∧
-      result.answer = answerName answer ∧ result.code = (code answer).toNat ∧ result.toShows = shows
+  (∃ result : Result,
+      Remote.answerOf messages 2 "result" = some result.json ∧
+        result.answer = answerName answer ∧
+        result.code = (code answer).toNat ∧ result.toShows = shows) ∨
+    Remote.answerOf messages 2 "result" = none ∧
+      (Remote.answerOf messages 2 "error").isSome ∧ answer = .usage ∧ shows = {}
 
 /-- **The records a host's `sessions/list` returned**: it answered the call `done`, showing these
 records. -/
@@ -2093,15 +2324,11 @@ def Remote.Lists (code : Os.Answer → UInt32) (messages : List Value) (records 
 
 /-- **A host refused `serve` with a usage answer**: it did not shake hands, and its command exited
 with the usage answer's status, 2, as the command line of a linger from before `serve` answers a
-word it does not take, or its `serve` answered `initialize` with an error whose `data` is the usage
-answer, as one that speaks no version this linger does. -/
+word it does not take, or its `serve` answered `initialize` with an error, as one that speaks no
+version this linger does. -/
 @[expose]
 def Remote.Usage (messages : List Value) (status : UInt32) : Prop :=
-  ¬Remote.Shook messages ∧
-    (status = 2 ∨
-      ∃ error data,
-        Remote.answerOf messages 1 "error" = some error ∧
-          member? "data" error = some data ∧ member? "answer" data = some (.string "usage"))
+  ¬Remote.Shook messages ∧ (status = 2 ∨ (Remote.answerOf messages 1 "error").isSome)
 
 /-- What a host's `serve` told linger of its call. -/
 inductive Remote.Heard where
@@ -2114,24 +2341,28 @@ inductive Remote.Heard where
 
 /-- **A remote request is its host's, and its answer the host's, attributed**, of the call linger
 makes for a request at the session `name` with the standard input `input`, `call`, how a host's
-`serve` reads a method and its params, `parse`, how linger reads what a host's `serve` wrote and its
-command's exit status, `heard`, the answers' codes, `code`, what a command finds of a host's answer
-and what its result shows, `found`, the answer of what a command finds, `answerOf`, the lines a
-command says of what the host `host` said, `said`, and how a name or a line is made clean text,
-`clean`: the host reads the call as exactly the request it performs for that session
-(`Remote.asked`), none when there is none; linger reads an answer exactly when the host shook hands
-and answered the call with it, and a refusal exactly when the host refused `serve` with a usage
-answer; what the command finds answers exactly as the host answered; and the command says each line
-the host said, in order, as the host's: its name, then the line. -/
+`serve` reads a method and its params as a call, `reader`, the request it performs of a command
+line's call, `perform`, how linger reads what a host's `serve` wrote and its command's exit status,
+`heard`, the answers' codes, `code`, what a command finds of a host's answer and what its result
+shows, `found`, the answer of what a command finds, `answerOf`, the lines a command says of what the
+host `host` said, `said`, and how a name or a line is made clean text, `clean`: the host reads the
+call as exactly the request it performs for that session (`Remote.asked`), the request of the
+command line's call (`Method.call?`) it reads, none when there is none; linger reads an answer
+exactly when the host shook hands and answered the call with it, and a refusal exactly when the host
+refused `serve` with a usage answer; what the command finds answers exactly as the host answered;
+and the command says each line the host said, in order, as the host's: its name, then the line. -/
 @[expose]
 def Remote.Exact (call : Api.Request → String → List UInt8 → Option (String × Value))
-    (parse : String → Value → Option (Api.Request × List UInt8))
+    (reader : FromValue Method) (perform : Call → Except String (Api.Request × List UInt8))
     (heard : List Value → UInt32 → Remote.Heard) (code : Os.Answer → UInt32)
     (found : Os.Answer → Shows → Api.Found) (answerOf : Api.Found → Os.Answer)
     (said : String → Shows → List String) (clean : String → String) (request : Api.Request)
     (name : String) (input : List UInt8) (messages : List Value) (status : UInt32)
     (answer : Os.Answer) (shows : Shows) (host : String) : Prop :=
-  (call request name input).bind (fun called => parse called.1 called.2) =
+  (call request name input).bind
+        (fun called =>
+          ((reader.fromValue? (.table #[called])).toOption.bind Method.call?).bind fun read =>
+            (perform read).toOption) =
       Remote.asked request name input ∧
     (heard messages status = .answered answer shows ↔
       Remote.Shook messages ∧ Remote.Answered code messages answer shows) ∧
@@ -2187,7 +2418,7 @@ def Remote.Relays (relay : Id → Value → List Session.Wire.Msg) (keys : Id �
         Session.Wire.shown (stream.flatMap fun update => relay id (Remote.output update.1)) =
           (stream.map (·.2)).flatten) ∧
     (∀ params,
-      member? "subscription" params = some id.json →
+      member? "subscription" params = some id.value →
         (member? "closed" params).isSome → ∃ m ∈ relay id (Remote.output params), m.ends = true) ∧
     Carries id typed (keys id typed)
 
@@ -2350,7 +2581,7 @@ def Fault.Contained {V S P B σ : Type}
             told (serve s (.sampled rows)).1 = some was ∧
             latest (serve s (.sampled rows)).1 = some rows ∧
             ∀ params,
-              Serve.Effect.send (.notify "sessions/changed" params) ∈ (serve s .writable).2 →
+              Serve.Effect.notify "sessions/changed" params ∈ (serve s .writable).2 →
                 ∃ records gone,
                   params = Serve.update id records gone ∧
                     ∀ key,

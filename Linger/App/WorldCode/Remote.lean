@@ -85,7 +85,7 @@ private def answerTo (talk : Command.Talk) (n : Int) : IO (Option ExactJSON.Valu
       return none
     | some line =>
       if let some message := readLine line then
-        if (member? "id" message).bind Id.of == some (.number n) then
+        if (member? "id" message).bind ExactJSON.RPC.RequestId.of? == some (.integer n) then
           return some message
   return none
 
@@ -181,22 +181,22 @@ private def tell (lock : Std.Mutex Unit) (ours : UInt32) (messages : List Linger
 request's and then its stream's `closed`, until the host's output ends; a stream that ends without
 ending the attach tells the client its connection was lost. -/
 private def relayDown (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id : Id)
-    (final : IO.Ref (Option ExactJSON.Value)) : IO Unit := do
+    (final : IO.Ref (Option (String × ExactJSON.Value))) : IO Unit := do
   let mut ended := false
   repeat
     let some line ← talk.line | break
     let some message := readLine line | continue
-    if (member? "id" message).bind Id.of == some id then
-      match member? "result" message, (member? "error" message).bind (member? "data") with
+    if (member? "id" message).bind ExactJSON.RPC.RequestId.of? == some id then
+      match member? "result" message, member? "error" message with
       | some result, _ =>
-        final.set (some result)
-      | none, some data =>
-        final.set (some data)
+        final.set (some ("result", result))
+      | none, some error =>
+        final.set (some ("error", error))
       | none, none =>
         pure ()
     if member? "method" message == some (.string "session/output") then
       if let some closed := (member? "params" message).bind (member? "closed") then
-        final.set (some closed)
+        final.set (some ("result", closed))
     let frames := Serve.Remote.relay id message
     if !frames.isEmpty && !ended then
       tell lock ours frames
@@ -249,8 +249,8 @@ def bridge (transport : Linger.Target.Remote.Transport) (terminal : Bool) (clien
     unless Serve.Remote.shook [hello] do
       return .error (← finish talk [hello])
     let (ours, theirs) ← socketPair
-    let id : Id := .number 2
-    let final ← IO.mkRef (none : Option ExactJSON.Value)
+    let id : Id := .integer 2
+    let final ← IO.mkRef (none : Option (String × ExactJSON.Value))
     let lock ← Std.Mutex.new ()
     let down ← IO.asTask (relayDown talk lock ours id final) .dedicated
     let up ← IO.asTask (relayUp talk lock ours id name command) .dedicated
@@ -267,7 +267,7 @@ def bridge (transport : Linger.Target.Remote.Transport) (terminal : Bool) (clien
       let status ← talk.finish
       let answered :=
         match ← final.get with
-        | some value => [hello, .table #[("id", id.json), ("result", value)]]
+        | some (key, value) => [hello, .table #[("id", id.value), (key, value)]]
         | none => [hello]
       return { heard := Serve.Remote.heard answered status, errors := errorLines (← talk.errors) }
     return .ok { fd := theirs, join }

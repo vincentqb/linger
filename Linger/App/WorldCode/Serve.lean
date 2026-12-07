@@ -77,7 +77,7 @@ private structure Shared where
   /-- The connection's state. -/
   state : State := State.init
   /-- The messages waiting to be written, in order. -/
-  outbox : List Outgoing := []
+  outbox : List ExactJSON.Value := []
   /-- How many requests are being performed. -/
   inFlight : Nat := 0
   /-- Whether a sampler runs. -/
@@ -100,7 +100,7 @@ private structure Shared where
 
 /-- Write one message, its line (`Serve.line`): JSON text, which holds no C0 control, DEL, C1
 control, U+2028 or U+2029 as itself (`render_no_control`), then a newline. -/
-private def emit (out : Outgoing) : IO Unit := writeAll stdoutFd (Serve.line out).toUTF8
+private def emit (out : ExactJSON.Value) : IO Unit := writeAll stdoutFd (Serve.line out).toUTF8
 
 /-- Ask the daemon of the watch under `key` for its `info`, on the watch's connection, unless a
 request waits there for its answer already: the answer wakes the watcher, after the output that came
@@ -124,21 +124,17 @@ private def askWatcher (key : Id) : Std.AtomicT Shared IO Unit := do
 /-- Step the connection with `ev`, queue what the step writes, wake the watcher of each watch the
 step closed, and give back what it performs, each with the client it performs it as. -/
 private def stepShared (ev : Event) :
-    Std.AtomicT Shared IO (List (Id × String × Api.Request × List UInt8 × String)) := do
+    Std.AtomicT Shared IO (List (Asker × String × Api.Request × List UInt8 × String)) := do
   let shared ← get
   let (state, effects) := step shared.state ev
-  let sent : List Outgoing :=
-    effects.filterMap fun (effect : Effect) =>
-      match effect with
-      | .send out => some out
-      | .perform .. | .relay .. => none
+  let sent : List ExactJSON.Value := effects.filterMap Effect.line?
   -- a relay goes on the connection its attach registered, which stays open while it is written
   let relays : List (UInt32 × List Linger.Session.Wire.Msg) :=
     effects.filterMap fun (effect : Effect) =>
       match effect with
       | .relay key messages =>
         (shared.watchers.lookup key).map fun (entry : UInt32 × Bool) => (entry.1, messages)
-      | .send _ | .perform .. => none
+      | _ => none
   set
       { shared with
         state, outbox := shared.outbox ++ sent, relays := shared.relays ++ relays
@@ -150,8 +146,8 @@ private def stepShared (ev : Event) :
       askWatcher key
   return effects.filterMap fun (effect : Effect) =>
       match effect with
-      | .perform id method request bytes client => some (id, method, request, bytes, client)
-      | .send _ | .relay .. => none
+      | .perform asker method request bytes client => some (asker, method, request, bytes, client)
+      | _ => none
 
 /-- What a result shows of what a request shows, of how a session it found ended (`endingRecord`)
 and of what it said (`said`): a capture's bytes in base64, `data`; a listing's records, `records`,
@@ -193,10 +189,7 @@ private def writer (conn : Std.Mutex Shared) (wake : Std.Condvar) : IO Unit := d
                 else
                   let (state, effects) := step s.state ev
                   set { s with state }
-                  return effects.findSome? fun (effect : Effect) =>
-                      match effect with
-                      | .send out => some out
-                      | .perform .. | .relay .. => none
+                  return effects.findSome? Effect.line?
               | none =>
                 return none)
     match next with
@@ -570,18 +563,20 @@ private def followAttach (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.C
 
 /-- Perform a request as the command line does but as the client `client`, whose name a session it
 starts records as its starter (`Api.Env.client`), with `bytes` for its standard input and what it
-says kept for its result, and queue its result: the answer it found, what it shows, how a
-session it found ended, and what it said. A `sessions/subscribe`'s listing is the table its
-subscriber first holds, and starts the sampler when none runs. -/
-private def answer (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
+says kept for its result, and hand the step its result, for what `asker` names: the answer it
+found, what it shows, how a session it found ended, and what it said. A watch's and an attach's
+requests are followed instead, their subscriptions answering them. A `sessions/subscribe`'s
+listing is the table its subscriber first holds, and starts the sampler when none runs. -/
+private def answer (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (asker : Asker)
     (method : String) (request : Api.Request) (bytes : List UInt8) (client : String) : IO Unit := do
   let env := { env with client }
-  if method = "session/screen" ∨ method = "session/history" then
-    followWatch env conn wake id method request
-    return
-  if method = "session/attach" then
-    followAttach env conn wake id request
-    return
+  if let .stream id := asker then
+    if method = "session/screen" ∨ method = "session/history" then
+      followWatch env conn wake id method request
+      return
+    if method = "session/attach" then
+      followAttach env conn wake id request
+      return
   let said ← IO.mkRef ({} : Log String)
   let env :=
     { env with
@@ -591,11 +586,9 @@ private def answer (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar
   let members := shows reply.shown reply.found (← said.get)
   let start ←
     conn.atomically do
-        modify fun s =>
-            { s with
-              outbox := s.outbox ++ [.result id (Serve.result reply.found members)]
-              inFlight := s.inFlight - 1 }
-        if method = "sessions/subscribe" then
+        modify fun s => { s with inFlight := s.inFlight - 1 }
+        discard <| stepShared (.answered asker reply.found members)
+        if let .stream id := asker then
           if let .rows _ rows := reply.shown then
             discard <| stepShared (.opened id (Serve.records rows))
           let s ← get
@@ -625,7 +618,7 @@ def run (env : Api.Env) : IO Api.Found := do
       let (next, ended) := lines.feed chunk.toList
       lines := next
       for line in ended do
-        let message := line.message
+        let read := line.read
         -- room for what the line asks: the requests performed and the messages waiting below
         -- their cap
         let (performs, relays) ←
@@ -636,15 +629,15 @@ def run (env : Api.Env) : IO Api.Found := do
               (do
                 if (← get).broken then
                   return ([], [])
-                let performs ← stepShared (.received message)
+                let performs ← stepShared (.received read)
                 let relays := (← get).relays
                 modify fun s =>
                     { s with
                       inFlight := s.inFlight + performs.length, relays := [] }
                 return (performs, relays))
         wake.notifyAll
-        for (id, method, request, bytes, client) in performs do
-          discard <| IO.asTask (answer env conn wake id method request bytes client) .dedicated
+        for (asker, method, request, bytes, client) in performs do
+          discard <| IO.asTask (answer env conn wake asker method request bytes client) .dedicated
         -- an attach's keys and size, in order, on the connection its attach keeps open for them
         for (fd, messages) in relays do
           try

@@ -5,6 +5,7 @@ public import Linger.App.CoreCode.Commands
 public import Linger.App.CoreCode.Entry
 public import Linger.App.CoreCode.Fields
 public import Linger.App.CoreCode.Serve
+public import Linger.App.CoreCode.Codec
 public import Linger.App.CoreCode.Wait
 public import Linger.Display.CoreCode.Listing
 public import Linger.Import.CoreCode.Resurrect
@@ -198,71 +199,47 @@ theorem commands_minimal_rejects_aliased :
   have short : "a" = word := unique "a" (by decide)
   exact absurd (long.trans short.symm) (by decide)
 
-theorem serve_renders_api (method : String) (params : ExactJSON.Value) (request : App.Api.Request)
-    (bytes : List UInt8) (found : App.Api.Found) (shows : App.Serve.Shows) :
-    (App.Serve.parse method params = some (request, bytes) ↔
-        ∃ call : App.Serve.Call,
-          call.method = method ∧
-            call.params = params ∧
-            App.Api.parse call.words = some request ∧ call.input = some bytes) ∧
-      (App.Serve.parse method params = some (request, bytes) →
-        (App.Serve.methods.lookup method).map (·.1) = some request.op) ∧
+theorem serve_renders_api (call : App.Serve.Call) (request : App.Api.Request) (bytes : List UInt8)
+    (found : App.Api.Found) (shows : App.Serve.Shows) :
+    (App.Serve.Call.request? call = .ok (request, bytes) ↔
+        App.Api.parse call.words = some request ∧ call.input = some bytes) ∧
+      (App.Serve.Call.request? call = .ok (request, bytes) →
+        (App.Serve.methods.lookup call.method).map (·.1) = some request.op) ∧
       App.Serve.result found shows =
         App.Serve.Result.json
           { toShows := shows, answer := App.Serve.answerName (App.Api.answer found),
             code := (App.Api.answer found).code.toNat } :=
-  ⟨App.Serve.parse_iff method params request bytes, App.Serve.parse_op,
+  ⟨App.Serve.Call.request?_iff call request bytes, App.Serve.Call.request?_op,
     App.Serve.result_eq found shows⟩
 
 theorem serve_renders_api_rejects_crossed :
-    ¬∀ (method : String) (params : ExactJSON.Value) (request : App.Api.Request) (bytes : List UInt8)
+    ¬∀ (call : App.Serve.Call) (request : App.Api.Request) (bytes : List UInt8)
         (found : App.Api.Found) (shows : App.Serve.Shows),
-        ((fun (method : String) (params : ExactJSON.Value) =>
-                  App.Serve.parse (if method = "session/detach" then "session/kill" else method)
-                    params)
-                method params =
-              some (request, bytes) ↔
-            ∃ call : App.Serve.Call,
-              call.method = method ∧
-                call.params = params ∧
-                App.Api.parse call.words = some request ∧ call.input = some bytes) ∧
-          ((fun (method : String) (params : ExactJSON.Value) =>
-                  App.Serve.parse (if method = "session/detach" then "session/kill" else method)
-                    params)
-                method params =
-              some (request, bytes) →
-            (App.Serve.methods.lookup method).map (·.1) = some request.op) ∧
+        ((fun (call : App.Serve.Call) => App.Serve.Call.request? call.crossed) call =
+              .ok (request, bytes) ↔
+            App.Api.parse call.words = some request ∧ call.input = some bytes) ∧
+          ((fun (call : App.Serve.Call) => App.Serve.Call.request? call.crossed) call =
+              .ok (request, bytes) →
+            (App.Serve.methods.lookup call.method).map (·.1) = some request.op) ∧
           App.Serve.result found shows =
             App.Serve.Result.json
               { toShows := shows, answer := App.Serve.answerName (App.Api.answer found),
                 code := (App.Api.answer found).code.toNat } := by
   intro h
   -- `session/detach x` would take `kill x`'s request
-  have crossed :=
-    (h "session/detach" (App.Serve.Named.json ⟨"x"⟩) (.kill "x") [] .done {}).1.mp
-      (by
-        simp [App.Serve.parse_read (App.Serve.read_kill ⟨"x"⟩)]; decide)
-  obtain ⟨call, methodIs, paramsAre, parsed, -⟩ := crossed
-  cases call with
-  | detach p =>
-    obtain ⟨name⟩ := p
-    have named : name = "x" := by
-      simpa [App.Serve.Call.params, App.Serve.Named.json] using paramsAre
-    subst named
-    revert parsed
-    decide
-  | _ => simp [App.Serve.Call.method] at methodIs
+  have killed : App.Serve.Call.request? (.kill ⟨"x"⟩) = .ok (.kill "x", []) :=
+    (App.Serve.Call.request?_iff _ _ _).mpr ⟨by decide, rfl⟩
+  have crossed := (h (.detach ⟨"x"⟩) (.kill "x") [] .done {}).1.mp killed
+  revert crossed
+  decide
 
 theorem serve_renders_api_rejects_outside :
-    ¬∀ (method : String) (params : ExactJSON.Value) (request : App.Api.Request) (bytes : List UInt8)
+    ¬∀ (call : App.Serve.Call) (request : App.Api.Request) (bytes : List UInt8)
         (found : App.Api.Found) (shows : App.Serve.Shows),
-        (App.Serve.parse method params = some (request, bytes) ↔
-            ∃ call : App.Serve.Call,
-              call.method = method ∧
-                call.params = params ∧
-                App.Api.parse call.words = some request ∧ call.input = some bytes) ∧
-          (App.Serve.parse method params = some (request, bytes) →
-            (App.Serve.methods.lookup method).map (·.1) = some request.op) ∧
+        (App.Serve.Call.request? call = .ok (request, bytes) ↔
+            App.Api.parse call.words = some request ∧ call.input = some bytes) ∧
+          (App.Serve.Call.request? call = .ok (request, bytes) →
+            (App.Serve.methods.lookup call.method).map (·.1) = some request.op) ∧
           (fun (_ : App.Api.Found) (shows : App.Serve.Shows) =>
                 App.Serve.Result.json { toShows := shows, answer := "done", code := 0 })
               found shows =
@@ -271,107 +248,154 @@ theorem serve_renders_api_rejects_outside :
                 code := (App.Api.answer found).code.toNat } := by
   intro h
   -- a request that found no session would answer that it did what was asked
-  have := (h "" .null .serve [] .missing {}).2.2
+  have := (h (.kill ⟨"x"⟩) .serve [] .missing {}).2.2
   simp [App.Serve.Result.json, App.Serve.answerName, App.Api.answer, App.Api.Found.answer] at this
 
-theorem serve_refuses_params (s : App.Serve.State) (version : String) (id : App.Serve.Id)
-    (method : String) (params : ExactJSON.Value) (ready : s.phase = .ready version)
-    (listed : (App.Serve.methods.lookup method).isSome = true)
-    (plain :
-      ¬(method = "session/resize" ∨ method = "session/detach") ∨
-        App.Serve.member? "subscription" params = none)
-    (undefined : ∀ call : App.Serve.Call, call.method = method → call.params ≠ params) :
-    App.Serve.step s (.received (.request id method params)) =
-      (s,
-        [.send
-            (.error (some id) (-32602) "invalid params"
-              (App.Serve.Result.json
-                { answer := App.Serve.answerName .usage,
-                  code := (Os.Answer.code .usage).toNat }))]) :=
-  App.Serve.step_refuses_params s version id method params ready listed plain undefined
+theorem methods_read :
+    @ExactJSON.LawfulValue App.Serve.Method ⟨App.Serve.Method.json⟩ App.Serve.Method.reader :=
+  App.Serve.Method.reader_lawful
 
-theorem serve_refuses_params_rejects_eager :
-    ¬∀ (s : App.Serve.State) (version : String) (id : App.Serve.Id) (method : String)
-        (params : ExactJSON.Value),
-        s.phase = .ready version →
-          (App.Serve.methods.lookup method).isSome = true →
-          (¬(method = "session/resize" ∨ method = "session/detach") ∨
-            App.Serve.member? "subscription" params = none) →
-          (∀ call : App.Serve.Call, call.method = method → call.params ≠ params) →
-          App.Serve.eager App.Serve.step s (.received (.request id method params)) =
-            (s,
-              [.send
-                  (.error (some id) (-32602) "invalid params"
-                    (App.Serve.Result.json
-                      { answer := App.Serve.answerName .usage,
-                        code := (Os.Answer.code .usage).toNat }))]) := by
-  intro h
-  -- an eager connection performs a request whatever its params, even ones `session/kill` does not
-  -- define
-  have :=
-    h { stage := .ready "1" } "1" (.number 1) "session/kill"
-      (.table #[("force", .boolean true), ("name", .string "x")]) rfl (by decide) (.inl (by decide))
-      (fun call methodIs paramsAre => by
-        cases call with
-        | kill p => simp [App.Serve.Call.params, App.Serve.Named.json] at paramsAre
-        | _ => simp [App.Serve.Call.method] at methodIs)
-  simp [App.Serve.eager] at this
+theorem methods_read_rejects_crossed :
+    ¬@ExactJSON.LawfulValue App.Serve.Method ⟨App.Serve.Method.json⟩
+        (App.Serve.Method.crossed App.Serve.Method.reader) := by
+  intro lawful
+  -- a reader that crosses `session/detach x` to `session/kill x` does not read detach's object as
+  -- detach
+  have own :=
+    (lawful.fromValue_iff (.«session/detach» (some "x") none)
+          (App.Serve.Method.json (.«session/detach» (some "x") none))).mpr
+      (lawful.view_toValue _)
+  have crossed :
+    (App.Serve.Method.crossed App.Serve.Method.reader).fromValue?
+        (App.Serve.Method.json (.«session/detach» (some "x") none)) =
+      .ok (.«session/kill» "x") := by
+    show
+      (match
+          App.Serve.Method.reader.fromValue?
+            (App.Serve.Method.json (.«session/detach» (some "x") none)) with
+        | .ok (.«session/detach» (some name) none) =>
+          (.ok (.«session/kill» name) : Except String App.Serve.Method)
+        | read => read) =
+        _
+    rw [App.Serve.Method.reader_json]
+  change
+    (App.Serve.Method.crossed App.Serve.Method.reader).fromValue?
+        (App.Serve.Method.json (.«session/detach» (some "x") none)) =
+      .ok (.«session/detach» (some "x") none) at own
+  rw [crossed] at own
+  cases own
 
-theorem serve_refuses_unread (s : App.Serve.State) (bytes : ByteArray) (e : ExactJSON.ReadError)
-    (refused : ExactJSON.Value.read Listing.depth bytes = .error e) :
-    App.Serve.decode bytes = .invalid none (some e.text) ∧
-      App.Serve.step s (.received (.invalid none (some e.text))) =
-        (s,
-          [.send
-              (.error none (-32700) "parse error"
-                (App.Serve.Result.json
-                  { answer := App.Serve.answerName .usage, code := (Os.Answer.code .usage).toNat,
-                    reason? := some e.text }))]) :=
-  ⟨App.Serve.decode_unread refused, App.Serve.step_unread s e.text⟩
-
-theorem serve_refuses_unread_rejects_unreasoned :
-    ¬∀ (s : App.Serve.State) (bytes : ByteArray) (e : ExactJSON.ReadError),
-        ExactJSON.Value.read Listing.depth bytes = .error e →
-          App.Serve.unreasoned App.Serve.decode bytes = .invalid none (some e.text) ∧
-            App.Serve.step s (.received (.invalid none (some e.text))) =
-              (s,
-                [.send
-                    (.error none (-32700) "parse error"
-                      (App.Serve.Result.json
-                        { answer := App.Serve.answerName .usage,
-                          code := (Os.Answer.code .usage).toNat, reason? := some e.text }))]) := by
-  intro h
-  -- the empty line is no JSON text, and its reason would go unsaid
-  obtain ⟨e, refused⟩ := App.Serve.read_empty_refused
-  have read := (h App.Serve.State.init _ e refused).1
-  simp [App.Serve.unreasoned, App.Serve.decode_unread refused] at read
-
-theorem serve_reads_any_spelling (bytes : ByteArray) (v : ExactJSON.Value)
-    (read : ExactJSON.Value.read Listing.depth bytes = .ok v) :
-    App.Serve.decode bytes = App.Serve.decode (ExactJSON.Value.render v).toUTF8 :=
-  App.Serve.decode_read read
+theorem serve_reads_any_spelling (bytes : ByteArray) :
+    App.Serve.readLine bytes = ExactJSON.Value.read Listing.depth bytes :=
+  App.Serve.readLine_eq bytes
 
 theorem serve_reads_any_spelling_rejects_strict :
-    ¬∀ (bytes : ByteArray) (v : ExactJSON.Value),
-        ExactJSON.Value.read Listing.depth bytes = .ok v →
-          (fun (bytes : ByteArray) =>
-                if (ExactJSON.Value.readCanonical Listing.depth bytes).isOk then
-                  App.Serve.decode bytes
-                else App.Serve.Message.invalid none (some "not canonical"))
-              bytes =
-            (fun (bytes : ByteArray) =>
-                if (ExactJSON.Value.readCanonical Listing.depth bytes).isOk then
-                  App.Serve.decode bytes
-                else App.Serve.Message.invalid none (some "not canonical"))
-              (ExactJSON.Value.render v).toUTF8 := by
+    ¬∀ (bytes : ByteArray),
+        (fun (bytes : ByteArray) => ExactJSON.Value.readCanonical Listing.depth bytes) bytes =
+          ExactJSON.Value.read Listing.depth bytes := by
   intro h
-  -- ` 1`, a space before the integer 1, is JSON that is not canonical: a strict reader refuses it,
-  -- and reads its canonical text, `1`, as JSON that is no request
-  have spelled := h _ _ App.Serve.read_spaced_one
+  -- ` 1`, a space before the integer 1, is JSON that is not canonical: a strict reader refuses it
+  have spelled := h " 1".toUTF8
   dsimp only at spelled
-  rw [ite_eq_right (Bool.ne_true_of_eq_false App.Serve.readCanonical_spaced_one),
-    ite_eq_left App.Serve.readCanonical_one, App.Serve.decode_one] at spelled
-  cases spelled
+  have strict := App.Serve.readCanonical_spaced_one
+  rw [spelled, App.Serve.read_spaced_one] at strict
+  cases strict
+
+theorem serve_refuses_unread (s : App.Serve.State)
+    (read : Except ExactJSON.ReadError ExactJSON.Value)
+    (none : App.Serve.Calls App.Serve.Method.reader read = []) :
+    App.Serve.step s (.received read) =
+      (s,
+        (App.Serve.respondIn App.Serve.Method.reader read []).toList.map
+          App.Serve.Effect.respond) := App.Serve.refuses_unread s read none
+
+theorem serve_refuses_unread_rejects_dataless :
+    ¬∀ (s : App.Serve.State) (read : Except ExactJSON.ReadError ExactJSON.Value),
+        App.Serve.Calls App.Serve.Method.reader read = [] →
+          App.Serve.dataless App.Serve.step s (.received read) =
+            (s,
+              (App.Serve.respondIn App.Serve.Method.reader read []).toList.map
+                App.Serve.Effect.respond) := by
+  intro h
+  -- a text that is no JSON gets the parse error with its data, where reading stopped and why
+  have := h App.Serve.State.init (.error ⟨0, "x"⟩) (App.Serve.Calls_error _ _)
+  rw [App.Serve.respondIn_error] at this
+  simp [App.Serve.dataless, ExactJSON.RPC.response, ExactJSON.RPC.Error.value,
+    ExactJSON.RPC.parseError] at this
+
+theorem serve_responds (s : App.Serve.State) (read : Except ExactJSON.ReadError ExactJSON.Value)
+    (results : Nat → App.Api.Found × App.Serve.Shows) (order : List Nat)
+    (asks :
+      ∀ (id : App.Serve.Id) (method : String) (request : App.Api.Request) (input : List UInt8)
+        (client : String),
+        App.Serve.Effect.perform (.stream id) method request input client ∉
+          (App.Serve.step s (.received read)).2)
+    (answering : order.Perm (App.Serve.tickets (App.Serve.step s (.received read)).2)) :
+    ∃ answers : List (Except ExactJSON.RPC.Error ExactJSON.Value),
+      answers.length = (App.Serve.Calls App.Serve.Method.reader read).length ∧
+        ((App.Serve.tickets (App.Serve.step s (.received read)).2).map fun ticket =>
+              (.ok (App.Serve.result (results ticket).1 (results ticket).2) :
+                Except ExactJSON.RPC.Error ExactJSON.Value)).Sublist
+          answers ∧
+        App.Serve.Responses App.Serve.step s read results order =
+          (App.Serve.respondIn App.Serve.Method.reader read answers).toList :=
+  App.Serve.responds s read results order asks answering
+
+theorem serve_responds_rejects_one_by_one :
+    ¬∀ (s : App.Serve.State) (read : Except ExactJSON.ReadError ExactJSON.Value)
+        (results : Nat → App.Api.Found × App.Serve.Shows) (order : List Nat),
+        (∀ (id : App.Serve.Id) (method : String) (request : App.Api.Request) (input : List UInt8)
+            (client : String),
+            App.Serve.Effect.perform (.stream id) method request input client ∉
+              (App.Serve.oneByOne App.Serve.step s (.received read)).2) →
+          order.Perm (App.Serve.tickets (App.Serve.oneByOne App.Serve.step s (.received read)).2) →
+          ∃ answers : List (Except ExactJSON.RPC.Error ExactJSON.Value),
+            answers.length = (App.Serve.Calls App.Serve.Method.reader read).length ∧
+              ((App.Serve.tickets (App.Serve.oneByOne App.Serve.step s (.received read)).2).map
+                    fun ticket =>
+                    (.ok (App.Serve.result (results ticket).1 (results ticket).2) :
+                      Except ExactJSON.RPC.Error ExactJSON.Value)).Sublist
+                answers ∧
+              App.Serve.Responses (App.Serve.oneByOne App.Serve.step) s read results order =
+                (App.Serve.respondIn App.Serve.Method.reader read answers).toList := by
+  intro h
+  -- a batch of two values that are no requests gets one array of two errors, where answering
+  -- each as a line of its own writes two responses
+  have unasked : ∀ n : Int, ExactJSON.RPC.request? (.integer n) = none := fun _ => rfl
+  have single : ∀ (n : Int) items, (ExactJSON.Value.integer n) ≠ .array items := fun _ _ => by simp
+  have one :
+    ∀ n : Int,
+      App.Serve.step App.Serve.State.init (.received (.ok (.integer n))) =
+        (App.Serve.State.init,
+          [.respond (ExactJSON.RPC.response .null (.error ExactJSON.RPC.invalidRequest))]) := by
+    intro n
+    rw [App.Serve.refuses_unread _ _
+        (App.Serve.Calls_invalid App.Serve.Method.reader (unasked n) (single n)),
+      App.Serve.respondIn_single App.Serve.Method.reader (single n),
+      App.Serve.respondTo_invalid App.Serve.Method.reader (unasked n)]
+    rfl
+  have stepped :
+    App.Serve.oneByOne App.Serve.step App.Serve.State.init
+        (.received (.ok (.array #[.integer 1, .integer 2]))) =
+      (App.Serve.State.init,
+        [.respond (ExactJSON.RPC.response .null (.error ExactJSON.RPC.invalidRequest)),
+          .respond (ExactJSON.RPC.response .null (.error ExactJSON.RPC.invalidRequest))]) := by
+    simp [App.Serve.oneByOne, one]
+  obtain ⟨answers, -, -, same⟩ :=
+    h App.Serve.State.init (.ok (.array #[.integer 1, .integer 2])) (fun _ => (.done, {})) []
+      (fun _ _ _ _ _ held => by
+        rw [stepped] at held
+        simp at held)
+      (by
+        rw [stepped]
+        simp [App.Serve.tickets])
+  have counted := congrArg List.length same
+  simp only [App.Serve.Responses, List.foldl_nil, stepped, App.Serve.responses] at counted
+  have short :=
+    App.Serve.toList_short
+      (App.Serve.respondIn App.Serve.Method.reader (.ok (.array #[.integer 1, .integer 2])) answers)
+  simp at counted
+  omega
 
 /-- An object's text opens with `{`. -/
 theorem render_table_head (members : List (String × ExactJSON.Value)) :
@@ -482,48 +506,39 @@ theorem chooser_same_list_rejects_own :
   simp [App.Serve.records, Linger.Display.Listing.records] at names
 
 theorem serve_negotiated (s : App.Serve.State) (ev : App.Serve.Event) :
-    App.Serve.Negotiated App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
-      App.Serve.State.watching App.Serve.step s ev := by
-  unfold App.Serve.Negotiated
-  exact
-    ⟨App.Serve.init_phase, App.Serve.step_negotiating s ev, App.Serve.step_ready s ev,
-      App.Serve.step_welcome s ev, fun id method params received => by
-      subst received
-      exact App.Serve.step_answers s id method params, App.Serve.step_notify_open s ev,
-      App.Serve.step_relays_open s ev, App.Serve.step_opens s ev, fun id version ready received =>
-      by
-      subst received
-      exact App.Serve.subscribe_opens s id version ready,
-      fun id asked version ready subscribed received => by
-      subst received
-      exact App.Serve.unsubscribe_closes s id asked version ready subscribed,
-      App.Serve.step_watch_opens s ev, fun id asked version ready held received => by
-      subst received
-      exact App.Serve.unsubscribe_closes_watch s id asked version ready held⟩
+    App.Serve.Negotiated App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+      App.Serve.State.subscription App.Serve.State.watching App.Serve.step s ev :=
+  App.Serve.negotiated s ev
 
 theorem serve_negotiated_rejects_eager :
     ¬∀ (s : App.Serve.State) (ev : App.Serve.Event),
-        App.Serve.Negotiated App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
-          App.Serve.State.watching (App.Serve.eager App.Serve.step) s ev := by
+        App.Serve.Negotiated App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+          App.Serve.State.subscription App.Serve.State.watching (App.Serve.eager App.Serve.step) s
+          ev := by
   intro h
   -- a fresh connection would answer `sessions/list` before its handshake
   have heard :=
-    h App.Serve.State.init (.received (.request (.number 1) "sessions/list" (.table #[])))
+    h App.Serve.State.init
+      (.received (.ok (App.Serve.request (.integer 1) "sessions/list" (.table #[]))))
   unfold App.Serve.Negotiated at heard
-  have := heard.2.1 (fun _ ready => by simp [App.Serve.State.init, App.Serve.State.phase] at ready)
-  simp [App.Serve.eager, App.Serve.Effect.Negotiating, App.Serve.welcome,
+  have negotiating :=
+    heard.2.1 (fun _ ready => by simp [App.Serve.State.init, App.Serve.State.phase] at ready)
+  simp only [App.Serve.eager, App.Serve.request?_request] at negotiating
+  have := negotiating _ (List.mem_singleton.mpr rfl)
+  simp [App.Serve.Effect.Negotiating, App.Serve.results_response, App.Serve.welcome,
     App.Serve.Welcome.json] at this
 
 theorem serve_negotiated_rejects_chatty :
     ¬∀ (s : App.Serve.State) (ev : App.Serve.Event),
-        App.Serve.Negotiated App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
-          App.Serve.State.watching (App.Serve.chatty App.Serve.step) s ev := by
+        App.Serve.Negotiated App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+          App.Serve.State.subscription App.Serve.State.watching (App.Serve.chatty App.Serve.step) s
+          ev := by
   intro h
   -- a ready connection with no subscription open would notify each time its writer is free
   have heard := h ({ stage := .ready "1" } : App.Serve.StateRec) .writable
   unfold App.Serve.Negotiated at heard
   have :=
-    heard.2.2.2.2.2.1 (.send (.notify "sessions/changed" (.table #[]))) (by simp [App.Serve.chatty])
+    heard.2.2.2.2.2.1 (.notify "sessions/changed" (.table #[])) (by simp [App.Serve.chatty])
       "sessions/changed" (.table #[]) rfl
   obtain ⟨id, names, -⟩ := this
   simp [App.Serve.member?] at names
@@ -536,13 +551,13 @@ theorem version_one_source (s : App.Serve.State) (id : App.Serve.Id) (asked : Ap
           toString Session.Build.number ++
           " serve " ++
           App.Serve.protocolVersion ∧
-      (App.Serve.step s (.received (.request id "initialize" asked.json))).2 =
-        [.send
-            (.result id
-              (App.Serve.welcome asked.protocolVersion Terminal.Mediation.versionNumber
-                Session.Build.number))] := by
-  refine ⟨App.Commands.versionLine_eq, ?_⟩
-  rw [App.Serve.step_initialize s id asked fresh spoken named]
+      (App.Serve.step s (.received (.ok (App.Serve.request id "initialize" asked.json)))).2 =
+        [.respond
+            (ExactJSON.RPC.response id
+              (.ok
+                (App.Serve.welcome asked.protocolVersion Terminal.Mediation.versionNumber
+                  Session.Build.number)))] :=
+  ⟨App.Commands.versionLine_eq, App.Serve.step_initialize s id asked fresh spoken named⟩
 
 theorem version_one_source_rejects_hardcoded :
     ¬∀ (s : App.Serve.State) (id : App.Serve.Id) (asked : App.Serve.Initialize),
@@ -556,87 +571,100 @@ theorem version_one_source_rejects_hardcoded :
                 toString Session.Build.number ++
                 " serve " ++
                 App.Serve.protocolVersion ∧
-            (App.Serve.step s (.received (.request id "initialize" asked.json))).2 =
-              [.send
-                  (.result id
-                    (App.Serve.welcome asked.protocolVersion Terminal.Mediation.versionNumber
-                      Session.Build.number))] := by
+            (App.Serve.step s (.received (.ok (App.Serve.request id "initialize" asked.json)))).2 =
+              [.respond
+                  (ExactJSON.RPC.response id
+                    (.ok
+                      (App.Serve.welcome asked.protocolVersion Terminal.Mediation.versionNumber
+                        Session.Build.number)))] := by
   intro h
   -- a line that writes its build by hand names build 241, which this binary is not
   exact
     App.Commands.hardcoded_ne
-      (h App.Serve.State.init (.number 1)
+      (h App.Serve.State.init (.integer 1)
           { capabilities? := none, clientInfo := { name := "leanvim", version? := none },
             protocolVersion := "1" }
           App.Serve.init_phase (by simp [App.Serve.versions, App.Serve.protocolVersion])
           App.Serve.clientName_leanvim).1
 
 theorem serve_performs_as_client (s : App.Serve.State) (ev : App.Serve.Event) :
-    (∀ (id : App.Serve.Id) (method : String) (request : App.Api.Request) (input : List UInt8)
+    (∀ (asker : App.Serve.Asker) (method : String) (request : App.Api.Request) (input : List UInt8)
         (client : String),
-        App.Serve.Effect.perform id method request input client ∈ (App.Serve.step s ev).2 →
+        App.Serve.Effect.perform asker method request input client ∈ (App.Serve.step s ev).2 →
           client = App.Serve.State.client s) ∧
       (App.Serve.State.client (App.Serve.step s ev).1 = App.Serve.State.client s ∨
-        ∃ (id : App.Serve.Id) (asked : App.Serve.Initialize),
+        ∃ (v : ExactJSON.Value) (id : App.Serve.Id) (params : ExactJSON.Value) (capabilities :
+          Option App.Serve.NoParams) (clientInfo : App.Serve.Info) (version : String),
           s.phase = .fresh ∧
-            ev = .received (.request id "initialize" asked.json) ∧
-            App.Serve.ClientName asked.clientInfo.name ∧
-            App.Serve.State.client (App.Serve.step s ev).1 = asked.clientInfo.name) ∧
-      ∀ (id : App.Serve.Id) (asked : App.Serve.Initialize),
+            ev = .received (.ok v) ∧
+            ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
+            App.Serve.Method.reader.fromValue? (.table #[("initialize", params)]) =
+              .ok (.initialize capabilities clientInfo version) ∧
+            App.Serve.ClientName clientInfo.name ∧
+            App.Serve.State.client (App.Serve.step s ev).1 = clientInfo.name) ∧
+      ∀ (v : ExactJSON.Value) (id : App.Serve.Id) (params : ExactJSON.Value)
+        (capabilities : Option App.Serve.NoParams) (clientInfo : App.Serve.Info) (version : String),
         s.phase = .fresh →
-          ev = .received (.request id "initialize" asked.json) →
-          ¬App.Serve.ClientName asked.clientInfo.name →
+          ev = .received (.ok v) →
+          ExactJSON.RPC.request? v = some (some id, "initialize", params) →
+          App.Serve.Method.reader.fromValue? (.table #[("initialize", params)]) =
+            .ok (.initialize capabilities clientInfo version) →
+          ¬App.Serve.ClientName clientInfo.name →
           App.Serve.step s ev =
             (s,
-              [.send
-                  (.error (some id) (-32602) "invalid params"
-                    (App.Serve.Result.json
-                      { answer := App.Serve.answerName .usage,
-                        code := (Os.Answer.code .usage).toNat,
-                        reason? := some App.Serve.unclean }))]) :=
-  ⟨fun id method request input client sent =>
-    App.Serve.step_performs_client s ev id method request input client sent,
-    App.Serve.step_client s ev, fun id asked fresh heard dirty => by
-    subst heard
-    exact App.Serve.step_unclean s id asked fresh dirty⟩
+              [.respond
+                  (ExactJSON.RPC.response id
+                    (.error (ExactJSON.RPC.invalidParams App.Serve.unclean)))]) :=
+  ⟨App.Serve.performs_client s ev, App.Serve.client_after s ev,
+    fun v id params capabilities clientInfo version fresh happened asked read dirty => by
+    subst happened
+    exact
+      App.Serve.step_unclean s v id params capabilities clientInfo version fresh asked read dirty⟩
 
 theorem serve_performs_as_client_rejects_cli :
     ¬∀ (s : App.Serve.State) (ev : App.Serve.Event),
-        (∀ (id : App.Serve.Id) (method : String) (request : App.Api.Request) (input : List UInt8)
-            (client : String),
-            App.Serve.Effect.perform id method request input client ∈
+        (∀ (asker : App.Serve.Asker) (method : String) (request : App.Api.Request)
+            (input : List UInt8) (client : String),
+            App.Serve.Effect.perform asker method request input client ∈
                 (App.Serve.asCli App.Serve.step s ev).2 →
               client = App.Serve.State.client s) ∧
           (App.Serve.State.client (App.Serve.asCli App.Serve.step s ev).1 =
               App.Serve.State.client s ∨
-            ∃ (id : App.Serve.Id) (asked : App.Serve.Initialize),
+            ∃ (v : ExactJSON.Value) (id : App.Serve.Id) (params : ExactJSON.Value) (capabilities :
+              Option App.Serve.NoParams) (clientInfo : App.Serve.Info) (version : String),
               s.phase = .fresh ∧
-                ev = .received (.request id "initialize" asked.json) ∧
-                App.Serve.ClientName asked.clientInfo.name ∧
-                App.Serve.State.client (App.Serve.asCli App.Serve.step s ev).1 =
-                  asked.clientInfo.name) ∧
-          ∀ (id : App.Serve.Id) (asked : App.Serve.Initialize),
+                ev = .received (.ok v) ∧
+                ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
+                App.Serve.Method.reader.fromValue? (.table #[("initialize", params)]) =
+                  .ok (.initialize capabilities clientInfo version) ∧
+                App.Serve.ClientName clientInfo.name ∧
+                App.Serve.State.client (App.Serve.asCli App.Serve.step s ev).1 = clientInfo.name) ∧
+          ∀ (v : ExactJSON.Value) (id : App.Serve.Id) (params : ExactJSON.Value)
+            (capabilities : Option App.Serve.NoParams) (clientInfo : App.Serve.Info)
+            (version : String),
             s.phase = .fresh →
-              ev = .received (.request id "initialize" asked.json) →
-              ¬App.Serve.ClientName asked.clientInfo.name →
+              ev = .received (.ok v) →
+              ExactJSON.RPC.request? v = some (some id, "initialize", params) →
+              App.Serve.Method.reader.fromValue? (.table #[("initialize", params)]) =
+                .ok (.initialize capabilities clientInfo version) →
+              ¬App.Serve.ClientName clientInfo.name →
               App.Serve.asCli App.Serve.step s ev =
                 (s,
-                  [.send
-                      (.error (some id) (-32602) "invalid params"
-                        (App.Serve.Result.json
-                          { answer := App.Serve.answerName .usage,
-                            code := (Os.Answer.code .usage).toNat,
-                            reason? := some App.Serve.unclean }))]) := by
+                  [.respond
+                      (ExactJSON.RPC.response id
+                        (.error (ExactJSON.RPC.invalidParams App.Serve.unclean)))]) := by
   intro h
   -- a ready connection whose client is leanvim would subscribe as the command line
   have k :=
     (h ({ stage := .ready "1", clientName := "leanvim" } : App.Serve.StateRec)
-          (.received (.request (.number 1) "sessions/subscribe" (App.Serve.NoParams.json {})))).1
-      (.number 1) "sessions/subscribe" (.list (.every true none)) [] "cli"
+          (.received (.ok (App.Serve.request (.integer 1) "sessions/subscribe" (.table #[]))))).1
+      (.stream (.integer 1)) "sessions/subscribe" (.list (.every true none)) [] "cli"
       (by
-        simp [App.Serve.asCli, App.Serve.step, App.Serve.request, App.Serve.State.phase,
-          App.Serve.converses_subscribe, App.Serve.parse_subscribe, App.Serve.methods,
-          App.Serve.performs])
+        rw [App.Serve.asCli,
+          App.Serve.subscribe_effects
+            ({ stage := .ready "1", clientName := "leanvim" } : App.Serve.StateRec) (.integer 1) "1"
+            rfl]
+        simp)
   simp [App.Serve.State.client] at k
 
 theorem one_renderer (v : Vt.Vt) (row : Vt.Row)
@@ -706,8 +734,8 @@ theorem history_log_exact_rejects_uncounted :
   -- a connection that forgets a look's count of drops reads no gap where the look dropped a line
   let screen : App.Serve.Screen := { lines := [], cursor := ⟨0, 0, true⟩, title := "" }
   have held :=
-    (h ({ stage := .ready "1", watches := [(.number 1, .history {})] } : App.Serve.StateRec) "1"
-          (.number 1) {} { tail := [], dropped := 1 } screen rfl).2
+    (h ({ stage := .ready "1", watches := [(.integer 1, .history {})] } : App.Serve.StateRec) "1"
+          (.integer 1) {} { tail := [], dropped := 1 } screen rfl).2
       (by simp [App.Serve.State.watching])
   obtain ⟨kept, holds, masks⟩ := held.2.1
   simp [App.Serve.uncounted, App.Serve.step, App.Serve.watched, App.Serve.State.phase,
@@ -742,8 +770,8 @@ theorem serve_attach_exact_rejects_unpainted :
   have quiet : Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
     simpa [Wire.decode] using Wire.decode_encode_stream [] (by simp)
   obtain ⟨rest, sent, streamed⟩ :=
-    ((h ({ stage := .ready "1", watches := [(.number 1, .attaching)] } : App.Serve.StateRec) "1"
-            (.number 1) {} [] (Wire.encode (.output [65])) [] .done {} rfl).1
+    ((h ({ stage := .ready "1", watches := [(.integer 1, .attaching)] } : App.Serve.StateRec) "1"
+            (.integer 1) {} [] (Wire.encode (.output [65])) [] .done {} rfl).1
         (by simp [App.Serve.State.watching])).1
   simp [App.Serve.unpainted, App.Serve.State.watching, App.Serve.step, App.Serve.readAttach,
     App.Serve.State.phase, App.Serve.streamed, quiet, App.Serve.State.setWatch] at sent streamed
@@ -767,8 +795,8 @@ theorem serve_attach_exact_rejects_unframed :
       Wire.decode_encode_stream [.input [66]]
         (by simpa using Wire.fits_wf _ (by simp [Wire.Msg.Fits, Wire.maxPayload]))
   obtain ⟨_, _, shown, _⟩ :=
-    (h ({ stage := .ready "1", watches := [(.number 1, .attaching)] } : App.Serve.StateRec) "1"
-          (.number 1) {} [] [] (Wire.encode (.input [66])) .done {} rfl).1
+    (h ({ stage := .ready "1", watches := [(.integer 1, .attaching)] } : App.Serve.StateRec) "1"
+          (.integer 1) {} [] [] (Wire.encode (.input [66])) .done {} rfl).1
       (by simp [App.Serve.State.watching])
   simp [App.Serve.unframed, App.Serve.State.watching, App.Serve.step, App.Serve.readAttach,
     App.Serve.State.phase, App.Serve.streamed, framed, Wire.shown, Wire.Msg.ends,
@@ -785,8 +813,8 @@ theorem serve_attach_exact_rejects_done_anyway :
   intro h
   -- the last update of an attach that found no session says `notFound`, not `done`
   obtain ⟨_, _, _, _, ⟨params, closed, last, _, closedIs, named, -⟩, _⟩ :=
-    (h ({ stage := .ready "1", watches := [(.number 1, .stream {} [])] } : App.Serve.StateRec) "1"
-          (.number 1) {} [] [] [] .missing {} rfl).2
+    (h ({ stage := .ready "1", watches := [(.integer 1, .stream {} [])] } : App.Serve.StateRec) "1"
+          (.integer 1) {} [] [] [] .missing {} rfl).2
       (by simp [App.Serve.State.watching])
   simp [App.Serve.State.watching, App.Serve.step, App.Serve.unwatched,
     App.Serve.State.phase] at last
@@ -831,23 +859,24 @@ theorem remote_rows_exact_rejects_unshaken :
     (listed.mp
         ⟨{ records? := some [] }, by
           simp [App.Serve.Remote.unshaken, App.Serve.Remote.answerOf, App.Serve.member?,
-            App.Serve.Id.of, List.lookup],
+            ExactJSON.RPC.RequestId.of?, List.lookup],
           rfl⟩).1
   obtain ⟨welcome, found, -⟩ := shook
-  simp [App.Serve.Remote.answerOf, App.Serve.member?, App.Serve.Id.of, List.lookup] at found
+  simp [App.Serve.Remote.answerOf, App.Serve.member?, ExactJSON.RPC.RequestId.of?,
+    List.lookup] at found
 
 theorem remote_exact (request : App.Api.Request) (name : String) (input : List UInt8)
     (messages : List ExactJSON.Value) (status : UInt32) (answer : Os.Answer)
     (shows : App.Serve.Shows) (host : String) (t : Remote.Transport)
     (carry : List String → List UInt8 → Option (List UInt8))
     (delivers : Remote.Transport.Delivers carry t) (bytes : List UInt8) :
-    App.Serve.Remote.Exact App.Serve.Remote.call App.Serve.parse App.Serve.Remote.heard
-        Os.Answer.code App.Serve.Remote.found App.Api.answer App.Serve.Remote.said Remote.scrub
-        request name input messages status answer shows host ∧
+    App.Serve.Remote.Exact App.Serve.Remote.call App.Serve.Method.reader App.Serve.Call.request?
+        App.Serve.Remote.heard Os.Answer.code App.Serve.Remote.found App.Api.answer
+        App.Serve.Remote.said Remote.scrub request name input messages status answer shows host ∧
       Remote.argv t = t.command ++ ["linger", "serve"] ∧
       (carry (Remote.argv t) bytes = none ∨ carry (Remote.argv t) bytes = some bytes) := by
   refine
-    ⟨⟨App.Serve.Remote.call_parse request name input,
+    ⟨⟨App.Serve.Remote.call_performed request name input,
         App.Serve.Remote.heard_answered messages status answer shows,
         App.Serve.Remote.heard_refused messages status, App.Serve.Remote.found_answer answer shows,
         App.Serve.Remote.said_eq host shows⟩,
@@ -866,9 +895,9 @@ theorem remote_exact_rejects_crossed :
                 (fun (request : App.Api.Request) (name : String) (input : List UInt8) =>
                   App.Serve.Remote.call (if request.op = .detach then .kill name else request) name
                     input)
-                App.Serve.parse App.Serve.Remote.heard Os.Answer.code App.Serve.Remote.found
-                App.Api.answer App.Serve.Remote.said Remote.scrub request name input messages status
-                answer shows host ∧
+                App.Serve.Method.reader App.Serve.Call.request? App.Serve.Remote.heard
+                Os.Answer.code App.Serve.Remote.found App.Api.answer App.Serve.Remote.said
+                Remote.scrub request name input messages status answer shows host ∧
               Remote.argv t = t.command ++ ["linger", "serve"] ∧
               (carry (Remote.argv t) bytes = none ∨ carry (Remote.argv t) bytes = some bytes) := by
   intro h
@@ -877,7 +906,7 @@ theorem remote_exact_rejects_crossed :
     (h (.detach "x") "x" [] [] 0 .done {} "far" { command := ["ssh"] } (fun _ bytes => some bytes)
         (fun _ => Or.inr rfl) []).1.1
   simp only [App.Api.Request.op, ↓reduceIte] at crossed
-  rw [App.Serve.Remote.call_parse] at crossed
+  rw [App.Serve.Remote.call_performed] at crossed
   simp [App.Serve.Remote.asked] at crossed
 
 theorem remote_attach_exact (id : App.Serve.Id) (stream : List (ExactJSON.Value × List UInt8))

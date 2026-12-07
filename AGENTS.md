@@ -110,19 +110,24 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   package's parts, which its own headlines claim. Build one alone with `../../lake build` in its
   directory; it shares linger's `.lake/packages`.
 - ExactJSON ([vincentqb/exact-json](https://github.com/vincentqb/exact-json)), which linger
-  requires from git: every JSON text linger reads, `serve`'s lines, a host's replies and `ls
-  --porcelain`, it reads as any JSON text (`Value.read`, at most `Listing.depth` deep), and every
-  one it writes is ExactJSON's canonical text (`Value.render`), each of a typed value, through its
-  `ToValue` and `FromValue`: derived for each method's params and results
-  (`App/CoreCode/Codec.lean`), and written over `ExactJSON.Value` for a record's fields, a JSON-RPC
-  id and JSON-RPC's envelope.
+  requires from git, with its JSON-RPC, `exactjson_rpc` (`ExactJSONRPC`), from the repository's
+  `rpc/` directory at the same commit: every JSON text linger reads, `serve`'s lines, a host's
+  replies and `ls --porcelain`, it reads as any JSON text (`Value.read`, at most `Listing.depth`
+  deep), and every one it writes is ExactJSON's canonical text (`Value.render`), each of a typed
+  value, through its `ToValue` and `FromValue`: derived for `Method`, the calls `serve` answers,
+  and for each method's params and results (`App/CoreCode/Codec.lean`), and written over
+  `ExactJSON.Value` for a record's fields; `serve` answers each line as `RPC.respond` does
+  (`respondIn`), with JSON-RPC's envelope, ids, batches and errors as ExactJSON writes them.
 - `first/`: a package linger requires first, which declares nothing and whose build directory is
   linger's: a workspace looks for a module in its dependencies' builds, the first required last,
   before its own, and each package names its challenge `Challenge`, as linger does.
 - `scripts/`: build and verification orchestration.
 
 Components depend downward only: `Os` and `Target`; then `Display`; then `Session` and
-`Selector`; then `Import`; then `App`. Packages import no component.
+`Selector`; then `Import`; then `App`. Packages import no component. Another project imports
+linger's modules and the packages' libraries as a library, so none of them imports a challenge, a
+module named `Challenge`, the headline proofs (`Theorems`) or, but the suites, the verifier
+(`Verify`), as `scripts/gates.sh` checks.
 
 Namespaces do not change; module paths gain a role component: `Linger.Session.Buf` lives in
 `Linger/Session/CoreCode/Buf.lean` and `Linger.Session.Shell.Daemon` in
@@ -135,12 +140,12 @@ size: Lean erases proofs regardless of file placement.
 
 - `CoreSpec` and `CoreCode` modules are pure: `scripts/gates.sh` rejects IO, initializers and
   `dbg` there, `partial`, `unsafe` and `@[implemented_by]` everywhere and `@[extern]` outside
-  `packages/os/Os/WorldSpec.lean`, and lets `CoreSpec` import only `CoreSpec` and
-  `ExactJSON.Value`, ExactJSON's values and classes, `WorldSpec` also `WorldSpec` and `CoreCode`
-  also `CoreCode` and the rest of ExactJSON; the challenge library's lint refuses any of them in
-  what a hole computes through. A `WorldSpec` module holds `@[extern] opaque` declarations and
-  world claims and is otherwise pure, and `WorldCode` does the IO. Model effects as data; execute
-  them in `WorldCode`.
+  `packages/os/Os/WorldSpec.lean`, and lets `CoreSpec` import only `CoreSpec`,
+  `ExactJSON.Value`, ExactJSON's values and classes, and `ExactJSONRPC.Spec`, its JSON-RPC,
+  `WorldSpec` also `WorldSpec` and `CoreCode` also `CoreCode` and the rest of ExactJSON and its
+  JSON-RPC; the challenge library's lint refuses any of them in what a hole computes through. A
+  `WorldSpec` module holds `@[extern] opaque` declarations and world claims and is otherwise pure,
+  and `WorldCode` does the IO. Model effects as data; execute them in `WorldCode`.
 - State invariants in `Challenge.lean` and the `CoreSpec` modules, and design code for
   provability.
 - The owned files (`Challenge.lean`, each module of the package it imports, the `CoreSpec` and

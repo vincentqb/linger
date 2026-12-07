@@ -214,7 +214,7 @@ theorem table_converges (s : App.Serve.State) (version : String) (id : App.Serve
       (App.Serve.step s (.sampled rows)).1.told = some told ∧
       (App.Serve.step s (.sampled rows)).1.latest = some rows ∧
       ∀ params,
-        App.Serve.Effect.send (.notify "sessions/changed" params) ∈ (App.Serve.step s .writable).2 →
+        App.Serve.Effect.notify "sessions/changed" params ∈ (App.Serve.step s .writable).2 →
           ∃ records gone,
             params = App.Serve.update id records gone ∧
               ∀ key,
@@ -232,8 +232,7 @@ theorem table_converges (s : App.Serve.State) (version : String) (id : App.Serve
   rw [effects] at sent
   split at sent
   · simp at sent
-  · simp only [List.mem_singleton, App.Serve.Effect.send.injEq, App.Serve.Outgoing.notify.injEq,
-      true_and] at sent
+  · simp only [List.mem_singleton, App.Serve.Effect.notify.injEq, true_and] at sent
     exact ⟨_, _, sent, App.Serve.View.converges told latest keyed⟩
 
 /-- A disk that keeps every save whole, which `Disk.Durable` allows: a fault's kill needs one. -/
@@ -361,9 +360,9 @@ theorem fault_contained_rejects_queued :
   -- a listing would be queued as an update as it comes
   have :=
     (table
-        { stage := .ready "1", open? := some (.number 1), toldRecords := some [],
+        { stage := .ready "1", open? := some (.integer 1), toldRecords := some [],
           latestRecords := some [] }
-        "1" (.number 1) [] [] [] rfl rfl rfl rfl (by simp)).2.2.2.1
+        "1" (.integer 1) [] [] [] rfl rfl rfl rfl (by simp)).2.2.2.1
   simp [App.Serve.queued] at this
 
 theorem fault_contained_rejects_keep_all :

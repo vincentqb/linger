@@ -205,7 +205,9 @@ awk '
     }
     exit failed
   }' packages/os/c/shim.c >&2 || fail "fork child call boundary changed"
-# The only external Lean dependencies are the Lean Software Challenge library and ExactJSON, each
+# The only external Lean dependencies are the Lean Software Challenge library, ExactJSON and
+# ExactJSON's JSON-RPC, `exactjson_rpc`, from the `rpc` directory of ExactJSON's repository at
+# ExactJSON's commit, whose own requirement of ExactJSON, by path, is the one linger requires, each
 # pinned to a commit; the others are this checkout's own packages, each required by path from
 # packages/<name>, and `first`, which linger requires first and whose build directory is linger's
 # own: a workspace looks for a module in its dependencies' builds, the first required last, before
@@ -215,10 +217,10 @@ awk '
 checkout_packages="$(git ls-files 'packages/*/lakefile.lean' | awk -F/ '{ print $2 }' | sort -u)"
 [ -n "$checkout_packages" ] || fail "no package under packages/"
 [ "$(code_grep '^[[:space:]]*require ' 'lakefile.lean' | sed 's/^[^:]*:[0-9]*:[[:space:]]*//' | sort)" \
-    = "$( { printf 'require first from "first"\nrequire software_challenge from git\nrequire exactjson from git\n'
+    = "$( { printf 'require first from "first"\nrequire software_challenge from git\nrequire exactjson from git\nrequire exactjson_rpc from git\n'
             for p in $checkout_packages; do printf 'require %s from "packages/%s"\n' "$p" "$p"; done; } \
           | sort)" ] \
-  || fail "lakefile.lean may require only first, the challenge library and ExactJSON, from git, and each package under packages/, by path"
+  || fail "lakefile.lean may require only first, the challenge library, ExactJSON and its JSON-RPC, from git, and each package under packages/, by path"
 [ "$(code_grep '^[[:space:]]*require ' 'lakefile.lean' | sed -n '1s/^[^:]*:[0-9]*:[[:space:]]*//p')" \
     = 'require first from "first"' ] \
   || fail "lakefile.lean must require first before anything else, so that linger's build comes first on its search path"
@@ -227,15 +229,23 @@ checkout_packages="$(git ls-files 'packages/*/lakefile.lean' | awk -F/ '{ print 
   && [ -z "$(code_grep '^(@[[][^]]*[]][[:space:]]*)?(require|lean_lib|lean_exe|target|extern_lib|script)[[:space:]]' first/lakefile.lean)" ] \
   || fail "first/lakefile.lean must declare only a package whose build directory is linger's"
 lake_packages="$(tr -d ' \n' < lake-manifest.json | grep -o '"packages":\[[^]]*\]')"
+# ExactJSON and its JSON-RPC at one commit, the second from the `rpc` directory, the first from the
+# repository's root
+exactjson_rev="$(printf '%s' "$lake_packages" | grep -oE '[{][^{}]*"name":"exactjson"[^{}]*[}]' \
+  | grep -oE '"rev":"[0-9a-f]{40}"')"
+exactjson_pins="$(printf '%s' "$lake_packages" | grep -oE '[{][^{}]*"name":"exactjson(_rpc)?"[^{}]*[}]' \
+  | grep -oE '"(rev|subDir)":("[0-9a-z]*"|null)' | LC_ALL=C sort | uniq -c | tr -s ' ' | tr '\n' ';')"
 [ "$(printf '%s' "$lake_packages" | grep -o '"name":"[^"]*"' | sort | tr '\n' ' ')" \
-    = "$( { printf '"name":"first"\n"name":"software_challenge"\n"name":"exactjson"\n'
+    = "$( { printf '"name":"first"\n"name":"software_challenge"\n"name":"exactjson"\n"name":"exactjson_rpc"\n'
             for p in $checkout_packages; do printf '"name":"%s"\n' "$p"; done; } | sort | tr '\n' ' ')" ] \
   && printf '%s' "$lake_packages" | grep -q '"url":"https://github.com/vincentqb/lean-software-challenge"' \
   && printf '%s' "$lake_packages" | grep -q '"url":"https://github.com/vincentqb/exact-json"' \
-  && [ "$(printf '%s' "$lake_packages" | grep -oE '"inputRev":"[0-9a-f]{40}"' | wc -l)" -eq 2 ] \
+  && [ "$(printf '%s' "$lake_packages" | grep -oE '"inputRev":"[0-9a-f]{40}"' | wc -l)" -eq 3 ] \
+  && [ -n "$exactjson_rev" ] \
+  && [ "$exactjson_pins" = " 2 $exactjson_rev; 1 \"subDir\":\"rpc\"; 1 \"subDir\":null;" ] \
   && printf '%s' "$lake_packages" \
     | grep -qF '"type":"path","scope":"","name":"first","manifestFile":"lake-manifest.json","inherited":false,"dir":"first"' \
-  || fail "lake-manifest may list only first, by path, software_challenge and exactjson, each pinned to a commit, and this checkout's packages"
+  || fail "lake-manifest may list only first, by path, software_challenge, exactjson and exactjson_rpc, from its rpc directory at exactjson's commit, each pinned to a commit, and this checkout's packages"
 for p in $checkout_packages; do
   printf '%s' "$lake_packages" \
     | grep -qF "\"type\":\"path\",\"scope\":\"\",\"name\":\"$p\",\"manifestFile\":\"lake-manifest.json\",\"inherited\":false,\"dir\":\"packages/$p\"" \
@@ -363,6 +373,17 @@ challenge_imports="$(module_imports '*.lean' | awk -F: "$IMPORT_AWK"'
 [ -z "$challenge_imports" ] || {
   printf '%s\n' "$challenge_imports" >&2
   fail "a module imports the challenge library outside the challenges, the modules of checks and the drivers that run them"; }
+# Linger's modules and each package's library are libraries another project imports, so none
+# reaches a challenge, a module named `Challenge` (linger's, a package's, or a dependency's such as
+# ExactJSON's `RPC.Challenge`), the headline proofs (`Theorems`) or the verifier (`Verify`); only
+# the suites under `Linger/*/Suites/`, which the verifier runs, import its harness.
+library_reach="$(module_imports 'Linger/*.lean' 'packages/*/*/*.lean' | awk -F: "$IMPORT_AWK"'
+  { file = $1; mod = import_mod($3)
+    if (mod ~ /(^|[.])Challenge$/ || mod ~ /^Theorems([.]|$)/) { print "  " $1 ":" $2 ": " mod; next }
+    if (mod ~ /^Verify([.]|$)/ && file !~ /^Linger[/][^/]+[/]Suites[/][^/]+[.]lean$/) print "  " $1 ":" $2 ": " mod }')"
+[ -z "$library_reach" ] || {
+  printf '%s\n' "$library_reach" >&2
+  fail "a library module imports a challenge, a headline proof or the verifier"; }
 [ "$(git grep -c 'def implementationOptions : Array LeanOption := #\[⟨`linter.missingDocs, true⟩\]$' -- lakefile.lean)" = lakefile.lean:1 ] \
   || fail "implementationOptions no longer enables linter.missingDocs"
 # Each package under packages/ builds with linger's options and its own statement step, and
@@ -453,7 +474,7 @@ import_closure packages/input/Input/Proofs.lean 'public import Input.CoreCode;im
 import_closure packages/os/Os/CoreSpec.lean ''
 import_closure packages/os/Os/CoreCode/Wait.lean ''
 import_closure Linger/App/CoreCode/Entry.lean 'public import Linger.App.CoreSpec;'
-import_closure Linger/App/CoreSpec.lean 'public import Linger.Os.CoreSpec;public import Linger.Session.CoreSpec;public import Linger.Display.CoreSpec;public import ExactJSON.Value;'
+import_closure Linger/App/CoreSpec.lean 'public import Linger.Os.CoreSpec;public import Linger.Session.CoreSpec;public import Linger.Display.CoreSpec;public import ExactJSON.Value;public import ExactJSONRPC.Spec;'
 import_closure Linger/Target/CoreCode/Name.lean 'import Linger.Target.CoreSpec;'
 import_closure Linger/Target/CoreCode/Remote.lean 'import Linger.Target.CoreCode.Name;public import Linger.Target.CoreSpec;'
 import_closure Linger/Display/CoreCode/Title.lean 'import Linger.Target.CoreCode.Name;'
@@ -530,9 +551,10 @@ layer_bad="$(module_imports 'Linger/*' ':!Linger/*/Suites/*' \
 # a hypothesis is about a hole, and writes comparator.json, and `./lake comparator` checks that
 # Theorems.Solution proves the same statements. What the library does not see is outside linger,
 # which it trusts: so a statement's meaning rests on no package's code either, as a spec module
-# imports, from anywhere, only spec modules, a CoreSpec or WorldSpec one, or `ExactJSON.Value`,
-# the values and classes ExactJSON's own challenge states its laws over, and none of them all of
-# one.
+# imports, from anywhere, only spec modules, a CoreSpec or WorldSpec one, `ExactJSON.Value`, the
+# values and classes ExactJSON's own challenge states its laws over, or `ExactJSONRPC.Spec`, the
+# JSON-RPC envelope and `respond` its JSON-RPC's challenge states its laws over, and none of them
+# all of one.
 spec_imports_bad="$(module_imports 'Linger/*/CoreSpec*.lean' 'Linger/*/WorldSpec*.lean' \
 | awk -F: "$IMPORT_AWK"'
   function role(mod,    n, i, part) {
@@ -541,17 +563,18 @@ spec_imports_bad="$(module_imports 'Linger/*/CoreSpec*.lean' 'Linger/*/WorldSpec
     return "" }
   { mod = import_mod($3); r = role(mod)
     if ($3 ~ /import[[:space:]]+all[[:space:]]/ \
-        || (r != "CoreSpec" && r != "WorldSpec" && mod != "ExactJSON.Value"))
+        || (r != "CoreSpec" && r != "WorldSpec" && mod != "ExactJSON.Value" \
+          && mod != "ExactJSONRPC.Spec"))
       print "  " $0 }')"
 [ -z "$spec_imports_bad" ] || {
   printf '%s\n' "$spec_imports_bad" >&2
-  fail "a spec module imports code: it may import only CoreSpec and WorldSpec modules and ExactJSON.Value"; }
+  fail "a spec module imports code: it may import only CoreSpec and WorldSpec modules, ExactJSON.Value and ExactJSONRPC.Spec"; }
 # The roles' rules, which the challenge library no longer reads from a module's name: a CoreSpec
 # module imports only CoreSpec modules, a WorldSpec module only CoreSpec and WorldSpec ones and a
 # CoreCode module only CoreSpec and CoreCode ones, linger's or a package's, and pure code, CoreSpec
 # and CoreCode, names no IO, initializer or `dbg` tracing. ExactJSON, whose modules have no role,
-# is pure code: a CoreSpec module may import its values and classes, `ExactJSON.Value`, and a
-# CoreCode module any of its modules.
+# is pure code: a CoreSpec module may import its values and classes, `ExactJSON.Value`, and its
+# JSON-RPC's envelope, `ExactJSONRPC.Spec`, and a CoreCode module any of its modules.
 role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/WorldSpec*.lean' \
 | awk -F: "$IMPORT_AWK"'
   function role(name, sep,    n, i, part) {
@@ -561,8 +584,8 @@ role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/Worl
       if (p ~ /^(CoreSpec|CoreCode|WorldSpec|WorldCode)$/) return p }
     return "" }
   { own = role($1, "/"); mod = import_mod($3); r = role(mod, ".")
-    if (mod == "ExactJSON.Value") r = "CoreSpec"
-    else if (mod ~ /^ExactJSON([.]|$)/) r = "CoreCode"
+    if (mod == "ExactJSON.Value" || mod == "ExactJSONRPC.Spec") r = "CoreSpec"
+    else if (mod ~ /^ExactJSON(RPC)?([.]|$)/) r = "CoreCode"
     if (own == "CoreSpec" && r != "CoreSpec" \
         || own == "WorldSpec" && r != "CoreSpec" && r != "WorldSpec" \
         || own == "CoreCode" && r != "CoreSpec" && r != "CoreCode")
@@ -570,7 +593,9 @@ role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/Worl
 [ -z "$role_imports_bad" ] || {
   printf '%s\n' "$role_imports_bad" >&2
   fail "a module imports outside its role: CoreSpec imports CoreSpec, WorldSpec also WorldSpec, CoreCode also CoreCode"; }
-! code_grep '(^|[^[:alnum:]_."])(IO|BaseIO|EIO|initialize|builtin_initialize|dbg_trace|dbgTrace|dbgTraceIfShared)([^[:alnum:]_"]|$)' \
+# An initializer is a command, so `initialize` counts where a command starts, after its attributes
+# and modifiers: a constructor named for JSON-RPC's `initialize`, as `Serve.Method`'s, is none.
+! code_grep '(^|[^[:alnum:]_."])(IO|BaseIO|EIO|dbg_trace|dbgTrace|dbgTraceIfShared)([^[:alnum:]_"]|$)|^[[:space:]]*(@[[][^]]*[]][[:space:]]*)*((private|public|protected|noncomputable|unsafe)[[:space:]]+)*(builtin_)?initialize([^[:alnum:]_"]|$)' \
     '*/CoreSpec*.lean' '*/CoreCode*.lean' \
   || fail "pure code names IO, an initializer or dbg tracing: effects are data there, executed in WorldCode"
 [ "$(library_decl Challenge)" = "lean_lib Challenge where leanOptions := #[⟨\`warn.sorry, false⟩] " ] \
@@ -2178,7 +2203,7 @@ term_writes="$(code_grep 'stdoutFd' 'Linger/*.lean' \
 expected_term_writes='Linger/App/WorldCode.lean: let (cols, _) ← winsizeGet stdoutFd
 Linger/App/WorldCode.lean: writeAll stdoutFd
 Linger/App/WorldCode.lean: | .bytes bytes => writeAll stdoutFd bytes
-Linger/App/WorldCode/Serve.lean: private def emit (out : Outgoing) : IO Unit := writeAll stdoutFd (Serve.line out).toUTF8
+Linger/App/WorldCode/Serve.lean: private def emit (out : ExactJSON.Value) : IO Unit := writeAll stdoutFd (Serve.line out).toUTF8
 Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk Linger.Selector.Picker.enterAnsi.toArray)
 Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk (Terminal.Title.ansi "linger").toArray)
 Linger/Selector/WorldCode.lean: let current ← winsizeGet stdoutFd

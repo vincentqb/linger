@@ -28,6 +28,24 @@ namespace Linger.App.Serve
 
 open ExactJSON (Value toValue)
 
+/-- A value is read exactly as `α` writes it just when it is what `α` writes of the value read. -/
+theorem Remote.exactly_iff {α : Type} [ExactJSON.ToValue α] [ExactJSON.FromValue α]
+    [ExactJSON.LawfulValue α] (value : Value) (a : α) :
+    Remote.exactly value = some a ↔ toValue a = value := by
+  unfold Remote.exactly
+  constructor
+  · intro h
+    split at h
+    · split at h
+      · rename_i same
+        cases h
+        exact beq_iff_eq.mp same
+      · cases h
+    · cases h
+  · intro h
+    subst h
+    simp [ExactJSON.LawfulValue.fromValue_toValue]
+
 /-- **Whether a host shook hands is `Remote.Shook`.** -/
 theorem Remote.shook_iff (messages : List Value) :
     Remote.shook messages = true ↔ Remote.Shook messages := by
@@ -58,19 +76,9 @@ theorem Remote.shook_iff (messages : List Value) :
 /-- **Whether a host refused `serve` with a usage answer is `Remote.Usage`.** -/
 theorem Remote.usage_iff (messages : List Value) (status : UInt32) :
     Remote.usage messages status = true ↔ Remote.Usage messages status := by
-  unfold Remote.usage Remote.Usage Remote.refusedUsage
+  unfold Remote.usage Remote.Usage
   rw [Bool.and_eq_true, Bool.not_eq_true', ← Bool.not_eq_true, Remote.shook_iff, Bool.or_eq_true,
     beq_iff_eq]
-  apply and_congr Iff.rfl
-  apply or_congr Iff.rfl
-  cases answered : Remote.answerOf messages 1 "error" with
-  | none => simp
-  | some error =>
-    cases data : member? "data" error with
-    | none => simp [data]
-    | some value =>
-      simp only [Option.bind_some, data]
-      split <;> simp_all
 
 /-- The code of a signal's answer is 128 plus the signal's number. -/
 theorem signal_code (signal : UInt8) : (128 + signal.toUInt32).toNat = 128 + signal.toNat := by
@@ -161,27 +169,19 @@ theorem Remote.heard_answered (messages : List Value) (status : UInt32) (answer 
     (shows : Shows) :
     Remote.heard messages status = .answered answer shows ↔
       Remote.Shook messages ∧ Remote.Answered Linger.Os.Answer.code messages answer shows := by
-  have bound :
-    (Remote.callAnswer messages).bind Remote.answerIn = some (answer, shows) ↔
-      ∃ result : Result,
-        Remote.callAnswer messages = some result.json ∧
-          result.answer = answerName answer ∧
-          result.code = answer.code.toNat ∧ result.toShows = shows := by
-    cases Remote.callAnswer messages with
-    | none => simp
-    | some value => simp only [Option.bind_some, Remote.answerIn_eq_some, Option.some.injEq]
-  rw [← Remote.shook_iff]
-  unfold Remote.Answered
-  rw [show
-      (Remote.answerOf messages 2 "result").or
-          ((Remote.answerOf messages 2 "error").bind (member? "data")) =
-        Remote.callAnswer messages
-      from rfl,
-    ← bound]
+  have called :
+    Remote.callAnswer messages = some (answer, shows) ↔
+      Remote.Answered Linger.Os.Answer.code messages answer shows := by
+    unfold Remote.callAnswer Remote.Answered
+    cases Remote.answerOf messages 2 "result" with
+    | some value =>
+      simp only [Remote.answerIn_eq_some, Option.some.injEq, reduceCtorEq, false_and, or_false]
+    | none => cases (Remote.answerOf messages 2 "error").isSome <;> simp [eq_comm]
+  rw [← Remote.shook_iff, ← called]
   unfold Remote.heard
   by_cases shook : Remote.shook messages = true
   · simp only [shook, ↓reduceIte, true_and]
-    cases (Remote.callAnswer messages).bind Remote.answerIn with
+    cases Remote.callAnswer messages with
     | none => simp
     | some pair =>
       obtain ⟨a, ms⟩ := pair
@@ -204,97 +204,116 @@ theorem Remote.heard_refused (messages : List Value) (status : UInt32) :
 
 /-! ## A remote request is its host's -/
 
+/-- **A call's object reads as the call**: a method and its params that are a call's object read
+as that call (`Method.reader`). -/
+theorem reader_object {m : Method} {method : String} {params : Value}
+    (written : m.json = .table #[(method, params)]) :
+    Method.reader.fromValue? (.table #[(method, params)]) = .ok m := by
+  rw [← written]
+  exact Method.reader_json m
+
 /-- `sessions/list`'s params read as its call. -/
-theorem read_list (p : Listed) : Call.read "sessions/list" p.json = some (.list p) :=
-  Call.read_params (.list p)
-
-/-- `sessions/subscribe`'s params read as its call. -/
-theorem read_subscribe (p : NoParams) : Call.read "sessions/subscribe" p.json = some (.subscribe p) := Call.read_params (.subscribe p)
-
-/-- `session/screen`'s params read as its call. -/
-theorem read_screen (p : Named) : Call.read "session/screen" p.json = some (.screen p) := Call.read_params (.screen p)
-
-/-- `session/history`'s params read as its call. -/
-theorem read_history (p : Named) : Call.read "session/history" p.json = some (.history p) := Call.read_params (.history p)
+theorem reader_list (p : Listed) :
+    Method.reader.fromValue? (.table #[("sessions/list", p.json)]) =
+      .ok (Method.«sessions/list» p.names?) := reader_object rfl
 
 /-- `session/attach`'s params read as its call. -/
-theorem read_attach (p : Attaching) : Call.read "session/attach" p.json = some (.attach p) := Call.read_params (.attach p)
+theorem reader_attach (p : Attaching) :
+    Method.reader.fromValue? (.table #[("session/attach", p.json)]) =
+      .ok (Method.«session/attach» p.command? p.name p.readOnly?) := reader_object rfl
 
 /-- `session/start`'s params read as its call. -/
-theorem read_start (p : Starting) : Call.read "session/start" p.json = some (.start p) := Call.read_params (.start p)
+theorem reader_start (p : Starting) :
+    Method.reader.fromValue? (.table #[("session/start", p.json)]) =
+      .ok (Method.«session/start» p.args? p.name p.program) := reader_object rfl
 
 /-- `session/resume`'s params read as its call. -/
-theorem read_resume (p : Named) : Call.read "session/resume" p.json = some (.resume p) := Call.read_params (.resume p)
+theorem reader_resume (p : Named) :
+    Method.reader.fromValue? (.table #[("session/resume", p.json)]) =
+      .ok (Method.«session/resume» p.name) := reader_object rfl
 
 /-- `session/send`'s params read as its call. -/
-theorem read_send (p : Sending) : Call.read "session/send" p.json = some (.send p) := Call.read_params (.send p)
+theorem reader_send (p : Sending) :
+    Method.reader.fromValue? (.table #[("session/send", p.json)]) =
+      .ok (Method.«session/send» p.data p.name) := reader_object rfl
 
-/-- `session/detach`'s params read as its call. -/
-theorem read_detach (p : Named) : Call.read "session/detach" p.json = some (.detach p) := Call.read_params (.detach p)
+/-- `session/detach`'s params of a session by name read as its call. -/
+theorem reader_detach (p : Named) :
+    Method.reader.fromValue? (.table #[("session/detach", p.json)]) =
+      .ok (Method.«session/detach» (some p.name) none) := reader_object rfl
 
 /-- `session/kill`'s params read as its call. -/
-theorem read_kill (p : Named) : Call.read "session/kill" p.json = some (.kill p) := Call.read_params (.kill p)
+theorem reader_kill (p : Named) :
+    Method.reader.fromValue? (.table #[("session/kill", p.json)]) =
+      .ok (Method.«session/kill» p.name) := reader_object rfl
 
 /-- `session/rename`'s params read as its call. -/
-theorem read_rename (p : Renaming) : Call.read "session/rename" p.json = some (.rename p) := Call.read_params (.rename p)
+theorem reader_rename (p : Renaming) :
+    Method.reader.fromValue? (.table #[("session/rename", p.json)]) =
+      .ok (Method.«session/rename» p.name p.new) := reader_object rfl
 
 /-- `session/capture`'s params read as its call. -/
-theorem read_capture (p : Capturing) : Call.read "session/capture" p.json = some (.capture p) := Call.read_params (.capture p)
+theorem reader_capture (p : Capturing) :
+    Method.reader.fromValue? (.table #[("session/capture", p.json)]) =
+      .ok (Method.«session/capture» p.history? p.name) := reader_object rfl
 
-/-- `session/resize`'s params read as its call. -/
-theorem read_resize (p : Resizing) : Call.read "session/resize" p.json = some (.resize p) := Call.read_params (.resize p)
+/-- `session/resize`'s params of a session by name read as its call. -/
+theorem reader_resize (p : Resizing) :
+    Method.reader.fromValue? (.table #[("session/resize", p.json)]) =
+      .ok (Method.«session/resize» p.cols (some p.name) p.rows none) := reader_object rfl
 
 /-- `session/wait`'s params read as its call. -/
-theorem read_wait (p : Named) : Call.read "session/wait" p.json = some (.wait p) := Call.read_params (.wait p)
+theorem reader_wait (p : Named) :
+    Method.reader.fromValue? (.table #[("session/wait", p.json)]) =
+      .ok (Method.«session/wait» p.name) := reader_object rfl
 
 /-- `session/upgrade`'s params read as its call. -/
-theorem read_upgrade (p : Named) : Call.read "session/upgrade" p.json = some (.upgrade p) := Call.read_params (.upgrade p)
-
-/-- A method's params that read as a call parse as the call's command line, with its input. -/
-theorem parse_read {method : String} {params : Value} {call : Call}
-    (read : Call.read method params = some call) :
-    parse method params = (Api.parse call.words).bind fun request => call.input.map ((request, ·)) := by
-  simp [parse, read]
+theorem reader_upgrade (p : Named) :
+    Method.reader.fromValue? (.table #[("session/upgrade", p.json)]) =
+      .ok (Method.«session/upgrade» p.name) := reader_object rfl
 
 attribute [local simp] Remote.named Remote.attaching List.lookup Api.parse Commands.lookup
   Commands.table Api.parseOp Call.words Call.operands Call.input Call.method Remote.call
-  Remote.asked Api.flagged Linger.Target.Remote.targetArgs toValue_named toValue_listed
-  toValue_attaching toValue_starting toValue_sending toValue_renaming toValue_capturing
-  toValue_resizing
+  Call.request? Method.call? Except.toOption Remote.asked Api.flagged
+  Linger.Target.Remote.targetArgs toValue_named toValue_listed toValue_attaching toValue_starting
+  toValue_sending toValue_renaming toValue_capturing toValue_resizing
 
-/-- **The host reads linger's call as exactly the request it performs for the session.** -/
-theorem Remote.call_parse (request : Api.Request) (name : String) (input : List UInt8) :
-    (Remote.call request name input).bind (fun called => parse called.1 called.2) =
+/-- **The host reads linger's call as exactly the request it performs for the session**: the
+request of the command line's call it reads. -/
+theorem Remote.call_performed (request : Api.Request) (name : String) (input : List UInt8) :
+    (Remote.call request name input).bind
+        (fun called =>
+          ((Method.reader.fromValue? (.table #[called])).toOption.bind Method.call?).bind
+            fun read => read.request?.toOption) =
       Remote.asked request name input := by
   cases request with
-  | kill t => simp (config := { decide := true }) [parse_read (read_kill _), methods]
-  | detach t => simp (config := { decide := true }) [parse_read (read_detach _), methods]
-  | resume t => simp (config := { decide := true }) [parse_read (read_resume _), methods]
-  | upgrade ts => simp (config := { decide := true }) [parse_read (read_upgrade _), methods]
-  | rename t new => simp (config := { decide := true }) [parse_read (read_rename _), methods]
+  | kill t => simp (config := { decide := true }) [reader_kill, methods]
+  | detach t => simp (config := { decide := true }) [reader_detach, methods]
+  | resume t => simp (config := { decide := true }) [reader_resume, methods]
+  | upgrade ts => simp (config := { decide := true }) [reader_upgrade, methods]
+  | rename t new => simp (config := { decide := true }) [reader_rename, methods]
   | serve => simp
   | wait ts =>
-    simp (config := { decide := true }) [parse_read (read_wait _), methods]; split <;> simp_all
-  | start t program args => simp (config := { decide := true }) [parse_read (read_start _), methods]
+    simp (config := { decide := true }) [reader_wait, methods]
+    by_cases dash : ['-'] <+: name.toList <;> simp [dash]
+  | start t program args => simp (config := { decide := true }) [reader_start, methods]
   | capture history t =>
-    cases history <;> simp (config := { decide := true }) [parse_read (read_capture _), methods]
+    cases history <;> simp (config := { decide := true }) [reader_capture, methods]
   | list view =>
     cases view <;>
-      simp (config := { decide := true }) [parse_read (read_list _), methods, Api.parseView,
-        Api.parseLs, Api.parseLs.go]
+      simp (config := { decide := true }) [reader_list, methods, Api.parseView, Api.parseLs,
+        Api.parseLs.go]
   | resize t cols
     rows =>
-    simp (config := { decide := true }) [parse_read (read_resize _), methods, Api.parseSize,
-      Nat.toNat?_repr]
+    simp (config := { decide := true }) [reader_resize, methods, Api.parseSize, Nat.toNat?_repr]
     by_cases c : Terminal.Vt.clampDim cols = cols <;>
       by_cases r : Terminal.Vt.clampDim rows = rows <;>
       simp [c, r]
   | send t input =>
-    cases input <;>
-      simp (config := { decide := true }) [parse_read (read_send _), methods, Base64.decode_encode]
+    cases input <;> simp (config := { decide := true }) [reader_send, methods, Base64.decode_encode]
   | attach readOnly t command =>
     cases readOnly <;> cases command <;>
-      simp (config := { decide := true }) [parse_read (read_attach _), methods]
+      simp (config := { decide := true }) [reader_attach, methods]
 
 /-- **A host's rows are its records whose names a target takes, each named `name@host`.** -/
 theorem Remote.rows_keys (host : String) (records : List Record) :
@@ -356,7 +375,7 @@ theorem relay_output {id : Id} {bytes : List UInt8} {update : Value}
   obtain ⟨named, text, data, decoded⟩ := carried
   have method : member? "method" (Remote.output update) = some (.string "session/output") := rfl
   have params : member? "params" (Remote.output update) = some update := rfl
-  simp only [Remote.relay, method, params, named, Option.bind_some, Id.of_json, ↓reduceIte, data,
+  simp only [Remote.relay, method, params, named, Option.bind_some, Id.of_value, ↓reduceIte, data,
     decoded, Option.getD_some]
   rfl
 
@@ -412,7 +431,7 @@ theorem Remote.relays (id : Id) (stream : List (Value × List UInt8)) (typed : L
     have method : member? "method" (Remote.output params) = some (.string "session/output") := rfl
     have given : member? "params" (Remote.output params) = some params := rfl
     refine ⟨Remote.ending value, ?_, (ending_ends value).1⟩
-    simp only [Remote.relay, method, given, named, Option.bind_some, Id.of_json, ↓reduceIte, found]
+    simp only [Remote.relay, method, given, named, Option.bind_some, Id.of_value, ↓reduceIte, found]
     simp
   · refine ⟨?_, Base64.encode typed, ?_, Base64.decode_encode typed⟩ <;>
       simp [Remote.keys, toValue_keys, Keys.json, member?, List.lookup]
@@ -422,14 +441,14 @@ theorem Remote.relays_rejects_undecoded :
     ¬∀ (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8),
         Remote.Relays Remote.undecoded Remote.keys id stream typed := by
   intro h
-  have carried : Carries (.number 2) [0] (Remote.keys (.number 2) [0]) :=
-    (Remote.relays (.number 2) [] [0]).2.2
+  have carried : Carries (.integer 2) [0] (Remote.keys (.integer 2) [0]) :=
+    (Remote.relays (.integer 2) [] [0]).2.2
   have shown :=
-    ((h (.number 2) [(Remote.keys (.number 2) [0], [0])] []).1
+    ((h (.integer 2) [(Remote.keys (.integer 2) [0], [0])] []).1
         (fun update member => by
           simp at member; subst member; exact carried)
         (by simp)).2
-  simp [Remote.undecoded, Remote.keys, toValue_keys, Keys.json, Remote.output, member?,
-    List.lookup, Base64.encode, Base64.encodeTo, Id.json, Session.Wire.shown] at shown
+  simp [Remote.undecoded, Remote.keys, toValue_keys, Keys.json, Remote.output, member?, List.lookup,
+    Base64.encode, Base64.encodeTo, ExactJSON.RPC.RequestId.value, Session.Wire.shown] at shown
 
 end Linger.App.Serve

@@ -8,28 +8,39 @@ meta import ExactJSON.Derive
 
 /-! # Linger.App.Serve — the codecs of `serve`'s typed values
 
-Every typed value `serve` writes or reads, a method's params, a result, an update and who a party
-is, is written and read by the codecs ExactJSON derives (`derive_json`): an object of its members
-by increasing key, each of its type, an optional member left out when absent. Reading sees only
-the members a type defines (`FromValue.view`), so `exactly` holds a request's params to what
-writing writes: a member a type does not define, a member of another type and `null` for one left
-out are refused. A session's record is ExactJSON's dictionary of fields, and an id and a colour
-have codecs of their own (`Linger.App.CoreSpec`). That each codec is lawful and writes the object
-`Linger.App.CoreSpec` states of its type is proved in `Linger.App.Proofs.Codec`. -/
+Every typed value `serve` writes or reads, a call, a method's params, a result, an update and who a
+party is, is written and read by the codecs ExactJSON derives (`derive_json`): an object of its
+members by increasing key, each of its type, an optional member left out when absent, and a call
+the object of one member, its method, that holds its params. Reading sees only the members a type
+defines (`FromValue.view`), so a member a type does not define is left out of what it reads. A
+session's record is ExactJSON's dictionary of fields, a colour has a codec of its own
+(`Linger.App.CoreSpec`), and an id is JSON-RPC's (`RPC.RequestId`), read as the string, number or
+null it is. That each codec is lawful and writes the object `Linger.App.CoreSpec` states of its
+type is proved in `Linger.App.Proofs.Codec`. -/
 
 namespace Linger.App.Serve
 
 open ExactJSON
 
+/-- An id is written as the value it is: a string, a number or null (`RPC.RequestId.value`). -/
+instance : ToValue Id := ⟨ExactJSON.RPC.RequestId.value⟩
+
+/-- An id is read as the string, number or null it is, and nothing else
+(`RPC.RequestId.of?`). -/
+instance : FromValue Id where
+  fromValue? value :=
+    match ExactJSON.RPC.RequestId.of? value with
+    | some id => .ok id
+    | none => .error "expected a string, a number or null (an id)"
+
 derive_json ToValue, FromValue for NoParams, Named, Listed, Attaching, Starting, Sending, Renaming,
   Capturing, Resizing, Subscription, Keys, Sized, Info, Initialize, Style, Numbered, Scrolled,
-  Cursor, Shows, Result, Changed, ScreenChanged, HistoryChanged, Output, Abilities, Server, Welcome
+  Cursor, Shows, Result, Changed, ScreenChanged, HistoryChanged, Output, Abilities, Server, Welcome,
+  Method
 
-/-- **A value read exactly as a type writes it**: what the type's codec reads of it, when writing
-that writes the value back; none otherwise, as for a member the type does not see. -/
-def exactly {α : Type} [ToValue α] [FromValue α] (value : Value) : Option α :=
-  match fromValue? value with
-  | .ok a => if toValue a == value then some a else none
-  | .error _ => none
+/-- **How `serve` reads a call**: `Method`'s codec, which reads the object of one member, a method
+`serve` answers, as that method with the named arguments its params give. -/
+@[instance_reducible]
+def Method.reader : FromValue Method := inferInstance
 
 end Linger.App.Serve

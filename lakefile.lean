@@ -23,6 +23,11 @@ writes is canonical, and its typed values go through ExactJSON's codecs. -/
 require exactjson from git
   "https://github.com/vincentqb/exact-json"@"84eaba21320ba94ea2a2486cfbf373883747e689"
 
+/-- ExactJSON's JSON-RPC 2.0, at ExactJSON's commit, whose own requirement of ExactJSON is this one:
+`serve` answers a line as its `respond` does, with its envelope, its ids and its errors. -/
+require exactjson_rpc from git
+  "https://github.com/vincentqb/exact-json"@"84eaba21320ba94ea2a2486cfbf373883747e689"/"rpc"
+
 /-- The fuzzy matcher, a package of its own with its own challenge. -/
 require fuzzy from "packages/fuzzy"
 

@@ -4,6 +4,9 @@ public import Verify.Harness
 public import Linger.App.CoreSpec
 public import Linger.App.CoreCode.Base64
 
+import Linger.App.CoreCode.Codec
+import Linger.App.CoreCode.Serve
+
 import Linger.Selector.CoreCode.Picker
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Build
@@ -16,35 +19,39 @@ public section
 
 /-! # `linger serve`: linger's operations as JSON-RPC 2.0 over a child's pipes
 
-A client runs `linger serve` as a child with its three streams on pipes, in the suite's
-namespace, and speaks JSON-RPC 2.0 to it, one message a line. Before the handshake a request is
-refused with -32002 and starts nothing, an `initialize` that asks for a version `serve` does not
-speak is refused with the versions it speaks, and one whose client's name is not clean text, or
-that gives none, gets -32602 and leaves its connection to a later `initialize`; `initialize` then
-answers with the version, the methods and the server, linger at its version and this binary's
-build, and until `initialized` a request is still refused. After it, the client lists,
-starts a session, sends it input as base64, captures its screen and reads what it printed, waits
-for its program's ending and kills another, and subscribes to the sessions' table, which sends
-`sessions/changed` when a record changes, but not for a quiet session, and nothing once closed: each result carries the answer the command line
-exits with, by name and code. It watches a session's terminal as rows: the screen's table, whose
-lines it keeps in a grid of its own and finds, after each step of the session's program, what
-`capture` prints, with the cursor `info` reports, each update carrying only lines that changed and
-the last one how the session ended; and the history's log, whose lines and drops are the lines that
-scrolled off, as `capture --history` prints them. It attaches to a session as a terminal client
-does: the stream's bytes, base64 in each update, open with the synchronized repaint, then carry
-what the session prints; it types into the session, sizes it, detaches, and hears the session's
-end in the stream's last update. A method `serve` does not answer, params it does not take and a
-line that is no JSON get JSON-RPC's errors; a request whose JSON is no canonical text, one with a
-space, keys out of order, a raw line separator or an escape in uppercase, is read as any JSON text
-is and served, a request that is no JSON text gets -32700 with ExactJSON's reason and changes
-nothing, and params with `1.0` for an integer or a member their method does not define each get
--32602 and change nothing; every line `serve` writes is canonical JSON; and `ls --porcelain` prints exactly
-the records `sessions/list` returns, one canonical JSON line each, a flag a JSON boolean and a
-count a JSON integer. A session `session/start` or a `session/attach` starts records the name the
-client gave as its `started_by`, and one the command line starts `cli`; another client's attach
-and detach, and a resume of the checkpoint a signal saved, keep it; the record names its daemon's
-wire level `wire`; and a screen watch asked for again after `sessions/unsubscribe` answers with
-every row. Once its standard input ends, `serve` exits 0. -/
+A client runs `linger serve` as a child with its three streams on pipes, in the suite's namespace,
+and speaks JSON-RPC 2.0 to it, one message a line. Before the handshake a request is refused with
+-32002, with no data, and starts nothing, an `initialize` that asks for a version `serve` does not
+speak is refused with -32602, its data the versions it speaks, and one whose client's name is not
+clean text, or that gives none, gets -32602 and leaves its connection to a later `initialize`;
+`initialize` then answers with the version, the methods and the server, linger at its version and
+this binary's build, and until `initialized` a request is still refused. After it, the client lists,
+starts a session, sends it input as base64, captures its screen and reads what it printed, waits for
+its program's ending and kills another, and subscribes to the sessions' table, which sends
+`sessions/changed` when a record changes, but not for a quiet session, and nothing once closed: each
+result carries the answer the command line exits with, by name and code. It watches a session's
+terminal as rows: the screen's table, whose lines it keeps in a grid of its own and finds, after
+each step of the session's program, what `capture` prints, with the cursor `info` reports, each
+update carrying only lines that changed and the last one how the session ended; and the history's
+log, whose lines and drops are the lines that scrolled off, as `capture --history` prints them. It
+attaches to a session as a terminal client does: the stream's bytes, base64 in each update, open
+with the synchronized repaint, then carry what the session prints; it types into the session, sizes
+it, detaches, and hears the session's end in the stream's last update. A method `serve` does not
+answer, params it does not take and a line that is no JSON get JSON-RPC's errors, as ExactJSON's
+JSON-RPC writes them; a request whose JSON is no canonical text, one with a space, keys out of
+order, a raw line separator or an escape in uppercase, is read as any JSON text is and served, as is
+one whose params have a member its method does not define; a request that is no JSON text gets
+-32700, its data ExactJSON's message and the byte where reading stopped, and changes nothing, and
+params with `1.0` for an integer get -32602, its data why, and change nothing; a batch gets one
+array of its members' responses, in order, a subscription in a batch is refused, and a line performs
+at most `maxAsks` requests; a request's id comes back as it gave it, null, or a decimal's value;
+every line `serve` writes is canonical JSON; and `ls --porcelain` prints exactly the records
+`sessions/list` returns, one canonical JSON line each, a flag a JSON boolean and a count a JSON
+integer. A session `session/start` or a `session/attach` starts records the name the client gave as
+its `started_by`, and one the command line starts `cli`; another client's attach and detach, and a
+resume of the checkpoint a signal saved, keep it; the record names its daemon's wire level `wire`;
+and a screen watch asked for again after `sessions/unsubscribe` answers with every row. Once its
+standard input ends, `serve` exits 0. -/
 
 namespace Linger.App.Suites.Serve
 
@@ -146,7 +153,7 @@ def errorOf (message : Option Json) : Option String := message.bind (textAt? · 
 /-- The names of a result's records. -/
 def namesOf (message : Option Json) : List String :=
   match message.bind (at? · ["result", "records"]) with
-  | some (.arr records) => records.filterMap (textAt? · ["name"])
+  | some (.arr listed) => listed.filterMap (textAt? · ["name"])
   | _ => []
 
 /-- The params of a request for the session `name`, with `more` members. -/
@@ -168,20 +175,22 @@ private def handshake (e : Env) (p : Peer) : IO Unit := do
   let early ← p.answer 1
   expect
       (errorOf early == some "-32002" &&
-        textAt? (early.getD .null) ["error", "data", "answer"] == some "usage")
-      s!"a request before initialize gets -32002, linger's answer usage ({errorOf early})"
+        early.bind (textAt? · ["error", "message"]) == some notInitialized.message &&
+        (early.bind (at? · ["error", "data"])).isNone)
+      s!"a request before initialize gets -32002, not initialized, with no data ({early.map Json.render})"
   p.say
       (request 2 "initialize"
         (.obj
           [("protocolVersion", .str "999"), ("clientInfo", .obj [("name", .str "serve-suite")]),
             ("capabilities", .obj [])]))
   let mismatch ← p.answer 2
+  let speaks := mismatch.bind (textAt? · ["error", "data"])
   expect
       (errorOf mismatch == some "-32602" &&
-        (match mismatch.bind (at? · ["error", "data", "supported"]) with
-        | some (.arr [.str "1"]) => true
-        | _ => false))
-      s!"an initialize asking for a version serve does not speak gets -32602 and the versions it speaks ({errorOf mismatch})"
+        (mismatch.bind (at? · ["error"])).map Json.render ==
+          some (ExactJSON.Value.render unsupported.value) &&
+        speaks.any (·.endsWith (String.intercalate ", " versions)))
+      s!"an initialize asking for a version serve does not speak gets -32602, its data the versions serve speaks ({speaks})"
   -- each on a connection of its own, so that one taken by mistake leaves the others as they were
   let refusedThenWelcomed (params : Json) : IO (Option Json × Bool) := do
     let q ← Peer.start e
@@ -204,9 +213,9 @@ private def handshake (e : Env) (p : Peer) : IO Unit := do
             ("capabilities", .obj [])])
   expect
       (errorOf dirty == some "-32602" &&
-        dirty.bind (textAt? · ["error", "data", "reason"]) == some Linger.App.Serve.unclean &&
+        dirty.bind (textAt? · ["error", "data"]) == some Linger.App.Serve.unclean &&
         dirtyKept)
-      s!"an initialize whose client's name is not clean text gets -32602, saying why, and changes nothing ({errorOf dirty}, {dirtyKept})"
+      s!"an initialize whose client's name is not clean text gets -32602, its data why, and changes nothing ({errorOf dirty}, {dirtyKept})"
   let (nameless, namelessKept) ←
     refusedThenWelcomed (.obj [("protocolVersion", .str "1"), ("capabilities", .obj [])])
   expect (errorOf nameless == some "-32602" && namelessKept)
@@ -268,7 +277,7 @@ def Peer.changes (p : Peer) : IO (List Json) := do
 /-- The names of the records a notification carries. -/
 def recordsOf (message : Json) : List String :=
   match at? message ["params", "records"] with
-  | some (.arr records) => records.filterMap (textAt? · ["name"])
+  | some (.arr listed) => listed.filterMap (textAt? · ["name"])
   | _ => []
 
 /-- The sessions table: a subscription's result lists the sessions; starting one sends a
@@ -294,8 +303,8 @@ private def table (p : Peer) : IO Unit := do
     waitFor patienceMs do
         return (← p.changes).any fun message =>
             match at? message ["params", "records"] with
-            | some (.arr records) =>
-              records.any fun record =>
+            | some (.arr listed) =>
+              listed.any fun record =>
                 textAt? record ["name"] == some "watched" && (at? record ["idle"]).isSome
             | _ => false
   let allNamed :=
@@ -394,8 +403,8 @@ private def sameList (e : Env) (p : Peer) : IO Unit := do
   let (rc, printed, _) ← e.cli #["ls", "--porcelain"]
   let served : List (List (String × String)) :=
     match listed.bind (at? · ["result", "records"]) with
-    | some (.arr records) =>
-      records.filterMap fun record =>
+    | some (.arr items) =>
+      items.filterMap fun record =>
         match record with
         | .obj members => members.mapM fun (key, value) => (fieldText value).map ((key, ·))
         | _ => none
@@ -426,14 +435,31 @@ def Peer.unparsed (p : Peer) (before : Nat) (ms : Nat := patienceMs) : IO (Optio
         return false
   found.get
 
+/-- The first message the peer wrote after its first `before` lines that `pick` picks, read as
+ExactJSON reads canonical text, within `ms`: a suite's JSON reads a decimal as `null`. -/
+def Peer.written (p : Peer) (before : Nat) (pick : ExactJSON.Value → Bool)
+    (ms : Nat := patienceMs) : IO (Option ExactJSON.Value) := do
+  let found ← IO.mkRef (none : Option ExactJSON.Value)
+  discard <|
+      waitFor ms do
+        for line in (← p.lines.get).toList.drop before do
+          if let .ok message :=
+              ExactJSON.Value.readCanonical Linger.Display.Listing.depth line.toUTF8 then
+            if pick message then
+              found.set (some message)
+              return true
+        return false
+  found.get
+
 /-- Requests whose JSON is no canonical text, each a request that starts a session: one with a
 space after a member's colon, one whose keys are out of order, one with a line separator as itself
 and one with an escape spelled in uppercase, each read as any JSON text is, answered with its id,
 and starting its session; a request that is no JSON text, cut short, answered -32700, with no id,
-its `data` linger's usage answer and ExactJSON's reason, and changing nothing: no session starts;
-and requests whose params a method does not take, one with `1.0` where an integer belongs and one
-with a member the method does not define, each answered -32602, with its id, changing nothing
-either: no session is resized, and none starts. -/
+its `data` ExactJSON's message and the byte where reading stopped, and changing nothing: no session
+starts; a request whose params have `1.0` where an integer belongs, answered -32602, with its id,
+its `data` why `Method`'s codec does not read them, changing nothing either: no session is resized;
+and one whose params have a member its method does not define, read as its method's params, as
+`Method`'s codec reads them, answered with its id, and starting its session. -/
 private def refusals (e : Env) (p : Peer) : IO Unit := do
   p.say
       (request 35 "session/start"
@@ -472,35 +498,120 @@ private def refusals (e : Env) (p : Peer) : IO Unit := do
   let before := (← p.lines.get).size
   p.say cut
   let unread ← p.unparsed before
-  let unreadWhy := unread.bind (textAt? · ["error", "data", "reason"])
+  let unreadWhy := unread.bind (textAt? · ["error", "data", "message"])
+  let unreadAt := unread.bind (textAt? · ["error", "data", "offset"])
   let (rc, _, _) ← e.cli #["ls", "unread", "--porcelain"]
   expect
       (unread.bind (at? · ["id"]) matches some .null &&
-        unread.bind (textAt? · ["error", "data", "answer"]) == some "usage" &&
-        unreadWhy == some s!"at byte {cut.utf8ByteSize}: the text ends early" &&
+        unread.bind (textAt? · ["error", "message"]) == some "Parse error" &&
+        unreadWhy == some "the text ends early" &&
+        unreadAt == some (toString cut.utf8ByteSize) &&
         rc == 127)
-      s!"a request that is no JSON text, cut short, gets -32700 with no id, the usage answer and ExactJSON's reason, and starts nothing ({unreadWhy}, ls exit {rc})"
-  p.say
-      "{\"id\":38,\"jsonrpc\":\"2.0\",\"method\":\"session/resize\",\"params\":{\"cols\":1.0,\"name\":\"fixed\",\"rows\":1}}"
+      s!"a request that is no JSON text, cut short, gets -32700 with no id, its data ExactJSON's message and the byte where reading stopped, and starts nothing ({unreadWhy}, {unreadAt}, ls exit {rc})"
+  let sized := "{\"cols\":1.0,\"name\":\"fixed\",\"rows\":1}"
+  p.say s!"\{\"id\":38,\"jsonrpc\":\"2.0\",\"method\":\"session/resize\",\"params\":{sized}}"
   let fractional ← p.answer 38
   let after ← e.info "fixed" "cols"
+  -- why `Method`'s codec does not read the params, as `serve` reads them
+  let unread :=
+    match ExactJSON.Value.read Linger.Display.Listing.depth sized.toUTF8 with
+    | .ok params =>
+      match Method.reader.fromValue? (.table #[("session/resize", params)]) with
+      | .error why => some why
+      | .ok _ => none
+    | .error _ => none
+  let why := fractional.bind (textAt? · ["error", "data"])
   expect
-      (errorOf fractional == some "-32602" &&
-        fractional.bind (textAt? · ["error", "data", "answer"]) == some "usage" &&
-        cols.isSome &&
+      (errorOf fractional == some "-32602" && unread.isSome && why == unread && cols.isSome &&
         after == cols)
-      s!"a request with 1.0 for an integer gets -32602 and resizes nothing ({errorOf fractional}, cols {cols} then {after})"
-  p.say
-      "{\"id\":42,\"jsonrpc\":\"2.0\",\"method\":\"session/start\",\"params\":{\"args\":[\"300\"],\"name\":\"extra\",\"program\":\"/bin/sleep\",\"x\":1}}"
-  let extra ← p.answer 42
-  let (rc, _, _) ← e.cli #["ls", "extra", "--porcelain"]
-  expect
-      (errorOf extra == some "-32602" &&
-        extra.bind (textAt? · ["error", "data", "answer"]) == some "usage" &&
-        rc == 127)
-      s!"a request with a member its method does not define gets -32602 and starts nothing ({errorOf extra}, ls exit {rc})"
-  for name in ["fixed", "spaced", "unsorted", "separated", "uppercase"] do
+      s!"a request with 1.0 for an integer gets -32602, its data why the method's codec does not read it, and resizes nothing ({why}, cols {cols} then {after})"
+  let (extra, extraState) ←
+    served 50 "extra"
+        "{\"id\":50,\"jsonrpc\":\"2.0\",\"method\":\"session/start\",\"params\":{\"args\":[\"300\"],\"name\":\"extra\",\"program\":\"/bin/sleep\",\"x\":1}}"
+  expect (extra == some ("done", "0") && extraState == some "live")
+      s!"a request with a member its method does not define is read as its method's params, answered with its id, and starts its session ({extra}, {extraState})"
+  for name in ["fixed", "spaced", "unsorted", "separated", "uppercase", "extra"] do
     let _ ← e.cli #["kill", name]
+
+/-- A line that is a batch, JSON-RPC's array of calls: answered with one array of its members'
+responses, in order, a member that is no request object an invalid request with no id, and none for
+a notification; a subscription in a batch refused with -32600, since each subscription is a message
+of its own; and a batch of more requests than a line performs, `maxAsks`, each answered but the
+last, which is refused with -32600, saying so. -/
+private def batches (p : Peer) : IO Unit := do
+  let arrayAfter (before : Nat) (ms : Nat := patienceMs) : IO (Option Json) := do
+    return (← p.written before (· matches .array _) ms).map Json.ofValue
+  let before := (← p.lines.get).size
+  p.say
+      ("[" ++ request 51 "sessions/list" (.obj []) ++ "," ++
+        request 52 "session/teleport" (.obj []) ++
+        ",7," ++
+        notification "session/teleport" ++
+        "]")
+  let answered ← arrayAfter before
+  let inOrder :=
+    match answered with
+    | some (.arr [listed, unknown, invalid]) =>
+      textAt? listed ["id"] == some "51" && answerOf (some listed) == some ("done", "0") &&
+        textAt? unknown ["id"] == some "52" &&
+        errorOf (some unknown) == some "-32601" &&
+        (at? invalid ["id"] matches some .null) &&
+        errorOf (some invalid) == some "-32600"
+    | _ => false
+  expect inOrder
+      s!"a batch is answered with one array of its members' responses, in order, a value that is no request an invalid request, and nothing for its notification ({answered.map Json.render})"
+  let before := (← p.lines.get).size
+  p.say ("[" ++ request 53 "sessions/subscribe" (.obj []) ++ "]")
+  let refused ← arrayAfter before
+  let single :=
+    match refused with
+    | some (.arr [only]) =>
+      textAt? only ["id"] == some "53" && errorOf (some only) == some "-32600" &&
+        textAt? only ["error", "data"] == some alone
+    | _ => false
+  expect single
+      s!"a subscription in a batch is refused with -32600, each subscription a message of its own ({refused.map Json.render})"
+  let before := (← p.lines.get).size
+  let asks :=
+    (List.range (maxAsks + 1)).map fun n =>
+      request (100 + n) "sessions/list" (.obj [("names", .arr [.str "absent"])])
+  p.say ("[" ++ ",".intercalate asks ++ "]")
+  let capped ← arrayAfter before hangMs
+  let held :=
+    match capped with
+    | some (.arr responses) =>
+      responses.length == maxAsks + 1 &&
+        (responses.take maxAsks).all (fun response => (answerOf (some response)).isSome) &&
+        (match responses.getLast? with
+        | some last =>
+          textAt? last ["id"] == some (toString (100 + maxAsks)) &&
+            errorOf (some last) == some "-32600" &&
+            textAt? last ["error", "data"] == some tooMany
+        | none => false)
+    | _ => false
+  let counted :=
+    match capped with
+    | some (.arr responses) => responses.length
+    | _ => 0
+  expect held
+      s!"a line performs at most {maxAsks} requests: of a batch of {maxAsks + 1}, each is answered but the last, which is refused with -32600, saying so ({counted} responses)"
+
+/-- A request's id comes back as the request gave it: `null`, and a decimal as the value it holds,
+as ExactJSON writes that value. -/
+private def ids (p : Peer) : IO Unit := do
+  let before := (← p.lines.get).size
+  p.say "{\"id\":null,\"jsonrpc\":\"2.0\",\"method\":\"sessions/list\",\"params\":{}}"
+  let nulled ←
+    p.written before fun message =>
+        (member? "id" message matches some .null) && (member? "result" message).isSome
+  expect (answerOf (nulled.map Json.ofValue) == some ("done", "0"))
+      s!"a request whose id is null is answered with id null ({nulled.map ExactJSON.Value.render})"
+  let before := (← p.lines.get).size
+  p.say "{\"id\":2.50,\"jsonrpc\":\"2.0\",\"method\":\"sessions/list\",\"params\":{}}"
+  let decimal ←
+    p.written before fun message => (member? "id" message).map ExactJSON.Value.render == some "2.5"
+  expect (answerOf (decimal.map Json.ofValue) == some ("done", "0"))
+      s!"a request whose id is a decimal is answered with that id, its value as ExactJSON writes it: 2.50 as 2.5 ({decimal.map ExactJSON.Value.render})"
 
 /-- `ls --porcelain` prints exactly the records `sessions/list` returns: a line for each, in order,
 each the record's canonical JSON text, read without `idle` and `lastout`, which a second listing may
@@ -512,7 +623,7 @@ private def porcelainLines (e : Env) (p : Peer) : IO Unit := do
   let lines := (printed.splitOn "\n").filter (!·.isEmpty)
   let served : List Json :=
     match listed.bind (at? · ["result", "records"]) with
-    | some (.arr records) => records
+    | some (.arr items) => items
     | _ => []
   let unticked (record : Json) : String :=
     match record with
@@ -1135,6 +1246,8 @@ def run : IO UInt32 :=
       operations e p
       sameList e p
       refusals e p
+      batches p
+      ids p
       porcelainLines e p
       screenTable p
       historyLog p

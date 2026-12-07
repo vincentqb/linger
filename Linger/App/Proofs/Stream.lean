@@ -174,8 +174,7 @@ theorem flush_stream (s : State) (version : String) (id : Id) (dec : Session.Wir
     (pending : List UInt8) (ready : s.phase = .ready version)
     (holds : s.watching id = some (.stream dec pending)) :
     (step s (.flush id)).2 =
-        (if pending = [] then []
-        else [.send (.notify "session/output" (Output.update id pending))]) ∧
+        (if pending = [] then [] else [.notify "session/output" (Output.update id pending)]) ∧
       (step s (.flush id)).1.watching id = some (.stream dec []) := by
   refine ⟨?_, ?_⟩ <;> simp [step, flushed, ready, holds, setWatch_watching]
 
@@ -185,7 +184,7 @@ theorem read_attaching (s : State) (version : String) (id : Id) (bytes : List UI
     (ready : s.phase = .ready version) (asked : s.watching id = some .attaching) :
     step s (.read id bytes) =
       ((streamed s id {} [] bytes).1,
-        .send (.result id (result .done {})) :: (streamed s id {} [] bytes).2) := by
+        .answer id (result .done {}) :: (streamed s id {} [] bytes).2) := by
   simp [step, readAttach, ready, asked]
 
 /-- A later read of an attach is streamed. -/
@@ -236,7 +235,7 @@ theorem feed_paint (screen : List UInt8) :
 screen's bytes waiting for its subscriber. -/
 theorem read_paint (s : State) (version : String) (id : Id) (screen : List UInt8)
     (ready : s.phase = .ready version) (asked : s.watching id = some .attaching) :
-    (step s (.read id (paint screen))).2 = [.send (.result id (result .done {}))] ∧
+    (step s (.read id (paint screen))).2 = [.answer id (result .done {})] ∧
       (step s (.read id (paint screen))).1.watching id = some (.stream {} screen) := by
   have shown := shown_outputFrames screen []
   simp only [Session.Wire.shown, List.append_nil] at shown
@@ -250,7 +249,7 @@ said, and is held no more. -/
 theorem unwatched_attaching (s : State) (version : String) (id : Id) (found : Api.Found)
     (said : Log String) (ready : s.phase = .ready version)
     (asked : s.watching id = some .attaching) :
-    (step s (.unwatched id found said)).2 = [.send (.result id (result found (saidShows said)))] ∧
+    (step s (.unwatched id found said)).2 = [.answer id (result found (saidShows said))] ∧
       (step s (.unwatched id found said)).1.watching id = none := by
   refine ⟨?_, ?_⟩ <;> simp [step, unwatched, ready, asked, dropWatch_watching]
 
@@ -260,7 +259,7 @@ theorem unwatched_stream (s : State) (version : String) (id : Id) (dec : Session
     (pending : List UInt8) (found : Api.Found) (said : Log String)
     (ready : s.phase = .ready version) (holds : s.watching id = some (.stream dec pending)) :
     (step s (.unwatched id found said)).2 =
-        [.send (.notify "session/output" (Output.update id pending (some (closedResult found))))] ∧
+        [.notify "session/output" (Output.update id pending (some (closedResult found)))] ∧
       (step s (.unwatched id found said)).1.watching id = none := by
   refine ⟨?_, ?_⟩ <;> simp [step, unwatched, ready, holds, dropWatch_watching]
 
