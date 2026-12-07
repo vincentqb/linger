@@ -44,6 +44,7 @@ import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
 import all Linger.Session.Proofs.Driver
+import all Linger.Session.Proofs.Ending
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Start
@@ -168,6 +169,64 @@ theorem step_ended_reports_rejects_status :
   -- the ending's two messages cannot fit in the one the wrong daemon sends
   have short := (heard { id := 0, attached := true } (by simp) (.inl rfl)).length_le
   simp [Ending.told] at short
+
+theorem step_record_iff (s : State) (ev : Event) (r : Record) :
+    Effect.record r ∈ (Session.step s ev).2 ↔
+      ∃ e keep, ev.ends (seenBy s.roster) = some (e, keep) ∧ r = e.record :=
+  Session.step_record_iff s ev r
+
+theorem step_record_iff_rejects_always :
+    ¬∀ (s : State) (ev : Event) (r : Record),
+        Effect.record r ∈ (Session.recordsAlways Session.step s ev).2 ↔
+          ∃ e keep, ev.ends (seenBy s.roster) = some (e, keep) ∧ r = e.record := by
+  intro h
+  -- the wrong daemon records an ending at a tick, which ends nothing
+  obtain ⟨_, _, ends, -⟩ :=
+    (h (State.boot (Vt.Vt.init 1 1) [] []) (.tick 0) (.ended .unknown)).mp List.mem_cons_self
+  simp [Event.ends] at ends
+
+theorem step_told_iff_recorded (vt : Vt.Vt) (fields metadata : List (String × String))
+    (evs : List Event) (quiet : ∀ e ∈ evs, (e.ends true).isNone) (ev : Event) (id : Nat)
+    (m : Wire.Msg) (tells : m.Tells) :
+    Effect.send id m ∈
+        (Session.step (Session.trace Session.step (State.boot vt fields metadata) evs).1 ev).2 ↔
+      ∃ e,
+        (ev.ends true).map (·.1) = some e ∧
+          m ∈ e.told ∧
+          Effect.record e.record ∈
+            (Session.step (Session.trace Session.step (State.boot vt fields metadata) evs).1 ev).2 ∧
+          ((Session.trace Session.step (State.boot vt fields metadata) evs).1.roster.any fun c =>
+              c.id == id && (c.attached || c.waiting)) =
+            true := Session.step_told_iff_recorded vt fields metadata evs quiet ev id m tells
+
+theorem step_told_iff_recorded_rejects_always :
+    ¬∀ (vt : Vt.Vt) (fields metadata : List (String × String)) (evs : List Event),
+        (∀ e ∈ evs, (e.ends true).isNone) →
+          ∀ (ev : Event) (id : Nat) (m : Wire.Msg),
+            m.Tells →
+              (Effect.send id m ∈
+                  (Session.tellsAlways Session.step
+                      (Session.trace (Session.tellsAlways Session.step)
+                          (State.boot vt fields metadata) evs).1
+                      ev).2 ↔
+                ∃ e,
+                  (ev.ends true).map (·.1) = some e ∧
+                    m ∈ e.told ∧
+                    Effect.record e.record ∈
+                      (Session.tellsAlways Session.step
+                          (Session.trace (Session.tellsAlways Session.step)
+                              (State.boot vt fields metadata) evs).1
+                          ev).2 ∧
+                    ((Session.trace (Session.tellsAlways Session.step)
+                            (State.boot vt fields metadata) evs).1.roster.any
+                        fun c => c.id == id && (c.attached || c.waiting)) =
+                      true) := by
+  intro h
+  -- the wrong daemon tells connection 0 an exit at a tick, which ends nothing
+  obtain ⟨_, ends, -⟩ :=
+    (h (Vt.Vt.init 1 1) [] [] [] (by simp) (.tick 0) 0 (.exited 0) trivial).mp
+      (List.mem_append_right _ List.mem_cons_self)
+  simp [Event.ends] at ends
 
 theorem step_signal_saves (s : State) (n : UInt8) :
     ∃ front,

@@ -289,6 +289,8 @@ def Linger.Session.Upgrade.proceeds : Option (List Nat) → Bool := sorry
 
 def Linger.Session.Start.plan : (live saved : Bool) → Start.Plan := sorry
 
+def Linger.Session.Start.result : Bool → Bool → Option Spawn.Failure → Start.Result := sorry
+
 def Linger.Session.Start.programOf : String → List String → String × Array String := sorry
 
 def Linger.Session.Start.proceeds : Bool → Bool := sorry
@@ -1058,6 +1060,34 @@ theorem start_plan_rejects_take :
           ((fun (_ _ : Bool) => Start.Plan.take) live saved = .running ↔ live = true) ∧
           ((fun (_ _ : Bool) => Start.Plan.take) live saved = .saved ↔
             live = false ∧ saved = true) := by
+  sorry
+
+theorem start_one_owner (live saved : Bool) (fails : Option Spawn.Failure) :
+    (Start.result live saved fails = .started ↔ live = false ∧ saved = false ∧ fails = none) ∧
+      (∀ plan,
+        Start.result live saved fails = .held plan ↔ Start.plan live saved = plan ∧ plan ≠ .take) ∧
+      ∀ why,
+        Start.result live saved fails = .failed why ↔
+          live = false ∧ saved = false ∧ fails = some why := by
+  sorry
+
+@[kills start_one_owner]
+theorem start_one_owner_rejects_saved :
+    ¬∀ (live saved : Bool) (fails : Option Spawn.Failure),
+        ((fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails) live
+                saved fails =
+              .started ↔
+            live = false ∧ saved = false ∧ fails = none) ∧
+          (∀ plan,
+            (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
+                  live saved fails =
+                .held plan ↔
+              Start.plan live saved = plan ∧ plan ≠ .take) ∧
+          ∀ why,
+            (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
+                  live saved fails =
+                .failed why ↔
+              live = false ∧ saved = false ∧ fails = some why := by
   sorry
 
 theorem run_bytes_isolates (s : State) (id : Nat) (chunks : List (List UInt8)) {other : Nat}
@@ -2788,6 +2818,58 @@ theorem step_ended_reports_rejects_status :
                               List (Effect Replay.Plan))))
                         s ev).1.terminal =
                     s.terminal := by
+  sorry
+
+theorem step_record_iff (s : State) (ev : Event) (r : Record) :
+    Effect.record r ∈ (Session.step s ev).2 ↔
+      ∃ e keep, ev.ends (seenBy s.roster) = some (e, keep) ∧ r = e.record := by
+  sorry
+
+@[kills step_record_iff]
+theorem step_record_iff_rejects_always :
+    ¬∀ (s : State) (ev : Event) (r : Record),
+        Effect.record r ∈ (Session.recordsAlways Session.step s ev).2 ↔
+          ∃ e keep, ev.ends (seenBy s.roster) = some (e, keep) ∧ r = e.record := by
+  sorry
+
+theorem step_told_iff_recorded (vt : Vt.Vt) (fields metadata : List (String × String))
+    (evs : List Event) (quiet : ∀ e ∈ evs, (e.ends true).isNone) (ev : Event) (id : Nat)
+    (m : Wire.Msg) (tells : m.Tells) :
+    Effect.send id m ∈
+        (Session.step (Session.trace Session.step (State.boot vt fields metadata) evs).1 ev).2 ↔
+      ∃ e,
+        (ev.ends true).map (·.1) = some e ∧
+          m ∈ e.told ∧
+          Effect.record e.record ∈
+            (Session.step (Session.trace Session.step (State.boot vt fields metadata) evs).1 ev).2 ∧
+          ((Session.trace Session.step (State.boot vt fields metadata) evs).1.roster.any fun c =>
+              c.id == id && (c.attached || c.waiting)) =
+            true := by
+  sorry
+
+@[kills step_told_iff_recorded]
+theorem step_told_iff_recorded_rejects_always :
+    ¬∀ (vt : Vt.Vt) (fields metadata : List (String × String)) (evs : List Event),
+        (∀ e ∈ evs, (e.ends true).isNone) →
+          ∀ (ev : Event) (id : Nat) (m : Wire.Msg),
+            m.Tells →
+              (Effect.send id m ∈
+                  (Session.tellsAlways Session.step
+                      (Session.trace (Session.tellsAlways Session.step)
+                          (State.boot vt fields metadata) evs).1
+                      ev).2 ↔
+                ∃ e,
+                  (ev.ends true).map (·.1) = some e ∧
+                    m ∈ e.told ∧
+                    Effect.record e.record ∈
+                      (Session.tellsAlways Session.step
+                          (Session.trace (Session.tellsAlways Session.step)
+                              (State.boot vt fields metadata) evs).1
+                          ev).2 ∧
+                    ((Session.trace (Session.tellsAlways Session.step)
+                            (State.boot vt fields metadata) evs).1.roster.any
+                        fun c => c.id == id && (c.attached || c.waiting)) =
+                      true) := by
   sorry
 
 theorem step_signal_saves (s : State) (n : UInt8) :

@@ -411,7 +411,7 @@ private def startStatus (env : Env) (s : Names.Ref) (log : String) (waited : Wai
 
 /-- `start`: run `argv` exactly, with no shell, in a new session named `name`, in this directory
 and with this environment, and return once the program runs. A live or saved session, an ended
-one included, that holds the name is refused, saying which, and never resumed (`Start.plan`);
+one included, that holds the name is refused, saying which, and never resumed (`Start.result`);
 the daemon decides again holding the name. A program that cannot start finds the status a shell
 or `env` reports, 125 for its directory, 127 when not found and 126 when not runnable, and leaves
 no session, checkpoint or record behind. A daemon that does not answer within `startWaitMs`
@@ -425,13 +425,11 @@ private def cmdStart (env : Env) (s : Names.Ref) (argv : List String) : IO Found
         pure true
     | none =>
       pure false
+  -- decided before the program's start, as the daemon decides again holding the name
   let saved ← System.FilePath.pathExists (← Paths.ckptPath s.id)
-  match Linger.Session.Start.plan live saved with
-  | .running =>
-    startRefused env s false
-  | .saved =>
-    startRefused env s true
-  | .take =>
+  if let .held plan := Linger.Session.Start.result live saved none then
+    startRefused env s (plan == .saved)
+  else
     let report ← Paths.startReportPath s.id s!"{← getpid}-{← IO.rand 0 0xFFFFFFFF}"
     let cwd := (← IO.Process.getCurrentDir).toString
     let log ← Paths.logPath s.id

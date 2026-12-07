@@ -1318,13 +1318,14 @@ Without `start`, as `attach` asks, the daemon resumes the saved session, or star
 when none is saved: `recover true` says which, and a checkpoint that does not decode starts
 nothing and stays as it is. A session it starts new holds the name of `client`, the client whose
 request began the daemon, as its starter (`Start.started`); a resumed one keeps the fields it
-saved. With `start`, it takes the name only when no live or saved session
-holds it, never resumes one (`Start.plan`), runs the program in `cwd` or not at all, and tells
-`start` what it did. With `resume` as well, it runs only a saved session's program again, an
-ended one included, as `recover false` decides, and starts nothing for a live session, a name no
-session holds (`Start.resumePlan`) or a checkpoint that does not decode. Either way it takes the
-request's ticket before the session is visible, and starts nothing when the command took it
-first (`Start.proceeds`). -/
+saved. With `start`, it takes the name only when no live or saved session holds it, never
+resumes one, decided before the program's start by the result of one that goes, since a session
+that holds the name keeps it whatever the start would do (`Start.result`), runs the program in
+`cwd` or not at all, and tells `start` what it did. With `resume` as well, it runs only a saved
+session's program again, an ended one included, as `recover false` decides, and starts nothing
+for a live session, a name no session holds (`Start.resumePlan`) or a checkpoint that does not
+decode. Either way it takes the request's ticket before the session is visible, and starts
+nothing when the command took it first (`Start.proceeds`). -/
 def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : State → IO Unit)
     (dropCkpt : IO Unit) (recover : Bool → IO Recovered) (record : RecordFile) (client : String)
     (start : Option Request := none) (resume : Bool := false) : IO Unit := do
@@ -1363,15 +1364,9 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
           | .resume =>
             pure ()
         else
-          match Start.plan live saved with
-          | .running =>
-            req.tell .running
+          if let .held plan := Start.result live saved none then
+            req.tell (if plan == .saved then .saved else .running)
             return
-          | .saved =>
-            req.tell .saved
-            return
-          | .take =>
-            pure ()
       if live then
         throw (IO.userError s!"session '{name}' already running")
       -- a start loads no checkpoint; anything else resumes the saved session or, when a new one

@@ -19,6 +19,29 @@ theorem plan_take_iff (live saved : Bool) :
     plan live saved = .take ↔ live = false ∧ saved = false := by
   cases live <;> cases saved <;> simp [plan]
 
+/-- A start's result is what its plan and its program's start make of it. -/
+theorem result_eq (live saved : Bool) (fails : Option Spawn.Failure) :
+    result live saved fails =
+      match plan live saved with
+      | .take =>
+        match fails with
+        | none => .started
+        | some why => .failed why
+      | holder => .held holder := rfl
+
+/-- **One owner a name**: a start's program runs exactly when no session, live or saved, holds
+the name and the program could start; a session that holds the name keeps it, as `plan` says
+which; and a program that could not start under a name no session holds fails for its own
+reason, whatever it is. -/
+theorem start_one_owner (live saved : Bool) (fails : Option Spawn.Failure) :
+    (result live saved fails = .started ↔ live = false ∧ saved = false ∧ fails = none) ∧
+      (∀ holder,
+        result live saved fails = .held holder ↔ plan live saved = holder ∧ holder ≠ .take) ∧
+      (∀ why,
+        result live saved fails = .failed why ↔
+          live = false ∧ saved = false ∧ fails = some why) := by
+  cases live <;> cases saved <;> cases fails <;> simp [result, plan]
+
 /-- **`resume` starts only a saved session**: it runs a program exactly when no live session holds
 the name and a saved one does, -/
 theorem resumePlan_resume_iff (live saved : Bool) :

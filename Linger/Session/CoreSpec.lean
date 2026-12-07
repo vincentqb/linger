@@ -465,6 +465,13 @@ def Msg.ends : Msg → Bool
   | .ended _ | .exited _ | .saved _ | .err _ => true
   | _ => false
 
+/-- Whether a message tells how a session ended, as `Ending.told` tells it: how its program ended,
+the status of that ending, or that a signal stopped the daemon, which saved the session. -/
+@[expose]
+def Msg.Tells : Msg → Prop
+  | .ended _ | .exited _ | .saved _ => True
+  | _ => False
+
 /-- **The bytes an attach client writes to its terminal** of the messages one read of its
 daemon's connection brings: each output's payload, in order, up to the first message that ends the
 attach (`Msg.ends`). -/
@@ -918,6 +925,22 @@ output frames and without repaints. -/
 def without {S E Plan : Type} (drop : Effect Plan → Bool) (step : S → E → S × List (Effect Plan))
     (s : S) (ev : E) : S × List (Effect Plan) := ((step s ev).1, (step s ev).2.filter (!drop ·))
 
+/-- A wrong transition: `step`, which also leaves the name an end record saying that its program
+ended in a way linger did not see, at every event, as a daemon that wrote its record whenever it
+looked would. The headline that a session's end record is written exactly when it ends, and says
+how, is shown to reject it. -/
+@[expose]
+def recordsAlways {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (s : S) (ev : E) :
+    S × List (Effect Plan) := ((step s ev).1, .record (.ended .unknown) :: (step s ev).2)
+
+/-- A wrong transition: `step`, which also tells connection 0 that the program exited with status
+0, at every event, as a daemon that answered a wait before the end would. The headline that a
+client hears how a session ended exactly when its end record is written is shown to reject
+it. -/
+@[expose]
+def tellsAlways {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (s : S) (ev : E) :
+    S × List (Effect Plan) := ((step s ev).1, (step s ev).2 ++ [.send 0 (.exited 0)])
+
 /-- A wrong transition: `step`, which also reads a program's notifications from its output, as
 if each chunk the program wrote to its terminal were a datagram to its notification socket. The
 headline that a program's readiness and status are what it sent is shown to reject it. -/
@@ -1066,6 +1089,22 @@ structure Spawn.Started where
   descriptor : Nat → Option Spawn.Descriptor
 
 end Linger.Session
+
+namespace Linger.Session.Start
+
+/-- What a start of a name comes to, from whether a live session and a saved one hold the name
+and how its program's start went: the program runs, a session holds the name, as the plan says
+which, or no session holds it and the program could not start, for this reason. -/
+inductive Result where
+  /-- No session held the name, and the program runs in the new session. -/
+  | started
+  /-- A session holds the name, so nothing starts. -/
+  | held (plan : Plan)
+  /-- No session held the name, and the program could not start. -/
+  | failed (why : Spawn.Failure)
+  deriving Repr, DecidableEq
+
+end Linger.Session.Start
 
 namespace Linger.Session.Driver
 

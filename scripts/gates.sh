@@ -1541,19 +1541,24 @@ printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])let outcome ← Names[.]withLo
   || fail "rename reads the names other than holding the names lock"
 printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])match Linger[.]Session[.]Names[.]Rename[.]plan valid oldHeld [(]older[.]getD false[)] newHeld, oldId with([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "rename decides other than by Names.Rename.plan"
-# A start takes a name only by Start.plan, decided holding the name, and never loads a checkpoint;
-# a resume runs only a saved session's program, by Start.resumePlan, or nothing. Every other
+# A start takes a name only by Start.result (`start_one_owner`), as Start.plan says, decided before
+# the program's start, by the command and again by the daemon holding the name, and never loads a
+# checkpoint; a resume runs only a saved session's program, by Start.resumePlan, or nothing. Every other
 # daemon starts from what the name's checkpoint holds as `Recovery.decide` says (`recovery_exact`),
 # holding the name: a refusal starts nothing over a checkpoint that does not decode, and the
 # command's daemon, the offline readers and an attach whose daemon refused all ask it of the
 # file's bytes. Linger.Session.Suites.Resume writes damaged checkpoints at a saved session's path.
 for tie in \
   'if let some req := start then let saved ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath id[)] if resume then match Start[.]resumePlan live saved with' \
-  'else match Start[.]plan live saved with' \
+  '[|] [.]resume => pure [(][)] else if let [.]held plan := Start[.]result live saved none then req[.]tell [(]if plan == [.]saved then [.]saved else [.]running[)] return if live then throw' \
   'let recovered ← if start[.]isSome && !resume then pure [(][.]ok none[)] else recover !resume if let [.]error [(]status, why[)] := recovered then match start with [|] some req => req[.]tell [(][.]failed status why[.]toUTF8[.]toList[)] [|] none => report s!"linger: session .[{]name[}]. did not start: [{]why[}]" return let saved := recovered[.]toOption[.]join'; do
   printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
-    || fail "a start took a name outside Start.plan, or a resume started anything but a saved session: $tie"
+    || fail "a start took a name outside Start.result, or a resume started anything but a saved session: $tie"
 done
+printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])let saved ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath s[.]id[)] if let [.]held plan := Linger[.]Session[.]Start[.]result live saved none then startRefused env s [(]plan == [.]saved[)] else let report ← Paths[.]startReportPath s[.]id([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "start began a daemon for a name other than as Start.result decides"
+[ "$(code_count 'Start[.](plan|result)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' ':!Linger/*/CoreSpec.lean' ':!Linger/Session/CoreCode/Start.lean')" -eq 2 ] \
+  || fail "a start is decided outside the command's and the daemon's Start.result"
 for tie in \
   'private def recoverFor [(]s : Names[.]Ref[)] [(]create : Bool[)] : IO Daemon[.]Recovered := do match Linger[.]App[.]Recovery[.]decide create [(]← Resume[.]readCkpt s[.]id[)] with [|] [.]fresh => return [.]ok none [|] [.]resume ck => return [.]ok [(]some [(]ck[.]vt, ck[.]cwd, ck[.]fields[)][)] [|] [.]refuse answer =>' \
   'match Linger[.]App[.]Recovery[.]decide true file with [|] [.]refuse answer => return some answer'; do

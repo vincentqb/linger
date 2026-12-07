@@ -632,6 +632,38 @@ theorem start_plan_rejects_take :
   intro h
   cases ((h true false).1.mp rfl).1
 
+theorem start_one_owner (live saved : Bool) (fails : Option Spawn.Failure) :
+    (Start.result live saved fails = .started ↔ live = false ∧ saved = false ∧ fails = none) ∧
+      (∀ plan,
+        Start.result live saved fails = .held plan ↔ Start.plan live saved = plan ∧ plan ≠ .take) ∧
+      ∀ why,
+        Start.result live saved fails = .failed why ↔
+          live = false ∧ saved = false ∧ fails = some why :=
+  Session.Start.start_one_owner live saved fails
+
+theorem start_one_owner_rejects_saved :
+    ¬∀ (live saved : Bool) (fails : Option Spawn.Failure),
+        ((fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails) live
+                saved fails =
+              .started ↔
+            live = false ∧ saved = false ∧ fails = none) ∧
+          (∀ plan,
+            (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
+                  live saved fails =
+                .held plan ↔
+              Start.plan live saved = plan ∧ plan ≠ .take) ∧
+          ∀ why,
+            (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
+                  live saved fails =
+                .failed why ↔
+              live = false ∧ saved = false ∧ fails = some why := by
+  intro h
+  -- the wrong start takes the name a saved session holds
+  have taken :=
+    (h false true none).1.mp
+      ((Session.Start.start_one_owner false false none).1.mpr ⟨rfl, rfl, rfl⟩)
+  cases taken.2.1
+
 theorem run_bytes_isolates (s : State) (id : Nat) (chunks : List (List UInt8)) {other : Nat}
     (h : other ≠ id) :
     (Session.trace Session.step s (chunks.map (Event.bytes id))).1.client? other =

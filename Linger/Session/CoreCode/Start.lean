@@ -19,6 +19,20 @@ namespace Linger.Session.Start
 session comes first: its daemon owns the saved state too. -/
 def plan (live saved : Bool) : Plan := if live then .running else if saved then .saved else .take
 
+/-- What a start of a name comes to, given whether a live session and a saved one hold it and
+how its program's start went, `none` when it started: a session that holds the name keeps it, as
+`plan` says which, so the program runs only under a name no session holds, and one that could
+not start there fails for its own reason. The daemon and the command decide whether to start
+before the program's start, by the result of one that goes: a held name is held whatever the
+start would do. -/
+def result (live saved : Bool) (fails : Option Spawn.Failure) : Result :=
+  match plan live saved with
+  | .take =>
+    match fails with
+    | none => .started
+    | some why => .failed why
+  | holder => .held holder
+
 /-- What `resume` does with a name. -/
 inductive Resumption where
   /-- A live session holds the name: its program already runs, and nothing changes. -/
