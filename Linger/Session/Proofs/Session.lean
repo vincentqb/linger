@@ -353,10 +353,15 @@ theorem conclude_effects (s : State) (ending : Ending) (keep : Bool) :
       flush ++ notify ++ closes ++
         [.record ending.record, if keep then .checkpoint else .dropCheckpoint, .exit] := rfl
 
-/-- A program's own end ends the session keeping it, as its result, exactly when nobody attached
-sees it end. -/
+/-- A program's own end ends what of its group and terminal session outlives it, then ends the
+session keeping it, as its result, exactly when nobody attached sees it end. -/
 theorem step_childExited_effects (s : State) (outcome : Outcome) :
-    (step s (.childExited outcome)).2 = (conclude s (.program outcome) (!seenBy s.roster)).2 := rfl
+    (step s (.childExited outcome)).2 =
+      .stopProgram :: (conclude s (.program outcome) (!seenBy s.roster)).2 := rfl
+
+/-- …in the state that ending leaves. -/
+theorem step_childExited_state (s : State) (outcome : Outcome) :
+    (step s (.childExited outcome)).1 = (conclude s (.program outcome) (!seenBy s.roster)).1 := rfl
 
 /-- A stopped session ends the same way, discarding itself where an unseen ended one is kept. -/
 theorem step_stopped_effects (s : State) (outcome : Outcome) :
@@ -461,15 +466,15 @@ theorem seenBy_false {roster : List Client} (unseen : ∀ c ∈ roster, c.attach
 theorem seenBy_true {roster : List Client} {c : Client} (hc : c ∈ roster)
     (attached : c.attached = true) : seenBy roster = true := List.any_eq_true.mpr ⟨c, hc, attached⟩
 
-/-- **An unseen ending is a result**: when the program ends with nobody attached, the daemon saves
-the session's last screen, as the program left it, just before it exits, and deletes nothing. So
-the session stays listed with how its program ended, and `capture` shows what it left, until the
-first attach shows it or `kill` discards it; `kill` itself deletes the checkpoint
-(`onMsg_kill`). -/
+/-- **An unseen ending is a result**: when the program ends with nobody attached, the daemon ends
+what of its group and terminal session outlives it, then saves the session's last screen, as the
+program left it, just before it exits, and deletes nothing. So the session stays listed with how
+its program ended, and `capture` shows what it left, until the first attach shows it or `kill`
+discards it; `kill` itself deletes the checkpoint (`onMsg_kill`). -/
 theorem step_childExited_keeps (s : State) (o : Outcome)
     (unseen : ∀ c ∈ s.roster, c.attached = false) :
     (∃ front,
-        (step s (.childExited o)).2 = front ++ [.checkpoint, .exit] ∧
+        (step s (.childExited o)).2 = .stopProgram :: front ++ [.checkpoint, .exit] ∧
           Effect.dropCheckpoint ∉ front) ∧
       (step s (.childExited o)).1.terminal = s.terminal := by
   obtain ⟨front, effects, only, -⟩ := conclude_shape s (.program o) true
@@ -482,13 +487,14 @@ theorem step_childExited_keeps (s : State) (o : Outcome)
     · simp at h
 
 /-- **A seen ending leaves nothing**: when the program ends while a client is attached, of
-either mode, every client attached or waiting is told how it ended, and then the session ends as
-a kill ends one: its end record says how the program ended, its checkpoint is deleted and nothing
-before that saves one. -/
+either mode, what of its group and terminal session outlives it ends, every client attached or
+waiting is told how it ended, and then the session ends as a kill ends one: its end record says
+how the program ended, its checkpoint is deleted and nothing before that saves one. -/
 theorem step_childExited_seen (s : State) (o : Outcome) {c : Client} (hc : c ∈ s.roster)
     (attached : c.attached = true) :
     (∃ front,
-        (step s (.childExited o)).2 = front ++ [.record (.ended o), .dropCheckpoint, .exit] ∧
+        (step s (.childExited o)).2 =
+            .stopProgram :: front ++ [.record (.ended o), .dropCheckpoint, .exit] ∧
           Effect.checkpoint ∉ front ∧
           ∀ c ∈ s.roster,
             c.attached = true ∨ c.waiting = true →
@@ -2980,7 +2986,12 @@ theorem step_ended_reports (s : State) (ev : Event) :
     simp only [Event.ends, Option.some.injEq, Prod.mk.injEq] at ends
     obtain ⟨rfl, rfl⟩ := ends
     obtain ⟨front, effects, only, heard⟩ := conclude_shape s (.program o) (!seenBy s.roster)
-    exact ⟨front, effects, (shaped front only).1, (shaped front only).2, heard, rfl⟩
+    refine ⟨.stopProgram :: front, ?_, ?_, ?_, fun c hc listening => ?_, rfl⟩
+    · rw [step_childExited_effects, effects]
+      rfl
+    · simpa using (shaped front only).1
+    · simpa using (shaped front only).2
+    · exact (heard c hc listening).trans (List.suffix_cons _ _).isInfix
   | stopped o =>
     simp only [Event.ends, Option.some.injEq, Prod.mk.injEq] at ends
     obtain ⟨rfl, rfl⟩ := ends
@@ -3846,7 +3857,11 @@ theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
     · split at h <;> simp at h
     · obtain ⟨_, _, he⟩ := broadcast_sends _ _ _ h
       cases he
-  | childExited o => exact absurd resized (conclude_no_resize s (.program o) _ cols rows)
+  | childExited o =>
+    rw [step_childExited_effects] at resized
+    rcases List.mem_cons.mp resized with h | h
+    · cases h
+    · exact absurd h (conclude_no_resize s (.program o) _ cols rows)
   | stopped o => exact absurd resized (conclude_no_resize s (.program o) false cols rows)
   | signal n =>
     rw [step_signal_effects] at resized

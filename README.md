@@ -43,6 +43,12 @@ A command's ending is no session status: `✓` and `✗` stay for the session's 
 shell's `wait` does. It takes no time limit: `timeout 5 linger wait NAME` exits 124 when the
 time runs out first, as `timeout` does, and leaves the session running.
 
+Nobody hears that a session ended before its processes have. However it ends, by its program's
+own exit, a kill or a signal to its daemon, the session first ends every process of its program's
+process group and terminal session, with SIGHUP and, for one that outlives a second's grace,
+SIGKILL. So when a program exits leaving a job that ignores SIGHUP, a wait and an attached viewer
+hear how it ended up to that second later, as after a kill.
+
 ## A Lean library
 
 `Linger.App.Api` gives each command as a Lean function with typed arguments and results: what the

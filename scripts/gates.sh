@@ -1277,22 +1277,24 @@ done
 # A session's end sends its program's process group, at once, and the rest of its terminal
 # session the signals of `Session.ending`, SIGHUP and then SIGKILL at the grace (`ending_clean`,
 # over the world claims `Os.Signal.Group` and `Signal.Ends`, which their checks and the attach
-# suite test), while the program is unreaped, by a kill (`stopChild`) and by the program's own end
-# (`endSession`) alike, and only then writes the end record. A stop that cannot send a signal
-# reports it and sends the next all the same.
+# suite test), while the program is unreaped, by every ending alike, a kill's, a stop signal's and
+# the program's own (`stopProgram`: `stopChild` unless the program has ended, then `endSession`),
+# and only then tells anyone how the session ended (`step_ending_order`) or writes the end
+# record. A stop that cannot send a signal reports it and sends the next all the same.
 for tie in \
   'match send[.]target with [|] [.]program => try kill pid send[.]signal catch err => report s!"[^"]*" [|] [.]group => try discard <[|] signalGroup pid send[.]signal catch err => report s!"[^"]*" try discard <[|] signalSession pid send[.]signal catch err => report s!"[^"]*"' \
   'for send in Linger[.]Session[.]ending do if ← gone then return deliver pid send if ← within send[.]wait 50 gone then return' \
   'try endAll pid ended catch err => report s!"[^"]*"' \
   'private def endSession [(]pid : UInt32[)] : IO Unit := endAll pid [(]pure true[)]' \
-  'try endSession rt[.]childPid catch err => report s!"[^"]*" try record[.]save [(]rt[.]final[.]getD [(][.]ended outcome[)][)]' \
+  'private def stopProgram [(]rt : Rt[)] : IO Outcome := do let outcome ← match rt[.]ending with [|] some outcome => pure outcome [|] none => stopChild rt[.]childPid try endSession rt[.]childPid catch err => report s!"[^"]*" return outcome' \
   'try endSession pid catch err => report s!"[^"]*" try record[.]save [(][.]ended outcome[)]'; do
   printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "a session's processes end other than by Session.ending: $tie"
 done
 # A kill reaches the same ending as a program's own end (`step_kill_stops`,
 # `step_ended_reports`): the stop runs `Session.ending` and answers how the program ended, which
-# the driver hands back to the session as `.stopped`.
+# the driver hands back to the session as `.stopped`; every other ending asks for the stop
+# first (`step_ending_order`), and its answer goes unheard, since the ending stops the driver.
 printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])[|] [.]stopProgram => do let outcome ← stopProgram rt return [(][{] rt with ending := some outcome [}], outcome[)]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "the daemon stops a program other than by Session.ending, or keeps how it ended from the session"
 code_grep '^[[:space:]]+[|] [.]stopProgram, outcome => [[][.]stopped outcome[]]$' 'Linger/Session/CoreCode/Driver.lean' > /dev/null \
@@ -1614,7 +1616,7 @@ retrying="$(code_grep '(^|[^[:alnum:]_])with(Session)?Lock(Retrying|Held)([^[:al
   || fail "only the daemon's startup claim may retry a held lock: ${retrying:-no retrying claim}"
 for tie in \
   'finally close listenFd unbindNotify notifyPath notifyFd try IO[.]FS[.]removeFile sockPath catch _ => pure [(][)][[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
-  'finally let rt ← latest[.]get for c in rt[.]conns do close c[.]fd let outcome ← stopProgram rt let rt ← settleRecord rt try endSession rt[.]childPid catch err => report s!"[^"]*" try record[.]save [(]rt[.]final[.]getD [(][.]ended outcome[)][)]' \
+  'finally let rt ← latest[.]get for c in rt[.]conns do close c[.]fd let outcome ← stopProgram rt let rt ← settleRecord rt try record[.]save [(]rt[.]final[.]getD [(][.]ended outcome[)][)]' \
   'let previous ← record[.]load record[.]save [(][.]running none[)] let spawned ← try trySpawnPty'; do
   printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "daemon resource cleanup escaped its ownership lifetime: $tie"

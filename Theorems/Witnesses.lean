@@ -358,6 +358,11 @@ theorem step_kill_stops_applies :
   ⟨_, 1, Wire.encode .kill, { id := 1 }, {}, [], Session.connected_client_witness.1, rfl,
     Session.feed_encode_fresh .kill (by simp [Wire.Msg.Fits])⟩
 
+theorem step_ending_order_applies :
+    ∃ (s : Session.State) (ev : Session.Event) (e : Session.Ending) (keep : Bool),
+      ev.ends (Session.seenBy s.roster) = some (e, keep) :=
+  ⟨State.boot (Vt.Vt.init 1 1) [] [], .childExited .unknown, .program .unknown, true, rfl⟩
+
 theorem step_unknown_refused_applies :
     ∃ (s : Session.State) (id : Nat) (chunk : List UInt8) (c : Session.Client) (dec :
       Session.Wire.Decoder) (tag : UInt8) (payload : List UInt8) (_ : s.client? id = some c),

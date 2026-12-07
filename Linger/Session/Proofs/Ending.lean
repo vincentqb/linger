@@ -83,7 +83,7 @@ theorem step_record_iff (s : State) (ev : Event) (r : Record) :
       ∃ e keep, ev.ends (seenBy s.roster) = some (e, keep) ∧ r = e.record := by
   cases ev with
   | childExited o =>
-    rw [step_childExited_effects, conclude_record_iff]
+    rw [step_childExited_effects, List.mem_cons, conclude_record_iff]
     simp [Event.ends]
   | stopped o =>
     rw [step_stopped_effects, conclude_record_iff]
@@ -157,6 +157,47 @@ theorem records_kept_or_unknown (afterSave : List UInt8 → Option (List UInt8))
       simp [none] at ends
     · rw [List.mem_singleton.mp last] at ends
       exact .inr ⟨e, ends, Record.answer_record e⟩
+
+/-- **Nobody hears a session ended before its processes have**: an event that ends the session asks
+first of all that the session's processes end (`Effect.stopProgram`), before it tells anyone how
+the session ended or leaves its end record, unless it is the stopped program's end, the runtime's
+answer to such a stop, which ended them before it answered. -/
+theorem step_ending_order (s : State) (ev : Event) (e : Ending) (keep : Bool)
+    (ends : ev.ends (seenBy s.roster) = some (e, keep)) :
+    (∃ o, ev = .stopped o) ∨ ∃ rest, (step s ev).2 = .stopProgram :: rest := by
+  cases ev with
+  | childExited o => exact .inr ⟨_, step_childExited_effects s o⟩
+  | stopped o => exact .inl ⟨o, rfl⟩
+  | signal n => exact .inr ⟨_, step_signal_effects s n⟩
+  | _ => simp [Event.ends] at ends
+
+/-- Each event that ends the session, the stopped program's end aside, so asks: the stop comes
+before every message that tells how the session ended and before its end record. -/
+theorem step_stops_before (s : State) (ev : Event) (e : Ending) (keep : Bool)
+    (ends : ev.ends (seenBy s.roster) = some (e, keep)) (asked : ∀ o, ev ≠ .stopped o) :
+    ∃ rest,
+      (step s ev).2 = .stopProgram :: rest ∧
+        Effect.record e.record ∈ rest ∧
+        ∀ c ∈ s.roster,
+          c.attached = true ∨ c.waiting = true → ∀ m ∈ e.told, Effect.send c.id m ∈ rest := by
+  rcases step_ending_order s ev e keep ends with ⟨o, rfl⟩ | ⟨rest, effects⟩
+  · exact absurd rfl (asked o)
+  · obtain ⟨-, reports⟩ := step_ended_reports s ev
+    obtain ⟨front, shape, -, -, heard, -⟩ := reports e keep ends
+    have whole : Effect.stopProgram :: rest = front ++ _ := effects.symm.trans shape
+    refine ⟨rest, effects, ?_, fun c hc listening m told => ?_⟩
+    · have : Effect.record e.record ∈ Effect.stopProgram :: rest := by
+        rw [whole]
+        simp
+      rcases List.mem_cons.mp this with h | h
+      · cases h
+      · exact h
+    · have : Effect.send c.id m ∈ Effect.stopProgram :: rest := by
+        rw [whole]
+        exact List.mem_append_left _ ((heard c hc listening).subset (List.mem_map_of_mem told))
+      rcases List.mem_cons.mp this with h | h
+      · cases h
+      · exact h
 
 /-! ## Who hears an ending, and when -/
 
@@ -325,7 +366,8 @@ theorem step_told_iff (s : State) (unended : s.ended = none) (ev : Event) (id : 
           (s.roster.any fun c => c.id == id && (c.attached || c.waiting)) = true := by
   cases ev with
   | childExited o =>
-    rw [step_childExited_effects, conclude_told_iff _ _ _ _ _ tells]
+    rw [step_childExited_effects, List.mem_cons]
+    rw [conclude_told_iff _ _ _ _ _ tells]
     simp [Event.ends, conclude_record_iff]
   | stopped o =>
     rw [step_stopped_effects, conclude_told_iff _ _ _ _ _ tells]

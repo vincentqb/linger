@@ -289,9 +289,10 @@ namespace Linger.Session.Stop
 /-! ### How a session's processes end
 
 A session's program leads its own terminal session and its own process group. When the session
-ends, by a kill or by the program's own end, its daemon signals the program's process group, and
-the rest of its terminal session, with each `Send` of the session's ending in turn, then writes
-the end record. A process that left the terminal session with `setsid` is out of reach. -/
+ends, by a kill, by a signal to its daemon or by the program's own end, its daemon signals the
+program's process group, and the rest of its terminal session, with each `Send` of the session's
+ending in turn, then tells how the session ended and writes the end record. A process that left the
+terminal session with `setsid` is out of reach. -/
 
 /-- How long the processes of an ending session have, after the signal that asks them to end,
 before SIGKILL ends what remains: a second. -/
@@ -589,8 +590,10 @@ inductive Event where
   | closed (id : Nat)
   /-- The child wrote output to the pty. -/
   | ptyOut (chunk : List UInt8)
-  /-- The session's program ended this way. The runtime reports it as soon as it reaps the
-  program, whether or not anything else still holds the pty. -/
+  /-- The session's program ended this way. The runtime reports it as soon as it sees the program
+  end, whether or not anything else still holds the pty, and the session then ends what of the
+  program's process group and terminal session outlives it (`Effect.stopProgram`) before anyone
+  hears how it ended. -/
   | childExited (outcome : Outcome)
   /-- The session's program ended this way once the daemon stopped it, as a kill asks: the
   runtime's answer to `Effect.stopProgram`. -/
@@ -796,9 +799,10 @@ inductive Effect (Plan : Type) where
   | writePty (bytes : List UInt8)
   /-- Set the pty's window size. -/
   | resizePty (cols rows : UInt32)
-  /-- End the program: each signal of the session's ending in turn, SIGHUP first, to its whole
-  process group and every other process of its terminal session, until they end. The runtime
-  answers how the program ended. -/
+  /-- End the session's processes: each signal of the session's ending in turn, SIGHUP first, to
+  the program's whole process group and every other process of its terminal session, until they
+  end, the program among them unless it has ended by itself. The runtime answers how the program
+  ended. -/
   | stopProgram
   /-- Save a checkpoint of the session. -/
   | checkpoint
@@ -883,6 +887,12 @@ def Effect.resizes {Plan : Type} : Effect Plan → Bool
 @[expose]
 def Effect.replays {Plan : Type} : Effect Plan → Bool
   | .replay .. => true
+  | _ => false
+
+/-- Whether an effect ends the session's processes. -/
+@[expose]
+def Effect.stops {Plan : Type} : Effect Plan → Bool
+  | .stopProgram => true
   | _ => false
 
 /-- The session after a trace of events, given its transition: each event starts from the state

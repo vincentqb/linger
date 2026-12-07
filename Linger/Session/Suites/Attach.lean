@@ -61,8 +61,11 @@ def closeFeedback (e : Env) : IO Unit := do
             [.connected fd.toNat,
               .bytes fd.toNat (Linger.Session.Wire.encode (.attach .writable 20 5)),
               .ptyOut "pending checkpoint".toUTF8.toList]).1
+      -- the daemon has seen how its program ended when it reports the end (`pollRound`); no
+      -- program runs here, so the stop the end asks for reports that pid 0 leads no session
       let rt : Linger.Session.Shell.Daemon.Rt :=
         { st, listenFd := listener, ptyFd := 0, childPid := 0, conns := [{ fd }],
+          ending := if exiting then some (.exited 0) else none,
           saveCkpt := fun _ => saved.modify (· + 1), dropCkpt := dropped.modify (· + 1) }
       try
         let events :=
@@ -212,10 +215,12 @@ private def pidAt (path : String) : IO (Option UInt32) := do
   return ((← IO.FS.readFile path).trimAscii.toString.toNat?).map UInt32.ofNat
 
 /-- A session's ending ends its program's whole process group and the rest of its terminal
-session, at the grace for a process that ignores SIGHUP and SIGTERM, before its end record says
-it ended: a kill returns once none of a background job, a job in a process group of its own and
-the stubborn one runs, and a `wait` on a program that exits by itself returns once its stubborn
-job is gone. Anything left running is ended here, so a failed check leaves nothing behind. -/
+session, at the grace for a process that ignores SIGHUP and SIGTERM, before anyone hears how it
+ended or its end record says so: a kill returns once none of a background job, a job in a process
+group of its own and the stubborn one runs, a `wait` on a program that exits by itself returns once
+its stubborn job is gone, and a wait the daemon read before such a program ended hears how it
+ended only once its stubborn job is gone. Anything left running is ended here, so a failed check
+leaves nothing behind. -/
 private def groupChecks (e : Env) : IO Unit := do
   let dir := s!"{e.dir}/group"
   IO.FS.createDirAll dir
@@ -278,6 +283,77 @@ private def groupChecks (e : Env) : IO Unit := do
   expect (exitRc == 37 && leftGone)
       s!"a program's own end ends a job of its group that ignores SIGHUP and SIGTERM before its \
         end record says it ended (rc={exitRc})"
+  -- a wait that the daemon has read before the program ends by itself: the daemon reads it no
+  -- later than an info sent after it, which it answers before the program, waiting for `go`, can
+  -- end
+  IO.FS.writeFile s!"{dir}/own.sh"
+      s!"{stubborn} {record "own"}\nwhile [ ! -e {dir}/go ]; do sleep 0.05; done\nexit 41\n"
+  let (ownStartRc, _, _) ← e.cli #["start", "wo", "/bin/sh", s!"{dir}/own.sh"]
+  let own ← pidAt s!"{dir}/own"
+  let socket := s!"{e.dir}/wo.sock"
+  let waiterRaw ← Os.Shell.unixConnect socket
+  let waiter := waiterRaw.toUInt64.toUInt32
+  let registered ←
+    if waiterRaw < 0 then
+      pure false
+    else
+      do
+        Linger.Session.Shell.Client.sendMsg waiter .wait
+        let controlRaw ← Os.Shell.unixConnect socket
+        if controlRaw < 0 then
+          pure false
+        else
+          let control := controlRaw.toUInt64.toUInt32
+          try
+            let answered ←
+              Linger.Session.Shell.Client.oneShotOn control .info (fun _ => pure ()) (silenceMs :=
+                  Int32.ofNat hangMs)
+            pure (answered matches .done)
+          finally
+            Os.Shell.close control
+  IO.FS.writeFile s!"{dir}/go" ""
+  -- the first message the wait hears of how the session ended, and whether the job had ended
+  -- when it did
+  let told ← IO.mkRef (none : Option (Linger.Session.Wire.Msg × Bool))
+  let decoder ← IO.mkRef ({} : Linger.Session.Wire.Decoder)
+  let heard ←
+    if waiterRaw < 0 then
+      pure false
+    else
+      await "the wait of wo to hear how wo ended" do
+          let revs ← Os.Shell.poll #[waiter] #[Os.Shell.POLLIN] 100
+          if revs[0]! &&& (Os.Shell.POLLIN ||| Os.Shell.POLLHUP ||| Os.Shell.POLLERR) == 0 then
+            return false
+          let some bytes ← Os.Shell.read waiter 65536 | return true
+          if bytes.isEmpty then
+            return true
+          let (dec, msgs) := (← decoder.get).feed bytes.toList
+          decoder.set dec
+          let ending :=
+            msgs.find? fun m =>
+              match m with
+              | .ended _ | .exited _ | .saved _ => true
+              | _ => false
+          if let some m := ending then
+            let jobEnded ←
+              match own with
+              | some pid =>
+                hasEnded pid
+              | none =>
+                pure false
+            told.set (some (m, jobEnded))
+            return true
+          return false
+  if waiterRaw ≥ 0 then
+    Os.Shell.close waiter
+  if let some pid := own then
+    if ← Os.Shell.alive pid then
+      Os.Shell.kill pid 9
+  let heardFirst ← told.get
+  expect (ownStartRc == 0 && registered && heard && heardFirst == some (.ended (.exited 41), true))
+      s!"a wait the daemon read before a program's own end hears how it ended only once a job \
+        of its group that ignores SIGHUP and SIGTERM has ended (registered {registered}, heard \
+        {reprStr heardFirst})"
 
 /-- Focus reports reach the program. One that enabled focus reporting reads nothing from a
 watcher, then `Session.focusReport true` when a client that can type attaches and

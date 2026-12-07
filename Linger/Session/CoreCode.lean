@@ -758,10 +758,13 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
         unseenLines := !s.clients.any (·.attached) && (s.unseenLines || r.lines) },
       (if r.replies.isEmpty then [] else [.writePty r.replies]) ++ broadcast s r.visible)
   | .childExited outcome =>
-    -- an ended session is a result until someone sees it: told to an attached client, it is
+    -- what of the program's group and terminal session outlives it ends first, as a signal's
+    -- ending and a kill end them, so nobody hears the session ended before they have; an ended
+    -- session is then a result until someone sees it: told to an attached client, it is
     -- discarded as a kill discards it; with nobody attached its last screen is saved, until the
     -- first attach shows it
-    conclude s (.program outcome) (!seenBy s.clients)
+    let r := conclude s (.program outcome) (!seenBy s.clients)
+    (r.1, .stopProgram :: r.2)
   | .stopped outcome =>
     -- a session the daemon stopped, as `kill` asks, ends the same way and is discarded
     conclude s (.program outcome) false

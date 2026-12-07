@@ -35,14 +35,14 @@ both through its signal pipe (`signalPipe`): a child's end, whether or not a bac
 holds the terminal, after which it asks without blocking whether the program ended and reports how,
 leaving it unreaped until the rest of its terminal session has ended (`programEnd`), and SIGHUP,
 SIGINT, SIGQUIT or SIGTERM, which it reports as the session's event
-(`Event.signal`); the terminal's end of file ends nothing by itself. A kill stops the program
-first, with each signal of `Session.ending` in turn, to its whole process group and the rest of
-its terminal session (`Effect.stopProgram`), and the session then ends as it does when its
-program ends by itself, which ends what of the group and the session outlives it before the end
-record says the session ended; a stop signal stops the program the same way,
-and the session then ends saved, with an end record that says which signal stopped it
-(`Effect.record`). Between events it sleeps until the session's next tick (`State.nextTick`), so
-an idle session costs no wakeup.
+(`Event.signal`); the terminal's end of file ends nothing by itself. Every ending ends the
+session's processes first, with each signal of `Session.ending` in turn, to the program's whole
+process group and the rest of its terminal session (`Effect.stopProgram`), before any client hears
+how the session ended or the end record says so: a kill stops the program so, and the session then
+ends as it does when its program ends by itself, whose ending ends so what of the group and the
+session outlives it; a stop signal stops the program the same way, and the session then ends
+saved, with an end record that says which signal stopped it (`Effect.record`). Between events it
+sleeps until the session's next tick (`State.nextTick`), so an idle session costs no wakeup.
 
 `Linger/Session/Proofs/Buf.lean` proves the byte-buffer caps, shared allowance and removal of
 written prefixes. `packages/terminal/Terminal/Proofs/Replay.lean` proves the cursor's exact stream,
@@ -530,11 +530,28 @@ private def stopChild (pid : UInt32) : IO Outcome := do
     report s!"linger: stopping the program failed: {err}"
   return (← ending.get).getD .unknown
 
-/-- `stopChild` of the session's program, unless a wait already said how it ended. -/
+/-- End every other process of the program's process group and terminal session once the
+program has ended (`endAll`). -/
+private def endSession (pid : UInt32) : IO Unit := endAll pid (pure true)
+
+/-- How the program ended, once it and every other process of its group and its terminal session
+have ended, before anyone hears how the session ended or its end record says so: the program is
+ended first, with the rest (`stopChild`), unless a wait already said how it ended, and what of the
+group and the session outlives it is ended then, as it is after the program's own end
+(`endSession`). A stop that cannot end them is reported, and answers how the program ended as far
+as it saw. The program stays unreaped (`programEnd`). -/
 private def stopProgram (rt : Rt) : IO Outcome := do
-  if let some outcome := rt.ending then
-    return outcome
-  stopChild rt.childPid
+  let outcome ←
+    match rt.ending with
+    | some outcome =>
+      pure outcome
+    | none =>
+      stopChild rt.childPid
+  try
+    endSession rt.childPid
+  catch err =>
+    report s!"linger: ending the session's processes failed: {err}"
+  return outcome
 
 /-- Execute one effect against the world. Its result type admits only the
 feedback that the total driver has proved will terminate. Session state is
@@ -601,7 +618,7 @@ private def perform (st : State) (rt : Rt) : (eff : Effect Plan) → IO (Rt × D
     catch err =>
       report s!"linger: pty resize failed: {err}"
     return (rt, ())
-  -- the program's end is the session's: `serve` ends what of its terminal session outlives it
+  -- the session's processes end before anyone hears how it ended, whichever ending asks
   | .stopProgram => do
     let outcome ← stopProgram rt
     return ({ rt with ending := some outcome }, outcome)
@@ -914,10 +931,6 @@ def drainConns (rt : Rt) : IO Rt := do
     close c.fd
   return { rt with conns := [] }
 
-/-- End every other process of the program's process group and terminal session once the
-program has ended (`endAll`). -/
-private def endSession (pid : UInt32) : IO Unit := endAll pid (pure true)
-
 /-- How long a starting daemon waits for its locks. An offline reader holds both only
 while it loads and prints a checkpoint. `connectUpsert` gives up on the socket no sooner
 than 3 s, and after that only once this daemon exits or 30 s have passed. -/
@@ -1144,16 +1157,12 @@ private def run (id : String) (login : Bool) (record : RecordFile) (latest : IO.
     let outcome ← stopProgram rt
     let rt ← settleRecord rt
     try
-      endSession rt.childPid
-    catch err =>
-      report s!"linger: ending the session's processes failed: {err}"
-    try
       record.save (rt.final.getD (.ended outcome))
     catch err =>
       report s!"linger: recording how the session ended failed: {err}"
-    -- the end record said the session ended only once none of its group and terminal session
-    -- ran; the program is reaped last: until then its zombie keeps its pid, which is its group's
-    -- and its session's id, so ending their other processes reached no one else
+    -- the end record says the session ended only once none of its group and terminal session
+    -- runs (`stopProgram`); the program is reaped last: until then its zombie keeps its pid, which
+    -- is its group's and its session's id, so ending their other processes reached no one else
     -- the session's last screen reaches the disk while the name is still this session's
     discard <| finishSaves rt
     discard <| reapNohang rt.childPid

@@ -228,6 +228,30 @@ theorem step_told_iff_recorded_rejects_always :
       (List.mem_append_right _ List.mem_cons_self)
   simp [Event.ends] at ends
 
+theorem step_ending_order (s : State) (ev : Event) (e : Ending) (keep : Bool)
+    (ends : ev.ends (seenBy s.roster) = some (e, keep)) :
+    (∃ o, ev = .stopped o) ∨ ∃ rest, (Session.step s ev).2 = .stopProgram :: rest :=
+  Session.step_ending_order s ev e keep ends
+
+theorem step_ending_order_rejects_unstopped :
+    ¬∀ (s : State) (ev : Event) (e : Ending) (keep : Bool),
+        ev.ends (seenBy s.roster) = some (e, keep) →
+          (∃ o, ev = .stopped o) ∨
+            ∃ rest, (Session.without Effect.stops Session.step s ev).2 = .stopProgram :: rest := by
+  intro h
+  -- the wrong daemon tells how a program ended by itself without ending what outlives it
+  rcases
+    h (State.boot (Vt.Vt.init 1 1) [] []) (.childExited .unknown) (.program .unknown) true rfl with
+    ⟨_, stopped⟩ | ⟨rest, effects⟩
+  · cases stopped
+  · have first :
+      Effect.stopProgram ∈
+        (Session.without Effect.stops Session.step (State.boot (Vt.Vt.init 1 1) [] [])
+            (.childExited .unknown)).2 := by
+      rw [effects]
+      exact List.mem_cons_self
+    simp [Session.without, Effect.stops] at first
+
 theorem step_signal_saves (s : State) (n : UInt8) :
     ∃ front,
       (Session.step s (.signal n)).2 =
