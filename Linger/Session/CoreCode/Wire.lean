@@ -20,7 +20,8 @@ What the codec keeps:
 * The decoder bound — a decoder never holds more than `4 + maxPayload` bytes; an
   oversize frame flips it into a sticky error state instead of growing.
 * Protocol levels — a client attaches only to a daemon that reports this version's protocol
-  level (`admits_level`, part 5).
+  level (`admits_level`, part 5), which a daemon an earlier linger started names `protocol` and
+  this one reads as `wire` (`older_info_wire`).
 -/
 
 namespace Linger.Session.Wire
@@ -244,5 +245,14 @@ detach key. -/
 for an answer that reports no level, or for no answer: exactly when `level` is this version's,
 `protocol` (`admits_iff`). -/
 def admits (level : Option Nat) : Bool := level == some protocol
+
+/-- A daemon's `info` answer as this linger reads it: its protocol level under `wire`. A daemon an
+earlier linger started names that level `protocol`, which reads as its `wire`, so that this
+linger gives the older field the meaning it had; no field `protocol` is left, and every other
+field is as the daemon gave it (`older_info_wire`). -/
+def named (fields : List (String × String)) : List (String × String) :=
+  match fields.lookup "wire" with
+  | some _ => fields.filter (·.1 != "protocol")
+  | none => fields.map fun field => if field.1 == "protocol" then ("wire", field.2) else field
 
 end Linger.Session.Wire

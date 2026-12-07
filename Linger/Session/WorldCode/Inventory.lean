@@ -31,7 +31,9 @@ A peer exceeding the producer's policy has not supplied a usable answer. -/
 abbrev infoReplyCap : Nat := Linger.Session.infoReplyCap
 
 /-- One connected info conversation, bounded by an absolute request window.
-Only `done` completes an answer; a failed prefix is never returned as info. -/
+Only `done` completes an answer; a failed prefix is never returned as info. The answer is read as
+this linger names its fields (`Wire.named`): a daemon an earlier linger started names its wire
+level `protocol`, which an attach, a watch, a listing and `serve`'s records read as its `wire`. -/
 def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × String)) := do
   Client.sendMsg fd .info
   let deadline := stopAt.getD ((← monotonicMs) + 2000)
@@ -83,10 +85,12 @@ def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × S
   let some txt :=
     String.fromUTF8?
       (Linger.Session.Buf.writeFrom acc) | throw (IO.userError "invalid UTF-8 in info reply")
-  (txt.splitOn "\n").filter (· != "") |>.mapM fun line =>
-      match line.splitOn "\t" with
-      | [k, v] => pure (k, v)
-      | _ => throw (IO.userError "invalid info record")
+  let fields ←
+    (txt.splitOn "\n").filter (· != "") |>.mapM fun line =>
+        match line.splitOn "\t" with
+        | [k, v] => pure (k, v)
+        | _ => throw (IO.userError "invalid info record")
+  return Linger.Session.Wire.named fields
 
 /-- One info conversation over a connection `connect` opens; `none` when it opens none. -/
 private def queryWith (connect : Bool → IO (Option UInt32)) (stopAt : Option Nat)

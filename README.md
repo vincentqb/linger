@@ -98,7 +98,9 @@ unknown method and wrong params get JSON-RPC's errors, with linger's answer in t
 each flag, such as `running`, a JSON boolean, each count, such as `pid` or `wire`, the wire
 protocol level the session's daemon speaks, a JSON integer, every other field a string, and each
 key and string clean text, printable, so it holds no character ExactJSON escapes but `"`, `\`,
-U+2028 and U+2029; linger's own chooser reads them so. A live session's record holds
+U+2028 and U+2029; linger's own chooser reads them so. A daemon a linger before step 242 started
+names its wire level `protocol`, which linger reads as `wire`: its record holds `wire` and no
+`protocol`, and an attach or a watch checks that level as any other. A live session's record holds
 `started_by`, the name its starter gave, written once when it started and never changed: an
 attach, a detach, an upgrade and a resume of its checkpoint keep it, and a session saved or ended
 lists by its end record, which holds none. A `name@host` session reaches its

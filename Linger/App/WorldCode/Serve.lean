@@ -254,13 +254,16 @@ where
       if next = Terminal.Render.syncEnd.length then ((b :: paint).reverse, rest, next)
       else go next (b :: paint) rest
 
-/-- An `info` answer's fields, `key` TAB `value` lines. -/
+/-- An `info` answer's fields, `key` TAB `value` lines, as this linger names them
+(`Wire.named`). -/
 private def infoFields (bytes : ByteArray) : Option (List (String × String)) := do
   let text ← String.fromUTF8? bytes
-  (text.splitOn "\n").filter (· != "") |>.mapM fun line =>
-      match line.splitOn "\t" with
-      | [key, value] => some (key, value)
-      | _ => none
+  let fields ←
+    (text.splitOn "\n").filter (· != "") |>.mapM fun line =>
+        match line.splitOn "\t" with
+        | [key, value] => some (key, value)
+        | _ => none
+  return Linger.Session.Wire.named fields
 
 /-- How a watcher's connection ended: the session's terminal changed size, so it attaches again;
 the watch closed; or the watch is over, having found this. -/

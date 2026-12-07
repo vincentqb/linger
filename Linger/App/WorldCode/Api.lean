@@ -792,11 +792,12 @@ private def hearInfo (fd : UInt32) : IO (Except IO.Error (List (String × String
 
 /-- Attach over `fd` once its daemon has said, in `heard`, its `info` answer on `fd`, that it
 speaks this version's wire protocol (`Wire.admits`), its `wire` level, on the terminal `Env.tty`
-gives, or else on this process's, as the attach client does. Otherwise close `fd`, say which
-session and which level its daemon reported, and find `refused`: a daemon an older linger started
-refuses this version's attach as a message it does not know, one that reports no `wire` level, as
-a linger from before it was named so does, may not read it, and one that does not answer would
-leave the attach waiting for the detach key. -/
+gives, or else on this process's, as the attach client does; a daemon an earlier linger started,
+which names that level `protocol`, says it as `wire` once read (`Wire.named`). Otherwise close
+`fd`, say which session and which level its daemon reported, and find `refused`: a daemon at
+another level refuses this version's attach as a message it does not know, one from before the
+level was reported may not read it, and one that does not answer would leave the attach waiting
+for the detach key. -/
 private def attachHeard (env : Env) (name : String) (fd : UInt32) (mode : Linger.Session.Mode)
     (heard : Except IO.Error (List (String × String))) : IO (Except Found Client.Outcome) := do
   let level := (heard.toOption.bind (·.lookup "wire")).bind String.toNat?
@@ -817,8 +818,8 @@ private def attachHeard (env : Env) (name : String) (fd : UInt32) (mode : Linger
           attach with that linger"
   | .ok _, none =>
     say env
-        s!"session '{name}' was started by an older linger (no wire level); upgrade it with \
-          linger upgrade {name}, restart it, or attach with that linger"
+        s!"session '{name}' was started by an older linger (no wire level); restart it, or \
+          attach with that linger"
   return .error .refused
 
 /-- Ask the daemon of `s` to replace its image with this binary, `Env.exe`, which carries the

@@ -853,9 +853,14 @@ done
 # (`code_documented`), one line per answer of linger's own.
 printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])Answer[.]legend[.]map [(]" +" [+][+] ·[)][)]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "linger --help no longer lists the exit statuses from Answer.legend"
-# The session inventory the listing, the prompt summary and the importer share.
+# The session inventory the listing, the prompt summary and the importer share. Every info answer
+# it reads, an attach's, a watch's and a listing's, it reads as this linger names its fields
+# (`older_info_wire`), as a watch's later answers are read.
 inventory_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)"
+printf '%s\n' "$serve_code" | CG_RE='(^|[[:space:]])[|] _ => none return Linger[.]Session[.]Wire[.]named fields([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a watch reads an info answer's fields otherwise than as Wire.named names them"
 for tie in \
+  '[|] _ => throw [(]IO[.]userError "invalid info record"[)] return Linger[.]Session[.]Wire[.]named fields' \
   'if let some deadline := stopAt then if [(]← monotonicMs[)] ≥ deadline then return some [(][.]error [(]IO[.]userError "overview deadline reached"[)][)] match ← connect stopAt[.]isSome with [|] none => if stopAt[.]isSome && retainUnavailable then return some [(][.]error [(]IO[.]userError "overview connection unavailable"[)][)] return none [|] some fd => try let info ← [(]readInfo fd stopAt[)][.]toBaseIO return some info finally close fd' \
   'Client[.]sendMsg fd [.]info let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] 2000[)]' \
   'while go && [(]← monotonicMs[)] < deadline do let remaining := deadline - [(]← monotonicMs[)] let revs ← poll #[[]fd[]] #[[]POLLIN[]] [(]Int32[.]ofNat [(]min 100 remaining[)][)]' \

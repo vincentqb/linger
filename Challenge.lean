@@ -257,6 +257,8 @@ def Linger.Session.Wire.inputFrames : List UInt8 → List Wire.Msg := sorry
 
 def Linger.Session.Wire.admits : Option Nat → Bool := sorry
 
+def Linger.Session.Wire.named : List (String × String) → List (String × String) := sorry
+
 def Linger.Session.Record.encode : Record → List UInt8 := sorry
 
 def Linger.Session.Record.answer : Option (List UInt8) → Option Ending := sorry
@@ -3097,6 +3099,45 @@ theorem admits_level (level : Option Nat) :
 theorem admits_level_rejects_any :
     ¬∀ (level : Option Nat),
         (fun (_ : Option Nat) => true) level = true ↔ level = some Wire.protocol := by
+  sorry
+
+theorem older_info_wire (fields : List (String × String)) :
+    (Wire.named fields).lookup "protocol" = none ∧
+      (Wire.named fields).lookup "wire" = (fields.lookup "wire").or (fields.lookup "protocol") ∧
+      ∀ key,
+        key ≠ "wire" → key ≠ "protocol" → (Wire.named fields).lookup key = fields.lookup key := by
+  sorry
+
+@[kills older_info_wire]
+theorem older_info_wire_rejects_unread :
+    ¬∀ (fields : List (String × String)),
+        ((fun (fields : List (String × String)) => fields) fields).lookup "protocol" = none ∧
+          ((fun (fields : List (String × String)) => fields) fields).lookup "wire" =
+            (fields.lookup "wire").or (fields.lookup "protocol") ∧
+          ∀ key,
+            key ≠ "wire" →
+              key ≠ "protocol" →
+              ((fun (fields : List (String × String)) => fields) fields).lookup key =
+                fields.lookup key := by
+  sorry
+
+@[kills older_info_wire]
+theorem older_info_wire_rejects_dropped :
+    ¬∀ (fields : List (String × String)),
+        ((fun (fields : List (String × String)) => fields.filter (·.1 != "protocol")) fields).lookup
+              "protocol" =
+            none ∧
+          ((fun (fields : List (String × String)) => fields.filter (·.1 != "protocol"))
+                  fields).lookup
+              "wire" =
+            (fields.lookup "wire").or (fields.lookup "protocol") ∧
+          ∀ key,
+            key ≠ "wire" →
+              key ≠ "protocol" →
+              ((fun (fields : List (String × String)) => fields.filter (·.1 != "protocol"))
+                      fields).lookup
+                  key =
+                fields.lookup key := by
   sorry
 
 theorem step_unknown_refused (s : State) (id : Nat) (chunk : List UInt8) {c : Client}

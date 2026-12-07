@@ -400,8 +400,8 @@ private def sigkillChecks : IO Unit := do
 
 /-- A daemon an earlier linger started, at `socketPath`, for one connection. `level-2` answers
 `info` as a daemon at wire level 2 does, with `wire` 2, and refuses the attach of this level as a
-message it does not know; `unleveled` answers `info` with no `wire` field, naming its level
-`protocol` as a linger from before `wire` does, and drops the attach without a reply, as a daemon
+message it does not know; `unleveled` answers `info` with no level, neither `wire` nor the
+`protocol` a linger from before `wire` names it, and drops the attach without a reply, as a daemon
 from before the level was reported did; `silent` answers nothing, as a stopped daemon. It ends once the client leaves: 0 when no attach came, 3 when one did, and 1 when
 no client came or the client never left. -/
 def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
@@ -411,10 +411,7 @@ def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
     IO.FS.writeFile readyPath "ready"
     let some fd ← acceptWithin lfd hangMs | return 1
     try
-      let fields :=
-        "pid\t1\ncmd\tfixture\n" ++
-          if mode == "level-2" then "wire\t2\n"
-          else if mode == "unleveled" then s!"protocol\t{Linger.Session.Wire.protocol}\n" else ""
+      let fields := "pid\t1\ncmd\tfixture\n" ++ if mode == "level-2" then "wire\t2\n" else ""
       let send (m : Linger.Session.Wire.Msg) : IO Unit := do
         -- a client that refused may close before the last write
         try
@@ -459,8 +456,7 @@ def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
 watcher alike, within the time its `info` answer may take, `Client.replySilenceMs`, with the
 session's name and its level, and is sent no attach: a level-2 daemon refuses the attach of
 this level as a message it does not know, and one from before the level was reported drops it
-without a reply, so an attach sent blind shows a bare refusal or waits for the detach key. A
-daemon that names its level `protocol`, as one from before `wire` does, reports no `wire` level. -/
+without a reply, so an attach sent blind shows a bare refusal or waits for the detach key. -/
 def olderDaemonChecks (e : Env) : IO Unit := do
   let self ← IO.appPath
   let bound := Linger.Session.Shell.Client.replySilenceMs.toNatClampNeg + patienceMs

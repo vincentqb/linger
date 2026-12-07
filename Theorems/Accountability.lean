@@ -547,6 +547,48 @@ theorem admits_level_rejects_any :
   intro h
   cases (h none).1 rfl
 
+theorem older_info_wire (fields : List (String × String)) :
+    (Wire.named fields).lookup "protocol" = none ∧
+      (Wire.named fields).lookup "wire" = (fields.lookup "wire").or (fields.lookup "protocol") ∧
+      ∀ key, key ≠ "wire" → key ≠ "protocol" → (Wire.named fields).lookup key = fields.lookup key :=
+  Wire.named_reads fields
+
+theorem older_info_wire_rejects_unread :
+    ¬∀ (fields : List (String × String)),
+        ((fun (fields : List (String × String)) => fields) fields).lookup "protocol" = none ∧
+          ((fun (fields : List (String × String)) => fields) fields).lookup "wire" =
+            (fields.lookup "wire").or (fields.lookup "protocol") ∧
+          ∀ key,
+            key ≠ "wire" →
+              key ≠ "protocol" →
+              ((fun (fields : List (String × String)) => fields) fields).lookup key =
+                fields.lookup key := by
+  intro h
+  -- a reader that leaves an older daemon's field as it was still reads `protocol`
+  have k := (h [("protocol", "4")]).1
+  simp at k
+
+theorem older_info_wire_rejects_dropped :
+    ¬∀ (fields : List (String × String)),
+        ((fun (fields : List (String × String)) => fields.filter (·.1 != "protocol")) fields).lookup
+              "protocol" =
+            none ∧
+          ((fun (fields : List (String × String)) => fields.filter (·.1 != "protocol"))
+                  fields).lookup
+              "wire" =
+            (fields.lookup "wire").or (fields.lookup "protocol") ∧
+          ∀ key,
+            key ≠ "wire" →
+              key ≠ "protocol" →
+              ((fun (fields : List (String × String)) => fields.filter (·.1 != "protocol"))
+                      fields).lookup
+                  key =
+                fields.lookup key := by
+  intro h
+  -- a reader that drops an older daemon's `protocol` reads no wire level of it
+  have k := (h [("protocol", "4")]).2.1
+  simp at k
+
 theorem step_unknown_refused (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
     {dec : Wire.Decoder} {tag : UInt8} {payload : List UInt8} (hc : s.client? id = some c)
     (read : c.decoder.feed chunk = (dec, [.unknown tag payload])) (healthy : dec.errored = false) :

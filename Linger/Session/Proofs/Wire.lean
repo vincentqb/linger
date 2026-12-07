@@ -419,4 +419,117 @@ answer with no level and no answer are each refused. -/
 theorem admits_iff (level : Option Nat) : admits level = true ↔ level = some protocol := by
   simp [admits]
 
+/-! ## A daemon's info as this linger reads it -/
+
+/-- What `named` does to each field of a daemon from before `wire`: `protocol` reads as `wire`. -/
+def rename (field : String × String) : String × String :=
+  if field.1 == "protocol" then ("wire", field.2) else field
+
+theorem named_wired {fields : List (String × String)} {w : String}
+    (wired : fields.lookup "wire" = some w) : named fields = fields.filter (·.1 != "protocol") := by
+  simp only [named, wired]
+
+theorem named_unwired {fields : List (String × String)} (unwired : fields.lookup "wire" = none) :
+    named fields = fields.map rename := by
+  simp only [named, unwired]
+  rfl
+
+/-- Fields with the key `k` dropped hold no value under it… -/
+theorem lookup_filter_self (l : List (String × String)) (k : String) :
+    (l.filter (·.1 != k)).lookup k = none := by
+  induction l with
+  | nil => rfl
+  | cons kv l ih =>
+    obtain ⟨key, value⟩ := kv
+    by_cases same : key = k
+    · subst same
+      simp [List.filter, ih]
+    · have kept : (key != k) = true := bne_iff_ne.mpr same
+      have other : (k == key) = false := beq_eq_false_iff_ne.mpr fun e => same e.symm
+      simp only [List.filter, kept, List.lookup_cons, other, ih]
+
+/-- …and the value they held under any other key. -/
+theorem lookup_filter_ne (l : List (String × String)) {k k' : String} (h : k' ≠ k) :
+    (l.filter (·.1 != k)).lookup k' = l.lookup k' := by
+  induction l with
+  | nil => rfl
+  | cons kv l ih =>
+    obtain ⟨key, value⟩ := kv
+    by_cases same : key = k
+    · subst same
+      have other : (k' == key) = false := beq_eq_false_iff_ne.mpr h
+      simp [List.filter, List.lookup_cons, other, ih]
+    · have kept : (key != k) = true := bne_iff_ne.mpr same
+      simp only [List.filter, kept, List.lookup_cons, ih]
+
+/-- Renamed fields hold no `protocol`. -/
+theorem lookup_rename_protocol (l : List (String × String)) :
+    (l.map rename).lookup "protocol" = none := by
+  induction l with
+  | nil => rfl
+  | cons kv l ih =>
+    obtain ⟨key, value⟩ := kv
+    by_cases same : key = "protocol"
+    · subst same
+      simp [rename, List.lookup_cons, ih]
+    · have stays : (key == "protocol") = false := beq_eq_false_iff_ne.mpr same
+      have other : ("protocol" == key) = false := beq_eq_false_iff_ne.mpr fun e => same e.symm
+      simp only [List.map_cons, rename, stays, Bool.false_eq_true, ↓reduceIte, List.lookup_cons,
+        other, ih]
+
+/-- Of fields that hold no `wire`, the renamed fields' `wire` is the `protocol` they held. -/
+theorem lookup_rename_wire (l : List (String × String)) (unwired : l.lookup "wire" = none) :
+    (l.map rename).lookup "wire" = l.lookup "protocol" := by
+  induction l with
+  | nil => rfl
+  | cons kv l ih =>
+    obtain ⟨key, value⟩ := kv
+    by_cases p : key = "protocol"
+    · subst p
+      simp [rename]
+    · by_cases w : key = "wire"
+      · subst w
+        simp at unwired
+      · have hw : ("wire" == key) = false := beq_eq_false_iff_ne.mpr fun e => w e.symm
+        have hp : ("protocol" == key) = false := beq_eq_false_iff_ne.mpr fun e => p e.symm
+        have stays : (key == "protocol") = false := beq_eq_false_iff_ne.mpr p
+        have rest : l.lookup "wire" = none := by simpa only [List.lookup_cons, hw] using unwired
+        simp only [List.map_cons, rename, stays, Bool.false_eq_true, ↓reduceIte, List.lookup_cons,
+          hw, hp, ih rest]
+
+/-- Renaming leaves the value under every other key as it was. -/
+theorem lookup_rename_other (l : List (String × String)) {k : String} (hw : k ≠ "wire")
+    (hp : k ≠ "protocol") : (l.map rename).lookup k = l.lookup k := by
+  induction l with
+  | nil => rfl
+  | cons kv l ih =>
+    obtain ⟨key, value⟩ := kv
+    have otherWire : (k == "wire") = false := beq_eq_false_iff_ne.mpr hw
+    by_cases p : key = "protocol"
+    · subst p
+      have otherProtocol : (k == "protocol") = false := beq_eq_false_iff_ne.mpr hp
+      simp only [List.map_cons, rename, beq_self_eq_true, ↓reduceIte, List.lookup_cons, otherWire,
+        otherProtocol, ih]
+    · have stays : (key == "protocol") = false := beq_eq_false_iff_ne.mpr p
+      simp only [List.map_cons, rename, stays, Bool.false_eq_true, ↓reduceIte, List.lookup_cons, ih]
+
+/-- **A daemon's `info` as this linger reads it holds its protocol level as `wire`**: the
+daemon's `wire`, or, of a daemon from before `wire`, its `protocol`; it holds no `protocol`, and
+every other field as the daemon gave it. -/
+theorem named_reads (fields : List (String × String)) :
+    (named fields).lookup "protocol" = none ∧
+      (named fields).lookup "wire" = (fields.lookup "wire").or (fields.lookup "protocol") ∧
+      ∀ key, key ≠ "wire" → key ≠ "protocol" → (named fields).lookup key = fields.lookup key := by
+  cases wired : fields.lookup "wire" with
+  | some w =>
+    rw [named_wired wired]
+    exact
+      ⟨lookup_filter_self _ _, by
+        rw [lookup_filter_ne _ (by simp), wired]; rfl, fun key _ hp => lookup_filter_ne _ hp⟩
+  | none =>
+    rw [named_unwired wired]
+    exact
+      ⟨lookup_rename_protocol _, by
+        rw [lookup_rename_wire _ wired]; rfl, fun key hw hp => lookup_rename_other _ hw hp⟩
+
 end Linger.Session.Wire
