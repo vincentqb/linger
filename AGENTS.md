@@ -110,9 +110,10 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   package's parts, which its own headlines claim. Build one alone with `../../lake build` in its
   directory; it shares linger's `.lake/packages`.
 - ExactJSON ([vincentqb/exact-json](https://github.com/vincentqb/exact-json)), which linger
-  requires from git: every JSON text linger writes or reads, `serve`'s lines, a host's replies
-  and `ls --porcelain`, is ExactJSON's canonical text (`Value.render`, `Value.parse`) of a typed
-  value, through its `ToValue` and `FromValue`: derived for each method's params and results
+  requires from git: every JSON text linger reads, `serve`'s lines, a host's replies and `ls
+  --porcelain`, it reads as any JSON text (`Value.read`, at most `Listing.depth` deep), and every
+  one it writes is ExactJSON's canonical text (`Value.render`), each of a typed value, through its
+  `ToValue` and `FromValue`: derived for each method's params and results
   (`App/CoreCode/Codec.lean`), and written over `ExactJSON.Value` for a record's fields, a JSON-RPC
   id and JSON-RPC's envelope.
 - `first/`: a package linger requires first, which declares nothing and whose build directory is

@@ -317,47 +317,61 @@ theorem serve_refuses_params_rejects_eager :
         | _ => simp [App.Serve.Call.method] at methodIs)
   simp [App.Serve.eager] at this
 
-theorem serve_refuses_uncanonical (s : App.Serve.State) (line reason : String)
-    (refused : ExactJSON.Value.parse line = .error reason) :
-    App.Serve.decode line = .invalid none (some reason) ∧
-      App.Serve.step s (.received (.invalid none (some reason))) =
+theorem serve_refuses_unread (s : App.Serve.State) (bytes : ByteArray) (e : ExactJSON.ReadError)
+    (refused : ExactJSON.Value.read Listing.depth bytes = .error e) :
+    App.Serve.decode bytes = .invalid none (some e.text) ∧
+      App.Serve.step s (.received (.invalid none (some e.text))) =
         (s,
           [.send
               (.error none (-32700) "parse error"
                 (App.Serve.Result.json
                   { answer := App.Serve.answerName .usage, code := (Os.Answer.code .usage).toNat,
-                    reason? := some reason }))]) :=
-  ⟨App.Serve.decode_uncanonical refused, App.Serve.step_uncanonical s reason⟩
+                    reason? := some e.text }))]) :=
+  ⟨App.Serve.decode_unread refused, App.Serve.step_unread s e.text⟩
 
-/-- Some line is no canonical text: the text of an invalid value, a NaN, is not read. -/
-theorem parse_refused : ∃ line reason, ExactJSON.Value.parse line = .error reason := by
-  have invalid : ¬(ExactJSON.Value.float Float.nan).Valid := by
-    show ¬(ExactJSON.finiteFloat Float.nan = true)
-    rw [show ExactJSON.finiteFloat Float.nan = false by decide +kernel]
-    decide
-  have unread := ExactJSON.parse_render_invalid _ invalid
-  cases parsed : ExactJSON.Value.parse (ExactJSON.Value.float Float.nan).render with
-  | error e => exact ⟨_, e, parsed⟩
-  | ok v =>
-    rw [parsed] at unread
-    cases unread
-
-theorem serve_refuses_uncanonical_rejects_unreasoned :
-    ¬∀ (s : App.Serve.State) (line reason : String),
-        ExactJSON.Value.parse line = .error reason →
-          App.Serve.unreasoned App.Serve.decode line = .invalid none (some reason) ∧
-            App.Serve.step s (.received (.invalid none (some reason))) =
+theorem serve_refuses_unread_rejects_unreasoned :
+    ¬∀ (s : App.Serve.State) (bytes : ByteArray) (e : ExactJSON.ReadError),
+        ExactJSON.Value.read Listing.depth bytes = .error e →
+          App.Serve.unreasoned App.Serve.decode bytes = .invalid none (some e.text) ∧
+            App.Serve.step s (.received (.invalid none (some e.text))) =
               (s,
                 [.send
                     (.error none (-32700) "parse error"
                       (App.Serve.Result.json
                         { answer := App.Serve.answerName .usage,
-                          code := (Os.Answer.code .usage).toNat, reason? := some reason }))]) := by
+                          code := (Os.Answer.code .usage).toNat, reason? := some e.text }))]) := by
   intro h
-  -- a line that is no canonical text would have its reason go unsaid
-  obtain ⟨line, reason, refused⟩ := parse_refused
-  have read := (h App.Serve.State.init line reason refused).1
-  simp [App.Serve.unreasoned, App.Serve.decode_uncanonical refused] at read
+  -- the empty line is no JSON text, and its reason would go unsaid
+  obtain ⟨e, refused⟩ := App.Serve.read_empty_refused
+  have read := (h App.Serve.State.init _ e refused).1
+  simp [App.Serve.unreasoned, App.Serve.decode_unread refused] at read
+
+theorem serve_reads_any_spelling (bytes : ByteArray) (v : ExactJSON.Value)
+    (read : ExactJSON.Value.read Listing.depth bytes = .ok v) :
+    App.Serve.decode bytes = App.Serve.decode (ExactJSON.Value.render v).toUTF8 :=
+  App.Serve.decode_read read
+
+theorem serve_reads_any_spelling_rejects_strict :
+    ¬∀ (bytes : ByteArray) (v : ExactJSON.Value),
+        ExactJSON.Value.read Listing.depth bytes = .ok v →
+          (fun (bytes : ByteArray) =>
+                if (ExactJSON.Value.readCanonical Listing.depth bytes).isOk then
+                  App.Serve.decode bytes
+                else App.Serve.Message.invalid none (some "not canonical"))
+              bytes =
+            (fun (bytes : ByteArray) =>
+                if (ExactJSON.Value.readCanonical Listing.depth bytes).isOk then
+                  App.Serve.decode bytes
+                else App.Serve.Message.invalid none (some "not canonical"))
+              (ExactJSON.Value.render v).toUTF8 := by
+  intro h
+  -- ` 1`, a space before the integer 1, is JSON that is not canonical: a strict reader refuses it,
+  -- and reads its canonical text, `1`, as JSON that is no request
+  have spelled := h _ _ App.Serve.read_spaced_one
+  dsimp only at spelled
+  rw [ite_eq_right (Bool.ne_true_of_eq_false App.Serve.readCanonical_spaced_one),
+    ite_eq_left App.Serve.readCanonical_one, App.Serve.decode_one] at spelled
+  cases spelled
 
 /-- An object's text opens with `{`. -/
 theorem render_table_head (members : List (String × ExactJSON.Value)) :

@@ -936,14 +936,24 @@ private def failureChecks (e : Env) : IO Unit := do
     [("empty-name", namesListing [""]), ("null-field", "{\"name\":null}\n"),
       ("extra-field", "{\"extra\":[],\"name\":\"bad\"}\n"), ("duplicate", namesListing ["Alpha"]),
       ("cr", namesListing ["bad\r"]), ("escape", namesListing ["bad\x1b[2J"]),
-      ("nul", namesListing ["bad\x00name"]), ("spaced", "{\"name\": \"bad\"}\n"),
-      ("unsorted", "{\"pid\":\"1\",\"name\":\"bad\"}\n"), ("crlf", "{\"name\":\"bad\"}\r\n")]
+      ("nul", namesListing ["bad\x00name"])]
   for (slug, bad) in invalid do
     check e s!"bad-{slug}" s!"picker probe rejects the whole malformed listing ({slug})" fun f => do
         f.listing (namesListing ["Alpha"] ++ bad)
         withSession f.picker #[] fun s => do
             let clean ← failureRestored s 1 "picker probe:"
             return clean && (← f.visits) == listed && !hasText (← s.output.get) "Alpha"
+  -- a line of JSON that is not canonical is a record all the same
+  let spelled :=
+    [("spaced", "{\"name\": \"Beta\"}\n"), ("unsorted", "{\"pid\":\"1\",\"name\":\"Beta\"}\n"),
+      ("crlf", "{\"name\":\"Beta\"}\r\n")]
+  for (slug, line) in spelled do
+    check e s!"read-{slug}"
+        s!"picker probe reads a listing line however its JSON is spelled, and attaches to its session ({slug})"
+        fun f => do
+        f.listing (namesListing ["Alpha"] ++ line)
+        withPrompt f.picker #[] fun s => do
+            return (← acceptThenCancel s "\x1b[B\r") && (← f.visits) == attachVisit ["Beta"]
   check e "missing-command"
       "picker probe reports a missing listing executable after terminal restoration" fun f => do
       IO.FS.removeFile f.executable

@@ -8,6 +8,7 @@ import all Linger.App.CoreCode.Commands
 import all Linger.App.Proofs.Api
 import all Linger.App.CoreCode.Codec
 public import Linger.App.Proofs.Codec
+import ExactJSON.ReadLaws
 
 /-! # A connection: its requests are command lines, its handshake comes first, its table converges
 
@@ -200,14 +201,22 @@ theorem result_eq (found : Api.Found) (shows : Shows) :
         { toShows := shows, answer := answerName (Api.answer found),
           code := (Api.answer found).code.toNat } := toValue_result _
 
-/-- **A line that is not canonical JSON is no message**, with ExactJSON's reason. -/
-theorem decode_uncanonical {line reason : String}
-    (refused : ExactJSON.Value.parse line = .error reason) :
-    decode line = .invalid none (some reason) := by simp [decode, refused]
+/-- **A line that is no JSON text is no message**, with ExactJSON's reason. -/
+theorem decode_unread {line : ByteArray} {e : ExactJSON.ReadError}
+    (refused : ExactJSON.Value.read Linger.Display.Listing.depth line = .error e) :
+    decode line = .invalid none (some e.text) := by simp [decode, refused]
 
-/-- **A line that is not canonical JSON is answered -32700**, its `data` the usage answer and the
+/-- **A line is the message of the value it reads as**, however it is spelled: the message of the
+value's canonical text. -/
+theorem decode_read {line : ByteArray} {v : Value}
+    (read : ExactJSON.Value.read Linger.Display.Listing.depth line = .ok v) :
+    decode line = decode (ExactJSON.Value.render v).toUTF8 := by
+  obtain ⟨holds, deep⟩ := (ExactJSON.read_text _ _ _).mp read
+  simp only [decode, read, ExactJSON.read_render holds.valid deep]
+
+/-- **A line that is no JSON text is answered -32700**, its `data` the usage answer and the
 reader's reason, and changes nothing. -/
-theorem step_uncanonical (s : State) (reason : String) :
+theorem step_unread (s : State) (reason : String) :
     step s (.received (.invalid none (some reason))) =
       (s,
         [.send
@@ -216,6 +225,63 @@ theorem step_uncanonical (s : State) (reason : String) :
                 { answer := answerName .usage, code := (Os.Answer.code .usage).toNat,
                   reason? := some reason }))]) := by
   simp only [step, refusal, answered, toValue_result]
+
+/-- The empty line is no JSON text. -/
+theorem read_empty_refused :
+    ∃ e, ExactJSON.Value.read Linger.Display.Listing.depth ByteArray.empty = .error e := by
+  cases read : ExactJSON.Value.read Linger.Display.Listing.depth ByteArray.empty with
+  | error e => exact ⟨e, rfl⟩
+  | ok v =>
+    obtain ⟨⟨s, decoded, text⟩, -⟩ := (ExactJSON.read_text _ _ _).mp read
+    rw [show String.fromUTF8? ByteArray.empty = some "" by decide] at decoded
+    cases decoded
+    have none : ExactJSON.Rfc8259.read? "" = none := by decide
+    rw [← ExactJSON.Rfc8259.read?_iff_text, none] at text
+    cases text
+
+open ExactJSON in
+/-- ` 1`, a space before the integer 1, is JSON: it reads as the integer 1. -/
+theorem read_spaced_one :
+    ExactJSON.Value.read Linger.Display.Listing.depth " 1".toUTF8 = .ok (.integer 1) := by
+  rw [read_text]
+  refine ⟨⟨" 1", by decide, ?_⟩, by decide⟩
+  have spaced : Rfc8259.Ws [' '] := by simp [Rfc8259.Ws]
+  have bare : Rfc8259.Ws [] := by simp [Rfc8259.Ws]
+  refine Rfc8259.text_iff_strict.mpr ⟨[' '], ['1'], [], rfl, spaced, .number ?_, bare⟩
+  refine ⟨false, ['1'], [], [], none, none, rfl, ⟨⟨by simp, by decide⟩, by simp⟩, .none, .none, ?_⟩
+  simp [Rfc8259.numberOf, Rfc8259.digitsValue_eq, Nat.ofDigitChars_cons, Nat.ofDigitChars_nil]
+
+/-- The canonical text of the integer 1 is `1`. -/
+theorem render_one : ExactJSON.Value.render (.integer 1) = "1" := by
+  rw [ExactJSON.Value.render_eq_write, ExactJSON.write, Int.toString_eq_repr, Int.repr_eq_ite,
+    ite_eq_left (by decide), Nat.repr_of_lt (by decide),
+    Nat.digitChar_eq_one.mpr (show Int.toNat 1 = 1 by decide)]
+  rfl
+
+/-- ` 1` is not canonical: a strict reader refuses it. -/
+theorem readCanonical_spaced_one :
+    (ExactJSON.Value.readCanonical Linger.Display.Listing.depth " 1".toUTF8).isOk = false := by
+  cases canonical : ExactJSON.Value.readCanonical Linger.Display.Listing.depth " 1".toUTF8 with
+  | error _ => rfl
+  | ok v =>
+    obtain ⟨read, rendered⟩ := (ExactJSON.readCanonical_ok _ _ _).mp canonical
+    rw [read_spaced_one] at read
+    cases read
+    rw [render_one] at rendered
+    exact absurd rendered (by decide)
+
+open ExactJSON Linger.Display in
+/-- The canonical text of the integer 1 is canonical: a strict reader reads it. -/
+theorem readCanonical_one :
+    (Value.readCanonical Listing.depth (Value.render (.integer 1)).toUTF8).isOk = true := by
+  obtain ⟨holds, deep⟩ := (ExactJSON.read_text _ _ _).mp read_spaced_one
+  rw [(ExactJSON.readCanonical_ok _ _ _).mpr ⟨ExactJSON.read_render holds.valid deep, rfl⟩]
+  rfl
+
+/-- The integer 1 is JSON but no message: no request, notification or response. -/
+theorem decode_one : decode (ExactJSON.Value.render (.integer 1)).toUTF8 = .invalid none none := by
+  obtain ⟨holds, deep⟩ := (ExactJSON.read_text _ _ _).mp read_spaced_one
+  simp only [decode, ExactJSON.read_render holds.valid deep]
 
 /-- A connection starts before its handshake. -/
 theorem init_phase : State.init.phase = .fresh := rfl

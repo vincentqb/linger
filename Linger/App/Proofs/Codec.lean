@@ -10,11 +10,10 @@ meta import ExactJSON.Derive
 
 /-! # The codecs of `serve`'s typed values are lawful and write what the spec states
 
-Each typed value's codec reads back what it writes, as a valid value (`ExactJSON.LawfulValue`),
-and writes the object `Linger.App.CoreSpec` states of its type; so a value is read exactly
-(`exactly`) when it is the object some typed value writes. ExactJSON derives the lawfulness of a
-type with an optional member; a type whose members are all required is lawful by the same
-ExactJSON lemmas, given its reader. -/
+Each typed value's codec reads back what it writes, as a valid value, and reads a value as what
+writing writes of the part of it the type sees (`ExactJSON.LawfulValue`), which ExactJSON derives
+(`derive_json`); and it writes the object `Linger.App.CoreSpec` states of its type, so a value is
+read exactly (`exactly`) when it is the object some typed value writes. -/
 
 namespace Linger.App.Serve
 
@@ -22,328 +21,54 @@ open ExactJSON ExactJSON.Derive
 
 /-! ## Lawfulness -/
 
+/-- **An id's codec is lawful**: it reads an integer or a string as the id it is, and nothing
+else, so it sees all of what it reads. -/
 instance : LawfulValue Id where
-  fromValue_toValue id := by cases id <;> rfl
+  fromValue_iff id w := by
+    show (fromValue? w : Except String Id) = .ok id ↔ w = id.json
+    cases w <;> cases id <;> simp [fromValue?, Id.of, Id.json]
+  view_toValue _ := rfl
+  view_part w := Value.Part.refl w
+  view_max _ _ h := h
   toValue_valid id := by cases id <;> rfl
 
+/-- **A colour's codec is lawful**: it reads a natural integer as a palette index and a string as a
+24-bit colour, and nothing else. -/
 instance : LawfulValue Hue where
-  fromValue_toValue h := by cases h <;> simp [toValue, fromValue?, Hue.json]
+  fromValue_iff h w := by
+    show fromValue? w = .ok h ↔ w = h.json
+    cases w with
+    | integer value =>
+      cases h with
+      | index n =>
+        simp only [fromValue?, Hue.json]
+        constructor
+        · intro read
+          split at read
+          · cases read
+            simp only [Value.integer.injEq]
+            omega
+          · cases read
+        · intro same
+          cases same
+          simp
+      | rgb text =>
+        simp only [fromValue?, Hue.json]
+        constructor
+        · intro read
+          split at read <;> cases read
+        · intro same
+          cases same
+    | string text => cases h <;> simp [fromValue?, Hue.json]
+    | _ => cases h <;> simp [fromValue?, Hue.json]
+  view_toValue _ := rfl
+  view_part w := Value.Part.refl w
+  view_max _ _ h := h
   toValue_valid h := by cases h <;> rfl
 
-deriving instance LawfulValue for NoParams
-
-deriving instance LawfulValue for Listed
-
-deriving instance LawfulValue for Attaching
-
-deriving instance LawfulValue for Starting
-
-deriving instance LawfulValue for Capturing
-
-deriving instance LawfulValue for Info
-
-deriving instance LawfulValue for Initialize
-
-deriving instance LawfulValue for Style
-
-instance : LawfulValue Named where
-  fromValue_toValue p :=
-    decodeFields_record (name := "Linger.App.Serve.Named") (schema := [("name", false)]) (r :=
-      (Rd.pure fun name => ({ name } : Named)).ap (req fromValue? "name")) (b := { name := p.name })
-      (keysIncrease_cons keysIncreaseFrom_nil) (.req .nil)
-      (.ap .pure (req_some (LawfulValue.fromValue_toValue p.name)))
-  toValue_valid p :=
-    valid_record (schema := [("name", false)]) (keysIncrease_cons keysIncreaseFrom_nil)
-      (.some (LawfulValue.toValue_valid p.name) .nil)
-
-instance : LawfulValue Sending where
-  fromValue_toValue p :=
-    decodeFields_record (name := "Linger.App.Serve.Sending") (schema :=
-      [("data", false), ("name", false)]) (r :=
-      (((Rd.pure fun data name => ({ data, name } : Sending)).ap (req fromValue? "data")).ap
-        (req fromValue? "name")))
-      (b := { data := p.data, name := p.name })
-      (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil)))
-      (.req (.req .nil))
-      (.ap (.ap .pure (req_some (LawfulValue.fromValue_toValue p.data)))
-        (req_some (LawfulValue.fromValue_toValue p.name)))
-  toValue_valid p :=
-    valid_record (schema := [("data", false), ("name", false)])
-      (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil)))
-      (.some (LawfulValue.toValue_valid p.data) (.some (LawfulValue.toValue_valid p.name) .nil))
-
-instance : LawfulValue Renaming where
-  fromValue_toValue p :=
-    decodeFields_record (name := "Linger.App.Serve.Renaming") (schema :=
-      [("name", false), ("new", false)]) (r :=
-      (((Rd.pure fun name new => ({ name, new } : Renaming)).ap (req fromValue? "name")).ap
-        (req fromValue? "new")))
-      (b := { name := p.name, new := p.new })
-      (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil)))
-      (.req (.req .nil))
-      (.ap (.ap .pure (req_some (LawfulValue.fromValue_toValue p.name)))
-        (req_some (LawfulValue.fromValue_toValue p.new)))
-  toValue_valid p :=
-    valid_record (schema := [("name", false), ("new", false)])
-      (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil)))
-      (.some (LawfulValue.toValue_valid p.name) (.some (LawfulValue.toValue_valid p.new) .nil))
-
-instance : LawfulValue Resizing where
-  fromValue_toValue p :=
-    decodeFields_record (name := "Linger.App.Serve.Resizing") (schema :=
-      [("cols", false), ("name", false), ("rows", false)]) (r :=
-      ((((Rd.pure fun cols name rows => ({ cols, name, rows } : Resizing)).ap
-                (req fromValue? "cols")).ap
-            (req fromValue? "name")).ap
-        (req fromValue? "rows")))
-      (b := { cols := p.cols, name := p.name, rows := p.rows })
-      (keysIncrease_cons
-        (keysIncreaseFrom_cons (string_lt rfl)
-          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
-      (.req (.req (.req .nil)))
-      (.ap
-        (.ap (.ap .pure (req_some (LawfulValue.fromValue_toValue p.cols)))
-          (req_some (LawfulValue.fromValue_toValue p.name)))
-        (req_some (LawfulValue.fromValue_toValue p.rows)))
-  toValue_valid p :=
-    valid_record (schema := [("cols", false), ("name", false), ("rows", false)])
-      (keysIncrease_cons
-        (keysIncreaseFrom_cons (string_lt rfl)
-          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
-      (.some (LawfulValue.toValue_valid p.cols)
-        (.some (LawfulValue.toValue_valid p.name) (.some (LawfulValue.toValue_valid p.rows) .nil)))
-
-instance : LawfulValue Subscription where
-  fromValue_toValue p :=
-    decodeFields_record (name := "Linger.App.Serve.Subscription") (schema :=
-      [("subscription", false)]) (r :=
-      ((Rd.pure fun subscription => ({ subscription } : Subscription)).ap
-        (req fromValue? "subscription")))
-      (b := { subscription := p.subscription }) (keysIncrease_cons keysIncreaseFrom_nil) (.req .nil)
-      (.ap .pure (req_some (LawfulValue.fromValue_toValue p.subscription)))
-  toValue_valid p :=
-    valid_record (schema := [("subscription", false)]) (keysIncrease_cons keysIncreaseFrom_nil)
-      (.some (LawfulValue.toValue_valid p.subscription) .nil)
-
-instance : LawfulValue Keys where
-  fromValue_toValue p :=
-    decodeFields_record (name := "Linger.App.Serve.Keys") (schema :=
-      [("data", false), ("subscription", false)]) (r :=
-      (((Rd.pure fun data subscription => ({ data, subscription } : Keys)).ap
-            (req fromValue? "data")).ap
-        (req fromValue? "subscription")))
-      (b := { data := p.data, subscription := p.subscription })
-      (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil)))
-      (.req (.req .nil))
-      (.ap (.ap .pure (req_some (LawfulValue.fromValue_toValue p.data)))
-        (req_some (LawfulValue.fromValue_toValue p.subscription)))
-  toValue_valid p :=
-    valid_record (schema := [("data", false), ("subscription", false)])
-      (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil)))
-      (.some (LawfulValue.toValue_valid p.data)
-        (.some (LawfulValue.toValue_valid p.subscription) .nil))
-
-instance : LawfulValue Sized where
-  fromValue_toValue p :=
-    decodeFields_record (name := "Linger.App.Serve.Sized") (schema :=
-      [("cols", false), ("rows", false), ("subscription", false)]) (r :=
-      ((((Rd.pure fun cols rows subscription => ({ cols, rows, subscription } : Sized)).ap
-                (req fromValue? "cols")).ap
-            (req fromValue? "rows")).ap
-        (req fromValue? "subscription")))
-      (b := { cols := p.cols, rows := p.rows, subscription := p.subscription })
-      (keysIncrease_cons
-        (keysIncreaseFrom_cons (string_lt rfl)
-          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
-      (.req (.req (.req .nil)))
-      (.ap
-        (.ap (.ap .pure (req_some (LawfulValue.fromValue_toValue p.cols)))
-          (req_some (LawfulValue.fromValue_toValue p.rows)))
-        (req_some (LawfulValue.fromValue_toValue p.subscription)))
-  toValue_valid p :=
-    valid_record (schema := [("cols", false), ("rows", false), ("subscription", false)])
-      (keysIncrease_cons
-        (keysIncreaseFrom_cons (string_lt rfl)
-          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
-      (.some (LawfulValue.toValue_valid p.cols)
-        (.some (LawfulValue.toValue_valid p.rows)
-          (.some (LawfulValue.toValue_valid p.subscription) .nil)))
-
-instance : LawfulValue Numbered where
-  fromValue_toValue p :=
-    decodeFields_record (name := "Linger.App.Serve.Numbered") (schema :=
-      [("line", false), ("spans", false), ("text", false)]) (r :=
-      ((((Rd.pure fun line spans text => ({ line, spans, text } : Numbered)).ap
-                (req fromValue? "line")).ap
-            (req fromValue? "spans")).ap
-        (req fromValue? "text")))
-      (b := { line := p.line, spans := p.spans, text := p.text })
-      (keysIncrease_cons
-        (keysIncreaseFrom_cons (string_lt rfl)
-          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
-      (.req (.req (.req .nil)))
-      (.ap
-        (.ap (.ap .pure (req_some (LawfulValue.fromValue_toValue p.line)))
-          (req_some (LawfulValue.fromValue_toValue p.spans)))
-        (req_some (LawfulValue.fromValue_toValue p.text)))
-  toValue_valid p :=
-    valid_record (schema := [("line", false), ("spans", false), ("text", false)])
-      (keysIncrease_cons
-        (keysIncreaseFrom_cons (string_lt rfl)
-          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
-      (.some (LawfulValue.toValue_valid p.line)
-        (.some (LawfulValue.toValue_valid p.spans) (.some (LawfulValue.toValue_valid p.text) .nil)))
-
-instance : LawfulValue Scrolled where
-  fromValue_toValue p :=
-    decodeFields_record (name := "Linger.App.Serve.Scrolled") (schema :=
-      [("spans", false), ("text", false)]) (r :=
-      (((Rd.pure fun spans text => ({ spans, text } : Scrolled)).ap (req fromValue? "spans")).ap
-        (req fromValue? "text")))
-      (b := { spans := p.spans, text := p.text })
-      (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil)))
-      (.req (.req .nil))
-      (.ap (.ap .pure (req_some (LawfulValue.fromValue_toValue p.spans)))
-        (req_some (LawfulValue.fromValue_toValue p.text)))
-  toValue_valid p :=
-    valid_record (schema := [("spans", false), ("text", false)])
-      (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil)))
-      (.some (LawfulValue.toValue_valid p.spans) (.some (LawfulValue.toValue_valid p.text) .nil))
-
-instance : LawfulValue Cursor where
-  fromValue_toValue p :=
-    decodeFields_record (name := "Linger.App.Serve.Cursor") (schema :=
-      [("visible", false), ("x", false), ("y", false)]) (r :=
-      ((((Rd.pure fun visible x y => ({ visible, x, y } : Cursor)).ap (req fromValue? "visible")).ap
-            (req fromValue? "x")).ap
-        (req fromValue? "y")))
-      (b := { visible := p.visible, x := p.x, y := p.y })
-      (keysIncrease_cons
-        (keysIncreaseFrom_cons (string_lt rfl)
-          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
-      (.req (.req (.req .nil)))
-      (.ap
-        (.ap (.ap .pure (req_some (LawfulValue.fromValue_toValue p.visible)))
-          (req_some (LawfulValue.fromValue_toValue p.x)))
-        (req_some (LawfulValue.fromValue_toValue p.y)))
-  toValue_valid p :=
-    valid_record (schema := [("visible", false), ("x", false), ("y", false)])
-      (keysIncrease_cons
-        (keysIncreaseFrom_cons (string_lt rfl)
-          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
-      (.some (LawfulValue.toValue_valid p.visible)
-        (.some (LawfulValue.toValue_valid p.x) (.some (LawfulValue.toValue_valid p.y) .nil)))
-
-instance : LawfulValue Abilities where
-  fromValue_toValue p :=
-    decodeFields_record (name := "Linger.App.Serve.Abilities") (schema :=
-      [("methods", false), ("notifications", false)]) (r :=
-      (((Rd.pure fun methods notifications => ({ methods, notifications } : Abilities)).ap
-            (req fromValue? "methods")).ap
-        (req fromValue? "notifications")))
-      (b := { methods := p.methods, notifications := p.notifications })
-      (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil)))
-      (.req (.req .nil))
-      (.ap (.ap .pure (req_some (LawfulValue.fromValue_toValue p.methods)))
-        (req_some (LawfulValue.fromValue_toValue p.notifications)))
-  toValue_valid p :=
-    valid_record (schema := [("methods", false), ("notifications", false)])
-      (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil)))
-      (.some (LawfulValue.toValue_valid p.methods)
-        (.some (LawfulValue.toValue_valid p.notifications) .nil))
-
-instance : LawfulValue Server where
-  fromValue_toValue p :=
-    decodeFields_record (name := "Linger.App.Serve.Server") (schema :=
-      [("build", false), ("name", false), ("version", false)]) (r :=
-      ((((Rd.pure fun build name version => ({ build, name, version } : Server)).ap
-                (req fromValue? "build")).ap
-            (req fromValue? "name")).ap
-        (req fromValue? "version")))
-      (b := { build := p.build, name := p.name, version := p.version })
-      (keysIncrease_cons
-        (keysIncreaseFrom_cons (string_lt rfl)
-          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
-      (.req (.req (.req .nil)))
-      (.ap
-        (.ap (.ap .pure (req_some (LawfulValue.fromValue_toValue p.build)))
-          (req_some (LawfulValue.fromValue_toValue p.name)))
-        (req_some (LawfulValue.fromValue_toValue p.version)))
-  toValue_valid p :=
-    valid_record (schema := [("build", false), ("name", false), ("version", false)])
-      (keysIncrease_cons
-        (keysIncreaseFrom_cons (string_lt rfl)
-          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
-      (.some (LawfulValue.toValue_valid p.build)
-        (.some (LawfulValue.toValue_valid p.name)
-          (.some (LawfulValue.toValue_valid p.version) .nil)))
-
-instance : LawfulValue Welcome where
-  fromValue_toValue p :=
-    decodeFields_record (name := "Linger.App.Serve.Welcome") (schema :=
-      [("capabilities", false), ("protocolVersion", false), ("serverInfo", false)]) (r :=
-      ((((Rd.pure fun capabilities protocolVersion serverInfo =>
-                    ({ capabilities, protocolVersion, serverInfo } : Welcome)).ap
-                (req fromValue? "capabilities")).ap
-            (req fromValue? "protocolVersion")).ap
-        (req fromValue? "serverInfo")))
-      (b :=
-      { capabilities := p.capabilities, protocolVersion := p.protocolVersion,
-        serverInfo := p.serverInfo })
-      (keysIncrease_cons
-        (keysIncreaseFrom_cons (string_lt rfl)
-          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
-      (.req (.req (.req .nil)))
-      (.ap
-        (.ap (.ap .pure (req_some (LawfulValue.fromValue_toValue p.capabilities)))
-          (req_some (LawfulValue.fromValue_toValue p.protocolVersion)))
-        (req_some (LawfulValue.fromValue_toValue p.serverInfo)))
-  toValue_valid p :=
-    valid_record (schema :=
-      [("capabilities", false), ("protocolVersion", false), ("serverInfo", false)])
-      (keysIncrease_cons
-        (keysIncreaseFrom_cons (string_lt rfl)
-          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
-      (.some (LawfulValue.toValue_valid p.capabilities)
-        (.some (LawfulValue.toValue_valid p.protocolVersion)
-          (.some (LawfulValue.toValue_valid p.serverInfo) .nil)))
-
-instance : LawfulValue Changed where
-  fromValue_toValue p :=
-    decodeFields_record (name := "Linger.App.Serve.Changed") (schema :=
-      [("records", false), ("removed", false), ("subscription", false)]) (r :=
-      ((((Rd.pure fun records removed subscription =>
-                    ({ records, removed, subscription } : Changed)).ap
-                (req fromValue? "records")).ap
-            (req fromValue? "removed")).ap
-        (req fromValue? "subscription")))
-      (b := { records := p.records, removed := p.removed, subscription := p.subscription })
-      (keysIncrease_cons
-        (keysIncreaseFrom_cons (string_lt rfl)
-          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
-      (.req (.req (.req .nil)))
-      (.ap
-        (.ap (.ap .pure (req_some (LawfulValue.fromValue_toValue p.records)))
-          (req_some (LawfulValue.fromValue_toValue p.removed)))
-        (req_some (LawfulValue.fromValue_toValue p.subscription)))
-  toValue_valid p :=
-    valid_record (schema := [("records", false), ("removed", false), ("subscription", false)])
-      (keysIncrease_cons
-        (keysIncreaseFrom_cons (string_lt rfl)
-          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
-      (.some (LawfulValue.toValue_valid p.records)
-        (.some (LawfulValue.toValue_valid p.removed)
-          (.some (LawfulValue.toValue_valid p.subscription) .nil)))
-
-deriving instance LawfulValue for Shows
-
-deriving instance LawfulValue for Result
-
-deriving instance LawfulValue for ScreenChanged
-
-deriving instance LawfulValue for HistoryChanged
-
-deriving instance LawfulValue for Output
+derive_json LawfulValue for NoParams, Named, Listed, Attaching, Starting, Sending, Renaming,
+  Capturing, Resizing, Subscription, Keys, Sized, Info, Initialize, Style, Numbered, Scrolled,
+  Cursor, Shows, Result, Changed, ScreenChanged, HistoryChanged, Output, Abilities, Server, Welcome
 
 end Linger.App.Serve
 
@@ -364,12 +89,12 @@ theorem exactly_iff {α : Type} [ToValue α] [FromValue α] [LawfulValue α] (va
       split at h
       · rename_i same
         cases h
-        exact (beq_iff _ _).mp same
+        exact beq_iff_eq.mp same
       · cases h
     · cases h
   · intro h
     subst h
-    simp [LawfulValue.fromValue_toValue, (beq_iff _ _).mpr rfl]
+    simp [LawfulValue.fromValue_toValue]
 
 theorem present_opt (k : String) (s : List (String × Bool)) (o : Option Value)
     (es : List (Option Value)) :

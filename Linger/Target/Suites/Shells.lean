@@ -3,7 +3,7 @@ module
 public import Verify.Harness
 import Linger.App.CoreCode.Serve
 import Linger.App.CoreCode.Base64
-import ExactJSON.Parse
+import ExactJSON.Read
 import Linger.Target.WorldCode.Checks
 
 public section
@@ -71,7 +71,7 @@ def run : IO UInt32 :=
           (Linger.App.Serve.Remote.lines "shells-suite" "sessions/list" (.table #[])).toUTF8.toList
     let messages :=
       ((String.fromUTF8? wrote).getD "").splitOn "\n" |>.filterMap fun line =>
-        (ExactJSON.Value.parse line).toOption
+        (ExactJSON.Value.read Linger.Display.Listing.depth line.toUTF8).toOption
     expect (Linger.App.Serve.Remote.heard messages 0 matches .answered .done _)
         "this linger, run as linger serve through a shell, shakes hands and answers sessions/list"
 

@@ -20,9 +20,11 @@ public section
 /-! # Linger.App.Serve — linger's operations as JSON-RPC 2.0, one message a line
 
 `linger serve` reads JSON-RPC 2.0 messages from standard input and writes its own to standard
-output, one canonical JSON value a line, ExactJSON's (`Lines`, `decode`, `line`): a line that is
-not canonical gets error -32700, with ExactJSON's reason in its `data`, and changes nothing
-(`serve_refuses_uncanonical`). A connection is a state machine
+output, one JSON value a line (`Lines`, `decode`, `line`): it reads any JSON text, as ExactJSON
+reads it (`Value.read`), so a line is the message of the value it holds, however it is spelled
+(`serve_reads_any_spelling`), and it writes the canonical text. A line that is no JSON text gets
+error -32700, with ExactJSON's reason in its `data`, and changes nothing (`serve_refuses_unread`).
+A connection is a state machine
 (`step`): it answers `initialize` with the version it chooses of those it speaks, linger's version
 and its build, keeping the name the client gave, which must be clean text (`ClientName`), and with an
 error any other request until the client says `initialized`; then each request of a method
@@ -606,12 +608,12 @@ def step (s : State) : Event → State × List Effect
 def envelope : List String := ["id", "jsonrpc", "method", "params"]
 
 /-- **What a line from the client is**: a request, with an id, a notification, without one, or no
-message: a line that is not canonical JSON, with the reason ExactJSON gives (`Value.parse`), or a
-canonical text that is no JSON-RPC 2.0 request object, among them an object with a member JSON-RPC
-does not define. -/
-def decode (line : String) : Message :=
-  match ExactJSON.Value.parse line with
-  | .error reason => .invalid none (some reason)
+message: a line that is no JSON text nested at most `Listing.depth` deep, with the reason ExactJSON
+gives (`Value.read`), or a text that is no JSON-RPC 2.0 request object, among them an object with a
+member JSON-RPC does not define. -/
+def decode (line : ByteArray) : Message :=
+  match ExactJSON.Value.read Linger.Display.Listing.depth line with
+  | .error e => .invalid none (some e.text)
   | .ok (.table members) =>
     let fields := members.toList
     let id := (fields.lookup "id").bind Id.of
@@ -699,13 +701,9 @@ def Lines.feed (l : Lines) (bytes : List UInt8) : Lines × List Received :=
       (l, [])
   (last, ended.reverse)
 
-/-- A line `serve` read as a message: its text's (`decode`), and a line that is not UTF-8 is no
-canonical text. -/
+/-- A line `serve` read as a message: its bytes' (`decode`), which ExactJSON reads as UTF-8. -/
 def Received.message : Received → Message
-  | .text bytes =>
-    match String.fromUTF8? (ByteArray.mk bytes.toArray) with
-    | some line => decode line
-    | none => .invalid none (some "a line that is not UTF-8")
+  | .text bytes => decode (ByteArray.mk bytes.toArray)
   | .overlong => .invalid none none
 
 /-! ## Remote hosts through `serve`

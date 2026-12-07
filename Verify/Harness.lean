@@ -583,13 +583,15 @@ def tabRecords (txt : String) : List (String × String) :=
     | [k, v] => some (k, v)
     | _ => none
 
-/-- The records of a listing `linger ls --porcelain` prints: one session's record a line, its JSON
-read exactly (`ExactJSON.decode`), each record's fields as a row holds them (`Record.fields`); a line
-that is no record is left out. -/
+/-- The records of a listing `linger ls --porcelain` prints: one session's record a line, its
+canonical JSON read as a record (`Value.readCanonical`, then the record's codec), each record's
+fields as a row holds them (`Record.fields`); a line that is no record's canonical text is left
+out. -/
 def listingRecords (txt : String) : List (List (String × String)) :=
-  ((txt.splitOn "\n").filter (!·.isEmpty)).filterMap fun line =>
-    ((ExactJSON.decode line : Except String Linger.Display.Listing.Record).toOption).map
-      Linger.Display.Listing.Record.fields
+  ((txt.splitOn "\n").filter (!·.isEmpty)).filterMap fun line => do
+    let value ← (ExactJSON.Value.readCanonical Linger.Display.Listing.depth line.toUTF8).toOption
+    let record : Linger.Display.Listing.Record ← (ExactJSON.fromValue? value).toOption
+    pure record.fields
 
 /-- The fields of a listing's records, in order, every record's: what a listing of one session
 holds, or each session's `name` in turn. -/
@@ -867,12 +869,12 @@ def Json.memberValues : List (String × Json) → List (String × ExactJSON.Valu
 end
 
 mutual
-/-- ExactJSON's value as a suite reads it; a float reads as `null`, which no linger text holds. -/
+/-- ExactJSON's value as a suite reads it; a decimal reads as `null`, which no linger text holds. -/
 def Json.ofValue : ExactJSON.Value → Json
   | .null => .null
   | .boolean value => .bool value
   | .integer value => .int value
-  | .float _ => .null
+  | .decimal _ => .null
   | .string value => .str value
   | .array ⟨items⟩ => .arr (Json.ofValues items)
   | .table ⟨members⟩ => .obj (Json.ofMembers members)
@@ -889,8 +891,13 @@ end
 /-- A suite's JSON as canonical text, ExactJSON's (`Value.render`). -/
 def Json.render (value : Json) : String := ExactJSON.Value.render value.value
 
-/-- Canonical text as a suite's JSON, read as ExactJSON reads it (`Value.parse`), or its reason. -/
-def Json.parse (text : String) : Except String Json := (ExactJSON.Value.parse text).map Json.ofValue
+/-- Canonical text as a suite's JSON, read as ExactJSON reads canonical text, within the depth linger
+reads (`Value.readCanonical`), or ExactJSON's reason: a suite reads every line linger writes so,
+which holds it to writing canonical text. -/
+def Json.parse (text : String) : Except String Json :=
+  match ExactJSON.Value.readCanonical Linger.Display.Listing.depth text.toUTF8 with
+  | .ok value => .ok (Json.ofValue value)
+  | .error e => .error e.text
 
 /-- The member `key` of an object, the first under it. -/
 def Json.member? (key : String) : Json → Option Json

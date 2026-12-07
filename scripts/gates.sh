@@ -344,6 +344,25 @@ checks_imported="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/World
 [ -z "$checks_imported" ] || {
   printf '%s\n' "$checks_imported" >&2
   fail "a module of the program imports a module of checks, whose code would then ship in linger"; }
+# The challenge library is the challenges' and the checks', never the program's or its proofs':
+# each challenge takes `meta import SoftwareChallenge`, each module of checks, a component's or a
+# package's `WorldCode/Checks.lean`, `meta import SoftwareChallenge.Attributes`, and each driver
+# that runs checks, `Verify/Checks.lean` and `packages/os/OsChecks.lean`, those two and `import
+# SoftwareChallenge.Tests`; any other import of one of its modules, plain, public, private or meta,
+# fails, so no program, proof or suite module reaches the library's tactics, attributes or runner.
+challenge_imports="$(module_imports '*.lean' | awk -F: "$IMPORT_AWK"'
+  { file = $1; line = $0; sub(/^[^:]*:[0-9]*:/, "", line)
+    if (import_mod(line) !~ /^SoftwareChallenge([.]|$)/) next
+    sub(/[[:space:]]+--.*/, "", line); sub(/^[[:space:]]+/, "", line); sub(/[[:space:]]+$/, "", line)
+    if (file ~ /^(packages[/][^/]+[/])?Challenge[.]lean$/ && line == "meta import SoftwareChallenge") next
+    if (file ~ /^(Linger[/][^/]+|packages[/][^/]+[/][^/]+)[/]WorldCode[/]Checks[.]lean$/ \
+        && line == "meta import SoftwareChallenge.Attributes") next
+    if (file ~ /^(Verify[/]Checks|packages[/]os[/]OsChecks)[.]lean$/ \
+        && (line == "meta import SoftwareChallenge.Attributes" || line == "import SoftwareChallenge.Tests")) next
+    print "  " $1 ":" $2 ": " line }')"
+[ -z "$challenge_imports" ] || {
+  printf '%s\n' "$challenge_imports" >&2
+  fail "a module imports the challenge library outside the challenges, the modules of checks and the drivers that run them"; }
 [ "$(git grep -c 'def implementationOptions : Array LeanOption := #\[⟨`linter.missingDocs, true⟩\]$' -- lakefile.lean)" = lakefile.lean:1 ] \
   || fail "implementationOptions no longer enables linter.missingDocs"
 # Each package under packages/ builds with linger's options and its own statement step, and
@@ -1413,9 +1432,9 @@ done
 remote_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Remote.lean)"
 for tie in \
   'match Linger[.]Target[.]Remote[.]argv transport with [|] cmd :: args => return some [(]← Command[.]talk cmd args[.]toArray [(]isolated := !terminal[)][)]' \
-  'discard <[|] talk[.]say [(]Serve[.]Remote[.]lines client method params[)] finish talk unread [[][]]' \
-  'return [{] heard := Serve[.]Remote[.]heard [(]before [+][+] rest[)] status, errors := errorLines [(]← talk[.]errors[)], unread := ← unread[.]get, unwelcomed := Serve[.]Remote[.]unwelcomed [(]before [+][+] rest[)] [}]' \
-  'let some answered ← answerTo talk unread 2 [|] return ← finish talk unread [[]hello[]]' \
+  'discard <[|] talk[.]say [(]Serve[.]Remote[.]lines client method params[)] finish talk [[][]]' \
+  'return [{] heard := Serve[.]Remote[.]heard [(]before [+][+] rest[)] status, errors := errorLines [(]← talk[.]errors[)], unwelcomed := Serve[.]Remote[.]unwelcomed [(]before [+][+] rest[)] [}]' \
+  'let some answered ← answerTo talk 2 [|] return ← finish talk [[]hello[]]' \
   'let frames := Serve[.]Remote[.]relay id message if !frames[.]isEmpty && !ended then tell lock ours frames' \
   'lock[.]atomically do try writeAll ours [(]ByteArray[.]mk [(]messages[.]flatMap Linger[.]Session[.]Wire[.]encode[)][.]toArray[)]' \
   'for message in messages do if message == [.]info then tell lock ours [[][.]infoReply [[][]], [.]done[]] for line in Serve[.]Remote[.]up id name command next message do discard <[|] talk[.]say line next := next [+] 1 discard <[|] talk[.]say [(]Serve[.]Remote[.]leave id next[)] talk[.]hangUp'; do
@@ -1903,7 +1922,7 @@ layout_bad="$( { git ls-files -- 'Linger/*.lean' | awk -F/ '{ print $3 "\t" $0 }
 cite_absent='mmap_id_gridAnsi sb_csiDispatch_any load_legacy_save save_no_legacy'
 cite_foreign="lean_chmod lean_io_process_get_pid pid_t tty_do_resize close_range \
   native_decide lean_exe workflow_dispatch org_ foldl_append sd_notify status_text codec_extTreeMap \
-  render_no_control started_by"
+  render_no_control started_by derive_json"
 cite_scan() {                                # file:line:basename per backticked snake_case name
   git grep -noE '`[A-Za-z][A-Za-z0-9_.]*`' -- '*.lean' \
   | awk -F: '{ name = $3; gsub(/`/, "", name); base = name; sub(/.*[.]/, "", base)

@@ -36,7 +36,7 @@ private def deadHost : String := "dead"
 
 private def evilHost : String := "evil"
 
-private def staleHost : String := "stale"
+private def spelledHost : String := "spelled"
 
 private def unbuiltHost : String := "unbuilt"
 
@@ -59,9 +59,9 @@ private def dupMsg : String :=
 
 /-- A fake ssh: it writes its words to `log`, then hands the command line after the host to
 `/bin/sh`, as sshd hands it to the login shell of the account; the dead host answers nothing and
-exits 255, the evil host's `serve` is `evil`'s lines, the stale host's `stale`'s and the unbuilt
-host's `unbuilt`'s, whatever it is asked. -/
-private def fakeSsh (log evil stale unbuilt : String) : String :=
+exits 255, the evil host's `serve` is `evil`'s lines, the spelled host's `spelled`'s and the
+unbuilt host's `unbuilt`'s, whatever it is asked. -/
+private def fakeSsh (log evil spelled unbuilt : String) : String :=
   "#!/bin/sh\n" ++ s!"printf '%s\\000' \"$@\" > {shellQuote log}\n" ++ "while [ $# -gt 0 ]; do\n" ++
     "  case \"$1\" in\n" ++
     "    -o) shift 2 ;;\n" ++
@@ -76,7 +76,7 @@ private def fakeSsh (log evil stale unbuilt : String) : String :=
     "  exit 255\n" ++
     "fi\n" ++
     s!"if [ \"$host\" = \"{evilHost}\" ]; then exec cat {shellQuote evil}; fi\n" ++
-    s!"if [ \"$host\" = \"{staleHost}\" ]; then exec cat {shellQuote stale}; fi\n" ++
+    s!"if [ \"$host\" = \"{spelledHost}\" ]; then exec cat {shellQuote spelled}; fi\n" ++
     s!"if [ \"$host\" = \"{unbuiltHost}\" ]; then exec cat {shellQuote unbuilt}; fi\n" ++
     "exec /bin/sh -c \"$*\"\n"
 
@@ -111,11 +111,41 @@ private def evilLines : String :=
       [[("name", goodName), ("state", "live"), ("clients", "1"), ("cmd", "vim\x1b[31mINJECT")],
         [("name", "../../etc/passwd\x01"), ("state", "resumable")]]
 
-/-- What a linger from before canonical JSON, steps 235 to 238, writes as its `serve`: JSON-RPC
-lines whose keys are in the order it built them, `jsonrpc` before `id`. -/
-private def staleLines : String :=
-  "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"1\"}}\n" ++
-    "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"answer\":\"done\",\"code\":0,\"records\":[]}}\n"
+mutual
+/-- JSON text as a writer other than ExactJSON may spell it, which is no canonical text: a space
+after each colon and comma, and an object's members in reverse order. -/
+private def spelled : ExactJSON.Value → String
+  | .array ⟨items⟩ => "[" ++ ", ".intercalate (spelledItems items) ++ "]"
+  | .table ⟨members⟩ => "{" ++ ", ".intercalate (spelledMembers members).reverse ++ "}"
+  | value => ExactJSON.Value.render value
+/-- Each item spelled so. -/
+private def spelledItems : List ExactJSON.Value → List String
+  | [] => []
+  | item :: rest => spelled item :: spelledItems rest
+/-- Each member spelled so, its key, a colon and a space, then its value. -/
+private def spelledMembers : List (String × ExactJSON.Value) → List String
+  | [] => []
+  | (key, item) :: rest =>
+    (ExactJSON.Value.render (.string key) ++ ": " ++ spelled item) :: spelledMembers rest
+end
+
+/-- What a host's `serve` that spells its JSON otherwise writes: the welcome of this build, then a
+listing of one live session, each line JSON that is no canonical text. -/
+private def spelledLines : String :=
+  spelled
+      (.table
+        #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+          ("result", Linger.App.Serve.welcome "1" "0.1.0" Linger.Session.Build.number)]) ++
+    "\n" ++
+    spelled
+      (Json.obj
+          [("jsonrpc", .str "2.0"), ("id", .int 2),
+            ("result",
+              .obj
+                [("answer", .str "done"), ("code", .int 0),
+                  ("records",
+                    .arr [.obj [("name", .str goodName), ("state", .str "live")]])])]).value ++
+    "\n"
 
 /-- What a linger from before its build was in `serve`'s welcome, steps 239 to 241, writes as its
 `serve`: canonical JSON, its `serverInfo` its name and its version alone, then an empty listing. -/
@@ -139,10 +169,6 @@ private def unbuiltLines : String :=
 after its name. -/
 private def otherBuild : String :=
   "runs another build of linger, whose serve's welcome this one does not read; run the same build on both"
-
-/-- What a host whose linger writes other JSON than canonical is told, after its name. -/
-private def withoutCanonical : String :=
-  "runs a linger whose serve does not write canonical JSON (at character 17: keys must increase: \"id\" comes before \"jsonrpc\"); install a current linger there"
 
 /-- A transport for the checks: a script that writes the words it is given to `log`, then runs
 them, `linger` first, as this checkout's `linger` under `state`, the state directory of a far
@@ -774,13 +800,14 @@ private def refusalChecks (e : Env) (h : Hosts) : IO Unit := do
       (killRc == 1 && has killErr s!"linger: old {withoutServe}" &&
         (← readArgs h.olderLog) == served)
       s!"a command on a host whose linger does not speak serve is refused, saying so ({killRc})"
-  let (staleRc, _, staleErr) ← e.cliEnv h.procPath #["kill", s!"x@{staleHost}"]
-  let (staleListRc, staleListed, _) ← e.cliEnv h.procPath #["ls", "--porcelain", "-r", staleHost]
+  let (spelledKillRc, _, spelledKillErr) ← e.cliEnv h.procPath #["kill", s!"x@{spelledHost}"]
+  let (spelledRc, spelledListed, spelledErr) ←
+    e.cliEnv h.procPath #["ls", "--porcelain", "-r", spelledHost]
   expect
-      (staleRc == 1 && has staleErr s!"linger: {staleHost} {withoutCanonical}" &&
-        staleListRc == 0 &&
-        hostField staleListed staleHost "reason" == some s!"{staleHost} {withoutCanonical}")
-      s!"a host whose linger writes other JSON than canonical, as one from before canonical JSON, is refused with the reader's reason, for a command and as its ls -r row ({staleRc})"
+      (spelledKillRc == 0 && spelledRc == 0 &&
+        rowField spelledListed s!"{goodName}@{spelledHost}" "state" == some "live" &&
+        hostField spelledListed spelledHost "reason" == none)
+      s!"a host whose serve spells its JSON otherwise than canonical text is read as any JSON text is: a command on it is answered, and ls -r lists its session ({spelledKillRc}, {spelledKillErr}, {spelledRc}, {spelledErr})"
   let (unbuiltRc, _, unbuiltErr) ← e.cliEnv h.procPath #["kill", s!"x@{unbuiltHost}"]
   let (unbuiltListRc, unbuiltListed, _) ←
     e.cliEnv h.procPath #["ls", "--porcelain", "-r", unbuiltHost]
@@ -930,13 +957,13 @@ def run : IO UInt32 :=
     let sshLog := root / "ssh.log"
     let evil := root / "evil.json"
     IO.FS.writeFile evil evilLines
-    let stale := root / "stale.json"
-    IO.FS.writeFile stale staleLines
+    let spelledFile := root / "spelled.json"
+    IO.FS.writeFile spelledFile spelledLines
     let unbuilt := root / "unbuilt.json"
     IO.FS.writeFile unbuilt unbuiltLines
     discard <|
         script (fakebin / "ssh")
-          (fakeSsh sshLog.toString evil.toString stale.toString unbuilt.toString)
+          (fakeSsh sshLog.toString evil.toString spelledFile.toString unbuilt.toString)
     discard <| script (fakebin / "linger") (farLinger e.bin far.dir)
     let queryLog := transport / "query.log"
     let olderLog := transport / "older.log"

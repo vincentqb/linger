@@ -57,11 +57,19 @@ def listed (text : String) : Option (List String) :=
 
 #guard ["", listing [[("pid", "123"), ("state", "running")]]].all fun text => listed text == some []
 
--- a line that is not a record's JSON refuses the whole listing: a blank line, text that is not
--- canonical, a field that is no flag, count or text, and a last line without its line feed
+-- a line is read as ExactJSON reads JSON, however it is spelled: with whitespace and its keys out
+-- of order
 #guard
-  ["\n", "name\twork\n", "{\"name\": \"work\"}\n", "{\"name\":\"work\",\"pid\":-5}\n",
-        "{\"name\":\"work\",\"pid\":null}\n", "[\"work\"]\n", "{\"pid\":\"1\",\"name\":\"work\"}\n",
+  ["{\"name\": \"work\"}\n", " {\"pid\":42 ,\"name\":\"work\"}\r\n",
+        "{\"name\":\"w\\u006Frk\"}\n"].all
+    fun text => listed text == some ["work"]
+
+-- a line that is not a record's JSON refuses the whole listing: a blank line, text that is no JSON,
+-- a key twice, a field that is no flag, count or text, and a last line without its line feed
+#guard
+  ["\n", "name\twork\n", "{\"name\":\"work\",\"name\":\"other\"}\n",
+        "{\"name\":\"work\",\"pid\":-5}\n", "{\"name\":\"work\",\"pid\":null}\n",
+        "{\"name\":\"work\",\"pid\":1.0}\n", "[\"work\"]\n",
         "{\"name\":\"work\"}\n{\"name\":\"other\"\n", "{\"name\":\"work\"}"].all
     fun text => listed text == none
 

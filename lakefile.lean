@@ -17,10 +17,11 @@ require first from "first"
 require software_challenge from git
   "https://github.com/vincentqb/lean-software-challenge"@"3d5035043af16034bac2a92a7ccbcb2cee68ffa9"
 
-/-- ExactJSON, canonical and strictly typed JSON with its own challenge: every JSON text linger
-writes or reads, `serve`'s lines, a host's replies and `ls --porcelain`, goes through its codecs. -/
+/-- ExactJSON, exact and strictly typed JSON with its own challenge: every JSON text linger reads,
+`serve`'s lines, a host's replies and `ls --porcelain`, is read as any RFC 8259 text, every one it
+writes is canonical, and its typed values go through ExactJSON's codecs. -/
 require exactjson from git
-  "https://github.com/vincentqb/exact-json"@"70347e78e1fd3beaf4fc40c67b3efea4fcc1b18d"
+  "https://github.com/vincentqb/exact-json"@"84eaba21320ba94ea2a2486cfbf373883747e689"
 
 /-- The fuzzy matcher, a package of its own with its own challenge. -/
 require fuzzy from "packages/fuzzy"

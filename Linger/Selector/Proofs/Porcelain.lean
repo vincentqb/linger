@@ -27,7 +27,7 @@ open Linger.Display.Listing
 theorem listingRows_porcelain (rows : List (List (String × String))) :
     listingRows (porcelain rows) = .ok ((records rows).map Record.fields) := by
   unfold listingRows porcelain
-  rw [ExactJSON.decodeLines_encode]
+  rw [ExactJSON.decodeLines_encode _ _ fun record _ => depth_toValue_le record]
 
 /-- No name is not a valid target. -/
 theorem targetValid_empty : Linger.Target.Remote.targetValid "" = false := by decide

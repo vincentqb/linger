@@ -225,20 +225,18 @@ theorem op_meaning_applies :
       App.Entry.route args = App.Entry.Route.session argv), App.Api.parse argv = some request :=
   ⟨["detach", "x"], ["detach", "x"], .detach "x", .done, App.Api.route_detach, App.Api.parse_detach⟩
 
-theorem serve_refuses_uncanonical_applies :
-    ∃ (_ : App.Serve.State) (line : String) (reason : String),
-      ExactJSON.Value.parse line = Except.error reason := by
-  -- the text of an invalid value, a NaN, is no canonical text
-  have invalid : ¬(ExactJSON.Value.float Float.nan).Valid := by
-    show ¬(ExactJSON.finiteFloat Float.nan = true)
-    rw [show ExactJSON.finiteFloat Float.nan = false by decide +kernel]
-    decide
-  have unread := ExactJSON.parse_render_invalid _ invalid
-  cases parsed : ExactJSON.Value.parse (ExactJSON.Value.float Float.nan).render with
-  | error e => exact ⟨App.Serve.State.init, _, e, parsed⟩
-  | ok v =>
-    rw [parsed] at unread
-    cases unread
+theorem serve_refuses_unread_applies :
+    ∃ (_ : App.Serve.State) (bytes : ByteArray) (e : ExactJSON.ReadError),
+      ExactJSON.Value.read Listing.depth bytes = Except.error e := by
+  -- the empty line is no JSON text
+  obtain ⟨e, refused⟩ := App.Serve.read_empty_refused
+  exact ⟨App.Serve.State.init, _, e, refused⟩
+
+theorem serve_reads_any_spelling_applies :
+    ∃ (bytes : ByteArray) (v : ExactJSON.Value),
+      ExactJSON.Value.read Listing.depth bytes = Except.ok v :=
+  -- ` 1`, a space before the integer 1
+  ⟨_, _, App.Serve.read_spaced_one⟩
 
 theorem serve_refuses_params_applies :
     ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : String) (_ :

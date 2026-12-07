@@ -10,9 +10,9 @@ meta import Linger.App.CoreCode.Serve
 meta import Linger.Display.CoreCode.Listing
 
 /-! Fixtures of the JSON `serve` reads and writes, through ExactJSON: its base64, what each line it
-reads is, the lines it refuses and ExactJSON's reasons, a method's params read exactly, and the
-lines it writes, which hold no control character but their newline, nor a line or paragraph
-separator, and read back as themselves; and `ls --porcelain`'s records, whose flags are JSON
+reads is, however it is spelled, the lines it refuses and ExactJSON's reasons, a method's params
+read exactly, and the lines it writes, which hold no control character but their newline, nor a
+line or paragraph separator, and are canonical; and `ls --porcelain`'s records, whose flags are JSON
 booleans and counts JSON integers. -/
 
 namespace Linger.App.Tests.Serve
@@ -33,7 +33,7 @@ open Linger.App.Serve
 
 /-- What a line is, in words. -/
 def kind (line : String) : String :=
-  match decode line with
+  match decode line.toUTF8 with
   | .request (.number id) method _ => s!"request {id} {method}"
   | .request (.str id) method _ => s!"request '{id}' {method}"
   | .notification method _ => s!"notification {method}"
@@ -48,32 +48,50 @@ def kind (line : String) : String :=
 
 #guard kind "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}" == "notification initialized"
 
--- a line that is not canonical is no message, with ExactJSON's reason: whitespace, a blank line,
--- keys out of order, a raw line separator, an uppercase escape
-#guard (kind "  \t\r").startsWith "unparsed: at character 0: "
+-- a line is the message of the value ExactJSON reads it as, however it is spelled: with
+-- whitespace, its keys out of order, a line separator as itself or an escape in uppercase
+#guard
+  kind "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"sessions/list\"}" == "request 7 sessions/list"
 
-#guard (kind "").startsWith "unparsed: at character 0: "
+#guard kind "{\"id\": 1,\"jsonrpc\":\"2.0\",\"method\":\"m\"}" == "request 1 m"
+
+#guard kind " {\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"m\"}\r" == "request 1 m"
+
+#guard kind "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"a\u2028b\"}" == "request 1 a\u2028b"
+
+#guard kind "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"\\u007F\"}" == "request 1 \x7f"
+
+/-- `n` arrays, each in the one before. -/
+def nested (n : Nat) : String :=
+  String.join (List.replicate n "[") ++ String.join (List.replicate n "]")
+
+-- a line that is no JSON text is no message, with ExactJSON's reason: a blank line, whitespace
+-- alone, a key twice, text after the value, and arrays nested deeper than linger reads
+#guard kind "" == "unparsed: at byte 0: the text ends early"
+
+#guard kind "  \t\r" == "unparsed: at byte 4: the text ends early"
 
 #guard
-  (kind "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"sessions/list\"}").startsWith
-    "unparsed: at character 17: keys must increase"
+  kind "{\"id\":1,\"id\":2,\"jsonrpc\":\"2.0\",\"method\":\"m\"}" ==
+    "unparsed: at byte 11: no JSON text within the depth limit goes on with this character"
 
 #guard
-  (kind "{\"id\": 1,\"jsonrpc\":\"2.0\",\"method\":\"m\"}").startsWith "unparsed: at character 6: "
+  kind "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"m\"} x" ==
+    "unparsed: at byte 38: no JSON text within the depth limit goes on with this character"
+
+#guard kind (nested Linger.Display.Listing.depth) == "invalid"
 
 #guard
-  (kind "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"a\u2028b\"}").startsWith
-    "unparsed: at character 35: write \\u2028, not the character itself"
+  kind (nested (Linger.Display.Listing.depth + 1)) ==
+    s!"unparsed: at byte {Linger.Display.Listing.depth}: no JSON text within the depth limit goes on with this character"
 
-#guard
-  (kind "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"\\u007F\"}").startsWith
-    "unparsed: at character 34: write \\u007f, not \\u007F"
-
--- a canonical object that is no request: no `jsonrpc`, an id that is null, an array, and a member
--- JSON-RPC does not define
+-- an object that is no request: no `jsonrpc`, an id that is null or no integer, an array, and a
+-- member JSON-RPC does not define
 #guard kind "{\"id\":3,\"method\":\"m\"}" == "invalid 3"
 
 #guard kind "{\"id\":null,\"jsonrpc\":\"2.0\",\"method\":\"m\"}" == "invalid"
+
+#guard kind "{\"id\":1.0,\"jsonrpc\":\"2.0\",\"method\":\"m\"}" == "invalid"
 
 #guard kind "[{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"m\"}]" == "invalid"
 
@@ -81,15 +99,19 @@ def kind (line : String) : String :=
 
 /-- The call a method's params are, as text, or `none`. -/
 def called (method : String) (params : String) : Option String :=
-  match ExactJSON.Value.parse params with
+  match ExactJSON.Value.read Linger.Display.Listing.depth params.toUTF8 with
   | .ok value => (Call.read method value).map fun call => String.intercalate " " call.words
   | .error _ => none
 
--- a method's params read exactly: its members, by increasing key, each of its type
+-- a method's params read exactly: its members, in any order, each of its type
 #guard called "session/kill" "{\"name\":\"x\"}" == some "kill x"
 
 #guard
   called "session/attach" "{\"command\":[\"vi\"],\"name\":\"x\",\"readOnly\":true}" ==
+    some "attach --read-only -- x vi"
+
+#guard
+  called "session/attach" "{\"readOnly\":true, \"name\":\"x\", \"command\":[\"vi\"]}" ==
     some "attach --read-only -- x vi"
 
 #guard called "sessions/list" "{}" == some "ls --porcelain --"
@@ -99,6 +121,7 @@ def called (method : String) (params : String) : Option String :=
 #guard
   [("session/kill", "{\"force\":true,\"name\":\"x\"}"), ("sessions/list", "{\"names\":null}"),
         ("session/resize", "{\"cols\":\"80\",\"name\":\"x\",\"rows\":24}"),
+        ("session/resize", "{\"cols\":80.0,\"name\":\"x\",\"rows\":24}"),
         ("sessions/subscribe", "{\"x\":1}")].all
     fun (method, params) => called method params == none
 
@@ -138,15 +161,14 @@ def ended (chunks : List String) : List String :=
       0x20 ≤ c.toNat && !(0x7F ≤ c.toNat && c.toNat ≤ 0x9F) && c.toNat != 0x2028 &&
         c.toNat != 0x2029
 
--- `serve`'s lines are canonical: they read back as themselves
+-- `serve`'s lines are canonical: a strict reader reads them
 #guard
   let out : Outgoing :=
     .error (some (.number 4)) (-32700) "parse error"
       (ExactJSON.toValue
-        ({ answer := "usage", code := 2, reason? := some "at character 0: x" } : Result))
-  match ExactJSON.Value.parse ((line out).dropEnd 1).copy with
-  | .ok value => ExactJSON.Value.render value == ((line out).dropEnd 1).copy
-  | .error _ => false
+        ({ answer := "usage", code := 2, reason? := some "at byte 0: x" } : Result))
+  (ExactJSON.Value.readCanonical Linger.Display.Listing.depth
+      ((line out).dropEnd 1).copy.toUTF8).isOk
 
 -- `ls --porcelain`: a flag is a JSON boolean, a count a JSON integer, and other fields strings
 #guard

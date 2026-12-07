@@ -1,6 +1,7 @@
 module
 
 meta import Theorems.Coverage
+meta import ExactJSON.Derive
 
 meta section
 
@@ -9,7 +10,8 @@ meta section
 `Theorems.Coverage` checks the pure code's `@[csimp]` replacements and its fixed regression
 fixtures at build time. This standalone check repeats that check and reads the pure
 definitions from fresh sources, even with cached imports, then requires an explicit backing
-entry for renderer/replay operations referenced outside their own module.
+entry for renderer/replay operations referenced outside their own module. It imports ExactJSON's
+`derive_json`, the syntax the pure sources derive their codecs with, so that it reads them.
 Build the program first; `scripts/verify.sh` runs this after its build. -/
 
 namespace Verify.Coverage

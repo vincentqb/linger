@@ -34,10 +34,11 @@ scrolled off, as `capture --history` prints them. It attaches to a session as a 
 does: the stream's bytes, base64 in each update, open with the synchronized repaint, then carry
 what the session prints; it types into the session, sizes it, detaches, and hears the session's
 end in the stream's last update. A method `serve` does not answer, params it does not take and a
-line that is no JSON get JSON-RPC's errors; every line the client writes is canonical JSON, and a
-request that is not, one with a space, keys out of order, a raw line separator or an escape in
-uppercase, gets -32700 with ExactJSON's reason and changes nothing, as do params with `1.0` for an
-integer or a member their method does not define, each -32602; and `ls --porcelain` prints exactly
+line that is no JSON get JSON-RPC's errors; a request whose JSON is no canonical text, one with a
+space, keys out of order, a raw line separator or an escape in uppercase, is read as any JSON text
+is and served, a request that is no JSON text gets -32700 with ExactJSON's reason and changes
+nothing, and params with `1.0` for an integer or a member their method does not define each get
+-32602 and change nothing; every line `serve` writes is canonical JSON; and `ls --porcelain` prints exactly
 the records `sessions/list` returns, one canonical JSON line each, a flag a JSON boolean and a
 count a JSON integer. A session `session/start` or a `session/attach` starts records the name the
 client gave as its `started_by`, and one the command line starts `cli`; another client's attach
@@ -425,13 +426,14 @@ def Peer.unparsed (p : Peer) (before : Nat) (ms : Nat := patienceMs) : IO (Optio
         return false
   found.get
 
-/-- Lines that are not canonical JSON, each a request that would change a session: one with a
+/-- Requests whose JSON is no canonical text, each a request that starts a session: one with a
 space after a member's colon, one whose keys are out of order, one with a line separator as itself
-and one with an escape spelled in uppercase, each answered -32700, with no id, its `data` linger's
-usage answer and ExactJSON's reason, and each changing nothing: no session starts; and requests
-whose params a method does not take, one with `1.0` where an integer belongs and one with a member
-the method does not define, each answered -32602, with its id, changing nothing either: no session
-is resized, and none starts. -/
+and one with an escape spelled in uppercase, each read as any JSON text is, answered with its id,
+and starting its session; a request that is no JSON text, cut short, answered -32700, with no id,
+its `data` linger's usage answer and ExactJSON's reason, and changing nothing: no session starts;
+and requests whose params a method does not take, one with `1.0` where an integer belongs and one
+with a member the method does not define, each answered -32602, with its id, changing nothing
+either: no session is resized, and none starts. -/
 private def refusals (e : Env) (p : Peer) : IO Unit := do
   p.say
       (request 35 "session/start"
@@ -439,52 +441,45 @@ private def refusals (e : Env) (p : Peer) : IO Unit := do
           [("name", .str "fixed"), ("program", .str "/bin/sleep"), ("args", .arr [.str "300"])]))
   let started ← p.answer 35
   let cols ← e.info "fixed" "cols"
-  let refused (line : String) : IO (Option Json × Option String) := do
-    let before := (← p.lines.get).size
+  let served (id : Nat) (name line : String) : IO (Option (String × String) × Option String) := do
     p.say line
-    let answer ← p.unparsed before
-    return (answer, answer.bind (textAt? · ["error", "data", "reason"]))
-  let unchanged (answer : Option Json) :=
-    answer.bind (at? · ["id"]) matches some .null &&
-      answer.bind (textAt? · ["error", "data", "answer"]) == some "usage"
-  let (spaced, spacedWhy) ←
-    refused
-        "{\"id\":36,\"jsonrpc\": \"2.0\",\"method\":\"session/start\",\"params\":{\"args\":[\"300\"],\"name\":\"spaced\",\"program\":\"/bin/sleep\"}}"
-  let (rc, _, _) ← e.cli #["ls", "spaced", "--porcelain"]
+    let answer ← p.answer id
+    return (answerOf answer, ← e.info name "state")
+  let (spaced, spacedState) ←
+    served 46 "spaced"
+        "{\"id\":46,\"jsonrpc\": \"2.0\",\"method\":\"session/start\",\"params\":{\"args\":[\"300\"],\"name\":\"spaced\",\"program\":\"/bin/sleep\"}}"
   expect
-      (answerOf started == some ("done", "0") && unchanged spaced &&
-        (spacedWhy.getD "").startsWith "at character 19: canonical text has no whitespace" &&
-        rc == 127)
-      s!"a request with a space outside its strings gets -32700, data naming the whitespace, and starts nothing ({spacedWhy}, ls exit {rc})"
-  let (unsorted, unsortedWhy) ←
-    refused
-        "{\"jsonrpc\":\"2.0\",\"id\":37,\"method\":\"session/start\",\"params\":{\"args\":[\"300\"],\"name\":\"unsorted\",\"program\":\"/bin/sleep\"}}"
-  let (rc, _, _) ← e.cli #["ls", "unsorted", "--porcelain"]
+      (answerOf started == some ("done", "0") && spaced == some ("done", "0") &&
+        spacedState == some "live")
+      s!"a request with a space outside its strings is read as any JSON text is, answered with its id, and starts its session ({spaced}, {spacedState})"
+  let (unsorted, unsortedState) ←
+    served 47 "unsorted"
+        "{\"jsonrpc\":\"2.0\",\"id\":47,\"method\":\"session/start\",\"params\":{\"program\":\"/bin/sleep\",\"name\":\"unsorted\",\"args\":[\"300\"]}}"
+  expect (unsorted == some ("done", "0") && unsortedState == some "live")
+      s!"a request whose keys are out of order is read as any JSON text is, answered with its id, and starts its session ({unsorted}, {unsortedState})"
+  let (separated, separatedState) ←
+    served 48 "separated"
+        "{\"id\":48,\"jsonrpc\":\"2.0\",\"method\":\"session/start\",\"params\":{\"args\":[\"-c\",\"sleep 300\",\"a\u2028b\"],\"name\":\"separated\",\"program\":\"/bin/sh\"}}"
+  expect (separated == some ("done", "0") && separatedState == some "live")
+      s!"a request with a line separator as itself is read as any JSON text is, answered with its id, and starts its session ({separated}, {separatedState})"
+  let (uppercase, uppercaseState) ←
+    served 49 "uppercase"
+        "{\"id\":49,\"jsonrpc\":\"2.0\",\"method\":\"session/start\",\"params\":{\"args\":[\"-c\",\"sleep 300\",\"\\u007F\"],\"name\":\"uppercase\",\"program\":\"/bin/sh\"}}"
+  expect (uppercase == some ("done", "0") && uppercaseState == some "live")
+      s!"a request with an escape in uppercase is read as any JSON text is, answered with its id, and starts its session ({uppercase}, {uppercaseState})"
+  let cut :=
+    "{\"id\":45,\"jsonrpc\":\"2.0\",\"method\":\"session/start\",\"params\":{\"args\":[\"300\"],\"name\":\"unread\",\"program\":\"/bin/sleep\"}"
+  let before := (← p.lines.get).size
+  p.say cut
+  let unread ← p.unparsed before
+  let unreadWhy := unread.bind (textAt? · ["error", "data", "reason"])
+  let (rc, _, _) ← e.cli #["ls", "unread", "--porcelain"]
   expect
-      (unchanged unsorted &&
-        (unsortedWhy.getD "").startsWith
-          "at character 17: keys must increase: \"id\" comes before \"jsonrpc\"" &&
+      (unread.bind (at? · ["id"]) matches some .null &&
+        unread.bind (textAt? · ["error", "data", "answer"]) == some "usage" &&
+        unreadWhy == some s!"at byte {cut.utf8ByteSize}: the text ends early" &&
         rc == 127)
-      s!"a request whose keys are out of order gets -32700, data naming the key, and starts nothing ({unsortedWhy}, ls exit {rc})"
-  let (separated, separatedWhy) ←
-    refused
-        "{\"id\":40,\"jsonrpc\":\"2.0\",\"method\":\"session/start\",\"params\":{\"args\":[\"a\u2028b\"],\"name\":\"separated\",\"program\":\"/bin/echo\"}}"
-  let (rc, _, _) ← e.cli #["ls", "separated", "--porcelain"]
-  expect
-      (unchanged separated &&
-        (separatedWhy.getD "").startsWith
-          "at character 70: write \\u2028, not the character itself" &&
-        rc == 127)
-      s!"a request with a line separator as itself gets -32700, data naming its escape, and starts nothing ({separatedWhy}, ls exit {rc})"
-  let (uppercase, uppercaseWhy) ←
-    refused
-        "{\"id\":41,\"jsonrpc\":\"2.0\",\"method\":\"session/start\",\"params\":{\"args\":[\"\\u007F\"],\"name\":\"uppercase\",\"program\":\"/bin/echo\"}}"
-  let (rc, _, _) ← e.cli #["ls", "uppercase", "--porcelain"]
-  expect
-      (unchanged uppercase &&
-        (uppercaseWhy.getD "").startsWith "at character 69: write \\u007f, not \\u007F" &&
-        rc == 127)
-      s!"a request with an escape in uppercase gets -32700, data naming the lowercase escape, and starts nothing ({uppercaseWhy}, ls exit {rc})"
+      s!"a request that is no JSON text, cut short, gets -32700 with no id, the usage answer and ExactJSON's reason, and starts nothing ({unreadWhy}, ls exit {rc})"
   p.say
       "{\"id\":38,\"jsonrpc\":\"2.0\",\"method\":\"session/resize\",\"params\":{\"cols\":1.0,\"name\":\"fixed\",\"rows\":1}}"
   let fractional ← p.answer 38
@@ -504,7 +499,8 @@ private def refusals (e : Env) (p : Peer) : IO Unit := do
         extra.bind (textAt? · ["error", "data", "answer"]) == some "usage" &&
         rc == 127)
       s!"a request with a member its method does not define gets -32602 and starts nothing ({errorOf extra}, ls exit {rc})"
-  let _ ← e.cli #["kill", "fixed"]
+  for name in ["fixed", "spaced", "unsorted", "separated", "uppercase"] do
+    let _ ← e.cli #["kill", name]
 
 /-- `ls --porcelain` prints exactly the records `sessions/list` returns: a line for each, in order,
 each the record's canonical JSON text, read without `idle` and `lastout`, which a second listing may

@@ -19,10 +19,65 @@ namespace Linger.Display.Listing
 
 open ExactJSON (LawfulValue toValue fromValue?)
 
-/-- **A field's codec is lawful**: it reads back each field it writes, as a valid value. -/
+/-- **A field's codec is lawful**: it reads a boolean, a natural integer and a string as the field
+it writes so, and nothing else, so it sees all of what it reads. -/
 instance : LawfulValue Field where
-  fromValue_toValue f := by cases f <;> simp [toValue, fromValue?]
+  fromValue_iff f w := by
+    show fromValue? w = .ok f ↔ w = toValue f
+    cases w with
+    | integer value =>
+      cases f with
+      | count n =>
+        simp only [fromValue?, toValue]
+        constructor
+        · intro read
+          split at read
+          · cases read
+            simp only [ExactJSON.Value.integer.injEq]
+            omega
+          · cases read
+        · intro same
+          cases same
+          simp
+      | flag b =>
+        simp only [fromValue?, toValue]
+        constructor
+        · intro read
+          split at read <;> cases read
+        · intro same
+          cases same
+      | text t =>
+        simp only [fromValue?, toValue]
+        constructor
+        · intro read
+          split at read <;> cases read
+        · intro same
+          cases same
+    | _ => cases f <;> simp [fromValue?, toValue]
+  view_toValue _ := rfl
+  view_part w := ExactJSON.Value.Part.refl w
+  view_max _ _ h := h
   toValue_valid f := by cases f <;> rfl
+
+/-- **A record nests one deep**: it is an object of flags, counts and text, so it reads back within
+any bound on depth but none. -/
+theorem depth_toValue (record : Record) : (toValue record).depth = 1 := by
+  rw [(ExactJSON.codec_extTreeMap record).1]
+  generalize record.toList = l
+  suffices flat : ExactJSON.membersDepth (l.map fun (k, a) => (k, toValue a)) = 0 by
+    simp [ExactJSON.Value.depth, flat]
+  induction l with
+  | nil => rfl
+  | cons first rest ih =>
+    obtain ⟨k, f⟩ := first
+    simp only [List.map_cons, ExactJSON.membersDepth, ih]
+    cases f <;> rfl
+
+/-- A record nests within the depth linger reads JSON at. -/
+theorem depth_toValue_le (record : Record) :
+    (toValue record).depth ≤ Linger.Display.Listing.depth := by
+  rw [depth_toValue]
+  decide
 
 /-- A list of pairs whose keys are distinct looks a key up as the pair that holds it. -/
 theorem lookup_of_mem {β : Type} :

@@ -643,8 +643,6 @@ private inductive Listed where
   | records (records : List Serve.Record)
   /-- It refused `serve` with a usage answer. -/
   | refused
-  /-- It wrote lines that are not canonical JSON, the first for this reason, and none linger reads. -/
-  | unread (why : String)
   /-- It answered `initialize` with a welcome this linger does not read, as another build does. -/
   | unwelcomed
 
@@ -701,7 +699,8 @@ private def listRemotes (client : String)
           try
             if let some output← Command.poll pending then
               let read :=
-                ((output.stdout.splitOn "\n").filter (!·.isEmpty)).map ExactJSON.Value.parse
+                ((output.stdout.splitOn "\n").filter (!·.isEmpty)).map fun line =>
+                  ExactJSON.Value.read Linger.Display.Listing.depth line.toUTF8
               let messages := read.filterMap (·.toOption)
               match Serve.Remote.heard messages output.exitCode with
               | .answered .done shows =>
@@ -710,16 +709,8 @@ private def listRemotes (client : String)
               | .refused =>
                 outputs := outputs.set! index (some .refused)
               | _ =>
-                match
-                  read.findSome? fun line =>
-                    match line with
-                    | .error why => some why
-                    | .ok _ => none with
-                | some why =>
-                  outputs := outputs.set! index (some (.unread why))
-                | none =>
-                  if Serve.Remote.unwelcomed messages then
-                    outputs := outputs.set! index (some .unwelcomed)
+                if Serve.Remote.unwelcomed messages then
+                  outputs := outputs.set! index (some .unwelcomed)
           catch _ =>
             pure ()
           if (← pending.get).isSome then
@@ -1081,12 +1072,6 @@ does: the one refusal, which tells what to do. -/
 private def remoteRefusal (host : String) : String :=
   s!"{Linger.Target.Remote.scrub host} runs a linger without serve; install a current linger there"
 
-/-- What linger says of a host whose `serve` wrote lines that are not canonical JSON and none it
-reads, as a linger from before canonical JSON does: the first line's reason, and what to do. -/
-private def remoteUnread (host why : String) : String :=
-  s!"{Linger.Target.Remote.scrub host} runs a linger whose serve does not write canonical JSON \
-    ({Linger.Target.Remote.scrub why}); install a current linger there"
-
 /-- What linger says of a host whose `serve` answered `initialize` with a welcome it does not read
 (`Serve.Remote.unwelcomed`), as another build of linger does, one from before its build was in
 the welcome among them: the one refusal, which tells what to do. -/
@@ -1143,14 +1128,6 @@ private def cmdList (env : Env) (porcelain : Bool)
                 Linger.Display.Listing.statusFields
                   (Linger.Display.Status.classify { known := false }) ++
               [("reason", remoteRefusal host)]]
-    | some (.unread why) =>
-      say env (remoteUnread host why)
-      rows :=
-        rows ++
-          [("host", host) ::
-                Linger.Display.Listing.statusFields
-                  (Linger.Display.Status.classify { known := false }) ++
-              [("reason", remoteUnread host why)]]
     | some .unwelcomed =>
       say env (remoteUnwelcomed host)
       rows :=
@@ -1188,9 +1165,9 @@ private def remoteShown (request : Request) (host : String) (shows : Serve.Shows
 /-- **What a request at a remote session finds and shows**, of what its host's `serve` told it: the
 host's answer, as it gave it (`Serve.Remote.found`), what the host said said as its host's
 (`Serve.Remote.said`), and what the request shows of its result (`remoteShown`). A host that
-refused `serve`, wrote other JSON or welcomed as another build does is refused with the one
-refusal that says what to do (`remoteRefusal`, `remoteUnread`, `remoteUnwelcomed`), and one that
-answered nothing linger reads is refused, saying what its transport wrote. -/
+refused `serve` or welcomed as another build does is refused with the one refusal that says what
+to do (`remoteRefusal`, `remoteUnwelcomed`), and one that answered nothing linger reads is refused,
+saying what its transport wrote. -/
 private def remoteReply (env : Env) (request : Request) (host : String)
     (asked : Linger.App.Remote.Asked) : IO Reply := do
   match asked.heard with
@@ -1202,9 +1179,6 @@ private def remoteReply (env : Env) (request : Request) (host : String)
     say env (remoteRefusal host)
     return { found := .refused }
   | .silent =>
-    if let some why := asked.unread then
-      say env (remoteUnread host why)
-      return { found := .refused }
     if asked.unwelcomed then
       say env (remoteUnwelcomed host)
       return { found := .refused }

@@ -56,21 +56,25 @@ reply.
 ## JSON-RPC
 
 `linger serve` speaks linger's operations as JSON-RPC 2.0 on its standard input and output, one
-JSON value a line, for a client that runs it as a child with pipes. Every line either way is
-canonical JSON, written and read by [ExactJSON](https://github.com/vincentqb/exact-json), whose
-reader takes exactly the texts its writer writes: no whitespace outside strings, object keys in
-increasing code-point order, each key once, integers in decimal with no leading zero, no `+` and
-no `-0`, and a string's characters as themselves but `"`, `\`, the C0 controls (below U+0020), DEL
-and the C1 controls (U+007F to U+009F), U+2028 and U+2029, each with its one escape (`\"`, `\\`,
-`\b`, `\t`, `\n`, `\f`, `\r`, otherwise `\u` and four lowercase hexadecimal digits), so a raw
-U+2028 and `\u007F` are not canonical. A request reads
-`{"id":1,"jsonrpc":"2.0","method":"sessions/list","params":{}}`; a line that is not canonical,
-such as `{"jsonrpc":"2.0","id":1,…}`, gets error -32700 with no id and changes nothing, its `data`
-linger's usage answer and ExactJSON's reason, at the character it stops being canonical:
-`{"answer":"usage","code":2,"reason":"at character 17: keys must increase: \"id\" comes before
-\"jsonrpc\""}`. A request with a member JSON-RPC does not define gets -32600, and one whose
-`params` hold a member its method does not define, a value of another type, such as `1.0` where
-an integer belongs, or `null` for a member it leaves out gets -32602, each changing nothing.
+JSON value a line, for a client that runs it as a child with pipes, through
+[ExactJSON](https://github.com/vincentqb/exact-json). It reads a line as any JSON text, RFC
+8259's, nested at most 64 deep: whitespace between tokens, object keys in any order, a number with
+a fraction or an exponent and a string's characters as themselves or escaped in either case, so
+`{"jsonrpc": "2.0", "id": 1, …}` is the request `{"id":1,"jsonrpc":"2.0",…}` is; a key given twice
+makes no JSON text. Every line it writes is canonical JSON, the one text ExactJSON writes of a
+value: no whitespace, object keys in increasing code-point order, integers in decimal with no
+leading zero, no `+` and no `-0`, and a string's characters as themselves but `"`, `\`, the C0
+controls (below U+0020), DEL and the C1 controls (U+007F to U+009F), U+2028 and U+2029, each with
+its one escape (`\"`, `\\`, `\b`, `\t`, `\n`, `\f`, `\r`, otherwise `\u` and four lowercase
+hexadecimal digits). A request reads `{"id":1,"jsonrpc":"2.0","method":"sessions/list","params":{}}`;
+a line that is no JSON text, such as `{"id":1,"jsonrpc":"2.0","method":"sessions/list"`, cut
+short, gets error -32700 with no id and changes nothing, its `data` linger's usage answer and
+ExactJSON's reason, at the byte where the text stops being JSON:
+`{"answer":"usage","code":2,"reason":"at byte 48: the text ends early"}`. A JSON value
+that is no request, one with a member JSON-RPC does not define or an `id` that is neither an
+integer nor a string, gets -32600, and a request whose `params` hold a member its method does not
+define, a value of another type, such as `1.0` where an integer belongs, or `null` for a member it
+leaves out gets -32602, each changing nothing.
 The client sends `initialize`
 with the `protocolVersion` it speaks (`"1"`) and `clientInfo`, its `name` and optional `version`,
 gets the version, the methods in `capabilities` and `serverInfo`,
@@ -98,7 +102,8 @@ unknown method and wrong params get JSON-RPC's errors, with linger's answer in t
 each flag, such as `running`, a JSON boolean, each count, such as `pid` or `wire`, the wire
 protocol level the session's daemon speaks, a JSON integer, every other field a string, and each
 key and string clean text, printable, so it holds no character ExactJSON escapes but `"`, `\`,
-U+2028 and U+2029; linger's own chooser reads them so. A daemon a linger before step 242 started
+U+2028 and U+2029; linger's own chooser reads them, each line as any JSON text, as `serve` reads a
+request. A daemon a linger before step 242 started
 names its wire level `protocol`, which linger reads as `wire`: its record holds `wire` and no
 `protocol`, and an attach or a watch checks that level as any other. A live session's record holds
 `started_by`, the name its starter gave, written once when it started and never changed: an
@@ -196,10 +201,9 @@ repaint and the handback are the same as for a local session, and the far end ne
 `ls -r` calls `sessions/list` of each host and lists the records it returns, each named
 `name@host`. A host that does not answer within 3 s lists as `?`; a host whose linger does not
 speak `serve` is refused, `HOST runs a linger without serve; install a current linger there`, and
-lists as `?` with that `reason` in `ls -r --porcelain`; so is one whose `serve` writes other JSON than
-canonical, as a linger from before canonical JSON does, `HOST runs a linger whose serve does not
-write canonical JSON (REASON); install a current linger there`, and one whose welcome this linger
-does not read, as another build's, one from before `serverInfo` held `build` among them, `HOST runs
+lists as `?` with that `reason` in `ls -r --porcelain`; linger reads each line a host's `serve`
+writes as any JSON text, as `serve` reads a request, and refuses one whose welcome it does not
+read, as another build's, one from before `serverInfo` held `build` among them, `HOST runs
 another build of linger, whose serve's welcome this one does not read; run the same build on
 both`. A command on `name@host` gives the host's `serve` its starter's name as `clientInfo`, so a
 session it starts there records the same `started_by` a start here would: `cli`, or the name a

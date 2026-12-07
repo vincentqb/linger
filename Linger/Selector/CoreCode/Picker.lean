@@ -29,11 +29,14 @@ exactly the targets `Fuzzy.align` can align (`align_isSome_iff_matches`). -/
 private def «matches» (query target : String) : Bool :=
   (query.toList.map Char.toLower).isSublist (target.toList.map Char.toLower)
 
-/-- **A listing as rows**: its JSON Lines read as records (`ExactJSON.decodeLines`), exactly the
-lines `ls --porcelain` writes, each record's fields as a row holds them (`Record.fields`). A
-diagnostic names no text of the listing. -/
+/-- **A listing as rows**: its JSON Lines read as records (`ExactJSON.decodeLines`), each line any
+JSON text nested at most `Listing.depth` deep, as the lines `ls --porcelain` writes are, each
+record's fields as a row holds them (`Record.fields`). A diagnostic names no text of the listing. -/
 def listingRows (text : String) : Except String (List (List (String × String))) :=
-  match (ExactJSON.decodeLines text : Except String (Array Linger.Display.Listing.Record)) with
+  match
+    (ExactJSON.decodeLines Linger.Display.Listing.depth text.toUTF8 :
+      Except (ExactJSON.LinesError ExactJSON.DecodeError)
+        (Array Linger.Display.Listing.Record)) with
   | .ok records => .ok (records.toList.map Linger.Display.Listing.Record.fields)
   | .error _ => .error "a listing that is not the JSON Lines of session records"
 

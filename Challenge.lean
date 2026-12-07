@@ -66,7 +66,7 @@ def Linger.App.Capture.phases : List App.Capture.Step → List App.Capture.Phase
 def Linger.App.Handover.plan : Session.Mode → Nat → List (String × String) → App.Handover.Plan :=
   sorry
 
-def Linger.App.Serve.decode : String → Serve.Message := sorry
+def Linger.App.Serve.decode : ByteArray → Serve.Message := sorry
 
 def Linger.App.Serve.parse : String → ExactJSON.Value → Option (App.Api.Request × List UInt8) :=
   sorry
@@ -1816,36 +1816,62 @@ theorem serve_refuses_params_applies :
       ExactJSON.Value), s.phase = App.Serve.Phase.ready version := by
   sorry
 
-theorem serve_refuses_uncanonical (s : App.Serve.State) (line reason : String)
-    (refused : ExactJSON.Value.parse line = .error reason) :
-    App.Serve.decode line = .invalid none (some reason) ∧
-      App.Serve.step s (.received (.invalid none (some reason))) =
+theorem serve_refuses_unread (s : App.Serve.State) (bytes : ByteArray) (e : ExactJSON.ReadError)
+    (refused : ExactJSON.Value.read Listing.depth bytes = .error e) :
+    App.Serve.decode bytes = .invalid none (some e.text) ∧
+      App.Serve.step s (.received (.invalid none (some e.text))) =
         (s,
           [.send
               (.error none (-32700) "parse error"
                 (Serve.Result.json
                   { answer := Serve.answerName .usage, code := (Os.Answer.code .usage).toNat,
-                    reason? := some reason }))]) := by
+                    reason? := some e.text }))]) := by
   sorry
 
-@[kills serve_refuses_uncanonical]
-theorem serve_refuses_uncanonical_rejects_unreasoned :
-    ¬∀ (s : App.Serve.State) (line reason : String),
-        ExactJSON.Value.parse line = .error reason →
-          Serve.unreasoned App.Serve.decode line = .invalid none (some reason) ∧
-            App.Serve.step s (.received (.invalid none (some reason))) =
+@[kills serve_refuses_unread]
+theorem serve_refuses_unread_rejects_unreasoned :
+    ¬∀ (s : App.Serve.State) (bytes : ByteArray) (e : ExactJSON.ReadError),
+        ExactJSON.Value.read Listing.depth bytes = .error e →
+          Serve.unreasoned App.Serve.decode bytes = .invalid none (some e.text) ∧
+            App.Serve.step s (.received (.invalid none (some e.text))) =
               (s,
                 [.send
                     (.error none (-32700) "parse error"
                       (Serve.Result.json
                         { answer := Serve.answerName .usage, code := (Os.Answer.code .usage).toNat,
-                          reason? := some reason }))]) := by
+                          reason? := some e.text }))]) := by
   sorry
 
-@[witness serve_refuses_uncanonical]
-theorem serve_refuses_uncanonical_applies :
-    ∃ (_ : App.Serve.State) (line : String) (reason : String),
-      ExactJSON.Value.parse line = Except.error reason := by
+@[witness serve_refuses_unread]
+theorem serve_refuses_unread_applies :
+    ∃ (_ : App.Serve.State) (bytes : ByteArray) (e : ExactJSON.ReadError),
+      ExactJSON.Value.read Listing.depth bytes = Except.error e := by
+  sorry
+
+theorem serve_reads_any_spelling (bytes : ByteArray) (v : ExactJSON.Value)
+    (read : ExactJSON.Value.read Listing.depth bytes = .ok v) :
+    App.Serve.decode bytes = App.Serve.decode (ExactJSON.Value.render v).toUTF8 := by sorry
+
+@[kills serve_reads_any_spelling]
+theorem serve_reads_any_spelling_rejects_strict :
+    ¬∀ (bytes : ByteArray) (v : ExactJSON.Value),
+        ExactJSON.Value.read Listing.depth bytes = .ok v →
+          (fun (bytes : ByteArray) =>
+                if (ExactJSON.Value.readCanonical Listing.depth bytes).isOk then
+                  App.Serve.decode bytes
+                else Serve.Message.invalid none (some "not canonical"))
+              bytes =
+            (fun (bytes : ByteArray) =>
+                if (ExactJSON.Value.readCanonical Listing.depth bytes).isOk then
+                  App.Serve.decode bytes
+                else Serve.Message.invalid none (some "not canonical"))
+              (ExactJSON.Value.render v).toUTF8 := by
+  sorry
+
+@[witness serve_reads_any_spelling]
+theorem serve_reads_any_spelling_applies :
+    ∃ (bytes : ByteArray) (v : ExactJSON.Value),
+      ExactJSON.Value.read Listing.depth bytes = Except.ok v := by
   sorry
 
 theorem porcelain_records (rows : List (List (String × String))) :

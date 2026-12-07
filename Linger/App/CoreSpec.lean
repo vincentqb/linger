@@ -647,10 +647,11 @@ def methods : List (String × Commands.Op × String × Shape) :=
 
 /-! ## JSON
 
-Every value `serve` writes or reads is ExactJSON's (`Value`), and its text ExactJSON's canonical
-text. A method's params, a result, a session's record and each update are typed values, whose JSON
-is the object of their members by increasing key, each of its type, an optional member left out
-when absent, as ExactJSON's derived codecs write them; this section states each such object. -/
+Every value `serve` writes or reads is ExactJSON's (`Value`): it reads any JSON text, nested at
+most `Listing.depth` deep (`Value.read`), and writes the canonical text (`Value.render`). A
+method's params, a result, a session's record and each update are typed values, whose JSON is the
+object of their members by increasing key, each of its type, an optional member left out when
+absent, as ExactJSON's derived codecs write them; this section states each such object. -/
 
 /-- The member `key` of an object, the first under it, and none of any other value. -/
 @[expose]
@@ -1574,14 +1575,14 @@ inductive Message where
   | request (id : Id) (method : String) (params : Value)
   /-- A notification, which nothing answers. -/
   | notification (method : String) (params : Value)
-  /-- No message: a line that is not canonical JSON, with the reason the reader gave, or a
-  canonical text that is no request, with the id it carried, if any. -/
+  /-- No message: a line that is no JSON text, with the reason the reader gave, or a text that is
+  no request, with the id it carried, if any. -/
   | invalid (id : Option Id) (unparsed : Option String)
 
-/-- A wrong part: a reading of lines that takes one that is not canonical JSON as JSON that is no
+/-- A wrong part: a reading of lines that takes one that is no JSON text as JSON that is no
 request, without the reader's reason, and reads any other line as `decode` does. -/
 @[expose]
-def unreasoned (decode : String → Message) (line : String) : Message :=
+def unreasoned (decode : ByteArray → Message) (line : ByteArray) : Message :=
   match decode line with
   | .invalid id (some _) => .invalid id none
   | message => message
