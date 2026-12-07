@@ -11,7 +11,9 @@ A Lean program calls the API in a namespace it names, whatever its environment's
 XDG variables and HOME say, with its standard output and standard error on pipes: it starts a
 session, sends it input, captures its screen, lists it, waits for it, with a deadline and without,
 and kills it, and gets typed results back, what each found and what it shows, while the API writes
-nothing to either stream and tells what it says only to the caller. A remote target with no
+nothing to either stream and tells what it says only to the caller. While the session runs, the
+processes of linger's namespace, the caller's and the daemon's, listen on the session's socket and
+are bound to its notifications' socket, and on nothing else, no IP port. A remote target with no
 transport passed is refused, and no transport runs. -/
 
 namespace Linger.App.Suites.Api
@@ -44,6 +46,14 @@ def probe (args : List String) : IO UInt32 := do
     waitFor hangMs do
         return shows (← Linger.App.Api.capture env "api").2 "api-ready"
   tell report "ready" (if ready then "true" else s!"not within {hangMs} ms")
+  -- what linger's processes of the namespace listen on: the probe's and the session's daemon's
+  let listening :=
+    (← Linger.App.Api.listening env).map fun
+      | .unix path true => s!"stream {path}"
+      | .unix path false => s!"dgram {path}"
+      | .tcp port => s!"tcp {port}"
+      | .udp port => s!"udp {port}"
+  tell report "listening" (" | ".intercalate (listening.toArray.qsort (· < ·)).toList)
   -- while the program runs, its record says who started it
   let early ← Linger.App.Api.list env (.named true ["api"])
   match early.shown with
@@ -118,6 +128,9 @@ private def apiChecks (e : Env) : IO Unit := do
         (← System.FilePath.readDir wrong).isEmpty)
       s!"start finds done, in the namespace the caller names and not LINGER_DIR's ({said "start"}, \
         ready {said "ready"})"
+  expect (said "listening" == some s!"dgram {e.dir}/api.notify | stream {e.dir}/api.sock")
+      s!"linger's processes listen on the session's socket and its notifications' alone, on no \
+        IP port ({said "listening"})"
   expect
       (said "send" == some "Linger.App.Api.Found.done" && said "got" == some "true" &&
         said "capture" == some "Linger.App.Api.Found.done")

@@ -2,6 +2,8 @@ module
 
 public import Os.WorldSpec
 import Os.WorldCode
+import Std.Async.TCP
+import Std.Async.UDP
 meta import SoftwareChallenge.Attributes -- shake: keep
 
 /-! # The checks of the OS boundary's world claims
@@ -10,14 +12,17 @@ meta import SoftwareChallenge.Attributes -- shake: keep
 that an exec keeps the process, its children and the descriptors it does not close,
 `Os.Place.NoReplace` that a link or a rename that may not replace never replaces a name, and
 `Os.Lock.Tells` that `fstat` and `stat` tell the file a descriptor holds from the one a path
-names, `Os.Signal.Group` that a signal to a process group reaches every member, and `Os.Dgram.Whole`
-that datagrams sent to a Unix socket's path arrive whole and in order. Each claim takes the
-behaviour it constrains as a parameter, which no Lean term computes, so its check, a test marked
+names, `Os.Signal.Group` that a signal to a process group reaches every member, `Os.Dgram.Whole`
+that datagrams sent to a Unix socket's path arrive whole and in order, and `Os.Listen.Reports` that
+what `Os.Shell.listening` reports a process listens on is exactly what it holds. Each claim takes
+the behaviour it constrains as a parameter, which no Lean term computes, so its check, a test marked
 `@[tests claim]`, observes it: by sleeping and reading the monotonic clock around each sleep, by
 running a process that execs, by placing names in a directory of their own, eight at once onto
 one, by locking, deleting and creating lock files, by signalling a process group whose members note
-the signal, and by sending datagrams to a socket of its own. No program module imports this one;
-`Os.Checks.Main` runs its tests. -/
+the signal, by sending datagrams to a socket of its own, and by holding sockets of every kind the
+claim names, and connections, and closing them. Only this module of the boundary's imports Lean's
+TCP and UDP sockets, which it binds to the loopback address alone. No program module imports this
+one; `Os.Checks.Main` runs its tests. -/
 
 namespace Os.Checks
 
@@ -241,5 +246,96 @@ public def checkDgramWhole : IO Unit := do
           throw (IO.userError "a socket read an empty datagram nobody sent")
       finally
         Os.Shell.close fd
+
+/-- Whether two reports name the same endpoints. -/
+def sameEndpoints (a b : List Os.Listen.Endpoint) : Bool :=
+  a.all (b.contains ·) && b.all (a.contains ·)
+
+/-- Wait until `Os.Shell.listening` reports exactly `want` of this process, under a guard of a
+minute, which only a hang outlasts, since a socket Lean holds closes once nothing refers to it. -/
+def awaitListening (pid : UInt32) (want : List Os.Listen.Endpoint) (what : String) : IO Unit := do
+  let deadline := (← Os.Shell.monotonicMs) + 60000
+  repeat
+    let got ← Os.Shell.listening pid
+    if sameEndpoints got want then
+      return
+    unless ← Os.Shell.nap deadline 20 do
+      throw (IO.userError s!"{what}: the report is {reprStr got}, not {reprStr want}, after 60 s")
+
+/-- The sockets of `checkListenReports`, each with the descriptors of Unix ones in `fds` until it
+closes them, and what the report says as each kind closes. The TCP and UDP sockets are Lean's,
+held here alone, so that each closes once its last use here has passed. -/
+def listenIn (dir : System.FilePath) (fds : IO.Ref (List UInt32)) : IO Unit := do
+  let pid ← Os.Shell.getpid
+  let before ← Os.Shell.listening pid
+  -- the loopback address alone, which nothing off this host reaches
+  let loopback (port : UInt16) : Std.Net.SocketAddress :=
+    .v4 { addr := Std.Net.IPv4Addr.ofParts 127 0 0 1, port }
+  let server ← Std.Async.TCP.Socket.Server.mk
+  server.bind (loopback 0)
+  server.listen 8
+  let tcpPort := (← server.getSockName).port
+  let udp ← Std.Async.UDP.Socket.mk
+  udp.bind (loopback 0)
+  let udpPort := (← udp.getSockName).port
+  let client ← Std.Async.TCP.Socket.Client.mk
+  Std.Async.Async.block (client.connect (loopback tcpPort))
+  let served ← Std.Async.Async.block server.accept
+  let held (fd : UInt32) : IO UInt32 := do
+    fds.modify (fd :: ·)
+    return fd
+  let closed (fd : UInt32) : IO Unit := do
+    fds.modify (·.erase fd)
+    Os.Shell.close fd
+  let listenPath := (dir / "listen here\nnow.sock").toString
+  let dgramPath := (dir / "notify").toString
+  let listener ← held (← Os.Shell.unixListen listenPath)
+  let dgram ← held (← Os.Shell.dgramBind dgramPath)
+  let caller ← Os.Shell.unixConnect listenPath
+  unless 0 ≤ caller do
+    throw (IO.userError s!"a connection to {listenPath} failed: {caller}")
+  let caller ← held caller.toNatClampNeg.toUInt32
+  let accepted ← Os.Shell.accept listener
+  unless 0 ≤ accepted do
+    throw (IO.userError s!"the listener at {listenPath} accepted nothing: {accepted}")
+  let accepted ← held accepted.toNatClampNeg.toUInt32
+  let (left, right) ← Os.Shell.socketPair
+  let left ← held left
+  let right ← held right
+  let all :=
+    before ++ [.tcp tcpPort.toNat, .udp udpPort.toNat, .unix listenPath true, .unix dgramPath false]
+  let got ← Os.Shell.listening pid
+  unless sameEndpoints got all do
+    throw (IO.userError s!"holding sockets, the report is {reprStr got}, not {reprStr all}")
+  -- the listeners close, the TCP one once its last use here has passed
+  closed listener
+  discard <| server.getSockName
+  awaitListening pid (before ++ [.udp udpPort.toNat, .unix dgramPath false])
+      "the listeners closed, the connections held"
+  -- then every socket
+  discard <| client.getSockName
+  discard <| served.getSockName
+  discard <| udp.getSockName
+  for fd in [dgram, caller, accepted, left, right] do
+    closed fd
+  awaitListening pid before "every socket closed"
+
+/-- What a process listens on is reported exactly: holding, beyond what it held before, a TCP
+socket that listens and a UDP socket bound, each on the loopback address and a port the system
+picks, a TCP connection to the first, a Unix stream socket that listens at a path with a space and a
+newline in it and a connection to it, a Unix datagram socket bound to a path and a connected pair of
+Unix sockets, the checking process is reported to hold exactly those four endpoints more than
+before; once both sockets that listen are closed, neither of theirs, the connections still held,
+which a connection's socket, bound to the listener's port or path, would name; and once every
+socket is closed, what it held before. -/
+@[tests Os.Listen.Reports]
+public def checkListenReports : IO Unit := do
+  IO.FS.withTempDir fun dir => do
+      let fds ← IO.mkRef []
+      try
+        listenIn dir fds
+      finally
+        for fd in ← fds.get do
+          Os.Shell.close fd
 
 end Os.Checks

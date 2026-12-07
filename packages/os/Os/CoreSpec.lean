@@ -2,15 +2,16 @@ module
 
 public section
 
-/-! # What the OS boundary's headlines are stated in
+/-! # What the OS boundary's headlines and world claims are stated in
 
-How a polling wait runs against the monotonic clock, and what one write attempt reports and what a
-full write does after it. Bodies are exposed: each definition here is its own specification. The
-world claim the waits rest on, that a sleep lasts at least as long as it was asked to, is
-`Os.Wait.Lasts`, and the one an upgrade's exec rests on, that it keeps the process, its children
-and the descriptors it does not close, is `Os.Exec.Keeps`, both beside the foreign declarations in
-`Os.WorldSpec`; the other claims about a session's processes and descriptors are the session's,
-in `Linger.Session.WorldSpec`. -/
+How a polling wait runs against the monotonic clock, what one write attempt reports and what a
+full write does after it, and what a process listens on. Bodies are exposed: each definition here
+is its own specification. The world claim the waits rest on, that a sleep lasts at least as long
+as it was asked to, is `Os.Wait.Lasts`, the one an upgrade's exec rests on, that it keeps the
+process, its children and the descriptors it does not close, is `Os.Exec.Keeps`, and the one a
+report of what a process listens on rests on, that it is exact, is `Os.Listen.Reports`, each beside
+the foreign declarations in `Os.WorldSpec`; the other claims about a session's processes and
+descriptors are the session's, in `Linger.Session.WorldSpec`. -/
 
 namespace Os.Wait
 
@@ -77,3 +78,26 @@ inductive Next where
   deriving Repr, DecidableEq
 
 end Os.Lock
+
+namespace Os.Listen
+
+/-- What a socket a process holds listens on or is bound to, as `Os.Shell.listening` reports it:
+a Unix socket by the path it is bound to, or an IP port, on any address. A path in the abstract
+namespace, which names no file, is spelled from `@`. -/
+inductive Endpoint where
+  /-- A Unix socket bound to `path`: one that takes connections, a stream or sequenced-packet
+  socket that listens, when `stream`, and a datagram socket otherwise. -/
+  | unix (path : String) (stream : Bool)
+  /-- A TCP socket that listens on `port`. -/
+  | tcp (port : Nat)
+  /-- A UDP socket bound to `port`. -/
+  | udp (port : Nat)
+  deriving Repr, DecidableEq
+
+/-- The IP port of an endpoint: `none` for a Unix socket, which has none. -/
+@[expose]
+def Endpoint.port : Endpoint → Option Nat
+  | .unix .. => none
+  | .tcp port | .udp port => some port
+
+end Os.Listen

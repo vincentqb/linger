@@ -39,6 +39,7 @@
 #include <libproc.h>   /* PROC_PIDVNODEPATHINFO: the /proc-less cwd read */
 #include <sys/stat.h>  /* stat: check that path against the cwd vnode */
 #include <sys/sysctl.h>  /* KERN_PROCARGS2: the /proc-less command line read */
+#include <netinet/in.h>  /* IPPROTO_UDP: the /proc-less read of what a process is bound to */
 #else
 #include <dirent.h>       /* the /proc listing of linger_signal_session */
 #include <sys/syscall.h>  /* pidfd_open, pidfd_send_signal and close_range, which glibc may not wrap */
@@ -802,6 +803,27 @@ LEAN_EXPORT lean_obj_res linger_accept(uint32_t fd) {
     return lean_io_result_mk_ok(lean_box_uint64((uint64_t)(int64_t)c));
 }
 
+/* linger_peer_pid : UInt32 -> IO Int64
+ * The process at the other end of the Unix stream connection fd, as the
+ * kernel recorded it when that end listened or connected, so for a
+ * connection to a listener the process that listens: SO_PEERCRED on Linux,
+ * LOCAL_PEERPID on macOS (untested here: no macOS host runs the suites), or
+ * -errno. Lean core reads no socket option. */
+LEAN_EXPORT lean_obj_res linger_peer_pid(uint32_t fd) {
+#ifdef __APPLE__
+    pid_t pid = 0;
+    socklen_t len = sizeof pid;
+    int r = getsockopt((int)fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &len);
+#else
+    struct ucred cred;
+    socklen_t len = sizeof cred;
+    int r = getsockopt((int)fd, SOL_SOCKET, SO_PEERCRED, &cred, &len);
+    pid_t pid = r < 0 ? 0 : cred.pid;
+#endif
+    int64_t out = r < 0 ? -(int64_t)errno : (int64_t)pid;
+    return lean_io_result_mk_ok(lean_box_uint64((uint64_t)out));
+}
+
 /* linger_flock : @& String -> IO Int64
  * Exclusive, non-blocking lock on the file at `path` (created 0600). Returns
  * the held fd (>= 0) or -1 if someone else holds it.
@@ -1405,4 +1427,124 @@ LEAN_EXPORT lean_obj_res linger_cmdline_of(uint32_t pid) {
     lean_object *arr = lean_alloc_sarray(1, n, n);
     memcpy(lean_sarray_cptr(arr), buf, n);
     return lean_io_result_mk_ok(arr);
+}
+
+/* linger_read_link : @& String -> IO String
+ * What the symbolic link at path names, whole, as readlink(2) reads it, or
+ * "" when there is none to read: no link there (ENOENT, ENOTDIR, EINVAL), as
+ * a descriptor's link under /proc once the descriptor has closed, or a target
+ * of 4096 bytes or more, which /proc refuses with ENAMETOOLONG and readlink
+ * would cut short. Other failures, as EACCES, throw. Lean core reads no link,
+ * and Linux names the socket a descriptor holds only by its link,
+ * socket:[INODE]. */
+LEAN_EXPORT lean_obj_res linger_read_link(b_lean_obj_arg path) {
+    char buf[4096];
+    ssize_t n = readlink(lean_string_cstr(path), buf, sizeof buf);
+    if (n < 0) {
+        if (errno == ENOENT || errno == ENOTDIR || errno == EINVAL || errno == ENAMETOOLONG)
+            return lean_io_result_mk_ok(lean_mk_string(""));
+        return io_err("readlink");
+    }
+    if ((size_t)n >= sizeof buf) return lean_io_result_mk_ok(lean_mk_string(""));
+    return lean_io_result_mk_ok(lean_mk_string_from_bytes(buf, (size_t)n));
+}
+
+#ifdef __APPLE__
+/* Push "kind" and a space, then the text's len bytes, onto found. */
+static lean_object *push_entry(lean_object *found, const char *kind, const char *text, size_t len) {
+    char entry[16 + SOCK_MAXADDRLEN];
+    size_t k = strlen(kind);
+    if (len > sizeof entry - k - 1) len = sizeof entry - k - 1;
+    memcpy(entry, kind, k);
+    entry[k] = ' ';
+    memcpy(entry + k + 1, text, len);
+    return lean_array_push(found, lean_mk_string_from_bytes(entry, k + 1 + len));
+}
+
+/* A port as in_sockinfo holds it, in network byte order, the high byte
+ * first in memory. */
+static unsigned port_of(int held) {
+    uint16_t net = (uint16_t)held;
+    unsigned char b[2];
+    memcpy(b, &net, sizeof b);
+    return ((unsigned)b[0] << 8) | b[1];
+}
+#endif
+
+/* linger_sockets_of : UInt32 -> IO (Array String)
+ * What the process pid listens on or is bound to, one entry for each such
+ * socket it holds: "tcp PORT" for a TCP socket that listens, "udp PORT" for a
+ * UDP socket bound to a port, "stream PATH" for a Unix stream or
+ * sequenced-packet socket that listens and "dgram PATH" for a Unix datagram
+ * socket bound to a path; empty for a process that has ended. macOS has no
+ * /proc: there it is libproc's PROC_PIDLISTFDS and, for each socket,
+ * PROC_PIDFDSOCKETINFO, for a process of our own uid. That path is untested
+ * here: no macOS host runs the checks. Linux reads /proc in Lean
+ * (Os.Shell.listening), so there this throws. */
+LEAN_EXPORT lean_obj_res linger_sockets_of(uint32_t pid) {
+#ifdef __APPLE__
+    lean_object *found = lean_mk_empty_array();
+    errno = 0;
+    int size = proc_pidinfo((int)pid, PROC_PIDLISTFDS, 0, NULL, 0);
+    if (size <= 0) {
+        if (errno == 0 || errno == ESRCH) return lean_io_result_mk_ok(found);
+        lean_dec(found);
+        return io_err("proc_pidinfo(PROC_PIDLISTFDS)");
+    }
+    /* room for descriptors opened since */
+    size += 32 * (int)sizeof(struct proc_fdinfo);
+    struct proc_fdinfo *fds = malloc((size_t)size);
+    if (!fds) {
+        lean_dec(found);
+        return io_msg("sockets_of: out of memory");
+    }
+    errno = 0;
+    int got = proc_pidinfo((int)pid, PROC_PIDLISTFDS, 0, fds, size);
+    if (got <= 0) {
+        int e = errno;
+        free(fds);
+        if (e == 0 || e == ESRCH) return lean_io_result_mk_ok(found);
+        lean_dec(found);
+        return io_err_code("proc_pidinfo(PROC_PIDLISTFDS)", e);
+    }
+    int n = got / (int)sizeof(struct proc_fdinfo);
+    for (int i = 0; i < n; i++) {
+        if (fds[i].proc_fdtype != PROX_FDTYPE_SOCKET) continue;
+        struct socket_fdinfo si;
+        errno = 0;
+        int r = proc_pidfdinfo((int)pid, fds[i].proc_fd, PROC_PIDFDSOCKETINFO, &si, sizeof si);
+        if (r < (int)sizeof si) {
+            /* closed since, or the process has ended */
+            if (errno == 0 || errno == EBADF || errno == ESRCH) continue;
+            int e = errno;
+            free(fds);
+            lean_dec(found);
+            return io_err_code("proc_pidfdinfo(PROC_PIDFDSOCKETINFO)", e);
+        }
+        struct socket_info *so = &si.psi;
+        int listens = (so->soi_options & SO_ACCEPTCONN) != 0;
+        char port[16];
+        if (so->soi_kind == SOCKINFO_TCP && listens) {
+            int len = snprintf(port, sizeof port, "%u", port_of(so->soi_proto.pri_tcp.tcpsi_ini.insi_lport));
+            found = push_entry(found, "tcp", port, (size_t)len);
+        } else if (so->soi_kind == SOCKINFO_IN && so->soi_protocol == IPPROTO_UDP
+                   && port_of(so->soi_proto.pri_in.insi_lport) != 0) {
+            int len = snprintf(port, sizeof port, "%u", port_of(so->soi_proto.pri_in.insi_lport));
+            found = push_entry(found, "udp", port, (size_t)len);
+        } else if (so->soi_kind == SOCKINFO_UN) {
+            const char *path = so->soi_proto.pri_un.unsi_addr.ua_sun.sun_path;
+            size_t len = strnlen(path, sizeof so->soi_proto.pri_un.unsi_addr.ua_sun.sun_path);
+            if (len == 0) continue;
+            if (so->soi_type == SOCK_DGRAM)
+                found = push_entry(found, "dgram", path, len);
+            else if ((so->soi_type == SOCK_STREAM || so->soi_type == SOCK_SEQPACKET) && listens)
+                found = push_entry(found, "stream", path, len);
+        }
+    }
+    free(fds);
+    return lean_io_result_mk_ok(found);
+#else
+    (void)pid;
+    return io_msg("sockets_of: on Linux the descriptors are read from /proc");
+#endif
 }

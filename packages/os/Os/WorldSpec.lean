@@ -1,5 +1,7 @@
 module
 
+public import Os.CoreSpec
+
 public section
 
 /-! # The foreign declarations, and the world claims the waits, the exec and the names rest on
@@ -18,8 +20,10 @@ children and the descriptors it does not close, which an upgrade of a session's 
 `Place.NoReplace` that a link or a rename that may not replace never replaces a name, which the
 names of sessions rest on, `Lock.Tells` that `fstat` and `stat` tell the file a descriptor
 holds from the one a path names, which a lock that its holder may delete rests on
-(`Os.Shell.flock`), and `Signal.Group` that a signal to a process group reaches every member,
-which a session's ending rests on (`Os.Shell.signalGroup`). -/
+(`Os.Shell.flock`), `Signal.Group` that a signal to a process group reaches every member,
+which a session's ending rests on (`Os.Shell.signalGroup`), and `Listen.Reports` that what
+`Os.Shell.listening` reports a process listens on is exactly what it holds, which says that linger
+listens on no IP port. -/
 
 namespace Os.Boundary
 
@@ -137,6 +141,15 @@ private opaque dgramSend (path : @& String) (bytes : @& ByteArray) : IO Int64
 @[extern "linger_cmdline_of"]
 private opaque cmdlineOf (pid : UInt32) (valid : 0 < pid ∧ pid ≤ 0x7FFFFFFF) : IO ByteArray
 
+@[extern "linger_read_link"]
+private opaque readLink (path : @& String) : IO String
+
+@[extern "linger_sockets_of"]
+private opaque socketsOf (pid : UInt32) (valid : 0 < pid ∧ pid ≤ 0x7FFFFFFF) : IO (Array String)
+
+@[extern "linger_peer_pid"]
+private opaque peerPid (fd : UInt32) : IO Int64
+
 end Os.Boundary
 
 namespace Os.Wait
@@ -232,3 +245,21 @@ def Whole (received : Nat → List (List UInt8) → List (List UInt8)) : Prop :=
   ∀ cap sent, (∀ d ∈ sent, d.length ≤ cap) → received cap sent = sent
 
 end Os.Dgram
+
+namespace Os.Listen
+
+/-- What `Os.Shell.listening` reports a process listens on is exactly what it holds: `reported pid`
+is its report of the process `pid`, and `held pid` the endpoint of each socket the process holds
+open that listens or is bound: each stream or sequenced-packet socket that listens, a Unix one by
+the path it is bound to and a TCP one by its port, and each datagram socket bound to an address, a
+Unix one by its path and a UDP one by its port. A report that misses an endpoint the process holds
+falsifies it, and so does one that names an endpoint it does not hold: a connection's socket, a
+stream or sequenced-packet socket bound that does not listen, a socket the process has closed, or
+any socket of a process that has ended. On Linux the report reads the socket tables of the
+process's network namespace, which write a Unix socket's path as it is, so a socket the process
+holds from another namespace, and a Unix path that holds a newline followed by what reads as a line
+of the table, are outside what this claims. -/
+@[expose, reducible]
+def Reports (reported held : Nat → List Endpoint) : Prop := ∀ pid e, e ∈ reported pid ↔ e ∈ held pid
+
+end Os.Listen

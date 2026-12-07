@@ -1,6 +1,7 @@
 module
 
 import Os.WorldCode
+public import Os.CoreSpec
 public import Linger.Session.WorldCode.Paths
 import Linger.Session.WorldCode.Names
 import Linger.Session.WorldCode.Daemon
@@ -2039,5 +2040,31 @@ def upgrade (env : Env) (targets : List String := []) : IO (Found × List String
     return (reply.found, names)
   | _ =>
     return (reply.found, [])
+
+/-- What linger's processes of the namespace `Env.dirs` listen on or are bound to, each once, as
+`Os.Shell.listening` reports each of them (the world claim `Os.Listen.Reports`): this process and
+each live session's daemon, which the kernel names as the process at the other end of a connection
+to the session's socket (`Os.Shell.peerPid`). A daemon listens on its session's socket and is bound
+to the socket its program's notifications come to, two Unix sockets, and no linger process
+listens on an IP port. -/
+def listening (env : Env) : IO (List Os.Listen.Endpoint) :=
+  Paths.withDirs env.dirs do
+    let mut pids := [← getpid]
+    for listed in ← Paths.listSocketNames do
+      let some fd ← Client.connect listed.name | continue
+      let daemon ←
+        try
+          peerPid fd
+        finally
+          close fd
+      if let some pid := daemon then
+        unless pids.contains pid do
+          pids := pids ++ [pid]
+    let mut endpoints := []
+    for pid in pids do
+      for endpoint in ← Os.Shell.listening pid do
+        unless endpoints.contains endpoint do
+          endpoints := endpoints ++ [endpoint]
+    return endpoints
 
 end Linger.App.Api

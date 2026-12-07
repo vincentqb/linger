@@ -56,8 +56,11 @@ command found, whose answer is its exit status, and what it shows, a listing's r
 capture's bytes. It works in the namespace its caller names, writes nothing to standard output or
 standard error, tells what it says to its caller, and reaches a remote host only through a
 transport its caller passes. Its `wait` takes a deadline, since a Lean caller cannot run
-`timeout` around a call. The command line parses its words into such a request and renders the
-reply.
+`timeout` around a call. Its `listening` says what linger's processes of the namespace, the
+caller's and each live session's daemon, listen on or are bound to: each daemon listens on its
+session's Unix socket and, when it could bind it, is bound to the one its program's `sd_notify`
+reaches, and no linger process listens on an IP port. The command line parses its words into such
+a request and renders the reply.
 
 ## JSON-RPC
 

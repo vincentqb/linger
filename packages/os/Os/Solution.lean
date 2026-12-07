@@ -8,9 +8,12 @@ public import Os.CoreCode.Lock
 import all Os.Proofs.Wait
 import all Os.Proofs.Write
 import all Os.Proofs.Lock
+import all Os.Proofs.Listen
 
 /-! The OS boundary's headline theorems, proved of the package: `lake comparator` checks that
-these are exactly the statements of `Challenge.lean`. -/
+these are exactly the statements of `Challenge.lean`. Of what a process listens on, the package
+proves only how a report reads the system's words (`Os.Listen.mem_report`); that the words are
+exact is the world claim `Os.Listen.Reports`, which its check tests. -/
 
 public section
 

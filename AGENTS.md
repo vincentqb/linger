@@ -102,9 +102,10 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   the VT toolkit (`Terminal`): the emulator `Vt`, `Render`, streaming `Replay`, child-facing
   `Mediation` and safe `Title` updates, and `os`, the operating system (`Os`): `WorldSpec.lean`
   holds the foreign declarations and the world claims the bounded waits, an upgrade's exec, the
-  names of sessions and a session's ending rest on, `c/shim.c` the
-  C they bind, `WorldCode.lean` the checked surface callers use, `CoreCode/Wait.lean` the
-  bounded wait and `CoreCode/Write.lean` what a full write does after each attempt; its test
+  names of sessions, a session's ending and a report of what a process listens on rest on,
+  `c/shim.c` the C they bind, `WorldCode.lean` the checked surface callers use,
+  `CoreCode/Wait.lean` the bounded wait, `CoreCode/Write.lean` what a full write does after each
+  attempt and `CoreCode/Listen.lean` how a report reads the system's socket tables; its test
   driver, `oschecks` (`OsChecks.lean`), runs the checks of its world claims. The challenge
   library trusts every module outside linger's package, and linger's headlines may name a
   package's parts, which its own headlines claim. Build one alone with `../../lake build` in its
@@ -210,7 +211,8 @@ size: Lean erases proofs regardless of file placement.
   variable the program reads unset and empty in a suite.
 - Raw OS access belongs in the `os` package: `packages/os/Os/` and `packages/os/c/shim.c`.
   Every `@[extern]` declaration stays private in `packages/os/Os/WorldSpec.lean`, which declares
-  nothing else but the world claims the waits, the exec, the names and the ending rest on, and
+  nothing else but the world claims the waits, the exec, the names, the ending and the report of
+  what a process listens on rest on, and
   `packages/os/Os/WorldCode.lean`, the one
   module that imports all of it, wraps each one in `Os.Shell`: it is the surface callers use.
   Keep the shim to syscalls and errno.

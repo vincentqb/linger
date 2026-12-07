@@ -5,6 +5,7 @@ public import Os.CoreSpec
 import Os.CoreCode.Wait
 import Os.CoreCode.Write
 import Os.CoreCode.Lock
+import Os.CoreCode.Listen
 public import Std.Async.Signal
 import Std.Async.System
 
@@ -253,6 +254,14 @@ accept, including a connection aborted before it was taken. Other failures, such
 descriptor exhaustion, throw. The accepted fd is close-on-exec and blocking on every
 platform; callers that poll it set nonblocking. -/
 def accept (fd : UInt32) : IO Int64 := Boundary.accept fd
+
+/-- The process at the other end of the Unix stream connection `fd`, as the kernel recorded it when
+that end listened or connected (`SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS, untested there):
+for a connection to a listener, the process that listens. `none` when the kernel cannot tell, as
+for a descriptor that is no such connection. -/
+def peerPid (fd : UInt32) : IO (Option UInt32) := do
+  let pid ← Boundary.peerPid fd
+  return if 0 < pid && pid ≤ 0x7FFFFFFF then some pid.toNatClampNeg.toUInt32 else none
 
 /-- Whether `path` names the file the descriptor `fd` holds open, as `fstat` and `stat` report
 their device and inode numbers (the world claim `Os.Lock.Tells`); `false` when the path names
@@ -575,6 +584,73 @@ def foreground (fd : UInt32) : IO (Option (UInt32 × List String × String)) := 
   let words ← cmdlineOf group
   let dir ← getcwdOf group
   return if words.isEmpty && dir.isEmpty then none else some (group, words, dir)
+
+/-- What the symbolic link at `path` names, as readlink(2) reads it: `none` when no link is there,
+as for a descriptor's link under `/proc` once the descriptor has closed, or when what it names is
+4096 bytes long or more, which no socket's link is. Other failures throw. -/
+def readLink (path : String) : IO (Option String) := do
+  checkCString "readLink path" path
+  let target ← Boundary.readLink path
+  return if target.isEmpty then none else some target
+
+/-- A file of `/proc`, read whole, the bytes of none when it is not there. -/
+private def procFile (path : String) : IO ByteArray := do
+  try
+    IO.FS.readBinFile path
+  catch err =>
+    match err with
+    | .noFileOrDirectory .. =>
+      return ByteArray.empty
+    | _ =>
+      throw err
+
+/-- The inodes of the sockets the process `pid` holds, by the link of each of its descriptors
+under `/proc/<pid>/fd`: `none` when the process has ended, whose descriptors are gone. A `/proc`
+that is not there, or that will not let this process read the descriptors, throws. -/
+private def socketInodes (pid : UInt32) : IO (Option (List Nat)) := do
+  let entries ←
+    try
+      some <$> System.FilePath.readDir s!"/proc/{pid}/fd"
+    catch err =>
+      match err with
+      | .noFileOrDirectory .. =>
+        unless ← System.FilePath.pathExists "/proc/self/fd" do
+          throw (IO.userError "listening: there is no /proc to read a process's descriptors from")
+        pure none
+      | _ =>
+        throw err
+  let some entries := entries | return none
+  let mut inodes := []
+  for entry in entries do
+    if let some inode := (← readLink entry.path.toString).bind Os.Listen.socketInode then
+      inodes := inode :: inodes
+  return some inodes
+
+/-- What the process `pid` listens on or is bound to, each once (the world claim
+`Os.Listen.Reports`): each Unix stream or sequenced-packet socket it holds that listens, by its
+path, each Unix datagram socket it holds bound to a path, each TCP socket that listens, by its port,
+and each UDP socket bound to a port; nothing for a process that has ended. On Linux it reads the
+inode of each socket the process holds from its descriptors' links under `/proc/<pid>/fd`, and
+each socket's endpoint from the tables of its network namespace, `/proc/<pid>/net/unix`, `tcp`,
+`tcp6`, `udp` and `udp6` (`Os.Listen.unixRows`, `tcpRows` and `udpRows`), so a socket it holds
+from another namespace goes unreported, and a Unix path that holds a newline before words that
+read as a table's row reads cut short. On macOS it is libproc's report of each descriptor
+(`Os.Listen.ofReport`), untested there. A process of another user's throws. -/
+def listening (pid : UInt32) : IO (List Os.Listen.Endpoint) := do
+  let ⟨valid⟩ ← checkPid "listening" pid
+  if System.Platform.isOSX then
+    return ((← Boundary.socketsOf pid valid).toList.filterMap Os.Listen.ofReport).eraseDups
+  let some held ← socketInodes pid | return []
+  if held.isEmpty then
+    return []
+  let net := s!"/proc/{pid}/net"
+  let rows :=
+    Os.Listen.unixRows (← procFile s!"{net}/unix") ++
+      Os.Listen.tcpRows (← procFile s!"{net}/tcp") ++
+      Os.Listen.tcpRows (← procFile s!"{net}/tcp6") ++
+      Os.Listen.udpRows (← procFile s!"{net}/udp") ++
+      Os.Listen.udpRows (← procFile s!"{net}/udp6")
+  return Os.Listen.report held rows
 
 /-- Machine hostname; empty only if the platform call fails. -/
 def gethostname : IO String := do

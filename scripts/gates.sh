@@ -473,6 +473,7 @@ import_closure packages/input/Input/CoreSpec.lean ''
 import_closure packages/input/Input/Proofs.lean 'public import Input.CoreCode;import all Input.CoreCode;'
 import_closure packages/os/Os/CoreSpec.lean ''
 import_closure packages/os/Os/CoreCode/Wait.lean ''
+import_closure packages/os/Os/CoreCode/Listen.lean 'public import Os.CoreSpec;'
 import_closure Linger/App/CoreCode/Entry.lean 'public import Linger.App.CoreSpec;'
 import_closure Linger/App/CoreSpec.lean 'public import Linger.Os.CoreSpec;public import Linger.Session.CoreSpec;public import Linger.Display.CoreSpec;public import ExactJSON.Value;public import ExactJSONRPC.Spec;'
 import_closure Linger/Target/CoreCode/Name.lean 'import Linger.Target.CoreSpec;'
@@ -482,7 +483,7 @@ import_closure Linger/Os/CoreCode/Env.lean ''
 # The answers every command gives sit in the bottom layer and depend on nothing above it.
 import_closure Linger/Os/CoreSpec.lean ''
 import_closure Linger/Os/CoreCode/Answer.lean 'public import Linger.Os.CoreSpec;'
-import_closure packages/os/Os/WorldSpec.lean ''
+import_closure packages/os/Os/WorldSpec.lean 'public import Os.CoreSpec;'
 # packages/os/Os/WorldCode.lean is the one module that sees the private bindings: the one module
 # that imports all of Os.WorldSpec. Others import it plainly, for the world claim it states.
 [ "$(module_imports '*.lean' | awk -F: "$IMPORT_AWK"'
@@ -1142,10 +1143,41 @@ code_grep "$VT_ALL_RE" '*.lean' \
 # 36: a connected pair of Unix stream sockets (socketpair), so that a remote attach's bridge gives
 # the attach client a daemon's connection, the host's `session/attach` at its far end; Lean core has
 # no socket pair.
-SHIM_CAP=36
+# 37: readlink(2), so that `Os.Shell.listening` reads on Linux which socket each of a process's
+# descriptors holds, which Linux names only by the descriptor's link, `socket:[INODE]`, under
+# /proc (`Os.Listen.Reports`); Lean core reads no link, and its metadata no inode number.
+# 38: libproc's report of a process's descriptors and of each socket among them (PROC_PIDLISTFDS,
+# PROC_PIDFDSOCKETINFO), the same report on macOS, which has no /proc.
+# 39: the process at the other end of a Unix connection (SO_PEERCRED, LOCAL_PEERPID), so that
+# `Linger.App.Api.listening` finds each live session's daemon by a connection to its socket; Lean
+# core reads no socket option.
+SHIM_CAP=39
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"
+# linger listens on no IP port (`Os.Listen.Reports`, the api suite): every socket the shim makes is a
+# Unix one, and it names no other address family and resolves no host name. Lean's own IP
+# sockets, its TCP, UDP and DNS, are for the checks of world claims alone, which hold sockets of
+# every kind the claim names: no other module imports Lean's addresses (`Std.Net`) or a module of
+# Std whose imports reach those sockets, read from Std's sources at v4.36.0: the umbrellas `Std`,
+# `Std.Async`, `Std.Internal` and `Std.Internal.UV`, the sockets themselves, `Std.Async.ContextAsync`
+# and every module of `Std.Http`.
+# A comment line, which begins with `*` or `/*`, makes no socket.
+shim_sockets="$(code_grep '(^|[^[:alnum:]_])(socket|socketpair)[[:space:]]*[(]' packages/os/c/shim.c \
+  | awk -F: '$0 !~ /AF_UNIX/ && $3 !~ /^[[:space:]]*([*]|[/][*])/')"
+[ -z "$shim_sockets" ] || {
+  printf '%s\n' "$shim_sockets" >&2
+  fail "the shim makes a socket that is not a Unix one: linger listens on no IP port"; }
+! code_grep 'AF_INET|PF_INET|getaddrinfo|gethostbyname' packages/os/c/shim.c \
+  || fail "the shim names an IP address family or resolves a host name: linger listens on no IP port"
+ip_imports="$(module_imports '*.lean' ':!*/WorldCode/Checks.lean' | awk -F: "$IMPORT_AWK"'
+  { mod = import_mod($3) }
+  mod ~ /^Std([.](Async|Internal|Internal[.]UV))?$/ \
+    || mod ~ /^Std[.](Net|Http|Async[.](TCP|UDP|DNS|ContextAsync)|Internal[.](UV|Async)[.](TCP|UDP|DNS))([.]|$)/ {
+    print "  " $0 }')"
+[ -z "$ip_imports" ] || {
+  printf '%s\n' "$ip_imports" >&2
+  fail "a module but a check of world claims imports Lean's IP sockets: linger listens on no IP port"; }
 
 # The runtime keeps no byte queue of its own. `Linger/Session/CoreCode/Buf.lean` owns the two
 # kinds of long-lived queue -- their caps, their drop and cut policies, and the
