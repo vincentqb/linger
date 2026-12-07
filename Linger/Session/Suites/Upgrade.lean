@@ -253,6 +253,9 @@ def run : IO UInt32 :=
     expect (!(← System.FilePath.pathExists s!"{e.dir}/logs/u.handoff"))
         "the new image removes the handoff it took"
     expect ((← e.info "u" "title") == some "carried over") "the session's title is carried over"
+    let starter ← e.info "u" "started_by"
+    expect (starter == some "cli")
+        s!"the session's starter is carried over: started_by is still cli, the command line ({starter})"
     let (sendAfterRc, _, _) ← e.cli #["send", "c", "after\n"]
     let echoed ←
       waitFor patienceMs do

@@ -69,6 +69,8 @@ import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Wire
 public import Linger.Session.CoreCode.Start
+public import Linger.Session.CoreCode.Build
+public import Terminal.CoreCode.Mediation
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.History
@@ -511,6 +513,117 @@ theorem serve_negotiated_rejects_chatty :
       "sessions/changed" (.table #[]) rfl
   obtain ⟨id, names, -⟩ := this
   simp [App.Serve.member?] at names
+
+theorem version_one_source (s : App.Serve.State) (id : App.Serve.Id) (asked : App.Serve.Initialize)
+    (fresh : s.phase = .fresh) (spoken : asked.protocolVersion ∈ App.Serve.versions)
+    (named : App.Serve.ClientName asked.clientInfo.name) :
+    App.Commands.versionLine =
+        "linger " ++ Terminal.Mediation.versionNumber ++ " build " ++
+          toString Session.Build.number ++
+          " serve " ++
+          App.Serve.protocolVersion ∧
+      (App.Serve.step s (.received (.request id "initialize" asked.json))).2 =
+        [.send
+            (.result id
+              (App.Serve.welcome asked.protocolVersion Terminal.Mediation.versionNumber
+                Session.Build.number))] := by
+  refine ⟨App.Commands.versionLine_eq, ?_⟩
+  rw [App.Serve.step_initialize s id asked fresh spoken named]
+
+theorem version_one_source_rejects_hardcoded :
+    ¬∀ (s : App.Serve.State) (id : App.Serve.Id) (asked : App.Serve.Initialize),
+        s.phase = .fresh →
+          asked.protocolVersion ∈ App.Serve.versions →
+          App.Serve.ClientName asked.clientInfo.name →
+          "linger " ++ Terminal.Mediation.versionNumber ++ " build " ++ toString (241 : Nat) ++
+                " serve " ++
+                App.Serve.protocolVersion =
+              "linger " ++ Terminal.Mediation.versionNumber ++ " build " ++
+                toString Session.Build.number ++
+                " serve " ++
+                App.Serve.protocolVersion ∧
+            (App.Serve.step s (.received (.request id "initialize" asked.json))).2 =
+              [.send
+                  (.result id
+                    (App.Serve.welcome asked.protocolVersion Terminal.Mediation.versionNumber
+                      Session.Build.number))] := by
+  intro h
+  -- a line that writes its build by hand names build 241, which this binary is not
+  exact
+    App.Commands.hardcoded_ne
+      (h App.Serve.State.init (.number 1)
+          { capabilities? := none, clientInfo := { name := "leanvim", version? := none },
+            protocolVersion := "1" }
+          App.Serve.init_phase (by simp [App.Serve.versions, App.Serve.protocolVersion])
+          App.Serve.clientName_leanvim).1
+
+theorem serve_performs_as_client (s : App.Serve.State) (ev : App.Serve.Event) :
+    (∀ (id : App.Serve.Id) (method : String) (request : App.Api.Request) (input : List UInt8)
+        (client : String),
+        App.Serve.Effect.perform id method request input client ∈ (App.Serve.step s ev).2 →
+          client = App.Serve.State.client s) ∧
+      (App.Serve.State.client (App.Serve.step s ev).1 = App.Serve.State.client s ∨
+        ∃ (id : App.Serve.Id) (asked : App.Serve.Initialize),
+          s.phase = .fresh ∧
+            ev = .received (.request id "initialize" asked.json) ∧
+            App.Serve.ClientName asked.clientInfo.name ∧
+            App.Serve.State.client (App.Serve.step s ev).1 = asked.clientInfo.name) ∧
+      ∀ (id : App.Serve.Id) (asked : App.Serve.Initialize),
+        s.phase = .fresh →
+          ev = .received (.request id "initialize" asked.json) →
+          ¬App.Serve.ClientName asked.clientInfo.name →
+          App.Serve.step s ev =
+            (s,
+              [.send
+                  (.error (some id) (-32602) "invalid params"
+                    (App.Serve.Result.json
+                      { answer := App.Serve.answerName .usage,
+                        code := (Os.Answer.code .usage).toNat,
+                        reason? := some App.Serve.unclean }))]) :=
+  ⟨fun id method request input client sent =>
+    App.Serve.step_performs_client s ev id method request input client sent,
+    App.Serve.step_client s ev, fun id asked fresh heard dirty => by
+    subst heard
+    exact App.Serve.step_unclean s id asked fresh dirty⟩
+
+theorem serve_performs_as_client_rejects_cli :
+    ¬∀ (s : App.Serve.State) (ev : App.Serve.Event),
+        (∀ (id : App.Serve.Id) (method : String) (request : App.Api.Request) (input : List UInt8)
+            (client : String),
+            App.Serve.Effect.perform id method request input client ∈
+                (App.Serve.asCli App.Serve.step s ev).2 →
+              client = App.Serve.State.client s) ∧
+          (App.Serve.State.client (App.Serve.asCli App.Serve.step s ev).1 =
+              App.Serve.State.client s ∨
+            ∃ (id : App.Serve.Id) (asked : App.Serve.Initialize),
+              s.phase = .fresh ∧
+                ev = .received (.request id "initialize" asked.json) ∧
+                App.Serve.ClientName asked.clientInfo.name ∧
+                App.Serve.State.client (App.Serve.asCli App.Serve.step s ev).1 =
+                  asked.clientInfo.name) ∧
+          ∀ (id : App.Serve.Id) (asked : App.Serve.Initialize),
+            s.phase = .fresh →
+              ev = .received (.request id "initialize" asked.json) →
+              ¬App.Serve.ClientName asked.clientInfo.name →
+              App.Serve.asCli App.Serve.step s ev =
+                (s,
+                  [.send
+                      (.error (some id) (-32602) "invalid params"
+                        (App.Serve.Result.json
+                          { answer := App.Serve.answerName .usage,
+                            code := (Os.Answer.code .usage).toNat,
+                            reason? := some App.Serve.unclean }))]) := by
+  intro h
+  -- a ready connection whose client is leanvim would subscribe as the command line
+  have k :=
+    (h ({ stage := .ready "1", clientName := "leanvim" } : App.Serve.StateRec)
+          (.received (.request (.number 1) "sessions/subscribe" (App.Serve.NoParams.json {})))).1
+      (.number 1) "sessions/subscribe" (.list (.every true none)) [] "cli"
+      (by
+        simp [App.Serve.asCli, App.Serve.step, App.Serve.request, App.Serve.State.phase,
+          App.Serve.converses_subscribe, App.Serve.parse_subscribe, App.Serve.methods,
+          App.Serve.performs])
+  simp [App.Serve.State.client] at k
 
 theorem one_renderer (v : Vt.Vt) (row : Vt.Row)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :

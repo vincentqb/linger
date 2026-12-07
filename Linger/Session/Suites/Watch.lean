@@ -286,8 +286,8 @@ def run : IO UInt32 :=
     expect (← refused .kill) "a watcher's request to end the session is refused"
     expect (← refusedWith "unknown message" (.unknown 99 [1, 2, 3]))
         "a message the daemon does not know is refused"
-    expect ((← e.info "w" "protocol") == some (toString Linger.Session.Wire.protocol))
-        "info reports the protocol level"
+    expect ((← e.info "w" "wire") == some (toString Linger.Session.Wire.protocol))
+        "info reports the wire protocol level as wire"
     -- a line sent after the refusals were heard runs, so the watcher's, before them, would have
     let _ ← e.cli #["send", "w", "echo after-$((1+1))\n"]
     let ranAfter ←

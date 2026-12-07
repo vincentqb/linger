@@ -68,7 +68,7 @@ def run : IO UInt32 :=
     Os.Shell.chmod (real / "linger").toString 0o755
     let (wrote, _) ←
       through root real ["sh", "-c", "linger serve"]
-          (Linger.App.Serve.Remote.lines "sessions/list" (.table #[])).toUTF8.toList
+          (Linger.App.Serve.Remote.lines "shells-suite" "sessions/list" (.table #[])).toUTF8.toList
     let messages :=
       ((String.fromUTF8? wrote).getD "").splitOn "\n" |>.filterMap fun line =>
         (ExactJSON.Value.parse line).toOption

@@ -485,17 +485,18 @@ stops accepting at the same count. -/
 @[expose]
 def maxClients : Nat := 16
 
-/-- Most fields a session's record holds of its own, its description and an import's
-provenance: describing a session past it is refused, and booting keeps only the first this many
-restored fields. -/
+/-- Most fields a session's record holds of its own, its starter, its description and an import's
+provenance: booting keeps only the first this many restored fields. -/
 @[expose]
 def maxFields : Nat := 64
 
-/-- The keys of the fields a session's record holds of its own: `description`, which an older
-linger's `describe` set and no command sets now, and the `tmux.` fields with which a tmux import
-records the pane it came from, which only the import sets. -/
+/-- The keys of the fields a session's record holds of its own: `started_by`, the name its
+starter gave, which a session started new holds from its start (`Start.started`), `description`,
+which an older linger's `describe` set and no command sets now, and the `tmux.` fields with which
+a tmux import records the pane it came from, which only the import sets. -/
 @[expose]
-def recordField (key : String) : Bool := key == "description" || key.startsWith "tmux."
+def recordField (key : String) : Bool :=
+  key == "started_by" || key == "description" || key.startsWith "tmux."
 
 /-- How long a session's changes may go unsaved: a session asks for a checkpoint save no later
 than this after the first change no save holds, and saves on its own at most once in it. A
@@ -886,6 +887,16 @@ def trace {S E F : Type} (step : S → E → S × List F) (s : S) : List E → S
     let r := step s ev
     let rest := trace step r.1 evs
     (rest.1, r.2 ++ rest.2)
+
+/-- A wrong transition: `step`, whose state a client's bytes, an attach among them, then
+rewrite (`rewrite`), as a daemon that took its latest client for the session's starter would. The
+headline that a session's starter is the name its starter gave, whatever happens after, is shown
+to reject it. -/
+@[expose]
+def rewritten {S F : Type} (rewrite : S → S) (step : S → Event → S × List F) (s : S) :
+    Event → S × List F
+  | .bytes id chunk => (rewrite (step s (.bytes id chunk)).1, (step s (.bytes id chunk)).2)
+  | ev => step s ev
 
 /-- ConEmu's report that removes the progress: `ESC ] 9 ; 4 ; 0 BEL`. -/
 @[expose]

@@ -6,6 +6,9 @@ public import Linger.App.CoreCode.Base64
 
 import Linger.Selector.CoreCode.Picker
 import Linger.Session.CoreCode.Checkpoint
+import Linger.Session.CoreCode.Build
+import Linger.Session.CoreCode.Wire
+import Terminal.CoreCode.Mediation
 import Terminal.CoreCode.Vt
 
 public section
@@ -14,9 +17,11 @@ public section
 
 A client runs `linger serve` as a child with its three streams on pipes, in the suite's
 namespace, and speaks JSON-RPC 2.0 to it, one message a line. Before the handshake a request is
-refused with -32002 and starts nothing, and an `initialize` that asks for a version `serve` does
-not speak is refused with the versions it speaks; `initialize` then answers with the version and
-the methods, and until `initialized` a request is still refused. After it, the client lists,
+refused with -32002 and starts nothing, an `initialize` that asks for a version `serve` does not
+speak is refused with the versions it speaks, and one whose client's name is not clean text, or
+that gives none, gets -32602 and leaves its connection to a later `initialize`; `initialize` then
+answers with the version, the methods and the server, linger at its version and this binary's
+build, and until `initialized` a request is still refused. After it, the client lists,
 starts a session, sends it input as base64, captures its screen and reads what it printed, waits
 for its program's ending and kills another, and subscribes to the sessions' table, which sends
 `sessions/changed` when a record changes, but not for a quiet session, and nothing once closed: each result carries the answer the command line
@@ -33,7 +38,11 @@ request that is not, one with a space, keys out of order, a raw line separator o
 uppercase, gets -32700 with ExactJSON's reason and changes nothing, as do params with `1.0` for an
 integer or a member their method does not define, each -32602; and `ls --porcelain` prints exactly
 the records `sessions/list` returns, one canonical JSON line each, a flag a JSON boolean and a
-count a JSON integer. Once its standard input ends, `serve` exits 0. -/
+count a JSON integer. A session `session/start` or a `session/attach` starts records the name the
+client gave as its `started_by`, and one the command line starts `cli`; another client's attach
+and detach, and a resume of the checkpoint a signal saved, keep it; the record names its daemon's
+wire level `wire`; and a screen watch asked for again after `sessions/unsubscribe` answers with
+every row. Once its standard input ends, `serve` exits 0. -/
 
 namespace Linger.App.Suites.Serve
 
@@ -171,6 +180,35 @@ private def handshake (e : Env) (p : Peer) : IO Unit := do
         | some (.arr [.str "1"]) => true
         | _ => false))
       s!"an initialize asking for a version serve does not speak gets -32602 and the versions it speaks ({errorOf mismatch})"
+  -- each on a connection of its own, so that one taken by mistake leaves the others as they were
+  let refusedThenWelcomed (params : Json) : IO (Option Json × Bool) := do
+    let q ← Peer.start e
+    try
+      q.say (request 1 "initialize" params)
+      let refusal ← q.answer 1
+      q.say
+          (request 2 "initialize"
+            (.obj
+              [("protocolVersion", .str "1"), ("clientInfo", .obj [("name", .str "next")]),
+                ("capabilities", .obj [])]))
+      let welcomed := (← q.answer 2).bind (textAt? · ["result", "protocolVersion"]) == some "1"
+      return (refusal, welcomed)
+    finally
+      discard <| q.close
+  let (dirty, dirtyKept) ←
+    refusedThenWelcomed
+        (.obj
+          [("protocolVersion", .str "1"), ("clientInfo", .obj [("name", .str "bad\x07name")]),
+            ("capabilities", .obj [])])
+  expect
+      (errorOf dirty == some "-32602" &&
+        dirty.bind (textAt? · ["error", "data", "reason"]) == some Linger.App.Serve.unclean &&
+        dirtyKept)
+      s!"an initialize whose client's name is not clean text gets -32602, saying why, and changes nothing ({errorOf dirty}, {dirtyKept})"
+  let (nameless, namelessKept) ←
+    refusedThenWelcomed (.obj [("protocolVersion", .str "1"), ("capabilities", .obj [])])
+  expect (errorOf nameless == some "-32602" && namelessKept)
+      s!"an initialize that gives no client's name gets -32602 and changes nothing ({errorOf nameless}, {namelessKept})"
   p.say
       (request 3 "initialize"
         (.obj
@@ -187,6 +225,16 @@ private def handshake (e : Env) (p : Peer) : IO Unit := do
         methods.contains "sessions/list" &&
         methods.contains "session/wait")
       s!"initialize answers the version asked for, the server linger and its methods ({methods})"
+  let server := welcome.bind (at? · ["result", "serverInfo"])
+  let build :=
+    match server.bind (at? · ["build"]) with
+    | some (.int n) => some n
+    | _ => none
+  expect
+      (build == some (Linger.Session.Build.number : Int) &&
+        server.bind (textAt? · ["version"]) == some Terminal.Mediation.versionNumber &&
+        server.bind (textAt? · ["name"]) == some "linger")
+      s!"initialize's serverInfo names linger's version and this binary's build, a JSON integer, as --version does ({build})"
   p.say (request 4 "sessions/list" (.obj []))
   let between ← p.answer 4
   expect (errorOf between == some "-32002")
@@ -866,6 +914,113 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
         unstarted)
       s!"a read-only session/attach of a saved session shows its screen until the subscriber detaches, and keeps it saved ({answerOf viewing})"
 
+/-- A second client of `serve` that has shaken hands, giving the client's name `name`. -/
+private def Peer.ready (e : Env) (name : String) : IO Peer := do
+  let q ← Peer.start e
+  q.say
+      (request 1 "initialize"
+        (.obj
+          [("protocolVersion", .str "1"), ("clientInfo", .obj [("name", .str name)]),
+            ("capabilities", .obj [])]))
+  let _ ← q.answer 1
+  q.say (notification "initialized")
+  return q
+
+/-- Who started a session, its record's `started_by`: the name the client of `serve` gave, for its
+`session/start` and for a `session/attach` that starts one, and `cli` for the command line. An
+attach and a detach by another client keep it, and so does a resume from the command line of the
+checkpoint a signal saved; the record names its daemon's wire level `wire`, and holds no
+`protocol`. -/
+private def starters (e : Env) (p : Peer) : IO Unit := do
+  p.say
+      (request 3001 "session/start"
+        (.obj
+          [("name", .str "began"), ("program", .str "/bin/sleep"), ("args", .arr [.str "600"])]))
+  let began ← p.answer 3001
+  let beganBy ← e.info "began" "started_by"
+  expect (answerOf began == some ("done", "0") && beganBy == some "serve-suite")
+      s!"session/start records the name the client gave as the session's started_by ({beganBy})"
+  p.say
+      (request 3002 "session/attach"
+        (.obj [("name", .str "made"), ("command", .arr [.str "/bin/sleep", .str "600"])]))
+  let made ← p.answer 3002
+  let madeBy ← waitFor patienceMs (return (← e.info "made" "started_by") == some "serve-suite")
+  p.say (request 3003 "session/detach" (onAttach 3002))
+  let _ ← p.answer 3003
+  expect (answerOf made == some ("done", "0") && madeBy)
+      s!"a session/attach that starts a session records the client's name as its started_by ({answerOf made}, {← e.info "made" "started_by"})"
+  let (cliRc, _, _) ← e.cli #["start", "typed-in", "/bin/sleep", "600"]
+  let cliBy ← e.info "typed-in" "started_by"
+  expect (cliRc == 0 && cliBy == some "cli")
+      s!"a start from the command line records cli as the session's started_by ({cliBy})"
+  -- another client attaches to each session and leaves
+  let q ← Peer.ready e "intruder"
+  let mut visited := true
+  try
+    for (id, name) in [(11, "began"), (13, "typed-in")] do
+      q.say (request id "session/attach" (named name))
+      let opened ← q.answer id
+      q.say (request (id + 1) "session/detach" (onAttach id))
+      let left ← q.answer (id + 1)
+      visited :=
+        visited && answerOf opened == some ("done", "0") && answerOf left == some ("done", "0")
+  finally
+    discard <| q.close
+  let keptBegan ← e.info "began" "started_by"
+  let keptTyped ← e.info "typed-in" "started_by"
+  expect (visited && keptBegan == some "serve-suite" && keptTyped == some "cli")
+      s!"an attach and a detach by another client keep each session's started_by ({keptBegan}, {keptTyped})"
+  -- a signal to the daemon saves the session, and the command line resumes it
+  let daemon ← e.daemonPid "began"
+  if let some pid := daemon then
+    Os.Shell.kill pid 15
+  let saved ← waitFor patienceMs (return (← e.state "began") == .resumable)
+  let (resumeRc, _, _) ← e.cli #["resume", "began"]
+  let resumedBy ← waitFor patienceMs (return (← e.info "began" "started_by") == some "serve-suite")
+  expect (daemon.isSome && saved && resumeRc == 0 && resumedBy)
+      s!"a session a signal saved, resumed from the command line, keeps its started_by ({resumeRc}, {← e.info "began" "started_by"})"
+  let wire ← e.info "began" "wire"
+  let protocol ← e.info "began" "protocol"
+  let (_, line, _) ← e.cli #["ls", "--porcelain", "--", "began"]
+  let typed :=
+    match Json.parse (line.trimAscii.toString) with
+    | .ok record => (at? record ["wire"] matches some (.int _))
+    | .error _ => false
+  expect (wire == some (toString Linger.Session.Wire.protocol) && typed && protocol.isNone)
+      s!"a session's record names its daemon's wire protocol level wire, a JSON integer, and holds no protocol ({wire}, {protocol})"
+  e.killAll #["began", "made", "typed-in"]
+
+/-- A screen watch asked for again after `sessions/unsubscribe` closed the first answers with the
+whole screen, every row, as the first did: only the updates that follow a look carry changes. -/
+private def resubscribe (e : Env) (p : Peer) : IO Unit := do
+  p.say
+      (request 3101 "session/start"
+        (.obj
+          [("name", .str "again"), ("program", .str "/bin/sh"),
+            ("args", .arr [.str "-c", .str "printf 'first\\nsecond\\n'; read line"])]))
+  let _ ← p.answer 3101
+  let _ ← captureUntil p "again" "second" 31000
+  let rowsOf (message : Option Json) : List Json :=
+    match message.bind (at? · ["result", "rows"]) with
+    | some (.arr rows) => rows
+    | _ => []
+  p.say (request 3102 "session/screen" (named "again"))
+  let first ← p.answer 3102
+  p.say (request 3103 "sessions/unsubscribe" (.obj [("subscription", .int 3102)]))
+  let _ ← p.answer 3103
+  p.say (request 3104 "session/screen" (named "again"))
+  let second ← p.answer 3104
+  let rows := ((← e.info "again" "rows").bind String.toNat?).getD 0
+  let numbers := (rowsOf second).filterMap lineOf
+  expect
+      (answerOf second == some ("done", "0") && rows > 0 && (rowsOf second).length == rows &&
+        numbers == List.range rows &&
+        (rowsOf second).map Json.render == (rowsOf first).map Json.render)
+      s!"a session/screen asked for again after sessions/unsubscribe answers with the whole screen, every row ({(rowsOf second).length} of {rows} rows)"
+  p.say (request 3105 "sessions/unsubscribe" (.obj [("subscription", .int 3104)]))
+  let _ ← p.answer 3105
+  e.killAll #["again"]
+
 /-- The suite. -/
 def run : IO UInt32 :=
   Env.suite "serve" fun e => do
@@ -881,6 +1036,8 @@ def run : IO UInt32 :=
       historyLog p
       attachStream e p
       everySession e p
+      starters e p
+      resubscribe e p
       let rc ← p.close
       expect (rc == some 0) s!"once its standard input ends, serve exits 0 ({rc})"
     finally

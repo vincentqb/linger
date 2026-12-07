@@ -252,6 +252,32 @@ instance : LawfulValue Abilities where
       (.some (LawfulValue.toValue_valid p.methods)
         (.some (LawfulValue.toValue_valid p.notifications) .nil))
 
+instance : LawfulValue Server where
+  fromValue_toValue p :=
+    decodeFields_record (name := "Linger.App.Serve.Server") (schema :=
+      [("build", false), ("name", false), ("version", false)]) (r :=
+      ((((Rd.pure fun build name version => ({ build, name, version } : Server)).ap
+                (req fromValue? "build")).ap
+            (req fromValue? "name")).ap
+        (req fromValue? "version")))
+      (b := { build := p.build, name := p.name, version := p.version })
+      (keysIncrease_cons
+        (keysIncreaseFrom_cons (string_lt rfl)
+          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
+      (.req (.req (.req .nil)))
+      (.ap
+        (.ap (.ap .pure (req_some (LawfulValue.fromValue_toValue p.build)))
+          (req_some (LawfulValue.fromValue_toValue p.name)))
+        (req_some (LawfulValue.fromValue_toValue p.version)))
+  toValue_valid p :=
+    valid_record (schema := [("build", false), ("name", false), ("version", false)])
+      (keysIncrease_cons
+        (keysIncreaseFrom_cons (string_lt rfl)
+          (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_nil))))
+      (.some (LawfulValue.toValue_valid p.build)
+        (.some (LawfulValue.toValue_valid p.name)
+          (.some (LawfulValue.toValue_valid p.version) .nil)))
+
 instance : LawfulValue Welcome where
   fromValue_toValue p :=
     decodeFields_record (name := "Linger.App.Serve.Welcome") (schema :=
@@ -474,8 +500,10 @@ theorem toValue_changed (u : Changed) : toValue u = u.json := by codec_eq [Chang
 
 theorem toValue_abilities (a : Abilities) : toValue a = a.json := by codec_eq [Abilities.json]
 
+theorem toValue_server (p : Server) : toValue p = p.json := by codec_eq [Server.json]
+
 theorem toValue_welcome (w : Welcome) : toValue w = w.json := by
-  codec_eq [Welcome.json, toValue_abilities, toValue_info]
+  codec_eq [Welcome.json, toValue_abilities, toValue_server]
 
 /-- A result's first member is its answer. -/
 theorem Result.json_answer (r : Result) : member? "answer" r.json = some (.string r.answer) := by

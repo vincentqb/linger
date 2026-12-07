@@ -101,9 +101,9 @@ structure StateRec where
   scan : Terminal.Mediation.Scan := .ground
   /-- The connected clients, in arrival order. -/
   clients : List Client := []
-  /-- The fields of the session's record, at most `maxFields`, those a restored checkpoint holds:
-  the description an older linger saved, and a tmux import's provenance. No message changes
-  them. -/
+  /-- The fields of the session's record, at most `maxFields`, those it started with
+  (`Start.started`) or a restored checkpoint holds: its starter, the description an older linger
+  saved, and a tmux import's provenance. No message changes them. -/
   fields : List (String × String) := []
   /-- name/pid/created/cwd…, set once by the runtime at boot. -/
   metaKv : List (String × String) := []
@@ -409,7 +409,7 @@ def infoFields (s : State) : List (String × String) :=
   s.metaKv ++ [("clients", toString (s.roster.filter (·.attached)).length)]
     -- what a client needs before sending a request this daemon may not serve
     ++
-    [("protocol", toString Wire.protocol), ("version", Terminal.Mediation.versionNumber),
+    [("wire", toString Wire.protocol), ("version", Terminal.Mediation.versionNumber),
       ("build", toString Build.number), ("handoff", toString Handoff.version), ("renames", "true")]
     -- the observations `Status.classify` needs from the daemon; the rest
     -- (reachability, checkpoint loadability) only the caller can know

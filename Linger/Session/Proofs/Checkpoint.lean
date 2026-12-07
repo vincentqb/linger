@@ -722,7 +722,13 @@ theorem rVt_live {version : Nat} {l : List UInt8} {v : Vt} {rest : List UInt8}
 `load_save_none_of_cols_zero` go through it instead of unfolding the decision into the
 parser chain. -/
 
-theorem stripMagic_magic (p : List UInt8) : stripMagic (magic ++ p) = some (4, p) := rfl
+theorem stripMagic_magic (p : List UInt8) : stripMagic (magic ++ p) = some (5, p) := rfl
+
+/-- Format version 5 reads its terminal as version 4 did: the layout is the same. -/
+theorem rVt_five : rVt 5 = rVt 4 := rfl
+
+/-- Format version 4's tag. -/
+theorem stripMagic_v4 (p : List UInt8) : stripMagic (magicV4 ++ p) = some (4, p) := rfl
 
 /-- Format version 3's tag. -/
 theorem stripMagic_v3 (p : List UInt8) : stripMagic (magicV3 ++ p) = some (3, p) := rfl
@@ -807,8 +813,8 @@ theorem load_save_append (c : Ckpt Vt.Vt) (h : Good c.vt) (hren : Renderable c.v
   unfold load save
   simp only [List.append_assoc]
   rw [stripMagic_magic]
-  simp only [rt_vt _ h hren htabs, rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_eq_bind,
-    Option.bind_some]
+  simp only [rVt_five, rt_vt _ h hren htabs, rt_str, rt_list (rt_pair rt_str rt_str),
+    Option.bind_eq_bind, Option.bind_some]
   cases rest <;> rfl
 
 /-- The checkpoint round trip, top level: a checkpoint written by `save` loads back to
@@ -834,8 +840,26 @@ theorem load_save_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     load (save c) = some { c with vt := c.vt.quiesce } :=
   load_save c (good_of_liveReachable h) (renderable_of_liveReachable h) (tabsOk_of_liveReachable h)
 
+/-- **A format version 4 checkpoint still loads.** The record version 4 wrote of a state a live
+session can hold, version 5's layout under its own tag, loads to that state with its parser
+quiesced and its labels as they meant then (`readFields`). -/
+theorem load_saveV4_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
+    load (saveV4 c) =
+      some
+        { c with
+          vt := c.vt.quiesce, fields := readFields 4 c.fields } := by
+  rw [show saveV4 c = saveV4 c ++ [] from (List.append_nil _).symm]
+  unfold load saveV4
+  simp only [List.append_assoc]
+  rw [stripMagic_v4]
+  simp only [Option.bind_eq_bind, Option.bind_some]
+  rw [rt_vt c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
+      (tabsOk_of_liveReachable h)]
+  simp only [rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_some]
+  rfl
+
 /-- **A format version 3 checkpoint still loads.** The record version 3 wrote of a state a live
-session can hold, version 4's layout under its own tag, loads to that state with its parser
+session can hold, version 5's layout under its own tag, loads to that state with its parser
 quiesced and its labels as they meant then (`readFields`). -/
 theorem load_saveV3_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     load (saveV3 c) =
@@ -939,7 +963,7 @@ theorem load_save_none_of_cols_zero (c : Ckpt Vt.Vt) (h : c.vt.cols = 0) :
   unfold load save
   simp only [List.append_assoc]
   rw [stripMagic_magic]
-  simp only [Option.bind_eq_bind, Option.bind_some]
+  simp only [Option.bind_eq_bind, Option.bind_some, rVt_five]
   rw [rVt_fields, h, ofDecoded_none_of_cols_zero]
   rfl
 
@@ -1251,13 +1275,15 @@ position where it starts. -/
 theorem stripMagicB_mirrors (b : ByteArray) :
     (stripMagicB b).map (fun p => (p.1, b.data.toList.drop p.2)) = stripMagic b.data.toList := by
   have hp := prefixB_mirrors magic b 0
+  have h4 := prefixB_mirrors magicV4 b 0
   have h3 := prefixB_mirrors magicV3 b 0
   have h2 := prefixB_mirrors magicV2 b 0
   have hl := prefixB_mirrors legacyMagic b 0
-  rw [List.drop_zero] at hp h3 h2 hl
+  rw [List.drop_zero] at hp h4 h3 h2 hl
   unfold stripMagicB stripMagic
-  rw [← hp, ← h3, ← h2, ← hl]
-  cases prefixB magic b 0 <;> cases prefixB magicV3 b 0 <;> cases prefixB magicV2 b 0 <;>
+  rw [← hp, ← h4, ← h3, ← h2, ← hl]
+  cases prefixB magic b 0 <;> cases prefixB magicV4 b 0 <;> cases prefixB magicV3 b 0 <;>
+    cases prefixB magicV2 b 0 <;>
     cases prefixB legacyMagic b 0 <;>
     rfl
 
@@ -1283,8 +1309,90 @@ theorem loadBytes_saveBytes_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rw [loadBytes_eq, saveBytes_eq]
   exact load_save_live c h
 
+/-- **What a linger of format 4 wrote of a checkpoint**: what `saveBytes` writes, with the tag's
+version byte 4, since version 5 keeps version 4's layout. -/
+theorem saveBytes_tagV4 (c : Ckpt Vt.Vt) : (saveBytes c).set! 4 4 = ⟨(saveV4 c).toArray⟩ := by
+  rw [saveBytes_eq]
+  show (⟨((save c).toArray).set! 4 4⟩ : ByteArray) = _
+  simp only [Array.set!_eq_setIfInBounds, List.setIfInBounds_toArray]
+  rfl
+
+/-- A format 4 record with the tag's version byte made 5 is what `saveBytes` writes: the record a
+reader that took it for today's would read. -/
+theorem saveV4_retag (c : Ckpt Vt.Vt) :
+    (⟨(saveV4 c).toArray⟩ : ByteArray).set! 4 5 = saveBytes c := by
+  rw [saveBytes_eq]
+  show (⟨((saveV4 c).toArray).set! 4 5⟩ : ByteArray) = _
+  simp only [Array.set!_eq_setIfInBounds, List.setIfInBounds_toArray]
+  rfl
+
+/-- A format 4 record `loadBytes` reads as `load_saveV4_live` says: the state, its parser
+quiesced, with its labels as they meant then. -/
+theorem loadBytes_saveV4_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
+    loadBytes ⟨(saveV4 c).toArray⟩ =
+      some
+        { c with
+          vt := c.vt.quiesce, fields := readFields 4 c.fields } := by
+  rw [loadBytes_eq]
+  exact load_saveV4_live c h
+
+/-- **What a format 4 record is**: format 4's tag, then the layout of today's record of the same
+state, which version 5 kept. -/
+theorem saveV4_bytes (c : Ckpt Vt.Vt) :
+    saveV4 c = [0x4C, 0x4E, 0x47, 0x52, 4] ++ (saveBytes c).data.toList.drop 5 := by
+  rw [saveBytes_eq]
+  rfl
+
+/-- **A record an older linger wrote reads as it meant then**: a format 4 record, format 4's tag
+then today's layout, loads to its state with its parser quiesced and its labels as they meant
+then (`readFields`), with no starter. -/
+theorem loadBytes_format4 (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) (old : ByteArray)
+    (format4 : old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 4] ++ (saveBytes c).data.toList.drop 5) :
+    loadBytes old =
+      some
+        { c with
+          vt := c.vt.quiesce, fields := readFields 4 c.fields } := by
+  have same : old = ⟨(saveV4 c).toArray⟩ := by
+    cases old with
+    | mk data =>
+      congr
+      apply Array.toList_inj.mp
+      rw [List.toList_toArray, saveV4_bytes]
+      exact format4
+  rw [same]
+  exact loadBytes_saveV4_live c h
+
+/-- Labels with the key `k` dropped hold the same value under any other key. -/
+theorem lookup_filter_other (l : List (String × String)) {k k' : String} (h : k' ≠ k) :
+    (l.filter (·.1 != k)).lookup k' = l.lookup k' := by
+  induction l with
+  | nil => rfl
+  | cons kv l ih =>
+    obtain ⟨key, value⟩ := kv
+    by_cases same : key = k
+    · subst same
+      have other : (k' == key) = false := beq_eq_false_iff_ne.mpr h
+      simp [List.filter, List.lookup_cons, other, ih]
+    · have kept : (key != k) = true := bne_iff_ne.mpr same
+      simp only [List.filter, kept, List.lookup_cons, ih]
+
+/-- **A record of format 4 holds no starter**: its labels but a `started_by`, which only a person
+set while labels were generic. -/
+theorem readFields_four (labels : List (String × String)) :
+    readFields 4 labels = labels.filter (·.1 != "started_by") := by simp [readFields]
+
+/-- A record of format 3 with no description reads with the description the import gives its
+labels, and, as every record before format 5, with no starter. -/
+theorem readFields_three (labels : List (String × String))
+    (undescribed : labels.lookup "description" = none) :
+    readFields 3 labels = labels.filter (·.1 != "started_by") ++ importDescription labels := by
+  have described := lookup_filter_other labels (k := "started_by") (k' := "description") (by simp)
+  have window :=
+    lookup_filter_other labels (k := "started_by") (k' := "tmux.window-title") (by simp)
+  simp [readFields, described, undescribed, importDescription, window]
+
 /-- **What a linger of format 3 wrote of a checkpoint**: what `saveBytes` writes, with the tag's
-version byte 3, since version 4 keeps version 3's layout. -/
+version byte 3, since versions 4 and 5 keep version 3's layout. -/
 theorem saveBytes_tagV3 (c : Ckpt Vt.Vt) : (saveBytes c).set! 4 3 = ⟨(saveV3 c).toArray⟩ := by
   rw [saveBytes_eq]
   show (⟨((save c).toArray).set! 4 3⟩ : ByteArray) = _
@@ -1302,7 +1410,7 @@ theorem loadBytes_saveV3_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   exact load_saveV3_live c h
 
 /-- **What a format 3 record is**: format 3's tag, then the layout of today's record of the same
-state, which version 4 kept. -/
+state, which versions 4 and 5 kept. -/
 theorem saveV3_bytes (c : Ckpt Vt.Vt) :
     saveV3 c = [0x4C, 0x4E, 0x47, 0x52, 3] ++ (saveBytes c).data.toList.drop 5 := by
   rw [saveBytes_eq]

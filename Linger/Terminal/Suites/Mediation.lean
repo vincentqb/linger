@@ -207,15 +207,15 @@ def runCase (e : Env) (index clients : Nat) (inheritedTerm : Option String)
   if let some q := query then
     env := env.push ("PROBE_QUERY", some q)
   -- `__daemon` directly rather than `attach`, because the child has to be the
-  -- probe and not a shell; this is the argv `spawnDaemon` itself builds.
+  -- probe and not a shell; this is the argv `spawnDaemon` itself builds for the command line.
   let root ← IO.currentDir
   let probeBin ← IO.appPath
   let daemon ←
     IO.Process.spawn
         { cmd := e.bin, env := env,
           args :=
-            #["__daemon", name, name, root.toString, probeBin.toString, "--probe", result, ready,
-              trigger],
+            #["__daemon", name, name, root.toString, "cli", probeBin.toString, "--probe", result,
+              ready, trigger],
           stdout := .null, stderr := .null }
   let mut c : Case := {}
   let mut cls : Array Client := #[]

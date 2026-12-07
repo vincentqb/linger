@@ -1,6 +1,8 @@
 module
 
 public import Linger.App.CoreSpec
+import Linger.Session.CoreCode.Build
+import Terminal.CoreCode.Mediation
 
 public section
 
@@ -51,6 +53,15 @@ def helpOption : String := "--help"
 
 /-- The option that prints linger's version and the state paths. -/
 def versionOption : String := "--version"
+
+/-- **What `--version` says linger is**, its first line: `linger`, its version, which sessions see
+as `TERM_PROGRAM_VERSION`, `build` and this binary's build, and `serve` and the protocol version
+`serve` speaks, each from its one definition (`version_one_source`). -/
+def versionLine : String :=
+  "linger " ++ Terminal.Mediation.versionNumber ++ " build " ++
+    toString Linger.Session.Build.number ++
+    " serve " ++
+    Linger.App.Serve.protocolVersion
 
 /-- The command a word names, if any: the row whose word it is. -/
 def lookup (word : String) : Option Command := table.find? fun command => command.word == word

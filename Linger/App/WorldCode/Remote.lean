@@ -43,6 +43,9 @@ structure Asked where
   /-- Why the first line the host's `serve` wrote that is not canonical JSON is not, if one is not:
   a linger whose `serve` writes other JSON, which linger reads none of. -/
   unread : Option String := none
+  /-- Whether the host's `serve` answered `initialize` with a welcome this linger does not read
+  (`Serve.Remote.unwelcomed`), as another build of linger does. -/
+  unwelcomed : Bool := false
 
 /-- The lines of what a transport wrote to its standard error, as clean text, empty ones left out. -/
 private def errorLines (text : String) : List String :=
@@ -106,32 +109,33 @@ private def finish (talk : Command.Talk) (unread : IO.Ref (Option String))
   let rest ← readAll talk unread
   let status ← talk.finish
   return { heard := Serve.Remote.heard (before ++ rest) status,
-           errors := errorLines (← talk.errors), unread := ← unread.get }
+           errors := errorLines (← talk.errors), unread := ← unread.get,
+           unwelcomed := Serve.Remote.unwelcomed (before ++ rest) }
 
-/-- **Ask a host's `serve`** of a call: write the handshake and the call (`Serve.Remote.lines`),
-end its input, read what it writes until it ends, and read what it told linger
-(`Serve.Remote.heard`). -/
-def ask (transport : Linger.Target.Remote.Transport) (terminal : Bool) (method : String)
+/-- **Ask a host's `serve`** of a call of the client `client`: write the handshake and the call
+(`Serve.Remote.lines`), end its input, read what it writes until it ends, and read what it told
+linger (`Serve.Remote.heard`). -/
+def ask (transport : Linger.Target.Remote.Transport) (terminal : Bool) (client method : String)
     (params : ExactJSON.Value) : IO Asked := do
   let some talk ← start transport terminal | return { heard := .silent, errors := [] }
   let unread ← IO.mkRef none
   try
-    discard <| talk.say (Serve.Remote.lines method params)
+    discard <| talk.say (Serve.Remote.lines client method params)
     finish talk unread []
   catch err =>
     talk.stop
     throw err
 
-/-- **Send standard input to a host's session as it comes**: after the handshake, each read of
-`read` until it ends as one `session/send` of the session `name`, request 2, each answered before
-the next is written, so that the session's program gets them in order; what the host answered the
-last, or the first that was not `done`. -/
-def stream (transport : Linger.Target.Remote.Transport) (terminal : Bool) (name : String)
+/-- **Send standard input to a host's session as it comes**, for the client `client`: after the
+handshake, each read of `read` until it ends as one `session/send` of the session `name`, request
+2, each answered before the next is written, so that the session's program gets them in order;
+what the host answered the last, or the first that was not `done`. -/
+def stream (transport : Linger.Target.Remote.Transport) (terminal : Bool) (client name : String)
     (read : IO (Option ByteArray)) : IO Asked := do
   let some talk ← start transport terminal | return { heard := .silent, errors := [] }
   let unread ← IO.mkRef none
   try
-    discard <| talk.say Serve.Remote.handshake
+    discard <| talk.say (Serve.Remote.handshake client)
     let some hello ← answerTo talk unread 1 | finish talk unread []
     unless Serve.Remote.shook [hello] do
       return ← finish talk unread [hello]
@@ -247,17 +251,17 @@ private def relayUp (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32
   discard <| talk.say (Serve.Remote.leave id next)
   talk.hangUp
 
-/-- **Bridge an attach client to a host's `session/attach`** of the session `name`, starting it with
-`command` when none holds the name: once the host's `serve` has shaken hands, the client's end of a
-connection on which the client converses as with a daemon, its first message the attach in its
-mode and size, which the bridge calls `session/attach` with; or, when the host did not shake hands,
-what it told linger. -/
-def bridge (transport : Linger.Target.Remote.Transport) (terminal : Bool) (name : String)
+/-- **Bridge an attach client to a host's `session/attach`** of the session `name`, for the client
+`client`, starting it with `command` when none holds the name, with the client as its starter:
+once the host's `serve` has shaken hands, the client's end of a connection on which the client
+converses as with a daemon, its first message the attach in its mode and size, which the bridge
+calls `session/attach` with; or, when the host did not shake hands, what it told linger. -/
+def bridge (transport : Linger.Target.Remote.Transport) (terminal : Bool) (client name : String)
     (command : List String) : IO (Except Asked Bridge) := do
   let some talk ← start transport terminal | return .error { heard := .silent, errors := [] }
   let unread ← IO.mkRef none
   try
-    discard <| talk.say Serve.Remote.handshake
+    discard <| talk.say (Serve.Remote.handshake client)
     let some hello ← answerTo talk unread 1 | return .error (← finish talk unread [])
     unless Serve.Remote.shook [hello] do
       return .error (← finish talk unread [hello])

@@ -44,7 +44,7 @@ The checkpoint round trip, which recovery rests on (`loadBytes_saveBytes_live`,
   expansion using validated dimensions. History row widths remain unrestricted:
   a resize legitimately preserves rows wider than the current screen.
 
-Format: `magic "LNGR" ++ version 4 ++ payload`. Bump the version on
+Format: `magic "LNGR" ++ version 5 ++ payload`. Bump the version on
 any layout change, and on any change in what a record's fields mean; old daemons refuse newer
 files (load = none), and a command then starts nothing over the file and keeps it
 (`Linger.App.Recovery.decide`), so a session is never lost to a format. A checkpoint is the
@@ -59,13 +59,19 @@ the labels as the session last had them, so a description it lacks is one nobody
 its user cleared. A record of an earlier version reads as it meant when it was written
 (`readFields`): one a tmux import made before a row had a description holds the import's labels
 and none, and it reads with the description today's import gives those labels
-(`importDescription`). A daemon that resumes it saves version 4, so a later clear lasts.
+(`importDescription`). A daemon that resumes it saves the current version, so a later clear
+lasts.
 
 The labels a record holds are the fields of the session's record since generic labels were
-removed: its description and the `tmux.` fields a tmux import records of its pane. The layout is
-the same, so the version stays 4: a record an older linger wrote may hold labels of any key,
-which load as they were written, and a resume restores only the record's own fields of them
-(`State.boot`, `recordField`), the description and the provenance.
+removed: its description and the `tmux.` fields a tmux import records of its pane. A record an
+older linger wrote may hold labels of any key, which load as they were written, and a resume
+restores only the record's own fields of them (`State.boot`, `recordField`).
+
+Version 5 keeps version 4's layout and changes what the labels mean once more: the record's own
+fields gain `started_by`, the name the session's starter gave (`Start.started`), which only a
+version 5 record holds as that. A label `started_by` in an earlier record is one a person set while
+labels were generic, which never named a starter, so it reads as no field (`readFields`,
+`older_record_unstarted`). A daemon that resumes such a record saves version 5, without it.
 -/
 
 namespace Linger.Session.Checkpoint
@@ -443,7 +449,10 @@ def rVt (version : Nat) : R Vt := fun l => do
 /-! ## The checkpoint record -/
 
 /-- On-disk magic: `"LNGR"` and the format version. What `save` writes. -/
-public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 4] -- "LNGR" v4
+public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 5] -- "LNGR" v5
+
+/-- Format version 4's tag, which `load` still reads and `save` never writes. -/
+def magicV4 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 4] -- "LNGR" v4
 
 /-- Format version 3's tag, which `load` still reads and `save` never writes. -/
 def magicV3 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 3] -- "LNGR" v3
@@ -459,7 +468,12 @@ Loading the record of a live state returns it with its parser quiesced (`load_sa
 def save (c : Ckpt Vt.Vt) : List UInt8 :=
   magic ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- The record format version 3 wrote: version 4's layout under its own tag. Never written; it
+/-- The record format version 4 wrote: version 5's layout under its own tag. Never written; it
+states what an old checkpoint is (`load_saveV4_live`). -/
+def saveV4 (c : Ckpt Vt.Vt) : List UInt8 :=
+  magicV4 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
+
+/-- The record format version 3 wrote: version 5's layout under its own tag. Never written; it
 states what an old checkpoint is (`load_saveV3_live`). -/
 def saveV3 (c : Ckpt Vt.Vt) : List UInt8 :=
   magicV3 ++ wVt c.vt 3 ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
@@ -474,7 +488,7 @@ the stashed screen. Never written; it states what an old checkpoint is (`load_sa
 def saveV1 (c : Ckpt Vt.Vt) : List UInt8 :=
   legacyMagic ++ wVt c.vt 1 ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- Strip the format tag, and say which format version it is: 4, 3, 2 or 1. A **named stage**
+/-- Strip the format tag, and say which format version it is: 5, 4, 3, 2 or 1. A **named stage**
 rather than the check inlined in `load`: with the decision inline, `load_save`'s round-trip
 proof carries it through the whole parser chain and times out at two million heartbeats,
 where naming it gives the round trip one rewrite (`stripMagic_magic`) and needs no raise at
@@ -482,22 +496,30 @@ all. Measured both ways — the AGENTS.md rule to design code for provability, o
 possible thing. -/
 def stripMagic (l : List UInt8) : Option (Nat × List UInt8) :=
   match magic.isPrefixOf? l with
-  | some rest => some (4, rest)
+  | some rest => some (5, rest)
   | none =>
-    match magicV3.isPrefixOf? l with
-    | some rest => some (3, rest)
+    match magicV4.isPrefixOf? l with
+    | some rest => some (4, rest)
     | none =>
-      match magicV2.isPrefixOf? l with
-      | some rest => some (2, rest)
-      | none => (legacyMagic.isPrefixOf? l).map (1, ·)
+      match magicV3.isPrefixOf? l with
+      | some rest => some (3, rest)
+      | none =>
+        match magicV2.isPrefixOf? l with
+        | some rest => some (2, rest)
+        | none => (legacyMagic.isPrefixOf? l).map (1, ·)
 
-/-- The fields a record of format `version` holds, as they meant when it was written. Version 4
-records them as the session last had them. An earlier record that has no description reads with
-the description the import gives its labels, none for a session no import made: an import before
-a row had a description gave none, and no earlier format tells a cleared description from one
-never given. -/
+/-- The fields a record of format `version` holds, as they meant when it was written. Version 5
+records them as the session last had them, its starter among them. A record before version 5 holds
+no starter: a label `started_by` there is one a person set while labels were generic, and it reads
+as no field. A record before version 4 that has no description reads with the description that
+the tmux import gives its labels, none for a session no import made: an import before a row had
+a description gave none, and no earlier format tells a cleared description from one never given.
+-/
 def readFields (version : Nat) (labels : List (String × String)) : List (String × String) :=
-  if version < 4 && (labels.lookup "description").isNone then labels ++ importDescription labels
+  if version < 5 then
+    let kept := labels.filter (·.1 != "started_by")
+    if version < 4 && (kept.lookup "description").isNone then kept ++ importDescription kept
+    else kept
   else labels
 
 /-- Total: any byte list either parses fully or is `none`. Trailing
@@ -838,14 +860,17 @@ def prefixB : List UInt8 → ByteArray → Nat → Option Nat
 /-- `stripMagic` on a byte array: the position after the tag, and which format version it is. -/
 def stripMagicB (b : ByteArray) : Option (Nat × Nat) :=
   match prefixB magic b 0 with
-  | some i => some (4, i)
+  | some i => some (5, i)
   | none =>
-    match prefixB magicV3 b 0 with
-    | some i => some (3, i)
+    match prefixB magicV4 b 0 with
+    | some i => some (4, i)
     | none =>
-      match prefixB magicV2 b 0 with
-      | some i => some (2, i)
-      | none => (prefixB legacyMagic b 0).map (1, ·)
+      match prefixB magicV3 b 0 with
+      | some i => some (3, i)
+      | none =>
+        match prefixB magicV2 b 0 with
+        | some i => some (2, i)
+        | none => (prefixB legacyMagic b 0).map (1, ·)
 
 /-- `load` on a byte array (`loadBytes_eq`): the same tag check, the same reader chain, and
 the same refusal of unread trailing bytes. -/

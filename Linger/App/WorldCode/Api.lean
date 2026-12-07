@@ -109,11 +109,15 @@ structure Tty where
   view : (name : String) → Terminal.Vt.Vt → (hold : Bool) → IO Client.Outcome
 
 /-- Where and how the API works: the namespace its sessions live in, the linger executable that
-runs their daemons, the source of saved sessions, the remote hosts it may reach, and where what a
-command says as it goes goes. -/
+runs their daemons, who asks, the source of saved sessions, the remote hosts it may reach, and
+where what a command says as it goes goes. -/
 structure Env where
   /-- The namespace: its sockets' directory and its state's. -/
   dirs : Paths.Dirs
+  /-- Who asks: the name a session a request starts records as its starter (`Start.started`),
+  here or at a host, `cli` for the command line and the name a client of `serve` gave; clean text
+  (`Serve.ClientName`), as a host's `serve` takes it. -/
+  client : String
   /-- The linger executable that runs a session's daemon, and the image an upgrade carries a
   session over to. -/
   exe : String
@@ -160,14 +164,15 @@ private def say (env : Env) (text : String) : IO Unit := env.say { text }
 /-- Say `text` on a terminal just handed back. -/
 private def sayFresh (env : Env) (text : String) : IO Unit := env.say { text, fresh := true }
 
-/-- Start `name`'s daemon detached, running `Env.exe` as `__daemon name cwd cmd...`, in this
-namespace (`Paths.childArgs`), with its output appended to `Paths.logPath`. Returns the daemon's
-pid once that program has started, without waiting for it to listen; `connectUpsert` waits for
-the socket. -/
+/-- Start `name`'s daemon detached, running `Env.exe` as `__daemon id name cwd client cmd...`, in
+this namespace (`Paths.childArgs`), with its output appended to `Paths.logPath`, for the client
+`Env.client`. Returns the daemon's pid once that program has started, without waiting for it to
+listen; `connectUpsert` waits for the socket. -/
 private def spawnDaemon (env : Env) (s : Names.Ref) (cwd : String) (cmd : List String) :
     IO UInt32 := do
   let log ← Paths.logPath s.id
-  spawnDetached env.exe ((← Paths.childArgs) ++ ["__daemon", s.id, s.name, cwd] ++ cmd).toArray log
+  spawnDetached env.exe
+      ((← Paths.childArgs) ++ ["__daemon", s.id, s.name, cwd, env.client] ++ cmd).toArray log
 
 /-- How long `connectUpsert` waits for the socket whether or not the daemon it spawned
 still lives: a concurrent start whose daemon lost the name to another one still loading
@@ -264,14 +269,15 @@ private def daemonRequest (report : String) : IO Daemon.Request := do
   return { take, tell }
 
 /-- The daemon of the session `name`, with ID `id`, its program `cmd` run in `cwd`, as `__daemon`
-runs it. -/
-def serveDaemon (id name cwd : String) (cmd : List String) : IO Unit := do
+runs it for the client `client`. -/
+def serveDaemon (id name cwd client : String) (cmd : List String) : IO Unit := do
   Daemon.serve id name cwd cmd (← Resume.saver id) (Resume.dropCkpt id) (recoverFor { name, id })
-      (recordFile id)
+      (recordFile id) client
 
-/-- The daemon `start` began. It reports what it did once, and a failure before that is reported
-too: as `running` when a live session took the name first, else as linger's own failure. -/
-def serveStart (report id name cwd : String) (argv : List String) : IO Unit := do
+/-- The daemon `start` began for the client `client`. It reports what it did once, and a failure
+before that is reported too: as `running` when a live session took the name first, else as
+linger's own failure. -/
+def serveStart (report id name cwd client : String) (argv : List String) : IO Unit := do
   let req ← daemonRequest report
   let told ← IO.mkRef false
   let tell (r : Linger.Session.Start.Report) : IO Unit := do
@@ -279,7 +285,7 @@ def serveStart (report id name cwd : String) (argv : List String) : IO Unit := d
     req.tell r
   try
     Daemon.serve id name cwd argv (← Resume.saver id) (Resume.dropCkpt id) (recoverFor { name, id })
-        (recordFile id) (some { req with tell })
+        (recordFile id) client (some { req with tell })
   catch err =>
     unless ← told.get do
       match ← Client.connect id with
@@ -429,11 +435,13 @@ private def cmdStart (env : Env) (s : Names.Ref) (argv : List String) : IO Found
     let report ← Paths.startReportPath s.id s!"{← getpid}-{← IO.rand 0 0xFFFFFFFF}"
     let cwd := (← IO.Process.getCurrentDir).toString
     let log ← Paths.logPath s.id
-    let pid ← beginRequest env report log (["__start", report, s.id, s.name, cwd] ++ argv)
+    let pid ←
+      beginRequest env report log (["__start", report, s.id, s.name, cwd, env.client] ++ argv)
     startStatus env s log (← awaitReport pid report)
 
-/-- The daemon `resume` began: `serveStart`'s, running only a saved session's program again. -/
-def serveResume (report id name cwd : String) : IO Unit := do
+/-- The daemon `resume` began for the client `client`: `serveStart`'s, running only a saved
+session's program again, which keeps the fields it saved. -/
+def serveResume (report id name cwd client : String) : IO Unit := do
   let req ← daemonRequest report
   let told ← IO.mkRef false
   let tell (r : Linger.Session.Start.Report) : IO Unit := do
@@ -441,7 +449,7 @@ def serveResume (report id name cwd : String) : IO Unit := do
     req.tell r
   try
     Daemon.serve id name cwd [] (← Resume.saver id) (Resume.dropCkpt id) (recoverFor { name, id })
-        (recordFile id) (some { req with tell }) (resume := true)
+        (recordFile id) client (some { req with tell }) (resume := true)
   catch err =>
     unless ← told.get do
       match ← Client.connect id with
@@ -541,7 +549,7 @@ private def cmdResume (env : Env) (s : Names.Ref) : IO Found := do
     let report ← Paths.startReportPath s.id s!"{← getpid}-{← IO.rand 0 0xFFFFFFFF}"
     let cwd := (← IO.Process.getCurrentDir).toString
     let log ← Paths.logPath s.id
-    let pid ← beginRequest env report log ["__resume", report, s.id, s.name, cwd]
+    let pid ← beginRequest env report log ["__resume", report, s.id, s.name, cwd, env.client]
     resumeStatus env s log (← awaitReport pid report)
 
 /-- The answer of an attach whose daemon ended without listening, when the name's checkpoint
@@ -637,6 +645,8 @@ private inductive Listed where
   | refused
   /-- It wrote lines that are not canonical JSON, the first for this reason, and none linger reads. -/
   | unread (why : String)
+  /-- It answered `initialize` with a welcome this linger does not read, as another build does. -/
+  | unwelcomed
 
 /-- Four transport commands at most share a three-second command deadline, the bounded wait
 linger keeps whatever the transport: a transport's own keepalives alone cannot bound a remote
@@ -647,7 +657,8 @@ Each host's answer, in host order, is the records, the refusal, or `none`; stop 
 remaining group. Signal waiters let a cancelled chooser's listing retire the transports' isolated
 groups: a watched signal that comes before the waiters stop, even while the groups are retired,
 ends the listing, which answers with the first that came (`Watched.came`). -/
-private def listRemotes (hosts : Array (String × Linger.Target.Remote.Transport)) :
+private def listRemotes (client : String)
+    (hosts : Array (String × Linger.Target.Remote.Transport)) :
     IO (Except UInt8 (Array (Option Listed))) := do
   let signals ← IO.mkRef (#[] : Array (Std.Async.Signal.Waiter × Std.Async.AsyncTask Int))
   let jobs ← IO.mkRef (#[] : Array (Nat × IO.Ref (Option Command.Job)))
@@ -681,7 +692,7 @@ private def listRemotes (hosts : Array (String × Linger.Target.Remote.Transport
                   (some
                     (←
                       Command.startFeeding cmd args.toArray
-                          (Serve.Remote.lines "sessions/list"
+                          (Serve.Remote.lines client "sessions/list"
                               (ExactJSON.toValue ({ names? := none } : Serve.Listed))).toUTF8))
           catch _ =>
             pure ()
@@ -707,7 +718,8 @@ private def listRemotes (hosts : Array (String × Linger.Target.Remote.Transport
                 | some why =>
                   outputs := outputs.set! index (some (.unread why))
                 | none =>
-                  pure ()
+                  if Serve.Remote.unwelcomed messages then
+                    outputs := outputs.set! index (some .unwelcomed)
           catch _ =>
             pure ()
           if (← pending.get).isSome then
@@ -779,14 +791,15 @@ private def hearInfo (fd : UInt32) : IO (Except IO.Error (List (String × String
   (Inventory.readInfo fd (some ((← monotonicMs) + Client.replySilenceMs.toNatClampNeg))).toBaseIO
 
 /-- Attach over `fd` once its daemon has said, in `heard`, its `info` answer on `fd`, that it
-speaks this version's protocol (`Wire.admits`), on the terminal `Env.tty` gives, or else on this
-process's, as the attach client does. Otherwise close `fd`, say which session and which
-level its daemon reported, and find `refused`: a daemon an older linger started refuses this
-version's attach as a message it does not know, one from before the level was reported drops it
-without a reply, and one that does not answer would leave the attach waiting for the detach key. -/
+speaks this version's wire protocol (`Wire.admits`), its `wire` level, on the terminal `Env.tty`
+gives, or else on this process's, as the attach client does. Otherwise close `fd`, say which
+session and which level its daemon reported, and find `refused`: a daemon an older linger started
+refuses this version's attach as a message it does not know, one that reports no `wire` level, as
+a linger from before it was named so does, may not read it, and one that does not answer would
+leave the attach waiting for the detach key. -/
 private def attachHeard (env : Env) (name : String) (fd : UInt32) (mode : Linger.Session.Mode)
     (heard : Except IO.Error (List (String × String))) : IO (Except Found Client.Outcome) := do
-  let level := (heard.toOption.bind (·.lookup "protocol")).bind String.toNat?
+  let level := (heard.toOption.bind (·.lookup "wire")).bind String.toNat?
   if Linger.Session.Wire.admits level then
     match env.tty with
     | some tty =>
@@ -796,16 +809,16 @@ private def attachHeard (env : Env) (name : String) (fd : UInt32) (mode : Linger
   close fd
   match heard, level with
   | .error why, _ =>
-    say env s!"session '{name}' did not say which protocol it speaks ({why})"
+    say env s!"session '{name}' did not say which wire level it speaks ({why})"
   | .ok _, some level =>
     let which := if level < Linger.Session.Wire.protocol then "an older" else "a newer"
     say env
-        s!"session '{name}' was started by {which} linger (protocol {level}); restart it, or \
+        s!"session '{name}' was started by {which} linger (wire {level}); restart it, or \
           attach with that linger"
   | .ok _, none =>
     say env
-        s!"session '{name}' was started by an older linger (no protocol level); restart it, or \
-          attach with that linger"
+        s!"session '{name}' was started by an older linger (no wire level); upgrade it with \
+          linger upgrade {name}, restart it, or attach with that linger"
   return .error .refused
 
 /-- Ask the daemon of `s` to replace its image with this binary, `Env.exe`, which carries the
@@ -865,7 +878,7 @@ private def watchConnect (env : Env) (s : Names.Ref) :
       return none
   let heard ←
     (Inventory.readInfo fd (some ((← monotonicMs) + Client.replySilenceMs.toNatClampNeg))).toBaseIO
-  let level := (heard.toOption.bind (·.lookup "protocol")).bind String.toNat?
+  let level := (heard.toOption.bind (·.lookup "wire")).bind String.toNat?
   if Linger.Session.Wire.admits level then
     if let .ok fields := heard then
       return some (fd, fields)
@@ -1073,13 +1086,21 @@ private def remoteUnread (host why : String) : String :=
   s!"{Linger.Target.Remote.scrub host} runs a linger whose serve does not write canonical JSON \
     ({Linger.Target.Remote.scrub why}); install a current linger there"
 
+/-- What linger says of a host whose `serve` answered `initialize` with a welcome it does not read
+(`Serve.Remote.unwelcomed`), as another build of linger does, one from before its build was in
+the welcome among them: the one refusal, which tells what to do. -/
+private def remoteUnwelcomed (host : String) : String :=
+  s!"{Linger.Target.Remote.scrub host} runs another build of linger, whose serve's welcome this \
+    one does not read; run the same build on both"
+
 /-- The rows of `ls`: local rows, then each remote host's rows named `name@host`, then the rows of
 the latest tmux-resurrect save's panes no record names (`Source.rows`). A host's rows are the
 records its `sessions/list` returned (`Serve.Remote.rows`); they keep only name, command, state and
 status, as the host's linger reports them. A host that does not answer within the bounded wait is
 one record, its `host` with the status `?` no answer gives, which the terminal listing names
-`@host`, and one that refused `serve` is that record with its `reason`, which linger also says.
-Finds `stopped`, with the signal, when a signal stops it while it queries remote hosts. -/
+`@host`, and one that refused `serve`, wrote other JSON or welcomed as another build does is that
+record with its `reason`, which linger also says. Finds `stopped`, with the signal, when a signal
+stops it while it queries remote hosts. -/
 private def cmdList (env : Env) (porcelain : Bool)
     (remotes : List (String × Linger.Target.Remote.Transport)) : IO Reply := do
   let (locals, remote) ←
@@ -1089,7 +1110,7 @@ private def cmdList (env : Env) (porcelain : Bool)
       do
         let task ← IO.asTask localRows Task.Priority.dedicated
         try
-          let remote ← listRemotes remotes.toArray
+          let remote ← listRemotes env.client remotes.toArray
           let locals ← IO.ofExcept (← IO.wait task)
           pure (locals, remote)
         finally
@@ -1129,6 +1150,14 @@ private def cmdList (env : Env) (porcelain : Bool)
                 Linger.Display.Listing.statusFields
                   (Linger.Display.Status.classify { known := false }) ++
               [("reason", remoteUnread host why)]]
+    | some .unwelcomed =>
+      say env (remoteUnwelcomed host)
+      rows :=
+        rows ++
+          [("host", host) ::
+                Linger.Display.Listing.statusFields
+                  (Linger.Display.Status.classify { known := false }) ++
+              [("reason", remoteUnwelcomed host)]]
   let records : Linger.Session.Records :=
     { sockets := (← Paths.listSocketNames).map (·.name),
       checkpoints := (← Paths.listCkptNames).map (·.name),
@@ -1158,8 +1187,9 @@ private def remoteShown (request : Request) (host : String) (shows : Serve.Shows
 /-- **What a request at a remote session finds and shows**, of what its host's `serve` told it: the
 host's answer, as it gave it (`Serve.Remote.found`), what the host said said as its host's
 (`Serve.Remote.said`), and what the request shows of its result (`remoteShown`). A host that
-refused `serve` is refused with the one refusal that says what to do (`remoteRefusal`), and one
-that answered nothing linger reads is refused, saying what its transport wrote. -/
+refused `serve`, wrote other JSON or welcomed as another build does is refused with the one
+refusal that says what to do (`remoteRefusal`, `remoteUnread`, `remoteUnwelcomed`), and one that
+answered nothing linger reads is refused, saying what its transport wrote. -/
 private def remoteReply (env : Env) (request : Request) (host : String)
     (asked : Linger.App.Remote.Asked) : IO Reply := do
   match asked.heard with
@@ -1173,6 +1203,9 @@ private def remoteReply (env : Env) (request : Request) (host : String)
   | .silent =>
     if let some why := asked.unread then
       say env (remoteUnread host why)
+      return { found := .refused }
+    if asked.unwelcomed then
+      say env (remoteUnwelcomed host)
       return { found := .refused }
     for line in asked.errors do
       say env s!"{Linger.Target.Remote.scrub host}: {line}"
@@ -1188,7 +1221,7 @@ what the host answered of the attach, but `stopped` when a signal stopped it her
 private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Target.Remote.Transport)
     (readOnly : Bool) (name host : String) (command : List String) : IO Found := do
   let target := s!"{name}@{host}"
-  match ← Linger.App.Remote.bridge transport remote.terminal name command with
+  match ← Linger.App.Remote.bridge transport remote.terminal env.client name command with
   | .error asked =>
     return (← remoteReply env (.attach readOnly target command) host asked).found
   | .ok bridge =>
@@ -1232,11 +1265,12 @@ private def remoteRequest (env : Env) (request : Request) (name host : String) :
     return { found := ← remoteAttach env remote transport readOnly name host command }
   | .send _ .stdin, none =>
     remoteReply env request host
-        (← Linger.App.Remote.stream transport remote.terminal name (read stdinFd 65536))
+        (← Linger.App.Remote.stream transport remote.terminal env.client name (read stdinFd 65536))
   | _, input =>
     match Serve.Remote.call request name ((input.map (·.toList)).getD []) with
     | some (method, params) =>
-      remoteReply env request host (← Linger.App.Remote.ask transport remote.terminal method params)
+      remoteReply env request host
+          (← Linger.App.Remote.ask transport remote.terminal env.client method params)
     | none =>
       say env s!"no method of linger serve performs this on '{Linger.Target.Remote.scrub host}'"
       return { found := .invalid }

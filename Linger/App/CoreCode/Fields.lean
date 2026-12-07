@@ -14,7 +14,9 @@ it writes and what the operating system reports of its terminal, or linger (`fie
 program's fields a listing reports are readings of what the session keeps of it (`Session.Owned`),
 which only their sources change (`step_owned`). The name is the one field the user owns, which
 `rename` writes: it says what the session is. A description an older linger saved is linger's to
-keep, read only, and shows where the program's title would while the program sets none. -/
+keep, read only, and shows where the program's title would while the program sets none. The name
+the session's starter gave, `started_by`, is a fact of its start, which linger writes once, when
+the session starts new, and keeps. -/
 
 namespace Linger.App.Fields
 
@@ -64,7 +66,9 @@ def table : List Field :=
       role := "whether the program said it is ready" },
     { key := "login", kind := .machine, owner := .linger,
       role := "whether the foreground program is the login shell" },
-    { key := "protocol", kind := .machine, owner := .linger,
-      role := "the protocol level the daemon speaks" }]
+    { key := "wire", kind := .machine, owner := .linger,
+      role := "the wire protocol level the daemon speaks" },
+    { key := "started_by", kind := .machine, owner := .linger,
+      role := "the name the session's starter gave" }]
 
 end Linger.App.Fields

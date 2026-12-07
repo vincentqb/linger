@@ -17,6 +17,7 @@ import Linger.Session.WorldCode.Paths
 import Linger.Session.WorldCode.Names
 import Linger.Import.CoreCode.Resurrect
 import Linger.Session.CoreCode.Checkpoint
+import Linger.Session.CoreCode.Build
 import Linger.Import.Suites.Recipes
 import Std.Sync.Mutex
 
@@ -707,6 +708,14 @@ private def usageChecks (e : Env) : IO Unit := do
           has out "sockets: " &&
           has out "state: " &&
           extraRc == 2
+  check e "version line"
+      "linger --version's first line is what linger is: linger, its version, build and this binary's build, serve and the protocol version serve speaks"
+      fun f => do
+      let (rc, out, _) ← f.piped #[Linger.App.Commands.versionOption]
+      let first := ((out.splitOn "\n").headD "")
+      return rc == 0 && first == Linger.App.Commands.versionLine &&
+          first ==
+            s!"linger {Terminal.Mediation.versionNumber} build {Linger.Session.Build.number} serve {Linger.App.Serve.protocolVersion}"
   check e "removed"
       "a word no command has, a removed one's included, gets the ordinary usage error and says nothing of what it was"
       fun f => do

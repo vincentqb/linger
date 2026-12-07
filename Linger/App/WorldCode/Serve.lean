@@ -122,9 +122,9 @@ private def askWatcher (key : Id) : Std.AtomicT Shared IO Unit := do
     pure ()
 
 /-- Step the connection with `ev`, queue what the step writes, wake the watcher of each watch the
-step closed, and give back what it performs. -/
+step closed, and give back what it performs, each with the client it performs it as. -/
 private def stepShared (ev : Event) :
-    Std.AtomicT Shared IO (List (Id × String × Api.Request × List UInt8)) := do
+    Std.AtomicT Shared IO (List (Id × String × Api.Request × List UInt8 × String)) := do
   let shared ← get
   let (state, effects) := step shared.state ev
   let sent : List Outgoing :=
@@ -150,7 +150,7 @@ private def stepShared (ev : Event) :
       askWatcher key
   return effects.filterMap fun (effect : Effect) =>
       match effect with
-      | .perform id method request bytes => some (id, method, request, bytes)
+      | .perform id method request bytes client => some (id, method, request, bytes, client)
       | .send _ | .relay .. => none
 
 /-- What a result shows of what a request shows, of how a session it found ended (`endingRecord`)
@@ -565,12 +565,14 @@ private def followAttach (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.C
             following := s.following - 1 }
   wake.notifyAll
 
-/-- Perform a request as the command line does, with `bytes` for its standard input and what it
+/-- Perform a request as the command line does but as the client `client`, whose name a session it
+starts records as its starter (`Api.Env.client`), with `bytes` for its standard input and what it
 says kept for its result, and queue its result: the answer it found, what it shows, how a
 session it found ended, and what it said. A `sessions/subscribe`'s listing is the table its
 subscriber first holds, and starts the sampler when none runs. -/
 private def answer (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
-    (method : String) (request : Api.Request) (bytes : List UInt8) : IO Unit := do
+    (method : String) (request : Api.Request) (bytes : List UInt8) (client : String) : IO Unit := do
+  let env := { env with client }
   if method = "session/screen" ∨ method = "session/history" then
     followWatch env conn wake id method request
     return
@@ -638,8 +640,8 @@ def run (env : Api.Env) : IO Api.Found := do
                       inFlight := s.inFlight + performs.length, relays := [] }
                 return (performs, relays))
         wake.notifyAll
-        for (id, method, request, bytes) in performs do
-          discard <| IO.asTask (answer env conn wake id method request bytes) .dedicated
+        for (id, method, request, bytes, client) in performs do
+          discard <| IO.asTask (answer env conn wake id method request bytes client) .dedicated
         -- an attach's keys and size, in order, on the connection its attach keeps open for them
         for (fd, messages) in relays do
           try

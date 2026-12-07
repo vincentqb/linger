@@ -829,7 +829,7 @@ for tie in \
   printf '%s\n' "$serve_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "a watch looks or attaches otherwise than through its renderer and its checked connection: $tie"
 done
-tie='let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "protocol"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]Wire[.]admits level then if let [.]ok fields := heard then return some [(]fd, fields[)] close fd'
+tie='let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "wire"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]Wire[.]admits level then if let [.]ok fields := heard then return some [(]fd, fields[)] close fd'
 printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
   || fail "a watch's connection bypasses its daemon's protocol level (Wire.admits): $tie"
 [ "$(code_count 'Client[.]sendMsg fd [(][.]attach' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
@@ -840,7 +840,7 @@ printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$COD
 # the refusals against older daemons' answers and against silence.
 for tie in \
   'private def hearInfo [(]fd : UInt32[)] : IO [(]Except IO[.]Error [(]List [(]String × String[)][)][)] := do [(]Inventory[.]readInfo fd [(]some [(][(]← monotonicMs[)] [+] Client[.]replySilenceMs[.]toNatClampNeg[)][)][)][.]toBaseIO' \
-  'let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "protocol"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]Wire[.]admits level then match env[.]tty with [|] some tty => return [.]ok [(]← tty[.]attach name fd mode[)] [|] none => return [.]ok [(]← Client[.]attach name fd [(]attentionSample name[)] [(]mode == [.]readOnly[)][)] close fd'; do
+  'let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "wire"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]Wire[.]admits level then match env[.]tty with [|] some tty => return [.]ok [(]← tty[.]attach name fd mode[)] [|] none => return [.]ok [(]← Client[.]attach name fd [(]attentionSample name[)] [(]mode == [.]readOnly[)][)] close fd'; do
   printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "an attach bypasses its daemon's protocol level (Wire.admits): $tie"
 done
@@ -910,10 +910,10 @@ for tie in \
   'for signal in [[]Std[.]Async[.]Signal[.]sigterm, [.]sigint, [.]sighup[]] do let waiter ← Std[.]Async[.]Signal[.]Waiter[.]mk signal true try let task ← waiter[.]wait signals[.]modify [(]·[.]push [(]waiter, task[)][)] catch e => waiter[.]stop throw e let deadline := [(]← monotonicMs[)] [+] remoteQueryTimeoutMs' \
   'while next < hosts[.]size [|][|] ![(]← jobs[.]get[)][.]isEmpty do if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Watched[)][.]came then return [.]error signal if [(]← monotonicMs[)] ≥ deadline then break' \
   'while next < hosts[.]size && [(]← jobs[.]get[)][.]size < remoteQueryLimit && [(]← monotonicMs[)] < deadline do' \
-  'if let cmd :: args := Linger[.]Target[.]Remote[.]argv hosts[[]index[]]![.]2 then pending[.]set [(]some [(]← Command[.]startFeeding cmd args[.]toArray [(]Serve[.]Remote[.]lines "sessions/list" [(]ExactJSON[.]toValue [(][{] names[?] := none [}] : Serve[.]Listed[)][)][)][.]toUTF8[)][)]' \
+  'if let cmd :: args := Linger[.]Target[.]Remote[.]argv hosts[[]index[]]![.]2 then pending[.]set [(]some [(]← Command[.]startFeeding cmd args[.]toArray [(]Serve[.]Remote[.]lines client "sessions/list" [(]ExactJSON[.]toValue [(][{] names[?] := none [}] : Serve[.]Listed[)][)][)][.]toUTF8[)][)]' \
   'let messages := read[.]filterMap [(]·[.]toOption[)] match Serve[.]Remote[.]heard messages output[.]exitCode with [|] [.]answered [.]done shows => if let some records := shows[.]records[?] then outputs := outputs[.]set! index [(]some [(][.]records records[)][)] [|] [.]refused => outputs := outputs[.]set! index [(]some [.]refused[)]' \
   'finally for [(]_, pending[)] in ← jobs[.]get do try Command[.]stop pending catch _ => pure [(][)] for [(]waiter, _[)] in ← signals[.]get do waiter[.]stop if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Watched[)][.]came then return [.]error signal return [.]ok listed' \
-  'let task ← IO[.]asTask localRows Task[.]Priority[.]dedicated try let remote ← listRemotes remotes[.]toArray let locals ← IO[.]ofExcept [(]← IO[.]wait task[)] pure [(]locals, remote[)] finally discard <[|] IO[.]wait task'; do
+  'let task ← IO[.]asTask localRows Task[.]Priority[.]dedicated try let remote ← listRemotes env[.]client remotes[.]toArray let locals ← IO[.]ofExcept [(]← IO[.]wait task[)] pure [(]locals, remote[)] finally discard <[|] IO[.]wait task'; do
   printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "discovery lost its bounded task or process ownership: $tie"
 done
@@ -1204,17 +1204,19 @@ printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])let [(]prog, args[)] := Sta
 # the world claim `Spawn.Runs`, which its check and the agent and resume suites test), and starts
 # without what `Start.reset` resets (`start_clean`, over the world claim `Spawn.Clean`, which its
 # check and the agent suite test); a program that cannot start reports `Start.failureStatus`
-# (`failureStatus_exact`); and `info` reports the start as `Start.metadata` says
-# (`metadata_dirs`). The daemon asks the operating system with exactly these.
+# (`failureStatus_exact`); `info` reports the start as `Start.metadata` says
+# (`metadata_dirs`); and a session started new holds its starter's name as `Start.started` gives
+# it, a resumed one the fields it saved (`started_by_kept`). The daemon asks the operating system
+# with exactly these.
 for tie in \
   'trySpawnPty [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]colCount[)][)] [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]rowCount[)][)] cwd prog args [(][(]Start[.]environment id notifyPath [(]← environNames[)][.]toList[)][.]toArray[.]map fun [|] [(]key, some value[)] => s!"[{]key[}]=[{]value[}]" [|] [(]key, none[)] => key[)] [(]resetOf Start[.]reset[)]' \
   'private def resetOf [(]reset : Linger[.]Session[.]Spawn[.]Reset[)] : SpawnReset := [{] dispositions := reset[.]dispositions, mask := reset[.]mask, descriptors := reset[.]descriptors [}]' \
   'req[.]tell [(][.]failed [(]Start[.]failureStatus failure[)] why[.]toUTF8[.]toList[)]' \
   'private def failureOf : SpawnFailure → Linger[.]Session[.]Spawn[.]Failure [|] [.]directory why => [.]directory why [|] [.]notFound why => [.]notFound why [|] [.]notRunnable why => [.]notRunnable why' \
   'if let [.]error reported := spawned then record[.]restore previous let failure := failureOf reported' \
-  'State[.]boot vt0 [(][(]restore[.]map [(]·[.]2[)][)][.]getD [[][]][)] [(]Start[.]metadata name [(]toString pid[)] [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)][)]'; do
+  'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Start[.]started client let st := State[.]boot vt0 fields [(]Start[.]metadata name [(]toString pid[)] [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)][)]'; do
   printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
-    || fail "a session starts outside Start.environment, Start.reset, Start.failureStatus or Start.metadata: $tie"
+    || fail "a session starts outside Start.environment, Start.reset, Start.failureStatus, Start.metadata or Start.started: $tie"
 done
 # A session's end sends its program's process group, at once, and the rest of its terminal
 # session the signals of `Session.ending`, SIGHUP and then SIGKILL at the grace (`ending_clean`,
@@ -1384,11 +1386,11 @@ for tie in \
   'let interactive := request[.]op == [.]attach && env[.]tty[.]isNone if interactive && [(]![(]← stdinIsTty[)] [|][|] ![(]← [(]← IO[.]getStdout[)][.]isTty[)][)] then' \
   'let transport := Linger[.]Target[.]Remote[.]transportFor [(]← remote[.]config[)] host match request, env[.]input with' \
   '[|] [.]attach readOnly _ command, _ => return [{] found := ← remoteAttach env remote transport readOnly name host command [}]' \
-  '[|] [.]send _ [.]stdin, none => remoteReply env request host [(]← Linger[.]App[.]Remote[.]stream transport remote[.]terminal name [(]read stdinFd 65536[)][)]' \
-  '[|] _, input => match Serve[.]Remote[.]call request name [(][(]input[.]map [(]·[.]toList[)][)][.]getD [[][]][)] with [|] some [(]method, params[)] => remoteReply env request host [(]← Linger[.]App[.]Remote[.]ask transport remote[.]terminal method params[)]' \
+  '[|] [.]send _ [.]stdin, none => remoteReply env request host [(]← Linger[.]App[.]Remote[.]stream transport remote[.]terminal env[.]client name [(]read stdinFd 65536[)][)]' \
+  '[|] _, input => match Serve[.]Remote[.]call request name [(][(]input[.]map [(]·[.]toList[)][)][.]getD [[][]][)] with [|] some [(]method, params[)] => remoteReply env request host [(]← Linger[.]App[.]Remote[.]ask transport remote[.]terminal env[.]client method params[)]' \
   '[|] [.]answered answer shows => for line in Serve[.]Remote[.]said host shows do say env line return [{] found := Serve[.]Remote[.]found answer shows, shown := remoteShown request host shows [}]' \
   '[|] [.]refused => say env [(]remoteRefusal host[)] return [{] found := [.]refused [}]' \
-  'match ← Linger[.]App[.]Remote[.]bridge transport remote[.]terminal name command with' \
+  'match ← Linger[.]App[.]Remote[.]bridge transport remote[.]terminal env[.]client name command with' \
   'match env[.]tty with [|] some tty => tty[.]attach target bridge[.]fd mode [|] none => Client[.]attach target bridge[.]fd [(]attentionSample target[)] readOnly catch err => discard bridge[.]join throw err let asked ← bridge[.]join' \
   'remote := some [{] config := remoteConfig, terminal := true [}],' \
   'let env := [{] env with serve := some [(]server [{] env with remote := some [{] config := remoteConfig [}] [}][)] [}]' \
@@ -1406,8 +1408,8 @@ done
 remote_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Remote.lean)"
 for tie in \
   'match Linger[.]Target[.]Remote[.]argv transport with [|] cmd :: args => return some [(]← Command[.]talk cmd args[.]toArray [(]isolated := !terminal[)][)]' \
-  'discard <[|] talk[.]say [(]Serve[.]Remote[.]lines method params[)] finish talk unread [[][]]' \
-  'return [{] heard := Serve[.]Remote[.]heard [(]before [+][+] rest[)] status, errors := errorLines [(]← talk[.]errors[)], unread := ← unread[.]get [}]' \
+  'discard <[|] talk[.]say [(]Serve[.]Remote[.]lines client method params[)] finish talk unread [[][]]' \
+  'return [{] heard := Serve[.]Remote[.]heard [(]before [+][+] rest[)] status, errors := errorLines [(]← talk[.]errors[)], unread := ← unread[.]get, unwelcomed := Serve[.]Remote[.]unwelcomed [(]before [+][+] rest[)] [}]' \
   'let some answered ← answerTo talk unread 2 [|] return ← finish talk unread [[]hello[]]' \
   'let frames := Serve[.]Remote[.]relay id message if !frames[.]isEmpty && !ended then tell lock ours frames' \
   'lock[.]atomically do try writeAll ours [(]ByteArray[.]mk [(]messages[.]flatMap Linger[.]Session[.]Wire[.]encode[)][.]toArray[)]' \
@@ -1526,8 +1528,8 @@ for tie in \
   'if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else pause 10' \
   'match Linger[.]Session[.]Start[.]answer [(]waited matches [.]took _[)] [(]waited matches [.]told [(]some [.]started[)][)], waited with [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
   'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] match Linger[.]Session[.]Start[.]answer [(]waited matches [.]took _[)] runs, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
-  'let pid ← beginRequest env report log [(][[]"__start", report, s[.]id, s[.]name, cwd[]] [+][+] argv[)] startStatus env s log [(]← awaitReport pid report[)]' \
-  'let pid ← beginRequest env report log [[]"__resume", report, s[.]id, s[.]name, cwd[]] resumeStatus env s log [(]← awaitReport pid report[)]'; do
+  'let pid ← beginRequest env report log [(][[]"__start", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] argv[)] startStatus env s log [(]← awaitReport pid report[)]' \
+  'let pid ← beginRequest env report log [[]"__resume", report, s[.]id, s[.]name, cwd, env[.]client[]] resumeStatus env s log [(]← awaitReport pid report[)]'; do
   printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "start or resume answered without its request's ticket: $tie"
 done
@@ -1891,12 +1893,12 @@ layout_bad="$( { git ls-files -- 'Linger/*.lean' | awk -F/ '{ print $3 "\t" $0 }
 # the target here is the `snake_case` claim names, which is what a reader would try to
 # look up. Two lists hold names cited but not declared in Lean here: claims a comment states
 # are absent, which must stay undeclared, and names from C, the Lean toolchain, GitHub or
-# ExactJSON, plus one lemma-name prefix. Every listed name must still be cited, so an extraction that
-# finds nothing fails too.
+# ExactJSON, the keys of a session's record, plus one lemma-name prefix. Every listed name must
+# still be cited, so an extraction that finds nothing fails too.
 cite_absent='mmap_id_gridAnsi sb_csiDispatch_any load_legacy_save save_no_legacy'
 cite_foreign="lean_chmod lean_io_process_get_pid pid_t tty_do_resize close_range \
   native_decide lean_exe workflow_dispatch org_ foldl_append sd_notify status_text codec_extTreeMap \
-  render_no_control"
+  render_no_control started_by"
 cite_scan() {                                # file:line:basename per backticked snake_case name
   git grep -noE '`[A-Za-z][A-Za-z0-9_.]*`' -- '*.lean' \
   | awk -F: '{ name = $3; gsub(/`/, "", name); base = name; sub(/.*[.]/, "", base)

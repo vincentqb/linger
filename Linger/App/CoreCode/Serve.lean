@@ -11,6 +11,7 @@ import Linger.Display.CoreCode.Listing
 import Linger.Target.CoreCode.Remote
 import Linger.Target.CoreCode.Name
 import Terminal.CoreCode.Mediation
+import Linger.Session.CoreCode.Build
 public import Terminal.CoreCode.Vt
 import Terminal.CoreCode.Render
 
@@ -22,7 +23,8 @@ public section
 output, one canonical JSON value a line, ExactJSON's (`Lines`, `decode`, `line`): a line that is
 not canonical gets error -32700, with ExactJSON's reason in its `data`, and changes nothing
 (`serve_refuses_uncanonical`). A connection is a state machine
-(`step`): it answers `initialize` with the version it chooses of those it speaks, and with an
+(`step`): it answers `initialize` with the version it chooses of those it speaks, linger's version
+and its build, keeping the name the client gave, which must be clean text (`ClientName`), and with an
 error any other request until the client says `initialized`; then each request of a method
 `methods` lists is the request of its command line (`Call.words`, `parse`), its params read exactly
 as their type (`exactly`), which the shell performs as the command line does and answers with its
@@ -38,8 +40,8 @@ namespace Linger.App.Serve
 
 /-- A connection's state: where its handshake stands, the subscription open, by the id of the
 request that opened it, the records its subscriber was last told and the latest a listing found,
-and the watches of sessions' terminals it holds, each under the id of the request that asked for
-it. -/
+the watches of sessions' terminals it holds, each under the id of the request that asked for
+it, and the name its client gave in `initialize`. -/
 structure StateRec where
   /-- Where the handshake stands. -/
   stage : Phase := .fresh
@@ -51,6 +53,8 @@ structure StateRec where
   latestRecords : Option (List Record) := none
   /-- The watches, each under the id of the request that asked for it. -/
   watches : List (Id × Watch) := []
+  /-- The name the client gave in `initialize`, once `initialize` took it; empty before. -/
+  clientName : String := ""
 
 /-- A connection's state. -/
 abbrev State : Type := StateRec
@@ -72,6 +76,19 @@ def State.latest (s : State) : Option (List Record) := s.latestRecords
 
 /-- What the connection holds for the watch with this id. -/
 def State.watching (s : State) (id : Id) : Option Watch := s.watches.lookup id
+
+/-- The name the client gave in `initialize`, as which the connection performs each request
+(`Effect.perform`), which only an `initialize` that takes it sets: a connection performs nothing
+before it, and a later `initialize` is refused. -/
+def State.client (s : State) : String := s.clientName
+
+/-- Whether a client's name is one `serve` takes (`ClientName`): at most `clientNameBytes` bytes in
+UTF-8, each character neither a C0 control, DEL nor a C1 control. -/
+def cleanName (name : String) : Bool :=
+  decide (name.toUTF8.size ≤ clientNameBytes) &&
+    name.toList.all fun c =>
+      decide (0x20 ≤ c.toNat) && c.toNat != 0x7F &&
+        !(decide (0x80 ≤ c.toNat) && decide (c.toNat < 0xA0))
 
 /-- The most watches a connection holds at once: a watch past them is refused. -/
 def maxWatches : Nat := 16
@@ -269,22 +286,23 @@ history, for `session/history`, or of a screen. -/
 def Watch.asking (method : String) : Watch :=
   if method = "session/attach" then .attaching else .asked (method = "session/history")
 
-/-- What a connection does with a request it performs: a `sessions/subscribe` opens its
-subscription, and a watch or an attach is asked for under its id, unless the connection holds
-`maxWatches` or a subscription under the id already, when it is refused. -/
-def performs (s : State) (id : Id) (method : String) (req : Api.Request) (bytes : List UInt8) :
-    State × List Effect :=
+/-- What a connection does with a request it performs as its client `client`: a
+`sessions/subscribe` opens its subscription, and a watch or an attach is asked for under its id,
+unless the connection holds `maxWatches` or a subscription under the id already, when it is
+refused. -/
+def performs (s : State) (id : Id) (method : String) (req : Api.Request) (bytes : List UInt8)
+    (client : String) : State × List Effect :=
   if method = "sessions/subscribe" then
     ({ s with
         open? := some id, toldRecords := none, latestRecords := none },
-      [.perform id method req bytes])
+      [.perform id method req bytes client])
   else
     if method = "session/screen" ∨ method = "session/history" ∨ method = "session/attach" then
       if s.watches.length < maxWatches ∧ s.subscription ≠ some id ∧ (s.watching id).isNone then
         ({ s with watches := s.watches ++ [(id, Watch.asking method)] },
-          [.perform id method req bytes])
+          [.perform id method req bytes client])
       else (s, [.send (.result id (result .refused {}))])
-    else (s, [.perform id method req bytes])
+    else (s, [.perform id method req bytes client])
 
 /-- Whether a request is part of an attach's conversation, which names the attach by its
 subscription: `session/input`, and `session/resize` or `session/detach` with a `subscription`,
@@ -335,10 +353,11 @@ def converse (s : State) (id : Id) (method : String) (params : ExactJSON.Value) 
       else (s, [.relay key messages, .send (.result id (result .done {}))])
     | _ => (s, [.send (.error (some id) (-32602) "no such subscription" (refusal))])
 
-/-- What a connection does with a request: `initialize` once, before anything else, then the
-methods `methods` lists, each performed as its command line's request (`parse`), a
-`sessions/subscribe` opening its subscription, a watch or an attach asked for, `sessions/unsubscribe`
-of an open one, and the requests of an attach's conversation (`converse`). -/
+/-- What a connection does with a request: `initialize` once, before anything else, keeping the
+name its client gave, when it is clean text, then the methods `methods` lists, each performed as
+its command line's request (`parse`) as the client, a `sessions/subscribe` opening its
+subscription, a watch or an attach asked for, `sessions/unsubscribe` of an open one, and the
+requests of an attach's conversation (`converse`). -/
 private def request (s : State) (id : Id) (method : String) (params : ExactJSON.Value) :
     State × List Effect :=
   if method = "initialize" then
@@ -346,17 +365,24 @@ private def request (s : State) (id : Id) (method : String) (params : ExactJSON.
     | .fresh =>
       match (exactly params : Option Initialize) with
       | some asked =>
-        if asked.protocolVersion ∈ versions then
-          ({ s with stage := .negotiated asked.protocolVersion },
-            [.send
-                (.result id
-                  (ExactJSON.toValue
-                    (Welcome.of asked.protocolVersion Terminal.Mediation.versionNumber)))])
+        if cleanName asked.clientInfo.name then
+          if asked.protocolVersion ∈ versions then
+            ({ s with
+                stage := .negotiated asked.protocolVersion, clientName := asked.clientInfo.name },
+              [.send
+                  (.result id
+                    (ExactJSON.toValue
+                      (Welcome.of asked.protocolVersion Terminal.Mediation.versionNumber
+                        Linger.Session.Build.number)))])
+          else
+            (s,
+              [.send
+                  (.error (some id) (-32602) "unsupported protocol version"
+                    (refusal { supported? := some versions }))])
         else
           (s,
             [.send
-                (.error (some id) (-32602) "unsupported protocol version"
-                  (refusal { supported? := some versions }))])
+                (.error (some id) (-32602) "invalid params" (refusal { reason? := some unclean }))])
       | none => (s, [.send (.error (some id) (-32602) "invalid params" (refusal))])
     | _ => (s, [.send (.error (some id) (-32600) "already initialized" (refusal))])
   else
@@ -368,7 +394,7 @@ private def request (s : State) (id : Id) (method : String) (params : ExactJSON.
         else
           if (methods.lookup method).isSome then
             match parse method params with
-            | some (req, bytes) => performs s id method req bytes
+            | some (req, bytes) => performs s id method req bytes s.client
             | none => (s, [.send (.error (some id) (-32602) "invalid params" (refusal))])
           else (s, [.send (.error (some id) (-32601) "method not found" (refusal))])
     | _ => (s, [.send (notInitialized id)])
@@ -707,20 +733,23 @@ def Remote.notification (method : String) (params : ExactJSON.Value) : String :=
         (.table #[("jsonrpc", .string "2.0"), ("method", .string method), ("params", params)])).push
     '\n'
 
-/-- The handshake linger writes a host's `serve`: `initialize`, request 1, asking for the version
-this linger speaks, and `initialized`. -/
-def Remote.handshake : String :=
+/-- The handshake linger writes a host's `serve` for the client `client`, whose request it calls
+there: `initialize`, request 1, asking for the version this linger speaks and giving the client's
+name, which a session the call starts there records as its starter, as a start here would, and
+`initialized`. -/
+def Remote.handshake (client : String) : String :=
   Remote.request 1 "initialize"
       (ExactJSON.toValue
-        ({ capabilities? := some {}, clientInfo? := some { name := "linger", version? := none },
-           protocolVersion := "1" } :
+        ({ capabilities? := some {}, clientInfo := { name := client, version? := none },
+           protocolVersion := protocolVersion } :
           Initialize)) ++
     Remote.notification "initialized" (ExactJSON.toValue ({} : NoParams))
 
-/-- **The lines linger writes a host's `serve` for a call**: the handshake, then the call, request
-2; then its standard input ends, and `serve` answers what it read and ends. -/
-def Remote.lines (method : String) (params : ExactJSON.Value) : String :=
-  Remote.handshake ++ Remote.request 2 method params
+/-- **The lines linger writes a host's `serve` for a call** of the client `client`: the
+handshake, then the call, request 2; then its standard input ends, and `serve` answers what it
+read and ends. -/
+def Remote.lines (client method : String) (params : ExactJSON.Value) : String :=
+  Remote.handshake client ++ Remote.request 2 method params
 
 /-- A method's params that name only a session. -/
 def Remote.named (name : String) : ExactJSON.Value := ExactJSON.toValue ({ name } : Named)
@@ -771,6 +800,12 @@ def Remote.shook (messages : List ExactJSON.Value) : Bool :=
   match (Remote.answerOf messages 1 "result").bind (exactly (α := Welcome)) with
   | some welcome => versions.contains welcome.protocolVersion
   | none => false
+
+/-- Whether a host's `serve` answered `initialize` with a result that is no `Welcome` of a version
+this linger speaks, as another build of linger answers: its welcome holds another `serverInfo`, as a
+linger from before its build was in it does. -/
+def Remote.unwelcomed (messages : List ExactJSON.Value) : Bool :=
+  (Remote.answerOf messages 1 "result").isSome && !Remote.shook messages
 
 /-- Whether `initialize`'s error, in a host's messages, is the usage answer. -/
 def Remote.refusedUsage (messages : List ExactJSON.Value) : Bool :=

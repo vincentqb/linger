@@ -108,6 +108,12 @@ def metadata (name pid created cmd dir : String) (saved : Option String) : List 
     | some savedDir => if savedDir = dir then [] else [("saved_dir", savedDir)]
     | none => []
 
+/-- The fields of its record a session started new holds from its start: `started_by`, the name
+of the client whose request started it, `cli` for the command line and the name a client of
+`serve` gave in its `initialize`. Its checkpoint keeps it and a resume restores it, and nothing
+after the start changes it (`started_by_kept`). -/
+def started (starter : String) : List (String × String) := [("started_by", starter)]
+
 /-- The daemon's decision at its commit point: it goes on to run the program exactly when it took
 the request's ticket, and starts nothing when the command that asked took it first. -/
 def proceeds (took : Bool) : Bool := took

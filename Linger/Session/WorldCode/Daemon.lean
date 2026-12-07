@@ -1316,7 +1316,9 @@ cannot start leaves the record as it was.
 
 Without `start`, as `attach` asks, the daemon resumes the saved session, or starts a new one
 when none is saved: `recover true` says which, and a checkpoint that does not decode starts
-nothing and stays as it is. With `start`, it takes the name only when no live or saved session
+nothing and stays as it is. A session it starts new holds the name of `client`, the client whose
+request began the daemon, as its starter (`Start.started`); a resumed one keeps the fields it
+saved. With `start`, it takes the name only when no live or saved session
 holds it, never resumes one (`Start.plan`), runs the program in `cwd` or not at all, and tells
 `start` what it did. With `resume` as well, it runs only a saved session's program again, an
 ended one included, as `recover false` decides, and starts nothing for a live session, a name no
@@ -1324,7 +1326,7 @@ session holds (`Start.resumePlan`) or a checkpoint that does not decode. Either 
 request's ticket before the session is visible, and starts nothing when the command took it
 first (`Start.proceeds`). -/
 def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : State → IO Unit)
-    (dropCkpt : IO Unit) (recover : Bool → IO Recovered) (record : RecordFile)
+    (dropCkpt : IO Unit) (recover : Bool → IO Recovered) (record : RecordFile) (client : String)
     (start : Option Request := none) (resume : Bool := false) : IO Unit := do
   let deadline := (← monotonicMs) + claimWaitMs
   let reported ← IO.mkRef false
@@ -1466,8 +1468,13 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
         let .ok (pid, ptyFd) := spawned | return
         if let some req := start then
           req.tell .started
+        -- a resumed session keeps the fields it saved; a new one starts with its starter's name
+        let fields :=
+          match restore with
+          | some (_, saved) => saved
+          | none => Start.started client
         let st :=
-          State.boot vt0 ((restore.map (·.2)).getD [])
+          State.boot vt0 fields
             (Start.metadata name (toString pid) (toString created)
               (String.intercalate " " (prog :: args.toList)) cwd (saved.map fun (_, dir, _) => dir))
         -- The cleanup reads the runtime as each round left it, the program's ending included,

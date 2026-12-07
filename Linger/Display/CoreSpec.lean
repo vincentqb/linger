@@ -281,12 +281,11 @@ def flagKeys : List String :=
 watchers, the terminal's size and cursor, when the session started, the program's exit status,
 the foreground program's process, the handoff version, the seconds since the program last wrote,
 the last command's exit status, the real-time clock at its last output, the output counter, the
-program's process, the protocol level and the signals that ended or saved it. -/
+program's process, the signals that ended or saved it and the daemon's wire protocol level. -/
 @[expose]
 def countKeys : List String :=
   ["behind", "build", "clients", "cols", "created", "cursorx", "cursory", "exit", "fgpid",
-    "handoff", "idle", "lastexit", "lastout", "outseq", "pid", "protocol", "rows", "saved",
-    "signal"]
+    "handoff", "idle", "lastexit", "lastout", "outseq", "pid", "rows", "saved", "signal", "wire"]
 
 /-- **A row's field as its record holds it**: under a flag key, `true` or `false` as a flag; under
 a count key, decimal digits as a count; under any other key, the text itself. None for a flag or a

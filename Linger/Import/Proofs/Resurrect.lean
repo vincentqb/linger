@@ -303,8 +303,6 @@ theorem older_checkpoint (pane : Pane) (contents : Option String) :
   have window : (paneLabels pane contents).lookup "tmux.window-title" =
       some pane.details.windowTitle := by
     simp [paneLabels, List.lookup]
-  have none : (paneLabels pane contents).lookup "description" = none := by
-    simp [paneLabels, List.lookup]
   have kept :
       (paneLabels pane contents ++
             Linger.Session.Checkpoint.importDescription (paneLabels pane contents)).filter
@@ -312,7 +310,7 @@ theorem older_checkpoint (pane : Pane) (contents : Option String) :
         paneLabels pane contents := by
     simp only [Linger.Session.Checkpoint.importDescription, window]
     split <;> simp [paneLabels]
-  simp only [checkpoint, kept, Linger.Session.Checkpoint.readFields, none, Terminal.Vt.Vt.quiesce]
+  simp only [checkpoint, kept, Linger.Session.Checkpoint.readFields, Terminal.Vt.Vt.quiesce]
   rfl
 
 /-- A pane whose window has a name has that name as its description. -/

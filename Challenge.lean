@@ -34,6 +34,8 @@ def Linger.App.Commands.helpLine : App.Commands.Command → String := sorry
 
 def Linger.App.Commands.helpLines : List String := sorry
 
+def Linger.App.Commands.versionLine : String := sorry
+
 def Linger.App.Api.parse : List String → Option App.Api.Request := sorry
 
 def Linger.App.Api.plan : App.Api.Request → App.Api.Act := sorry
@@ -91,6 +93,8 @@ def Linger.App.Serve.State.latest : App.Serve.State → Option (List Serve.Recor
 def Linger.App.Serve.Log.push {α : Type} : Nat → Serve.Log α → α → Serve.Log α := sorry
 
 def Linger.App.Serve.State.watching : App.Serve.State → Serve.Id → Option Serve.Watch := sorry
+
+def Linger.App.Serve.State.client : App.Serve.State → String := sorry
 
 def Linger.App.Serve.Line.of : Vt.Row → Serve.Line := sorry
 
@@ -193,6 +197,8 @@ def Linger.Display.Alert.announce :
 
 def Linger.Display.Alert.notification : String → String → List UInt8 := sorry
 
+def Linger.Session.Build.number : Nat := sorry
+
 def Linger.Session.State : Type := sorry
 
 def Linger.Session.State.boot : Vt.Vt → List (String × String) → List (String × String) → State :=
@@ -293,6 +299,8 @@ def Linger.Session.Start.failureStatus : Spawn.Failure → UInt8 := sorry
 
 def Linger.Session.Start.metadata :
     (name pid created cmd dir : String) → Option String → List (String × String) := sorry
+
+def Linger.Session.Start.started : String → List (String × String) := sorry
 
 def Linger.Session.Names.resolve : Names.Table → String → Option String := sorry
 
@@ -810,6 +818,61 @@ theorem infoFields_boot_rejects_reboot :
                     (State.boot (Vt.Vt.init 1 1) [] [], ([] : List (Effect Replay.Plan))))
                   (State.boot vt fields metadata) evs).1 =
             metadata ++ rest := by
+  sorry
+
+theorem started_by_kept (vt vt' : Vt.Vt) (starter name pid created cmd dir pid' created' : String)
+    (saved saved' : Option String) (evs evs' : List Event) :
+    (Session.infoFields
+              (Session.trace Session.step
+                  (State.boot vt (Start.started starter)
+                    (Start.metadata name pid created cmd dir saved))
+                  evs).1).lookup
+          "started_by" =
+        some starter ∧
+      (Session.infoFields
+              (Session.trace Session.step
+                  (State.boot vt'
+                    (Session.trace Session.step
+                        (State.boot vt (Start.started starter)
+                          (Start.metadata name pid created cmd dir saved))
+                        evs).1.fieldList
+                    (Start.metadata name pid' created' cmd dir saved'))
+                  evs').1).lookup
+          "started_by" =
+        some starter := by
+  sorry
+
+@[kills started_by_kept]
+theorem started_by_kept_rejects_rewritten :
+    ¬∀ (vt vt' : Vt.Vt) (starter name pid created cmd dir pid' created' : String)
+        (saved saved' : Option String) (evs evs' : List Event),
+        (Session.infoFields
+                  (Session.trace
+                      (Session.rewritten
+                        (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
+                        Session.step)
+                      (State.boot vt (Start.started starter)
+                        (Start.metadata name pid created cmd dir saved))
+                      evs).1).lookup
+              "started_by" =
+            some starter ∧
+          (Session.infoFields
+                  (Session.trace
+                      (Session.rewritten
+                        (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
+                        Session.step)
+                      (State.boot vt'
+                        (Session.trace
+                            (Session.rewritten
+                              (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
+                              Session.step)
+                            (State.boot vt (Start.started starter)
+                              (Start.metadata name pid created cmd dir saved))
+                            evs).1.fieldList
+                        (Start.metadata name pid' created' cmd dir saved'))
+                      evs').1).lookup
+              "started_by" =
+            some starter := by
   sorry
 
 theorem step_terminal_sources (s : State) (ev : Event) :
@@ -1882,6 +1945,100 @@ theorem serve_negotiated_rejects_chatty :
           App.Serve.State.watching (Serve.chatty App.Serve.step) s ev := by
   sorry
 
+theorem version_one_source (s : App.Serve.State) (id : Serve.Id) (asked : Serve.Initialize)
+    (fresh : s.phase = .fresh) (spoken : asked.protocolVersion ∈ Serve.versions)
+    (named : Serve.ClientName asked.clientInfo.name) :
+    App.Commands.versionLine =
+        "linger " ++ Terminal.Mediation.versionNumber ++ " build " ++
+          toString Session.Build.number ++
+          " serve " ++
+          Serve.protocolVersion ∧
+      (App.Serve.step s (.received (.request id "initialize" asked.json))).2 =
+        [.send
+            (.result id
+              (Serve.welcome asked.protocolVersion Terminal.Mediation.versionNumber
+                Session.Build.number))] := by
+  sorry
+
+@[kills version_one_source]
+theorem version_one_source_rejects_hardcoded :
+    ¬∀ (s : App.Serve.State) (id : Serve.Id) (asked : Serve.Initialize),
+        s.phase = .fresh →
+          asked.protocolVersion ∈ Serve.versions →
+          Serve.ClientName asked.clientInfo.name →
+          "linger " ++ Terminal.Mediation.versionNumber ++ " build " ++ toString (241 : Nat) ++
+                " serve " ++
+                Serve.protocolVersion =
+              "linger " ++ Terminal.Mediation.versionNumber ++ " build " ++
+                toString Session.Build.number ++
+                " serve " ++
+                Serve.protocolVersion ∧
+            (App.Serve.step s (.received (.request id "initialize" asked.json))).2 =
+              [.send
+                  (.result id
+                    (Serve.welcome asked.protocolVersion Terminal.Mediation.versionNumber
+                      Session.Build.number))] := by
+  sorry
+
+@[witness version_one_source]
+theorem version_one_source_applies :
+    ∃ (s : App.Serve.State) (_ : App.Serve.Id) (_ : App.Serve.Initialize),
+      s.phase = App.Serve.Phase.fresh := by
+  sorry
+
+theorem serve_performs_as_client (s : App.Serve.State) (ev : Serve.Event) :
+    (∀ (id : Serve.Id) (method : String) (request : Api.Request) (input : List UInt8)
+        (client : String),
+        Serve.Effect.perform id method request input client ∈ (App.Serve.step s ev).2 →
+          client = App.Serve.State.client s) ∧
+      (App.Serve.State.client (App.Serve.step s ev).1 = App.Serve.State.client s ∨
+        ∃ (id : Serve.Id) (asked : Serve.Initialize),
+          s.phase = .fresh ∧
+            ev = .received (.request id "initialize" asked.json) ∧
+            Serve.ClientName asked.clientInfo.name ∧
+            App.Serve.State.client (App.Serve.step s ev).1 = asked.clientInfo.name) ∧
+      ∀ (id : Serve.Id) (asked : Serve.Initialize),
+        s.phase = .fresh →
+          ev = .received (.request id "initialize" asked.json) →
+          ¬Serve.ClientName asked.clientInfo.name →
+          App.Serve.step s ev =
+            (s,
+              [.send
+                  (.error (some id) (-32602) "invalid params"
+                    (Serve.Result.json
+                      { answer := Serve.answerName .usage, code := (Os.Answer.code .usage).toNat,
+                        reason? := some Serve.unclean }))]) := by
+  sorry
+
+@[kills serve_performs_as_client]
+theorem serve_performs_as_client_rejects_cli :
+    ¬∀ (s : App.Serve.State) (ev : Serve.Event),
+        (∀ (id : Serve.Id) (method : String) (request : Api.Request) (input : List UInt8)
+            (client : String),
+            Serve.Effect.perform id method request input client ∈
+                (Serve.asCli App.Serve.step s ev).2 →
+              client = App.Serve.State.client s) ∧
+          (App.Serve.State.client (Serve.asCli App.Serve.step s ev).1 = App.Serve.State.client s ∨
+            ∃ (id : Serve.Id) (asked : Serve.Initialize),
+              s.phase = .fresh ∧
+                ev = .received (.request id "initialize" asked.json) ∧
+                Serve.ClientName asked.clientInfo.name ∧
+                App.Serve.State.client (Serve.asCli App.Serve.step s ev).1 =
+                  asked.clientInfo.name) ∧
+          ∀ (id : Serve.Id) (asked : Serve.Initialize),
+            s.phase = .fresh →
+              ev = .received (.request id "initialize" asked.json) →
+              ¬Serve.ClientName asked.clientInfo.name →
+              Serve.asCli App.Serve.step s ev =
+                (s,
+                  [.send
+                      (.error (some id) (-32602) "invalid params"
+                        (Serve.Result.json
+                          { answer := Serve.answerName .usage,
+                            code := (Os.Answer.code .usage).toNat,
+                            reason? := some Serve.unclean }))]) := by
+  sorry
+
 theorem one_renderer (v : Vt.Vt) (row : Vt.Row)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
     ((App.Serve.Screen.render v).lines.map fun line => line.text ++ [0x0A]).flatten =
@@ -2923,13 +3080,13 @@ theorem endingFields_injective_rejects_silence :
         ∀ e₁ e₂, Session.endingFields e₁ = Session.endingFields e₂ → e₁ = e₂) := by
   sorry
 
-theorem infoFields_protocol (s : State) :
-    ("protocol", toString Wire.protocol) ∈ Session.infoFields s := by sorry
+theorem infoFields_wire (s : State) : ("wire", toString Wire.protocol) ∈ Session.infoFields s := by
+  sorry
 
-@[kills infoFields_protocol]
-theorem infoFields_protocol_rejects_empty :
+@[kills infoFields_wire]
+theorem infoFields_wire_rejects_empty :
     ¬∀ (s : State),
-        ("protocol", toString Wire.protocol) ∈
+        ("wire", toString Wire.protocol) ∈
           (fun (_ : State) => ([] : List (String × String))) s := by
   sorry
 
@@ -3553,7 +3710,9 @@ theorem older_record_described (c : Checkpoint.Ckpt Vt.Vt)
     Checkpoint.loadBytes old =
       some
         { c with
-          vt := c.vt.quiesce, fields := c.fields ++ Checkpoint.importDescription c.fields } := by
+          vt := c.vt.quiesce,
+          fields :=
+            c.fields.filter (·.1 != "started_by") ++ Checkpoint.importDescription c.fields } := by
   sorry
 
 @[kills older_record_described]
@@ -3577,7 +3736,9 @@ theorem older_record_described_rejects_stored :
                 some
                   { c with
                     vt := c.vt.quiesce,
-                    fields := c.fields ++ Checkpoint.importDescription c.fields } := by
+                    fields :=
+                      c.fields.filter (·.1 != "started_by") ++
+                        Checkpoint.importDescription c.fields } := by
   sorry
 
 @[witness older_record_described]
@@ -3588,6 +3749,44 @@ theorem older_record_described_applies :
       (_ : List.lookup "description" c.fields = none) (old : ByteArray),
       old.data.toList =
         [76, 78, 71, 82, 3] ++ List.drop 5 (Session.Checkpoint.saveBytes c).data.toList := by
+  sorry
+
+theorem older_record_unstarted (c : Checkpoint.Ckpt Vt.Vt)
+    (h :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        (Checkpoint.Decoded Checkpoint.loadBytes) c.vt)
+    (old : ByteArray)
+    (format4 :
+      old.data.toList =
+        [0x4C, 0x4E, 0x47, 0x52, 4] ++ (Checkpoint.saveBytes c).data.toList.drop 5) :
+    Checkpoint.loadBytes old =
+      some
+        { c with
+          vt := c.vt.quiesce, fields := c.fields.filter (·.1 != "started_by") } := by
+  sorry
+
+@[kills older_record_unstarted]
+theorem older_record_unstarted_rejects_current :
+    ¬∀ (c : Checkpoint.Ckpt Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            (Checkpoint.Decoded (fun (b : ByteArray) => Checkpoint.loadBytes (b.set! 4 5))) c.vt →
+          ∀ (old : ByteArray),
+            old.data.toList =
+                [0x4C, 0x4E, 0x47, 0x52, 4] ++ (Checkpoint.saveBytes c).data.toList.drop 5 →
+              (fun (b : ByteArray) => Checkpoint.loadBytes (b.set! 4 5)) old =
+                some
+                  { c with
+                    vt := c.vt.quiesce, fields := c.fields.filter (·.1 != "started_by") } := by
+  sorry
+
+@[witness older_record_unstarted]
+theorem older_record_unstarted_applies :
+    ∃ (c : Session.Checkpoint.Ckpt Vt.Vt) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes) c.vt)
+      (old : ByteArray),
+      old.data.toList =
+        [76, 78, 71, 82, 4] ++ List.drop 5 (Session.Checkpoint.saveBytes c).data.toList := by
   sorry
 
 theorem infoText_text (s : State) :

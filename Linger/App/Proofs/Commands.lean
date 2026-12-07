@@ -2,6 +2,7 @@ module
 
 import all Linger.App.CoreSpec
 import all Linger.App.CoreCode.Commands
+import all Linger.Session.CoreCode.Build
 
 /-! # The command table
 
@@ -78,5 +79,29 @@ theorem helpLine_word (command : Command) : ∃ rest, helpLine command = command
 /-- **A usage error quotes its command's own row**: its word and the arguments help shows. -/
 theorem usageLine_args (command : Command) (h : command.args.isEmpty = false) :
     usageLine command = s!"usage: linger {command.word} {command.args}" := by simp [usageLine, h]
+
+/-- **What `--version` says linger is** names linger's version, this binary's build and the
+protocol version `serve` speaks, each from its one definition. -/
+theorem versionLine_eq :
+    versionLine =
+      "linger " ++ Terminal.Mediation.versionNumber ++ " build " ++
+          toString Linger.Session.Build.number ++ " serve " ++ Linger.App.Serve.protocolVersion :=
+  rfl
+
+/-- A line that writes its build by hand, 241, is not this binary's: its build is the stamp's,
+which is not 241. -/
+theorem hardcoded_ne :
+    "linger " ++ Terminal.Mediation.versionNumber ++ " build " ++ toString (241 : Nat) ++ " serve " ++
+        Linger.App.Serve.protocolVersion ≠
+      "linger " ++ Terminal.Mediation.versionNumber ++ " build " ++
+          toString Linger.Session.Build.number ++ " serve " ++ Linger.App.Serve.protocolVersion := by
+  intro same
+  simp only [String.append_left_inj, String.append_right_inj] at same
+  have digits : Nat.toDigits 10 241 = Nat.toDigits 10 Linger.Session.Build.number := by
+    rw [← Nat.toList_repr, ← Nat.toList_repr, ← Nat.toString_eq_repr, ← Nat.toString_eq_repr, same]
+  have built : (241 : Nat) = Linger.Session.Build.number := by
+    rw [← Nat.ofDigitChars_ten_toDigits (n := 241),
+      ← Nat.ofDigitChars_ten_toDigits (n := Linger.Session.Build.number), digits]
+  exact (by decide +kernel : Linger.Session.Build.number ≠ 241) built.symm
 
 end Linger.App.Commands

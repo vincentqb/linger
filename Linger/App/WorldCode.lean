@@ -12,7 +12,6 @@ import Linger.App.CoreCode.Api
 import Linger.App.CoreCode.Commands
 import Linger.App.CoreCode.Fields
 import Linger.Session.CoreCode.Handoff
-import Terminal.CoreCode.Mediation
 import Linger.Display.CoreCode.Status
 
 public section
@@ -139,10 +138,11 @@ private def render (request : Linger.App.Api.Request) : Linger.App.Api.Shown →
     | _ => IO.print text
   | .upgraded names => names.forM fun name => IO.println s!"upgraded {name}"
 
-/-- `--version`: print `linger` and `Mediation.versionNumber`, which sessions also see as
-`TERM_PROGRAM_VERSION`, then the socket and state directories this environment resolves. -/
+/-- `--version`: print what linger is (`Commands.versionLine`), its version, which sessions also see
+as `TERM_PROGRAM_VERSION`, its build and the protocol version `serve` speaks, then the socket and
+state directories this environment resolves. -/
 private def cmdVersion : IO Answer := do
-  IO.println s!"linger {Terminal.Mediation.versionNumber}"
+  IO.println Linger.App.Commands.versionLine
   IO.println s!"sockets: {← Paths.socketDir}"
   IO.println s!"state:   {← Paths.stateDir}"
   return .done
@@ -162,14 +162,14 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
   match args with
   | "__dirs" :: sockets :: state :: rest =>
     Paths.withDirs { sockets, state } (main source server rest)
-  | "__daemon" :: id :: name :: cwd :: cmd =>
-    Linger.App.Api.serveDaemon id name cwd cmd
+  | "__daemon" :: id :: name :: cwd :: client :: cmd =>
+    Linger.App.Api.serveDaemon id name cwd client cmd
     return .done
-  | "__start" :: report :: id :: name :: cwd :: argv =>
-    Linger.App.Api.serveStart report id name cwd argv
+  | "__start" :: report :: id :: name :: cwd :: client :: argv =>
+    Linger.App.Api.serveStart report id name cwd client argv
     return .done
-  | ["__resume", report, id, name, cwd] =>
-    Linger.App.Api.serveResume report id name cwd
+  | ["__resume", report, id, name, cwd, client] =>
+    Linger.App.Api.serveResume report id name cwd client
     return .done
   | ["__upgraded", id, path, pid] =>
     -- an older image names the session's ID too: a name, which was every session's ID
@@ -191,7 +191,7 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
     match Linger.App.Api.parse args with
     | some request =>
       let env : Linger.App.Api.Env :=
-        { dirs := ← Paths.dirs, exe := (← IO.appPath).toString, source,
+        { dirs := ← Paths.dirs, client := "cli", exe := (← IO.appPath).toString, source,
           remote := some { config := remoteConfig, terminal := true },
           say := fun said => IO.eprint said.render }
       -- `serve` performs requests in this namespace and reaches the remote hosts, as this command

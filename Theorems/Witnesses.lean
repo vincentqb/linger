@@ -245,6 +245,14 @@ theorem serve_refuses_params_applies :
       ExactJSON.Value), s.phase = App.Serve.Phase.ready version :=
   ⟨{ stage := .ready "1" }, "1", .number 1, "session/kill", .null, rfl⟩
 
+theorem version_one_source_applies :
+    ∃ (s : App.Serve.State) (_ : App.Serve.Id) (_ : App.Serve.Initialize),
+      s.phase = App.Serve.Phase.fresh :=
+  ⟨App.Serve.State.init, .number 1,
+    { capabilities? := none, clientInfo := { name := "leanvim", version? := none },
+      protocolVersion := "1" },
+    rfl⟩
+
 theorem records_clean_applies :
     ∃ (rows : List (List (String × String))) (record : App.Serve.Record) (_ : String) (_ :
       Display.Listing.Field), record ∈ App.Serve.records rows := by
@@ -459,6 +467,18 @@ theorem older_record_described_applies :
         [76, 78, 71, 82, 3] ++ List.drop 5 (Session.Checkpoint.saveBytes c).data.toList :=
   ⟨⟨Vt.Vt.init 1 1, "", []⟩, .init 1 1, rfl,
     ⟨([0x4C, 0x4E, 0x47, 0x52, 3] ++
+          (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩).data.toList.drop 5).toArray⟩,
+    by simp⟩
+
+theorem older_record_unstarted_applies :
+    ∃ (c : Session.Checkpoint.Ckpt Vt.Vt) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes) c.vt)
+      (old : ByteArray),
+      old.data.toList =
+        [76, 78, 71, 82, 4] ++ List.drop 5 (Session.Checkpoint.saveBytes c).data.toList :=
+  ⟨⟨Vt.Vt.init 1 1, "", []⟩, .init 1 1,
+    ⟨([0x4C, 0x4E, 0x47, 0x52, 4] ++
           (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩).data.toList.drop 5).toArray⟩,
     by simp⟩
 

@@ -528,12 +528,12 @@ theorem endingFields_injective_rejects_silence :
   exact
     Session.outcomeFields_ne_nil (.exited 0) ((Session.endingFields_program _).symm.trans (h.1 _))
 
-theorem infoFields_protocol (s : State) :
-    ("protocol", toString Wire.protocol) ∈ Session.infoFields s := (Session.infoFields_protocol s).1
+theorem infoFields_wire (s : State) :
+    ("wire", toString Wire.protocol) ∈ Session.infoFields s := (Session.infoFields_wire s).1
 
-theorem infoFields_protocol_rejects_empty :
+theorem infoFields_wire_rejects_empty :
     ¬∀ (s : State),
-        ("protocol", toString Wire.protocol) ∈
+        ("wire", toString Wire.protocol) ∈
           (fun (_ : State) => ([] : List (String × String))) s := by
   intro h
   exact absurd (h (State.boot (Vt.Vt.init 1 1) [] [])) (by simp)

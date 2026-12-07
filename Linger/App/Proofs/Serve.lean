@@ -233,8 +233,8 @@ theorem Id.of_json (id : Id) : Id.of id.json = some id := by cases id <;> rfl
 
 /-- No result is `initialize`'s: a result begins with its answer, `initialize`'s with its
 capabilities. -/
-theorem result_ne_welcome (found : Api.Found) (shows : Shows) (version linger : String) :
-    result found shows ≠ welcome version linger := by
+theorem result_ne_welcome (found : Api.Found) (shows : Shows) (version linger : String)
+    (build : Nat) : result found shows ≠ welcome version linger build := by
   rw [result_eq]
   simp [Result.json, welcome, Welcome.json]
 
@@ -468,7 +468,8 @@ theorem unsubscribe_stage (s : State) (id : Id) (params : Value) :
 
 /-- A request performed leaves the handshake as it was. -/
 theorem performs_stage (s : State) (id : Id) (method : String) (req : Api.Request)
-    (bytes : List UInt8) : (performs s id method req bytes).1.stage = s.stage := by
+    (bytes : List UInt8) (client : String) :
+    (performs s id method req bytes client).1.stage = s.stage := by
   unfold performs
   split
   · rfl
@@ -506,7 +507,9 @@ theorem request_stage (s : State) (id : Id) (method : String) (params : Value) :
       split
       · rename_i asked _
         split
-        · exact .inr ⟨asked.protocolVersion, fresh, isInitialize, rfl⟩
+        · split
+          · exact .inr ⟨asked.protocolVersion, fresh, isInitialize, rfl⟩
+          · exact .inl rfl
         · exact .inl rfl
       · exact .inl rfl
     · exact .inl rfl
@@ -518,7 +521,7 @@ theorem request_stage (s : State) (id : Id) (method : String) (params : Value) :
           exact .inl (by rw [same])
         · split
           · split
-            · exact .inl (performs_stage _ _ _ _ _)
+            · exact .inl (performs_stage _ _ _ _ _ _)
             · exact .inl rfl
           · exact .inl rfl
     · exact .inl rfl
@@ -591,7 +594,7 @@ theorem step_stage (s : State) (ev : Event) :
 performs nothing.** -/
 theorem step_negotiating (s : State) (ev : Event) (notReady : ∀ version, s.phase ≠ .ready version) :
     ∀ e ∈ (step s ev).2, e.Negotiating := by
-  obtain ⟨stage, open?, told, latest, watches⟩ := s
+  obtain ⟨stage, open?, told, latest, watches, clientName⟩ := s
   cases stage with
   | ready version => exact absurd rfl (notReady version)
   | fresh =>
@@ -605,10 +608,12 @@ theorem step_negotiating (s : State) (ev : Event) (notReady : ∀ version, s.pha
         split
         · split
           · split
-            · intro e sent
-              simp only [List.mem_singleton] at sent
-              subst sent
-              exact ⟨_, _, toValue_welcome _⟩
+            · split
+              · intro e sent
+                simp only [List.mem_singleton] at sent
+                subst sent
+                exact ⟨_, _, _, toValue_welcome _⟩
+              · simp [Effect.Negotiating]
             · simp [Effect.Negotiating]
           · simp [Effect.Negotiating]
         · simp [Effect.Negotiating, notInitialized]
@@ -706,10 +711,10 @@ theorem converse_sends (s : State) (id : Id) (method : String) (params : Value) 
 
 /-- What a performed request sends: its result, or that it is performed. -/
 theorem performs_sends (s : State) (id : Id) (method : String) (req : Api.Request)
-    (bytes : List UInt8) :
-    ∀ e ∈ (performs s id method req bytes).2,
+    (bytes : List UInt8) (client : String) :
+    ∀ e ∈ (performs s id method req bytes client).2,
       (∃ found shows, e = .send (.result id (result found shows))) ∨
-        e = .perform id method req bytes := by
+        e = .perform id method req bytes client := by
   unfold performs
   split
   · simp
@@ -787,15 +792,16 @@ theorem read_holds (s : State) (id : Id) (bytes : List UInt8)
   · simp at sends
 
 /-- The welcome of one version is no other version's. -/
-theorem welcome_version {version version' linger linger' : String}
-    (same : (Welcome.of version linger).json = welcome version' linger') : version = version' := by
+theorem welcome_version {version version' linger linger' : String} {build build' : Nat}
+    (same : (Welcome.of version linger build).json = welcome version' linger' build') :
+    version = version' := by
   simp [welcome, Welcome.json, Welcome.of] at same
   exact same.1
 
 /-- **`initialize`'s result goes only to `initialize`, with the version the client asked for**,
 one `serve` speaks. -/
-theorem step_welcome (s : State) (ev : Event) (id : Id) (version linger : String)
-    (sent : Effect.send (.result id (welcome version linger)) ∈ (step s ev).2) :
+theorem step_welcome (s : State) (ev : Event) (id : Id) (version linger : String) (build : Nat)
+    (sent : Effect.send (.result id (welcome version linger build)) ∈ (step s ev).2) :
     version ∈ versions ∧
       ∃ params : Initialize,
         ev = .received (.request id "initialize" params.json) ∧
@@ -817,13 +823,15 @@ theorem step_welcome (s : State) (ev : Event) (id : Id) (version linger : String
         · split at sent
           · rename_i asked exact
             split at sent
-            · rename_i speaks
-              simp only [List.mem_singleton, Effect.send.injEq, Outgoing.result.injEq] at sent
-              obtain ⟨rfl, same⟩ := sent
-              rw [toValue_welcome] at same
-              obtain rfl := welcome_version same
-              refine ⟨speaks, asked, ?_, rfl⟩
-              rw [isInitialize, ← toValue_initialize, (exactly_iff params asked).mp exact]
+            · split at sent
+              · rename_i speaks
+                simp only [List.mem_singleton, Effect.send.injEq, Outgoing.result.injEq] at sent
+                obtain ⟨rfl, same⟩ := sent
+                rw [toValue_welcome] at same
+                obtain rfl := welcome_version same
+                refine ⟨speaks, asked, ?_, rfl⟩
+                rw [isInitialize, ← toValue_initialize, (exactly_iff params asked).mp exact]
+              · simp at sent
             · simp at sent
           · simp at sent
         · simp at sent
@@ -832,20 +840,20 @@ theorem step_welcome (s : State) (ev : Event) (id : Id) (version linger : String
           · rcases unsubscribe_sends s id' params _ sent with ⟨_, found, members, same⟩ |
               ⟨_, _, _, same⟩
             · simp only [Effect.send.injEq, Outgoing.result.injEq] at same
-              exact absurd same.2.symm (result_ne_welcome found members version linger)
+              exact absurd same.2.symm (result_ne_welcome found members version linger build)
             · simp at same
           · split at sent
             · rcases converse_sends s id' method params _ sent with ⟨_, found, members, same⟩ |
                 ⟨_, _, _, same⟩ | ⟨_, _, _, _, same, -⟩
               · simp only [Effect.send.injEq, Outgoing.result.injEq] at same
-                exact absurd same.2.symm (result_ne_welcome found members version linger)
+                exact absurd same.2.symm (result_ne_welcome found members version linger build)
               · simp at same
               · simp at same
             · split at sent
               · split at sent
-                · rcases performs_sends s id' method _ _ _ sent with ⟨found, members, same⟩ | same
+                · rcases performs_sends s id' method _ _ _ _ sent with ⟨found, members, same⟩ | same
                   · simp only [Effect.send.injEq, Outgoing.result.injEq] at same
-                    exact absurd same.2.symm (result_ne_welcome found members version linger)
+                    exact absurd same.2.symm (result_ne_welcome found members version linger build)
                   · simp at same
                 · simp at sent
               · simp at sent
@@ -869,7 +877,7 @@ theorem step_welcome (s : State) (ev : Event) (id : Id) (version linger : String
     simp only [step] at sent
     obtain ⟨found, members, same⟩ := watched_sends s id' screen left _ sent
     simp only [Effect.send.injEq, Outgoing.result.injEq] at same
-    exact absurd same.2.symm (result_ne_welcome found members version linger)
+    exact absurd same.2.symm (result_ne_welcome found members version linger build)
   | flush id' =>
     simp only [step, flushed] at sent
     split at sent
@@ -883,13 +891,13 @@ theorem step_welcome (s : State) (ev : Event) (id : Id) (version linger : String
     all_goals
       first
       | ( simp only [List.mem_singleton, Effect.send.injEq, Outgoing.result.injEq] at sent
-          exact absurd sent.2.symm (result_ne_welcome found _ version linger))
+          exact absurd sent.2.symm (result_ne_welcome found _ version linger build))
       | simp at sent
   | read id' bytes =>
     simp only [step] at sent
     rcases read_sends s id' bytes _ sent with same | ⟨_, same, -⟩
     · simp only [Effect.send.injEq, Outgoing.result.injEq] at same
-      exact absurd same.2.symm (result_ne_welcome .done {} version linger)
+      exact absurd same.2.symm (result_ne_welcome .done {} version linger build)
     · simp at same
 
 /-- **A request of an attach's conversation is answered.** -/
@@ -914,7 +922,9 @@ theorem step_answers (s : State) (id : Id) (method : String) (params : Value) :
   split
   · split
     · split
-      · split <;> simp [Effect.Answers]
+      · split
+        · split <;> simp [Effect.Answers]
+        · simp [Effect.Answers]
       · simp [Effect.Answers]
     · simp [Effect.Answers]
   · split
@@ -1011,7 +1021,7 @@ theorem step_notify_open (s : State) (ev : Event) :
               all_goals simp at same
             · split at sent
               · split at sent
-                · rcases performs_sends s id method' _ _ _ sent with ⟨_, _, same⟩ | same
+                · rcases performs_sends s id method' _ _ _ _ sent with ⟨_, _, same⟩ | same
                   all_goals simp at same
                 · simp at sent
               · simp at sent
@@ -1115,9 +1125,9 @@ theorem unsubscribe_open (s : State) (id : Id) (params : Value) :
 /-- What a performed request does to the subscription: nothing, or opens one named by its id, a
 `sessions/subscribe`. -/
 theorem performs_open (s : State) (id : Id) (method : String) (req : Api.Request)
-    (bytes : List UInt8) :
-    (performs s id method req bytes).1.open? = s.open? ∨
-      method = "sessions/subscribe" ∧ (performs s id method req bytes).1.open? = some id := by
+    (bytes : List UInt8) (client : String) :
+    (performs s id method req bytes client).1.open? = s.open? ∨
+      method = "sessions/subscribe" ∧ (performs s id method req bytes client).1.open? = some id := by
   unfold performs
   split
   · rename_i subscribe
@@ -1138,7 +1148,9 @@ theorem request_open (s : State) (id : Id) (method : String) (params : Value) :
   split
   · split
     · split
-      · split <;> exact .inl rfl
+      · split
+        · split <;> exact .inl rfl
+        · exact .inl rfl
       · exact .inl rfl
     · exact .inl rfl
   · split
@@ -1152,7 +1164,7 @@ theorem request_open (s : State) (id : Id) (method : String) (params : Value) :
           exact .inl (by rw [same])
         · split
           · split
-            · rcases performs_open s id method _ _ with same | ⟨subscribe, now⟩
+            · rcases performs_open s id method _ _ _ with same | ⟨subscribe, now⟩
               · exact .inl same
               · exact .inr (.inr ⟨version, ready, subscribe, now⟩)
             · exact .inl rfl
@@ -1288,8 +1300,8 @@ theorem converse_watching (s : State) (id : Id) (method : String) (params : Valu
 /-- What a performed request does to the watches: asks for one under its id, a watch's request, or
 nothing. -/
 theorem performs_watching (s : State) (id : Id) (method : String) (req : Api.Request)
-    (bytes : List UInt8) (key : Id)
-    (held : ((performs s id method req bytes).1.watching key).isSome) :
+    (bytes : List UInt8) (client : String) (key : Id)
+    (held : ((performs s id method req bytes client).1.watching key).isSome) :
     (s.watching key).isSome ∨
       key = id ∧
         (method = "session/screen" ∨ method = "session/history" ∨ method = "session/attach") := by
@@ -1323,7 +1335,9 @@ theorem request_watching (s : State) (id : Id) (method : String) (params : Value
   split at held
   · split at held
     · split at held
-      · split at held <;> exact .inl held
+      · split at held
+        · split at held <;> exact .inl held
+        · exact .inl held
       · exact .inl held
     · exact .inl held
   · split at held
@@ -1334,7 +1348,7 @@ theorem request_watching (s : State) (id : Id) (method : String) (params : Value
         · exact .inl (converse_watching s id method params key held)
         · split at held
           · split at held
-            · rcases performs_watching s id method _ _ key held with old | ⟨same, watch⟩
+            · rcases performs_watching s id method _ _ _ key held with old | ⟨same, watch⟩
               · exact .inl old
               · exact .inr ⟨version, ready, same, watch⟩
             · exact .inl held
@@ -1442,7 +1456,7 @@ theorem step_relays_open (s : State) (ev : Event) :
                 exact ⟨decoder, pending, holds⟩
             · split at sent
               · split at sent
-                · rcases performs_sends s id' method _ _ _ sent with ⟨_, _, same⟩ | same
+                · rcases performs_sends s id' method _ _ _ _ sent with ⟨_, _, same⟩ | same
                   all_goals simp at same
                 · simp at sent
               · simp at sent
@@ -1745,6 +1759,255 @@ theorem step_refuses_params (s : State) (version : String) (id : Id) (method : S
   have noParse : parse method params = none := by simp [parse, noCall]
   simp only [step, request, notInitialize, ↓reduceIte, ready, notUnsubscribe, plainRequest,
     Bool.false_eq_true, listed, noParse]
+  simp only [refusal, answered, toValue_result]
+
+/-! ## The client -/
+
+/-- A name `cleanName` takes is a `ClientName`, and back. -/
+theorem cleanName_iff (name : String) : cleanName name = true ↔ ClientName name := by
+  simp only [cleanName, ClientName, Linger.Display.Printable, clientNameBytes]
+  simp
+  intro _
+  constructor <;> intro each c hc <;> have := each c hc <;> omega
+
+/-- `leanvim` is a name a client may give. -/
+theorem clientName_leanvim : ClientName "leanvim" := (cleanName_iff _).mp (by decide)
+
+/-- A request performed leaves the client's name as it was. -/
+theorem performs_client (s : State) (id : Id) (method : String) (req : Api.Request)
+    (bytes : List UInt8) (client : String) :
+    (performs s id method req bytes client).1.clientName = s.clientName := by
+  unfold performs
+  split
+  · rfl
+  · split
+    · split <;> rfl
+    · rfl
+
+/-- `sessions/unsubscribe` leaves the client's name as it was. -/
+theorem unsubscribe_client (s : State) (id : Id) (params : Value) :
+    (unsubscribe s id params).1.clientName = s.clientName := by
+  unfold unsubscribe
+  split
+  · split
+    · obtain ⟨ws, same⟩ :=
+        dropWatch_eq
+          (if s.subscription = some _ then
+            { s with
+              open? := none, toldRecords := none, latestRecords := none }
+          else s)
+          _
+      rw [same]
+      split <;> rfl
+    · rfl
+  · rfl
+
+/-- What a request does to the client's name: nothing, but an `initialize` before the handshake
+whose name is clean text, which keeps that name. -/
+theorem request_client (s : State) (id : Id) (method : String) (params : Value) :
+    (request s id method params).1.clientName = s.clientName ∨
+      ∃ asked : Initialize,
+        s.stage = .fresh ∧
+          method = "initialize" ∧
+            params = asked.json ∧
+              ClientName asked.clientInfo.name ∧
+                (request s id method params).1.clientName = asked.clientInfo.name := by
+  unfold request
+  split
+  · rename_i isInitialize
+    split
+    · rename_i fresh
+      split
+      · rename_i asked exact
+        split
+        · rename_i clean
+          split
+          · exact
+              .inr
+                ⟨asked, fresh, isInitialize,
+                  ((exactly_iff params asked).mp exact).symm.trans (toValue_initialize asked),
+                  (cleanName_iff _).mp clean, rfl⟩
+          · exact .inl rfl
+        · exact .inl rfl
+      · exact .inl rfl
+    · exact .inl rfl
+  · split
+    · split
+      · exact .inl (unsubscribe_client s id params)
+      · split
+        · obtain ⟨ws, same⟩ := converse_eq s id method params
+          exact .inl (by rw [same])
+        · split
+          · split
+            · exact .inl (performs_client _ _ _ _ _ _)
+            · exact .inl rfl
+          · exact .inl rfl
+    · exact .inl rfl
+
+/-- **A connection's client is the name its `initialize` gave**: no event changes it but an
+`initialize` before the handshake, whose name is clean text, which it takes. -/
+theorem step_client (s : State) (ev : Event) :
+    (step s ev).1.client = s.client ∨
+      ∃ (id : Id) (asked : Initialize),
+        s.phase = .fresh ∧
+          ev = .received (.request id "initialize" asked.json) ∧
+            ClientName asked.clientInfo.name ∧ (step s ev).1.client = asked.clientInfo.name := by
+  simp only [State.client, State.phase]
+  cases ev with
+  | received message =>
+    cases message with
+    | invalid id unparsed => exact .inl rfl
+    | notification method params =>
+      left
+      simp only [step]
+      split
+      · split <;> rfl
+      · rfl
+    | request id method params =>
+      simp only [step]
+      rcases request_client s id method params with same | ⟨asked, fresh, rfl, rfl, named, now⟩
+      · exact .inl same
+      · exact .inr ⟨id, asked, fresh, rfl, named, now⟩
+  | opened id records =>
+    left
+    simp only [step]
+    split
+    · split <;> rfl
+    · rfl
+  | sampled records =>
+    left
+    simp only [step]
+    split
+    · split <;> rfl
+    · rfl
+  | writable =>
+    left
+    simp only [step]
+    split <;> rfl
+  | watched id screen left =>
+    left
+    obtain ⟨ws, same⟩ := watched_eq s id screen left
+    simp only [step, same]
+  | flush id =>
+    left
+    obtain ⟨ws, same⟩ := flushed_eq s id
+    simp only [step, same]
+  | unwatched id found said =>
+    left
+    obtain ⟨ws, same⟩ := unwatched_eq s id found said
+    simp only [step, same]
+  | read id bytes =>
+    left
+    obtain ⟨ws, same⟩ := readAttach_eq s id bytes
+    simp only [step, same]
+
+/-- **A connection performs each request as its client**, the name its `initialize` gave. -/
+theorem step_performs_client (s : State) (ev : Event) (i : Id) (m : String) (r : Api.Request)
+    (b : List UInt8) (c : String) (sent : Effect.perform i m r b c ∈ (step s ev).2) :
+    c = s.client := by
+  cases ev with
+  | received message =>
+    cases message with
+    | invalid id' unparsed => cases unparsed <;> simp [step] at sent
+    | notification method params =>
+      simp only [step] at sent
+      split at sent
+      · split at sent <;> simp at sent
+      · simp at sent
+    | request id' method params =>
+      simp only [step, request] at sent
+      split at sent
+      · repeat' split at sent
+        all_goals simp at sent
+      · split at sent
+        · split at sent
+          · rcases unsubscribe_sends s id' params _ sent with ⟨_, _, _, same⟩ | ⟨_, _, _, same⟩
+            all_goals simp at same
+          · split at sent
+            · rcases converse_sends s id' method params _ sent with ⟨_, _, _, same⟩ |
+                ⟨_, _, _, same⟩ | ⟨_, _, _, _, same, -⟩
+              all_goals simp at same
+            · split at sent
+              · split at sent
+                · rcases performs_sends s id' method _ _ _ _ sent with ⟨_, _, same⟩ | same
+                  · simp at same
+                  · simp only [Effect.perform.injEq] at same
+                    exact same.2.2.2.2
+                · simp at sent
+              · simp at sent
+        · simp [notInitialized] at sent
+  | opened id' records =>
+    simp only [step] at sent
+    split at sent
+    · split at sent <;> simp at sent
+    · simp at sent
+  | sampled records =>
+    simp only [step] at sent
+    split at sent
+    · split at sent <;> simp at sent
+    · simp at sent
+  | writable =>
+    simp only [step] at sent
+    split at sent
+    · split at sent <;> simp at sent
+    · simp at sent
+  | watched id' screen left =>
+    simp only [step] at sent
+    obtain ⟨found, members, same⟩ := watched_sends s id' screen left _ sent
+    simp at same
+  | flush id' =>
+    simp only [step, flushed] at sent
+    split at sent
+    · split at sent <;> simp at sent
+    · split at sent <;> simp at sent
+    · split at sent <;> simp at sent
+    · simp at sent
+  | unwatched id' found said =>
+    simp only [step, unwatched] at sent
+    split at sent
+    all_goals simp at sent
+  | read id' bytes =>
+    simp only [step] at sent
+    rcases read_sends s id' bytes _ sent with same | ⟨_, same, -⟩
+    all_goals simp at same
+
+/-- **An `initialize` that opens a connection is answered with the welcome**, naming linger's
+version and this binary's build, when the client asks for a version `serve` speaks and gives a
+name that is clean text, which the connection keeps. -/
+theorem step_initialize (s : State) (id : Id) (asked : Initialize) (fresh : s.phase = .fresh)
+    (spoken : asked.protocolVersion ∈ versions) (named : ClientName asked.clientInfo.name) :
+    step s (.received (.request id "initialize" asked.json)) =
+      ({ s with stage := .negotiated asked.protocolVersion, clientName := asked.clientInfo.name },
+        [.send
+            (.result id
+              (welcome asked.protocolVersion Terminal.Mediation.versionNumber
+                Linger.Session.Build.number))]) := by
+  have read : (exactly asked.json : Option Initialize) = some asked :=
+    (exactly_iff _ _).mpr (toValue_initialize asked)
+  have clean : cleanName asked.clientInfo.name = true := (cleanName_iff _).mpr named
+  simp only [State.phase] at fresh
+  simp only [step, request, ↓reduceIte, State.phase, fresh, read, clean, spoken, toValue_welcome,
+    welcome]
+
+/-- **An `initialize` whose client's name is not clean text is refused** as invalid params,
+saying why, and changes nothing. -/
+theorem step_unclean (s : State) (id : Id) (asked : Initialize) (fresh : s.phase = .fresh)
+    (dirty : ¬ClientName asked.clientInfo.name) :
+    step s (.received (.request id "initialize" asked.json)) =
+      (s,
+        [.send
+            (.error (some id) (-32602) "invalid params"
+              (Result.json
+                { answer := answerName .usage, code := (Os.Answer.code .usage).toNat,
+                  reason? := some unclean }))]) := by
+  have read : (exactly asked.json : Option Initialize) = some asked :=
+    (exactly_iff _ _).mpr (toValue_initialize asked)
+  have refused : cleanName asked.clientInfo.name = false := by
+    cases h : cleanName asked.clientInfo.name
+    · rfl
+    · exact absurd ((cleanName_iff _).mp h) dirty
+  simp only [State.phase] at fresh
+  simp only [step, request, ↓reduceIte, State.phase, fresh, read, refused, Bool.false_eq_true]
   simp only [refusal, answered, toValue_result]
 
 end Linger.App.Serve

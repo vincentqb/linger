@@ -668,9 +668,14 @@ as JSON writes it. -/
 def optional {α : Type} (key : String) (json : α → Value) (o : Option α) : List (String × Value) :=
   (o.map fun a => (key, json a)).toList
 
-/-- The protocol versions `serve` speaks. -/
+/-- The protocol version `serve` speaks, which `linger --version` names as `serve`'s
+(`Commands.versionLine`). -/
 @[expose]
-def versions : List String := ["1"]
+def protocolVersion : String := "1"
+
+/-- The protocol versions `serve` speaks: its one, `protocolVersion`. -/
+@[expose]
+def versions : List String := [protocolVersion]
 
 /-- A request's id: an integer or a string. -/
 inductive Id where
@@ -806,7 +811,7 @@ structure Sized where
   subscription : Id
   deriving DecidableEq, Repr
 
-/-- Who a client or a server is: its name, and its version when it gives one. -/
+/-- Who a client is: its name, and its version when it gives one. -/
 structure Info where
   /-- The name. -/
   name : String
@@ -814,16 +819,32 @@ structure Info where
   version? : Option String
   deriving DecidableEq, Repr
 
-/-- `initialize`'s params: what the client can do, none of which `serve` reads, who it is and the
-protocol version it speaks. -/
+/-- `initialize`'s params: what the client can do, none of which `serve` reads, who it is, whose
+name a session it starts records as its starter, and the protocol version it speaks. -/
 structure Initialize where
   /-- What the client can do: `{}`. -/
   capabilities? : Option NoParams
   /-- Who the client is. -/
-  clientInfo? : Option Info
+  clientInfo : Info
   /-- The protocol version the client speaks. -/
   protocolVersion : String
   deriving DecidableEq, Repr
+
+/-- The most bytes a client's name takes in UTF-8. -/
+@[expose]
+def clientNameBytes : Nat := 255
+
+/-- **A name a client of `serve` may give**: clean text, each of its characters one a terminal
+prints (`Display.Printable`), so that a record shows it as the client gave it (`records_clean`),
+of at most `clientNameBytes` bytes. -/
+@[expose]
+def ClientName (name : String) : Prop :=
+  name.toUTF8.size ≤ clientNameBytes ∧ ∀ c ∈ name.toList, Display.Printable c
+
+/-- Why `initialize` refuses a client's name that is no `ClientName`. -/
+@[expose]
+def unclean : String :=
+  "the client's name must be clean text: no control character, and at most 255 bytes"
 
 /-- `{}`. -/
 @[expose]
@@ -886,7 +907,7 @@ def Sized.json (p : Sized) : Value :=
   .table
     #[("cols", .integer p.cols), ("rows", .integer p.rows), ("subscription", p.subscription.json)]
 
-/-- Who a client or a server is, as JSON. -/
+/-- Who a client is, as JSON. -/
 @[expose]
 def Info.json (p : Info) : Value :=
   .table ([("name", Value.string p.name)] ++ optional "version" Value.string p.version?).toArray
@@ -896,8 +917,8 @@ def Info.json (p : Info) : Value :=
 def Initialize.json (p : Initialize) : Value :=
   .table
     (optional "capabilities" NoParams.json p.capabilities? ++
-        optional "clientInfo" Info.json p.clientInfo? ++
-        [("protocolVersion", Value.string p.protocolVersion)]).toArray
+        [("clientInfo", p.clientInfo.json),
+          ("protocolVersion", Value.string p.protocolVersion)]).toArray
 
 /-- **A request of a method `methods` lists**: the method, as one constructor each, and its typed
 params. -/
@@ -1618,8 +1639,10 @@ inductive Effect where
   /-- Write this message. -/
   | send (message : Outgoing)
   /-- Perform this request, the command line's (`words`) with this standard input (`input`), as
-  the command line does, and answer the request with this id from its reply. -/
-  | perform (id : Id) (method : String) (request : Api.Request) (input : List UInt8)
+  the command line does but as the client named `client`, whose name a session the request starts
+  records as its starter, and answer the request with this id from its reply. -/
+  |
+  perform (id : Id) (method : String) (request : Api.Request) (input : List UInt8) (client : String)
   /-- Write these messages, in order, on the connection of the attach with this id, as an attach
   client writes its keys and its terminal's size. -/
   | relay (id : Id) (messages : List Session.Wire.Msg)
@@ -1638,6 +1661,22 @@ structure Abilities where
 def Abilities.json (a : Abilities) : Value :=
   .table #[("methods", strings a.methods), ("notifications", strings a.notifications)]
 
+/-- Who the server is: its name, its version and its build, the step of linger's history its
+binary was built at. -/
+structure Server where
+  /-- The build. -/
+  build : Nat
+  /-- The name. -/
+  name : String
+  /-- The version. -/
+  version : String
+  deriving DecidableEq, Repr
+
+/-- Who the server is, as JSON: `{build, name, version}`, the build an integer. -/
+@[expose]
+def Server.json (p : Server) : Value :=
+  .table #[("build", .integer p.build), ("name", .string p.name), ("version", .string p.version)]
+
 /-- `initialize`'s result: what `serve` can do, the protocol version chosen, and who the server is.
 -/
 structure Welcome where
@@ -1646,7 +1685,7 @@ structure Welcome where
   /-- The protocol version chosen. -/
   protocolVersion : String
   /-- Who the server is. -/
-  serverInfo : Info
+  serverInfo : Server
   deriving DecidableEq, Repr
 
 /-- `initialize`'s result as JSON. -/
@@ -1657,26 +1696,29 @@ def Welcome.json (w : Welcome) : Value :=
       ("serverInfo", w.serverInfo.json)]
 
 /-- What `initialize`'s result says: the protocol version chosen, the server, `linger` at its
-version, and its capabilities, the methods it answers and the notifications it may send. -/
+version and its build, and its capabilities, the methods it answers and the notifications it may
+send. -/
 @[expose]
-def Welcome.of (version linger : String) : Welcome :=
+def Welcome.of (version linger : String) (build : Nat) : Welcome :=
   { capabilities :=
       { methods := "initialize" :: methods.map (·.1) ++ ["sessions/unsubscribe", "session/input"]
         notifications :=
           ["sessions/changed", "session/screen/changed", "session/history/changed",
             "session/output"] }
-    protocolVersion := version, serverInfo := { name := "linger", version? := some linger } }
+    protocolVersion := version, serverInfo := { build, name := "linger", version := linger } }
 
 /-- **The result of `initialize`**: the protocol version chosen, the server, `linger` at its
-version, and its capabilities, the methods it answers and the notifications it may send. -/
+version and its build, and its capabilities, the methods it answers and the notifications it may
+send. -/
 @[expose]
-def welcome (version linger : String) : Value := (Welcome.of version linger).json
+def welcome (version linger : String) (build : Nat) : Value :=
+  (Welcome.of version linger build).json
 
 /-- What a connection may write before it is ready: an error, or the result of `initialize`. -/
 @[expose]
 def Effect.Negotiating : Effect → Prop
   | .send (.error ..) => True
-  | .send (.result _ value) => ∃ version linger, value = welcome version linger
+  | .send (.result _ value) => ∃ version linger build, value = welcome version linger build
   | _ => False
 
 /-- Whether an effect answers the request with this id: a response to it, or performing it, whose
@@ -1695,6 +1737,15 @@ its handshake says, and otherwise steps as `step` does. -/
 def eager {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
   | .received (.request id _ _) => (s, [.send (.result id .null)])
   | ev => step s ev
+
+/-- A wrong part: a connection that performs every request as the command line, `cli`, whatever
+name its client gave, and otherwise steps as `step` does. -/
+@[expose]
+def asCli {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) : σ × List Effect :=
+  ((step s ev).1,
+    (step s ev).2.map fun
+      | .perform id method request input _ => .perform id method request input "cli"
+      | e => e)
 
 /-- A wrong part: a connection that sends an update each time the writer is free, whether or not
 a subscription is open or anything changed, and otherwise steps as `step` does. -/
@@ -1736,8 +1787,8 @@ def Negotiated {σ : Type} (init : σ) (phase : σ → Phase) (subscription : σ
         phase s = .ready version ∨
           phase s = .negotiated version ∧
             ∃ params, ev = .received (.notification "initialized" params)) ∧
-    (∀ id version linger,
-      Effect.send (.result id (welcome version linger)) ∈ (step s ev).2 →
+    (∀ id version linger build,
+      Effect.send (.result id (welcome version linger build)) ∈ (step s ev).2 →
         version ∈ versions ∧
           ∃ params : Initialize,
             ev = .received (.request id "initialize" params.json) ∧

@@ -9,6 +9,7 @@ import Linger.Session.WorldCode.Client
 import Linger.Session.CoreCode.Checkpoint
 import Linger.App.CoreCode.Api
 import Linger.App.CoreCode.Base64
+import Linger.Session.CoreCode.Build
 
 import Terminal.CoreCode.Render
 import Terminal.CoreCode.Vt
@@ -37,6 +38,8 @@ private def evilHost : String := "evil"
 
 private def staleHost : String := "stale"
 
+private def unbuiltHost : String := "unbuilt"
+
 private def userHost : String := s!"me@{devHost}"
 
 private def goodName : String := "remote-work"
@@ -56,9 +59,9 @@ private def dupMsg : String :=
 
 /-- A fake ssh: it writes its words to `log`, then hands the command line after the host to
 `/bin/sh`, as sshd hands it to the login shell of the account; the dead host answers nothing and
-exits 255, the evil host's `serve` is `evil`'s lines and the stale host's `stale`'s, whatever it
-is asked. -/
-private def fakeSsh (log evil stale : String) : String :=
+exits 255, the evil host's `serve` is `evil`'s lines, the stale host's `stale`'s and the unbuilt
+host's `unbuilt`'s, whatever it is asked. -/
+private def fakeSsh (log evil stale unbuilt : String) : String :=
   "#!/bin/sh\n" ++ s!"printf '%s\\000' \"$@\" > {shellQuote log}\n" ++ "while [ $# -gt 0 ]; do\n" ++
     "  case \"$1\" in\n" ++
     "    -o) shift 2 ;;\n" ++
@@ -74,6 +77,7 @@ private def fakeSsh (log evil stale : String) : String :=
     "fi\n" ++
     s!"if [ \"$host\" = \"{evilHost}\" ]; then exec cat {shellQuote evil}; fi\n" ++
     s!"if [ \"$host\" = \"{staleHost}\" ]; then exec cat {shellQuote stale}; fi\n" ++
+    s!"if [ \"$host\" = \"{unbuiltHost}\" ]; then exec cat {shellQuote unbuilt}; fi\n" ++
     "exec /bin/sh -c \"$*\"\n"
 
 /-- The `linger` a fake ssh's shell finds: this checkout's binary under the far state directory. -/
@@ -89,7 +93,7 @@ private def welcomeLine : String :=
   ExactJSON.Value.render
       (.table
         #[("id", .integer 1), ("jsonrpc", .string "2.0"),
-          ("result", Linger.App.Serve.welcome "1" "0.1.0")]) ++
+          ("result", Linger.App.Serve.welcome "1" "0.1.0" Linger.Session.Build.number)]) ++
     "\n"
 
 /-- A `sessions/list` result of these records, as a host's `serve` writes it. -/
@@ -112,6 +116,29 @@ lines whose keys are in the order it built them, `jsonrpc` before `id`. -/
 private def staleLines : String :=
   "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"1\"}}\n" ++
     "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"answer\":\"done\",\"code\":0,\"records\":[]}}\n"
+
+/-- What a linger from before its build was in `serve`'s welcome, steps 239 to 241, writes as its
+`serve`: canonical JSON, its `serverInfo` its name and its version alone, then an empty listing. -/
+private def unbuiltLines : String :=
+  ExactJSON.Value.render
+      (.table
+        #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+          ("result",
+            .table
+              #[("capabilities",
+                  .table
+                    #[("methods", .array #[.string "initialize", .string "sessions/list"]),
+                      ("notifications", .array #[])]),
+                ("protocolVersion", .string "1"),
+                ("serverInfo",
+                  .table #[("name", .string "linger"), ("version", .string "0.1.0")])])]) ++
+    "\n" ++
+    resultLine 2 (.obj [("answer", .str "done"), ("code", .int 0), ("records", .arr [])])
+
+/-- What a host whose linger is another build, whose welcome this one does not read, is told,
+after its name. -/
+private def otherBuild : String :=
+  "runs another build of linger, whose serve's welcome this one does not read; run the same build on both"
 
 /-- What a host whose linger writes other JSON than canonical is told, after its name. -/
 private def withoutCanonical : String :=
@@ -454,6 +481,9 @@ private def verbChecks (e : Env) (h : Hosts) : IO Unit := do
   let started ← waitFor patienceMs (return (← h.far.field "work" "status").isSome)
   expect (startRc == 0 && startServed && started)
       "start name@host starts the session on its host through its serve"
+  let farBy ← h.far.field "work" "started_by"
+  expect (farBy == some "cli")
+      s!"start name@host records its starter there as a start here would: cli, for the command line ({farBy})"
   let (sendRc, _, _, sendServed) ← h.viaServe e #["send", "work@far", "echo SENT-$((6*7))\r"]
   let screen ← IO.mkRef ""
   let captured ←
@@ -700,7 +730,7 @@ private def serveChecks (e : Env) (h : Hosts) : IO Unit := do
     waitFor patienceMs (return hasText (outputOf (← lines.get)) text)
   try
     say
-        "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"1\"}}"
+        "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"remote-suite\"},\"protocolVersion\":\"1\"}}"
     say "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}"
     say
         "{\"id\":2,\"jsonrpc\":\"2.0\",\"method\":\"session/attach\",\"params\":{\"name\":\"served@far\"}}"
@@ -716,17 +746,25 @@ private def serveChecks (e : Env) (h : Hosts) : IO Unit := do
       waitFor patienceMs do
           return (← lines.get).any fun line => has line "\"id\":5" && has line "\"done\""
     let live ← h.far.field "served" "status"
+    say
+        "{\"id\":6,\"jsonrpc\":\"2.0\",\"method\":\"session/start\",\"params\":{\"args\":[\"600\"],\"name\":\"begun@far\",\"program\":\"sleep\"}}"
+    let begun ←
+      waitFor patienceMs do
+          return (← lines.get).any fun line => has line "\"id\":6" && has line "\"done\""
+    let begunBy ← h.far.field "begun" "started_by"
     -- `serve` reads its input's end once nothing holds the handle, and ends once its attach let go
     input.set none
     let exited ← waitOrKill child patienceMs
     expect (startRc == 0 && prompted && typed && detached && live.isSome && exited == some 0)
         s!"serve attaches to a session on a host as the command line does, through its host's serve, and ends when its input does ({exited})"
+    expect (begun && begunBy == some "remote-suite")
+        s!"serve's session/start of name@host records there the name its client gave, as a start here would ({begunBy})"
   finally
     input.set none
     -- a child the check already reaped counts as finished
     reapOrKill child hangMs
     discard <| IO.wait reader
-    h.far.killAll #["served"]
+    h.far.killAll #["served", "begun"]
 
 /-- What is refused before anything runs on a host, or by the host. -/
 private def refusalChecks (e : Env) (h : Hosts) : IO Unit := do
@@ -743,6 +781,14 @@ private def refusalChecks (e : Env) (h : Hosts) : IO Unit := do
         staleListRc == 0 &&
         hostField staleListed staleHost "reason" == some s!"{staleHost} {withoutCanonical}")
       s!"a host whose linger writes other JSON than canonical, as one from before canonical JSON, is refused with the reader's reason, for a command and as its ls -r row ({staleRc})"
+  let (unbuiltRc, _, unbuiltErr) ← e.cliEnv h.procPath #["kill", s!"x@{unbuiltHost}"]
+  let (unbuiltListRc, unbuiltListed, _) ←
+    e.cliEnv h.procPath #["ls", "--porcelain", "-r", unbuiltHost]
+  expect
+      (unbuiltRc == 1 && has unbuiltErr s!"linger: {unbuiltHost} {otherBuild}" &&
+        unbuiltListRc == 0 &&
+        hostField unbuiltListed unbuiltHost "reason" == some s!"{unbuiltHost} {otherBuild}")
+      s!"a host whose serve welcomes as another build does, one from before its build was in the welcome, is refused with one message, for a command and as its ls -r row ({unbuiltRc})"
   let a ← e.spawnEnv h.ptyPath #["attach", "x@old"] 100 24
   let reply ← drain a.fd hangMs
   let attachRc ← a.reap patienceMs
@@ -886,7 +932,11 @@ def run : IO UInt32 :=
     IO.FS.writeFile evil evilLines
     let stale := root / "stale.json"
     IO.FS.writeFile stale staleLines
-    discard <| script (fakebin / "ssh") (fakeSsh sshLog.toString evil.toString stale.toString)
+    let unbuilt := root / "unbuilt.json"
+    IO.FS.writeFile unbuilt unbuiltLines
+    discard <|
+        script (fakebin / "ssh")
+          (fakeSsh sshLog.toString evil.toString stale.toString unbuilt.toString)
     discard <| script (fakebin / "linger") (farLinger e.bin far.dir)
     let queryLog := transport / "query.log"
     let olderLog := transport / "older.log"

@@ -15,6 +15,9 @@ linger attach work
 
 Press **Ctrl-\\** to detach; run the same command to reattach.
 `linger --help` lists commands, the statuses a session shows and the exit codes.
+`linger --version` prints, on its first line, what linger is, as `linger 0.1.0 build N serve 1`:
+its version, its build, the step of linger's history it was built at, and the protocol version
+its `serve` speaks; then the socket and state directories it uses.
 [Configuration recipes](recipes/README.md).
 
 ## Command endings
@@ -69,9 +72,14 @@ linger's usage answer and ExactJSON's reason, at the character it stops being ca
 `params` hold a member its method does not define, a value of another type, such as `1.0` where
 an integer belongs, or `null` for a member it leaves out gets -32602, each changing nothing.
 The client sends `initialize`
-with the `protocolVersion` it speaks (`"1"`), gets the version, `serverInfo` and the methods in
-`capabilities`, and sends the `initialized` notification; before that every other request gets
-error -32002. Each method is one command's request: `sessions/list` (optional `names`),
+with the `protocolVersion` it speaks (`"1"`) and `clientInfo`, its `name` and optional `version`,
+gets the version, the methods in `capabilities` and `serverInfo`,
+`{"build":N,"name":"linger","version":"0.1.0"}`, N this binary's build, a JSON integer, as
+`linger --version` prints it, and sends the `initialized` notification; before that every other
+request gets error -32002. An `initialize` without `clientInfo`, or whose name is not clean text,
+holding a control character or more than 255 bytes, gets -32602 and changes nothing. A session a
+client's request starts, by `session/start` or by a `session/attach` that starts one, records the
+client's name as its starter, `started_by`; one the command line starts records `cli`. Each method is one command's request: `sessions/list` (optional `names`),
 `session/start` (`name`, `program`, optional `args`), `session/resume`, `session/send` (`name`,
 `data` in base64), `session/detach`, `session/kill`, `session/rename` (`name`, `new`),
 `session/capture` (`name`, optional `history`), `session/resize` (`name`, `cols`, `rows`),
@@ -87,9 +95,13 @@ base64 as `data`, how a session ended as `ending`, and what the command said as 
 32 lines, with `saidDropped` counting the rest. An
 unknown method and wrong params get JSON-RPC's errors, with linger's answer in their `data`.
 `ls --porcelain` prints exactly the records `sessions/list` sends, one canonical JSON object a line,
-each flag, such as `running`, a JSON boolean, each count, such as `pid`, a JSON integer, every
-other field a string, and each key and string clean text, printable, so it holds no character
-ExactJSON escapes but `"`, `\`, U+2028 and U+2029; linger's own chooser reads them so. A `name@host` session reaches its
+each flag, such as `running`, a JSON boolean, each count, such as `pid` or `wire`, the wire
+protocol level the session's daemon speaks, a JSON integer, every other field a string, and each
+key and string clean text, printable, so it holds no character ExactJSON escapes but `"`, `\`,
+U+2028 and U+2029; linger's own chooser reads them so. A live session's record holds
+`started_by`, the name its starter gave, written once when it started and never changed: an
+attach, a detach, an upgrade and a resume of its checkpoint keep it, and a session saved or ended
+lists by its end record, which holds none. A `name@host` session reaches its
 host's `serve`, as on the command line. Once its standard input ends, it answers the requests it
 read and exits.
 
@@ -184,6 +196,11 @@ repaint and the handback are the same as for a local session, and the far end ne
 speak `serve` is refused, `HOST runs a linger without serve; install a current linger there`, and
 lists as `?` with that `reason` in `ls -r --porcelain`; so is one whose `serve` writes other JSON than
 canonical, as a linger from before canonical JSON does, `HOST runs a linger whose serve does not
-write canonical JSON (REASON); install a current linger there`. The chooser lists remote hosts when it
+write canonical JSON (REASON); install a current linger there`, and one whose welcome this linger
+does not read, as another build's, one from before `serverInfo` held `build` among them, `HOST runs
+another build of linger, whose serve's welcome this one does not read; run the same build on
+both`. A command on `name@host` gives the host's `serve` its starter's name as `clientInfo`, so a
+session it starts there records the same `started_by` a start here would: `cli`, or the name a
+client of this linger's `serve` gave. The chooser lists remote hosts when it
 opens and when you press Ctrl-L, which also redraws the screen, and its header says how long ago
 it listed them, as `remote 12s`.

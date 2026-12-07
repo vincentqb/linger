@@ -440,9 +440,11 @@ theorem older_record_described (c : Checkpoint.Ckpt Vt.Vt)
     Checkpoint.loadBytes old =
       some
         { c with
-          vt := c.vt.quiesce, fields := c.fields ++ Checkpoint.importDescription c.fields } := by
-  rw [Checkpoint.loadBytes_format3 c (Checkpoint.live_of_decoded h) old format3]
-  simp [Checkpoint.readFields, undescribed]
+          vt := c.vt.quiesce,
+          fields :=
+            c.fields.filter (·.1 != "started_by") ++ Checkpoint.importDescription c.fields } := by
+  rw [Checkpoint.loadBytes_format3 c (Checkpoint.live_of_decoded h) old format3,
+    Checkpoint.readFields_three c.fields undescribed]
 
 theorem older_record_described_rejects_stored :
     ¬∀ (c : Checkpoint.Ckpt Vt.Vt),
@@ -464,7 +466,9 @@ theorem older_record_described_rejects_stored :
                 some
                   { c with
                     vt := c.vt.quiesce,
-                    fields := c.fields ++ Checkpoint.importDescription c.fields } := by
+                    fields :=
+                      c.fields.filter (·.1 != "started_by") ++
+                        Checkpoint.importDescription c.fields } := by
   intro h
   -- a reader that drops the description an older record reads with
   have k :=
@@ -478,5 +482,41 @@ theorem older_record_described_rejects_stored :
   rw [older_record_described ⟨Vt.Vt.init 1 1, "", [("tmux.window-title", "w")]⟩ (.init 1 1)
       (by simp) _ (by simp)] at k
   simp [Checkpoint.importDescription] at k
+
+theorem older_record_unstarted (c : Checkpoint.Ckpt Vt.Vt)
+    (h :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        (Checkpoint.Decoded Checkpoint.loadBytes) c.vt)
+    (old : ByteArray)
+    (format4 :
+      old.data.toList =
+        [0x4C, 0x4E, 0x47, 0x52, 4] ++ (Checkpoint.saveBytes c).data.toList.drop 5) :
+    Checkpoint.loadBytes old =
+      some
+        { c with
+          vt := c.vt.quiesce, fields := c.fields.filter (·.1 != "started_by") } := by
+  rw [Checkpoint.loadBytes_format4 c (Checkpoint.live_of_decoded h) old format4,
+    Checkpoint.readFields_four]
+
+theorem older_record_unstarted_rejects_current :
+    ¬∀ (c : Checkpoint.Ckpt Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            (Checkpoint.Decoded (fun (b : ByteArray) => Checkpoint.loadBytes (b.set! 4 5))) c.vt →
+          ∀ (old : ByteArray),
+            old.data.toList =
+                [0x4C, 0x4E, 0x47, 0x52, 4] ++ (Checkpoint.saveBytes c).data.toList.drop 5 →
+              (fun (b : ByteArray) => Checkpoint.loadBytes (b.set! 4 5)) old =
+                some
+                  { c with
+                    vt := c.vt.quiesce, fields := c.fields.filter (·.1 != "started_by") } := by
+  intro h
+  -- a reader that takes a format 4 record for today's keeps its `started_by` label as a starter
+  have k :=
+    h ⟨Vt.Vt.init 1 1, "", [("started_by", "x")]⟩ (.init 1 1)
+      ⟨(Checkpoint.saveV4 ⟨Vt.Vt.init 1 1, "", [("started_by", "x")]⟩).toArray⟩
+      (by simp [Checkpoint.saveV4_bytes])
+  simp only [] at k
+  rw [Checkpoint.saveV4_retag, Checkpoint.loadBytes_saveBytes_live _ (.init 1 1)] at k
+  simp at k
 
 end Linger

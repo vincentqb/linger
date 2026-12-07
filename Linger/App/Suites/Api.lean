@@ -35,7 +35,7 @@ def probe (args : List String) : IO UInt32 := do
   let [dir, bin, report] := args | return 98
   let said ← IO.mkRef (#[] : Array String)
   let env : Linger.App.Api.Env :=
-    { dirs := { sockets := dir, state := dir }, exe := bin,
+    { dirs := { sockets := dir, state := dir }, client := "api-probe", exe := bin,
       say := fun s => said.modify (·.push s.text) }
   let program := "printf 'api-ready\\n'; read line; printf 'got %s\\n' \"$line\"; exit 3"
   tell report "start" (reprStr (← Linger.App.Api.start env "api" "/bin/sh" ["-c", program]))
@@ -43,6 +43,14 @@ def probe (args : List String) : IO UInt32 := do
     waitFor 3000 do
         return shows (← Linger.App.Api.capture env "api").2 "api-ready"
   tell report "ready" (toString ready)
+  -- while the program runs, its record says who started it
+  let early ← Linger.App.Api.list env (.named true ["api"])
+  match early.shown with
+  | .rows _ rows =>
+    tell report "starter"
+        (((rows.find? (·.lookup "name" == some "api")).bind (·.lookup "started_by")).getD "none")
+  | _ =>
+    tell report "starter" "no rows"
   tell report "send" (reprStr (← Linger.App.Api.send env "api" (.text ["hello\r"])))
   let captured ← IO.mkRef ""
   let got ←
@@ -112,8 +120,10 @@ private def apiChecks (e : Env) : IO Unit := do
       (said "send" == some "Linger.App.Api.Found.done" && said "got" == some "true" &&
         said "capture" == some "Linger.App.Api.Found.done")
       s!"send delivers the input, and capture's bytes show the program read it ({said "send"})"
-  expect (said "list" == some "Linger.App.Api.Found.done" && said "listed" == some "true")
-      s!"ls gives the session's record ({said "list"})"
+  expect
+      (said "list" == some "Linger.App.Api.Found.done" && said "listed" == some "true" &&
+        said "starter" == some "api-probe")
+      s!"ls gives the session's record, whose started_by is the name the API's caller gives ({said "list"}, {said "starter"})"
   expect
       (said "wait" ==
         some

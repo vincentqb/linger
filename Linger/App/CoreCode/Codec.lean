@@ -71,6 +71,8 @@ deriving instance ToValue, FromValue for Output
 
 deriving instance ToValue, FromValue for Abilities
 
+deriving instance ToValue, FromValue for Server
+
 deriving instance ToValue, FromValue for Welcome
 
 /-- **A value read exactly as a type writes it**: what the type's codec reads of it, when writing
