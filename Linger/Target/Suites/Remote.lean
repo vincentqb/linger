@@ -202,12 +202,12 @@ def readArgs (path : System.FilePath) : IO (List String) := do
   return []
 
 /-- A descendant keeps the SSH pipes open until its owner terminates the group. It outlives
-every ceiling a discovery check waits under, so a command or stop that waited for the pipes
-to close would outlast that ceiling however fast the host. -/
+every hang guard a discovery check waits under (`outlastMs`), so a command or stop that waited
+for the pipes to close would trip that guard however fast the host. -/
 def discoveryLeaf (root host : String) : IO UInt32 := do
   IO.FS.writeFile s!"{root}/{host}.leaf.tmp" (toString (← Os.Shell.getpid))
   IO.FS.rename s!"{root}/{host}.leaf.tmp" s!"{root}/{host}.leaf"
-  IO.sleep (2 * hangMs).toUInt32
+  IO.sleep outlastMs.toUInt32
   return 0
 
 /-- What a host's `serve` writes for `ls -r` when it lists one session, `name`, running `cmd`: its
@@ -215,13 +215,32 @@ def discoveryLeaf (root host : String) : IO UInt32 := do
 def servedRows (name cmd : String) : String :=
   welcomeLine ++ listLine [[("name", name), ("state", "live"), ("cmd", cmd)]]
 
-/-- Re-entered through a minimal fake SSH executable. The first host waits for
-the second and a local info request, so serial discovery cannot pass. Stalled
-hosts emit plausible rows but never complete before their group is cancelled. Each answers as a
-host's `serve` does. -/
+/-- Whether `host`'s fake ssh has ended, by itself or killed: it took the lock of `host.lock`
+before it wrote `host.started`, and the kernel lets a lock go when its holder ends. -/
+def discoveryEnded (root host : String) : IO Bool := do
+  unless ← System.FilePath.pathExists s!"{root}/{host}.started" do
+    return false
+  let fd ← Os.Shell.flock s!"{root}/{host}.lock"
+  if fd < 0 then
+    return false
+  Os.Shell.close fd.toUInt64.toUInt32
+  return true
+
+/-- Re-entered through a minimal fake SSH executable. Each host holds its lock while it lives
+(`discoveryEnded`) and writes that it started, and whether the quick host had answered by then.
+A host that answers says so before it ends (`host.done`), and the quick host answers at once.
+The first host waits for the second to end and for a local info request, so the two complete in
+reverse order and only overlapping queries let it answer. The held host answers once the suite
+has stopped the listing. Stalled hosts emit plausible rows but never complete before their group
+is cancelled. Each answers as a host's `serve` does; a wait gives up at the hang guard, which the
+listing's deadline precedes. -/
 def discoverySsh (root : String) (args : List String) : IO UInt32 := do
   let some host := ((args.dropWhile (· != "--")).drop 1).head? | return 2
-  IO.FS.writeFile s!"{root}/{host}.started" ""
+  -- held until this process ends, when the kernel lets it go
+  if (← Os.Shell.flock s!"{root}/{host}.lock") < 0 then
+    return 1
+  let quickDone ← System.FilePath.pathExists s!"{root}/quick.done"
+  IO.FS.writeFile s!"{root}/{host}.started" (if quickDone then "after quick" else "")
   if host.startsWith "stall-" then
     let child ←
       IO.Process.spawn { cmd := (← IO.appPath).toString, args := #["--discovery-leaf", root, host] }
@@ -229,14 +248,18 @@ def discoverySsh (root : String) (args : List String) : IO UInt32 := do
     (← IO.getStdout).flush
     return ← child.wait
   if host == "first" then
-    let started ←
-      waitFor 5000 do
-          return (← System.FilePath.pathExists s!"{root}/second.started") &&
+    let ready ←
+      waitFor hangMs do
+          return (← discoveryEnded root "second") &&
               (← System.FilePath.pathExists s!"{root}/local.request")
-    unless started do
+    unless ready do
       return 1
-    IO.sleep 100
+  if host == "held" then
+    unless ← waitFor hangMs (System.FilePath.pathExists s!"{root}/listing.stopped") do
+      return 1
   IO.print (servedRows goodName host)
+  (← IO.getStdout).flush
+  IO.FS.writeFile s!"{root}/{host}.done" ""
   return 0
 
 /-- The local peer answers only after remote discovery has started. -/
@@ -245,27 +268,20 @@ def discoveryInfo (root : String) : IO UInt32 := do
   Os.Shell.setNonblock listener
   try
     IO.FS.writeFile s!"{root}/local.ready" ""
-    let deadline := (← Os.Shell.monotonicMs) + 5000
-    while (← Os.Shell.monotonicMs) < deadline do
-      let accepted ← Os.Shell.accept listener
-      if accepted < 0 then
-        IO.sleep 10
-        continue
-      let fd := accepted.toUInt64.toUInt32
-      try
-        let ready ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] 2000
-        if ready[0]! == 0 then
-          return 1
-        discard <| Os.Shell.read fd 4096
-        IO.FS.writeFile s!"{root}/local.request" ""
-        unless ← waitFor 5000 (System.FilePath.pathExists s!"{root}/first.started") do
-          return 1
-        Linger.Session.Shell.Client.sendMsg fd (.infoReply "cmd\tlocal-concurrent\n".toUTF8.toList)
-        Linger.Session.Shell.Client.sendMsg fd .done
-        return 0
-      finally
-        Os.Shell.close fd
-    return 1
+    let some fd ← acceptWithin listener hangMs | return 1
+    try
+      let ready ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] hangMs.toInt32
+      if ready[0]! == 0 then
+        return 1
+      discard <| Os.Shell.read fd 4096
+      IO.FS.writeFile s!"{root}/local.request" ""
+      unless ← waitFor hangMs (System.FilePath.pathExists s!"{root}/first.started") do
+        return 1
+      Linger.Session.Shell.Client.sendMsg fd (.infoReply "cmd\tlocal-concurrent\n".toUTF8.toList)
+      Linger.Session.Shell.Client.sendMsg fd .done
+      return 0
+    finally
+      Os.Shell.close fd
   finally
     Os.Shell.close listener
 
@@ -289,6 +305,22 @@ private def discoveryGone (root host : String) : IO Bool := do
   let pid := (← IO.FS.readFile path).toNat?.getD 0
   return pid > 0 && !(← Os.Shell.alive (UInt32.ofNat pid))
 
+/-- Whether `host`'s descendant, when it started one, is gone. -/
+private def leafGone (root host : String) : IO Bool := do
+  return !(← System.FilePath.pathExists s!"{root}/{host}.leaf") || (← discoveryGone root host)
+
+/-- Whether `host`'s fake ssh started its descendant, which then held the host's pipes until its
+group was retired: a descendant starts in that group and writes its file only once it runs. -/
+private def leafStarted (root host : String) : IO Bool :=
+  System.FilePath.pathExists s!"{root}/{host}.leaf"
+
+/-- What a check of descendants a listing retires says of the path it reached: a stalled host
+starts its descendant only if its fake ssh runs before the listing's deadline retires it, which
+a loaded host can prevent, so the check asserts what became of the descendants that started and
+says how many did, never that one did. -/
+private def startedNote (started : Nat) : String :=
+  if started == 0 then "none started before the deadline" else s!"{started} started"
+
 /-- Retire fixture descendants even when intentionally breaking group cleanup. -/
 private def cleanupDiscovery (root : String) : IO Unit := do
   for entry in ← (System.FilePath.mk root).readDir do
@@ -301,61 +333,262 @@ private def cleanupDiscovery (root : String) : IO Unit := do
           catch _ =>
             pure ()
 
-private def discoveryChecks (e : Env) : IO Unit := do
+/-- The names a porcelain listing gives, in its order. -/
+private def listedNames (output : String) : List String :=
+  ((records output).filter (·.1 == "name")).map (·.2)
+
+/-- What a watch of one discovery run saw, in ms after the suite spawned the listing. -/
+structure Seen where
+  /-- The listing's exit status; none when it outlived its deadline and the hang guard. -/
+  code : Option UInt32
+  /-- When the watch saw the listing end, or gave up. -/
+  took : Nat
+  /-- When the watch first saw each host's fake ssh started. -/
+  started : List (String × Nat)
+  /-- When the watch first saw each host's fake ssh ended (`discoveryEnded`), each time taken
+  after the look that saw it, so that the host had ended by then. -/
+  ended : List (String × Nat)
+
+/-- Whether `host` ended before the listing's deadline could have passed, by itself: the listing
+sets its deadline after the suite spawned it, so a host seen ended within
+`remoteQueryTimeoutMs` of the spawn ended before that deadline, and nothing but the deadline
+retires a host. Such a host's answer is one the listing reads, however late it looks. -/
+def Seen.inTime (s : Seen) (host : String) : Bool :=
+  (s.ended.lookup host).any (· < Linger.App.Api.remoteQueryTimeoutMs)
+
+/-- Watch `child`, a listing spawned at `spawned`, until it ends, under its deadline and the hang
+guard: which of `hosts` started and ended, and when. -/
+def watchDiscovery {cfg : IO.Process.StdioConfig} (root : String) (child : IO.Process.Child cfg)
+    (spawned : Nat) (hosts : List String) : IO Seen := do
+  let code ← IO.mkRef none
+  let started ← IO.mkRef ([] : List (String × Nat))
+  let ended ← IO.mkRef ([] : List (String × Nat))
+  let elapsed : IO Nat := return (← Os.Shell.monotonicMs) - spawned
+  let ceiling := Linger.App.Api.remoteQueryTimeoutMs + hangMs
+  discard <|
+      await "the listing to end"
+        (do
+          code.set (← child.tryWait)
+          for host in hosts do
+            if
+                ((← started.get).lookup host).isNone &&
+                  (← System.FilePath.pathExists s!"{root}/{host}.started") then
+              let seenAt ← elapsed
+              started.modify (· ++ [(host, seenAt)])
+            if ((← ended.get).lookup host).isNone && (← discoveryEnded root host) then
+              let seenAt ← elapsed
+              ended.modify (· ++ [(host, seenAt)])
+          return (← code.get).isSome)
+        ceiling
+  return { code := ← code.get, took := ← elapsed, started := ← started.get, ended := ← ended.get }
+
+/-- The stalled hosts: one more than the job limit. -/
+def stalledHosts : List String :=
+  (List.range (Linger.App.Api.remoteQueryLimit + 1)).map (s!"stall-{·}")
+
+/-- What one `ls -r` over the quick host and the stalled ones showed (`deadlineRun`). -/
+structure DeadlineRun where
+  /-- What its watch saw. -/
+  seen : Seen
+  /-- The names its porcelain listing gave. -/
+  names : List String
+  /-- Whether the host after the first `remoteQueryLimit` started before the quick host had
+  answered, while every slot was taken. -/
+  early : Bool
+  /-- Whether every descendant a stalled host started was gone once the listing ended; false when
+  it never did. -/
+  retired : Bool
+  /-- How many stalled hosts started a descendant before the deadline retired them. -/
+  held : Nat
+
+/-- One `ls -r` over the quick host and `remoteQueryLimit + 1` stalled ones, which hold their slots
+until the deadline: the quick host's slot goes to the next host, and the last host gets none. -/
+def deadlineRun (e : Env) : IO DeadlineRun := do
+  let (state, root, path) ← discoverySetup e "deadline"
+  let hosts := "quick" :: stalledHosts
+  let spawned ← Os.Shell.monotonicMs
+  let command ←
+    IO.Process.spawn
+        { cmd := e.bin, args := #["ls", "--porcelain", "-r", String.intercalate "," hosts],
+          env := state.procEnv ++ #[("PATH", some path)], stdout := .piped, stderr := .null }
+  try
+    -- the stalled hosts' descendants outlive the hang guard, so a listing that waited for their
+    -- pipes would trip it
+    let seen ← watchDiscovery root command spawned hosts
+    if seen.code.isNone then
+      cleanupDiscovery root
+      reapOrKill command 0
+    let output ← command.stdout.readToEnd
+    let waiting := s!"{root}/{stalledHosts[Linger.App.Api.remoteQueryLimit - 1]!}.started"
+    let early ←
+      do
+        if ← System.FilePath.pathExists waiting then
+          pure ((← IO.FS.readFile waiting) != "after quick")
+        else
+          pure false
+    -- a listing that never ended retired nothing: the cleanup above ended the descendants
+    let retired ←
+      if seen.code.isNone then
+        pure false
+      else
+        await "every descendant of a stalled host to be gone" (stalledHosts.allM (leafGone root))
+    let held := (← stalledHosts.filterM (leafStarted root)).length
+    return { seen, names := listedNames output, early, retired, held }
+  finally
+    cleanupDiscovery root
+
+/-- What one `ls -r first,second` showed while a local session's daemon answered its info only
+once the first host had started, and the first host answered only once the second had ended and
+the local request had come (`barrierRun`). -/
+structure BarrierRun where
+  /-- What its watch saw. -/
+  seen : Seen
+  /-- The names its porcelain listing gave. -/
+  names : List String
+  /-- Whether the local session's row carries what its daemon answered. -/
+  answered : Bool
+
+/-- One `ls -r first,second` beside a local session whose daemon answers only once the first host
+has started, while the first host answers only once the second has ended and the local request
+has come: only local and remote queries that overlap, and remote queries that overlap, list all
+three in time. -/
+def barrierRun (e : Env) : IO BarrierRun := do
   let (state, root, path) ← discoverySetup e "barrier"
   let server ←
     IO.Process.spawn
         { cmd := (← IO.appPath).toString, args := #["--discovery-info", root], stdout := .null,
           stderr := .null }
   try
-    unless ← waitFor 5000 (System.FilePath.pathExists s!"{root}/local.ready") do
+    unless
+      ←
+        await "the discovery info server to listen"
+            (System.FilePath.pathExists s!"{root}/local.ready") do
       throw (IO.userError "discovery info server did not start")
-    let (code, output, _) ←
-      state.cliEnv #[("PATH", some path)] #["ls", "--porcelain", "-r", "first,second"]
-    let fields := records output
-    expect (code == 0 && fields.contains ("cmd", "local-concurrent"))
-        "local queries overlap remote discovery"
-    expect
-        (fields.filter (·.1 == "name") ==
-          [("name", "local"), ("name", s!"{goodName}@first"), ("name", s!"{goodName}@second")])
-        "SSH queries overlap and retain host order despite reversed completion"
+    let spawned ← Os.Shell.monotonicMs
+    let listing ←
+      IO.Process.spawn
+          { cmd := e.bin, args := #["ls", "--porcelain", "-r", "first,second"],
+            env := state.procEnv ++ #[("PATH", some path)], stdout := .piped, stderr := .null }
+    let seen ← watchDiscovery root listing spawned ["first", "second"]
+    if seen.code.isNone then
+      reapOrKill listing 0
+    let output ← listing.stdout.readToEnd
+    let answered := (records output).contains ("cmd", "local-concurrent")
+    return { seen, names := listedNames output, answered }
   finally
     reapOrKill server 0
-  let (state, root, path) ← discoverySetup e "deadline"
-  let limit := Linger.App.Api.remoteQueryLimit
-  let hosts := (List.range (limit + 1)).map (fun i => s!"stall-{i}")
-  let active := hosts.take limit
-  let start ← Os.Shell.monotonicMs
-  let command ←
-    IO.Process.spawn
-        { cmd := e.bin,
-          args := #["ls", "--porcelain", "-r", String.intercalate "," ("quick" :: hosts)],
-          env := state.procEnv ++ #[("PATH", some path)], stdout := .piped, stderr := .null }
+    cleanupDiscovery root
+
+/-- What cancelling a bare `attach`, the chooser, showed while its listing's one host stalled
+(`cancelRun`). -/
+structure CancelRun where
+  /-- Whether the stalled host's descendant existed when the chooser was cancelled: else the host
+  had already ended, retired at the listing's deadline. -/
+  pending : Bool
+  /-- The chooser's exit status; `-1` when the hang guard expired first. -/
+  code : Int64
+  /-- Whether that descendant was gone once the chooser ended. -/
+  retired : Bool
+  /-- How long the chooser lived, in ms from its spawn to its end. -/
+  lived : Nat
+
+/-- Cancel a bare `attach` whose remotes file names one host that stalls, once that host has
+started its descendant, or ended. -/
+def cancelRun (e : Env) : IO CancelRun := do
+  let (state, root, path) ← discoverySetup e "cancel"
+  IO.FS.createDirAll s!"{root}/.config/linger"
+  IO.FS.writeFile s!"{root}/.config/linger/remotes" "stall-cancel\n"
+  let spawned ← Os.Shell.monotonicMs
+  let chooser ← state.spawnEnv #[s!"PATH={path}", s!"HOME={root}"] #["attach"]
   try
-    let last := s!"{root}/{hosts.getLast!}.started"
-    let ready ←
-      waitFor patienceMs do
-          active.allM fun host => System.FilePath.pathExists s!"{root}/{host}.leaf"
-    expect (ready && !(← System.FilePath.pathExists last))
-        "remote discovery limits simultaneous SSH jobs and reuses completed slots"
-    -- The stalled hosts hold every slot until the deadline, so with one deadline for all of them
-    -- the last host never starts, while a deadline per job would free a slot for it; and their
-    -- descendants outlive `hangMs`, so a command that waited for the pipes would too.
-    let code ← waitProcess command (Linger.App.Api.remoteQueryTimeoutMs + hangMs)
-    let elapsed := (← Os.Shell.monotonicMs) - start
-    let lastStarted ← System.FilePath.pathExists last
-    let stopped ← waitFor patienceMs (active.allM (discoveryGone root))
-    if code.isNone then
-      cleanupDiscovery root
-      command.kill
-      discard command.wait
-    let output ← command.stdout.readToEnd
-    expect (code == some 0 && !lastStarted)
-        s!"remote commands share one deadline even when pipes stay open ({elapsed} ms)"
-    expect ((records output).filter (·.1 == "name") == [("name", s!"{goodName}@quick")])
-        "only complete remote replies contribute rows"
-    expect (ready && stopped) "deadline retires every SSH descendant holding a pipe"
+    let leaf := s!"{root}/stall-cancel.leaf"
+    discard <|
+        await "the stalled host to start its descendant, or end" do
+          return (← System.FilePath.pathExists leaf) || (← discoveryEnded root "stall-cancel")
+    let pending ← System.FilePath.pathExists leaf
+    chooser.type "\x03"
+    let code ← chooser.awaitExit "the cancelled chooser to exit"
+    let lived := (← Os.Shell.monotonicMs) - spawned
+    let retired ← await "the stalled host's descendant to be gone" (leafGone root "stall-cancel")
+    return { pending, code, retired, lived }
   finally
+    cleanupDiscovery root
+    chooser.bye (sendDetach := false)
+
+private def discoveryChecks (e : Env) : IO Unit := do
+  -- Each check asserts what the host's load cannot change: a host's rows only once it ended in
+  -- time (`Seen.inTime`), which the listing then reads however late it looks. How fast discovery
+  -- is, its overlap, its reuse of a slot and its cancellation, is the perf suite's.
+  let barrier ← barrierRun e
+  let ordered := [s!"{goodName}@first", s!"{goodName}@second"]
+  let remote := barrier.names.filter (· != "local")
+  let both := barrier.seen.inTime "first" && barrier.seen.inTime "second"
+  let answered := if both then "both answered in time" else "an answer came late"
+  expect
+      (barrier.seen.code == some 0 &&
+        [[], ordered.take 1, ordered.drop 1, ordered].contains remote &&
+        (!both || remote == ordered))
+      s!"SSH queries retain host order despite reversed completion ({answered})"
+  let run ← deadlineRun e
+  let last := (run.seen.started.lookup stalledHosts.getLast!).isNone
+  expect (last && !run.early)
+      "remote discovery runs at most `remoteQueryLimit` SSH jobs at once: a further host starts \
+        only once one has completed"
+  -- The stalled hosts hold every slot until the deadline, so with one deadline for all of them
+  -- the last host never starts, while a deadline per job would free a slot for it.
+  expect (run.seen.code == some 0 && last)
+      "remote commands share one deadline even when pipes stay open"
+  let quick := s!"{goodName}@quick"
+  let timely := run.seen.inTime "quick"
+  let answered :=
+    if timely then "the quick host answered in time" else "the quick host answered late"
+  expect (run.names.all (· == quick) && (!timely || run.names == [quick]))
+      s!"only complete remote replies contribute rows ({answered})"
+  expect run.retired
+      s!"deadline retires every SSH descendant holding a pipe ({startedNote run.held})"
+  -- An answer that came before the deadline counts however late the listing looks: the listing
+  -- is stopped before its host answers and ends, and continued once its deadline has passed.
+  let (state, root, path) ← discoverySetup e "late"
+  let listing ←
+    IO.Process.spawn
+        { cmd := e.bin, args := #["ls", "--porcelain", "-r", "held"],
+          env := state.procEnv ++ #[("PATH", some path)], stdout := .piped, stderr := .null }
+  -- until the listing is continued, which a later reap could hand to another process
+  let continued ← IO.mkRef false
+  try
+    let started ←
+      await "the held host to start" (System.FilePath.pathExists s!"{root}/held.started")
+    let startedAt ← Os.Shell.monotonicMs
+    signalByName listing.pid "STOP"
+    -- a deadline that came before the signal retired the host, and may have ended the listing
+    let halted ←
+      await "the listing to stop, or end" do
+          return (← stopped listing.pid) || (← hasEnded listing.pid)
+    IO.FS.writeFile s!"{root}/listing.stopped" ""
+    let answered ← await "the held host to answer and end" (discoveryEnded root "held")
+    -- it answers only once the listing is stopped, so a host that answered did before the
+    -- listing could retire it
+    let inTime ← System.FilePath.pathExists s!"{root}/held.done"
+    -- the listing set its deadline before it started the host
+    let passed ←
+      await "the listing's deadline to pass"
+          (return (← Os.Shell.monotonicMs) ≥ startedAt + Linger.App.Api.remoteQueryTimeoutMs)
+          (Linger.App.Api.remoteQueryTimeoutMs + hangMs)
+    signalByName listing.pid "CONT"
+    continued.set true
+    let code ← awaitProcess listing "the continued listing to end"
+    let output ← listing.stdout.readToEnd
+    let retiredFirst :=
+      if inTime then "" else " (the deadline retired it before the listing stopped)"
+    expect
+        (started && halted && answered && passed && code == some 0 &&
+          (!inTime || listedNames output == [s!"{goodName}@held"]))
+        s!"a host that answered before the discovery's deadline is listed though linger looks \
+          only after it{retiredFirst}"
+  finally
+    unless ← continued.get do
+      signalByName listing.pid "CONT"
+    reapOrKill listing 0
     cleanupDiscovery root
   let root := s!"{e.dir}/stop"
   IO.FS.createDirAll root
@@ -366,67 +599,62 @@ private def discoveryChecks (e : Env) : IO Unit := do
             Os.Shell.Command.start (← IO.appPath).toString
                 #["--discovery-ssh", root, "--", "stall-stop"]))
   try
-    let ready ← waitFor patienceMs (System.FilePath.pathExists s!"{root}/stall-stop.leaf")
-    let start ← Os.Shell.monotonicMs
-    -- the leaf holds the pipes past `hangMs`, so a stop that waited for them would too
-    Os.Shell.Command.stop pending 100
-    let elapsed := (← Os.Shell.monotonicMs) - start
-    let stopped ← waitFor patienceMs (discoveryGone root "stall-stop")
-    expect (ready && stopped && elapsed < hangMs && (← pending.get).isNone)
-        s!"cooperative stop force-retires descendants that retain pipes after their leader exits ({elapsed} ms)"
+    let ready ←
+      await "the stalled host to start its descendant"
+          (System.FilePath.pathExists s!"{root}/stall-stop.leaf")
+    -- the descendant holds the pipes past the hang guard, so a stop that waited for them would trip
+    -- it
+    let stopping ← IO.asTask (Os.Shell.Command.stop pending 100) Task.Priority.dedicated
+    let returned ← await "the cooperative stop to return" (IO.hasFinished stopping)
+    let gone ← await "the stopped host's descendant to be gone" (discoveryGone root "stall-stop")
+    expect (ready && returned && gone && (← pending.get).isNone)
+        "cooperative stop force-retires descendants that retain pipes after their leader exits"
   finally
-    Os.Shell.Command.stop pending
     cleanupDiscovery root
+    Os.Shell.Command.stop pending
   -- Once its pipes close, the leader is an unreaped zombie until stop reaps it; Darwin's
   -- killpg refuses a group whose only member is that zombie.
   let exited ← IO.mkRef (some (← Os.Shell.Command.start "/bin/sh" #["-c", "exit 0"]))
   let finished ←
-    waitFor patienceMs do
+    await "the exited job's pipes to close" do
         let some job ← exited.get | return false
         return (← IO.hasFinished job.stdout) && (← IO.hasFinished job.stderr)
   let outcome ← (Os.Shell.Command.stop exited).toBaseIO
   if let .error err := outcome then
     IO.eprintln s!"remote: stopping an exited job failed: {err}"
   expect (finished && outcome matches .ok _) "stopping a job whose leader already exited succeeds"
-  let (state, root, path) ← discoverySetup e "cancel"
-  IO.FS.createDirAll s!"{root}/.config/linger"
-  IO.FS.writeFile s!"{root}/.config/linger/remotes" "stall-cancel\n"
-  -- A chooser that waited for its listing instead of cancelling it would end only at the
-  -- listing's shared deadline, which starts after the chooser does: so the chooser must end
-  -- within that deadline of its own start. That deadline caps the regression, so it is the
-  -- bound; the host would have to stretch the chooser's start and cancellation to the remote
-  -- deadline itself, which would leave its remote discovery nothing to show either. The leaf
-  -- outlives `hangMs`, so a cancellation that left it running is seen below.
-  let spawned ← Os.Shell.monotonicMs
-  let chooser ← state.spawnEnv #[s!"PATH={path}", s!"HOME={root}"] #["attach"]
-  try
-    let ready ← waitFor patienceMs (System.FilePath.pathExists s!"{root}/stall-cancel.leaf")
-    chooser.type "\x03"
-    let code ← chooser.reap patienceMs
-    let lived := (← Os.Shell.monotonicMs) - spawned
-    expect (ready && code == 130 && lived < Linger.App.Api.remoteQueryTimeoutMs)
-        s!"cancelling bare attach retires discovery before the remote deadline ({lived} ms)"
-    let stopped ← waitFor patienceMs (discoveryGone root "stall-cancel")
-    expect (ready && stopped) "chooser cancellation reaches SSH descendants"
-  finally
-    cleanupDiscovery root
-    chooser.bye (sendDetach := false)
+  let cancel ← cancelRun e
+  let phase := if cancel.pending then "is pending" else "has ended"
+  expect (cancel.code == 130)
+      s!"cancelling bare attach while its discovery {phase} ends it with status 130"
+  expect cancel.retired
+      s!"chooser cancellation reaches SSH descendants ({startedNote (if cancel.pending then 1 else 0)})"
   -- A signal that stops `ls -r` while a host stalls retires its transports' groups, and then the
   -- signal ends the listing, as it ends a program that does not catch it, so its caller sees the
   -- signal itself.
   let (state, root, path) ← discoverySetup e "signal"
+  let spawned ← Os.Shell.monotonicMs
   let listing ←
     IO.Process.spawn
         { cmd := e.bin, args := #["ls", "--porcelain", "-r", "stall-signal"],
           env := state.procEnv ++ #[("PATH", some path)], stdin := .null, stdout := .null,
           stderr := .null }
   try
-    let ready ← waitFor patienceMs (System.FilePath.pathExists s!"{root}/stall-signal.leaf")
+    let ready ←
+      await "the stalled host to start its descendant, or end" do
+          return (← System.FilePath.pathExists s!"{root}/stall-signal.leaf") ||
+              (← discoveryEnded root "stall-signal")
     Os.Shell.kill listing.pid 15
-    let ended ← endingOf listing.pid patienceMs
-    let stopped ← waitFor patienceMs (discoveryGone root "stall-signal")
-    expect (ready && ended == some (.signaled 15) && stopped)
-        s!"SIGTERM to ls -r retires its SSH descendants and then ends it ({repr ended})"
+    -- sent within `remoteQueryTimeoutMs` of the spawn, the signal came before the listing's
+    -- deadline, while it waited for its host; one sent later may find it done
+    let early := (← Os.Shell.monotonicMs) - spawned < Linger.App.Api.remoteQueryTimeoutMs
+    let ended ← awaitEnding listing.pid "the signalled listing to end"
+    let retired ← await "the stalled host's descendant to be gone" (leafGone root "stall-signal")
+    let held := if ← leafStarted root "stall-signal" then 1 else 0
+    let late := if early then "" else "; signalled after its deadline"
+    expect (ready && (if early then ended == some (.signaled 15) else ended.isSome) && retired)
+        s!"SIGTERM to ls -r retires its SSH descendants and then ends it ({repr ended}; \
+          {startedNote held}{late})"
   finally
     cleanupDiscovery root
     reapOrKill listing 0
@@ -504,7 +732,7 @@ private def listingChecks (e : Env) (h : Hosts) : IO Unit := do
 /-- Every command on `name@far` runs `serve` there and answers as the far linger does. -/
 private def verbChecks (e : Env) (h : Hosts) : IO Unit := do
   let (startRc, _, _, startServed) ← h.viaServe e #["start", "work@far", "/bin/sh"]
-  let started ← waitFor patienceMs (return (← h.far.field "work" "status").isSome)
+  let started ← await "work to be listed" (return (← h.far.field "work" "status").isSome)
   expect (startRc == 0 && startServed && started)
       "start name@host starts the session on its host through its serve"
   let farBy ← h.far.field "work" "started_by"
@@ -513,7 +741,7 @@ private def verbChecks (e : Env) (h : Hosts) : IO Unit := do
   let (sendRc, _, _, sendServed) ← h.viaServe e #["send", "work@far", "echo SENT-$((6*7))\r"]
   let screen ← IO.mkRef ""
   let captured ←
-    waitFor patienceMs do
+    await "a capture of work@far to show SENT-42" do
         let (_, shown, _) ← e.cliEnv h.procPath #["capture", "work@far"]
         screen.set shown
         return has shown "SENT-42"
@@ -533,7 +761,7 @@ private def verbChecks (e : Env) (h : Hosts) : IO Unit := do
       "ls name@host gives the far session's record, named name@host"
   let (resizeRc, _, _, resizeServed) ← h.viaServe e #["resize", "work@far", "120", "40"]
   let sized ←
-    waitFor patienceMs do
+    await "the far session work to be 120 by 40" do
         return (← h.far.info "work" "cols") == some "120" &&
             (← h.far.info "work" "rows") == some "40"
   expect (resizeRc == 0 && resizeServed && sized) "resize name@host sizes the far session"
@@ -557,10 +785,10 @@ private def verbChecks (e : Env) (h : Hosts) : IO Unit := do
   IO.FS.writeBinFile s!"{h.far.dir}/rs.ckpt"
       (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, h.far.dir, []⟩)
   let (resumeRc, _, _, resumeServed) ← h.viaServe e #["resume", "rs@far"]
-  let resumed ← waitFor patienceMs (return (← h.far.info "rs" "pid").isSome)
+  let resumed ← await "rs to run its program" (return (← h.far.info "rs" "pid").isSome)
   expect (resumeRc == 0 && resumeServed && resumed) "resume name@host resumes the far saved session"
   let (killRc, _, _, killServed) ← h.viaServe e #["kill", "moved@far"]
-  let gone ← waitFor patienceMs (return (← h.far.field "moved" "status").isNone)
+  let gone ← await "moved to be gone" (return (← h.far.field "moved" "status").isNone)
   expect (killRc == 0 && killServed && gone) "kill name@host ends the far session"
   let (missingRc, _, missingErr, missingServed) ← h.viaServe e #["kill", "nosuch@far"]
   expect
@@ -574,7 +802,7 @@ private def verbChecks (e : Env) (h : Hosts) : IO Unit := do
     e.cliEnv h.procPath
         #["start", "sink@far", "/bin/sh", "-c",
           s!"stty raw -echo && : > {shellQuote ready} && exec head -c {payload.size} > {shellQuote sink}"]
-  let armed ← waitFor patienceMs (System.FilePath.pathExists ready)
+  let armed ← await s!"{ready} to exist" (System.FilePath.pathExists ready)
   IO.FS.writeFile h.queryLog ""
   let sender0 ←
     IO.Process.spawn
@@ -588,7 +816,7 @@ private def verbChecks (e : Env) (h : Hosts) : IO Unit := do
       pure child
   let senderRc ← waitOrKill sender hangMs
   let arrived ←
-    waitFor patienceMs do
+    await "the far sink to hold the payload" do
         return ((← (IO.FS.readBinFile sink).toBaseIO).toOption.map (·.toList)) ==
             some payload.toList
   expect
@@ -611,7 +839,7 @@ private def attachChecks (e : Env) (h : Hosts) : IO Unit := do
         let title := ((Terminal.Vt.Vt.init 100 24).feed out.toList).windowTitle
         has title "term@far" && has title "remote-editor"
   c.detach
-  let attachRc ← c.reap patienceMs
+  let attachRc ← c.awaitExit
   let shown := (← acc.get) ++ (← drain c.fd hangMs)
   c.bye (sendDetach := false)
   let live ← h.far.field "term" "status"
@@ -635,7 +863,7 @@ private def attachChecks (e : Env) (h : Hosts) : IO Unit := do
   let (doneRc, _, _) ← e.cliEnv h.procPath #["send", "term@far", "echo DONE-$((1+1))\r"]
   let done ← w.awaitText wacc (fun out => hasText out "DONE-2")
   w.detach
-  let watchRc ← w.reap patienceMs
+  let watchRc ← w.awaitExit
   w.bye (sendDetach := false)
   let (_, screen, _) ← e.cliEnv h.procPath #["capture", "term@far"]
   expect
@@ -650,7 +878,7 @@ private def attachChecks (e : Env) (h : Hosts) : IO Unit := do
   let kacc ← IO.mkRef ByteArray.empty
   let made ← k.awaitText kacc (fun out => hasText out "two words|a'b\"c|")
   k.detach
-  let madeRc ← k.reap patienceMs
+  let madeRc ← k.awaitExit
   k.bye (sendDetach := false)
   expect (made && madeRc == 0)
       "an attach on name@host that starts the session runs exactly its command's words"
@@ -663,9 +891,9 @@ private def attachChecks (e : Env) (h : Hosts) : IO Unit := do
   let o ← e.spawnEnv h.ptyPath #["attach", "over@far"] 100 24
   let oacc ← IO.mkRef ByteArray.empty
   let final ← o.awaitText oacc (fun out => hasText out "FAR-FINAL-42")
-  let overAttachRc ← o.reap patienceMs
+  let overAttachRc ← o.awaitExit
   o.bye (sendDetach := false)
-  let discarded ← waitFor patienceMs (return !(← System.FilePath.pathExists farCkpt))
+  let discarded ← await s!"{farCkpt} to go" (return !(← System.FilePath.pathExists farCkpt))
   expect (overRc == 0 && overWaitRc == 7 && kept && final && overAttachRc == 7 && discarded)
       s!"an attach on name@host of a far session that ended shows its final screen, ends as its \
         program did and is discarded there ({overWaitRc}, {overAttachRc})"
@@ -674,7 +902,7 @@ private def attachChecks (e : Env) (h : Hosts) : IO Unit := do
   let sacc ← IO.mkRef ByteArray.empty
   let sshShown ← s.awaitText sacc (fun out => hasText out "RO-6")
   s.detach
-  let sshRc ← s.reap patienceMs
+  let sshRc ← s.awaitExit
   s.bye (sendDetach := false)
   expect (sshShown && sshRc == 0 && (← readArgs h.sshLog) == ["-T", "--", devHost] ++ served)
       "an attach through ssh runs ssh -T, with no terminal at the far end"
@@ -683,13 +911,13 @@ private def attachChecks (e : Env) (h : Hosts) : IO Unit := do
   let uacc ← IO.mkRef ByteArray.empty
   let userShown ← u.awaitText uacc (fun out => hasText out "RO-6")
   u.detach
-  let _ ← u.reap patienceMs
+  let _ ← u.awaitExit
   u.bye (sendDetach := false)
   expect (userShown && (← readArgs h.sshLog) == ["-T", "--", userHost] ++ served)
       "user@host round-trips through the first-at split"
   let lost ← e.spawnEnv h.ptyPath #["attach", s!"x@{deadHost}"] 100 24
   let lostBytes ← drain lost.fd hangMs
-  let lostRc ← lost.reap patienceMs
+  let lostRc ← lost.awaitExit
   lost.bye (sendDetach := false)
   expect (lostRc == 1 && !hasText lostBytes "remote-lost")
       s!"an attach to a host that does not answer is refused, and nothing its transport wrote reaches the terminal ({lostRc})"
@@ -697,7 +925,7 @@ private def attachChecks (e : Env) (h : Hosts) : IO Unit := do
   let oacc ← IO.mkRef ByteArray.empty
   let optionPrompt ← o.awaitText oacc (fun out => hasText out "$ ")
   o.detach
-  let optionRc ← o.reap patienceMs
+  let optionRc ← o.awaitExit
   o.bye (sendDetach := false)
   let optionLive ← h.far.field "--read-only" "status"
   expect (optionPrompt && optionRc == 0 && optionLive.isSome)
@@ -753,7 +981,7 @@ private def serveChecks (e : Env) (h : Hosts) : IO Unit := do
       handle.putStr (line ++ "\n")
       handle.flush
   let sees (text : String) : IO Bool :=
-    waitFor patienceMs (return hasText (outputOf (← lines.get)) text)
+    await s!"'{text}' in what the host's serve wrote" (return hasText (outputOf (← lines.get)) text)
   try
     say
         "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"remote-suite\"},\"protocolVersion\":\"1\"}}"
@@ -769,18 +997,18 @@ private def serveChecks (e : Env) (h : Hosts) : IO Unit := do
     say
         "{\"id\":5,\"jsonrpc\":\"2.0\",\"method\":\"session/detach\",\"params\":{\"subscription\":2}}"
     let detached ←
-      waitFor patienceMs do
+      await "serve to answer request 5, session/detach, done" do
           return (← lines.get).any fun line => has line "\"id\":5" && has line "\"done\""
     let live ← h.far.field "served" "status"
     say
         "{\"id\":6,\"jsonrpc\":\"2.0\",\"method\":\"session/start\",\"params\":{\"args\":[\"600\"],\"name\":\"begun@far\",\"program\":\"sleep\"}}"
     let begun ←
-      waitFor patienceMs do
+      await "serve to answer request 6, session/start, done" do
           return (← lines.get).any fun line => has line "\"id\":6" && has line "\"done\""
     let begunBy ← h.far.field "begun" "started_by"
     -- `serve` reads its input's end once nothing holds the handle, and ends once its attach let go
     input.set none
-    let exited ← waitOrKill child patienceMs
+    let exited ← awaitProcess child "serve to end once its input has"
     expect (startRc == 0 && prompted && typed && detached && live.isSome && exited == some 0)
         s!"serve attaches to a session on a host as the command line does, through its host's serve, and ends when its input does ({exited})"
     expect (begun && begunBy == some "remote-suite")
@@ -818,7 +1046,7 @@ private def refusalChecks (e : Env) (h : Hosts) : IO Unit := do
       s!"a host whose serve welcomes as another build does, one from before its build was in the welcome, is refused with one message, for a command and as its ls -r row ({unbuiltRc})"
   let a ← e.spawnEnv h.ptyPath #["attach", "x@old"] 100 24
   let reply ← drain a.fd hangMs
-  let attachRc ← a.reap patienceMs
+  let attachRc ← a.awaitExit
   a.bye (sendDetach := false)
   expect (attachRc == 1 && hasText reply withoutServe)
       s!"an attach on a host whose linger does not speak serve is refused, saying so ({attachRc})"
@@ -830,7 +1058,7 @@ private def refusalChecks (e : Env) (h : Hosts) : IO Unit := do
     let c ← e.spawnEnv h.ptyPath #["attach", name] 100 24
     let reply ← drain c.fd hangMs
     expect
-        ((← c.reap patienceMs) == 2 && (← readArgs h.sshLog).isEmpty &&
+        ((← c.awaitExit) == 2 && (← readArgs h.sshLog).isEmpty &&
           hasText reply "invalid session name")
         s!"invalid remote target is rejected before SSH: {repr name}"
     c.bye (sendDetach := false)
@@ -865,7 +1093,7 @@ private def fileChecks (e : Env) (h : Hosts) (remotes : System.FilePath) (query 
   let retired ←
     match (← readText stallPid).trimAscii.toString.toNat? with
     | some pid =>
-      waitFor patienceMs (return !(← Os.Shell.alive (UInt32.ofNat pid)))
+      await s!"process {(UInt32.ofNat pid)} to end" (return !(← Os.Shell.alive (UInt32.ofNat pid)))
     | none =>
       pure false
   expect

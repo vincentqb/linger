@@ -110,8 +110,32 @@ private def snapshot (root : System.FilePath) : IO String := do
     throw (IO.userError s!"manager terminal observation failed: {result.stderr}")
   return withoutPendin result.stdout.trimAscii.toString
 
-private def waitChild {cfg : IO.Process.StdioConfig} (child : IO.Process.Child cfg)
-    (ms : Nat := 15000) : IO UInt32 := return (← waitOrKill child ms).getD 99
+/-- The ceiling of a launched command's whole conversation with its check: ten hang guards, each
+the bound of one of the check's waits, so that only a command that outlasts every wait of its
+check reaches it, and the launcher never ends a command its check still talks to, as one that
+gave the manager 15 s once ended three pickers mid-check at a load near 200 (2026-12). -/
+private def conversationMs : Nat := 10 * hangMs
+
+/-- The commands a probe's commands may run in all: twice as many as a picker that lists once a
+second runs in a conversation's ceiling, so only one that runs them in a loop, without its
+second's pause, reaches it, and soon. -/
+private def commandCeiling : Nat := 2 * conversationMs / 1000
+
+/-- The exit status of `child`, waited for for `ms`; 99, once it has been ended, for one that
+outlived them. -/
+private def waitChild {cfg : IO.Process.StdioConfig} (child : IO.Process.Child cfg) (ms : Nat) :
+    IO UInt32 := return (← waitOrKill child ms).getD 99
+
+/-- `waitChild` of a command a check waits for, under the hang guard: one that outlives it is
+reported as the wait for `what` (`hung`). -/
+private def awaitChild {cfg : IO.Process.StdioConfig} (child : IO.Process.Child cfg)
+    (what : String) : IO UInt32 := do
+  match ← waitOrKill child hangMs with
+  | some rc =>
+    return rc
+  | none =>
+    hung what
+    return 99
 
 /-- The listing argv this recorder answers from the fixture. A native picker lists
 local rows alone between remote queries; both native listings print the fixture's
@@ -123,8 +147,8 @@ private def listingArgs (args : List String) : Bool :=
 
 private def recordCommand (root : System.FilePath) (args : List String) : IO UInt32 := do
   let count ← numberFile (root / "command-count")
-  if count ≥ 16 then
-    throw (IO.userError "manager probe command budget exceeded")
+  if count ≥ commandCeiling then
+    throw (IO.userError s!"manager probe ran {count} commands, a picker that does not pause")
   IO.FS.writeFile (root / "command-count") (toString (count + 1))
   appendText (root / "calls") (call args)
   IO.FS.writeFile (root / s!"termios-{count + 1}") (← snapshot root)
@@ -153,10 +177,10 @@ private def recordCommand (root : System.FilePath) (args : List String) : IO UIn
         output.putStr (← readText (root / "listing-prefix"))
         output.flush
         IO.FS.writeFile (root / s!"list-started-{serial}") (toString pid)
-        -- held past `hangMs`, so a picker that waited for this listing, rather than cancelling
-        -- or replacing it, would outlast its check's ceiling
+        -- held past the hang guard, so a picker that waited for this listing, rather than
+        -- cancelling or replacing it, would outlast the wait of its check
         let released ←
-          waitFor hangMs do
+          waitFor outlastMs do
               return (← (root / s!"release-listing-{serial}").pathExists) ||
                   (← (root / "release-all-listings").pathExists)
         unless released do
@@ -193,7 +217,7 @@ private def launch (root : System.FilePath) (manager mode : String) (args : List
   let observer ←
     withLaunchLock <|
         IO.Process.spawn { cmd := tty, stdin := .inherit, stdout := .piped, stderr := .piped }
-  let rc ← waitChild observer 4000
+  let rc ← waitChild observer hangMs
   let terminal := (← observer.stdout.readToEnd).trimAscii.toString
   let error ← observer.stderr.readToEnd
   if rc != 0 || !terminal.startsWith "/dev/" || terminal == "/dev/tty" then
@@ -230,7 +254,7 @@ private def launch (root : System.FilePath) (manager mode : String) (args : List
                 ("TERM", term)],
             stdin := if mode == "stdout-only" then .null else .inherit }
   IO.FS.writeFile (root / "manager-pid") (toString child.pid)
-  let rc ← waitChild child
+  let rc ← waitChild child conversationMs
   IO.FS.writeFile (root / "after") (← snapshot root)
   IO.FS.writeFile (root / "result") (toString rc)
   writeAll stdoutFd s!"\r\nMANAGER-EXIT:{rc}\r\n".toUTF8
@@ -365,7 +389,7 @@ private def Fixture.piped (f : Fixture) (args : Array String) : IO (UInt32 × St
         IO.Process.spawn
           { cmd := f.manager, args := f.managerArgs ++ args, cwd := f.cwd, env := f.env,
             stdin := .null, stdout := .piped, stderr := .piped }
-  let rc ← waitChild child patienceMs
+  let rc ← awaitChild child s!"linger {" ".intercalate args.toList} to end"
   return (rc, ← child.stdout.readToEnd, ← child.stderr.readToEnd)
 
 private structure Session where
@@ -384,23 +408,26 @@ private def Fixture.start (f : Fixture) (args : Array String := #[]) (mode : Str
 
 private def Session.mark (s : Session) : IO Nat := return (← s.output.get).size
 
-/-- Read under a deadline, retaining all bytes for order and cleanup assertions.
-EOF and the wrapper's completion marker end a failed positive wait promptly. -/
+/-- Read under the hang guard, retaining all bytes for order and cleanup assertions; output that
+never comes is reported as the wait for `what`. EOF and the wrapper's completion marker end a
+failed positive wait promptly. -/
 private def Session.untilOutput (s : Session) (ready : ByteArray → Bool) (start : Nat := 0)
-    (ms : Nat := patienceMs) : IO Bool := do
+    (what := "the command's output") : IO Bool := do
   let _ ←
-    s.client.awaitText s.output (fun tail => ready tail || hasText tail "MANAGER-EXIT:") start ms
+    s.client.awaitText s.output (fun tail => ready tail || hasText tail "MANAGER-EXIT:") start what
   let output ← s.output.get
   return ready (output.extract start output.size)
 
-private def Session.untilAny (s : Session) (needles : List String) (start : Nat := 0)
-    (ms : Nat := patienceMs) : IO Bool :=
-  s.untilOutput (fun output => needles.any (hasText output)) start ms
+private def Session.untilAny (s : Session) (needles : List String) (start : Nat := 0) : IO Bool :=
+  s.untilOutput (fun output => needles.any (hasText output)) start
+    s!"the terminal to show one of {needles}"
 
-private def Session.until (s : Session) (needle : String) (start : Nat := 0)
-    (ms : Nat := patienceMs) : IO Bool := s.untilAny [needle] start ms
+private def Session.until (s : Session) (needle : String) (start : Nat := 0) : IO Bool :=
+  s.untilAny [needle] start
 
-/-- Negative assertions must observe an interval, not accept the first quiet poll. -/
+/-- Negative assertions must observe an interval, not accept the first quiet poll. The picker
+writes each repaint in one write, which the reader sees whole, so a window after the repaint a
+check waited for only sees whether another comes, which load can make it miss, never invent. -/
 private def Session.observe (s : Session) (ms : Nat) : IO Unit := do
   let deadline := (← monotonicMs) + ms
   let fds := #[s.client.fd]
@@ -417,12 +444,12 @@ private def Session.observe (s : Session) (ms : Nat) : IO Unit := do
 target's bytes, and an earlier selected row must not satisfy a new wait. The cells are the
 whole stream's, since a frame repaints only the rows that changed. -/
 private def Session.untilScreen (s : Session) (ready : Vt → Bool) (start : Nat := 0)
-    (ms : Nat := patienceMs) : IO Bool := do
+    (what := "the screen a check waits for") : IO Bool := do
   let (cols, rows) ← winsizeGet s.client.fd
   let shows := fun (output : ByteArray) =>
     output.size > start && ready ((Vt.init cols.toNat rows.toNat).feedBytes output)
   let _ ←
-    Verify.Harness.waitFor ms do
+    await what do
         s.observe 20
         let output ← s.output.get
         return shows output || hasText (output.extract start output.size) "MANAGER-EXIT:"
@@ -430,12 +457,13 @@ private def Session.untilScreen (s : Session) (ready : Vt → Bool) (start : Nat
 
 private def Session.untilRow (s : Session) (text : String) (start : Nat := 0) : IO Bool :=
   s.untilScreen (fun vt => (List.range vt.rowCount).any fun row => has (rowText vt row) text) start
+    s!"a row to show {text}"
 
-/-- `waitFor` that keeps reading this terminal. A client blocked writing to it does
+/-- `await` that keeps reading this terminal. A client blocked writing to it does
 not read the keys a check waits on, as when an attach's replay exceeds the pty's
 output buffer: about 1 KB on macOS, tens of KB on Linux. -/
-private def Session.waitFor (s : Session) (ms : Nat) (p : IO Bool) : IO Bool :=
-  Verify.Harness.waitFor ms do
+private def Session.await (s : Session) (what : String) (p : IO Bool) : IO Bool :=
+  Verify.Harness.await what do
     s.observe 20
     p
 
@@ -454,7 +482,7 @@ private def Session.prompt (s : Session) (query : String := "") (start : Nat := 
             if query.isEmpty then row.startsWith "  › Find" else row.startsWith s!"  › {query} ") &&
         rows.any fun row =>
           ["  ↵ attach", "  ↵ create", "  Type a valid name"].any fun help => row.startsWith help)
-    start
+    start s!"the prompt{if query.isEmpty then "" else s!" of {query}"} over a loaded listing"
 
 /-- Require the selected marker, exact target prefix and reverse video.
 Do not depend on where the renderer starts or resets inline styles. -/
@@ -468,7 +496,7 @@ private def Session.selected (s : Session) (label : String) (start : Nat := 0) :
         text.startsWith "  ▸ " && (rest == label || rest.startsWith (label ++ " ")) &&
           (vt.getCell 2 row).pen.reverse &&
           (vt.getCell col row).pen.reverse)
-    start
+    start s!"{label} to be highlighted"
 
 private def Session.typeQuery (s : Session) (text query : String) : IO Bool := do
   let start ← s.mark
@@ -477,17 +505,20 @@ private def Session.typeQuery (s : Session) (text query : String) : IO Bool := d
 
 private def Session.result (s : Session) : IO (Option Nat) := do
   let _ ← s.until "MANAGER-EXIT:"
-  let _ ← s.client.reap 1000
+  let _ ← s.client.reap
   return (← readText (s.fixture.root / "result")).toNat?
 
+/-- End the command a check left running, as a failed check may: Ctrl-C, then SIGTERM, each given
+a second before the next, since the check has failed already, and no wait of a check. -/
 private def Session.retire (s : Session) : IO Unit := do
   IO.FS.writeFile (s.fixture.root / "release-all-listings") ""
+  let exited := fun (tail : ByteArray) => hasText tail "MANAGER-EXIT:"
   unless ← (s.fixture.root / "result").pathExists do
     try
       s.text "\x03"
     catch _ =>
       pure ()
-    let _ ← s.until "MANAGER-EXIT:" 0 1000
+    let _ ← s.client.readUntil s.output exited 0 1000
     unless ← (s.fixture.root / "result").pathExists do
       let pid ← numberFile (s.fixture.root / "manager-pid")
       if pid > 0 then
@@ -495,7 +526,7 @@ private def Session.retire (s : Session) : IO Unit := do
           kill (UInt32.ofNat pid) 15
         catch _ =>
           pure ()
-      let _ ← s.until "MANAGER-EXIT:" 0 1000
+      let _ ← s.client.readUntil s.output exited 0 1000
   IO.FS.writeBinFile (s.fixture.root / "terminal.bin") (← s.output.get)
   s.client.bye (sendDetach := false)
   for record in lines (← readText (s.fixture.root / "list-starts")) do
@@ -508,9 +539,10 @@ private def Session.retire (s : Session) : IO Unit := do
           catch _ =>
             pure ()
 
-/-- Wait until session `name` in `owned` reports `count` attached clients. -/
-private def clientsReach (owned : Env) (name count : String) (ms : Nat := patienceMs) : IO Bool :=
-  waitFor ms do
+/-- Wait, under the hang guard, until session `name` in `owned` reports `count` attached
+clients. -/
+private def clientsReach (owned : Env) (name count : String) : IO Bool :=
+  await s!"{name} to count {count} clients" do
     return (← withLaunchLock (owned.info name "clients")) == some count
 
 private def withSession (f : Fixture) (args : Array String) (body : Session → IO Bool)
@@ -740,7 +772,7 @@ private def usageChecks (e : Env) : IO Unit := do
               "printf '\\033]2;first one\\007'; exec /bin/cat"]
       let (twoRc, _, _) ← f.piped #["start", "named-two", "/bin/cat"]
       let titled ←
-        waitFor patienceMs do
+        await "named-one's title to be first one" do
             return has (← f.piped #["ls", "named-one", "--porcelain"]).2.1 "\"title\":\"first one\""
       let (rc, out, err) ← f.piped #["ls", "named-two", "named-one", "--porcelain"]
       let (allRc, all, _) ← f.piped #["ls", "--porcelain"]
@@ -1048,7 +1080,7 @@ private def selectionChecks (e : Env) : IO Unit := do
         for keys in ["\x1b[B", "\x1b[B", "\x1b[A"] do
           let start ← s.mark
           s.text keys
-          let _ ← s.untilOutput (fun written => !written.isEmpty) start
+          let _ ← s.untilOutput (fun written => !written.isEmpty) start s!"the update {keys} makes"
           s.observe 150
           let out ← s.output.get
           let written := out.extract start out.size
@@ -1689,10 +1721,20 @@ private def displayChecks (e : Env) : IO Unit := do
         s.text "\x03"
         return quiet && (← restored s 130)
 
+/-- Wait, under the hang guard, until listing `serial` has started, or completed. -/
 private def Fixture.waitListing (f : Fixture) (serial : Nat) (completed : Bool := false) :
     IO Bool :=
-  waitFor patienceMs
+  await s!"listing {serial} to {if completed then "complete" else "start"}"
     ((f.root / s!"list-{if completed then "completed" else "started"}-{serial}").pathExists)
+
+/-- Wait for each listing from `first` to `last` to complete in turn, each under its own hang
+guard: a run of listings a second apart takes longer, the busier the host, than any one
+guard. -/
+private def Fixture.waitListings (f : Fixture) (first last : Nat) : IO Bool := do
+  for serial in [first:last + 1] do
+    unless ← f.waitListing serial true do
+      return false
+  return true
 
 private def Fixture.releaseListing (f : Fixture) (serial : Nat) : IO Unit :=
   IO.FS.writeFile (f.root / s!"release-listing-{serial}") ""
@@ -1709,21 +1751,20 @@ private def Fixture.listings (f : Fixture) : IO (List (Bool × Nat)) := do
       ((line.splitOn "\t")[2]?).bind String.toNat?
   return kinds.zip starts
 
-/-- Whether the first listing that started at `since` or later queried remote hosts, once it has
-completed; `none` when none completes in time. -/
-private def Fixture.firstListingFrom (f : Fixture) (since : Nat) : IO (Option Bool) := do
-  let found ← IO.mkRef (none : Option Bool)
-  let _ ←
-    waitFor patienceMs do
-        match (← f.listings).zipIdx.find? (fun ((_, start), _) => start ≥ since) with
-        | some ((remote, _), index) =>
-          if ← (f.root / s!"list-completed-{index + 1}").pathExists then
-            found.set (some remote)
-            return true
-          return false
-        | none =>
-          return false
-  found.get
+/-- Whether listing `serial` queried remote hosts, once it has started; `none` when it never
+does. -/
+private def Fixture.listingKind (f : Fixture) (serial : Nat) : IO (Option Bool) := do
+  unless ← f.waitListing serial do
+    return none
+  return ((← f.listings)[serial - 1]?).map (·.1)
+
+/-- When listing `serial` completed, on the monotonic clock this process reads too. -/
+private def Fixture.completedAt (f : Fixture) (serial : Nat) : IO (Option Nat) := do
+  return (← readText (f.root / s!"list-completed-{serial}")).trimAscii.toString.toNat?
+
+/-- The bytes that begin a frame that paints every row (`Picker.frame`), as the picker writes once
+it has read the refresh key, and no update of the rows that changed writes. -/
+private def fullFrame : List UInt8 := Terminal.Render.csiNum 0 0x6D ++ Terminal.Render.csiPlain 0x48
 
 private def refreshChecks (e : Env) : IO Unit := do
   check e "refresh-reordered"
@@ -1807,7 +1848,7 @@ private def refreshChecks (e : Env) : IO Unit := do
                 (fun vt =>
                   rowOf vt "gamma" == some 4 && rowOf vt "delta" == some 5 &&
                     rowOf vt "alpha" == some 6)
-                pressed
+                pressed "the rows gamma, delta and alpha in the order Ctrl-L sorts"
           let sorted ← s.capture "sorted-order"
           IO.FS.writeFile (f.root / "order-observation")
               s!"kept={[rowOf kept "alpha", rowOf kept "beta", rowOf kept "gamma", rowOf kept "delta"]}\nsorted={[rowOf sorted "alpha", rowOf sorted "gamma", rowOf sorted "delta"]}\n"
@@ -1889,6 +1930,9 @@ private def refreshChecks (e : Env) : IO Unit := do
       "picker Ctrl-L clears and redraws the whole screen, keeps query and highlight and lists remote hosts again at once"
       fun f => do
       f.listing (namesListing ["Beta", "Bravo"])
+      -- the third listing and those after it wait for the check, so that the key comes while one
+      -- runs and the picker reads it before that one ends, however busy the host
+      IO.FS.writeFile (f.root / "hold-listing-from") "3"
       withPrompt f.picker #[] fun s => do
           unless ← s.typeQuery "B" "B" do
             return false
@@ -1896,15 +1940,19 @@ private def refreshChecks (e : Env) : IO Unit := do
           s.text "\x1b[F"
           unless ← s.selected "+ Create B" selection do
             return false
-          -- the opening's listing queried remote hosts, the one after it only local sessions
-          unless ← f.waitListing 2 true do
+          -- the opening's listing queried remote hosts, the two after it only local sessions
+          unless ← f.waitListing 3 do
             return false
           s.observe 100
           let start ← s.mark
-          let pressed ← monotonicMs
           s.text "\x0c"
-          -- the first listing to start after the key queries remote hosts
-          let fetched ← f.firstListingFrom pressed
+          -- it has read the key once it paints every row
+          let cleared ← s.untilOutput (hasBytes · fullFrame) start "the frame Ctrl-L paints"
+          f.releaseListing 3
+          -- the listing that starts once the one the key came during ends queries remote hosts
+          let fetched ← f.listingKind 4
+          f.releaseListing 4
+          let relisted ← f.waitListing 4 true
           s.observe 400
           let vt ← s.capture "ctrl-l-frame"
           let output ← s.output.get
@@ -1916,9 +1964,9 @@ private def refreshChecks (e : Env) : IO Unit := do
             screenText (covered.feedBytes (output.extract start output.size)) == screenText vt
           let screen := String.fromUTF8! (ByteArray.mk (screenText vt).toArray)
           IO.FS.writeFile (f.root / "ctrl-l-observation")
-              s!"pressed={pressed}\nlistings={← f.listings}\nfetched={fetched}\nredrawn={redrawn}\n"
+              s!"listings={← f.listings}\ncleared={cleared}\nfetched={fetched}\nredrawn={redrawn}\n"
           s.text "\x03"
-          return fetched == some true && redrawn && has screen "  › B" &&
+          return cleared && fetched == some true && relisted && redrawn && has screen "  › B" &&
               has screen "  ▸ + Create B" &&
               (← restored s 130) &&
               (← f.visits) == listed
@@ -1926,6 +1974,8 @@ private def refreshChecks (e : Env) : IO Unit := do
       "picker Ctrl-R preserves query and highlight without repaint or a listing of its own" fun f =>
       do
       f.listing (namesListing ["Beta", "Bravo"])
+      -- as for Ctrl-L: the key comes while the third listing waits for the check
+      IO.FS.writeFile (f.root / "hold-listing-from") "3"
       withPrompt f.picker #[] fun s => do
           unless ← s.typeQuery "B" "B" do
             return false
@@ -1933,24 +1983,43 @@ private def refreshChecks (e : Env) : IO Unit := do
           s.text "\x1b[F"
           unless ← s.selected "+ Create B" selection do
             return false
-          unless ← f.waitListing 2 true do
+          unless ← f.waitListing 3 do
             return false
           s.observe 100
           let start ← s.mark
-          let pressed ← monotonicMs
           s.text "\x12"
-          -- the first listing to start after the key is the next second's, of local rows alone
-          let fetched ← f.firstListingFrom pressed
           s.observe 400
           let quiet := (← s.mark) == start
+          -- the picker reads keys in order, so it has read Ctrl-R once it has moved the highlight
+          -- up and back down
+          let up ← s.mark
+          s.text "\x1b[A"
+          let moved ← s.untilOutput (·.size > 0) up "the highlight to move up"
+          let down ← s.mark
+          s.text "\x1b[B"
+          let back ← s.selected "+ Create B" down
+          f.releaseListing 3
+          -- the listing after the one the key came during is the next second's, of local rows
+          -- alone, and it starts no sooner than a second after that one ended
+          let fetched ← f.listingKind 4
+          f.releaseListing 4
+          let relisted ← f.waitListing 4 true
+          let ended ← f.completedAt 3
+          let listings ← f.listings
+          let paused :=
+            match ended, listings[3]? with
+            | some ended, some (_, began) => began ≥ ended + 1000
+            | _, _ => false
+          let gaps := (listings.zip listings.tail).map fun ((_, a), (_, b)) => b - a
           let vt ← s.capture "ctrl-r-frame"
           let screen := String.fromUTF8! (ByteArray.mk (screenText vt).toArray)
-          let listings ← f.listings
-          let gaps := (listings.zip listings.tail).map fun ((_, a), (_, b)) => b - a
           IO.FS.writeFile (f.root / "ctrl-r-observation")
-              s!"pressed={pressed}\nlistings={listings}\nfetched={fetched}\ngaps={gaps}\n"
+              s!"listings={listings}\nthird-ended={ended}\nfetched={fetched}\ngaps={gaps}\n\
+                quiet={quiet}\nmoved={moved}\nback={back}\n"
           s.text "\x03"
-          return fetched == some false && quiet && gaps.all (· ≥ 850) && has screen "  › B" &&
+          return fetched == some false && relisted && paused && quiet && moved && back &&
+              gaps.all (· ≥ 850) &&
+              has screen "  › B" &&
               has screen "  ▸ + Create B" &&
               (← restored s 130) &&
               (← f.visits) == listed
@@ -1960,7 +2029,7 @@ private def refreshChecks (e : Env) : IO Unit := do
       withPrompt f.picker #[] fun s => do
         s.observe 100
         let start ← s.mark
-        let repeated ← f.waitListing 3 true
+        let repeated ← f.waitListings 1 3
         s.observe 100
         let quiet := (← s.mark) == start
         let starts :=
@@ -1980,6 +2049,9 @@ private def refreshChecks (e : Env) : IO Unit := do
       f.listing
           (jsonListing
             [[("name", "Alpha"), ("status", "idle")], [("name", "work@host"), ("status", "idle")]])
+      -- the eighth listing and those after it wait for the check, so that the key comes while the
+      -- eighth runs and the picker reads it before that one ends, however busy the host
+      IO.FS.writeFile (f.root / "hold-listing-from") "8"
       withPrompt f.picker #[] fun s => do
           unless ← f.waitListing 1 true do
             return false
@@ -1992,29 +2064,40 @@ private def refreshChecks (e : Env) : IO Unit := do
             return false
           -- six seconds of listings, longer than the cadence the chooser once queried hosts at:
           -- no event asked for remote rows, so none of them queries a remote host
-          unless ← f.waitListing 7 true do
+          unless ← f.waitListings 2 7 do
             return false
           let localFrame ← s.capture "local-refresh-frame"
           let localScreen := String.fromUTF8! (ByteArray.mk (screenText localFrame).toArray)
           let held := has localScreen "work@host" && !has localScreen "next@host"
+          unless ← f.waitListing 8 do
+            return false
           let before ← f.listings
           let start ← s.mark
-          let pressed ← monotonicMs
           s.text "\x0c"
+          -- it has read the key once it paints every row
+          let cleared ← s.untilOutput (hasBytes · fullFrame) start "the frame Ctrl-L paints"
+          f.releaseListing 8
+          let fetched ← f.listingKind 9
+          f.releaseListing 9
+          -- a listing that did not query the hosts brings no remote row: a wrong result at once,
+          -- not a wait for a row that cannot come
           let shown ←
-            s.untilScreen
-                (fun vt => (List.range vt.rowCount).any fun row => has (rowText vt row) "next@host")
-                start
+            if fetched != some true then
+              pure false
+            else
+              s.untilScreen
+                  (fun vt =>
+                    (List.range vt.rowCount).any fun row => has (rowText vt row) "next@host")
+                  start "the remote row next@host"
           let remoteFrame ← s.capture "remote-refresh-frame"
           let remoteScreen := String.fromUTF8! (ByteArray.mk (screenText remoteFrame).toArray)
-          let fetched ← f.firstListingFrom pressed
           s.text "\x03"
           let clean ← restored s 130
           let gaps := (before.zip before.tail).map fun ((_, a), (_, b)) => b - a
           IO.FS.writeFile (f.root / "cadence-observation")
-              s!"before={before}\npressed={pressed}\nfetched={fetched}\ngaps={gaps}\n"
+              s!"before={before}\ncleared={cleared}\nfetched={fetched}\ngaps={gaps}\n"
           let opened := before.map (·.1) == true :: List.replicate (before.length - 1) false
-          return held && before.length ≥ 7 && opened && gaps.all (· ≥ 850) && shown &&
+          return held && before.length == 8 && opened && gaps.all (· ≥ 850) && cleared && shown &&
               has remoteScreen "Beta" &&
               !has remoteScreen "work@host" &&
               fetched == some true &&
@@ -2030,17 +2113,18 @@ private def refreshChecks (e : Env) : IO Unit := do
               [("name", "work@host"), ("status", "working")]])
       withPrompt f.picker #[] fun s => do
           let parts := Linger.Display.View.headerParts [] [⟨.none, .idle⟩, ⟨.none, .working⟩]
-          -- the header's age, in the format a row gives the time since its session last printed
+          -- the header's age, in the format a row gives the time since its session last printed,
+          -- within the hour a busy host may stretch the check to
           let ageOf := fun (vt : Vt) =>
-            (List.range 60).find? fun n =>
+            (List.range 3600).find? fun n =>
               (rowText vt 0).trimAscii.toString ==
                 String.intercalate " · " (parts ++ [s!"remote {Linger.Display.Listing.ago n}"])
-          unless ← s.untilScreen (fun vt => (ageOf vt).any (· ≥ 1)) do
+          unless ← s.untilScreen (fun vt => (ageOf vt).any (· ≥ 1)) 0 "the header to give an age" do
             return false
           let older ← s.capture "remote-age-first"
           let start ← s.mark
           let later := fun (vt : Vt) => (ageOf vt).any fun n => (ageOf older).any (· < n)
-          unless ← s.untilScreen later start do
+          unless ← s.untilScreen later start "the header to give a later age" do
             return false
           let newer ← s.capture "remote-age-next"
           let output ← s.output.get
@@ -2056,7 +2140,9 @@ private def refreshChecks (e : Env) : IO Unit := do
           s.text "\x0c"
           let plain :=
             String.intercalate " · " (Linger.Display.View.headerParts [] [⟨.none, .idle⟩])
-          let gone ← s.untilScreen (fun vt => (rowText vt 0).trimAscii.toString == plain) cleared
+          let gone ←
+            s.untilScreen (fun vt => (rowText vt 0).trimAscii.toString == plain) cleared
+                "the header to give no age"
           s.observe 1200
           let after ← s.capture "remote-age-gone"
           let screen := String.fromUTF8! (ByteArray.mk (screenText after).toArray)
@@ -2173,7 +2259,7 @@ private def refreshChecks (e : Env) : IO Unit := do
               let promptExit ← s.until "MANAGER-EXIT:130" start
               let elapsed := (← monotonicMs) - began
               let reaped ←
-                waitFor patienceMs do
+                await s!"the held listing's child {pid} to be gone" do
                     return pid > 0 && !(← alive (UInt32.ofNat pid))
               IO.FS.writeFile (f.root / "cancel-observation")
                   s!"pid={pid}\nalive-before={live}\nkeyboard-responsive={responsive}\none-in-flight={one}\nexit-within-deadline={promptExit}\nelapsed-ms={elapsed}\nchild-gone={reaped}\n"
@@ -2339,7 +2425,7 @@ private def realCheck (e : Env) : IO Unit := do
                 IO.Process.spawn
                   { cmd := e.bin, args := #["start", name, "/bin/sh"], env := f.env, stdin := .null,
                     stdout := .piped, stderr := .piped }
-          let rc ← waitChild create 5000
+          let rc ← awaitChild create s!"linger start {name} to end"
           if rc != 0 then
             throw (IO.userError s!"manager live fixture failed: {← create.stderr.readToEnd}")
         try
@@ -2491,7 +2577,7 @@ private def savedChecks (e : Env) : IO Unit := do
           let start ← s.mark
           s.client.detach
           let returned ← s.selected "saved-chosen" start
-          let detached ← clientsReach owned "saved-chosen" "0" (ms := 3000)
+          let detached ← clientsReach owned "saved-chosen" "0"
           s.text "\x03"
           let clean ← termiosRestored s 130
           IO.FS.writeFile (f.root / "selection-observation")
@@ -2508,9 +2594,17 @@ private def savedChecks (e : Env) : IO Unit := do
       withSession f #["attach"] fun s => do
           unless ← s.selected "-saved-chosen" do
             return false
+          let accepted ← s.mark
           s.text "\r"
           let attached ← clientsReach owned "-saved-chosen" "1"
           unless attached do
+            return false
+          -- the daemon lists a client before its terminal is raw, where the detach key is a byte
+          -- and not SIGQUIT; it draws its first frame after
+          unless
+            ←
+              s.untilOutput (hasBytes · Terminal.Render.syncEnd) accepted
+                  "the attach to -saved-chosen to draw its first frame" do
             return false
           let start ← s.mark
           s.client.detach
@@ -2570,7 +2664,7 @@ private def stoppedBy (f : Fixture) (args : Array String) (ready : String) (sig 
     let mark := (← shown.get).size
     kill pid sig
     let handed ← c.awaitText shown (hasBytes · Linger.Selector.Picker.exitAnsi) (start := mark)
-    let ended ← c.ending patienceMs
+    let ended ← c.awaitEnding
     IO.FS.writeFile (f.root / "signal-observation")
         s!"ready={up}\nhanded-back={handed}\nended={repr ended}\n"
     return (up, handed, ended)
@@ -2601,11 +2695,11 @@ private def startProgram (f : Fixture) (owned : Env) (name : String) : IO Bool :
           IO.Process.spawn
             { cmd := owned.bin, args, env := f.env, stdin := .null, stdout := .piped,
               stderr := .piped }
-    let rc ← waitChild child 5000
+    let rc ← awaitChild child s!"linger {" ".intercalate args.toList} to end"
     if rc != 0 then
       throw (IO.userError s!"session program launch failed: {← child.stderr.readToEnd}")
   return ←
-      waitFor 5000 do
+      await s!"the session program of {name} to start" do
           return (← numberFile (f.root / "session-program-pid")) > 0 &&
               has (← withLaunchLock (owned.out #["capture", name])) "MANAGER-PROGRAM-READY"
 
@@ -2638,8 +2732,10 @@ private def interruptEvidence (root : System.FilePath) (pid : Nat) : IO (List St
         let top := (rows.dropWhile (!·.startsWith "Sort by top of stack")).takeWhile (!·.isEmpty)
         pure (rows.filter (has · "Thread_") ++ top)
   kill (UInt32.ofNat pid) 2
+  -- the evidence waits for the end as long as a check would, so load cannot make it say that the
+  -- program does not act on the signal
   let direct ←
-    waitFor 1000 do
+    waitFor hangMs do
         return !(← alive (UInt32.ofNat pid))
   return (lines table.stdout).map ("ps " ++ ·) ++ stacks.map ("stack " ++ ·) ++
       [s!"direct-sigint-ends-program={direct}"]
@@ -2716,7 +2812,7 @@ private def programChecks (e : Env) : IO Unit := do
               let challenge := s!"challenge-after-{slug}"
               let (sent, _, _) ← withLaunchLock (owned.cli #["send", name, challenge ++ "\n"])
               let answered ←
-                waitFor 2000 do
+                await "the session program to answer the challenge" do
                     return (← readText (f.root / "session-program-response")) == challenge
               let detached := (← withLaunchLock (owned.info name "clients")) == some "0"
               IO.FS.writeFile (f.root / "survival-observation")
@@ -2756,7 +2852,7 @@ private def programChecks (e : Env) : IO Unit := do
               return false
             s.text "\x03"
             let interrupted ←
-              s.waitFor 2000 do
+              s.await s!"the interrupted program {pid} to end" do
                   return !(← alive (UInt32.ofNat pid))
             observe s!"program-gone={interrupted}"
             unless interrupted do

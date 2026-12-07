@@ -9,12 +9,13 @@ public section
 /-! # Linger.Terminal.Suites.Mediation — the bounded terminal mediator, with 0, 1 and 2 clients
 
 The probe is an ordinary foreground pty program, not a shell detector. It puts its
-tty in raw mode, emits one query, and records exactly what it reads back. The same
+tty in raw mode, emits one query and a sentinel the mediator answers after it, and records
+exactly what it reads back before the sentinel's reply. The same
 probe runs with zero, one and two presentation clients, which is what makes the
 reply stream ROSTER-INDEPENDENT the thing under test: the mediator answers the
 child, and a query is never a broadcast.
 
-THE PROBE IS THIS BINARY. `suites --probe <result> <ready> <trigger>` is dispatched by
+THE PROBE IS THIS BINARY. `suites --probe <result> <ready> <trigger> <finish>` is dispatched by
 `Verify.Main.main` into `probe` below, so the same executable is both harness and pty
 program. It has to run on the FAR side: the query leaves the session's own tty and
 the reply arrives there; nothing outside the pty can observe either. `Linger.Session.Suites.Resume`
@@ -92,6 +93,14 @@ def csiAnswer (q : List UInt8) : List UInt8 :=
 
 private def da1Expected : List UInt8 := csiAnswer da1Query
 
+/-- The status report, `CSI 5 n`, which the probe sends after its query: the mediator answers it
+itself, after whatever it answers the query with, so its reply ends the probe's reading without
+a quiet interval, which load could stretch or cut. -/
+def sentinelQuery : List UInt8 := escSeq 0x5B ++ "5n".toUTF8.toList
+
+/-- What the mediator answers the sentinel with, read out of `classifyCsi` (`csiAnswer`). -/
+def sentinelReply : List UInt8 := csiAnswer sentinelQuery
+
 /-- The XTGETTCAP answer, from the emitter that does the filtering. Every
 capability is answered negatively with the requested name echoed back, filtered to
 the legal alphabet — so this value is `ESC P 0 + r 5 4 ; d ESC \`, and the dropped
@@ -117,36 +126,38 @@ def whichBin (name : String) : IO (Option String) := do
 
 Raw mode first, so nothing is echoed and the reply is not line-buffered; the query
 goes out with `writeAll` on fd 1 rather than `IO.print`, because a buffered write
-would not reach the pty until flush. Every failure is surfaced to the parent
-through the result file — an exception here would otherwise look identical to a
-mediator that never answered. -/
-def probe (resultPath readyPath triggerPath : String) : IO UInt32 := do
+would not reach the pty until flush. The sentinel follows it (`sentinelQuery`): the mediator
+answers in order, so the reply, a duplicate included, is what comes before the sentinel's.
+After its last line, `PROBE-DONE`, the probe stays until the harness has read what its clients
+received (`finishPath`). Every failure is surfaced to the parent through the result file — an
+exception here would otherwise look identical to a mediator that never answered. -/
+def probe (resultPath readyPath triggerPath finishPath : String) : IO UInt32 := do
   try
+    if sentinelReply.isEmpty then
+      throw (IO.userError "the mediator does not answer the sentinel query itself")
     let _ ← termRaw stdinFd
     IO.FS.writeFile (System.FilePath.mk readyPath) "ready"
-    unless (← waitFor 8000 (System.FilePath.pathExists triggerPath)) do
-      throw (IO.userError "trigger timeout")
+    unless (← waitFor hangMs (System.FilePath.pathExists triggerPath)) do
+      throw (IO.userError s!"the trigger did not come within {hangMs} ms")
     let query := ((← IO.getEnv "PROBE_QUERY").map (·.toUTF8.toList)).getD da1Query
-    writeAll stdoutFd (ByteArray.mk query.toArray)
-    -- read until 2 s pass, or EOF, or ONE quiet interval after something arrived:
-    -- the quiet interval is what would catch a DUPLICATE reply, which is the
-    -- failure the exact-equality check upstairs is looking for
-    let deadline := (← monotonicMs) + 2000
-    let mut reply : List UInt8 := []
-    let mut reading := true
-    while reading && (← monotonicMs) < deadline do
+    writeAll stdoutFd (ByteArray.mk (query ++ sentinelQuery).toArray)
+    let deadline := (← monotonicMs) + hangMs
+    let mut got := ByteArray.empty
+    let mut ended := false
+    while (findBytes got sentinelReply).isNone && !ended && (← monotonicMs) < deadline do
       let revs ← poll #[stdinFd] #[POLLIN] 100
       if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
         match ← read stdinFd 4096 with
         | none =>
-          reading := false
+          ended := true
         | some bs =>
           if bs.isEmpty then
-            reading := false
+            ended := true
           else
-            reply := reply ++ bs.toList
-      else if !reply.isEmpty then
-        reading := false
+            got := got ++ bs
+    let some answered := findBytes got sentinelReply
+      | throw (IO.userError s!"the sentinel's reply did not come within {hangMs} ms")
+    let reply := got.toList.take answered
     -- the reply's exact bytes, then one `k<TAB>v` record per fact (an ABSENT variable
     -- writes no record), published by rename so the parent never reads a partial file
     IO.FS.writeBinFile s!"{resultPath}.reply" (ByteArray.mk reply.toArray)
@@ -160,7 +171,7 @@ def probe (resultPath readyPath triggerPath : String) : IO UInt32 := do
     IO.FS.writeFile s!"{resultPath}.tmp" txt
     IO.FS.rename s!"{resultPath}.tmp" resultPath
     writeAll stdoutFd "\r\nPROBE-DONE\r\n".toUTF8
-    IO.sleep 250
+    let _ ← waitFor hangMs (System.FilePath.pathExists finishPath)
     return 0
   catch err =>
     IO.FS.writeFile s!"{resultPath}.tmp" s!"error\t{err}\n"
@@ -197,6 +208,7 @@ def runCase (e : Env) (index clients : Nat) (inheritedTerm : Option String)
   let result := (caseDir / "result").toString
   let ready := (caseDir / "ready").toString
   let trigger := (caseDir / "trigger").toString
+  let finish := (caseDir / "finish").toString
   -- The DAEMON's environment, which the child inherits but for the variables
   -- `Start.environment` sets. In `("TERM", inheritedTerm)`, `some v` sets it and `none`
   -- REMOVES it, which is what case 0 needs; `COLORTERM` goes with it, as `24bit` or absent.
@@ -215,29 +227,35 @@ def runCase (e : Env) (index clients : Nat) (inheritedTerm : Option String)
         { cmd := e.bin, env := env,
           args :=
             #["__daemon", name, name, root.toString, "cli", probeBin.toString, "--probe", result,
-              ready, trigger],
+              ready, trigger, finish],
           stdout := .null, stderr := .null }
   let mut c : Case := {}
   let mut cls : Array Client := #[]
-  if !(← waitFor 8000 (System.FilePath.pathExists ready)) then
+  if !(← await s!"the probe of {name} to be ready" (System.FilePath.pathExists ready)) then
     c := { c with err := some "probe did not become ready" }
   else
     for _ in [0:clients] do
       let cl ← e.spawn #["attach", name] 80 24
       cls := cls.push cl
-      let _ ← waitFor 4000 (return (← e.info name "clients") == some (toString cls.size))
-      let _ ← drain cl.fd 150 -- discard the initial restore
+      -- the initial restore, past which the client is in the daemon's roster
+      let _ ← cl.awaitFrame s!"the attach to {name} to draw its first frame"
     IO.FS.writeFile (System.FilePath.mk trigger) "go"
-    if !(← waitFor 8000 (System.FilePath.pathExists result)) then
+    if !(← await s!"the probe of {name} to answer" (System.FilePath.pathExists result)) then
       c := { c with err := some "probe did not answer" }
     else
       let txt ← IO.FS.readFile (System.FilePath.mk result)
       let recs := tabRecords txt
       let field := fun (k : String) => (recs.find? (·.1 == k)).map (·.2)
       let mut outs : List ByteArray := []
+      -- the program's output reaches a client in order, so once its last line has, whatever of
+      -- its queries a client was given came before it
       for cl in cls do
-        let o ← drain cl.fd 1200
-        outs := outs ++ [o]
+        let o ← IO.mkRef ByteArray.empty
+        let _ ←
+          cl.awaitText o (hasText · "PROBE-DONE") (what :=
+              s!"a client of {name} to receive PROBE-DONE")
+        outs := outs ++ [← o.get]
+      IO.FS.writeFile (System.FilePath.mk finish) "done"
       -- an error record comes without a reply file
       let replyPath := s!"{result}.reply"
       let reply ←
@@ -251,7 +269,7 @@ def runCase (e : Env) (index clients : Nat) (inheritedTerm : Option String)
           clientOut := outs, err := field "error" }
       -- the daemon exits when its child does (`.childExited` → `.exit`), so this
       -- is a wait and not a kill
-      if (← waitProcess daemon 5000).isNone then
+      if (← waitProcess daemon hangMs).isNone then
         IO.eprintln s!"note: daemon '{name}' still running after the probe answered"
   -- cleanup, whatever happened above: reap the daemon, signalling it first if it
   -- is still running. The wait above may already have reaped it, which
@@ -336,7 +354,10 @@ def run : IO UInt32 :=
     let fishEnv : Array (String × Option String) :=
       #[("SHELL", some fish), ("TERM", some "inherited-fish-term")]
     let _ ← e.typeInEnv fishEnv "fish-regression" #["printf", "ok", ">", marker]
-    expect (← waitFor 6000 (System.FilePath.pathExists marker))
+    expect
+        (←
+          await "fish to run the command typed before any attach"
+              (System.FilePath.pathExists marker))
         "fish regression: detached command executes before attach"
     let _ ← e.cliEnv fishEnv #["kill", "fish-regression"]
 

@@ -462,13 +462,13 @@ def run : IO UInt32 :=
     -- Capture only once the socket exists: an offline capture holds the session
     -- lock, and a daemon starting at that moment cannot claim the name.
     let echoed ←
-      waitFor 5000 do
+      await "a capture of resumable-w1-p0 to show CHECKPOINTED" do
           if !(← System.FilePath.pathExists s!"{e.dir}/resumable-w1-p0.sock") then
             return false
           return has (← e.out #["capture", "resumable-w1-p0"]) "CHECKPOINTED"
     owner.bye
     let checkpointed ←
-      waitFor 3000
+      await "the last detach of resumable-w1-p0 to checkpoint it"
           (do
             return (← e.dirNames ".ckpt").contains "resumable-w1-p0.ckpt")
     let crashed ←
@@ -482,7 +482,7 @@ def run : IO UInt32 :=
     let (src, sout, _) ← ls data.toString
     let resumableState ← e.status "resumable-w1-p0"
     let (rsrc, _, _) ← resume data.toString "resumable-w1-p0"
-    IO.sleep 700
+    IO.sleep 700 -- negative assertion: give a wrongly-started pane command time to run
     expect
         (echoed && checkpointed && crashed && src == 0 && sourceNames sout == [] &&
           resumableState.state == .resumable &&

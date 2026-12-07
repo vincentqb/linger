@@ -68,6 +68,7 @@ def runAs (e : Env) (bin : String) (args : Array String) : IO (Option (UInt32 ×
   let err ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
   match ← waitProcess child hangMs with
   | none =>
+    hung s!"{bin} {" ".intercalate args.toList} to end"
     reapOrKill child 0
     return none
   | some code =>
@@ -115,30 +116,66 @@ def askUpgrade (socket target : String) : IO (Option String) := do
           return some (String.fromUTF8? (ByteArray.mk why.toArray) |>.getD "?")
         | _ =>
           pure ()
+    hung s!"the daemon behind {socket} to answer the upgrade"
     return some ""
   finally
     close fd
 
-/-- A daemon an older linger started, as far as `upgrade` asks it: it answers one `info` with
-the fields of a level-4 daemon, which name no handoff format, and then nothing. -/
-def olderDaemon (socket : String) : IO Unit := do
-  let lfd ← unixListen socket
+/-- One connection to a daemon an older linger started, as far as `upgrade` asks it: each `info`
+is answered with the fields of a level-4 daemon, which name no handoff format, and every other
+message, as an upgrade request would be, is recorded in `asked` and answered with nothing, until
+the client leaves or the hang guard expires. -/
+private def olderConnection (fd : UInt32) (asked : IO.Ref (List Linger.Session.Wire.Msg)) :
+    IO Unit := do
   try
-    setNonblock lfd
-    let some fd ← acceptWithin lfd hangMs | return
-    try
-      -- the request: whatever the client sends first, once it arrives
-      discard <| poll #[fd] #[POLLIN] hangMs.toInt32
-      discard <| read fd 65536
-      let reply := "pid\t1\nprotocol\t4\nversion\t0.1\n".toUTF8.toList
-      writeAll fd (ByteArray.mk (Linger.Session.Wire.encode (.infoReply reply)).toArray)
-      writeAll fd (ByteArray.mk (Linger.Session.Wire.encode .done).toArray)
-      -- the client reads the answer and leaves
-      discard <| drain fd hangMs
-    finally
-      close fd
+    let reply := "pid\t1\nprotocol\t4\nversion\t0.1\n".toUTF8.toList
+    let deadline := (← monotonicMs) + hangMs
+    let mut decoder : Linger.Session.Wire.Decoder := {}
+    while (← monotonicMs) < deadline do
+      let revs ← poll #[fd] #[POLLIN] 100
+      if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) == 0 then
+        continue
+      -- a client that left closes the connection or resets it
+      let received ←
+        try
+          read fd 65536
+        catch _ =>
+          pure none
+      let some bytes := received | return
+      let (next, msgs) := decoder.feed bytes.toList
+      decoder := next
+      for m in msgs do
+        match m with
+        | .info =>
+          -- a client that has its answer may close before the last write
+          try
+            writeAll fd (ByteArray.mk (Linger.Session.Wire.encode (.infoReply reply)).toArray)
+            writeAll fd (ByteArray.mk (Linger.Session.Wire.encode .done).toArray)
+          catch _ =>
+            pure ()
+        | other =>
+          asked.modify (· ++ [other])
   finally
-    close lfd
+    close fd
+
+/-- A daemon an older linger started, listening on `lfd` until `stop` holds or a fixture's
+patience, `outlastMs`, runs out: it serves every connection as `olderConnection` does, each on a
+thread of its own, as a daemon serves every client that connects. Every connection is served,
+since another client may look first: an attached client samples every session's attention,
+`old`'s too, and a fixture that served one connection was once taken by that look and left
+`upgrade` with no daemon to ask. -/
+private def olderDaemon (lfd : UInt32) (stop : IO.Ref Bool)
+    (asked : IO.Ref (List Linger.Session.Wire.Msg)) : IO Unit := do
+  let deadline := (← monotonicMs) + outlastMs
+  let mut served : List (Task (Except IO.Error Unit)) := []
+  while !(← stop.get) && (← monotonicMs) < deadline do
+    match ← acceptWithin lfd 100 with
+    | some fd =>
+      served := (← IO.asTask (olderConnection fd asked) Task.Priority.dedicated) :: served
+    | none =>
+      pure ()
+  for task in served do
+    discard <| IO.wait task
 
 /-- Where `needle` first begins in `hay`, at `start` or later. -/
 def indexOf (hay needle : ByteArray) (start : Nat := 0) : Option Nat :=
@@ -217,7 +254,7 @@ def run : IO UInt32 :=
             stderr := .piped }
     let (sendRc, _, _) ← e.cli #["send", "c", "before\n"]
     discard <|
-        waitFor patienceMs do
+        await "capture of c to show before" do
           return has (← e.out #["capture", "c"]) "before"
     -- every live session, the ticker and the cat, moves onto the second copy
     let upgraded ← runAs e next #["upgrade"]
@@ -258,7 +295,7 @@ def run : IO UInt32 :=
         s!"the session's starter is carried over: started_by is still cli, the command line ({starter})"
     let (sendAfterRc, _, _) ← e.cli #["send", "c", "after\n"]
     let echoed ←
-      waitFor patienceMs do
+      await "capture of c to show after" do
           return has (← e.out #["capture", "c"]) "after"
     expect (sendRc == 0 && sendAfterRc == 0 && echoed && (← e.daemonPid "c") == catDaemon)
         "keystrokes reach the program after the upgrade as before"
@@ -290,21 +327,34 @@ def run : IO UInt32 :=
           imageAfter.all (· == next))
         s!"a target that names no format this one writes, fails or cannot be run is refused, \
           and the daemon serves on as it was ({refusals})"
-    -- a daemon an older linger started is never asked
-    let older ← IO.asTask (olderDaemon s!"{e.dir}/old.sock") Task.Priority.dedicated
-    discard <|
-        waitFor patienceMs do
-          System.FilePath.pathExists s!"{e.dir}/old.sock"
+    -- a daemon an older linger started is never asked: it listens before `upgrade` runs, and
+    -- answers every connection, the attached client's looks among them
+    let oldSocket := s!"{e.dir}/old.sock"
+    let oldListener ← unixListen oldSocket
+    setNonblock oldListener
+    let stopOld ← IO.mkRef false
+    let oldAsked ← IO.mkRef ([] : List Linger.Session.Wire.Msg)
+    let older ← IO.asTask (olderDaemon oldListener stopOld oldAsked) Task.Priority.dedicated
     let oldAnswer ← runAs e next #["upgrade", "old"]
+    stopOld.set true
     discard <| IO.wait older
+    close oldListener
+    IO.FS.removeFile oldSocket
+    let upgradesAsked :=
+      (← oldAsked.get).filter fun m =>
+        match m with
+        | .upgrade _ => true
+        | _ => false
     expect
-        (oldAnswer.any fun (rc, _, err) =>
-          rc != 0 && has err "started by an older linger; it keeps running")
-        s!"a daemon an older linger started is reported as such and keeps running ({oldAnswer})"
+        (upgradesAsked.isEmpty &&
+          oldAnswer.any fun (rc, _, err) =>
+            rc != 0 && has err "started by an older linger; it keeps running")
+        s!"a daemon an older linger started is reported as such, is never asked, and keeps running \
+          ({oldAnswer}, {upgradesAsked.length} upgrade requests)"
     -- the session's real ending reaches the client and the waiter
     let (killRc, _, _) ← e.cli #["kill", "u"]
     let waited ← waitProcess waiter hangMs
-    expect (killRc == 0 && waited == some 129 && (← client.ending patienceMs).isSome)
+    expect (killRc == 0 && waited == some 129 && (← client.awaitEnding).isSome)
         s!"the waiter and the client hear the session's real ending, once it ends ({waited})"
     client.bye false
     reapOrKill waiter 0
@@ -338,7 +388,7 @@ def run : IO UInt32 :=
       typist.awaitText typed (ms := hangMs) fun b =>
           (ticks (String.fromUTF8? b |>.getD "")).length ≥ 2
     let handed ←
-      waitFor patienceMs do
+      await s!"a's daemon to report build {built}" do
           return (← e.info "a" "build") == some built
     let lastAt := ((ticks (String.fromUTF8? (← watched.get) |>.getD "")).getLast?.map (·.1)).getD 0
     let carried ←
@@ -380,7 +430,7 @@ def run : IO UInt32 :=
     let wDaemon ← e.daemonPid "w"
     let reader ← e.spawn #["attach", "--read-only", "w"]
     let reading ←
-      waitFor patienceMs do
+      await "w to count 1 client" do
           return (← e.info "w" "clients") == some "1"
     reader.bye
     let (lsRc, _, _) ← e.cli #["ls"]
@@ -397,7 +447,7 @@ def run : IO UInt32 :=
       runAs e older #["start", "r", "/bin/sh", "-c", "printf 'r-ready\\033['; exec sleep 600"]
     let rDaemon ← e.daemonPid "r"
     let rReady ←
-      waitFor patienceMs do
+      await "capture of r to show r-ready" do
           return has (← e.out #["capture", "r"]) "r-ready"
     let refusing ← e.spawn #["attach", "r"]
     let rSeen ← IO.mkRef ByteArray.empty

@@ -122,11 +122,11 @@ def fieldText : Json → Option String
 /-- The text of the integer, string or boolean at a path. -/
 def textAt? (value : Json) (path : List String) : Option String := (at? value path).bind fieldText
 
-/-- The message the peer wrote whose id is `id`, once it has written it, within `ms`. -/
-def Peer.answer (p : Peer) (id : Nat) (ms : Nat := patienceMs) : IO (Option Json) := do
+/-- The message the peer wrote whose id is `id`, once it has written it, under the hang guard. -/
+def Peer.answer (p : Peer) (id : Nat) : IO (Option Json) := do
   let found ← IO.mkRef (none : Option Json)
   discard <|
-      waitFor ms do
+      await s!"serve's answer to request {id}" do
         for line in ← p.lines.get do
           if let .ok message := Json.parse line then
             if textAt? message ["id"] == some (toString id) then
@@ -260,7 +260,7 @@ private def captureUntil (p : Peer) (name text : String) (first : Nat) : IO (Opt
   let next ← IO.mkRef first
   let last ← IO.mkRef (none : Option Json)
   discard <|
-      waitFor patienceMs do
+      await s!"a capture of {name} to show {text}" do
         let id ← next.modifyGet fun id => (id, id + 1)
         p.say (request id "session/capture" (named name))
         let captured ← p.answer id
@@ -300,7 +300,7 @@ private def table (p : Peer) : IO Unit := do
             ("args", .arr [.str "-c", .str "printf 'watched-ready'; read line"])]))
   let started ← p.answer 21
   let told ←
-    waitFor patienceMs do
+    await "a sessions/changed to carry the record of watched" do
         return (← p.changes).any fun message =>
             match at? message ["params", "records"] with
             | some (.arr listed) =>
@@ -312,6 +312,9 @@ private def table (p : Peer) : IO Unit := do
   expect (answerOf started == some ("done", "0") && told && allNamed)
       s!"a started session's record comes in a sessions/changed that names subscription 20 ({answerOf started}, {told}, {allNamed})"
   let before := (← p.changes).length
+  -- negative window: the record has its output, and only `idle` and `lastout`, which an update
+  -- does not read, read the clock, so a change would be an idle tick's; load can only make the
+  -- window miss it
   let restless ←
     waitFor 3500 do
         return (← p.changes).length != before
@@ -322,11 +325,13 @@ private def table (p : Peer) : IO Unit := do
   let after := (← p.changes).length
   p.say (request 23 "session/kill" (named "watched"))
   let killed ← p.answer 23
+  -- negative window: a subscription still open would have told the ending by now; load can only
+  -- make the window miss it
   let heard ←
     waitFor 3500 do
         return (← p.changes).length != after
   expect (answerOf closed == some ("done", "0") && answerOf killed == some ("done", "0") && !heard)
-      s!"once sessions/unsubscribe closes it, a session's ending sends no sessions/changed ({answerOf closed}, {heard})"
+      s!"once sessions/unsubscribe closes it, a session's ending sends no sessions/changed ({answerOf closed}, {answerOf killed}, {heard})"
 
 /-- The operations, each as a request, and the errors. -/
 private def operations (e : Env) (p : Peer) : IO Unit := do
@@ -379,7 +384,7 @@ private def operations (e : Env) (p : Peer) : IO Unit := do
   p.say "{\"jsonrpc\": \"2.0\", \"id\": 13, \"method\": "
   let unparsed ← IO.mkRef (none : Option Json)
   discard <|
-      waitFor patienceMs do
+      await "serve's -32700 error for a line cut short" do
         for line in ← p.lines.get do
           if let .ok message := Json.parse line then
             if errorOf (some message) == some "-32700" then
@@ -422,11 +427,11 @@ private def sameList (e : Env) (p : Peer) : IO Unit := do
   expect same
       s!"the chooser reads from ls --porcelain, under each name and in order, the records sessions/list sends ({served.map name})"
 
-/-- The `-32700` error the peer wrote since it had written `before` lines, within `ms`. -/
-def Peer.unparsed (p : Peer) (before : Nat) (ms : Nat := patienceMs) : IO (Option Json) := do
+/-- The `-32700` error the peer wrote since it had written `before` lines, under the hang guard. -/
+def Peer.unparsed (p : Peer) (before : Nat) : IO (Option Json) := do
   let found ← IO.mkRef (none : Option Json)
   discard <|
-      waitFor ms do
+      await s!"a -32700 error after serve's line {before}" do
         for line in (← p.lines.get).toList.drop before do
           if let .ok message := Json.parse line then
             if errorOf (some message) == some "-32700" then
@@ -436,12 +441,12 @@ def Peer.unparsed (p : Peer) (before : Nat) (ms : Nat := patienceMs) : IO (Optio
   found.get
 
 /-- The first message the peer wrote after its first `before` lines that `pick` picks, read as
-ExactJSON reads canonical text, within `ms`: a suite's JSON reads a decimal as `null`. -/
-def Peer.written (p : Peer) (before : Nat) (pick : ExactJSON.Value → Bool)
-    (ms : Nat := patienceMs) : IO (Option ExactJSON.Value) := do
+ExactJSON reads canonical text, under the hang guard: a suite's JSON reads a decimal as `null`. -/
+def Peer.written (p : Peer) (before : Nat) (pick : ExactJSON.Value → Bool) :
+    IO (Option ExactJSON.Value) := do
   let found ← IO.mkRef (none : Option ExactJSON.Value)
   discard <|
-      waitFor ms do
+      await s!"the message serve writes after its line {before}" do
         for line in (← p.lines.get).toList.drop before do
           if let .ok message :=
               ExactJSON.Value.readCanonical Linger.Display.Listing.depth line.toUTF8 then
@@ -539,8 +544,8 @@ a notification; a subscription in a batch refused with -32600, since each subscr
 of its own; and a batch of more requests than a line performs, `maxAsks`, each answered but the
 last, which is refused with -32600, saying so. -/
 private def batches (p : Peer) : IO Unit := do
-  let arrayAfter (before : Nat) (ms : Nat := patienceMs) : IO (Option Json) := do
-    return (← p.written before (· matches .array _) ms).map Json.ofValue
+  let arrayAfter (before : Nat) : IO (Option Json) := do
+    return (← p.written before (· matches .array _)).map Json.ofValue
   let before := (← p.lines.get).size
   p.say
       ("[" ++ request 51 "sessions/list" (.obj []) ++ "," ++
@@ -576,7 +581,7 @@ private def batches (p : Peer) : IO Unit := do
     (List.range (maxAsks + 1)).map fun n =>
       request (100 + n) "sessions/list" (.obj [("names", .arr [.str "absent"])])
   p.say ("[" ++ ",".intercalate asks ++ "]")
-  let capped ← arrayAfter before hangMs
+  let capped ← arrayAfter before
   let held :=
     match capped with
     | some (.arr responses) =>
@@ -772,14 +777,14 @@ private def screenTable (p : Peer) : IO Unit := do
             let x ← textAt? g.cursor ["x"]
             let y ← textAt? g.cursor ["y"]
             pure (x, y))
-  let held ← waitFor patienceMs agrees
+  let held ← await "the screen watch of rows to agree with its capture and cursor" agrees
   expect (answerOf opened == some ("done", "0") && held)
       s!"session/screen answers with the screen, the grid capture prints and the cursor info reports ({answerOf opened}, {(← grid.get).text.length})"
   let enter := Base64.encode "\r".toUTF8.toList
   p.say (request 42 "session/send" (named "rows" [("data", .str enter)]))
   let _ ← p.answer 42
   let moved ←
-    waitFor patienceMs do
+    await "the screen watch of rows to show one! and two mid as its capture does" do
         let lines := (← grid.get).text.splitOn "\n"
         return (← agrees) && lines.take 2 == ["one!", "two mid"]
   expect moved
@@ -787,7 +792,7 @@ private def screenTable (p : Peer) : IO Unit := do
   p.say (request 43 "session/send" (named "rows" [("data", .str enter)]))
   let _ ← p.answer 43
   let red ←
-    waitFor patienceMs do
+    await "the screen watch of rows to show red in red as its capture does" do
         let agreed ← agrees
         let g ← grid.get
         return agreed &&
@@ -805,7 +810,7 @@ private def screenTable (p : Peer) : IO Unit := do
   p.say (request 44 "session/send" (named "rows" [("data", .str enter)]))
   let _ ← p.answer 44
   let closed ←
-    waitFor patienceMs do
+    await "the screen watch 41 to close with program 3" do
         return (← p.notes "session/screen/changed").any fun note =>
             textAt? note ["params", "subscription"] == some "41" &&
               textAt? note ["params", "closed", "answer"] == some "program" &&
@@ -834,7 +839,7 @@ private def historyLog (p : Peer) : IO Unit := do
   let wanted ← IO.mkRef ([] : List String)
   let next ← IO.mkRef 20000
   let found ←
-    waitFor patienceMs do
+    await "the history watch of scroll to carry what capture --history prints" do
         let notes ← p.notes "session/history/changed"
         let lines :=
           notes.flatMap fun note =>
@@ -874,7 +879,7 @@ private def historyLog (p : Peer) : IO Unit := do
   let expected := "" :: (List.range (count - 23)).map fun n => toString (n + 1)
   let places ← IO.mkRef ([] : List (Option String))
   let exact ←
-    waitFor (2 * patienceMs) do
+    await "every line of the burst's history" do
         let read :=
           ((← p.notes "session/history/changed").filter fun note =>
                 textAt? note ["params", "subscription"] == some "71").flatMap
@@ -918,7 +923,7 @@ private def attachStream (e : Env) (p : Peer) : IO Unit := do
   p.say (request 80 "session/attach" (named "typed"))
   let opened ← p.answer 80
   let painted ←
-    waitFor patienceMs do
+    await "the stream of attach 80 to open with a synchronized repaint" do
         let bytes ← p.stream 80
         return startsWithBytes bytes Terminal.Render.syncBegin &&
             hasBytes bytes Terminal.Render.syncEnd
@@ -928,27 +933,29 @@ private def attachStream (e : Env) (p : Peer) : IO Unit := do
       (request 81 "session/input"
         (onAttach 80 [("data", .str (Base64.encode "echo hi-$((40+2))\r".toUTF8.toList))]))
   let typed ← p.answer 81
-  let echoed ← waitFor patienceMs (return hasText (← p.stream 80) "hi-42")
+  let echoed ← await "stream 80 to show hi-42" (return hasText (← p.stream 80) "hi-42")
   expect (answerOf typed == some ("done", "0") && echoed)
       s!"session/input types into the session, and what it runs streams back: hi-42 ({answerOf typed})"
   p.say (request 82 "session/resize" (onAttach 80 [("cols", .int 100), ("rows", .int 30)]))
   let resized ← p.answer 82
   let sized ←
-    waitFor patienceMs do
+    await "typed to be 100 by 30" do
         return (← e.info "typed" "cols") == some "100" && (← e.info "typed" "rows") == some "30"
   p.say
       (request 83 "session/input"
         (onAttach 80 [("data", .str (Base64.encode "stty size\r".toUTF8.toList))]))
   let _ ← p.answer 83
-  let told ← waitFor patienceMs (return hasText (← p.stream 80) "30 100")
+  let told ← await "stream 80 to show 30 100" (return hasText (← p.stream 80) "30 100")
   expect (answerOf resized == some ("done", "0") && sized && told)
       s!"session/resize sizes the session: info says 100x30, and its program reads 30 100 ({answerOf resized}, {sized}, {told})"
   p.say (request 84 "session/detach" (onAttach 80))
   let detached ← p.answer 84
-  let left ← waitFor patienceMs (return (← e.info "typed" "clients") == some "0")
+  let left ← await "typed to count 0 clients" (return (← e.info "typed" "clients") == some "0")
   let after := (← p.outputs 80).length
   let _ ← e.cli #["send", "typed", "echo still-$((20+3))\n"]
-  let ran ← waitFor patienceMs (return has (← e.out #["capture", "--history", "typed"]) "still-23")
+  let ran ←
+    await "capture of typed to show still-23"
+        (return has (← e.out #["capture", "--history", "typed"]) "still-23")
   let quiet := (← p.outputs 80).length == after
   expect (answerOf detached == some ("done", "0") && left && ran && quiet)
       s!"session/detach ends the stream: the session runs on with no client, and no update names it after ({answerOf detached}, {left}, {ran}, {quiet})"
@@ -959,7 +966,7 @@ private def attachStream (e : Env) (p : Peer) : IO Unit := do
         (onAttach 85 [("data", .str (Base64.encode "exit 7\r".toUTF8.toList))]))
   let _ ← p.answer 86
   let closed ←
-    waitFor patienceMs do
+    await "the output of attach 85 to close with program 7" do
         return (← p.outputs 85).any fun params =>
             textAt? params ["closed", "answer"] == some "program" &&
               textAt? params ["closed", "code"] == some "7"
@@ -977,14 +984,14 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
   saved "kept" "KEPT-MARK"
   p.say (request 90 "session/attach" (named "kept"))
   let resumed ← p.answer 90
-  let shown ← waitFor patienceMs (return hasText (← p.stream 90) "KEPT-MARK")
+  let shown ← await "stream 90 to show KEPT-MARK" (return hasText (← p.stream 90) "KEPT-MARK")
   p.say
       (request 91 "session/input"
         (onAttach 90 [("data", .str (Base64.encode "echo resumed-$((2+3))\r".toUTF8.toList))]))
-  let typed ← waitFor patienceMs (return hasText (← p.stream 90) "resumed-5")
+  let typed ← await "stream 90 to show resumed-5" (return hasText (← p.stream 90) "resumed-5")
   p.say (request 92 "session/detach" (onAttach 90))
   let _ ← p.answer 92
-  let live ← waitFor patienceMs (return (← e.info "kept" "pid").isSome)
+  let live ← await "kept to run its program" (return (← e.info "kept" "pid").isSome)
   expect (answerOf resumed == some ("done", "0") && shown && typed && live)
       s!"session/attach of a saved session resumes it, as attach does, and streams it ({answerOf resumed})"
   let (startRc, _, _) ← e.cli #["start", "over", "/bin/sh", "-c", "echo final-$((6*7)); exit 7"]
@@ -992,13 +999,14 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
   let kept ← System.FilePath.pathExists s!"{e.dir}/over.ckpt"
   p.say (request 93 "session/attach" (named "over"))
   let opened ← p.answer 93
-  let final ← waitFor patienceMs (return hasText (← p.stream 93) "final-42")
+  let final ← await "stream 93 to show final-42" (return hasText (← p.stream 93) "final-42")
   let closed ←
-    waitFor patienceMs do
+    await "the output of attach 93 to close with program 7" do
         return (← p.outputs 93).any fun params =>
             textAt? params ["closed", "answer"] == some "program" &&
               textAt? params ["closed", "code"] == some "7"
-  let discarded ← waitFor patienceMs (return !(← System.FilePath.pathExists s!"{e.dir}/over.ckpt"))
+  let discarded ←
+    await s!"{e.dir}/over.ckpt to go" (return !(← System.FilePath.pathExists s!"{e.dir}/over.ckpt"))
   let (_, record, _) ← e.cli #["ls", "--porcelain", "over"]
   expect
       (startRc == 0 && waitRc == 7 && kept && answerOf opened == some ("done", "0") && final &&
@@ -1009,7 +1017,8 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
   saved "glimpsed" "GLIMPSED-MARK"
   p.say (request 94 "session/attach" (named "glimpsed" [("readOnly", .bool true)]))
   let viewing ← p.answer 94
-  let painted ← waitFor patienceMs (return hasText (← p.stream 94) "GLIMPSED-MARK")
+  let painted ←
+    await "stream 94 to show GLIMPSED-MARK" (return hasText (← p.stream 94) "GLIMPSED-MARK")
   let stayed := !(← p.outputs 94).any fun params => (at? params ["closed"]).isSome
   p.say (request 95 "session/detach" (onAttach 94))
   let left ← p.answer 95
@@ -1052,7 +1061,9 @@ private def starters (e : Env) (p : Peer) : IO Unit := do
       (request 3002 "session/attach"
         (.obj [("name", .str "made"), ("command", .arr [.str "/bin/sleep", .str "600"])]))
   let made ← p.answer 3002
-  let madeBy ← waitFor patienceMs (return (← e.info "made" "started_by") == some "serve-suite")
+  let madeBy ←
+    await "the record of made to name serve-suite as its starter"
+        (return (← e.info "made" "started_by") == some "serve-suite")
   p.say (request 3003 "session/detach" (onAttach 3002))
   let _ ← p.answer 3003
   expect (answerOf made == some ("done", "0") && madeBy)
@@ -1082,9 +1093,13 @@ private def starters (e : Env) (p : Peer) : IO Unit := do
   let daemon ← e.daemonPid "began"
   if let some pid := daemon then
     Os.Shell.kill pid 15
-  let saved ← waitFor patienceMs (return (← e.state "began") == .resumable)
+  let saved ←
+    await "began to list as resumable once its daemon is signalled"
+        (return (← e.state "began") == .resumable)
   let (resumeRc, _, _) ← e.cli #["resume", "began"]
-  let resumedBy ← waitFor patienceMs (return (← e.info "began" "started_by") == some "serve-suite")
+  let resumedBy ←
+    await "the record of the resumed began to name serve-suite as its starter"
+        (return (← e.info "began" "started_by") == some "serve-suite")
   expect (daemon.isSome && saved && resumeRc == 0 && resumedBy)
       s!"a session a signal saved, resumed from the command line, keeps its started_by ({resumeRc}, {← e.info "began" "started_by"})"
   let wire ← e.info "began" "wire"
@@ -1199,7 +1214,7 @@ private def previousChecks (e : Env) (p : Peer) : IO Unit := do
           args := #["--previous-daemon", socketPath, readyPath, stopPath], stdout := .null,
           stderr := .null }
   try
-    let ready ← waitFor patienceMs (System.FilePath.pathExists readyPath)
+    let ready ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath)
     let (_, line, _) ← e.cli #["ls", "--porcelain", "--", name]
     let wired :=
       match Json.parse line.trimAscii.toString with
@@ -1214,7 +1229,7 @@ private def previousChecks (e : Env) (p : Peer) : IO Unit := do
     let seen ← IO.mkRef ByteArray.empty
     let shown ← client.awaitText seen (hasText · "PREVIOUS-SCREEN")
     client.detach
-    let code ← client.reap patienceMs
+    let code ← client.awaitExit
     expect (shown && code == 0)
         s!"a read-only attach to a daemon from before wire shows its screen and detaches (exit {code})"
     p.say (request 3201 "session/screen" (named name))
@@ -1229,7 +1244,7 @@ private def previousChecks (e : Env) (p : Peer) : IO Unit := do
         s!"a session/screen watch of a daemon from before wire answers with its screen ({answerOf opened})"
   finally
     IO.FS.writeFile stopPath ""
-    reapOrKill server patienceMs
+    reapOrKill server hangMs
     for path in [socketPath, readyPath, stopPath] do
       try
         IO.FS.removeFile path

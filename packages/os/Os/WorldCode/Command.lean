@@ -110,6 +110,30 @@ private def retireGroup (job : Job) : IO Unit := do
   catch _ =>
     pure ()
 
+/-- Retire the job as `stop` does, with no grace, and give what it wrote when its leader had ended
+by itself before the retirement: its exit status and both outputs, read to their end once its
+group is retired, so that no reader still owes what came before. A leader the retirement killed
+ends by signal 9, its status 128 + 9 as a shell reports it, and gives none, nor does a job already
+collected or stopped. -/
+def finish (pending : IO.Ref (Option Job)) : IO (Option IO.Process.Output) := do
+  let some job ← pending.get | return none
+  pending.set none
+  let waited ← IO.mkRef (none : Option UInt32)
+  try
+    try
+      retireGroup job
+    finally
+      waited.set (some (← job.child.wait))
+  finally
+    discard <| IO.wait job.stdout
+    discard <| IO.wait job.stderr
+  let some exitCode ← waited.get | return none
+  if exitCode == 128 + 9 then
+    return none
+  let stdout ← IO.ofExcept (← IO.wait job.stdout)
+  let stderr ← IO.ofExcept (← IO.wait job.stderr)
+  return some { exitCode, stdout, stderr }
+
 /-- A command its owner converses with: the process, its standard input while the owner holds it
 open, its standard output, which the owner reads a line at a time (`Talk.line`), and its standard
 error, read to the end on a dedicated task, at most 64 KiB kept. -/

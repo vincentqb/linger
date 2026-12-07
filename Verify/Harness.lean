@@ -24,10 +24,13 @@ last line `FAILURES: 0`, no `FAIL` line and exactly the check and skip counts th
 one that quietly grows — either way it is a reviewable edit.
 
 LOAD CHANGES LATENCY, NEVER RESULTS. A verdict depends on the code under test, not on how
-fast the host is: a wait for something to happen polls for it under a generous ceiling
-(`patienceMs`, `hangMs`), a deadline the program promises is checked by its outcome and by a
-shape that a regression would break whatever the load, and what something costs is the
-opt-in performance suite's to report (`Linger.Session.Suites.Perf`). -/
+fast the host is: a check waits for the event it checks (`await`), a file that appears, a row
+a listing shows, a process that exits, under the hang guard alone (`hangMs`), which only a hang
+outlasts; a guard that expires says so, on a line of its own and in the `FAIL` line of each
+check that reads its wait (`hung`), which a wrong result's never does. A deadline the program
+promises is checked by its outcome where load cannot flip it and by a shape that a regression
+would break whatever the load, and what something costs, a claim about time, is the opt-in
+performance suite's to report (`Linger.Session.Suites.Perf`). -/
 
 namespace Verify.Harness
 
@@ -48,10 +51,41 @@ def recordFailure : IO Unit := recorded.modify (· + 1)
 /-- The failures recorded so far, for a caller that compares before and after. -/
 def failureCount : IO Nat := recorded.get
 
-/-- One check: print its `PASS` or `FAIL` line, recording a failure for `FAIL`. -/
+/-- The hang guards that expired on each thread and bear on its checks (`hung`): the thread's id,
+what each guard's wait was for, latest first, and whether a check has printed since the latest
+expired. -/
+private initialize expired : IO.Ref (List (UInt64 × List String × Bool)) ←
+  IO.mkRef []
+
+/-- What the hang guards that bear on this thread's checks waited for, oldest first, noting that a
+check has printed since they expired. A wait's outcome may feed several checks, the first of which
+need not be the one it fails, so a guard bears on every check until its thread begins another
+wait (`beginWait`). -/
+private def bearing : IO (List String) := do
+  let thread ← IO.getTID
+  expired.modifyGet fun all =>
+      match all.lookup thread with
+      | some (notes, _) => (notes.reverse, (thread, notes, true) :: all.filter (·.1 != thread))
+      | none => ([], all)
+
+/-- Begin a wait on this thread: once a check has printed since its latest expired guard, what
+the checks after this wait read is this wait's, and the guards that expired before bear on none
+of them. -/
+private def beginWait : IO Unit := do
+  let thread ← IO.getTID
+  expired.modify (·.filter fun (t, _, checked) => t != thread || !checked)
+
+/-- One check: print its `PASS` or `FAIL` line, recording a failure for `FAIL`. A failed check
+on a thread whose hang guard expired since it last began a wait after a check (`hung`,
+`beginWait`) says so in its `FAIL` line, naming what each such wait was for; a check that saw a
+wrong result after waits that held says nothing more. -/
 def expect (cond : Bool) (name : String) : IO Unit := do
-  IO.println s!"{if cond then "PASS" else "FAIL"} {name}"
-  unless cond do
+  let hangs ← bearing
+  if cond then
+    IO.println s!"PASS {name}"
+  else
+    let why := if hangs.isEmpty then "" else s!" [hang guard expired: {"; ".intercalate hangs}]"
+    IO.println s!"FAIL {name}{why}"
     recordFailure
 
 /-- One check whose claim rests on a measurement the platform may not offer, as `/proc` on
@@ -77,18 +111,15 @@ def has (haystack needle : String) : Bool := haystack.contains needle
 
 /-- Poll `p` until it holds or `ms` elapses; the result is whether it ever held.
 
-For an assertion that waits for something to **appear**, this replaces a fixed
-`IO.sleep`. A fixed sleep budgets for the typical host and fails on a busy one:
-`Linger.Session.Suites.Agent`'s `^C` check flaked exactly once this way (2026-09-11, a full verifier run
-racing a `lake build`) and then passed 4/4 in isolation with nothing changed. The
-deadline keeps the assertion honest — a genuine regression still fails, it just
-spends the whole budget before saying so — and the common case gets *faster*, since
-it stops as soon as the marker lands instead of always sleeping the worst case.
-
-Only for positive waits. An assertion that something did **not** happen must keep
-its fixed settle time: polling for a change that should never arrive would return
-early on the very first look and prove nothing. -/
+The primitive under `await`, and the window of an assertion that something did **not**
+happen, which must keep its fixed settle time: polling for a change that should never arrive
+would return early on the very first look and prove nothing. A wait for something to
+**appear** is `await`'s, under the hang guard: a fixed sleep, or a short deadline, budgets for
+the typical host and fails on a busy one, as `Linger.Session.Suites.Agent`'s `^C` check did
+once (2026-09-11, a full verifier run racing a `lake build`) and the manager's and the remote
+suite's 15-second waits did at a load near 200 (2026-12). -/
 def waitFor (ms : Nat) (p : IO Bool) : IO Bool := do
+  beginWait
   let deadline := (← monotonicMs) + ms
   let mut ok ← p
   while !ok && (← monotonicMs) < deadline do
@@ -96,21 +127,61 @@ def waitFor (ms : Nat) (p : IO Bool) : IO Bool := do
     ok ← p
   return ok
 
-/-- The deadline of a positive wait. Such a wait returns as soon as its condition holds, so this
-bounds only a failure. -/
-def patienceMs : Nat := 15000
-
-/-- The ceiling of a wait that must catch only a hang: a command, or a workload such as filling a
-10,000-row ring, that a loaded host makes slower but that ends. At a load of about 200
-(2026-11-11), `capture --history` of a full ring took 3.5 s, six times what it cost when its
-budget was set; this is seventeen times that. Like `patienceMs`, it bounds only a failure. A
-check that a regression would only slow down, not stop, cannot rest on it: its fixture must make
-the regression outlast it. -/
+/-- The hang guard: the ceiling of every wait for an event, a command, or a workload such as
+filling a 10,000-row ring, that a loaded host makes slower but that ends. At a load of about
+200 (2026-11-11), `capture --history` of a full ring took 3.5 s, six times what it cost when its
+budget was set, and at loads from 150 to 240 (2026-12) one start of the suites' binary took up
+to 4 s, which a picker's first listing pays three times. A wait returns as soon as its event
+comes, so the guard bounds only a failure, and only a hang outlasts it. -/
 def hangMs : Nat := 60000
+
+/-- How long a fixture holds what a regression would wait for, so that the regression outlasts
+the hang guard of the check that waits for it, which a regression that only slows a check down
+could otherwise pass: twice the guard. -/
+def outlastMs : Nat := 2 * hangMs
+
+/-- Say that the hang guard of a wait for `what` expired after `ms`: on a line of its own, which
+no check's line begins as, and in each `FAIL` line this thread prints until it begins another
+wait after a check (`expect`, `beginWait`), so that a check that failed because something never
+happened reads apart from one that saw a wrong result. A guard that expires after a check has
+printed begins a new set of the guards that bear on the checks to come. -/
+def hung (what : String) (ms : Nat := hangMs) : IO Unit := do
+  let note := s!"{what}, not within {ms} ms"
+  let thread ← IO.getTID
+  expired.modify fun all =>
+      let earlier :=
+        match all.lookup thread with
+        | some (notes, false) => notes
+        | _ => []
+      (thread, note :: earlier, false) :: all.filter (·.1 != thread)
+  IO.println s!"hang guard expired: {note}"
+
+/-- Wait for an event, `p`, under the hang guard alone: poll it until it holds, or until `ms`
+have passed, a hang, which `hung` reports as the wait for `what`. The result is whether it
+held. -/
+def await (what : String) (p : IO Bool) (ms : Nat := hangMs) : IO Bool := do
+  let ok ← waitFor ms p
+  unless ok do
+    hung what ms
+  return ok
+
+/-- Run `act`, a wait that gives up at the absolute deadline, in monotonic ms, it is passed, under
+the hang guard: its result, or `none` when it threw, a throw at or after the guard's deadline
+reported as a hang of the wait for `what` (`hung`), apart from one that came before it. -/
+def awaitBy {α : Type} (what : String) (act : Nat → IO α) (ms : Nat := hangMs) : IO (Option α) := do
+  beginWait
+  let deadline := (← monotonicMs) + ms
+  try
+    return some (← act deadline)
+  catch _ =>
+    if (← monotonicMs) ≥ deadline then
+      hung what ms
+    return none
 
 /-- Wait for a spawned process without letting a regression hang the suite. -/
 def waitProcess {cfg : IO.Process.StdioConfig} (child : IO.Process.Child cfg) (ms : Nat) :
     IO (Option UInt32) := do
+  beginWait
   let deadline := (← monotonicMs) + ms
   let mut code ← child.tryWait
   while code.isNone && (← monotonicMs) < deadline do
@@ -151,6 +222,15 @@ def waitOrKill {cfg : IO.Process.StdioConfig} (child : IO.Process.Child cfg) (ms
     reapOrKill child 0
   return code
 
+/-- `waitOrKill` of a process a check waits to end, under the hang guard: its exit status, or
+none, reported as the wait for `what` (`hung`), for one that runs on, which is killed. -/
+def awaitProcess {cfg : IO.Process.StdioConfig} (child : IO.Process.Child cfg) (what : String)
+    (ms : Nat := hangMs) : IO (Option UInt32) := do
+  let code ← waitOrKill child ms
+  if code.isNone then
+    hung what ms
+  return code
+
 /-- Send a signal by NAME. The numbers for SIGSTOP and SIGCONT differ between Linux and macOS (19
 and 18 on Linux; 17 and 19 on macOS, where 18 is SIGTSTP), so they never enter Lean, as AGENTS.md
 keeps numeric errno values out of it: `kill -s` through `/bin/sh`, since on a minimal system
@@ -164,6 +244,47 @@ begins with `T`. -/
 def stopped (pid : UInt32) : IO Bool := do
   let out ← IO.Process.output { cmd := "ps", args := #["-o", "stat=", "-p", toString pid] }
   return out.stdout.trimAscii.toString.startsWith "T"
+
+/-- Whether the process `pid` has ended: it is gone, or it has exited and waits to be reaped, a
+zombie, whose state `ps` reports as `Z` on Linux and macOS alike. `alive` counts a zombie as
+alive, so a check of an ending that asked it alone would wait on whoever reaps the process. -/
+def hasEnded (pid : UInt32) : IO Bool := do
+  if !(← alive pid) then
+    return true
+  let out ← IO.Process.output { cmd := "ps", args := #["-o", "stat=", "-p", toString pid] }
+  let state := out.stdout.trimAscii.toString
+  return state.isEmpty || state.startsWith "Z"
+
+/-- Whether a look at `p` that ended before `deadline`, on the monotonic clock, saw it hold: the
+window of an assertion that something did not happen by a time. Each look's time is taken after
+it, so a look a loaded host delayed past the deadline counts for nothing, and load can only miss
+what the window would catch, never report what did not happen in it. -/
+def observedBy (deadline : Nat) (p : IO Bool) : IO Bool := do
+  repeat
+    let held ← p
+    if (← monotonicMs) ≥ deadline then
+      return false
+    if held then
+      return true
+    IO.sleep 50
+  return false
+
+/-- How many sockets the process `pid` holds: from `/proc` where there is one, else from `lsof`;
+`none` when neither can tell. A process's own connections are events no reply reports, as a
+command's lookup of a name before it connects. -/
+def socketsHeld (pid : UInt32) : IO (Option Nat) := do
+  let listed ← IO.Process.output { cmd := "ls", args := #["-l", s!"/proc/{pid}/fd"] }
+  if listed.exitCode == 0 then
+    return some ((listed.stdout.splitOn "\n").filter (has · "socket:")).length
+  try
+    -- `lsof` exits 1 when it lists nothing
+    let out ←
+      IO.Process.output { cmd := "lsof", args := #["-a", "-p", toString pid, "-U", "-F", "f"] }
+    if out.exitCode > 1 then
+      return none
+    return some ((out.stdout.splitOn "\n").filter (·.startsWith "f")).length
+  catch _ =>
+    return none
 
 /-- Accept one connection on a nonblocking listener within `ms`. -/
 def acceptWithin (lfd : UInt32) (ms : Nat) : IO (Option UInt32) := do
@@ -331,6 +452,34 @@ def drain (fd : UInt32) (ms : Nat) : IO ByteArray := do
       acc := acc ++ bs
   return acc
 
+/-- Read `fd` to its end of file within `ms`: what came, and whether the end came. A task that
+drains uses it, and whoever waits for the task reports an end that never came (`hung`), since a
+hang note bears on the checks of the thread that raised it. -/
+def drainUntilEnd (fd : UInt32) (ms : Nat := hangMs) : IO (ByteArray × Bool) := do
+  let deadline := (← monotonicMs) + ms
+  let mut acc := ByteArray.empty
+  while (← monotonicMs) < deadline do
+    let revs ← poll #[fd] #[POLLIN] 100
+    if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) == 0 then
+      continue
+    match ← read fd 65536 with
+    | none =>
+      return (acc, true)
+    | some bs =>
+      if bs.isEmpty then
+        return (acc, true)
+      acc := acc ++ bs
+  return (acc, false)
+
+/-- Read `fd` to its end of file under the hang guard: what came, and an end that never does is
+reported as the wait for `what` (`hung`). The positive counterpart of `drain`'s window, for a
+peer that is to finish and close. -/
+def drainToEnd (fd : UInt32) (what : String) (ms : Nat := hangMs) : IO ByteArray := do
+  let (acc, ended) ← drainUntilEnd fd ms
+  unless ended do
+    hung what ms
+  return acc
+
 /-- Drain and decode. Lossy on purpose: a pty carries escape sequences and a
 suite asserts on the printable parts, so an invalid split mid-sequence must not
 throw. -/
@@ -348,32 +497,57 @@ def Client.detach (c : Client) : IO Unit := do
 /-- Resize a client's terminal, as dragging the window would. -/
 def Client.resize (c : Client) (cols rows : UInt32) : IO Unit := winsizeSet c.fd cols rows
 
-/-- Append the client's output to `acc` until `ready` holds of the bytes from
-offset `start`, EOF arrives or `ms` elapses; the result is whether `ready` held.
-
-The positive counterpart of `drain`, under `waitFor`'s rule: a check that output
-**arrives** returns as soon as it does, instead of reading out a fixed window. -/
-def Client.awaitText (c : Client) (acc : IO.Ref ByteArray) (ready : ByteArray → Bool) (start := 0)
-    (ms := patienceMs) : IO Bool := do
+/-- Append the client's output to `acc` until `ready` holds of the bytes from offset `start`,
+EOF arrives or `ms` elapses: whether `ready` held, and whether `ms` elapsed first. The window of
+`Client.collect`, and the wait of `Client.awaitText`. -/
+def Client.readUntil (c : Client) (acc : IO.Ref ByteArray) (ready : ByteArray → Bool) (start : Nat)
+    (ms : Nat) : IO (Bool × Bool) := do
   let deadline := (← monotonicMs) + ms
   let holds : IO Bool := do
     let bytes ← acc.get
     return ready (bytes.extract start bytes.size)
-  while !(← holds) && (← monotonicMs) < deadline do
+  while !(← holds) do
+    if (← monotonicMs) ≥ deadline then
+      return (false, true)
     let revs ← poll #[c.fd] #[POLLIN] 50
     if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
       match ← read c.fd 65536 with
       | none =>
-        break
+        return (← holds, false)
       | some bs =>
         acc.modify (· ++ bs)
-  holds
+  return (true, false)
 
-/-- Read the client's output until `needle` appears, EOF arrives or `ms` elapses; the
-result is whether it appeared. Only bytes that could still begin a match are kept, so
-a replay of several megabytes is read in one linear pass, which `awaitText`, rescanning
-everything from `start` after each read, is not. -/
-def Client.awaitNeedle (c : Client) (needle : String) (ms := patienceMs) : IO Bool := do
+/-- Append the client's output to `acc` for `ms`, or until EOF: the fixed window of an assertion
+that output did **not** arrive. -/
+def Client.collect (c : Client) (acc : IO.Ref ByteArray) (ms : Nat) : IO Unit := do
+  discard <| c.readUntil acc (fun _ => false) 0 ms
+
+/-- Append the client's output to `acc` until `ready` holds of the bytes from offset `start`, or
+EOF arrives; the result is whether `ready` held. The positive counterpart of `drain`, under the
+hang guard (`await`'s rule): a check that output **arrives** returns as soon as it does, instead
+of reading out a fixed window, and output that never comes is reported as the wait for
+`what`. -/
+def Client.awaitText (c : Client) (acc : IO.Ref ByteArray) (ready : ByteArray → Bool) (start := 0)
+    (what := "the client's output") (ms := hangMs) : IO Bool := do
+  let (held, late) ← c.readUntil acc ready start ms
+  if late then
+    hung what ms
+  return held
+
+/-- Read the client's output until a frame of the attach has ended (`Terminal.Render.syncEnd`), or
+EOF arrives, under the hang guard: whether one had. An attach draws only once its terminal is raw,
+where the detach key and `ctrl-C` are bytes it reads rather than SIGQUIT and SIGINT, and the picker
+draws no such frame; the daemon lists a client from its attach message, which comes before, so a
+listed client may not take keys yet. -/
+def Client.awaitFrame (c : Client) (what : String) : IO Bool := do
+  c.awaitText (← IO.mkRef ByteArray.empty) (hasBytes · Terminal.Render.syncEnd) (what := what)
+
+/-- Read the client's output until `needle` appears or EOF arrives, under the hang guard; the
+result is whether it appeared, and a needle that never does is reported (`hung`). Only bytes that
+could still begin a match are kept, so a replay of several megabytes is read in one linear pass,
+which `awaitText`, rescanning everything from `start` after each read, is not. -/
+def Client.awaitNeedle (c : Client) (needle : String) (ms := hangMs) : IO Bool := do
   let pattern := needle.toUTF8
   let deadline := (← monotonicMs) + ms
   let mut tail := ByteArray.empty
@@ -389,6 +563,7 @@ def Client.awaitNeedle (c : Client) (needle : String) (ms := patienceMs) : IO Bo
       if hasBytes window pattern.toList then
         return true
       tail := window.extract (window.size - min window.size (pattern.size - 1)) window.size
+  hung s!"the client's output to show {needle}" ms
   return false
 
 /-- Poll-wait for the child to be reaped, or give up.
@@ -396,7 +571,7 @@ def Client.awaitNeedle (c : Client) (needle : String) (ms := patienceMs) : IO Bo
 Tolerant of ECHILD: a child already reaped (or never ours) is a child that is
 gone, which is the answer the caller wants — and `bye` below promises never to
 raise, so a cleanup path cannot be allowed to mask the failure that got it here. -/
-def Client.reap (c : Client) (ms : Nat := 5000) : IO Int64 := do
+def Client.reap (c : Client) (ms : Nat := hangMs) : IO Int64 := do
   let deadline := (← monotonicMs) + ms
   let mut status : Int64 := -1
   while status == -1 && (← monotonicMs) < deadline do
@@ -409,13 +584,21 @@ def Client.reap (c : Client) (ms : Nat := 5000) : IO Int64 := do
       IO.sleep 20
   return status
 
+/-- `Client.reap` of a client a check waits to end, under the hang guard: its status, and `-1`,
+reported as the wait for `what` (`hung`), for one that runs on. -/
+def Client.awaitExit (c : Client) (what := "the client to exit") : IO Int64 := do
+  let status ← c.reap hangMs
+  if status == -1 then
+    hung what
+  return status
+
 /-- How `pid`, a child of this process, ended, once it has within `ms`: its exit code, or the
 signal that killed it, which the status a shell reports, as `Client.reap` gives it, cannot tell
-from an exit with 128 plus the signal's number. `none` when it still runs at the deadline or is
-not ours to reap. It reaps the child. -/
-def endingOf (pid : UInt32) (ms : Nat := 5000) : IO (Option Reaped) := do
+from an exit with 128 plus the signal's number, and whether it still ran at the deadline. `none`
+when it still runs then or is not ours to reap. It reaps the child. -/
+def endingWithin (pid : UInt32) (ms : Nat) : IO (Option Reaped × Bool) := do
   let ended ← IO.mkRef (none : Option Reaped)
-  let _ ←
+  let over ←
     waitFor ms do
         match ← reapNohang pid with
         | .running =>
@@ -425,10 +608,27 @@ def endingOf (pid : UInt32) (ms : Nat := 5000) : IO (Option Reaped) := do
         | how =>
           ended.set (some how)
           return true
-  ended.get
+  return (← ended.get, !over)
+
+/-- How `pid`, a child of this process, ended, once it has within `ms`, as `endingWithin` finds:
+`none` when it still runs at the deadline or is not ours to reap. -/
+def endingOf (pid : UInt32) (ms : Nat := hangMs) : IO (Option Reaped) := do
+  return (← endingWithin pid ms).1
+
+/-- `endingOf` a process a check waits to end, under the hang guard: one that runs on is
+reported as the wait for `what` (`hung`). -/
+def awaitEnding (pid : UInt32) (what := "the process to end") : IO (Option Reaped) := do
+  let (ended, running) ← endingWithin pid hangMs
+  if running then
+    hung what
+  return ended
 
 /-- `endingOf` the client's process. -/
-def Client.ending (c : Client) (ms : Nat := 5000) : IO (Option Reaped) := endingOf c.pid ms
+def Client.ending (c : Client) (ms : Nat := hangMs) : IO (Option Reaped) := endingOf c.pid ms
+
+/-- `awaitEnding` of the client's process. -/
+def Client.awaitEnding (c : Client) (what := "the client to end") : IO (Option Reaped) :=
+  Verify.Harness.awaitEnding c.pid what
 
 /-- Retire a client: detach (unless it is already gone), close, reap. Never
 raises — a suite's cleanup must not mask the failure that got it here. -/
@@ -489,14 +689,14 @@ def Env.typeIn (e : Env) (name : String) (words : Array String) : IO (UInt32 × 
 def Env.out (e : Env) (args : Array String) : IO String := do
   return (← e.cli args).2.1
 
-/-- Run a one-shot verb under a deadline. `none` means it was still running when
-the deadline passed.
+/-- Run a one-shot verb under the hang guard, or a longer one, `ms`. `none` means it was still
+running when the guard expired, which it reports (`hung`).
 
-stdin is at EOF and a deadline bounds the run, so a verb that blocks on input
+stdin is at EOF and a guard bounds the run, so a verb that blocks on input
 fails instead of hanging (Overview's `linger ls`). Both pipes are read while the verb runs:
 read only after it exited, output larger than a pipe's buffer, such as a full ring's
 `capture --history`, would hold it up until the deadline. -/
-def Env.cliTimeout (e : Env) (args : Array String) (ms : Nat) :
+def Env.cliTimeout (e : Env) (args : Array String) (ms : Nat := hangMs) :
     IO (Option (UInt32 × String × String)) := do
   let child ←
     IO.Process.spawn
@@ -508,6 +708,7 @@ def Env.cliTimeout (e : Env) (args : Array String) (ms : Nat) :
   | none =>
     -- still running at the deadline, then retired: the caller reports it as a fail. The reads
     -- are not waited for, since a descendant may still hold a pipe.
+    hung s!"linger {" ".intercalate args.toList} to end" ms
     return none
   | some c =>
     return some (c, ← IO.ofExcept (← IO.wait out), ← IO.ofExcept (← IO.wait err))
@@ -606,6 +807,21 @@ def Env.info (e : Env) (name field : String) : IO (Option String) := do
 def Env.field (e : Env) (name field : String) : IO (Option String) := do
   let row := (listingRecords (← e.out #["ls", "--porcelain"])).find? (·.lookup "name" == some name)
   return row.bind (·.lookup field)
+
+/-- Wait, under the hang guard, for session `name` to count `n` attached clients (`await`). -/
+def Env.awaitClients (e : Env) (name : String) (n : Nat) : IO Bool :=
+  await s!"{name} to count {n} client{if n == 1 then "" else "s"}"
+    (return (← e.info name "clients") == some (toString n))
+
+/-- Wait, under the hang guard, for a capture of session `name`'s history to show `marker`
+(`await`). -/
+def Env.awaitCapture (e : Env) (name marker : String) : IO Bool :=
+  await s!"a capture of {name} to show {marker}"
+    (return has (← e.out #["capture", "--history", name]) marker)
+
+/-- Wait, under the hang guard, for `path` to exist (`await`). -/
+def awaitPath (path : System.FilePath) : IO Bool :=
+  await s!"{path} to exist" (System.FilePath.pathExists path)
 
 /-- The name a human `linger ls` row lists: its first word after the attention's mark, the
 state's glyph and the space after each. -/
@@ -709,7 +925,7 @@ def Env.crashDaemon (e : Env) (name : String) : IO Bool := do
     -- the daemon is double-forked (init's child, not ours), so a SIGKILLed one is
     -- reaped by init and `kill(pid, 0)` genuinely goes ESRCH — no zombie to make
     -- `alive` lie the way it would for one of our own unreaped children
-    waitFor 5000 (return !(← alive dpid))
+    await s!"the daemon of '{name}', killed, to be gone" (return !(← alive dpid))
 
 /-- Kill every session named here, ignoring "no such session". -/
 def Env.killAll (e : Env) (names : Array String) : IO Unit := do
@@ -755,11 +971,28 @@ def printLogs (dir : System.FilePath) (keep : Nat := 20) : IO Unit := do
     for line in shown.drop (shown.length - keep) do
       IO.println s!"  log {path}: {line}"
 
+/-- The lock files below `dir` that a process holds: each `*.lock` file, a name's, a checkpoint's
+or the names directory's, whose lock this process cannot take at once (`Os.Shell.flock`), and
+lets go when it can. -/
+def heldLocks (dir : System.FilePath) : IO (List System.FilePath) := do
+  let mut held := []
+  for (path, type) in ← entriesBelow dir do
+    if type == .file && path.extension == some "lock" then
+      let fd ← Os.Shell.flock path.toString
+      if fd < 0 then
+        held := path :: held
+      else
+        Os.Shell.close fd.toUInt64.toUInt32
+  return held.reverse
+
 /-- `linger kill` every session whose socket is in this state dir or a directory below it, in the
 namespace of the directory its socket is in, by the name its ID shows there: an entry of that
 directory's `names/` that holds the ID, else the ID itself, which every session whose name is its
-ID has. Best effort: a session that is already gone, or a kill that fails, does not stop the
-others. -/
+ID has; then wait, under the hang guard, until no process holds a lock below the directory, which
+a daemon lets go only after the last path it makes there, its end record and its lock files'
+fate among them (`Paths.withSessionLockHeld`): a directory removed while a daemon still ended
+would be made again by its next path, as `burst.end` once remade the serve suite's. Best effort:
+a session that is already gone, or a kill that fails, does not stop the others. -/
 def Env.endSessions (e : Env) : IO Unit := do
   for (socket, _) in (← entriesBelow (System.FilePath.mk e.dir)).filter (·.2 == .other) do
     let some id := (socket.fileName.bind (·.dropSuffix? ".sock")).map (·.toString) | continue
@@ -776,6 +1009,9 @@ def Env.endSessions (e : Env) : IO Unit := do
       let _ ← e.cliEnv #[("LINGER_DIR", some dir)] #["kill", (entries.lookup id).getD id]
     catch _ =>
       pure ()
+  discard <|
+      await s!"every process of {e.dir} to let its locks go"
+        (return (← heldLocks (System.FilePath.mk e.dir)).isEmpty)
 
 /-- Retire the suite's state directory, whatever the run found: end every session whose socket
 is in it (`endSessions`), print its daemons' logs when the run is `red` (`printLogs`), and remove

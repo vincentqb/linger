@@ -109,7 +109,7 @@ private def Fixture.pid (f : Fixture) (name : String) : IO (Option UInt32) := do
         none
 
 private def Fixture.cwdIs (f : Fixture) (name : String) (dir : System.FilePath) : IO Bool :=
-  waitFor 5000 do
+  await s!"the program of {name} to run in {dir}" do
     match ← f.pid name with
     | none =>
       return false
@@ -440,7 +440,7 @@ private def attachPane (f : Fixture) : IO Bool := do
   try
     let shown ← client.awaitNeedle "Saved foreground command"
     let attached ←
-      waitFor 5000 do
+      await "Pty_window to count 1 client" do
           return (← f.info "Pty_window" "clients") == some "1"
     let here ← f.cwdIs "Pty_window" dir
     let description ← f.info "Pty_window" "description"
@@ -661,7 +661,7 @@ private def topologyChange (f : Fixture) (remove : Bool) : IO Bool := do
     unless
       code == 0 &&
         (←
-          waitFor 5000 do
+          await "unknown_window_fields to be removed" do
               return !(←
                     (System.FilePath.mk f.env.dir / "unknown_window_fields.sock").pathExists)) do
       throw (IO.userError "fixture session was not removed")
@@ -717,11 +717,7 @@ private def resumableCwd (f : Fixture) : IO Bool := do
     throw (IO.userError "invalid fixture daemon pid")
   let client ← f.env.spawnEnv #[s!"HOME={f.root}/home"] #["attach", name]
   try
-    unless
-      ←
-        waitFor 5000
-            (do
-              return (← f.info name "clients") == some "1") do
+    unless ← client.awaitFrame s!"the attach to {name} to draw its first frame" do
       throw (IO.userError "checkpoint fixture client did not attach")
     client.detach
     let _ ← client.reap
@@ -730,18 +726,14 @@ private def resumableCwd (f : Fixture) : IO Bool := do
   let checkpoint := System.FilePath.mk f.env.dir / s!"{name}.ckpt"
   unless
     ←
-      waitFor 5000
+      await s!"the checkpoint of {name} to hold {changed}"
           (do
             let some bytes ← readBytes checkpoint | return false
             return (loadBytes bytes).any (·.cwd == changed.toString)) do
     throw (IO.userError "last detach did not checkpoint the changed cwd")
   try
     Os.Shell.kill daemon.toUInt32 9
-    unless
-      ←
-        waitFor 5000
-            (do
-              return !(← Os.Shell.alive daemon.toUInt32)) do
+    unless ← await s!"the fixture daemon {daemon} to end" (hasEnded daemon.toUInt32) do
       throw (IO.userError "fixture daemon did not stop")
     return (← f.exportFields "resumable" [(name, changed.toString)]) && (← f.pid name).isNone
   finally
@@ -785,11 +777,7 @@ private def olderImport (f : Fixture) : IO Bool := do
   unless psCode == 0 && 1 < daemon && daemon < UInt32.size do
     throw (IO.userError "invalid fixture daemon pid")
   Os.Shell.kill daemon.toUInt32 9
-  unless
-    ←
-      waitFor 5000
-          (do
-            return !(← Os.Shell.alive daemon.toUInt32)) do
+  unless ← await s!"the older import daemon {daemon} to end" (hasEnded daemon.toUInt32) do
     throw (IO.userError "older import daemon did not stop")
   if ← Os.Shell.alive shellPid then
     Os.Shell.kill shellPid 9
@@ -852,7 +840,7 @@ private def discardedCommands (f : Fixture) : IO Bool := do
   let barrier := f.root / "barrier"
   let (code, _, _) ← f.cli #["send", "unknown_window_fields", s!"printf ready > '{barrier}'\n"]
   let ready ←
-    waitFor 5000 do
+    await s!"{barrier} to hold ready" do
         return (← readBytes barrier) == some "ready".toUTF8
   return code == 0 && ready && !(← (f.root / "saved-command-ran").pathExists)
 
@@ -961,7 +949,7 @@ private def captureImport (f : Fixture) : IO Bool := do
   let (ran, _, _) ← f.cli #["send", "Build_window-2", s!"printf ready > '{barrier}'\n"]
   let (secondRan, _, _) ← f.cli #["send", "Build_window", s!"printf ready > '{secondBarrier}'\n"]
   let ready ←
-    waitFor 5000 do
+    await s!"{barrier} and {secondBarrier} to hold ready" do
         return (← readBytes barrier) == some "ready".toUTF8 &&
             (← readBytes secondBarrier) == some "ready".toUTF8
   let (again, _, againError) ← f.importText text
@@ -1051,7 +1039,7 @@ private def boundedCommand (f : Fixture) (stderr : Bool) : IO Bool := do
   let refused ← IO.mkRef false
   try
     let done ←
-      waitFor 5000 do
+      await "the overflowing command to be collected" do
           let result ← (Os.Shell.Command.poll pending).toBaseIO
           match result with
           | .error error =>
@@ -1073,16 +1061,14 @@ private def heldPipeCommand (f : Fixture) : IO Bool := do
   let job ← Os.Shell.Command.startLimited "/bin/sh" #["-c", script] 100
   let pending ← IO.mkRef (some job)
   try
-    unless ← waitFor 3000 (reached.pathExists) do
+    unless ← awaitPath reached do
       return false
     let some pid := (← IO.FS.readFile reached).toNat? | return false
     let running ← Os.Shell.alive pid.toUInt32
     let uncollected ← Os.Shell.Command.poll pending
     let stillOwned := (← pending.get).isSome
     Os.Shell.Command.stop pending
-    let retired ←
-      waitFor 3000 do
-          return !(← Os.Shell.alive pid.toUInt32)
+    let retired ← await s!"the descendant {pid} to end" (hasEnded pid.toUInt32)
     return running && uncollected.isNone && stillOwned && retired && (← pending.get).isNone &&
         (← IO.hasFinished job.stdout) &&
         (← IO.hasFinished job.stderr)
@@ -1167,7 +1153,7 @@ private def check (root : System.FilePath) (bin : String) (index : Nat) (label :
       let _ ← cleanup.cli #["kill", name]
       let _ ← cleanup.cli #["ls"]
       let gone ←
-        waitFor 5000 do
+        await s!"{name} to be removed" do
             return !(← (System.FilePath.mk env.dir / s!"{name}.sock").pathExists)
       clean := clean && gone
     catch _ =>

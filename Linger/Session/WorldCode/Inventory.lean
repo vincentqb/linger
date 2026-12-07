@@ -30,27 +30,42 @@ open Os.Shell
 A peer exceeding the producer's policy has not supplied a usable answer. -/
 abbrev infoReplyCap : Nat := Linger.Session.infoReplyCap
 
-/-- One connected info conversation, bounded by an absolute request window.
-Only `done` completes an answer; a failed prefix is never returned as info. The answer is read as
-this linger names its fields (`Wire.named`): a daemon an earlier linger started names its wire
-level `protocol`, which an attach, a watch, a listing and `serve`'s records read as its `wire`. -/
+/-- One connected info conversation, bounded by an absolute request window, which ends the wait
+and not the reading: once it has passed, the reader reads what waits, however many reads that
+takes, and waits for nothing more, so that how late it looks changes when it answers, never what.
+What it reads after the window is at most the reply's cap and one frame more, so a peer that
+keeps writing cannot extend it. Only `done` completes an answer; a failed prefix is never
+returned as info. The answer is read as this linger names its fields (`Wire.named`): a daemon an
+earlier linger started names its wire level `protocol`, which an attach, a watch, a listing and
+`serve`'s records read as its `wire`. -/
 def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × String)) := do
   Client.sendMsg fd .info
   let deadline := stopAt.getD ((← monotonicMs) + 2000)
   let mut dec : Linger.Session.Wire.Decoder := {}
   let mut acc : Linger.Session.Buf.Buf := .empty
   let mut go := true
-  while go && (← monotonicMs) < deadline do
-    let remaining := deadline - (← monotonicMs)
-    let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 remaining))
+  -- what the reader has read since the window passed
+  let mut lateBytes := 0
+  while go do
+    let now ← monotonicMs
+    let late := now ≥ deadline
+    if late && lateBytes > infoReplyCap + Linger.Session.Wire.maxPayload then
+      break
+    let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
     if revs[0]! == 0 then
+      if late then
+        break
       continue
     match ← read fd 65536 with
     | none =>
       throw (IO.userError "connection lost before info completed")
     | some bs =>
       if bs.isEmpty then
+        if late then
+          break
         continue
+      if late then
+        lateBytes := lateBytes + bs.size
       let (dec', msgs) := dec.feed bs.toList
       dec := dec'
       if dec.errored then

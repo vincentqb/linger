@@ -646,15 +646,30 @@ private inductive Listed where
   /-- It answered `initialize` with a welcome this linger does not read, as another build does. -/
   | unwelcomed
 
+/-- What a host's command wrote, read as `ls -r` reads it: the records its `sessions/list` returned,
+its refusal of `serve`, a welcome this linger does not read, or nothing linger reads. -/
+private def listedOf (output : IO.Process.Output) : Option Listed :=
+  let read :=
+    ((output.stdout.splitOn "\n").filter (!·.isEmpty)).map fun line =>
+      ExactJSON.Value.read Linger.Display.Listing.depth line.toUTF8
+  let messages := read.filterMap (·.toOption)
+  match Serve.Remote.heard messages output.exitCode with
+  | .answered .done shows => shows.records?.map .records
+  | .refused => some .refused
+  | _ => if Serve.Remote.unwelcomed messages then some .unwelcomed else none
+
 /-- Four transport commands at most share a three-second command deadline, the bounded wait
 linger keeps whatever the transport: a transport's own keepalives alone cannot bound a remote
 command that never exits. Each host's command runs its `serve` (`Remote.argv`), which takes the
 lines `Serve.Remote.lines` holds for `sessions/list` and ends with them: what it wrote is read as
 `Serve.Remote.heard` reads it, the records its `sessions/list` returned, or a refusal of `serve`.
-Each host's answer, in host order, is the records, the refusal, or `none`; stop and join every
-remaining group. Signal waiters let a cancelled chooser's listing retire the transports' isolated
-groups: a watched signal that comes before the waiters stop, even while the groups are retired,
-ends the listing, which answers with the first that came (`Watched.came`). -/
+The deadline ends the wait, not the answers: once it passes, each remaining group is retired, and
+a command that had ended by itself before then answers as a polled one does (`Command.finish`), so
+that how late linger looks changes when it lists, never what. Each host's answer, in host order, is
+the records, the refusal, or `none`; stop and join every remaining group. Signal waiters let a
+cancelled chooser's listing retire the transports' isolated groups: a watched signal that comes
+before the waiters stop, even while the groups are retired, ends the listing, which answers with
+the first that came (`Watched.came`). -/
 private def listRemotes (client : String)
     (hosts : Array (String × Linger.Target.Remote.Transport)) :
     IO (Except UInt8 (Array (Option Listed))) := do
@@ -698,19 +713,8 @@ private def listRemotes (client : String)
         for (index, pending) in ← jobs.get do
           try
             if let some output← Command.poll pending then
-              let read :=
-                ((output.stdout.splitOn "\n").filter (!·.isEmpty)).map fun line =>
-                  ExactJSON.Value.read Linger.Display.Listing.depth line.toUTF8
-              let messages := read.filterMap (·.toOption)
-              match Serve.Remote.heard messages output.exitCode with
-              | .answered .done shows =>
-                if let some records := shows.records? then
-                  outputs := outputs.set! index (some (.records records))
-              | .refused =>
-                outputs := outputs.set! index (some .refused)
-              | _ =>
-                if Serve.Remote.unwelcomed messages then
-                  outputs := outputs.set! index (some .unwelcomed)
+              if let some answer := listedOf output then
+                outputs := outputs.set! index (some answer)
           catch _ =>
             pure ()
           if (← pending.get).isSome then
@@ -719,6 +723,15 @@ private def listRemotes (client : String)
         if !running.isEmpty then
           unless ← nap deadline 5 do
             break
+      -- what came before the deadline counts after it: a command that ended by itself answers
+      -- once its group is retired, whether or not linger polled it in time
+      for (index, pending) in ← jobs.get do
+        try
+          if let some output← Command.finish pending then
+            if let some answer := listedOf output then
+              outputs := outputs.set! index (some answer)
+        catch _ =>
+          pure ()
       pure outputs
     finally
       for (_, pending) in ← jobs.get do

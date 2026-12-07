@@ -36,19 +36,17 @@ private def summaryWithin (waiting : Env) : IO (Option UInt32 × Nat × String) 
         { cmd := waiting.bin, args := #["ls", "--summary"], env := waiting.procEnv,
           stdout := .piped, stderr := .null }
   let code ← waitOrKill command hangMs
+  if code.isNone then
+    hung "ls --summary to end"
   return (code, (← Os.Shell.monotonicMs) - start, ← command.stdout.readToEnd)
 
 /-- The reply window `ls --summary` gives its peers, in milliseconds: `summaryText` in
 `Linger.App.Shell`. -/
 def summaryWindowMs : Nat := 250
 
-/-- How many peers never answer in `checkDeadline`: enough that waiting out the reply window
+/-- How many peers never answer in `deadlineRun`: enough that waiting out the reply window
 once per peer would take ten seconds. -/
 def stalledPeers : Nat := 40
-
-/-- How many summaries `checkDeadline` may ask for to see the responsive peer counted once: a
-loaded host can keep that peer, a process of its own, from answering within one window. -/
-def summaryRuns : Nat := 5
 
 /-- `summaryWithin` against fresh fake daemons at the sockets `names` in `waiting`'s state dir:
 `ready` answers, and the rest send a plausible partial reply and never finish it. A fake daemon
@@ -70,26 +68,38 @@ private def summaryAmong (waiting : Env) (names : Array String) (ready : String)
             stdout := .null, stderr := .null }
   try
     for name in names do
-      unless ← waitFor patienceMs (System.FilePath.pathExists s!"{waiting.dir}/{name}.ready") do
+      unless
+        ←
+          await s!"{waiting.dir}/{name}.ready to exist"
+              (System.FilePath.pathExists s!"{waiting.dir}/{name}.ready") do
         throw (IO.userError s!"status info server {name} did not become ready")
     summaryWithin waiting
   finally
     for server in servers do
       reapOrKill server 0
 
-/-- Stalled sockets precede a responsive peer and follow it. One sampling window covers the
-entire snapshot; incomplete and unqueried peers stay unknown. Four stalled peers are fake
-daemons that send a plausible partial reply and never finish it; the rest are listeners that
-never accept, whose connections the kernel queues. The responsive peer sorts after the four, so
-a summary that waited for each peer in turn would reach it only after a second, and would end
-only after `stalledPeers` reply windows, ten seconds. The bound is half that: no load makes
-waiting in turn quicker, and one shared window would have to stretch twentyfold to reach it.
-The summary runs up to `summaryRuns` times, each against fresh fake daemons, until one counts
-the responsive peer, and every run must end within the bound. A summary that asked the peers one
-at a time within the shared window would count it in no run: each run's four stalled peers take
-the whole window first. -/
-def checkDeadline (e : Env) : IO Unit := do
-  let waiting := { e with dir := s!"{e.dir}/waiting" }
+/-- What one summary among stalled peers gave (`deadlineRun`): its exit code, `none` once it had to
+be killed, the milliseconds it took, what it printed, and whether every peer's socket was still
+in place after it. -/
+structure DeadlineRun where
+  /-- The summary's exit code, `none` once it had to be killed. -/
+  code : Option UInt32
+  /-- The milliseconds from its spawn to its end. -/
+  ms : Nat
+  /-- What it printed. -/
+  output : String
+  /-- Whether every peer's socket was still in place after it. -/
+  retained : Bool
+
+/-- One `ls --summary` among `stalledPeers` peers that never answer and one that does, in a fresh
+state directory `slug` below `e`'s. Four stalled peers are fake daemons that send a plausible
+partial reply and never finish it; the rest are listeners that never accept, whose connections
+the kernel queues. The responsive peer sorts after the four, so a summary that waited for each
+peer in turn would reach it only after a second, and would end only after `stalledPeers` reply
+windows, ten seconds; one that asked them one at a time within one shared window would never
+count it, since the four take the whole window first. -/
+def deadlineRun (e : Env) (slug : String) : IO DeadlineRun := do
+  let waiting := { e with dir := s!"{e.dir}/{slug}" }
   IO.FS.createDirAll waiting.dir
   let unfinished := #["first", "second", "third", "fourth"]
   let ready := "zz-ready"
@@ -101,32 +111,27 @@ def checkDeadline (e : Env) : IO Unit := do
   try
     for name in quiet do
       listeners.modify (·.push (← Os.Shell.unixListen s!"{waiting.dir}/{name}.sock"))
-    let serialMs := stalledPeers * summaryWindowMs
-    let counted := Linger.Display.Status.summary [.unread] ++ "\n"
-    let mut shared := true
-    let mut slowest := 0
-    let mut outputs : Array String := #[]
-    for _ in List.range summaryRuns do
-      let (code, elapsed, output) ← summaryAmong waiting (unfinished.push ready) ready
-      shared := shared && code == some 0 && elapsed < serialMs / 2
-      slowest := max slowest elapsed
-      outputs := outputs.push output
-      if output == counted then
-        break
-    expect shared
-        s!"prompt shares one reply deadline across {stalledPeers} stalled peers (at most \
-          {slowest} ms in {outputs.size} runs; one window per peer would take {serialMs} ms)"
-    let seen := ", ".intercalate (outputs.toList.map fun output => s!"{output.trimAscii}")
-    expect (outputs.contains counted)
-        s!"a responsive peer behind stalled peers completes within the shared deadline in one of \
-          {outputs.size} runs ({seen})"
+    let (code, ms, output) ← summaryAmong waiting (unfinished.push ready) ready
     let retained ←
       (unfinished.push ready ++ quiet).allM fun name =>
           System.FilePath.pathExists s!"{waiting.dir}/{name}.sock"
-    expect retained "prompt leaves unanswered peers' sockets in place"
+    return { code, ms, output, retained }
   finally
     for listener in ← listeners.get do
       Os.Shell.close listener
+
+/-- Stalled sockets precede a responsive peer and follow it (`deadlineRun`): the summary ends, under
+the hang guard, counts none of the stalled peers, which no load makes answer, and leaves every
+peer's socket in place. That it ends within one shared window rather than one per peer, and counts
+the responsive peer, which answers within that window only when the host lets it, are costs of
+time: `Linger.Session.Suites.Perf`'s. -/
+def checkDeadline (e : Env) : IO Unit := do
+  let run ← deadlineRun e "waiting"
+  let counted := Linger.Display.Status.summary [.unread] ++ "\n"
+  expect (run.code == some 0 && (run.output == "" || run.output == counted))
+      s!"a summary among {stalledPeers} stalled peers ends and counts none of them \
+        ({run.output.trimAscii})"
+  expect run.retained "prompt leaves unanswered peers' sockets in place"
 
 /-- Fill a listener without accepting. A reply timeout cannot help a blocking
 connect here; the sampling command must decline the connection promptly. Nonblocking
@@ -161,10 +166,10 @@ def checkBacklog (e : Env) : IO Unit := do
     for fd in ← queued.get do
       Os.Shell.close fd
 
-/-- Whether `linger ls --summary` comes to print `expected` within `patienceMs`: a daemon writes
+/-- Whether `linger ls --summary` comes to print `expected`, under the hang guard: a daemon writes
 what it sees to its name's end record on a thread of its own, a moment after it sees it. -/
 private def summaryBecomes (e : Env) (expected : String) : IO Bool :=
-  waitFor patienceMs do
+  await s!"ls --summary to print {expected}" do
     let (code, text, _) ← e.cli #["ls", "--summary"]
     return code == 0 && text == expected
 
@@ -179,11 +184,12 @@ private def rowOf (e : Env) (name : String) : IO String := do
   let rows ← lines <$> e.out #["ls"]
   return (rows.find? fun row => rowName row == name).getD ""
 
-/-- Whether session `name`'s history comes to show `marker` within `patienceMs`: what its program
+/-- Whether session `name`'s history comes to show `marker`, under the hang guard: what its program
 printed before the marker has reached its daemon. Reading the history is an export, not a look,
 so it leaves an ask as it was. -/
 private def printed (e : Env) (name marker : String) : IO Bool :=
-  waitFor patienceMs (return has (← e.out #["capture", "--history", name]) marker)
+  await s!"capture of {name} to show {marker}"
+    (return has (← e.out #["capture", "--history", name]) marker)
 
 /-- Send the lines `lines`, joined by newlines, as one datagram to the socket `NOTIFY_SOCKET`
 names, as `sd_notify` does: exit 0 once it was sent whole, 1 when it was not, and 2 with no
@@ -209,9 +215,9 @@ def checkNotify (e : Env) : IO Unit := do
       pure "systemd-notify --ready --status=hi"
     else
       pure s!"{shellQuote (← IO.appPath).toString} --notify READY=1 STATUS=hi"
-  let _ ← e.cli #["start", "notifier", "sh", "-c", s!"{sender}; echo sent-$((1+1)); exec sleep 100"]
+  let _ ← e.cli #["start", "notifier", "sh", "-c", s!"{sender}; echo sent-$((1+1)); exec sleep 600"]
   let sent ← printed e "notifier" "sent-2"
-  let ready ← waitFor patienceMs (return (← e.info "notifier" "ready") == some "true")
+  let ready ← await "notifier to be ready" (return (← e.info "notifier" "ready") == some "true")
   let status ← e.info "notifier" "status_text"
   let row ← rowOf e "notifier"
   expect (sent && ready && status == some "hi" && has row " hi ")
@@ -226,7 +232,7 @@ def checkNotify (e : Env) : IO Unit := do
   let socket := s!"{e.dir}/notifier.notify"
   let live ← System.FilePath.pathExists socket
   e.killAll #["notifier", "printer"]
-  let gone ← waitFor patienceMs (return !(← System.FilePath.pathExists socket))
+  let gone ← await s!"{socket} to go" (return !(← System.FilePath.pathExists socket))
   expect (live && gone) "the notification socket is the live session's, gone once it ends"
 
 /-- What a program owns comes from its own output alone (`step_owned`): a client that types the
@@ -253,7 +259,8 @@ def checkInputUnowned (e : Env) : IO Unit := do
       fields.lookup "attention" != some asksName
   expect (ready && synced && untouched) s!"a client's input sets nothing the program owns: {fields}"
   let _ ← e.cli #["send", "typed", "emit\n"]
-  let titled ← waitFor patienceMs (return (← e.info "typed" "title") == some "owned-title")
+  let titled ←
+    await "typed to be titled owned-title" (return (← e.info "typed" "title") == some "owned-title")
   let fields ← records <$> e.out #["ls", "--porcelain", "--", "typed"]
   expect
       (titled && fields.lookup "notice" == some "owned-notice" &&
@@ -281,7 +288,7 @@ def checkAsks (e : Env) : IO Unit := do
         (rows.getD 1 "").startsWith (String.singleton (Linger.Display.Status.mark .unread)) &&
         rowName (rows.getD 1 "") == "a-out")
       s!"a session that asks lists first, before one with unseen output: {rows}"
-  let _ ← waitFor patienceMs (return (← e.attention "a-out") == .unread)
+  let _ ← await "a-out to be unread" (return (← e.attention "a-out") == .unread)
   expect (← summaryBecomes e (Linger.Display.Status.summary [.asked, .unread] ++ "\n"))
       "summary counts the ask with its own glyph"
   let _ ← e.typeIn "n9" #["printf", "'\\033]2;fix parser\\007'"]
@@ -306,14 +313,15 @@ def checkAsks (e : Env) : IO Unit := do
   let reported ← printed e "prog" "prog-2"
   let quiet := (← e.field "prog" "attention") != some asksName && (← e.info "prog" "notice").isNone
   let _ ← e.cli #["send", "prog", "printf '\\033]9;done\\033\\\\'\n"]
-  let notified ← waitFor patienceMs (return (← e.info "prog" "notice") == some "done")
+  let notified ←
+    await "prog to carry the notice done" (return (← e.info "prog" "notice") == some "done")
   expect (reported && quiet && notified && (← e.field "prog" "attention") == some asksName)
       "a ConEmu progress report (OSC 9;4) asks nothing, and a notification after it does"
   let asked := (← e.field "n9" "attention") == some asksName
   let c ← e.spawn #["attach", "n9"] 80 24
-  let _ ← waitFor patienceMs (return (← e.info "n9" "clients") == some "1")
+  let _ ← c.awaitFrame "the attach to n9 to draw its first frame"
   c.detach
-  let _ ← waitFor patienceMs (return (← e.info "n9" "clients") == some "0")
+  let _ ← await "n9 to count 0 clients" (return (← e.info "n9" "clients") == some "0")
   c.bye (sendDetach := false)
   expect
       (asked && (← e.field "n9" "attention") != some asksName && (← e.info "n9" "notice").isNone &&
@@ -321,15 +329,17 @@ def checkAsks (e : Env) : IO Unit := do
       "attaching clears the ask and its text"
   let _ ← e.typeIn "seen-bell" #["true"]
   let watcher ← e.spawn #["attach", "seen-bell"] 80 24
-  let _ ← waitFor patienceMs (return (← e.info "seen-bell" "clients") == some "1")
+  let _ ← await "seen-bell to count 1 client" (return (← e.info "seen-bell" "clients") == some "1")
   let _ ← e.cli #["send", "seen-bell", "printf '\\a' && echo seen-$((1+1))\n"]
   let shown ← watcher.awaitNeedle "seen-2"
   watcher.detach
-  let _ ← waitFor patienceMs (return (← e.info "seen-bell" "clients") == some "0")
+  let _ ← await "seen-bell to count 0 clients" (return (← e.info "seen-bell" "clients") == some "0")
   watcher.bye (sendDetach := false)
   let unasked := (← e.field "seen-bell" "attention") != some asksName
   let _ ← e.cli #["send", "seen-bell", "printf '\\a'\n"]
-  let away ← waitFor patienceMs (return (← e.field "seen-bell" "attention") == some asksName)
+  let away ←
+    await "seen-bell to ask once nobody is attached"
+        (return (← e.field "seen-bell" "attention") == some asksName)
   expect (shown && unasked && away)
       "a bell while a client is attached leaves no ask, and one after it leaves does"
   e.killAll #["a-out", "z-bell", "n9", "n777", "prog", "seen-bell"]
@@ -372,9 +382,9 @@ def checkEndings (e : Env) : IO Unit := do
       s!"a command's ending leaves the session's own state: {Linger.Display.Status.name status}"
   let before ← endingOf e "mk"
   let c ← e.spawn #["attach", "mk"] 80 24
-  let _ ← waitFor patienceMs (return (← e.info "mk" "clients") == some "1")
+  let _ ← c.awaitFrame "the attach to mk to draw its first frame"
   c.detach
-  let _ ← waitFor patienceMs (return (← e.info "mk" "clients") == some "0")
+  let _ ← await "mk to count 0 clients" (return (← e.info "mk" "clients") == some "0")
   c.bye (sendDetach := false)
   expect
       (before.1 == some "make test" && (← endingOf e "mk") == untold &&
@@ -419,20 +429,31 @@ private def names (statuses : List Status) : List String :=
   statuses.map fun st =>
     s!"{Linger.Display.Status.attentionName st.attention}/{Linger.Display.Status.name st.state}"
 
+/-- The words of a `/bin/sh` loop that prints nothing and holds its program where it is until the
+file `path` exists, then goes on (`&&`). The suite creates the file once it has read the status the
+program holds, so however long a loaded host makes the reads take, they all fall within the
+hold. -/
+private def holdUntil (path : String) : Array String :=
+  #["while", "[", "!", "-e", shellQuote path, "];", "do", "sleep", "0.1;", "done", "&&"]
+
 /-- A program that declares itself busy with ConEmu's progress report, `OSC 9;4;3`, the
-indeterminate state, reads `⣷` at every sample while it sleeps, whatever time passes, and once it
-clears the report with `OSC 9;4;0` it reads quiet at every sample, as `progress` says. Each marker
-the program prints is computed by the shell, so the echo of the typed command cannot show it. -/
+indeterminate state, reads `⣷` at every sample while it holds, whatever time passes, and once it
+clears the report with `OSC 9;4;0` it reads quiet at every sample, as `progress` says. It holds
+the busy state until the samples are read (`holdUntil`). Each marker the program prints is
+computed by the shell, so the echo of the typed command cannot show it. -/
 def checkDeclared (e : Env) : IO Unit := do
+  let read := s!"{e.dir}/decl.read"
   let _ ←
     e.typeIn "decl"
-        #["printf", "'\\033]9;4;3;\\007'", "&&", "echo", "busy-$((1+1))", "&&", "sleep", "12", "&&",
-          "printf", "'\\033]9;4;0;\\007'", "&&", "echo", "done-$((1+1))", "&&", "sleep", "60"]
+        (#["printf", "'\\033]9;4;3;\\007'", "&&", "echo", "busy-$((1+1))", "&&"] ++
+          holdUntil read ++
+          #["printf", "'\\033]9;4;0;\\007'", "&&", "echo", "done-$((1+1))", "&&", "sleep", "600"])
   let busy ← printed e "decl" "busy-2"
   let progress ← e.info "decl" "progress"
   let during ← sampleStatus e "decl" 6000
+  IO.FS.writeFile read ""
   expect (busy && progress == some "indeterminate" && during.all (·.state == .working))
-      s!"a program that declared itself busy reads working while it sleeps: {progress} \
+      s!"a program that declared itself busy reads working while it holds: {progress} \
         {names during}"
   let cleared ← printed e "decl" "done-2"
   let progress ← e.info "decl" "progress"
@@ -443,18 +464,23 @@ def checkDeclared (e : Env) : IO Unit := do
 
 /-- Each state a program declares has its own state, held until it reports another: an error,
 `OSC 9;4;2`, reads `!`, running with an error, a state the summary does not count, a pause,
-`OSC 9;4;4`, reads `⣤`, and removing the report reads quiet. -/
+`OSC 9;4;4`, reads `⣤`, and removing the report reads quiet. The program holds each of the first
+two states until the suite has read it (`holdUntil`). -/
 def checkStates (e : Env) : IO Unit := do
   let report (state : Nat) : Array String := #["printf", s!"'\\033]9;4;{state};\\007'", "&&"]
+  let failedRead := s!"{e.dir}/states-failed.read"
+  let pausedRead := s!"{e.dir}/states-paused.read"
   let _ ←
     e.typeIn "states"
-        (report 2 ++ #["echo", "failed-$((1+1))", "&&", "sleep", "8", "&&"] ++ report 4 ++
-          #["echo", "paused-$((2+2))", "&&", "sleep", "8", "&&"] ++
+        (report 2 ++ #["echo", "failed-$((1+1))", "&&"] ++ holdUntil failedRead ++ report 4 ++
+          #["echo", "paused-$((2+2))", "&&"] ++
+          holdUntil pausedRead ++
           report 0 ++
-          #["echo", "cleared-$((3+3))", "&&", "sleep", "60"])
+          #["echo", "cleared-$((3+3))", "&&", "sleep", "600"])
   let failed ← printed e "states" "failed-2"
   let errored ← sampleStatus e "states" 2500
   let (_, summary, _) ← e.cli #["ls", "--summary"]
+  IO.FS.writeFile failedRead ""
   let counted := !has summary (String.singleton (icon .errored))
   expect (failed && errored.all (·.state == .errored) && counted)
       s!"a program that declared an error reads running-error, a state, which the summary does \
@@ -462,6 +488,7 @@ def checkStates (e : Env) : IO Unit := do
   let paused ← printed e "states" "paused-4"
   let held ← sampleStatus e "states" 2500
   let progress ← e.info "states" "progress"
+  IO.FS.writeFile pausedRead ""
   expect (paused && progress == some "paused" && held.all (·.state == .paused))
       s!"a program that declared a pause reads paused until it reports another state: {progress} \
         {names held}"
@@ -472,15 +499,18 @@ def checkStates (e : Env) : IO Unit := do
 
 /-- A program that only rewrites one line in place, with a carriage return, and animates its
 window title, as an idle agent's status line and a working agent's spinner do, never reads `⣷`,
-`∙` or `⚑`: no line enters its history and it declares nothing. -/
+`∙` or `⚑`: no line enters its history and it declares nothing. It redraws until the suite has
+read its status, so every sample falls within the redrawing. -/
 def checkRedraw (e : Env) : IO Unit := do
+  let read := s!"{e.dir}/redraw.read"
   let _ ←
     e.typeIn "redraw"
-        #["i=0;", "while", "[", "$i", "-lt", "40", "];", "do", "printf", "'\\r t-%s'",
+        #["i=0;", "while", "[", "!", "-e", shellQuote read, "];", "do", "printf", "'\\r t-%s'",
           "$((i+100));", "printf", "'\\033]0;spin %s\\007'", "$i;", "sleep", "0.2;", "i=$((i+1));",
-          "done;", "echo;", "echo", "redrawn-$((1+1));", "sleep", "60"]
+          "done;", "echo;", "echo", "redrawn-$((1+1));", "sleep", "600"]
   let started ← printed e "redraw" "t-10"
   let during ← sampleStatus e "redraw" 4000
+  IO.FS.writeFile read ""
   let finished ← printed e "redraw" "redrawn-2"
   expect (started && finished && during.all (· == ⟨.none, .idle⟩))
       s!"a line rewritten in place and an animated title read idle: {names during}"
@@ -489,13 +519,13 @@ def checkRedraw (e : Env) : IO Unit := do
 /-- A program that prints a hundred lines with nobody attached, more than the screen holds, puts
 new lines in its history: it reads `∙` at every sample, whatever time passes, until an attach. -/
 def checkLines (e : Env) : IO Unit := do
-  let _ ← e.typeIn "lines" #["seq", "100", "&&", "echo", "lines-$((1+1))", "&&", "sleep", "60"]
+  let _ ← e.typeIn "lines" #["seq", "100", "&&", "echo", "lines-$((1+1))", "&&", "sleep", "600"]
   let printedAll ← printed e "lines" "lines-2"
   let unread ← sampleStatus e "lines" 4000
   let c ← e.spawn #["attach", "lines"] 80 24
-  let _ ← waitFor patienceMs (return (← e.info "lines" "clients") == some "1")
+  let _ ← c.awaitFrame "the attach to lines to draw its first frame"
   c.detach
-  let _ ← waitFor patienceMs (return (← e.info "lines" "clients") == some "0")
+  let _ ← await "lines to count 0 clients" (return (← e.info "lines" "clients") == some "0")
   c.bye (sendDetach := false)
   let seen ← e.status "lines"
   expect (printedAll && unread.all (· == ⟨.unread, .idle⟩) && seen == ⟨.none, .idle⟩)
@@ -511,11 +541,12 @@ def run : IO UInt32 :=
     -- a long-lived child, so nothing exits under us and the row stays classifiable
     -- as unread and idle rather than exited-ok, after more lines than the screen holds, which
     -- enter its history
-    let _ ← e.typeIn "st" #["seq", "100", "&&", "sleep", "60"]
-    -- a settling time, so that `behind` below counts all the output the shell will print
-    IO.sleep 1500
+    let _ ← e.typeIn "st" #["seq", "100", "&&", "echo", "st-$((1+1))", "&&", "sleep", "600"]
+    -- the shell prints nothing after its marker while it sleeps, so once the marker is in the
+    -- history, `behind` below counts all the output the shell will print
+    let _ ← printed e "st" "st-2"
     -- 1. a session nobody has watched, that has produced output, is unread
-    expect (← waitFor patienceMs (return (← e.attention "st") == .unread))
+    expect (← await "st to be unread" (return (← e.attention "st") == .unread))
         "unwatched output reads unread"
     let unread := Linger.Display.Status.summary [.unread] ++ "\n"
     let before ← e.field "st" "behind"
@@ -523,16 +554,16 @@ def run : IO UInt32 :=
     expect ((← e.field "st" "behind") == before) "summary does not acknowledge unread output"
     -- 2. attaching marks it seen: detach with no further output and it is idle.
     let c ← e.spawn #["attach", "st"] 80 24
-    let _ ← waitFor patienceMs (return (← e.info "st" "clients") == some "1")
+    let _ ← c.awaitFrame "the attach to st to draw its first frame"
     c.detach
-    let _ ← waitFor patienceMs (return (← e.info "st" "clients") == some "0")
+    let _ ← await "st to count 0 clients" (return (← e.info "st" "clients") == some "0")
     c.bye (sendDetach := false)
     expect ((← e.status "st") == ⟨.none, .idle⟩) "attach marks the session seen"
     expect (← summaryBecomes e "") "idle session does not clutter the summary"
     -- 3. output while detached makes it unread again
     -- the line is echoed by the terminal under the bottom of a full screen, so it enters the history
     let _ ← e.cli #["send", "st", "echo later\n"]
-    expect (← waitFor patienceMs (return (← e.attention "st") == .unread))
+    expect (← await "st to be unread" (return (← e.attention "st") == .unread))
         "output while away reads unread"
     -- `behind` is `toString (Session.behind s)`, a decimal `Nat`, so parse it
     -- rather than compare the string to "0": `!= "0"` also passes on a field that
@@ -554,7 +585,10 @@ def run : IO UInt32 :=
               #["--info-server", s!"{e.dir}/failed.sock", s!"{e.dir}/failed.ready", "failed-info"],
             stdout := .null, stderr := .null }
     try
-      unless ← waitFor patienceMs (System.FilePath.pathExists s!"{e.dir}/failed.ready") do
+      unless
+        ←
+          await s!"{e.dir}/failed.ready to exist"
+              (System.FilePath.pathExists s!"{e.dir}/failed.ready") do
         throw (IO.userError "failed info server did not become ready")
       let failed := (← e.state "failed") == .exitedBad
       let mixed := Linger.Display.Status.summary [.unread] ++ "\n"

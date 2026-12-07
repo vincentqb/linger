@@ -45,7 +45,9 @@ def present (e : Env) : IO Unit :=
         fields := [("description", "fixing the parser")] }
     IO.FS.writeBinFile s!"{e.dir}/described.ckpt" (Linger.Session.Checkpoint.saveBytes ck)
     let (rrc, _, _) ← e.cli #["resume", "described"]
-    let shown ← waitFor patienceMs (return has (← rowOf e "described") "fixing the parser")
+    let shown ←
+      await "the row of described to show its caption"
+          (return has (← rowOf e "described") "fixing the parser")
     expect (rrc == 0 && shown)
         s!"an older record's description shows as the caption: {← rowOf e "described"}"
     expect ((← e.field "described" "description") == some "fixing the parser")
@@ -58,7 +60,7 @@ def present (e : Env) : IO Unit :=
         s!"a rename ends an older record's description: {row}"
     let _ ← e.typeIn "sleeper" #["cd", shellQuote dir, "&&", "sleep", "100"]
     let busy ←
-      waitFor patienceMs do
+      await "the row of sleeper to show sleep 100 and its directory" do
           let row ← rowOf e "sleeper"
           return has row "sleep 100" && has row dir
     expect busy
@@ -68,11 +70,11 @@ def present (e : Env) : IO Unit :=
           (← e.field "sleeper" "fg") == some "sleep 100")
         "porcelain carries the foreground program and its directory"
     let client ← e.spawn #["attach", "prompt"]
-    let _ ← waitFor patienceMs (return (← e.info "prompt" "pid").isSome)
+    let _ ← await "prompt to run its program" (return (← e.info "prompt" "pid").isSome)
     client.bye
     let _ ← e.cli #["send", "prompt", s!"cd {shellQuote dir}\n"]
     let atPrompt ←
-      waitFor patienceMs do
+      await "the row of prompt to show its directory and not its shell" do
           let row ← rowOf e "prompt"
           return has row dir && !has row "/bin/sh"
     expect atPrompt
@@ -88,9 +90,13 @@ def echoes (e : Env) : IO Unit :=
     let script := scratch / "quiet.sh"
     IO.FS.writeFile script "read -r line\nstty -echo\nexec sleep 100\n"
     let _ ← e.cli #["start", "hushed", "sh", script.toString]
-    let on ← waitFor patienceMs (return (← e.info "hushed" "echo") == some "true")
+    let on ←
+      await "the record of hushed to say its terminal echoes"
+          (return (← e.info "hushed" "echo") == some "true")
     let _ ← e.cli #["send", "hushed", "go\n"]
-    let off ← waitFor patienceMs (return (← e.info "hushed" "echo") == some "false")
+    let off ←
+      await "the record of hushed to say its terminal does not echo"
+          (return (← e.info "hushed" "echo") == some "false")
     expect (on && off) "the porcelain says whether the program's terminal echoes, as it set it"
     let row ← rowOf e "hushed"
     expect (has row "sleep 100" && !has row "echo" && !has row "false")
@@ -118,7 +124,7 @@ def aligned (e : Env) : IO Unit :=
             #["printf", s!"'\\033]2;{caption}\\007'", "&&", "cd", shellQuote dir, "&&", "sleep",
               "100"]
     let ready ←
-      waitFor patienceMs do
+      await "the rows of a and longer-name to show sleep 100" do
           return has (← rowOf e "a") "sleep 100" && has (← rowOf e "longer-name") "sleep 100"
     let short ← rowOf e "a"
     let long ← rowOf e "longer-name"
@@ -145,7 +151,7 @@ def columns (e : Env) : IO Unit := do
   let _ ← e.cli #["start", "c-rang", "sh", "-c", "printf '\\033]9;4;3;\\007\\a'; exec sleep 100"]
   let _ ← e.cli #["start", "d-ended", "sh", "-c", "seq 100; exit 3"]
   let settled ←
-    waitFor patienceMs do
+    await "c-rang to ask, b-printed to read unread, a-alt to run sleep 100 and d-ended to end" do
         return (← e.status "c-rang") == ⟨.asked, .working⟩ &&
             (← e.status "b-printed") == ⟨.unread, .idle⟩ &&
             (← e.field "a-alt" "fg") == some "sleep 100" &&
@@ -182,7 +188,7 @@ def run : IO UInt32 :=
         "HOME-less state fallback is namespaced by uid"
     -- empty state: the explicit listing says so and exits 0 within the deadline
     let emptyLine := terminalListing false none []
-    match ← e.cliTimeout #["ls"] 15000 with
+    match ← e.cliTimeout #["ls"] with
     | none =>
       expect false "linger ls exits (it hung — a picker?)"
     | some (rc, out, err) =>
@@ -191,7 +197,7 @@ def run : IO UInt32 :=
     -- two live sessions: both names survive in the explicit listing
     let _ ← e.typeIn "alpha" #["true"]
     let _ ← e.typeIn "beta" #["true"]
-    match ← e.cliTimeout #["ls"] 15000 with
+    match ← e.cliTimeout #["ls"] with
     | none =>
       expect false "linger ls exits (it hung — a picker?)"
     | some (rc, out, err) =>
@@ -213,7 +219,9 @@ def run : IO UInt32 :=
         if kv.1 == "name" then some kv.2 else none
     expect (names == ["w1", "w2", "w10"]) s!"ls lists w1, w2 and w10 in natural order: {names}"
     e.killAll #["w1", "w2", "w10"]
-    let _ ← waitFor 5000 (return (← e.out #["ls"]).toUTF8 == ByteArray.mk emptyLine.toArray)
+    let _ ←
+      await "ls to list no session"
+          (return (← e.out #["ls"]).toUTF8 == ByteArray.mk emptyLine.toArray)
     -- Invalid filenames are ignored rather than rewritten into selectable aliases.
     -- Control bytes must not reach the terminal, and no resumable row may appear.
     let hostile := "ev\x1b[31mil\tfake.ckpt"

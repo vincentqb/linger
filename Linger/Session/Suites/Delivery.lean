@@ -80,21 +80,26 @@ def stall (rt : Rt) (fd : UInt32) : IO Rt := do
   return rt
 
 /-- Once the peer resumes, drive production polling and effect execution until
-the expected stream arrives (or EOF/deadline makes an incomplete stream fail). -/
+the expected stream arrives, or EOF makes an incomplete stream fail; a stream that never comes
+is reported as the hang guard's (`hung`). -/
 def collect (rt : Rt) (peer : UInt32) (size : Nat) (wantEof : Bool := false) : IO (Rt × Received) :=
   do
   let mut rt := rt
   let mut r : Received := {}
-  let deadline := (← IO.monoMsNow) + 30000
+  let deadline := (← IO.monoMsNow) + hangMs
+  let mut came := false
   while (← IO.monoMsNow) < deadline do
     r ← receive peer r
     if r.eof || (!wantEof && r.bytes.size ≥ size) then
+      came := true
       break
     if rt.conns.isEmpty then
       IO.sleep 1
     else
       let (rt', events) ← pollRound rt (limitMs := some 100)
       rt ← pump rt' events
+  unless came do
+    hung s!"{size} bytes{if wantEof then " and their end" else ""} to reach the peer"
   return (rt, r)
 
 private def withPair (dir tag : String) (vt : Terminal.Vt.Vt) (f : Rt → UInt32 → UInt32 → IO Unit) :
@@ -318,6 +323,8 @@ def closeGrace (dir : String) (shutdown : Bool) : IO Unit := do
         while (rt.conn? fd).isSome && (← IO.monoMsNow) - began < drainTimeoutMs + hangMs do
           let (rt', events) ← pollRound rt (limitMs := some 100)
           rt ← pump rt' events
+        if (rt.conn? fd).isSome then
+          hung "the nonreading client to be released" (drainTimeoutMs + hangMs)
       expect (rt.conn? fd).isNone
           s!"delivery/{tag}/nonreader-released ({(← IO.monoMsNow) - began} ms)"
 
@@ -362,7 +369,7 @@ def closingBound (dir : String) : IO Unit := do
 /-- Child under the daemon's real PTY. File handshake lets the parent stop
 reading the socket before output starts; no guessed scheduling delay. -/
 def childProbe (trigger : String) : IO UInt32 := do
-  if !(← waitFor 15000 (System.FilePath.pathExists trigger)) then
+  if !(← waitFor hangMs (System.FilePath.pathExists trigger)) then
     return 2
   let stdout ← IO.getStdout
   for _ in [:16] do
@@ -395,7 +402,7 @@ private def serveTail (dir : String) : IO Unit := do
           stdin := .null, stdout := .null, stderr := .inherit }
   let peer ← IO.mkRef (none : Option UInt32)
   try
-    if !(← waitFor 10000 (System.FilePath.pathExists s!"{dir}/tail.sock")) then
+    if !(← awaitPath s!"{dir}/tail.sock") then
       throw (IO.userError "delivery server did not create its socket")
     let fd ← unixConnect s!"{dir}/tail.sock"
     if fd < 0 then
@@ -406,31 +413,35 @@ private def serveTail (dir : String) : IO Unit := do
     writeAll fd (ByteArray.mk (Wire.encode (.attach .readOnly 0 0)).toArray)
     let repaint := ByteArray.mk (Render.synced (Terminal.Vt.Vt.init 20 5)).toArray
     let mut got : Received := {}
-    let attachedBy := (← IO.monoMsNow) + 10000
+    let attachedBy := (← IO.monoMsNow) + hangMs
     while !got.eof && got.bytes.size < repaint.size && (← IO.monoMsNow) < attachedBy do
       got ← receive fd got
       if got.bytes.size < repaint.size then
         IO.sleep 1
     if got.bytes.size < repaint.size then
+      if !got.eof then
+        hung "the delivery server's initial repaint"
       throw (IO.userError "delivery server did not finish initial attach")
     -- The child's output fits the cap, but exceeds the kernel send buffer.
     -- Wait for the daemon to observe EOF while the client reads no bytes.
     IO.FS.writeFile s!"{dir}/go" ""
-    let exited ← waitFor 15000 (System.FilePath.pathExists s!"{dir}/exited")
+    let exited ← awaitPath s!"{dir}/exited"
     expect (exited && !(← System.FilePath.pathExists s!"{dir}/saved"))
         "delivery/serve/child-exit-observed"
-    let deadline := (← IO.monoMsNow) + 15000
+    let deadline := (← IO.monoMsNow) + hangMs
     while !got.eof && (← IO.monoMsNow) < deadline do
       got ← receive fd got
       if !got.eof then
         IO.sleep 1
+    unless got.eof do
+      hung "the delivery server's stream to end"
     let expected := repaint ++ ByteArray.mk (Array.replicate (16 * Session.outputChunk) 0x51)
     expect (got.bytes == expected) "delivery/serve/exact-tail"
     expect
         (got.exits == [(expected.size, 7)] && got.eof && !got.decoder.errored &&
           got.decoder.buf.isEmpty)
         "delivery/serve/status-then-eof"
-    let status ← waitOrKill server 5000
+    let status ← awaitProcess server "the delivery server to end"
     expect (status == some 0) "delivery/serve/process-drained"
   finally
     if let some fd := ← peer.get then

@@ -42,7 +42,7 @@ private def olderDaemon (socket : String) (stop : IO.Ref Bool) : IO Unit := do
     while !(← stop.get) do
       let some fd ← acceptWithin lfd 100 | continue
       try
-        discard <| poll #[fd] #[POLLIN] 2000
+        discard <| poll #[fd] #[POLLIN] hangMs.toInt32
         if let some request← read fd 65536 then
           if !request.isEmpty then
             let reply := "pid\t1\ncmd\tolder\nprotocol\t4\nversion\t0.1.0\nhandoff\t1\n"
@@ -64,7 +64,7 @@ private def olderDaemon (socket : String) (stop : IO.Ref Bool) : IO Unit := do
 private def save (e : Env) (name : String) : IO Bool := do
   let some pid ← e.daemonPid name | return false
   kill pid 15
-  waitFor patienceMs (return !(← alive pid))
+  await s!"process {pid} to end" (return !(← alive pid))
 
 /-- A live, an attached, a saved and an ended session, each renamed. -/
 private def renameChecks (e : Env) : IO Unit := do
@@ -89,16 +89,19 @@ private def renameChecks (e : Env) : IO Unit := do
   -- an attached client stays attached, and what it types still reaches the program
   let _ ← e.cli #["start", "c", "/bin/cat"]
   let client ← e.spawn #["attach", "c"]
-  let attached ← waitFor patienceMs (return (← e.info "c" "clients") == some "1")
+  let attached ← await "c to count 1 client" (return (← e.info "c" "clients") == some "1")
   let (cRc, _, _) ← e.cli #["rename", "c", "d"]
   client.type "after-rename\r"
-  let typed ← waitFor patienceMs (return has (← e.out #["capture", "d"]) "after-rename")
+  let typed ←
+    await "capture of d to show after-rename"
+        (return has (← e.out #["capture", "d"]) "after-rename")
   expect (attached && cRc == 0 && typed && (← e.info "d" "clients") == some "1")
       "an attached client stays attached through a rename, and its input reaches the program"
   client.bye
   -- a saved session keeps its screen under its new name
   let _ ← e.cli #["start", "s", "/bin/sh", "-c", "echo saved-$((40+2)); exec sleep 1000"]
-  let shown ← waitFor patienceMs (return has (← e.out #["capture", "s"]) "saved-42")
+  let shown ←
+    await "capture of s to show saved-42" (return has (← e.out #["capture", "s"]) "saved-42")
   let saved ← save e "s"
   let (sRc, _, _) ← e.cli #["rename", "s", "t"]
   let (oldCapture, _, _) ← e.cli #["capture", "s"]
@@ -109,7 +112,7 @@ private def renameChecks (e : Env) : IO Unit := do
       "a saved session renamed keeps its screen and lists as resumable under its new name alone"
   -- an ended session still listed keeps how it ended
   let _ ← e.cli #["start", "x", "/bin/sh", "-c", "exit 3"]
-  let ended ← waitFor patienceMs (return (← e.state "x") == .exitedBad)
+  let ended ← await "x to end with a failure" (return (← e.state "x") == .exitedBad)
   let (xRc, _, _) ← e.cli #["rename", "x", "y"]
   let (waitRc, _, _) ← e.cli #["wait", "y"]
   let (oldWait, _, _) ← e.cli #["wait", "x"]
@@ -142,7 +145,7 @@ private def refusalChecks (e : Env) : IO Unit := do
   -- a daemon an older linger started keeps no name but its ID
   let stop ← IO.mkRef false
   let older ← IO.asTask (olderDaemon s!"{e.dir}/old.sock" stop) Task.Priority.dedicated
-  let up ← waitFor patienceMs (System.FilePath.pathExists s!"{e.dir}/old.sock")
+  let up ← await s!"{e.dir}/old.sock to exist" (System.FilePath.pathExists s!"{e.dir}/old.sock")
   let (olderRc, _, olderErr) ← e.cli #["rename", "old", "new"]
   let names ← listed e
   stop.set true
@@ -168,7 +171,9 @@ private def raceChecks (e : Env) : IO Unit := do
     -- first, so that the start comes first and its daemon may still hold the name's ID
     let starter ← IO.asTask (e.cli #["start", new, "/bin/cat"]) Task.Priority.dedicated
     if round % 2 == 1 then
-      discard <| waitFor patienceMs (System.FilePath.pathExists s!"{e.dir}/logs/{new}.log")
+      discard <|
+          await s!"{e.dir}/logs/{new}.log to exist"
+            (System.FilePath.pathExists s!"{e.dir}/logs/{new}.log")
     let renamer ← IO.asTask (e.cli #["rename", old, new]) Task.Priority.dedicated
     let (renameRc, _, _) ← IO.ofExcept (← IO.wait renamer)
     let (startRc, _, _) ← IO.ofExcept (← IO.wait starter)
@@ -201,7 +206,7 @@ private def layoutChecks (e : Env) : IO Unit := do
       s!"a saved session in the old layout lists, is captured and is killed as before ({names} \
         {Linger.Display.Status.name status} {capture.trimAscii} {killRc})"
   let client ← e.spawn #["attach", "kept"]
-  let resumed ← waitFor patienceMs (return (← e.info "kept" "clients") == some "1")
+  let resumed ← await "kept to count 1 client" (return (← e.info "kept" "clients") == some "1")
   client.bye
   expect
       (resumed && (← System.FilePath.pathExists s!"{e.dir}/kept.sock") &&
@@ -212,10 +217,14 @@ private def layoutChecks (e : Env) : IO Unit := do
   -- gets a fresh one
   let script := fun file => s!"printf %s \"$LINGER_SESSION\" > {e.dir}/{file}; exec cat"
   let _ ← e.cli #["start", "g", "/bin/sh", "-c", script "g.id"]
-  let first ← waitFor patienceMs (return (← contents s!"{e.dir}/g.id").isSome)
+  let first ←
+    await "g's program to write its LINGER_SESSION to g.id"
+        (return (← contents s!"{e.dir}/g.id").isSome)
   let (gRc, _, _) ← e.cli #["rename", "g", "h"]
   let _ ← e.cli #["start", "g", "/bin/sh", "-c", script "g2.id"]
-  let second ← waitFor patienceMs (return (← contents s!"{e.dir}/g2.id").isSome)
+  let second ←
+    await "the new g's program to write its LINGER_SESSION to g2.id"
+        (return (← contents s!"{e.dir}/g2.id").isSome)
   let freshId := (← contents s!"{e.dir}/g2.id").getD ""
   let porcelain ← e.out #["ls", "--porcelain"]
   expect
@@ -234,12 +243,15 @@ private def layoutChecks (e : Env) : IO Unit := do
     IO.Process.spawn
         { cmd := e.bin, args := #["wait", "w"], env := e.procEnv, stdin := .null, stdout := .null,
           stderr := .null }
-  -- nothing reports a wait under way: give the waiter the time to look the name up
-  IO.sleep 300
+  -- nothing the session reports says a wait is under way, but the waiter connects to the daemon
+  -- only once it has looked the name up, and then waits for that session whatever renames follow
+  let looked ←
+    await "the wait of w to connect to its daemon" do
+        return (← socketsHeld waiter.pid).any (· > 0)
   let (wRc, _, _) ← e.cli #["rename", "w", "v"]
   let _ ← e.cli #["send", "v", "go\n"]
-  let waited ← waitProcess waiter patienceMs
-  expect (wRc == 0 && waited == some 7)
+  let waited ← waitProcess waiter hangMs
+  expect (looked && wRc == 0 && waited == some 7)
       s!"a wait begun before a rename answers with the program's status ({waited})"
 
 /-- A name is clean text, spaces and Unicode included: a session renamed to one is listed under
@@ -251,14 +263,14 @@ private def textNameChecks (e : Env) : IO Unit := do
   let (rc, _, _) ← e.cli #["rename", "plain", name]
   let shown := (← listed e).contains name
   let c ← e.spawn #["attach", name]
-  let attached ← waitFor patienceMs (return (← e.info name "clients") == some "1")
+  let attached ← await s!"{name} to count 1 client" (return (← e.info name "clients") == some "1")
   c.type "echo text-$((40+2))\r"
   let typed ← c.awaitNeedle "text-42"
   c.detach
-  let _ ← waitFor patienceMs (return (← e.info name "clients") == some "0")
+  let _ ← await s!"{name} to count 0 clients" (return (← e.info name "clients") == some "0")
   c.bye (sendDetach := false)
   let (killRc, _, _) ← e.cli #["kill", name]
-  let gone ← waitFor patienceMs (return !(← listed e).contains name)
+  let gone ← await s!"{name} to leave the listing" (return !(← listed e).contains name)
   expect (rc == 0 && shown && attached && typed && killRc == 0 && gone)
       "a session renamed to a name with spaces and Unicode is listed, attached and killed by it"
   let started := "two words ✓"

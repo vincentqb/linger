@@ -805,7 +805,8 @@ done
 # after both pipes close; clear ownership before a reader error can throw.
 # Cancellation can first request cooperative cleanup. It always force-retires
 # the isolated group before reaping its reserved leader PID, then joins both
-# readers even when termination or reaping throws.
+# readers even when termination or reaping throws. A finished job is retired so too, and answers
+# only when its leader ended by itself, not by the retirement's signal 9.
 command_code="$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode/Command.lean)"
 for tie in \
   'IO[.]Process[.]spawn [{] cmd := executable, args, stdin := [.]null, stdout := [.]piped, stderr := [.]piped, setsid := true [}] let stdout ← IO[.]asTask child[.]stdout[.]readToEnd Task[.]Priority[.]dedicated let stderr ← IO[.]asTask child[.]stderr[.]readToEnd Task[.]Priority[.]dedicated return [{] child, stdout, stderr [}]' \
@@ -815,6 +816,7 @@ for tie in \
   'if exceeded then throw [(]IO[.]userError s!"command output exceeds [{]limit[}] bytes"[)] let some text := String[.]fromUTF8[?] bytes [|] throw [(]IO[.]userError "command output is not UTF-8"[)] return text' \
   'def poll [(]pending : IO[.]Ref [(]Option Job[)][)] : IO [(]Option IO[.]Process[.]Output[)] := do if let some job[[:space:]]*← pending[.]get then if [(]← IO[.]hasFinished job[.]stdout[)] && [(]← IO[.]hasFinished job[.]stderr[)] then if let some exitCode[[:space:]]*← job[.]child[.]tryWait then pending[.]set none let stdout ← IO[.]ofExcept [(]← IO[.]wait job[.]stdout[)] let stderr ← IO[.]ofExcept [(]← IO[.]wait job[.]stderr[)] return some [{] exitCode, stdout, stderr [}] return none' \
   'if let some job[[:space:]]*← pending[.]get then pending[.]set none try try try if graceMs > 0 then Os[.]Shell[.]kill job[.]child[.]pid 15 let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] graceMs repeat if [(]← IO[.]hasFinished job[.]stdout[)] && [(]← IO[.]hasFinished job[.]stderr[)] then break unless ← Os[.]Shell[.]nap deadline 5 do break finally retireGroup job finally discard job[.]child[.]wait finally discard <[|] IO[.]wait job[.]stdout discard <[|] IO[.]wait job[.]stderr' \
+  'let some job ← pending[.]get [|] return none pending[.]set none let waited ← IO[.]mkRef [(]none : Option UInt32[)] try try retireGroup job finally waited[.]set [(]some [(]← job[.]child[.]wait[)][)] finally discard <[|] IO[.]wait job[.]stdout discard <[|] IO[.]wait job[.]stderr let some exitCode ← waited[.]get [|] return none if exitCode == 128 [+] 9 then return none' \
   'private def retireGroup [(]job : Job[)] : IO Unit := do try job[.]child[.]kill catch err => match err with [|] [.]permissionDenied [.][.] [|] [.]noSuchThing [.][.] => Os[.]Shell[.]kill job[.]child[.]pid 9 [|] _ => throw err try discard <[|] Os[.]Shell[.]signalGroup job[.]child[.]pid 9 catch _ => pure [(][)]' \
   'IO[.]Process[.]spawn [{] cmd := executable, args, stdin := [.]piped, stdout := [.]piped, stderr := [.]piped, setsid := isolated [}] let [(]stdin, child[)] ← spawned[.]takeStdin let stderr ← IO[.]asTask [(]readLimited child[.]stderr [(]64 [*] 1024[)][)] Task[.]Priority[.]dedicated return [{] child, input := ← IO[.]mkRef [(]some stdin[)], stderr, isolated [}]' \
   'def Talk[.]stop [(]t : Talk[)] : IO Unit := do t[.]hangUp try if t[.]isolated then try discard <[|] Os[.]Shell[.]signalGroup t[.]child[.]pid 9 catch _ => pure [(][)] t[.]child[.]kill catch _ => pure [(][)] try discard t[.]child[.]wait catch _ => pure [(][)]'; do
@@ -907,7 +909,7 @@ for tie in \
   '[|] _ => throw [(]IO[.]userError "invalid info record"[)] return Linger[.]Session[.]Wire[.]named fields' \
   'if let some deadline := stopAt then if [(]← monotonicMs[)] ≥ deadline then return some [(][.]error [(]IO[.]userError "overview deadline reached"[)][)] match ← connect stopAt[.]isSome with [|] none => if stopAt[.]isSome && retainUnavailable then return some [(][.]error [(]IO[.]userError "overview connection unavailable"[)][)] return none [|] some fd => try let info ← [(]readInfo fd stopAt[)][.]toBaseIO return some info finally close fd' \
   'Client[.]sendMsg fd [.]info let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] 2000[)]' \
-  'while go && [(]← monotonicMs[)] < deadline do let remaining := deadline - [(]← monotonicMs[)] let revs ← poll #[[]fd[]] #[[]POLLIN[]] [(]Int32[.]ofNat [(]min 100 remaining[)][)]' \
+  'while go do let now ← monotonicMs let late := now ≥ deadline if late && lateBytes > infoReplyCap [+] Linger[.]Session[.]Wire[.]maxPayload then break let revs ← poll #[[]fd[]] #[[]POLLIN[]] [(]Int32[.]ofNat [(]min 100 [(]deadline - now[)][)][)] if revs[[]0[]]! == 0 then if late then break continue' \
   'queryWith [(]Client[.]connect name ·[)] stopAt retainUnavailable' \
   'IO[.]asTask [(]queryWith [(]connectListed listed ·[)] [(]some deadline[)] retainUnavailable[)]' \
   'let infos ← queryInfos [(]asked[.]map [(]·[.]1[)][)] deadline stopAt[.]isSome' \
@@ -952,15 +954,20 @@ done
 # while the groups are retired, ends the listing with that signal's answer. Each host's listing
 # runs its `serve` through its transport (`Remote.argv`), which takes the lines
 # `Serve.Remote.lines` holds for `sessions/list` and whose answer `Serve.Remote.heard` reads
-# (`remote_rows_exact`); a host that refused `serve` lists as one that does not answer.
-# Linger.Target.Suites.Remote checks overlap, output order, slot reuse, shared deadlines,
-# descendant cleanup and the signal's ending.
+# (`remote_rows_exact`); a host that refused `serve` lists as one that does not answer. The
+# deadline ends the wait, not the answers: once it passes, a command that ended by itself answers
+# once its group is retired (`Command.finish`), as a polled one does.
+# Linger.Target.Suites.Remote checks output order, the job limit, shared deadlines, answers that
+# came before the deadline, descendant cleanup and the signal's ending, and the perf suite the
+# overlap, slot reuse and cancellation's speed.
 for tie in \
   'for signal in [[]Std[.]Async[.]Signal[.]sigterm, [.]sigint, [.]sighup[]] do let waiter ← Std[.]Async[.]Signal[.]Waiter[.]mk signal true try let task ← waiter[.]wait signals[.]modify [(]·[.]push [(]waiter, task[)][)] catch e => waiter[.]stop throw e let deadline := [(]← monotonicMs[)] [+] remoteQueryTimeoutMs' \
   'while next < hosts[.]size [|][|] ![(]← jobs[.]get[)][.]isEmpty do if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Watched[)][.]came then return [.]error signal if [(]← monotonicMs[)] ≥ deadline then break' \
   'while next < hosts[.]size && [(]← jobs[.]get[)][.]size < remoteQueryLimit && [(]← monotonicMs[)] < deadline do' \
   'if let cmd :: args := Linger[.]Target[.]Remote[.]argv hosts[[]index[]]![.]2 then pending[.]set [(]some [(]← Command[.]startFeeding cmd args[.]toArray [(]Serve[.]Remote[.]lines client "sessions/list" [(]ExactJSON[.]toValue [(][{] names[?] := none [}] : Serve[.]Listed[)][)][)][.]toUTF8[)][)]' \
-  'let messages := read[.]filterMap [(]·[.]toOption[)] match Serve[.]Remote[.]heard messages output[.]exitCode with [|] [.]answered [.]done shows => if let some records := shows[.]records[?] then outputs := outputs[.]set! index [(]some [(][.]records records[)][)] [|] [.]refused => outputs := outputs[.]set! index [(]some [.]refused[)]' \
+  'let messages := read[.]filterMap [(]·[.]toOption[)] match Serve[.]Remote[.]heard messages output[.]exitCode with [|] [.]answered [.]done shows => shows[.]records[?][.]map [.]records [|] [.]refused => some [.]refused' \
+  'if let some output[[:space:]]*← Command[.]poll pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)]' \
+  'for [(]index, pending[)] in ← jobs[.]get do try if let some output[[:space:]]*← Command[.]finish pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)] catch _ => pure [(][)] pure outputs' \
   'finally for [(]_, pending[)] in ← jobs[.]get do try Command[.]stop pending catch _ => pure [(][)] for [(]waiter, _[)] in ← signals[.]get do waiter[.]stop if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Watched[)][.]came then return [.]error signal return [.]ok listed' \
   'let task ← IO[.]asTask localRows Task[.]Priority[.]dedicated try let remote ← listRemotes env[.]client remotes[.]toArray let locals ← IO[.]ofExcept [(]← IO[.]wait task[)] pure [(]locals, remote[)] finally discard <[|] IO[.]wait task'; do
   printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
@@ -2071,26 +2078,24 @@ grep -qE '^ +- cron:' "$ci_yml" \
   || fail "$ci_yml: no schedule — the monthly cron is when CI runs at all"
 grep -q 'workflow_dispatch' "$ci_yml" \
   || fail "$ci_yml: no workflow_dispatch — a commit touching packages/os/c/shim.c needs a way to ask for macOS without waiting for the monthly run"
-# Suite fixed-sleep ratchet: a wait for something to appear polls its readiness
-# signal (`waitFor`, `Client.awaitText`); the sleeps left are negative-assertion
-# windows, fixture pacing, poll intervals and waits not yet converted. Both ratchets count
-# the suites suites, under Verify/ and each component's Suites/, but not lingertest's shim smoke
-# test, which they never counted.
-# The quiet suite adds three negative-assertion windows: a daemon must stay asleep, and a poll
-# with no timeout must keep waiting, and only time passing without an event can show either.
-# The rename suite adds one: a `wait` begun before a rename must have looked its name up, which
-# nothing reports.
-SUITE_SLEEP_CAP=38
+# Suite fixed-sleep ratchet: load changes latency, never results, so a check waits for the event
+# it checks (`await`, `Client.awaitText`, `Client.awaitFrame`) under a hang guard only. The sleeps
+# left are negative-assertion windows, which load can make miss what they look for but never
+# fail, fixture pacing and lower bounds, which load only lengthens, and the harness's poll
+# intervals. Both ratchets count the suites, under Verify/ and each component's Suites/, but not
+# lingertest's shim smoke test, which they never counted. The quiet suite's windows are a
+# daemon's own wakeups, counted once every event before them was handled and every thread
+# sleeps, and a poll with no timeout that must keep waiting, which only time passing can show.
+SUITE_SLEEP_CAP=25
 es_n="$(code_count 'IO[.]sleep([^[:alnum:]_]|$)' 'Verify/*' 'Linger/*/Suites/*' \
   ':!Linger/Os/Suites/Shim.lean')"
 [ "$es_n" -le "$SUITE_SLEEP_CAP" ] \
-  || fail "suite fixed sleeps grew to $es_n (cap $SUITE_SLEEP_CAP); poll a readiness signal with waitFor"
+  || fail "suite fixed sleeps grew to $es_n (cap $SUITE_SLEEP_CAP); wait for the event with await"
 # Fixed drain windows: drain/drainStr with a literal deadline read for that long
-# whatever arrives. Positive waits poll with Client.awaitText/awaitNeedle, and a read to the
-# end of a client that exits drains under `hangMs`, which returns at its end of file; the
-# windows left are negative assertions, discards, stream sync points and positive reads not
-# yet converted.
-SUITE_DRAIN_CAP=43
+# whatever arrives. Positive waits poll with Client.awaitText/awaitNeedle/awaitFrame, and a read
+# to the end of a client that exits drains under `hangMs`, which returns at its end of file; the
+# window left is a negative assertion.
+SUITE_DRAIN_CAP=1
 ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:space:]]+[0-9]' 'Verify/*' \
   'Linger/*/Suites/*' ':!Linger/Os/Suites/Shim.lean')"
 [ "$ed_n" -le "$SUITE_DRAIN_CAP" ] \
@@ -2135,8 +2140,9 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     (3 s); stopping a program, in 10 ms steps for at most 2 s, and the rest of its session, in
 #     50 ms steps for at most 2 s; a held startup claim, every 10 ms for at most claimWaitMs (1 s);
 #     the probe of the binary an upgrade names, every 10 ms for at most probeMs (10 s).
-#   Session/WorldCode/Inventory: an info reply, until the request's deadline: replySilenceMs (10 s)
-#     for the one an attach asks for its daemon's protocol level.
+#   Session/WorldCode/Inventory: an info reply, until the request's deadline, then reads of what
+#     waits, at most the reply's cap and a frame more: replySilenceMs (10 s) for the one an attach
+#     asks for its daemon's protocol level.
 #   Session/WorldCode/Names: the names lock another rename holds, every 10 ms for at most 1 s.
 timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:]])pause [0-9])' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
@@ -2168,7 +2174,7 @@ Linger/Session/WorldCode/Daemon.lean: let revs ← poll fds evts timeout
 Linger/Session/WorldCode/Daemon.lean: let revs ← poll fds (Array.replicate fds.size POLLOUT) (Int32.ofNat (min 100 (deadline - now)))
 Linger/Session/WorldCode/Daemon.lean: nap deadline 10
 Linger/Session/WorldCode/Daemon.lean: unless ← nap deadline 10 do
-Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 remaining))
+Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
 Linger/Session/WorldCode/Names.lean: unless ← Os.Shell.nap deadline 10 do
 packages/os/Os/WorldCode.lean: let _ ← poll #[fd] #[POLLOUT] (-1)
 packages/os/Os/WorldCode.lean: def nap (deadline step : Nat) : IO Bool := do

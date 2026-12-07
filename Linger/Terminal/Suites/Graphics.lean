@@ -74,8 +74,7 @@ emulator keeps none of their payload. -/
 def run : IO UInt32 :=
   Env.suite "gfx" fun e => do
     let c ← e.spawn #["attach", "gfx"] 80 24
-    let _ ← waitFor 4000 (return (← e.info "gfx" "clients") == some "1")
-    let _ ← drain c.fd 400
+    let _ ← c.awaitFrame "the attach to gfx to draw its first frame"
     -- 1+2. both protocols arrive verbatim at the attached client
     c.type (kittyCmd ++ "\r")
     let kitty ← IO.mkRef ByteArray.empty
@@ -99,9 +98,12 @@ def run : IO UInt32 :=
     c.bye
     let c2 ← e.spawn #["attach", "gfx"] 80 24
     let screen ← IO.mkRef ByteArray.empty
-    let _ ← c2.awaitText screen (hasText · "gfx-alive-42")
-    -- …and the rest of the restore burst, which the image check below reads
-    let restored := (← screen.get) ++ (← drain c2.fd 400)
+    -- the whole restore burst, which ends its synchronized update, and which the image check
+    -- below reads
+    let _ ←
+      c2.awaitText screen (hasBytes · Terminal.Render.syncEnd) (what :=
+          "the restore of gfx to end its synchronized update")
+    let restored ← screen.get
     expect (hasText restored "gfx-alive-42") "text screen restores after reattach"
     expect (!hasBytes restored kittyBytes)
         "images are NOT replayed on reattach (documented limitation)"
@@ -129,21 +131,21 @@ def run : IO UInt32 :=
     let reporter :=
       s!"trap 'printf W >> {wlog.toString}' WINCH; : > {armed}; while :; do sleep 1 & wait; done\r"
     let w1 ← e.spawn #["attach", "winch"] 80 24
-    let _ ← waitFor 4000 (return (← e.info "winch" "clients") == some "1")
+    let _ ← w1.awaitFrame "the attach to winch to draw its first frame"
     w1.type reporter
-    let _ ← waitFor 4000 (System.FilePath.pathExists armed)
-    let _ ← drain w1.fd 400
+    let _ ← awaitPath armed
     let base ← winchCount wlog
     w1.bye
     let w2 ← e.spawn #["attach", "winch"] 80 24
+    -- the attach resizes the pty, if at all, before its first frame; the window after it is
+    -- for a signal the trap would log, and load can only shorten what it sees
+    let _ ← w2.awaitFrame "the reattach to winch to draw its first frame"
     IO.sleep 1600
-    let _ ← drain w2.fd 400
     let same ← winchCount wlog
     expect (same == base) "same-size reattach delivers no SIGWINCH (no redraw)"
     w2.bye
     let w3 ← e.spawn #["attach", "winch"] 100 30
-    let _ ← drain w3.fd 400
-    expect (← waitFor 5000 (return (← winchCount wlog) > same))
+    expect (← await "the reporter to log a SIGWINCH" (return (← winchCount wlog) > same))
         "reattach at a new size nudges the program (SIGWINCH)"
     w3.bye
     e.killAll #["winch"]

@@ -39,10 +39,11 @@ def probe (args : List String) : IO UInt32 := do
       say := fun s => said.modify (·.push s.text) }
   let program := "printf 'api-ready\\n'; read line; printf 'got %s\\n' \"$line\"; exit 3"
   tell report "start" (reprStr (← Linger.App.Api.start env "api" "/bin/sh" ["-c", program]))
+  -- the probe's streams are the subject, so a wait that outlasts the hang guard says so here
   let ready ←
-    waitFor 3000 do
+    waitFor hangMs do
         return shows (← Linger.App.Api.capture env "api").2 "api-ready"
-  tell report "ready" (toString ready)
+  tell report "ready" (if ready then "true" else s!"not within {hangMs} ms")
   -- while the program runs, its record says who started it
   let early ← Linger.App.Api.list env (.named true ["api"])
   match early.shown with
@@ -54,12 +55,12 @@ def probe (args : List String) : IO UInt32 := do
   tell report "send" (reprStr (← Linger.App.Api.send env "api" (.text ["hello\r"])))
   let captured ← IO.mkRef ""
   let got ←
-    waitFor 3000 do
+    waitFor hangMs do
         let (found, bytes) ← Linger.App.Api.capture env "api"
         captured.set (reprStr found)
         return shows bytes "got hello"
   tell report "capture" (← captured.get)
-  tell report "got" (toString got)
+  tell report "got" (if got then "true" else s!"not within {hangMs} ms")
   let listed ← Linger.App.Api.list env (.named true ["api"])
   match listed.shown with
   | .rows _ rows =>
@@ -115,11 +116,13 @@ private def apiChecks (e : Env) : IO Unit := do
         lsRc == 0 &&
         has ls "\"name\":\"api\"" &&
         (← System.FilePath.readDir wrong).isEmpty)
-      s!"start finds done, in the namespace the caller names and not LINGER_DIR's ({said "start"})"
+      s!"start finds done, in the namespace the caller names and not LINGER_DIR's ({said "start"}, \
+        ready {said "ready"})"
   expect
       (said "send" == some "Linger.App.Api.Found.done" && said "got" == some "true" &&
         said "capture" == some "Linger.App.Api.Found.done")
-      s!"send delivers the input, and capture's bytes show the program read it ({said "send"})"
+      s!"send delivers the input, and capture's bytes show the program read it ({said "send"}, \
+        got {said "got"})"
   expect
       (said "list" == some "Linger.App.Api.Found.done" && said "listed" == some "true" &&
         said "starter" == some "api-probe")

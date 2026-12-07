@@ -174,18 +174,17 @@ def admissionPressure (e : Env) : IO Unit := do
       if raw ≥ 0 then
         owned.modify (·.push raw.toUInt64.toUInt32)
       return raw ≥ 0
-    unless ← waitFor patienceMs listen do
+    unless ← await "the descriptor-pressure daemon to listen" listen do
       throw (IO.userError "descriptor-pressure daemon did not listen")
     let control := (← owned.get)[0]!
     -- an answer on the control connection comes from a round of the daemon's loop that began
     -- after the request was sent
     let answered : IO Nat := do
       let _ ←
-        Linger.Session.Shell.Inventory.readInfo control
-            (some ((← Os.Shell.monotonicMs) + patienceMs))
+        Linger.Session.Shell.Inventory.readInfo control (some ((← Os.Shell.monotonicMs) + hangMs))
       Os.Shell.monotonicMs
     let initial ←
-      Linger.Session.Shell.Inventory.readInfo control (some ((← Os.Shell.monotonicMs) + patienceMs))
+      Linger.Session.Shell.Inventory.readInfo control (some ((← Os.Shell.monotonicMs) + hangMs))
     let some pidText :=
       initial.find? (·.1 == "pid") |>.map
         (·.2) | throw (IO.userError "descriptor-pressure daemon did not report its child")
@@ -201,7 +200,7 @@ def admissionPressure (e : Env) : IO Unit := do
     -- output shows, a prompt that declares nothing and adds no line, have reached their files, and it holds no
     -- descriptor on its state directory or on a file being written.
     let settled ←
-      waitFor patienceMs do
+      await "the pressure daemon to settle its first writes" do
           let record ← (IO.FS.readBinFile s!"{pressure.dir}/pressure.end").toBaseIO
           let stale :=
             record.toOption.any fun bytes =>
@@ -222,14 +221,14 @@ def admissionPressure (e : Env) : IO Unit := do
       if peer ≥ 0 then
         owned.modify (·.push peer.toUInt64.toUInt32)
     let exhausted ←
-      waitFor patienceMs do
+      await "the pressure daemon's log to show its accept failing" do
           let log ← IO.FS.readFile logPath
           return has log "accept:"
     expect exhausted "descriptor pressure reaches the daemon's accept syscall"
     let held ← before.get
     let alone ←
       if exhausted && measured then
-        waitFor patienceMs do
+        await "the pressure daemon to hold exactly its own files at the limit" do
             let (count, files) ← heldFiles server.pid
             return count == limit && files.all held.contains
       else
@@ -269,11 +268,10 @@ def admissionPressure (e : Env) : IO Unit := do
     let usable ←
       try
         let current ←
-          Linger.Session.Shell.Inventory.readInfo control
-              (some ((← Os.Shell.monotonicMs) + patienceMs))
+          Linger.Session.Shell.Inventory.readInfo control (some ((← Os.Shell.monotonicMs) + hangMs))
         Linger.Session.Shell.Client.sendMsg control
             (.input s!"printf alive > {shellQuote marker}\n".toUTF8.toList)
-        let ran ← waitFor patienceMs (System.FilePath.pathExists marker)
+        let ran ← await s!"{marker} to exist" (System.FilePath.pathExists marker)
         pure (ran && current.contains ("pid", pidText) && (← server.tryWait).isNone)
       catch _ =>
         pure false
@@ -284,8 +282,8 @@ def admissionPressure (e : Env) : IO Unit := do
       Os.Shell.close peer
     owned.set #[control]
     let recovered ←
-      waitFor hangMs do
-          let reply ← pressure.cliTimeout #["ls", "pressure", "--porcelain"] patienceMs
+      await "a new connection to list the pressure session" do
+          let reply ← pressure.cliTimeout #["ls", "pressure", "--porcelain"]
           return reply.any fun (rc, text, _) => rc == 0 && (records text).contains ("pid", pidText)
     expect recovered "new connections recover after descriptor pressure clears"
   finally
@@ -305,11 +303,12 @@ def hostileBudgetKb : Nat := 450000
 structure Hostile where
   /-- Whether the screen showed the marker written after the hostile counts. -/
   written : Bool
-  /-- Whether `linger info` answered after the history flood. -/
+  /-- Whether the daemon answered an info request on a connection of its own after the history
+  flood. -/
   answered : Bool
   /-- Milliseconds from typing the counted CSI write to the marker on the screen. -/
   writeMs : Nat
-  /-- Milliseconds `linger info` took after the flood. -/
+  /-- Milliseconds that answer took after the flood. -/
   infoMs : Nat
   /-- The daemon's peak resident set in KiB, where `/proc` reports it. -/
   peak : Option Nat
@@ -332,7 +331,9 @@ def hostileRun (e : Env) : IO Hostile := do
     IO.FS.writeFile tabs (String.join (List.replicate 200 "\x1b[999I\x1b[999Z"))
     let start ← Os.Shell.monotonicMs
     let _ ← e.typeIn name #[s!"printf '{counts}'; cat {tabs}; echo HOSTILE-$((40+2))"]
-    let written ← waitFor hangMs (return has (← e.out #["capture", name]) "HOSTILE-42")
+    let written ←
+      await s!"a capture of {name} to show HOSTILE-42"
+          (return has (← e.out #["capture", name]) "HOSTILE-42")
     let writeMs := (← Os.Shell.monotonicMs) - start
     let raw ← Os.Shell.unixConnect s!"{e.dir}/{name}.sock"
     unless raw ≥ 0 do
@@ -343,11 +344,19 @@ def hostileRun (e : Env) : IO Hostile := do
         let flood := (List.replicate 1000 (Linger.Session.Wire.encode .history)).flatten
         Os.Shell.writeAll fd (ByteArray.mk flood.toArray)
         let start ← Os.Shell.monotonicMs
-        let reply ← e.cliTimeout #["ls", name, "--porcelain"] hangMs
-        -- the row carries the daemon's own fields only when it answered
-        pure
-            (reply.any fun (rc, text, _) => rc == 0 && ((records text).lookup "pid").isSome,
-              (← Os.Shell.monotonicMs) - start)
+        -- an info conversation of its own under the hang guard, not a listing under its answer
+        -- window, so that only a daemon that stopped answering fails it
+        let asked ← Os.Shell.unixConnect s!"{e.dir}/{name}.sock"
+        unless asked ≥ 0 do
+          throw (IO.userError "the info after the history flood could not connect")
+        let other := asked.toUInt64.toUInt32
+        let info ←
+          try
+            awaitBy s!"{name} to answer info after the history flood" fun deadline =>
+                Linger.Session.Shell.Inventory.readInfo other (some deadline)
+          finally
+            Os.Shell.close other
+        pure (info.any fun fields => (fields.lookup "pid").isSome, (← Os.Shell.monotonicMs) - start)
       finally
         Os.Shell.close fd
     -- A daemon that did not answer cannot be measured; the check fails on `answered`.
@@ -397,7 +406,9 @@ def burstRun (e : Env) : IO Burst := do
   let name := "input-burst"
   try
     let _ ← e.typeIn name #["stty raw -echo; echo BURST-$((40+2)); exec cat > /dev/null"]
-    let reading ← waitFor patienceMs (return has (← e.out #["capture", name]) "BURST-42")
+    let reading ←
+      await s!"capture of {name} to show BURST-42"
+          (return has (← e.out #["capture", name]) "BURST-42")
     let raw ← Os.Shell.unixConnect s!"{e.dir}/{name}.sock"
     unless raw ≥ 0 do
       throw (IO.userError "input burst could not connect")
@@ -411,12 +422,9 @@ def burstRun (e : Env) : IO Burst := do
         let start ← Os.Shell.monotonicMs
         Os.Shell.writeAll fd burst
         let answered ←
-          try
-            let _ ← Linger.Session.Shell.Inventory.readInfo fd (some (start + hangMs))
-            pure true
-          catch _ =>
-            pure false
-        pure (answered, (← Os.Shell.monotonicMs) - start)
+          awaitBy s!"{name} to answer info after the burst" fun deadline =>
+              Linger.Session.Shell.Inventory.readInfo fd (some deadline)
+        pure (answered.isSome, (← Os.Shell.monotonicMs) - start)
       finally
         Os.Shell.close fd
     let after ← e.daemonWrites name
@@ -489,7 +497,8 @@ def slowSave (e : Env) : IO Unit := do
     -- a resize makes the session dirty, and its first tick saves at once, in the same round
     let (setRc, _, _) ← e.cli #["resize", name, "90", "30"]
     let began ← Os.Shell.monotonicMs
-    let answered ← waitFor hangMs (return (← e.info name "pid").isSome)
+    let answered ←
+      await s!"{name}'s stuck daemon to answer info" (return (← e.info name "pid").isSome)
     let answerMs := (← Os.Shell.monotonicMs) - began
     expect (startRc == 0 && made.exitCode == 0 && setRc == 0 && answered)
         s!"a daemon whose checkpoint save is stuck on the disk still answers ({answerMs} ms)"
@@ -534,13 +543,17 @@ def heldClaim (e : Env) : IO Unit := do
           IO.Process.spawn
               { cmd := e.bin, args := #["resume", name], env := e.procEnv, stdin := .null,
                 stdout := .null, stderr := .null }
-        let found ← waitFor patienceMs (return has (← e.log name) (claimWaitLine name))
+        let found ←
+          await s!"the log of {name} to show the resume waiting for its claim"
+              (return has (← e.log name) (claimWaitLine name))
         release
         pure (found, ← waitOrKill starter hangMs)
       finally
         release
     let (sendCode, _, _) ← e.cli #["send", name, "echo resumed-$((40+2))\n"]
-    let resumed ← waitFor patienceMs (return has (← e.out #["capture", name]) "resumed-42")
+    let resumed ←
+      await s!"capture of {name} to show resumed-42"
+          (return has (← e.out #["capture", name]) "resumed-42")
     expect (locks.all (· ≥ 0) && found && startCode == some 0 && sendCode == 0 && resumed)
         s!"a daemon started while another process holds the name's locks waits for them and \
           resumes (resume exit {startCode})"
@@ -562,12 +575,12 @@ def unreadCapture (e : Env) : IO Unit := do
   try
     let first ← IO.asTask (capture.stdout.read 1) Task.Priority.dedicated
     let writing ←
-      if ← waitFor patienceMs (IO.hasFinished first) then
+      if ← await "the capture's first byte" (IO.hasFinished first) then
         pure ((← IO.wait first).toOption.any (·.size == 1))
       else
         pure false
     let resumed ← e.cliTimeout #["resume", name] hangMs
-    let up ← waitFor patienceMs (return (← e.info name "pid").isSome)
+    let up ← await s!"{name} to run its program" (return (← e.info name "pid").isSome)
     expect (writing && resumed.any (·.1 == 0) && up)
         s!"a capture whose reader does not read holds no lock: a resume meanwhile comes up \
           (resume exit {resumed.map (·.1)}, {resumed.map (·.2.2)})"
@@ -619,7 +632,7 @@ def nonblockingReader (e : Env) : IO Unit := do
   -- the slow reader: nothing is read until the history has filled the pipe or the capture ended
   let ended ← IO.mkRef (none : Option UInt32)
   let _ ←
-    waitFor hangMs do
+    await "the capture to fill its pipe, or end" do
         if let some code← helper.tryWait then
           ended.set (some code)
           return true
@@ -632,7 +645,7 @@ def nonblockingReader (e : Env) : IO Unit := do
     | some code =>
       pure (some code)
     | none =>
-      waitOrKill helper hangMs
+      awaitProcess helper "the capture into a full pipe to end"
   let got := ((← IO.wait out).toOption.map (·.toList)).getD []
   let said := ((← IO.wait err).toOption.getD "").trimAscii.toString
   expect (filled && code == some 0 && !expected.isEmpty && got == expected)
@@ -678,7 +691,9 @@ def run : IO UInt32 :=
     expect (socks == ["busy.sock"]) s!"busy daemon keeps its socket ({socks})"
     expect ((← e.cli #["send", "busy", "echo x\n"]).1 == 0) "busy daemon still reachable afterwards"
     e.killAll #["busy"]
-    let _ ← waitFor patienceMs (return !(← System.FilePath.pathExists s!"{e.dir}/busy.sock"))
+    let _ ←
+      await s!"{e.dir}/busy.sock to go"
+          (return !(← System.FilePath.pathExists s!"{e.dir}/busy.sock"))
     -- ── 2. stale socket + concurrent starts -> one owner ──────────────────────
     -- The name is unique to this run so the `ps` scan below cannot see a developer's
     -- own session of the same name (see the module docstring), the same trick
@@ -686,7 +701,10 @@ def run : IO UInt32 :=
     let claim := s!"claim-{← Os.Shell.getpid}"
     let _ ← e.typeIn claim #["echo one"]
     -- a crashed session is a saved one only once its checkpoint is on disk
-    unless (← waitFor patienceMs (System.FilePath.pathExists s!"{e.dir}/{claim}.ckpt")) do
+    unless
+      (←
+        await s!"{e.dir}/{claim}.ckpt to exist"
+            (System.FilePath.pathExists s!"{e.dir}/{claim}.ckpt")) do
       throw (IO.userError s!"daemon for '{claim}' saved no checkpoint")
     unless (← e.crashDaemon claim) do
       throw (IO.userError s!"daemon for '{claim}' did not crash")
@@ -709,7 +727,7 @@ def run : IO UInt32 :=
           else none
       let shells := ps.filter fun (_, ppid, args) => owners.contains ppid && has args "/bin/sh"
       return (owners.length, shells.length)
-    let _ ← waitFor patienceMs (return (← census) == (1, 1))
+    let _ ← await "one daemon and one shell to own the name" (return (← census) == (1, 1))
     let (owners, shells) ← census
     expect (owners == 1) s!"exactly one daemon owns the name (got {owners})"
     expect (shells == 1) s!"exactly one shell (got {shells})"
@@ -729,12 +747,15 @@ def run : IO UInt32 :=
     expect (locks.contains s!"{claim}.lock" && lockFd == -1)
         s!"ownership lock file present ({locks})"
     e.killAll #[claim]
-    let _ ← waitFor patienceMs (return !(← System.FilePath.pathExists s!"{e.dir}/{claim}.sock"))
+    let _ ←
+      await s!"{e.dir}/{claim}.sock to go"
+          (return !(← System.FilePath.pathExists s!"{e.dir}/{claim}.sock"))
     -- the lock must be re-acquirable once the owner is gone (kernel released it). The old
     -- daemon unlinks its socket before it releases its locks and exits, so `ps` can list
     -- both daemons for a moment.
     let (rerun, _, _) ← e.typeIn claim #["echo three"]
-    expect (rerun == 0 && (← waitFor patienceMs (return (← census).1 == 1)))
+    expect
+        (rerun == 0 && (← await "one daemon to own the re-claimed name" (return (← census).1 == 1)))
         "name is re-claimable after the owner exits (no stale lock)"
     e.killAll #[claim]
     -- ── 3. a child that stops reading cannot grow the daemon ──────────────────
@@ -750,7 +771,9 @@ def run : IO UInt32 :=
     -- of pushing back, so `ptyIn` never grew and the cap never tripped. With lines
     -- it is EAGAIN after ~1 KB, as on Linux.
     let _ ← e.typeIn "stall" #["echo STALL-$((40+2)); exec sleep 600"]
-    let _ ← waitFor patienceMs (return has (← e.out #["capture", "stall"]) "STALL-42")
+    let _ ←
+      await "capture of stall to show STALL-42"
+          (return has (← e.out #["capture", "stall"]) "STALL-42")
     -- only whether a daemon answers matters here, not its pid
     let sp ← e.daemonPid "stall"
     if sp.isSome then
@@ -770,7 +793,9 @@ def run : IO UInt32 :=
       -- is an O_APPEND file, so give the write a moment to land. The reported
       -- pending count is the bounded-buffer property itself — a full buffer that
       -- stayed <= cap is exactly "the child could not grow us".
-      let _ ← waitFor patienceMs (return (parseFull (← e.log "stall")).isSome)
+      let _ ←
+        await "the stalled daemon to report its full input buffer"
+            (return (parseFull (← e.log "stall")).isSome)
       let log ← e.log "stall"
       let m := parseFull log
       expect m.isSome "daemon reports the full input buffer"
@@ -810,17 +835,54 @@ def run : IO UInt32 :=
       IO.Process.spawn
           { cmd := self.toString, args := #["--stream-info-server", streamPath, streamReady],
             stdout := .null, stderr := .null }
-    unless (← waitFor patienceMs (System.FilePath.pathExists streamReady)) do
+    unless (← await s!"{streamReady} to exist" (System.FilePath.pathExists streamReady)) do
       throw (IO.userError "streaming info server did not become ready")
-    let t0 ← Os.Shell.monotonicMs
     let listing ←
       IO.Process.spawn
           { cmd := e.bin, args := #["ls"], env := e.procEnv, stdout := .null, stderr := .null }
-    let listCode ← waitOrKill listing hangMs
-    let elapsed := (← Os.Shell.monotonicMs) - t0
-    let streamCode ← waitOrKill streamServer hangMs
+    let listCode ← awaitProcess listing "ls beside a daemon that streams info to end"
+    let streamCode ← awaitProcess streamServer "the streaming info server to end"
     expect (listCode == some 0 && streamCode == some 0)
-        s!"continuous info traffic cannot extend the request deadline ({elapsed}ms)"
+        "continuous info traffic cannot extend the request deadline"
+    -- An answer that came before the deadline is read though the reader looks only after it: the
+    -- daemon's answer waits in the socket, and the deadline has passed when the reader first looks.
+    let latePath := s!"{e.dir}/late-info.sock"
+    let lateListener ← Os.Shell.unixListen latePath
+    Os.Shell.setNonblock lateListener
+    try
+      let raw ← Os.Shell.unixConnect latePath
+      unless raw ≥ 0 do
+        throw (IO.userError "the late reader could not connect")
+      let reader := raw.toUInt64.toUInt32
+      try
+        let some daemon ←
+          acceptWithin lateListener
+              hangMs | throw (IO.userError "the late reader's daemon accepted nothing")
+        try
+          -- longer than one read, which the socket holds whole until the reader looks
+          let padding := "".pushn 'x' 70000
+          Linger.Session.Shell.Client.sendMsg daemon (.infoReply "pid\t42\n".toUTF8.toList)
+          Linger.Session.Shell.Client.sendMsg daemon
+              (.infoReply s!"padding\t{padding}\n".toUTF8.toList)
+          Linger.Session.Shell.Client.sendMsg daemon .done
+          let read ←
+            (Linger.Session.Shell.Inventory.readInfo reader
+                  (some (← Os.Shell.monotonicMs))).toBaseIO
+          let (answered, how) :=
+            match read with
+            | .ok fields =>
+              (fields.contains ("pid", "42") && fields.contains ("padding", padding), "read")
+            | .error err => (false, toString err)
+          expect answered
+              s!"an info answer that came before its deadline is read whole though the reader \
+                looks only after it ({how})"
+        finally
+          Os.Shell.close daemon
+      finally
+        Os.Shell.close reader
+    finally
+      Os.Shell.close lateListener
+      IO.FS.removeFile latePath
     -- ── 6. one listener round accepts at most the pure roster cap ─────────────
     let acceptPath := s!"{e.dir}/accept-bound.sock"
     let lfd ← Os.Shell.unixListen acceptPath
@@ -847,8 +909,9 @@ def run : IO UInt32 :=
     Os.Shell.close lfd
     Os.Shell.close ptyFd
     Os.Shell.kill sleepPid 9
-    IO.sleep 100
-    let _ ← Os.Shell.waitpidNohang sleepPid
+    let _ ←
+      await "the killed sleep to be reaped" do
+          return (← Os.Shell.waitpidNohang sleepPid) != -1
     try
       IO.FS.removeFile acceptPath
     catch _ =>
@@ -900,15 +963,15 @@ def run : IO UInt32 :=
       let ready ←
         try
           Os.Shell.writeAll fd (ByteArray.mk (Linger.Session.Wire.encode .info).toArray)
-          let revs ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat patienceMs)
+          let revs ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat hangMs)
           pure (revs[0]! &&& Os.Shell.POLLIN != 0)
         finally
           Os.Shell.close fd
       -- The echoed input does not contain the contiguous output marker.
       let sent ← e.cliTimeout #["send", resetName, "printf 'PEER-%s\\n' 'ALIVE'\n"] hangMs
       let ran ←
-        waitFor hangMs do
-            let captured ← e.cliTimeout #["capture", resetName] patienceMs
+        await s!"a capture of {resetName} to show PEER-ALIVE" do
+            let captured ← e.cliTimeout #["capture", resetName]
             return captured.any fun (rc, text, _) => rc == 0 && has text "PEER-ALIVE"
       let finalPid ← e.info resetName "pid"
       expect

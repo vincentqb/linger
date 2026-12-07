@@ -73,7 +73,8 @@ Wait for every started suite even when another fails.
 With `checkLeaks`, the run also fails when it leaves anything behind that it did not find: a
 scratch directory a suite created (`carries`, of its pid), or a daemon running this checkout's
 `linger`, or a program in such a directory, as the upgrade suite's copy is; a daemon may take a
-moment to exit once it has let its name go, so the run waits for one for `patienceMs`. Only one
+moment to exit once it has let its name go, so the run waits for one under the hang guard
+(`Verify.Harness.hangMs`), and a daemon that outlives it is left running. Only one
 run of a checkout's suites checks at a time, as one writer works in a tree, and a run in another
 checkout names its directories with its own suites' pids and runs its own `linger`. -/
 def run (binary : String) (args : Array String) (logDir : System.FilePath)
@@ -133,14 +134,16 @@ def run (binary : String) (args : Array String) (logDir : System.FilePath)
     let ours := carries (← started.get)
     let left : IO Left := do
       return before.since (← Left.look linger ours) ours
-    let _ ← Verify.Harness.waitFor Verify.Harness.patienceMs (return (← left).daemons.isEmpty)
+    let _ ← Verify.Harness.waitFor Verify.Harness.hangMs (return (← left).daemons.isEmpty)
     let found ← left
     unless found.dirs.isEmpty do
       failed.set true
       IO.eprintln s!"suites: the run left scratch directories its suites created: {found.dirs}"
     unless found.daemons.isEmpty do
       failed.set true
-      IO.eprintln s!"suites: the run left daemons running: {found.daemons.map (·.2)}"
+      IO.eprintln
+          s!"suites: the run left daemons running, which outlived the {Verify.Harness.hangMs} ms \
+            hang guard: {found.daemons.map (·.2)}"
   return if ← failed.get then 1 else 0
 
 end Verify.Runner

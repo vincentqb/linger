@@ -59,6 +59,8 @@ def checkpointChecks (e : Env) : IO Unit := do
     expect (has title "saved" && has title "editor" && has title "~")
         "a saved view identifies the session, application and checkpoint in its title"
     viewer.type "echo unwanted-input\r"
+    -- negative window: what the input made the viewer draw would have come by now; load can only
+    -- make the window miss it
     let quiet ← drain viewer.fd 400
     expect
         (quiet.isEmpty && (← IO.FS.readBinFile path).toList == bytes.toList &&
@@ -81,7 +83,7 @@ def checkpointChecks (e : Env) : IO Unit := do
     -- the viewer exits, so this reads to its end of file
     let back ← drain viewer.fd hangMs
     expect
-        ((← viewer.reap patienceMs) == 0 && hasBytes back Terminal.Render.leaveAnsi &&
+        ((← viewer.awaitExit) == 0 && hasBytes back Terminal.Render.leaveAnsi &&
           (← IO.FS.readBinFile path).toList == bytes.toList)
         "saved viewing detaches with canonical terminal handback and unchanged checkpoint"
   finally
@@ -123,10 +125,11 @@ def checkpointChecks (e : Env) : IO Unit := do
   -- only exit, so the writable-attach opt-out must not remove it.
   let pinned ← e.spawnEnv #["LINGER_NO_DETACH_KEY=1"] #["attach", "--read-only", "saved"] 40 4
   try
-    let _ ← drain pinned.fd 1000
+    -- a client draws only once its terminal is raw, where the detach key is a byte, not SIGQUIT
+    let _ ← pinned.awaitText (← IO.mkRef ByteArray.empty) (hasBytes · (Terminal.Render.synced vt))
     pinned.detach
     let back ← drain pinned.fd hangMs
-    expect ((← pinned.reap patienceMs) == 0 && hasText back "detached from")
+    expect ((← pinned.awaitExit) == 0 && hasText back "detached from")
         "ctrl-\\ leaves a saved view even with LINGER_NO_DETACH_KEY set"
   finally
     pinned.bye
@@ -148,7 +151,7 @@ def checkpointChecks (e : Env) : IO Unit := do
         -- refused, the viewer exits, so this reads to its end of file
         let output ← drain blocked.fd hangMs
         expect
-            ((← blocked.reap patienceMs) == 1 && hasText output "owned by another process" &&
+            ((← blocked.awaitExit) == 1 && hasText output "owned by another process" &&
               !hasBytes output (Terminal.Render.synced vt))
             "read-only attach refuses a checkpoint still owned by a daemon"
       finally
@@ -159,7 +162,7 @@ def checkpointChecks (e : Env) : IO Unit := do
   let bad ← e.spawn #["attach", "--read-only", "bad"]
   try
     let err ← drainStr bad.fd hangMs
-    expect ((← bad.reap patienceMs) == 1 && has err "does not decode")
+    expect ((← bad.awaitExit) == 1 && has err "does not decode")
         "read-only attach rejects corrupt checkpoint bytes, and says so"
   finally
     bad.bye
@@ -180,26 +183,31 @@ def checkpointChecks (e : Env) : IO Unit := do
   let chooser ←
     e.spawnEnv #[s!"XDG_CONFIG_HOME={e.dir}/config", "NO_COLOR=1"] #["attach", "--read-only"] 100 24
   try
-    let initial ← drainStr chooser.fd 1200
-    expect (has initial "Find a session" && !has initial "Create")
+    -- the first frame, once it lists the saved session, and a creation row would be in it
+    let initial ← IO.mkRef ByteArray.empty
+    let offered ←
+      chooser.awaitText initial
+          (fun bytes => hasText bytes "Find a session" && hasText bytes "saved")
+    expect (offered && !hasText (← initial.get) "Create")
         "the read-only chooser offers existing sessions without creation"
     chooser.type "no-match\r"
-    let noMatch ← drainStr chooser.fd 500
-    expect
-        (has noMatch "No matching sessions" &&
-          !(← System.FilePath.pathExists s!"{e.dir}/no-match.sock"))
-        "Enter on an unmatched read-only query cannot create a session"
+    let noMatch ← chooser.awaitText (← IO.mkRef ByteArray.empty) (hasText · "No matching sessions")
     chooser.type "\x15saved\r"
-    let selected ← drain chooser.fd 800
-    expect
-        (hasBytes selected (Terminal.Render.synced (vt.resize 100 24)) &&
-          !(← System.FilePath.pathExists s!"{e.dir}/saved.sock"))
+    -- the selection opens once the chooser has read the Enter before it, so no session that
+    -- Enter could have created is missed
+    let selected ←
+      chooser.awaitText (← IO.mkRef ByteArray.empty)
+          (hasBytes · (Terminal.Render.synced (vt.resize 100 24)))
+    expect (noMatch && selected && !(← System.FilePath.pathExists s!"{e.dir}/no-match.sock"))
+        "Enter on an unmatched read-only query cannot create a session"
+    expect (selected && !(← System.FilePath.pathExists s!"{e.dir}/saved.sock"))
         "read-only selection opens the checkpoint without resuming a program"
     chooser.detach
-    let returned ← drainStr chooser.fd 1000
+    let returned ← chooser.awaitText (← IO.mkRef ByteArray.empty) (hasText · "Find a session")
     chooser.type "\x1b"
-    let _ ← drain chooser.fd 400
-    expect (has returned "Find a session" && (← chooser.reap 1000) == 130)
+    -- cancelled, the chooser exits, so this reads to its end of file
+    let _ ← drainToEnd chooser.fd "the cancelled chooser to end its output"
+    expect (returned && (← chooser.awaitExit "the cancelled chooser to exit") == 130)
         "detaching a saved view returns to the read-only chooser"
   finally
     chooser.bye
@@ -221,13 +229,11 @@ def run : IO UInt32 :=
     expect (!has (← e.out #["ls"]) "nosuch") "read-only attach creates no session"
     -- the session under test: one real client at 80x24
     let real ← e.spawn #["attach", "w"] 80 24
-    let _ ← waitFor patienceMs (return (← e.info "w" "clients") == some "1")
-    let _ ← drain real.fd 500
+    let _ ← real.awaitFrame "the attach to w to draw its first frame"
     expect ((← e.info "w" "cols") == some "80") "session starts 80 wide"
     -- 2. the watcher attaches, at a DIFFERENT geometry
     let obs ← e.spawn #["attach", "--read-only", "w"] 100 30
-    let _ ← waitFor patienceMs (return (← e.info "w" "clients") == some "2")
-    let _ ← drain obs.fd 1000 -- swallow the restore burst
+    let _ ← obs.awaitFrame "the watcher's attach to w to draw its first frame"
     expect ((← e.info "w" "clients") == some "2")
         "the watcher counts as a client (so it really is attached)"
     -- 3. …and never owns the geometry
@@ -237,6 +243,8 @@ def run : IO UInt32 :=
     -- not the typed text: if input were forwarded the shell would both echo and
     -- run it, and the arithmetic result is the discriminating string.
     obs.type "echo wmark-$((21+21))\r"
+    -- negative window: input forwarded from the watcher would have run by now; load can only
+    -- make the window miss it
     IO.sleep 1200
     expect (!has (← e.out #["capture", "w"]) "wmark-42")
         "the watcher's keyboard does not reach the pty"
@@ -249,6 +257,7 @@ def run : IO UInt32 :=
     -- guard B's code path execute at all: `lastSize` is seeded with the real size,
     -- so nothing is sent until the terminal actually changes.
     obs.resize 120 40
+    -- negative window: a resize forwarded from the watcher would have landed by now
     IO.sleep 800
     expect ((← e.info "w" "cols") == some "80")
         "resizing the watcher's terminal does not resize the session"
@@ -261,8 +270,7 @@ def run : IO UInt32 :=
     expect (raw ≥ 0) "a raw watcher connects to the session"
     let watcherFd := raw.toUInt64.toUInt32
     Linger.Session.Shell.Client.sendMsg watcherFd (.attach .readOnly 100 30)
-    expect (← waitFor patienceMs (return (← e.info "w" "clients") == some "3"))
-        "the raw watcher is attached"
+    expect (← e.awaitClients "w" 3) "the raw watcher is attached"
     -- Everything the connection receives, decoded from its first byte.
     let stream ← IO.mkRef ByteArray.empty
     let errors : String → IO Nat := fun why => do
@@ -271,7 +279,7 @@ def run : IO UInt32 :=
     let refusedWith : String → Linger.Session.Wire.Msg → IO Bool := fun why m => do
       let before ← errors why
       Linger.Session.Shell.Client.sendMsg watcherFd m
-      waitFor patienceMs do
+      await s!"the daemon to refuse the raw watcher with {why}" do
           let ready ← Os.Shell.poll #[watcherFd] #[Os.Shell.POLLIN] 100
           if ready[0]! &&& Os.Shell.POLLIN != 0 then
             if let some bytes← Os.Shell.read watcherFd 65536 then
@@ -290,8 +298,7 @@ def run : IO UInt32 :=
         "info reports the wire protocol level as wire"
     -- a line sent after the refusals were heard runs, so the watcher's, before them, would have
     let _ ← e.cli #["send", "w", "echo after-$((1+1))\n"]
-    let ranAfter ←
-      waitFor patienceMs (return has (← e.out #["capture", "--history", "w"]) "after-2")
+    let ranAfter ← e.awaitCapture "w" "after-2"
     expect
         (ranAfter && !has (← e.out #["capture", "--history", "w"]) "rawmark-42" &&
           (← e.info "w" "cols") == some "80")
@@ -301,22 +308,33 @@ def run : IO UInt32 :=
           has (← e.out #["ls"]) "w")
         "the session keeps its program, its clients and its description"
     Os.Shell.close watcherFd
-    expect (← waitFor patienceMs (return (← e.info "w" "clients") == some "2"))
-        "the raw watcher left"
+    expect (← e.awaitClients "w" 2) "the raw watcher left"
     -- 7/8. a watcher is not the size owner, so `linger resize` still applies.
     -- With guard A intact `sizeOwner` is none and controlResize applies; with A
     -- removed the watcher owns the size and this returns 1 with "owns the size".
     real.bye
-    expect (← waitFor patienceMs (return (← e.info "w" "clients") == some "1"))
-        "only the watcher is left"
+    expect (← e.awaitClients "w" 1) "only the watcher is left"
+    -- The program prints its last output, a marker in one write, and then sleeps, which a resize
+    -- does not wake to print: the watcher writes that output and then its title (`Title.update`),
+    -- and then nothing until its hand-back below.
+    let _ ← e.cli #["send", "w", "exec sh -c 'printf quiet-$((3+4)); exec sleep 600'\n"]
+    let quietStart : List UInt8 := [0x1B, 0x5D, 0x32, 0x3B]
+    let _ ←
+      obs.awaitText (← IO.mkRef ByteArray.empty)
+          (fun bytes =>
+            match findText bytes "quiet-7" with
+            | some i =>
+              let after := bytes.extract (i + "quiet-7".length) bytes.size
+              startsWithBytes after quietStart && after.toList.getLast? == some 0x07
+            | none => false)
+          (what := "the watcher to show the last output of w and then its title")
     let (rzc, _, _) ← e.cli #["resize", "w", "90", "25"]
     expect (rzc == 0 && (← e.info "w" "cols") == some "90")
         "a watcher does not own the size, so `linger resize` applies"
-    -- 9. ctrl-\ detaches a watcher, through the shared hand-back. Drain first:
-    -- the resize made the shell redraw, and that output sits ahead of the
-    -- epilogue — the leading-ST check is about what the CLIENT writes on its way
-    -- out, so the buffer has to be empty when it starts.
-    let _ ← drain obs.fd 800
+    -- 9. ctrl-\ detaches a watcher, through the shared hand-back. The leading-ST check is about
+    -- what the CLIENT writes on its way out, so the stream is quiet when it starts: the program
+    -- printed its last output before the resize, which it does not answer, and that output and
+    -- the title after it have been read.
     obs.detach
     -- the watcher exits, so this reads to its end of file
     let back ← drain obs.fd hangMs
@@ -335,38 +353,37 @@ def run : IO UInt32 :=
     -- A read-only attach forwards no input, so the writable-attach opt-out must
     -- not take away its only exit.
     let pinned ← e.spawnEnv #["LINGER_NO_DETACH_KEY=1"] #["attach", "--read-only", "w"] 80 24
-    let _ ← waitFor patienceMs (return (← e.info "w" "clients") == some "1")
-    let _ ← drain pinned.fd 500
+    let _ ← pinned.awaitFrame "the pinned watcher's attach to w to draw its first frame"
     pinned.detach
     let pinnedBack ← drain pinned.fd hangMs
-    expect ((← pinned.reap patienceMs) == 0 && hasText pinnedBack "detached from")
+    expect ((← pinned.awaitExit) == 0 && hasText pinnedBack "detached from")
         "ctrl-\\ leaves a live read-only view even with LINGER_NO_DETACH_KEY set"
     pinned.bye (sendDetach := false)
     -- 10. watching marks the session SEEN — a read-only verb with a write effect.
     -- `onMsg .attach` sets `lookSeq := s.outSeq` for ANY attach, 0x0 included, so
     -- Read-only attach clears `unread`. The status suite only ever exercised that
-    -- through `attach`. Compared as a `Status`, not a string literal.
-    let _ ← e.cli #["send", "w", "seq 100; echo unread-marker\n"]
-    expect (← waitFor patienceMs (return (← e.attention "w") == .unread))
+    -- through `attach`. Compared as a `Status`, not a string literal. `w`'s program now sleeps
+    -- and reads nothing, so a session of its own prints the lines nobody watches.
+    let _ ←
+      e.cli #["start", "w-seen", "/bin/sh", "-c", "seq 100; echo unread-marker; exec sleep 600"]
+    expect (← await "w-seen to be unread" (return (← e.attention "w-seen") == .unread))
         "output with nobody watching reads unread"
-    let obs2 ← e.spawn #["attach", "--read-only", "w"] 80 24
-    let _ ← waitFor patienceMs (return (← e.info "w" "clients") == some "1")
-    let _ ← drain obs2.fd 500
+    let obs2 ← e.spawn #["attach", "--read-only", "w-seen"] 80 24
+    let _ ← obs2.awaitFrame "the watcher's attach to w-seen to draw its first frame"
     obs2.bye
-    expect (← waitFor patienceMs (return (← e.attention "w") != .unread))
+    expect (← await "w-seen to be read" (return (← e.attention "w-seen") != .unread))
         "watching marks the session seen (a read-only verb that writes)"
     let _ ← e.typeIn "watch-lost" #["sleep", "600"]
     let lost ← e.spawn #["attach", "--read-only", "watch-lost"] 80 24
-    let _ ← waitFor patienceMs (return (← e.info "watch-lost" "clients") == some "1")
-    let _ ← drain lost.fd 300
+    let _ ← lost.awaitFrame "the watcher's attach to watch-lost to draw its first frame"
     unless (← e.crashDaemon "watch-lost") do
       throw (IO.userError "watch-lost daemon did not crash")
     let lostOut ← drainStr lost.fd hangMs
-    let lostCode ← lost.reap patienceMs
+    let lostCode ← lost.awaitExit
     expect (lostCode == 1 && has lostOut "connection lost")
         "read-only attach exits 1 when its daemon disappears"
     lost.bye (sendDetach := false)
-    e.killAll #["w"]
+    e.killAll #["w", "w-seen"]
     checkpointChecks e
 
 end Linger.Session.Suites.Watch

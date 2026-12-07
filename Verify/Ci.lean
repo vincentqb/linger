@@ -127,6 +127,8 @@ def runnerProbe (dir name : String) : IO UInt32 := do
     IO.FS.createDirAll left
     IO.FS.writeFile s!"{dir}/{name}.left" left.toString
   if name == "after-error" then
+    -- pacing only: it ends after `bad-exit`, so that the runner still has a child to wait for
+    -- once one failed; load can make it end first, a vacuous pass, never a failure
     IO.sleep 200
   if name == "reported-failure" then
     IO.println "FAIL extra fixture"
@@ -143,7 +145,7 @@ def suiteRunner : IO Unit :=
     let jobs := (List.range 5).map fun n => (s!"job-{n}", 1, 0)
     let batch ← (run jobs).asTask .dedicated
     let ready ←
-      waitFor patienceMs do
+      await "the runner to start four of its five jobs" do
           return ((← dir.readDir).filter (·.fileName.startsWith "job-")).size == 4
     -- A negative assertion: keep the observation window before releasing them.
     IO.sleep 200
@@ -211,7 +213,7 @@ def leakLook : IO Unit := do
     IO.FS.removeDirAll e.dir
     gone.set
         (←
-          waitFor patienceMs do
+          await "the ended session's directory and daemons to be gone" do
               let after := before.since (← Verify.Runner.Left.look linger ours) ours
               return !after.dirs.contains e.dir &&
                   after.daemons.all fun (pid, _) => !daemons.contains pid)

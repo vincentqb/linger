@@ -76,14 +76,19 @@ def run : IO UInt32 := do
         -- `attach alpha@HOST` runs `linger serve` there through the host's command and attaches
         -- to its `session/attach`
         let c ← e.spawnEnv ptyEnv #["attach", s!"alpha@{host}"] 110 30
-        IO.sleep 3000
-        let _ ← drain c.fd 2000
+        -- the far daemon's first frame, which the client draws once its terminal is raw, where
+        -- the keys below are bytes it reads
+        let _ ← c.awaitFrame s!"the attach to alpha@{host} to draw its first frame"
         c.type "echo REMOTE-HOST-$((40+2))\r"
-        let seen := stripCsi (← drainStr c.fd 5000)
-        expect (has seen "REMOTE-HOST-42") "attach name@host dropped into the far session's shell"
+        let seen ← IO.mkRef ByteArray.empty
+        let reached ←
+          c.awaitText seen
+              (fun out => has (stripCsi (String.fromUTF8? out |>.getD "")) "REMOTE-HOST-42")
+              (what := s!"the shell of alpha@{host} to print REMOTE-HOST-42")
+        expect reached "attach name@host dropped into the far session's shell"
         -- detach (ctrl-\), leaving the session alive on the far side
         c.detach
-        IO.sleep 1500
+        let _ ← c.awaitExit "the remote attach to end on its detach"
         c.bye (sendDetach := false)
         -- …and it must still be there, as the far linger's own porcelain says
         let (_, listing, _) ← e.cliEnv env #["ls", "--porcelain", "-r"]

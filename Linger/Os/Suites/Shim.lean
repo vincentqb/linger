@@ -36,6 +36,10 @@ def orFalse (action : IO Bool) : IO Bool := do
   catch _ =>
     return false
 
+/-- How long a wait for an event lasts before it gives up, a hang: a wait returns as soon as its
+event comes, so only a hang outlasts it, however loaded the host. -/
+def hangMs : Nat := 60000
+
 /-- Drain a pty until EOF or deadline, via poll — the daemon's read shape. -/
 def drain (fd : UInt32) (deadlineMs : Nat) (acc : ByteArray) : IO ByteArray := do
   let mut out := acc
@@ -50,9 +54,9 @@ def drain (fd : UInt32) (deadlineMs : Nat) (acc : ByteArray) : IO ByteArray := d
         out := out ++ bs
   return out
 
-/-- Poll-wait until the child is reaped or the deadline passes. -/
+/-- Poll-wait until the child is reaped or the hang guard passes. -/
 def reap (pid : UInt32) : IO Int64 := do
-  let deadline := (← monotonicMs) + 5000
+  let deadline := (← monotonicMs) + hangMs
   let mut status : Int64 := -1
   while status == -1 && (← monotonicMs) < deadline do
     status ← waitpidNohang pid
@@ -62,7 +66,7 @@ def reap (pid : UInt32) : IO Int64 := do
 
 def testPtyEcho : IO Unit := do
   let (pid, master) ← spawnPty 80 24 "" "sh" #["-c", "echo hi-from-pty"] #["ZT=1"]
-  let out ← drain master ((← monotonicMs) + 5000) .empty
+  let out ← drain master ((← monotonicMs) + hangMs) .empty
   Os.Shell.close master
   check "pty spawn+echo roundtrip" ((String.fromUTF8! out).contains "hi-from-pty")
   check "child reaped with status 0" ((← reap pid) == 0)
@@ -72,7 +76,7 @@ def testPtyEnvAndInput : IO Unit := do
   -- must reach its stdin
   let (pid, master) ← spawnPty 80 24 "/" "sh" #[] #["LINGERTEST=marker42"]
   let _ ← write master "echo $LINGERTEST; pwd; exit\n".toUTF8 0
-  let out ← drain master ((← monotonicMs) + 5000) .empty
+  let out ← drain master ((← monotonicMs) + hangMs) .empty
   Os.Shell.close master
   let txt := String.fromUTF8! out
   check "extra env visible in child" (txt.contains "marker42")
@@ -150,6 +154,8 @@ def testFullWriteAll : IO Unit := do
     let reader ←
       IO.asTask
           (do
+            -- pacing only, here and below: a slow reader keeps the descriptor full for the writer;
+            -- load can make it full less often, and no timing decides the check
             IO.sleep 100
             let mut got := ByteArray.empty
             while got.size < bytes.size do
@@ -174,7 +180,7 @@ def testFullWriteAll : IO Unit := do
 
 def testWinsize : IO Unit := do
   let (pid, master) ← spawnPty 121 43 "" "sh" #["-c", "stty size; exit"] #[]
-  let out ← drain master ((← monotonicMs) + 5000) .empty
+  let out ← drain master ((← monotonicMs) + hangMs) .empty
   Os.Shell.close master
   let _ ← reap pid
   -- stty prints "rows cols"
@@ -184,7 +190,7 @@ def testWinsize : IO Unit := do
 pty whose program ended has none, and `cmdlineOf` rejects a selector. -/
 def testForeground : IO Unit := do
   let (pid, master) ← spawnPty 80 24 "/" "sleep" #["30"] #[]
-  let deadline := (← monotonicMs) + 5000
+  let deadline := (← monotonicMs) + hangMs
   let mut report ← foreground master
   while (report.map (·.2.1)) != some ["sleep", "30"] && (← monotonicMs) < deadline do
     IO.sleep 20
@@ -212,16 +218,16 @@ def testProcessSelectors : IO Unit := do
   check "waitpidNohang rejects out-of-range pid" (← throws (waitpidNohang overflow))
   -- A live child of our own is still answered normally.
   let (pid, master) ← spawnPty 80 24 "" "sh" #["-c", "exit 3"] #[]
-  let _ ← drain master ((← monotonicMs) + 5000) .empty
+  let _ ← drain master ((← monotonicMs) + hangMs) .empty
   Os.Shell.close master
   check "waitpidNohang reports a real child's status" ((← reap pid) == 3)
 
 /-- How a child ended, once `reapNohang` reaps it or the deadline passes. -/
 def reapEnding (script : String) : IO Reaped := do
   let (pid, master) ← spawnPty 80 24 "" "sh" #["-c", script] #[]
-  let _ ← drain master ((← monotonicMs) + 5000) .empty
+  let _ ← drain master ((← monotonicMs) + hangMs) .empty
   Os.Shell.close master
-  let deadline := (← monotonicMs) + 5000
+  let deadline := (← monotonicMs) + hangMs
   let mut got ← reapNohang pid
   while got == .running && (← monotonicMs) < deadline do
     IO.sleep 20
@@ -237,9 +243,9 @@ def testReapEnding : IO Unit := do
 /-- A peek leaves an ended child waitable, so its zombie keeps its pid until a reap. -/
 def testPeekKeepsChild : IO Unit := do
   let (pid, master) ← spawnPty 80 24 "" "sh" #["-c", "exit 5"] #[]
-  let _ ← drain master ((← monotonicMs) + 5000) .empty
+  let _ ← drain master ((← monotonicMs) + hangMs) .empty
   Os.Shell.close master
-  let deadline := (← monotonicMs) + 5000
+  let deadline := (← monotonicMs) + hangMs
   let mut seen ← peekNohang pid
   while seen == .running && (← monotonicMs) < deadline do
     IO.sleep 20
@@ -252,7 +258,7 @@ def testPeekKeepsChild : IO Unit := do
 
 /-- The pid a session's shell printed as `job=<pid>`, read from its terminal. -/
 def readJob (master : UInt32) : IO (Option UInt32) := do
-  let deadline := (← monotonicMs) + 5000
+  let deadline := (← monotonicMs) + hangMs
   let mut out := ""
   while (← monotonicMs) < deadline do
     let revs ← poll #[master] #[POLLIN] 200
@@ -275,7 +281,7 @@ def testSignalSession : IO Unit := do
     let job ← readJob master
     let before ← signalSession leader 0
     let reached ← signalSession leader 9
-    let deadline := (← monotonicMs) + 5000
+    let deadline := (← monotonicMs) + hangMs
     let mut after := reached
     while after != 0 && (← monotonicMs) < deadline do
       IO.sleep 20
@@ -332,7 +338,7 @@ def testSpawnFailures : IO Unit := do
       let ran ←
         try
           let (pid, master) ← spawnPty 80 24 "" script #[] #[]
-          let out ← drain master ((← monotonicMs) + 5000) .empty
+          let out ← drain master ((← monotonicMs) + hangMs) .empty
           Os.Shell.close master
           let _ ← reap pid
           pure ((String.fromUTF8! out).contains "shebangless-ran")
@@ -346,7 +352,7 @@ def ptyResult (cwd prog : String) (args extraEnv : Array String := #[]) (cols : 
   try
     let (pid, master) ← spawnPty cols rows cwd prog args extraEnv
     try
-      let out ← drain master ((← monotonicMs) + 5000) .empty
+      let out ← drain master ((← monotonicMs) + hangMs) .empty
       let status ← reap pid
       return .ok (String.fromUTF8! out, status)
     finally
@@ -454,7 +460,7 @@ def testClosedStdio : IO Unit :=
         IO.Process.output { cmd := app, args := #["--closed-stdio", kind, logPath], setsid := true }
       let mut passed := child.exitCode == 0
       if kind == "detached-ok" then
-        let deadline := (← monotonicMs) + 5000
+        let deadline := (← monotonicMs) + hangMs
         let mut logged := false
         while !logged && (← monotonicMs) < deadline do
           logged ←
@@ -482,7 +488,7 @@ def testDetachedPath : IO Unit :=
       IO.Process.output
           { cmd := (← IO.appPath).toString, args := #["--detached-path-child", logPath],
             cwd := some dir, env := #[("PATH", some bin.toString), ("LINGERTEST", some "child")] }
-    let deadline := (← monotonicMs) + 5000
+    let deadline := (← monotonicMs) + hangMs
     let mut logged := false
     while !logged && (← monotonicMs) < deadline do
       logged ←
@@ -599,7 +605,7 @@ def testDurable : IO Unit :=
     let fifo := (dir / "fifo").toString
     let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
     let flushing ← IO.asTask (fsyncPath fifo) Task.Priority.dedicated
-    let deadline := (← monotonicMs) + 5000
+    let deadline := (← monotonicMs) + hangMs
     while !(← IO.hasFinished flushing) && (← nap deadline 10) do
       pure ()
     let refused ←
@@ -672,7 +678,7 @@ def testDeepCwd : IO Unit := do
       let deep :=
         s!"for i in $(seq 90); do mkdir -p {seg} && cd -P {seg} || exit 1; done; echo deep; cat"
       let (pid, master) ← spawnPty 80 24 dir.toString "sh" #["-c", deep] #[]
-      let out ← drain master ((← monotonicMs) + 5000) .empty
+      let out ← drain master ((← monotonicMs) + hangMs) .empty
       let walked := (String.fromUTF8! out).contains "deep"
       let cwd ← getcwdOf pid
       -- Judged BEFORE the tree is removed. Evaluated after, `isDir` fails for *any*
@@ -700,7 +706,7 @@ def testSignalPipe : IO Unit := do
   let child ← IO.Process.spawn { cmd := "true" }
   discard <| child.wait
   kill (← getpid) 15
-  let deadline := (← monotonicMs) + 5000
+  let deadline := (← monotonicMs) + hangMs
   let mut heard : List UInt8 := []
   while !(heard.contains 0 && heard.contains 15) && (← monotonicMs) < deadline do
     let revs ← poll #[fd] #[POLLIN] 200
@@ -748,12 +754,19 @@ def testWaits : IO Unit := do
       break
     naps := naps + 1
   let ended ← monotonicMs
+  -- a nap with its deadline ahead sleeps, which the loop above, whose deadline load can bring
+  -- before its first nap, need not show
+  let ahead ← monotonicMs
+  let napped ← nap (ahead + hangMs) 7
+  let slept := ahead + 7 ≤ (← monotonicMs)
   check "a wait naps until its deadline, at most once a millisecond, and then gives up"
-      (deadline ≤ ended && 0 < naps && naps ≤ 50)
+      (napped && slept && deadline ≤ ended && naps ≤ 50)
+  -- a nap that slept its step here would last `hangMs`, and a call that does not sleep lasts far
+  -- less than half of it under any load
   let before ← monotonicMs
-  let gaveUp := !(← nap start 7)
+  let gaveUp := !(← nap start hangMs)
   check "a wait whose deadline has passed gives up without sleeping"
-      (gaveUp && (← monotonicMs) < before + 7)
+      (gaveUp && (← monotonicMs) < before + hangMs / 2)
 
 /-- Run every check; the exit code counts the failures. -/
 public def main (args : List String) : IO UInt32 := do

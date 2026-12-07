@@ -68,10 +68,10 @@ def main (args : List String) : IO UInt32 := do
   match args with
   -- Not a suite: the child `Linger.Terminal.Suites.Mediation` runs under its own session's pty, because
   -- the terminal query has to be written to the session's OWN tty and read back from
-  -- it — nothing on this side of the pty can do either. Four argv elements, so it can
+  -- it — nothing on this side of the pty can do either. Five argv elements, so it can
   -- never collide with a one-element suite name.
-  | ["--probe", result, ready, trigger] =>
-    Linger.Terminal.Suites.Mediation.probe result ready trigger
+  | ["--probe", result, ready, trigger, finish] =>
+    Linger.Terminal.Suites.Mediation.probe result ready trigger finish
   | ["--winsize-probe", result] =>
     Linger.Session.Suites.Resume.winsizeProbe result
   | ["--title-probe"] =>

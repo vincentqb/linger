@@ -85,7 +85,7 @@ def malformedServer (socketPath readyPath : String) : IO UInt32 := do
   Os.Shell.setNonblock lfd
   IO.FS.writeFile readyPath "ready"
   let rc ←
-    match ← acceptWithin lfd 5000 with
+    match ← acceptWithin lfd hangMs with
     | none =>
       pure 1
     | some fd =>
@@ -113,7 +113,7 @@ def infoServer (socketPath readyPath mode : String) : IO UInt32 := do
     for _ in [:2] do
       let some fd ← acceptWithin lfd hangMs | return 1
       try
-        let ready ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat patienceMs)
+        let ready ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat hangMs)
         if ready[0]! == 0 then
           return 1
         let _ ← Os.Shell.read fd 65536
@@ -126,7 +126,9 @@ def infoServer (socketPath readyPath mode : String) : IO UInt32 := do
             | "eof" =>
               pure ()
             | "timeout" =>
-              IO.sleep 2400
+              -- silent until the client gives up and closes, as a hung daemon is: one that
+              -- waited on would outlast the hang guard of the listing that asked it
+              let _ ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat outlastMs)
             | "refused" =>
               Linger.Session.Shell.Client.sendMsg fd (.err "info refused\x1b[31m".toUTF8.toList)
             | "malformed" =>
@@ -190,11 +192,11 @@ private def checkInfo (e : Env) (mode : String) (failed : Bool) : IO Unit := do
         { cmd := self.toString, args := #["--info-server", socketPath, readyPath, mode],
           stdout := .null, stderr := .piped }
   try
-    unless (← waitFor patienceMs (System.FilePath.pathExists readyPath)) do
+    unless (← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath)) do
       throw (IO.userError s!"{mode} info server did not become ready")
-    let (rc, out, err) ← e.cli #["ls", name, "--porcelain"]
-    let (lrc, listing, _) ← e.cli #["ls", "--porcelain"]
-    let serverRc ← waitProcess server hangMs
+    let (rc, out, err) := (← e.cliTimeout #["ls", name, "--porcelain"]).getD (1, "", "hung")
+    let (lrc, listing, _) := (← e.cliTimeout #["ls", "--porcelain"]).getD (1, "", "hung")
+    let serverRc ← awaitProcess server s!"the {mode} info server to end"
     let recs := records listing
     let named := records out
     let pathKept ← System.FilePath.pathExists socketPath
@@ -245,7 +247,7 @@ private def startChecks (e : Env) : IO Unit := do
   let (rc, err) ←
     startIn e work #[("CANARY", none), ("MARK", some "m1")]
         #["st1", "/bin/sh", "-c", "pwd; env; printf '%s\\n' \"$1\"; sleep 30", "sh", "$(touch t)"]
-  let shown ← waitFor 4000 (return has (← e.out #["capture", "--history", "st1"]) "$(touch t)")
+  let shown ← e.awaitCapture "st1" "$(touch t)"
   let history ← e.out #["capture", "--history", "st1"]
   expect
       (rc == 0 && err.isEmpty && shown && has history work && has history "MARK=m1" &&
@@ -375,7 +377,7 @@ private def cleanChecks (e : Env) : IO Unit := do
   let output ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
   let errors ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
   let rc ← waitOrKill child hangMs
-  let released ← waitFor patienceMs (IO.hasFinished output)
+  let released ← await "the parent's output to end" (IO.hasFinished output)
   let fixture ← readText s!"{out}.parent"
   let mut why := ""
   if ← IO.hasFinished errors then
@@ -387,7 +389,7 @@ private def cleanChecks (e : Env) : IO Unit := do
   expect released
       "the daemon holds no descriptor of the command that started it: that command's output ends \
         once start returns"
-  let shown ← waitFor patienceMs (System.FilePath.pathExists out)
+  let shown ← await s!"{out} to exist" (System.FilePath.pathExists out)
   let saw ← readText out
   let probeClear := shown && reported saw "open" == some ""
   let interrupts := shown && reported saw "int" == some "9"
@@ -396,7 +398,8 @@ private def cleanChecks (e : Env) : IO Unit := do
   -- the program's state once it is `sleep`, which changes none of it
   let slept ←
     if measured then
-      waitFor patienceMs (return (← readText s!"{entry}/cmdline").startsWith "sleep")
+      await "the session's program to be `sleep`"
+          (return (← readText s!"{entry}/cmdline").startsWith "sleep")
     else
       pure false
   let status ←
@@ -429,7 +432,7 @@ private def cleanChecks (e : Env) : IO Unit := do
       s!"the session's program starts with no signal ignored or blocked: SIGINT reaches it \
         ({oneLine saw}; {masks})"
   e.killAll #["fresh"]
-  discard <| waitFor patienceMs (IO.hasFinished output)
+  discard <| await "the parent's output to end" (IO.hasFinished output)
 
 /-- An ended session is a result: it stays listed with how its program ended and what it left on
 the screen, `start` refuses its name, and `kill` discards it, after which `wait` still answers
@@ -442,7 +445,7 @@ private def endedChecks (e : Env) : IO Unit := do
   let (badRc, _) ← startIn e work #[] #["end-bad", "/bin/sh", "-c", "echo FAILED-$((6*7)); exit 3"]
   let (sigRc, _) ← startIn e work #[] #["end-sig", "/bin/sh", "-c", "kill -TERM $$"]
   let ended ←
-    waitFor 5000 do
+    await "end-ok, end-bad and end-sig to be listed as ended" do
         return (← e.state "end-ok") == .exitedOk && (← e.state "end-bad") == .exitedBad &&
             (← e.state "end-sig") == .exitedBad
   expect
@@ -518,13 +521,15 @@ private def rawChecks (e : Env) : IO Unit := do
     e.cli
         #["start", "raw", "/bin/sh", "-c", "stty raw -echo; printf ready; exec cat > \"$1\"", "sh",
           file]
-  let ready ← waitFor patienceMs (return has (← e.out #["capture", "raw"]) "ready")
+  let ready ←
+    await "capture of raw to show ready" (return has (← e.out #["capture", "raw"]) "ready")
   let every := (List.range 256).map UInt8.ofNat
   let payload := ByteArray.mk (every ++ every.reverse).toArray
   let sent ← sendBytes e "raw" payload
   let readBack : IO ByteArray := do
     return ((← (IO.FS.readBinFile file).toBaseIO).toOption).getD ByteArray.empty
-  let arrived ← waitFor patienceMs (return (← readBack).size ≥ payload.size)
+  let arrived ←
+    await s!"the raw program to read {payload.size} bytes" (return (← readBack).size ≥ payload.size)
   let got := (← readBack).toList
   let differs :=
     ((got.zip payload.toList).findIdx? fun (a, b) => a != b).getD (min got.length payload.size)
@@ -548,21 +553,34 @@ a session from such a command). `scripts/verify.sh` still refuses that environme
 processes the suites start themselves: see its "SIGINT must be deliverable" check, which holds
 the probe, the measurement and the reasoning. -/
 private def cookedChecks (e : Env) (name : String) : IO Unit := do
-  let _ ← e.typeIn name #["sh -c 'echo RUN\"\"NING-NOW; sleep 100'"]
-  expect
-      (←
-        waitFor 5000
-            (do
-              return has (← e.out #["capture", name]) "RUNNING-NOW"))
-      "send - the foreground child is up (the ^C below has something to interrupt)"
+  let _ ← e.typeIn name #["sh -c 'echo RUN\"\"NING-NOW $$; exec sleep 100'"]
+  -- the child announces its pid, a whole line, which the typed line, `$$` unexpanded, never shows
+  let announced : IO (Option UInt32) := do
+    match (← e.out #["capture", name]).splitOn "RUNNING-NOW " with
+    | _ :: rest :: _ =>
+      let digits := rest.toList.takeWhile Char.isDigit
+      if (rest.toList.drop digits.length).head? == some '\n' then
+        return (String.ofList digits).toNat?.map UInt32.ofNat
+      return none
+    | _ =>
+      return none
+  let up ←
+    await s!"a capture of {name} to show RUNNING-NOW and its pid" (return (← announced).isSome)
+  expect up "send - the foreground child is up (the ^C below has something to interrupt)"
   let _ ← sendStdin e name "\x03"
-  IO.sleep 500
+  -- the line typed next waits for the shell, which reads it once the child it waits for ended
+  let interrupted ←
+    match ← announced with
+    | some pid =>
+      await s!"the foreground child {pid} of {name} to end on ^C" (hasEnded pid)
+    | none =>
+      pure false
   let _ ← e.typeIn name #["echo", "INTER\"\"RUPTED-OK"]
   expect
-      (←
-        waitFor 5000
-            (do
-              return has (← e.out #["capture", name]) "INTERRUPTED-OK"))
+      (interrupted &&
+        (←
+          await s!"a capture of {name} to show INTERRUPTED-OK"
+              (return has (← e.out #["capture", name]) "INTERRUPTED-OK")))
       "send - carries ^C to a cooked terminal, whose line discipline interrupts the foreground \
         child, and the shell comes back"
 
@@ -581,7 +599,6 @@ def run : IO UInt32 :=
     checkInfo e "empty" false
     -- ── info ──────────────────────────────────────────────────────────────────
     let _ ← e.typeIn "ag" #["true"] -- upsert a headless session (default shell)
-    IO.sleep 1500
     let fresh := Linger.Session.bootVt none
     expect
         ((← e.info "ag" "cols") == some (toString fresh.colCount) &&
@@ -594,7 +611,8 @@ def run : IO UInt32 :=
     -- outseq moves when output happens — the change cursor
     let before := (num (← e.info "ag" "outseq")).getD 0
     let _ ← e.typeIn "ag" #["echo", "MOVED"]
-    expect (← waitFor 4000 (return (num (← e.info "ag" "outseq")).getD 0 > before))
+    expect
+        (← await "the outseq of ag to grow" (return (num (← e.info "ag" "outseq")).getD 0 > before))
         "outseq increases after output"
     -- geometry follows an attached terminal. `Env.spawn` sets the winsize before
     -- exec, so the client's own startup `winsizeGet` already reads the size this
@@ -604,7 +622,7 @@ def run : IO UInt32 :=
     let cl ← e.spawn #["attach", "ag"] attCols attRows
     expect
         (←
-          waitFor 4000 do
+          await s!"ag to take {attCols}x{attRows}" do
               return (← e.info "ag" "cols") == some (toString attCols) &&
                   (← e.info "ag" "rows") == some (toString attRows))
         "info reflects the attached terminal size"
@@ -623,11 +641,11 @@ def run : IO UInt32 :=
       IO.Process.spawn
           { cmd := self.toString, args := #["--malformed-server", badPath, badReady],
             stdout := .null, stderr := .piped }
-    unless (← waitFor 5000 (System.FilePath.pathExists badReady)) do
+    unless (← awaitPath badReady) do
       throw (IO.userError "malformed-frame server did not become ready")
     let (mrc, _, merr) ← e.cli #["detach", "malformed"]
-    let serverRc ← badServer.wait
-    expect (serverRc == 0 && mrc == 1 && has merr "invalid response")
+    let serverRc ← awaitProcess badServer "the malformed-frame server to end"
+    expect (serverRc == some 0 && mrc == 1 && has merr "invalid response")
         "a malformed daemon response exits 1"
     -- ── capture ───────────────────────────────────────────────────────────────
     let _ ← e.typeIn "ag" #["echo", "CAPTURED-MARKER"]
@@ -635,7 +653,7 @@ def run : IO UInt32 :=
     -- again, so the capture below sees everything it printed. `--history` leaves
     -- attention alone for the seen check.
     let _ ←
-      waitFor 4000
+      await "a capture of ag to show CAPTURED-MARKER and then a prompt"
           (return outputThenPrompt (← e.out #["capture", "--history", "ag"]) "CAPTURED-MARKER")
     let (capRc, capOut, _) ← e.cli #["capture", "ag"]
     let lines := capOut.splitOn "\n"
@@ -650,13 +668,13 @@ def run : IO UInt32 :=
           num (← e.info "ag" "behind") == some 0)
         "capture marks the session seen"
     let _ ← e.typeIn "ag" #["seq", "100"]
-    expect (← waitFor 4000 (return (← e.info "ag" "unseen") == some (toString true)))
+    expect (← await "ag to read unseen" (return (← e.info "ag" "unseen") == some (toString true)))
         "output after a capture reads unseen again"
     -- capture is the screen, not the transcript: flood past one screen and the
     -- capture stays `rows` lines while history grows beyond it
     let _ ← e.typeIn "ag" #["seq", "1", "60"]
     let _ ←
-      waitFor 4000 do
+      await s!"the history of ag to outgrow {rows} rows" do
           return ((← e.out #["capture", "--history", "ag"]).splitOn "\n").length > rows + 1
     let cap2 := (← e.out #["capture", "ag"]).splitOn "\n"
     let hist := (← e.out #["capture", "--history", "ag"]).splitOn "\n"
@@ -672,9 +690,8 @@ def run : IO UInt32 :=
     expect
         (src == 0 &&
           (←
-            waitFor 4000
-                (do
-                  return has (← e.out #["capture", "ag"]) "GOT-42")))
+            await "a capture of ag to show GOT-42"
+                (return has (← e.out #["capture", "ag"]) "GOT-42")))
         "send - delivers bytes verbatim (newline included: it ran)"
     cookedChecks e "ag"
     expect ((← sendStdin e "ag" "") == 0) "send - with empty stdin exits 0"
@@ -687,16 +704,21 @@ def run : IO UInt32 :=
           { cmd := e.bin, args := #["send", "send-lost", "-"], env := e.procEnv, stdin := .piped,
             stdout := .null, stderr := .piped }
     let (senderIn, sender) ← sender0.takeStdin
-    IO.sleep 400
+    -- connected once what it sent shows: the terminal echoes it, the program reading nothing
+    senderIn.putStr "send-lost-mark"
+    senderIn.flush
+    let connected ←
+      await "a capture of send-lost to show send-lost-mark"
+          (return has (← e.out #["capture", "send-lost"]) "send-lost-mark")
     unless (← e.crashDaemon "send-lost") do
       throw (IO.userError "send-lost daemon did not crash")
-    let senderCode ← waitOrKill sender 3000
+    let senderCode ← awaitProcess sender "the send to send-lost to end"
     try
       senderIn.flush
     catch _ =>
       pure ()
     let senderErr ← sender.stderr.readToEnd
-    expect (senderCode == some 1 && has senderErr "connection lost")
+    expect (connected && senderCode == some 1 && has senderErr "connection lost")
         "send - exits 1 when the daemon dies while stdin is idle"
     e.killAll #["ag"]
     -- Text longer than one frame may carry: three words of 100 KiB, each within an argument's
@@ -706,13 +728,15 @@ def run : IO UInt32 :=
       e.cli
           #["start", "bulk", "/bin/sh", "-c", "stty raw -echo; printf ready; exec cat > \"$1\"",
             "sh", bulkFile]
-    let bulkReady ← waitFor patienceMs (return has (← e.out #["capture", "bulk"]) "ready")
+    let bulkReady ←
+      await "a capture of bulk to show ready" (return has (← e.out #["capture", "bulk"]) "ready")
     let bulkWords := ['a', 'b', 'c'].map fun c => String.ofList (List.replicate 102400 c)
     let bulk := (String.intercalate " " bulkWords).toUTF8
     let (bulkRc, _, bulkErr) ← e.cli (#["send", "bulk"] ++ bulkWords.toArray)
     let readBulk : IO ByteArray := do
       return ((← (IO.FS.readBinFile bulkFile).toBaseIO).toOption).getD ByteArray.empty
-    let arrived ← waitFor patienceMs (return (← readBulk).size ≥ bulk.size)
+    let arrived ←
+      await s!"the program of bulk to read {bulk.size} bytes" (return (← readBulk).size ≥ bulk.size)
     let bulkWhy := if bulkErr.isEmpty then "" else s!", {bulkErr.trimAscii}"
     expect (bulkReady && bulkRc == 0 && arrived && (← readBulk) == bulk)
         s!"send of {bulk.size} bytes, more than one frame carries, reaches the program whole and \
@@ -727,7 +751,7 @@ def run : IO UInt32 :=
     expect
         (rrc == 0 &&
           (←
-            waitFor 4000 do
+            await s!"rz to take {rzCols}x{rzRows}" do
                 return (← e.info "rz" "cols") == some (toString rzCols) &&
                     (← e.info "rz" "rows") == some (toString rzRows)))
         "control resize applies to a detached session"
@@ -735,14 +759,17 @@ def run : IO UInt32 :=
     -- `stty size` prints rows then cols, so the expected string is built from the
     -- two numbers above rather than being a third copy of them.
     let _ ← e.typeIn "rz" #["stty", "size"]
-    expect (← waitFor 4000 (return has (← e.out #["capture", "rz"]) s!"{rzRows} {rzCols}"))
+    expect
+        (←
+          await s!"a capture of rz to show {rzRows} {rzCols}"
+              (return has (← e.out #["capture", "rz"]) s!"{rzRows} {rzCols}"))
         "the child observes the new winsize (stty size: 40 120)"
     -- an attached client owns the size: refused, loudly, and nothing moves
     let ownCols : UInt32 := 80
     let ownRows : UInt32 := 24
     let owner ← e.spawn #["attach", "rz"] ownCols ownRows
     let _ ←
-      waitFor 4000 do
+      await s!"rz to count 1 client and take {ownCols} columns" do
           return (← e.info "rz" "clients") == some "1" &&
               (← e.info "rz" "cols") == some (toString ownCols)
     let newCols : UInt32 := 90
@@ -752,7 +779,11 @@ def run : IO UInt32 :=
     expect ((← e.info "rz" "cols") == some (toString ownCols)) "a refused resize moved nothing"
     owner.bye
     let (arc, _, _) ← e.cli #["resize", "rz", toString newCols, toString newRows]
-    expect (arc == 0 && (← waitFor 4000 (return (← e.info "rz" "cols") == some (toString newCols))))
+    expect
+        (arc == 0 &&
+          (←
+            await s!"rz to take {newCols} columns"
+                (return (← e.info "rz" "cols") == some (toString newCols))))
         "resize applies again once the client detached"
     -- client-side validation accepts exactly `clampDim`'s range. Both probes are
     -- the boundary itself: 0 is the largest rejected value below the range, and
@@ -770,7 +801,7 @@ def run : IO UInt32 :=
     for (kind, shell) in [("empty", some ""), ("unset", none)] do
       let name := s!"shell-{kind}"
       let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", "exit 0"]
-      let ended ← waitFor 5000 (return (← e.state name) == .exitedOk)
+      let ended ← await s!"{name} to be listed as ended" (return (← e.state name) == .exitedOk)
       let resumed ←
         IO.Process.output
             { cmd := e.bin, args := #["resume", name],
@@ -779,9 +810,8 @@ def run : IO UInt32 :=
       expect
           (startRc == 0 && ended && resumed.exitCode == 0 && sendRc == 0 &&
             (←
-              waitFor 5000
-                  (do
-                    return has (← e.out #["capture", name]) s!"{kind}-shell-42")))
+              await s!"a capture of {name} to show {kind}-shell-42"
+                  (return has (← e.out #["capture", name]) s!"{kind}-shell-42")))
           s!"an {kind} SHELL still resumes a session running the default shell \
             ({startRc}, {resumed.exitCode}, {sendRc})"
       e.killAll #[name]

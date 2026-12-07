@@ -57,9 +57,11 @@ private def holdLocks (e : Env) (name : String) : IO (IO Unit) := do
 locks, as an offline reader does, while four `start`s of it race reads and listings, which try its
 locks, and then deletes the lock files holding them, as a holder that no record names does, and
 lets them go while more reads race the starts' daemons. It gives how many starts took the name
-while it held the locks, how many daemons logged that they found the locks held, and how many
-starts took the name in all. -/
-private def startRace (e : Env) (name : String) : IO (Nat × Nat × Nat) := do
+while it held the locks, how many daemons logged that they found the locks held, how many of the
+racing starts took the name in all, and whether one more start, once they ended, took it: a
+racing start waits for the locks only until its deadline, which load can bring before they go,
+and then the name is still to be had. -/
+private def startRace (e : Env) (name : String) : IO (Nat × Nat × Nat × Bool) := do
   let spawn := fun (args : Array String) =>
     IO.Process.spawn
       { cmd := e.bin, args, env := e.procEnv, stdin := .null, stdout := .null, stderr := .null }
@@ -86,7 +88,7 @@ private def startRace (e : Env) (name : String) : IO (Nat × Nat × Nat) := do
     -- starting daemon waits for the locks, so that one still waits when they go
     let first ← IO.mkRef (none : Option Nat)
     let _ ←
-      waitFor patienceMs do
+      await "the starts to find the name's locks held" do
           let now ← monotonicMs
           let count ← waiting
           if count > 0 && (← first.get).isNone then
@@ -109,7 +111,8 @@ private def startRace (e : Env) (name : String) : IO (Nat × Nat × Nat) := do
           k.wait
       if code == 0 then
         started := started + 1
-    return (takenHeld, waited, started)
+    let (afterRc, _, _) ← e.cli #["start", name, "/bin/sh"]
+    return (takenHeld, waited, started, afterRc == 0)
   finally
     release
 
@@ -119,15 +122,16 @@ private def playedFields : String := "pid\t1\ncreated\t0\ncmd\tplayed\n"
 
 /-- Play, on the connection `fd`, the daemon of the session that holds a name, as `kill` meets
 it: answer each `info` with `playedFields`, until the request to end the session arrives, the
-connection closes or `ms` pass; whether the request arrived. -/
-private def playDaemon (fd : UInt32) (ms : Nat) : IO Bool := do
+connection closes or the hang guard expires, which it reports (`hung`); whether the request
+arrived. -/
+private def playDaemon (fd : UInt32) : IO Bool := do
   let send (m : Linger.Session.Wire.Msg) : IO Unit := do
     -- a peer that has its answer may close before the last write
     try
       Linger.Session.Shell.Client.sendMsg fd m
     catch _ =>
       pure ()
-  let deadline := (← monotonicMs) + ms
+  let deadline := (← monotonicMs) + hangMs
   let mut dec : Linger.Session.Wire.Decoder := {}
   while (← monotonicMs) < deadline do
     let revs ← poll #[fd] #[POLLIN] 100
@@ -150,6 +154,7 @@ private def playDaemon (fd : UInt32) (ms : Nat) : IO Bool := do
         return true
       | _ =>
         pure ()
+  hung "the request to end the played session"
   return false
 
 /-- A session this check plays: it holds the name's locks (`holdLocks`) and listens on its
@@ -194,9 +199,11 @@ private def play (e : Env) (name : String) : IO Played := do
 the session arrives, then run `taken`, and close the connection as a daemon that takes the request
 does: whether the request arrived. -/
 private def Played.serveKill (p : Played) (taken : IO Unit) : IO Bool := do
-  let some fd ← acceptWithin p.listener patienceMs | return false
+  let some fd ← acceptWithin p.listener hangMs |
+    hung "kill to reach the played daemon"
+    return false
   try
-    let asked ← playDaemon fd patienceMs
+    let asked ← playDaemon fd
     if asked then
       taken
     return asked
@@ -227,7 +234,7 @@ private def killChecks (e : Env) : IO Unit := do
     let asked ←
       newer.serveKill do
           signalByName newer.killer.pid "STOP"
-          paused.set (← waitFor patienceMs (stopped newer.killer.pid))
+          paused.set (← await "the kill, sent SIGSTOP, to stop" (stopped newer.killer.pid))
     newer.stopListening
     newer.release
     let (startRc, _, _) ← e.cli #["start", "kill-newer", "/bin/sh"]
@@ -261,10 +268,12 @@ private def killChecks (e : Env) : IO Unit := do
           break
         if let some fd← acceptWithin asked.listener 100 then
           try
-            discard <| playDaemon fd patienceMs
+            discard <| playDaemon fd
             answered.modify (· + 1)
           finally
             close fd
+      if askedCode.isNone then
+        hung "kill of kill-asked to give up"
       let askedSaid ←
         if askedCode.isSome then
           asked.killer.stderr.readToEnd
@@ -320,7 +329,7 @@ private def lockChecks (e : Env) : IO Unit := do
   let _ ← e.typeIn "ended" #["true"]
   let (endRc, _, _) ← e.cli #["kill", "ended"]
   let ended ←
-    waitFor 3000 do
+    await "ended's socket to go" do
         return !(← System.FilePath.pathExists s!"{e.dir}/ended.sock")
   let _ ← e.cli #["ls", "--porcelain"]
   expect
@@ -359,7 +368,7 @@ private def lockChecks (e : Env) : IO Unit := do
   let renamedEnded ←
     match renamedDaemon with
     | some pid =>
-      waitFor 5000 (return !(← alive pid))
+      await s!"the daemon {pid} of renamed2 to end" (hasEnded pid)
     | none =>
       pure false
   expect
@@ -367,21 +376,24 @@ private def lockChecks (e : Env) : IO Unit := do
       "a renamed session ends by its new name, and its daemon ends with it"
   -- A name has one owner at a time, whatever deletes its lock files (`startRace`): no start
   -- takes the name while another process holds its locks, and once their holder deletes their
-  -- files and lets them go, exactly one does. No racer ends a session, so a start that took the
-  -- name while the locks were held, or a second one, would be a second owner at once. A `kill`
-  -- among the racers could end the first owner within the round, and a later start would then
-  -- take the name after it: two starts that took it, one owner after another, which counting
-  -- them cannot tell from two at once.
+  -- files and lets them go, exactly one start does: a racing one, or, when load brought every
+  -- racer's deadline before the locks went, the next. No racer ends a session, so a start that
+  -- took the name while the locks were held, or a second one, would be a second owner at once. A
+  -- `kill` among the racers could end the first owner within the round, and a later start would
+  -- then take the name after it: two starts that took it, one owner after another, which
+  -- counting them cannot tell from two at once.
   IO.FS.createDirAll s!"{e.dir}/.locks"
-  let mut rounds : List (Nat × Nat × Nat) := []
+  let mut rounds : List (Nat × Nat × Nat × Bool) := []
   for round in [0:4] do
     rounds := rounds ++ [← startRace e s!"race{round}"]
     let _ ← e.cli #["kill", s!"race{round}"]
   expect
-      (rounds.all fun (takenHeld, waited, started) => takenHeld == 0 && waited > 0 && started == 1)
+      (rounds.all fun (takenHeld, waited, started, after) =>
+        takenHeld == 0 && waited > 0 && started + (if after then 1 else 0) == 1)
       s!"no start takes a name while another process holds its locks, and once their holder \
-        deletes their files and lets them go exactly one does, whatever reads race (taken while \
-        held, daemons that waited, taken): {rounds}"
+        deletes their files and lets them go exactly one does, a racing one or the next, whatever \
+        reads race (taken while held, daemons that waited, taken by the race, taken after it): \
+        {rounds}"
 
 /-- The identity suite: exact command targets and exclusive ownership of sockets and saved
 state. -/
@@ -441,7 +453,7 @@ def run : IO UInt32 :=
       let host := Linger.Target.Name.sanitize (← gethostname)
       let checkpoint := s!"{e.dir}/state/linger/{host}/work.ckpt"
       let (firstRc, _, _) ← e.typeInEnv (splitEnv e 1) "work" #["true"]
-      let saved ← waitFor 3000 (System.FilePath.pathExists checkpoint)
+      let saved ← awaitPath checkpoint
       let first := records (← e.cliEnv (splitEnv e 1) #["ls", "work", "--porcelain"]).2.1
       let firstPid := first.find? (·.1 == "pid")
       expect (firstRc == 0 && saved && firstPid.isSome)
@@ -457,6 +469,8 @@ def run : IO UInt32 :=
             (records otherListing).contains ("status", Linger.Display.Status.name .unknown))
           "listing does not offer another runtime's owned checkpoint as resumable"
       let (otherKillRc, _, _) ← e.cliEnv (splitEnv e 2) #["kill", "work"]
+      -- a negative window: a deletion the refused kill set off would show within it, and load
+      -- can only hide one
       IO.sleep 250
       let firstAfter := records (← e.cliEnv (splitEnv e 1) #["ls", "work", "--porcelain"]).2.1
       expect
@@ -475,7 +489,7 @@ def run : IO UInt32 :=
           "ending an independent namesake leaves the original session intact"
       let _ ← e.cliEnv (splitEnv e 1) #["kill", "work"]
       let released ←
-        waitFor 3000 do
+        await "the first runtime's work socket to go" do
             return !(← System.FilePath.pathExists s!"{e.dir}/r1/linger/work.sock")
       let (handoffRc, _, _) ← e.typeInEnv (splitEnv e 2) "work" #["true"]
       let successor := records (← e.cliEnv (splitEnv e 2) #["ls", "work", "--porcelain"]).2.1
@@ -490,7 +504,7 @@ def run : IO UInt32 :=
         pure ()
       let _ ← e.cliEnv (isolatedEnv e) #["kill", "work"]
       let _ ←
-        waitFor 3000 do
+        await "the identity suite's sockets to go" do
             return !(← System.FilePath.pathExists s!"{e.dir}/a_b.sock") &&
                 !(← System.FilePath.pathExists s!"{e.dir}/r1/linger/work.sock") &&
                 !(← System.FilePath.pathExists s!"{e.dir}/r2/linger/work.sock") &&

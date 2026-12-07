@@ -131,8 +131,8 @@ private def receive (c : Client) (seen : IO.Ref Receiver) (ms : Nat := 100) : IO
   seen.modify fun s => { vt := s.vt.feed bytes.toList, bytes := s.bytes ++ bytes }
 
 private def awaitOutput (c : Client) (seen : IO.Ref Receiver) (p : Receiver → Bool)
-    (ms : Nat := patienceMs) :
-    IO Bool := waitFor ms do
+    (what := "the attached client's output a check waits for") : IO Bool :=
+  await what do
     receive c seen
     return p (← seen.get)
 
@@ -145,7 +145,7 @@ private def startProbe (e : Env) (name : String) : IO Bool := do
   let self ← IO.appPath
   let (code, _, _) ← e.cli #["start", name, self.toString, "--title-probe"]
   let ready ←
-    waitFor patienceMs do
+    await s!"a capture of {name} to show TITLE-READY" do
         return has (← e.out #["capture", name]) "TITLE-READY"
   return code == 0 && ready
 
@@ -184,7 +184,7 @@ private def attention (e : Env) (unread : Bool) : IO Bool := do
   let args := if unread then #["send", "title-other", "p"] else #["capture", "title-other"]
   let (code, _, _) ← e.cli args
   let settled ←
-    waitFor patienceMs do
+    await s!"title-other to read {if unread then "unread" else "seen"}" do
         return (← e.attention "title-other") == (if unread then .unread else .none)
   return code == 0 && settled
 
@@ -262,7 +262,7 @@ private def sampleCase (base : Env) : IO Unit := do
     let seen ← IO.mkRef ({} : Receiver)
     try
       let initial ← awaitOutput c seen (titled "")
-      let blocked ← waitFor patienceMs (return (← count "sample-count") == 1)
+      let blocked ← await "one title sample to start" (return (← count "sample-count") == 1)
       let responsive ← ping c seen
       expect
           (ready && initial && blocked && responsive && (← count "sample-finished") == 0 &&
@@ -281,21 +281,24 @@ private def sampleCase (base : Env) : IO Unit := do
       -- Hold the next sample, then detach while it is outstanding.
       IO.FS.removeFile s!"{e.dir}/release-valid"
       let outstanding ←
-        waitFor patienceMs do
+        await "a title sample to start and not finish" do
             return (← count "sample-count") > (← count "sample-finished")
       let held ← count "sample-count"
       let detachStart := (← seen.get).bytes.size
       c.detach
       let cleared ← awaitOutput c seen (titleIs "")
-      let released ← waitFor patienceMs (return (← e.info name "clients") == some "0")
+      let released ←
+        await s!"{name} to count 0 clients" (return (← e.info name "clients") == some "0")
+      -- negative window: a client that did not wait for its held sample would have exited by
+      -- now; load can only make the window miss it
       let joining := (← c.reap 300) == -1
       IO.FS.writeFile s!"{e.dir}/release-valid" ""
-      let code ← c.reap patienceMs
+      let code ← c.awaitExit
       let handedBack := hasBytes (since (← seen.get) detachStart) Terminal.Render.leaveAnsi
       let before := (← e.info name "outseq").bind (·.toNat?)
       let (sendCode, _, _) ← e.cli #["send", name, "p"]
       let survived ←
-        waitFor patienceMs do
+        await s!"{name} to print TITLE-PONG after the send" do
             let after := (← e.info name "outseq").bind (·.toNat?)
             return before.isSome && after.getD 0 > before.getD 0 &&
                 has (← e.out #["capture", name]) "TITLE-PONG"
@@ -372,13 +375,13 @@ def run (binary : Option String := none) : IO UInt32 :=
               !s.vt.atBoundary && hasText (since s detachStart) "\x1bPtitle-probe"
         c.detach
         let cleared ← awaitOutput c seen (titleIs "")
-        let exited ← c.reap patienceMs
+        let exited ← c.awaitExit
         expect (openCode == 0 && incomplete && cleared && exited == 0)
             "detach clears the title at a complete boundary and exits promptly"
         let (finishCode, _, _) ← e.cli #["send", "title-main", "D"]
         let (pingCode, _, _) ← e.cli #["send", "title-main", "p"]
         let answered ←
-          waitFor patienceMs do
+          await "a capture of title-main to show TITLE-PONG" do
               return has (← e.out #["capture", "title-main"]) "TITLE-PONG"
         expect
             (finishCode == 0 && pingCode == 0 && answered &&

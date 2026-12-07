@@ -152,7 +152,7 @@ private def unseenChecks (e : Env) : IO Unit := do
   let shown ← looker.awaitNeedle "exit 37"
   looker.detach
   let told ← drainStr looker.fd hangMs
-  let lookerRc ← looker.reap patienceMs
+  let lookerRc ← looker.awaitExit
   looker.bye (sendDetach := false)
   let (afterRc, _, _) ← e.cli #["wait", "w5"]
   expect
@@ -172,13 +172,13 @@ reaches the client live, and a reattach's repaint sets it again. -/
 private def shapeChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let bar : List UInt8 := [0x1B, 0x5B, 0x36, 0x20, 0x71]
   let s1 ← e.spawn #["attach", "shape"] cols rows
-  let _ ← waitFor 4000 (return (← e.info "shape" "clients") == some "1")
+  let _ ← e.awaitClients "shape" 1
   s1.type "printf '\\033[6 q'; echo bar-$((40+2))\r"
   let live ← IO.mkRef ByteArray.empty
   let barred ← s1.awaitText live (hasText · "bar-42")
   s1.detach
   let _ ← s1.awaitText live (hasBytes · Terminal.Render.leaveAnsi)
-  let _ ← s1.reap 2000
+  let _ ← s1.awaitExit "the detached client of shape to exit"
   s1.bye (sendDetach := false)
   let s2 ← e.spawn #["attach", "shape"] cols rows
   let burst ← IO.mkRef ByteArray.empty
@@ -188,26 +188,26 @@ private def shapeChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   s2.bye
   e.killAll #["shape"]
 
-/-- Whether the job whose pid a shell wrote to `path` ends within `patienceMs`: the jobs these
+/-- Whether the job whose pid a shell wrote to `path` ends, under the hang guard: the jobs these
 checks start sleep far longer, so one that was left running cannot pass, however fast the host.
-A job that outlives that is ended here, so a failed check leaves nothing running. -/
+A job that outlives the guard is ended here, so a failed check leaves nothing running. -/
 private def jobEnds (path : String) : IO Bool := do
   let pidIn : IO (Option UInt32) := do
     try
       return ((← IO.FS.readFile path).trimAscii.toString.toNat?).map UInt32.ofNat
     catch _ =>
       return none
-  unless ← waitFor patienceMs (return (← pidIn).isSome) do
+  unless ← await s!"{path} to hold a pid" (return (← pidIn).isSome) do
     return false
   let some job ← pidIn | return false
-  let ended ← waitFor patienceMs (return !(← Os.Shell.alive job))
-  unless ended do
+  let gone ← await s!"process {job} to end" (hasEnded job)
+  unless gone do
     Os.Shell.kill job 9
-  return ended
+  return gone
 
 /-- The pid a shell wrote to `path`, once it has. -/
 private def pidAt (path : String) : IO (Option UInt32) := do
-  unless ← waitFor patienceMs (System.FilePath.pathExists s!"{path}.done") do
+  unless ← await s!"{path}.done to exist" (System.FilePath.pathExists s!"{path}.done") do
     return none
   return ((← IO.FS.readFile path).trimAscii.toString.toNat?).map UInt32.ofNat
 
@@ -236,24 +236,22 @@ private def groupChecks (e : Env) : IO Unit := do
                     args := #["-o", "pgid=", "-p", toString pid] }).stdout.trimAscii.toString
   let killStart ← Os.Shell.monotonicMs
   let killing ← IO.asTask (e.cli #["kill", "wg"]) Task.Priority.dedicated
-  -- the stubborn job outlives the first signal: it has not ended by half the grace
+  -- the stubborn job outlives the first signal: no look that ended before half the grace since
+  -- the kill began, before which no SIGKILL can come, saw it end
   let stubbornAtHalf ←
     match jobs[2]? with
     | some (some pid) =>
       do
-        let ended ← waitFor (Linger.Session.Stop.grace / 2) (return !(← Os.Shell.alive pid))
-        pure !ended
+        pure !(← observedBy (killStart + Linger.Session.Stop.grace / 2) (hasEnded pid))
     | _ =>
       pure false
   let (killRc, _, _) ← IO.ofExcept (← IO.wait killing)
+  -- the kill has returned, so every job has ended, exited if not yet reaped
   let allGone ←
-    waitFor
-        (Linger.Session.Stop.grace + 1000 -
-          min (Linger.Session.Stop.grace + 1000) ((← Os.Shell.monotonicMs) - killStart))
-        (jobs.allM fun job =>
-          match job with
-          | some pid => return !(← Os.Shell.alive pid)
-          | none => return true)
+    jobs.allM fun job =>
+        match job with
+        | some pid => hasEnded pid
+        | none => return true
   for job in jobs do
     if let some pid := job then
       if ← Os.Shell.alive pid then
@@ -267,10 +265,11 @@ private def groupChecks (e : Env) : IO Unit := do
   let (_, _, _) ← e.cli #["start", "wx", "/bin/sh", s!"{dir}/exit.sh"]
   let left ← pidAt s!"{dir}/left"
   let (exitRc, _, _) ← e.cli #["wait", "wx"]
+  -- the wait has returned, so the job has ended, exited if not yet reaped
   let leftGone ←
     match left with
     | some pid =>
-      waitFor 200 (return !(← Os.Shell.alive pid))
+      hasEnded pid
     | none =>
       pure false
   if let some pid := left then
@@ -294,19 +293,25 @@ def focusChecks (e : Env) : IO Unit := do
     "stty -icanon -echo min 1; printf \"$1\"; printf ready; exec dd bs=1 of=\"$2\" 2>/dev/null"
   let startProbe : String → String → IO Unit := fun name enable => do
     let _ ← e.cli #["start", name, "/bin/sh", "-c", script, "sh", enable, inputOf name]
-  let readyIn : String → IO Bool := fun name =>
-    waitFor 5000 (return has (← e.out #["capture", "--history", name]) "ready")
+  let readyIn : String → IO Bool := fun name => e.awaitCapture name "ready"
   let attachAndLeave : Array String → String → IO Bool := fun args name => do
     let client ← e.spawn args 80 24
-    let joined ← waitFor 4000 (return (← e.info name "clients") == some "1")
+    let joined ← e.awaitClients name 1
     client.bye
-    let left ← waitFor 4000 (return (← e.info name "clients") == some "0")
+    let left ← e.awaitClients name 0
     return joined && left
+  -- what the program has read once it has read as many bytes as `expected` holds: a wrong byte
+  -- reads apart from one that never came
+  let arrived : String → List UInt8 → IO Bool := fun name expected => do
+    let came ←
+      await s!"the program of {name} to read {expected.length} bytes"
+          (return (← read name).length ≥ expected.length)
+    return came && (← read name) == expected
   let mark := "W".toUTF8.toList
   -- `send` delivers the marker after everything the step before it wrote to the program
   let marked : String → List UInt8 → IO Bool := fun name expected => do
     let _ ← e.cli #["send", name, "W"]
-    waitFor 4000 (return (← read name) == expected)
+    arrived name expected
   startProbe "focus" "\\033[?1004h"
   startProbe "nofocus" ""
   let ready := (← readyIn "focus") && (← readyIn "nofocus")
@@ -314,12 +319,10 @@ def focusChecks (e : Env) : IO Unit := do
   expect (ready && watched && (← marked "focus" mark))
       s!"a program that enabled focus reporting reads nothing from a watcher ({← read "focus"})"
   let typist ← e.spawn #["attach", "focus"] 80 24
-  let focusedIn ← waitFor 4000 (return (← read "focus") == mark ++ Linger.Session.focusReport true)
+  let focusedIn ← arrived "focus" (mark ++ Linger.Session.focusReport true)
   typist.bye
   let focusedOut ←
-    waitFor 4000 do
-        return (← read "focus") ==
-            mark ++ Linger.Session.focusReport true ++ Linger.Session.focusReport false
+    arrived "focus" (mark ++ Linger.Session.focusReport true ++ Linger.Session.focusReport false)
   expect (focusedIn && focusedOut)
       s!"a program that enabled focus reporting reads focus in on attach and out on detach \
         ({← read "focus"})"
@@ -336,24 +339,23 @@ echoes whether or not the shell ran it. -/
 def unsizedChecks (e : Env) : IO Unit := do
   let name := "unsized"
   let (startRc, _, _) ← e.cli #["start", name, "/bin/sh"]
-  let ran (marker : String) : IO Bool :=
-    waitFor patienceMs (return has (← e.out #["capture", "--history", name]) marker)
+  let ran (marker : String) : IO Bool := e.awaitCapture name marker
   let size : IO (Option String × Option String) := do
     return (← e.info name "cols", ← e.info name "rows")
   let typist ← e.spawn #["attach", name] 0 0
   try
-    let joined ← waitFor patienceMs (return (← e.info name "clients") == some "1")
+    let joined ← e.awaitClients name 1
     typist.type "echo unsized-$((21+21))\r"
     -- its own terminal shows the answer too, and reading it keeps the client's output flowing
     let shown ← typist.awaitText (← IO.mkRef ByteArray.empty) (hasText · "unsized-42")
     expect (startRc == 0 && joined && shown && (← ran "unsized-42"))
         "a writable attach from a terminal with no size yet types into the session"
     typist.resize 100 30
-    expect (← waitFor patienceMs (return (← size) == (some "100", some "30")))
+    expect (← await s!"{name} to take 100x30" (return (← size) == (some "100", some "30")))
         "a terminal that attached with no size sizes the session once it has one"
     let sized ← e.spawn #["attach", name] 90 25
     try
-      let resized ← waitFor patienceMs (return (← size) == (some "90", some "25"))
+      let resized ← await s!"{name} to take 90x25" (return (← size) == (some "90", some "25"))
       sized.resize 0 0
       -- Each round the client reads its size before its input and its daemon's output, so once
       -- its terminal shows the answer to a line typed after the resize, it has sent the 0×0, and
@@ -369,34 +371,46 @@ def unsizedChecks (e : Env) : IO Unit := do
     typist.bye
   e.killAll #[name]
 
-/-- SIGKILL ends a process within a second (`Signal.Ends`): a process that sleeps and one that
-keeps a CPU busy, each ignoring SIGHUP, SIGINT, SIGQUIT and SIGTERM, has ended, killed by signal 9,
-by this check's first look once a second has passed since SIGKILL, as the daemon's own wait looks.
-Each is this suite's own child, left unreaped until the check has looked, so its end shows as it
-happens. -/
-private def sigkillChecks : IO Unit := do
-  for (kind, body) in [("sleeping", "exec sleep 600"), ("busy", "while :; do :; done")] do
-    let child ←
-      IO.Process.spawn
-          { cmd := "/bin/sh", args := #["-c", s!"trap '' HUP INT QUIT TERM; echo up; {body}"],
-            stdin := .null, stdout := .piped, stderr := .null }
+/-- What `sigkillRun` saw of a process SIGKILL reached: whether it started, how it ended, and when
+the look that saw it end returned. -/
+structure Sigkill where
+  /-- The process said it was up, with every other signal it can be sent ignored. -/
+  up : Bool
+  /-- How it ended, as its parent sees it; `running` when it outlived the hang guard. -/
+  how : Os.Shell.Reaped
+  /-- Milliseconds from the signal to the end of the look that saw it end. -/
+  ms : Nat
+
+/-- SIGKILL a process that sleeps (`sleeping`) or keeps a CPU busy (any other `kind`), each
+ignoring SIGHUP, SIGINT, SIGQUIT and SIGTERM, and watch it end under the hang guard. It is this
+run's own child, left unreaped until the run has looked, so its end shows as it happens. That it
+ends within a second, as the daemon's own wait looks (`Signal.Ends`), is a claim about time, which
+the perf suite reports. -/
+def sigkillRun (kind : String) : IO Sigkill := do
+  let body := if kind == "sleeping" then "exec sleep 600" else "while :; do :; done"
+  let child ←
+    IO.Process.spawn
+        { cmd := "/bin/sh", args := #["-c", s!"trap '' HUP INT QUIT TERM; echo up; {body}"],
+          stdin := .null, stdout := .piped, stderr := .null }
+  try
     let up := (← child.stdout.getLine).trimAscii.toString == "up"
-    let pid := child.pid
-    Os.Shell.kill pid 9
+    Os.Shell.kill child.pid 9
     let sent ← Os.Shell.monotonicMs
-    let ended : IO Bool := return (← Os.Shell.peekNohang pid) != .running
-    let mut gone ← ended
-    while !gone do
-      unless ← Os.Shell.nap (sent + 1000) 10 do
-        break
-      gone ← ended
-    gone ← ended
-    let took := (← Os.Shell.monotonicMs) - sent
-    let how ← Os.Shell.peekNohang pid
+    discard <|
+        await s!"the {kind} process SIGKILL reached to end"
+          (return (← Os.Shell.peekNohang child.pid) != .running)
+    let ms := (← Os.Shell.monotonicMs) - sent
+    return { up, how := ← Os.Shell.peekNohang child.pid, ms }
+  finally
     reapOrKill child 0
-    expect (up && gone && how == .signaled 9)
-        s!"SIGKILL ends a {kind} process that ignores every other signal within a second \
-          ({repr how} after {took} ms)"
+
+/-- SIGKILL ends a process that ignores every other signal, killed by signal 9: one that sleeps
+and one that keeps a CPU busy (`sigkillRun`). -/
+private def sigkillChecks : IO Unit := do
+  for kind in ["sleeping", "busy"] do
+    let run ← sigkillRun kind
+    expect (run.up && run.how == .signaled 9)
+        s!"SIGKILL ends a {kind} process that ignores every other signal ({repr run.how})"
 
 /-- A daemon an earlier linger started, at `socketPath`, for one connection. `level-2` answers
 `info` as a daemon at wire level 2 does, with `wire` 2, and refuses the attach of this level as a
@@ -452,52 +466,68 @@ def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
   finally
     Os.Shell.close lfd
 
+/-- What an attach of a session whose daemon an earlier linger started showed (`olderRun`). -/
+structure OlderRun where
+  /-- The attach's exit status; `-1` when it outlived the hang guard. -/
+  code : Int64
+  /-- What it printed, read to its end of file. -/
+  output : ByteArray
+  /-- How long it took, in ms from its spawn to its end of file. -/
+  ms : Nat
+  /-- How the fixture daemon ended: 0 when it was sent no attach. -/
+  served : Option UInt32
+
+/-- Attach, with `options`, to the session `name`, whose fixture daemon, an earlier linger's,
+answers `info` as `mode` says (`--older-daemon`). -/
+def olderRun (e : Env) (name mode : String) (options : Array String) : IO OlderRun := do
+  let socketPath := s!"{e.dir}/{name}.sock"
+  let readyPath := s!"{e.dir}/{name}.ready"
+  let server ←
+    IO.Process.spawn
+        { cmd := (← IO.appPath).toString, args := #["--older-daemon", socketPath, readyPath, mode],
+          stdout := .null, stderr := .null }
+  try
+    unless ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath) do
+      throw (IO.userError s!"older daemon {name} did not become ready")
+    let start ← Os.Shell.monotonicMs
+    let client ← e.spawn (#["attach"] ++ options ++ #[name])
+    try
+      -- refused, the client exits, so this reads to its end of file
+      let output ← drain client.fd hangMs
+      let ms := (← Os.Shell.monotonicMs) - start
+      let code ← client.awaitExit s!"the attach of {name} to exit"
+      let served ← awaitProcess server s!"the daemon of {name} to end"
+      return { code, output, ms, served }
+    finally
+      client.bye
+  finally
+    reapOrKill server 0
+    for path in [socketPath, readyPath] do
+      try
+        IO.FS.removeFile path
+      catch _ =>
+        pure ()
+
 /-- A session whose daemon an earlier linger started is refused, by a writable attach and by a
-watcher alike, within the time its `info` answer may take, `Client.replySilenceMs`, with the
-session's name and its level, and is sent no attach: a level-2 daemon refuses the attach of
-this level as a message it does not know, and one from before the level was reported drops it
-without a reply, so an attach sent blind shows a bare refusal or waits for the detach key. -/
+watcher alike, with the session's name and its level, and is sent no attach: a level-2 daemon
+refuses the attach of this level as a message it does not know, and one from before the level was
+reported drops it without a reply, so an attach sent blind shows a bare refusal or waits for the
+detach key. That a silent daemon is refused once its `info` answer is overdue,
+`Client.replySilenceMs`, is a claim about time, the perf suite's. -/
 def olderDaemonChecks (e : Env) : IO Unit := do
-  let self ← IO.appPath
-  let bound := Linger.Session.Shell.Client.replySilenceMs.toNatClampNeg + patienceMs
   for (mode, said, options) in
     [("level-2", "(wire 2)", #[]), ("unleveled", "(no wire level)", #[]),
       ("silent", "did not say which wire level it speaks", #[]),
       ("level-2", "(wire 2)", #["--read-only"])] do
     let name := s!"older-{mode}{if options.isEmpty then "" else "-watched"}"
-    let socketPath := s!"{e.dir}/{name}.sock"
-    let readyPath := s!"{e.dir}/{name}.ready"
-    let server ←
-      IO.Process.spawn
-          { cmd := self.toString, args := #["--older-daemon", socketPath, readyPath, mode],
-            stdout := .null, stderr := .null }
-    try
-      unless ← waitFor patienceMs (System.FilePath.pathExists readyPath) do
-        throw (IO.userError s!"older daemon {name} did not become ready")
-      let start ← Os.Shell.monotonicMs
-      let client ← e.spawn (#["attach"] ++ options ++ #[name])
-      try
-        -- refused, the client exits, so this reads to its end of file
-        let output ← drain client.fd bound
-        let elapsed := (← Os.Shell.monotonicMs) - start
-        let code ← client.reap patienceMs
-        let served ← waitProcess server patienceMs
-        expect
-            (code == 1 && hasText output s!"linger: session '{name}'" && hasText output said &&
-              elapsed < bound &&
-              served == some 0)
-            s!"attach {String.intercalate " " (options.toList ++ [name])} refuses a daemon an older \
-              linger started, naming the session and its level, within {bound} ms and without \
-              attaching (exit {code}, {elapsed} ms, daemon {served})"
-      finally
-        client.bye
-    finally
-      reapOrKill server 0
-      for path in [socketPath, readyPath] do
-        try
-          IO.FS.removeFile path
-        catch _ =>
-          pure ()
+    let run ← olderRun e name mode options
+    expect
+        (run.code == 1 && hasText run.output s!"linger: session '{name}'" &&
+          hasText run.output said &&
+          run.served == some 0)
+        s!"attach {String.intercalate " " (options.toList ++ [name])} refuses a daemon an older \
+          linger started, naming the session and its level, and without attaching (exit \
+          {run.code}, daemon {run.served})"
 
 /-- How many times `needle` occurs in `hay`, counting overlapping occurrences. -/
 private def occurrences (needle : List UInt8) : List UInt8 → Nat
@@ -513,11 +543,13 @@ def alertChecks (e : Env) : IO Unit := do
   let asks := Linger.Display.Status.attentionName .asked
   let _ ← e.typeIn "alert-early" #["printf", "'\\a'"]
   let _ ← e.typeIn "alert-other" #["true"]
-  let early ← waitFor patienceMs (return (← e.field "alert-early" "attention") == some asks)
+  let early ←
+    await "alert-early to be listed as asking"
+        (return (← e.field "alert-early" "attention") == some asks)
   let c ← e.spawn #["attach", "alert-own"] 80 24
   let out ← IO.mkRef ByteArray.empty
   try
-    let attached ← waitFor patienceMs (return (← e.info "alert-own" "clients") == some "1")
+    let attached ← e.awaitClients "alert-own" 1
     -- the title counts the early ask once the first sample is in: from then on, an ask is news
     let counted := Linger.Display.Status.summary [.asked]
     c.type "echo own-$((1+1))\r"
@@ -527,8 +559,9 @@ def alertChecks (e : Env) : IO Unit := do
     let _ ← e.cli #["send", "alert-other", "printf '\\a'\n"]
     let told := Linger.Display.Alert.notification "alert-other" ""
     let once ← c.awaitText out (hasBytes · told)
-    -- three more samples, in which a repeat would show
-    let _ ← c.awaitText out (fun _ => false) (ms := 3500)
+    -- negative window: three more samples, in which a repeat would show; load can only make the
+    -- window miss it
+    c.collect out 3500
     let first := (← out.get).toList
     let osc9 := [0x1B, 0x5D, 0x39, 0x3B]
     expect
@@ -538,7 +571,9 @@ def alertChecks (e : Env) : IO Unit := do
           own or of one that asked before it attached ({occurrences osc9 first} notifications)"
     -- a look clears the ask; asking anew is a new change into asking
     let _ ← e.cli #["capture", "alert-other"]
-    let cleared ← waitFor patienceMs (return (← e.field "alert-other" "attention") != some asks)
+    let cleared ←
+      await "alert-other to be listed as asking no longer"
+          (return (← e.field "alert-other" "attention") != some asks)
     -- the client samples the cleared ask before the next one, as its title shows, which counts
     -- the early ask alone again: an ask cleared and raised again between two samples is no
     -- change the samples show
@@ -547,7 +582,9 @@ def alertChecks (e : Env) : IO Unit := do
     let _ ← e.cli #["send", "alert-other", "printf '\\033]9;review ready\\033\\\\'\n"]
     let again := Linger.Display.Alert.notification "alert-other" "review ready"
     let anew ← c.awaitText out (hasBytes · again)
-    let _ ← c.awaitText out (fun _ => false) (ms := 2500)
+    -- negative window: a repeat of the new ask would show in these samples; load can only make the
+    -- window miss it
+    c.collect out 2500
     let all := (← out.get).toList
     expect (cleared && resampled && anew && occurrences osc9 all == 2 && occurrences again all == 1)
         s!"an ask after a look is told again, with its notification's text \
@@ -589,9 +626,9 @@ def secretChecks (e : Env) : IO Unit := do
   c.type (secret ++ "\r")
   let received ← c.awaitNeedle "SESAME-7C1F"
   c.detach
-  let _ ← waitFor patienceMs (return (← e.info "secret" "clients") == some "0")
+  let _ ← e.awaitClients "secret" 0
   c.bye (sendDetach := false)
-  let saved ← waitFor patienceMs (System.FilePath.pathExists s!"{e.dir}/secret.ckpt")
+  let saved ← awaitPath s!"{e.dir}/secret.ckpt"
   let held ← filesHolding e.dir secret
   let screen ← e.out #["capture", "secret"]
   let history ← e.out #["capture", "--history", "secret"]
@@ -600,7 +637,7 @@ def secretChecks (e : Env) : IO Unit := do
   expect (saved && held.isEmpty && !has screen secret && !has history secret)
       s!"no checkpoint, file or capture holds the typed line: {held}"
   let _ ← e.cli #["kill", "secret"]
-  let ended ← waitFor patienceMs (System.FilePath.pathExists s!"{e.dir}/secret.end")
+  let ended ← awaitPath s!"{e.dir}/secret.end"
   let held ← filesHolding e.dir secret
   expect (ended && held.isEmpty) s!"nor does the end record a kill leaves: {held}"
 
@@ -611,15 +648,17 @@ history holds rows long enough that their repaint outgrows the buffers between t
 def deathChecks (e : Env) : IO Unit := do
   let row := String.join (List.replicate 7 "0123456789")
   let _ ← e.typeIn "dies" #["yes", row, "| head -n 20000; echo printed-$((6*7))"]
-  let printed ← waitFor patienceMs (return has (← e.out #["capture", "dies"]) "printed-42")
+  let printed ←
+    await "a capture of dies to show printed-42"
+        (return has (← e.out #["capture", "dies"]) "printed-42")
   let keeper ← e.spawn #["attach", "dies"] 80 24
   let shown ← keeper.awaitNeedle "printed-42"
   let dying ← e.spawn #["attach", "dies"] 80 24
-  let joined ← waitFor patienceMs (return (← e.info "dies" "clients") == some "2")
+  let joined ← e.awaitClients "dies" 2
   Os.Shell.kill dying.pid 9
   let killed ← dying.ending
   dying.bye (sendDetach := false)
-  let left ← waitFor patienceMs (return (← e.info "dies" "clients") == some "1")
+  let left ← e.awaitClients "dies" 1
   let running := (← e.info "dies" "pid").isSome
   keeper.type "echo after-$((6*7))\r"
   let heard ← keeper.awaitNeedle "after-42"
@@ -635,18 +674,38 @@ def closeChecks (e : Env) : IO Unit := do
   closeFeedback e
   deathChecks e
 
+/-- What `stubbornKillRun` saw: whether the kill ended the session by SIGKILL, and how long the
+kill took. -/
+structure StubbornKill where
+  /-- The kill returned 0 and the session's record says SIGKILL ended its program. -/
+  killed : Bool
+  /-- How long the kill took, in milliseconds. -/
+  ms : Nat
+
+/-- Kill a session whose program ignores SIGHUP, which lasts until the SIGKILL its grace ends in:
+the kill's time is a claim about time, that the ending waits out one grace (`Stop.grace`) and no
+more, which the perf suite reports. -/
+def stubbornKillRun (e : Env) : IO StubbornKill := do
+  let name := "stubborn-kill"
+  let trapFile := s!"{e.dir}/{name}.trapped"
+  let _ ← e.typeIn name #[s!"exec sh -c \"trap '' HUP; : > {trapFile}; while :; do sleep 1; done\""]
+  let trapped ← awaitPath trapFile
+  let start ← Os.Shell.monotonicMs
+  let (killRc, _, _) ← e.cli #["kill", name]
+  let ms := (← Os.Shell.monotonicMs) - start
+  let (_, record, _) ← e.cli #["ls", name, "--porcelain"]
+  return { killed := trapped && killRc == 0 && has record "\"signal\":9", ms }
+
 /-- `wait` and `kill`: a wait returns the program's status, or how a signal ended it, and a kill
 returns once its session has ended, however the program treats SIGHUP, ending every job of the
 session's terminal session with it and discarding a saved session with no daemon. -/
 private def waitChecks (e : Env) : IO Unit := do
   -- 7. wait returns the exit status. `typeIn` types its command into the session
-  -- shell, so the command must `exec` to make its status the shell's.
+  -- shell, so the command must `exec` to make its status the shell's. The status is the
+  -- program's, which no wait can return before the program has exited with it.
   let _ ← e.typeIn "w2" #["exec sh -c \"sleep 0.5; exit 7\""]
-  let t0 ← Os.Shell.monotonicMs
   let (rc, _, _) ← e.cli #["wait", "w2"]
-  let took := (← Os.Shell.monotonicMs) - t0
-  expect (rc == 7 && took ≥ 200)
-      s!"wait blocks until exit and returns status (rc={rc}, took={took}ms)"
+  expect (rc == 7) s!"wait blocks until exit and returns status (rc={rc})"
   -- A death by signal reads as 128 plus its number, and wait says which signal it was.
   let _ ← e.typeIn "w3" #["exec sh -c 'sleep 0.5; kill -TERM $$'"]
   let (termRc, _, termErr) ← e.cli #["wait", "w3"]
@@ -664,7 +723,7 @@ private def waitChecks (e : Env) : IO Unit := do
   -- stays listed as ended with its status.
   let _ ← e.typeIn "w5" #["exec sh -c 'exit 37'"]
   let ended ←
-    waitFor 5000 do
+    await "w5 to be listed as ended with status 37" do
         return (← e.state "w5") == .exitedBad && (← e.field "w5" "exit") == some "37"
   let (lateRc, _, _) ← e.cli #["wait", "w5"]
   let (infoRc, lateInfo, _) ← e.cli #["ls", "w5", "--porcelain"]
@@ -688,13 +747,14 @@ private def waitChecks (e : Env) : IO Unit := do
     IO.Process.spawn
         { cmd := e.bin, args := #["wait", "w6"], env := e.procEnv, stdin := .null, stdout := .null,
           stderr := .null }
-  Os.Shell.pause 500
-  let limitStart ← Os.Shell.monotonicMs
+  -- the signal stops a wait in progress only once the wait has connected to the session
+  let looked ←
+    await "the wait of w6 to connect to its daemon" do
+        return (← socketsHeld waiter.pid).any (· > 0)
   Os.Shell.kill waiter.pid 15
-  let limitRc ← waiter.wait
-  let limitMs := (← Os.Shell.monotonicMs) - limitStart
+  let limitRc ← awaitProcess waiter "the wait SIGTERM stopped to end"
   let running := (← e.info "w6" "pid").isSome
-  expect (limitRc == 128 + 15 && limitMs < hangMs && running)
+  expect (looked && limitRc == some (128 + 15) && running)
       s!"timeout's SIGTERM stops a wait at once and leaves the session running (rc={limitRc})"
   -- kill returns once the session has ended, and the record says how: by its hangup.
   let (killRc, _, _) ← e.cli #["kill", "w6"]
@@ -703,7 +763,7 @@ private def waitChecks (e : Env) : IO Unit := do
       s!"kill returns once the session has ended (rc={killRc})"
   let trapFile := s!"{e.dir}/w7.trapped"
   let _ ← e.typeIn "w7" #[s!"exec sh -c \"trap '' HUP; : > {trapFile}; while :; do sleep 1; done\""]
-  let trapped ← waitFor 3000 (System.FilePath.pathExists trapFile)
+  let trapped ← awaitPath trapFile
   let (stubbornRc, _, _) ← e.cli #["kill", "w7"]
   let (_, stubbornInfo, _) ← e.cli #["ls", "w7", "--porcelain"]
   expect (trapped && stubbornRc == 0 && has stubbornInfo "\"signal\":9")
@@ -712,7 +772,7 @@ private def waitChecks (e : Env) : IO Unit := do
   -- that kill ends, nor one that ignores SIGHUP after its program exits by itself.
   let job8 := s!"{e.dir}/w8.job"
   let _ ← e.typeIn "w8" #[s!"sleep 600 & echo $! > {job8}"]
-  let started ← waitFor 3000 (System.FilePath.pathExists job8)
+  let started ← awaitPath job8
   let (bgKillRc, _, _) ← e.cli #["kill", "w8"]
   let bgEnded ← jobEnds job8
   expect (started && bgKillRc == 0 && bgEnded) "kill ends the session's background jobs"
@@ -739,24 +799,30 @@ private def lossChecks (e : Env) (cols rows : UInt32) (receiver : Vt) (emptyTitl
     IO Unit := do
   -- A transport loss is neither a detach nor a successful wait.
   let lost ← e.spawn #["attach", "attach-lost"] cols rows
-  let _ ← waitFor 4000 (return (← e.info "attach-lost" "clients") == some "1")
-  let lostInitial ← drain lost.fd 300
+  let _ ← e.awaitClients "attach-lost" 1
   -- Exceed the mediator's buffer so the unfinished OSC reaches the terminal;
   -- keep the child quiet afterwards so nothing completes it before handback.
   lost.type
       ("printf '\\033]2;hostile-lost\\007\\033]2;truncated-lost" ++
         String.ofList (List.replicate Terminal.Mediation.oscCap 'x') ++
         "'; exec sleep 600\r")
-  let lostDirty ← drain lost.fd 800
-  let lostReceiver := (receiver.feed lostInitial.toList).feed lostDirty.toList
+  let lostSeen ← IO.mkRef ByteArray.empty
+  let _ ←
+    lost.awaitText lostSeen
+        (fun bytes =>
+          let seen := receiver.feed bytes.toList
+          has seen.windowTitle "hostile-lost" && !seen.atBoundary)
+        (what := "the client of attach-lost to show the title and the truncated OSC")
+  let lostReceiver := receiver.feed (← lostSeen.get).toList
   expect (has lostReceiver.windowTitle "hostile-lost" && !lostReceiver.atBoundary)
       "connection loss: the receiver holds a nonempty title before a truncated OSC"
   unless (← e.crashDaemon "attach-lost") do
     throw (IO.userError "attach-lost daemon did not crash")
-  let lostBytes ← drain lost.fd 2000
+  -- the client exits once its daemon is gone, so this reads to its end of file
+  let lostBytes ← drainToEnd lost.fd "the client of attach-lost to end its output"
   let lostHanded := lostReceiver.feed lostBytes.toList
   let lostOut := String.fromUTF8? lostBytes |>.getD ""
-  let lostCode ← lost.reap 3000
+  let lostCode ← lost.awaitExit "the client of attach-lost to exit"
   expect (lostCode == 1 && has lostOut "connection lost")
       "attach exits 1 when its daemon disappears"
   expect (hasBytes lostBytes emptyTitle && lostHanded.windowTitle.isEmpty && lostHanded.atBoundary)
@@ -767,10 +833,12 @@ private def lossChecks (e : Env) (cols rows : UInt32) (receiver : Vt) (emptyTitl
     IO.Process.spawn
         { cmd := e.bin, args := #["wait", "wait-lost"], env := e.procEnv, stdout := .null,
           stderr := .piped }
+  -- pacing only: a wait the crash finds waiting hears its daemon go, and one that starts after
+  -- it finds the record of a running session whose daemon is gone; either answers 125
   IO.sleep 800
   unless (← e.crashDaemon "wait-lost") do
     throw (IO.userError "wait-lost daemon did not crash")
-  let waitCode ← waitOrKill waiter 3000
+  let waitCode ← awaitProcess waiter "the wait of wait-lost to end"
   let waitErr ← waiter.stderr.readToEnd
   expect (waitCode == some 125 && has waitErr "outcome unknown")
       "wait exits 125, its outcome unknown, when the daemon disappears"
@@ -780,13 +848,13 @@ private def lossChecks (e : Env) (cols rows : UInt32) (receiver : Vt) (emptyTitl
   -- held with no daemon answering.
   let trap10 := s!"{e.dir}/w10.trapped"
   let _ ← e.typeIn "w10" #[s!"exec sh -c \"trap '' HUP; : > {trap10}; while :; do sleep 1; done\""]
-  let trapped10 ← waitFor patienceMs (System.FilePath.pathExists trap10)
+  let trapped10 ← awaitPath trap10
   let longWaiter ←
     IO.Process.spawn
         { cmd := e.bin, args := #["wait", "w10"], env := e.procEnv, stdout := .null,
           stderr := .piped }
   let viewer ← e.spawn #["attach", "--read-only", "w10"] cols rows
-  let viewing ← waitFor patienceMs (return (← e.info "w10" "clients") == some "1")
+  let viewing ← e.awaitClients "w10" 1
   IO.sleep (Linger.App.Wait.heldNameMs + 1000).toUInt32
   let stillWaiting := (← longWaiter.tryWait).isNone
   let (longKillRc, _, _) ← e.cli #["kill", "w10"]
@@ -794,7 +862,7 @@ private def lossChecks (e : Env) (cols rows : UInt32) (receiver : Vt) (emptyTitl
   let longErr ← longWaiter.stderr.readToEnd
   let viewerOut ← IO.mkRef ByteArray.empty
   let viewerTold ← viewer.awaitText viewerOut (hasText · "ended (killed by signal 9)")
-  let viewerCode ← viewer.reap patienceMs
+  let viewerCode ← viewer.awaitExit
   viewer.bye (sendDetach := false)
   expect
       (trapped10 && stillWaiting && longKillRc == 0 && longCode == some 137 &&
@@ -811,14 +879,15 @@ private def chooserChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let m ← defaults.spawnEnv #[s!"HOME={defaults.dir}"] #["attach"] cols rows
   try
     let screen ← IO.mkRef ByteArray.empty
-    let offered ← m.awaitText screen (hasText · s!"+ Create {defaultName}") (ms := 5000)
+    let offered ← m.awaitText screen (hasText · s!"+ Create {defaultName}")
     let absent := (← defaults.out #["ls", "--porcelain"]).isEmpty
     m.type "\r"
     let created ←
-      waitFor 5000 do
+      await s!"ls to list {defaultName}" do
           return has (← defaults.out #["ls", "--porcelain"]) s!"\"name\":\"{defaultName}\""
     expect (offered && absent && created)
         "bare attach creates the default session only after accepting Create"
+    let _ ← m.awaitFrame s!"the attach to {defaultName} to draw its first frame"
     m.detach
   finally
     m.bye (sendDetach := false)
@@ -832,8 +901,7 @@ private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO U
   --    with mouse reporting on, no cursor, a six-line scroll region and every
   --    ASCII character rendered as a box glyph. termios restores none of this.
   let h ← e.spawn #["attach", "hyg"] cols rows
-  let _ ← waitFor 4000 (return (← e.info "hyg" "clients") == some "1")
-  let initial ← drain h.fd 300
+  let _ ← e.awaitClients "hyg" 1
   h.type appStateCmd
   -- The truncated title is the application's last output; once all of it has
   -- arrived the stream is quiet, so the handback below is the next thing read.
@@ -848,13 +916,14 @@ private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO U
   -- standard sequences, not as a tie to an emitter.
   expect (hasBytes dirty (modeSet 1049 true) && hasBytes dirty (csiNum2 5 10 0x72))
       "hygiene: the app state really reached the client terminal"
-  let dirtyReceiver := (receiver.feed initial.toList).feed dirty.toList
+  let dirtyReceiver := receiver.feed dirty.toList
   expect
       (dirtyReceiver.inAlt && has dirtyReceiver.windowTitle "hostile-detach" &&
         !dirtyReceiver.atBoundary)
       "detach: the alternate-screen receiver holds a nonempty title before a truncated OSC"
   h.detach
-  let back ← drain h.fd 1500
+  -- the client exits once it has handed the terminal back, so this reads to its end of file
+  let back ← drainToEnd h.fd "the detached client of hyg to end its output"
   let handedBack := dirtyReceiver.feed back.toList
   for (seqs, what) in leaveCases do
     expect (seqs.all (fun s => hasBytes back s)) ("detach " ++ what)
@@ -886,8 +955,8 @@ private def handbackChecks (e : Env) (cols rows : UInt32) (receiver : Vt) : IO U
     let mark := (← shown.get).size
     Os.Shell.kill c.pid sig
     let handed ← c.awaitText shown (hasBytes · leaveAnsi) (start := mark)
-    let ended ← c.ending patienceMs
-    let left ← waitFor 4000 (return (← e.info name "clients") == some "0")
+    let ended ← c.awaitEnding
+    let left ← e.awaitClients name 0
     expect (ready && handed && ended == some (.signaled sig.toUInt8) && left)
         s!"{what} hands the terminal back and then ends the client ({repr ended})"
     c.bye (sendDetach := false)
@@ -905,7 +974,7 @@ private def rawCleanupChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let (outPid, outFd) ←
     Os.Shell.spawnPty cols rows "" "sh"
         #["-c", s!"tty > {outTty}.tmp && mv {outTty}.tmp {outTty}; exec sleep 600"] e.ptyEnv
-  let _ ← waitFor 5000 (return (← text outTty).startsWith "/dev/")
+  let _ ← await s!"{outTty} to name a terminal" (return (← text outTty).startsWith "/dev/")
   let rawTty := s!"{e.dir}/raw-cleanup.tty"
   let beforePath := s!"{e.dir}/raw-cleanup.before"
   let modesPath := s!"{e.dir}/raw-cleanup.modes"
@@ -920,7 +989,7 @@ private def rawCleanupChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   -- attach registers before it enters raw mode, so wait for the mode itself. The tty
   -- path is written before `before`, and only a successful, nonempty read counts.
   let entered ←
-    waitFor 5000 do
+    await "the attach of raw-cleanup to change its terminal's mode" do
         let before := withoutPendin (← text beforePath)
         if before.isEmpty then
           return false
@@ -931,7 +1000,7 @@ private def rawCleanupChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   -- Closing the only master hangs up stdout; its sleep is reaped with it.
   ({ pid := outPid, fd := outFd } : Verify.Harness.Client).bye (sendDetach := false)
   rawProbe.detach
-  let _ ← waitFor 5000 (System.FilePath.pathExists modesPath)
+  let _ ← awaitPath modesPath
   expect
       (match (← text modesPath).splitOn "\n" with
       | [before, after, rc] =>
@@ -949,17 +1018,26 @@ private def noDetachChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   --     the byte reaches the session's pty.
   for (value, name) in [("1", "nd"), ("", "nd-empty")] do
     let nd ← e.spawnEnv #[s!"LINGER_NO_DETACH_KEY={value}"] #["attach", name] cols rows
-    let _ ← waitFor 4000 (return (← e.info name "clients") == some "1")
-    let _ ← drain nd.fd 300
+    let _ ← nd.awaitFrame s!"the attach to {name} to draw its first frame"
+    -- the shell the attach started ignores the SIGQUIT the byte raises once it runs commands, as
+    -- a person sees from its prompt before typing
+    nd.type "echo nd-$((10+1))\r"
+    let ready ← e.awaitCapture name "nd-11"
     nd.detach -- would detach if the key were enabled
-    IO.sleep 500
+    -- the client reads its input in order and drops what follows a detach key, so the line after
+    -- the key reaching the session shows that the key was read and did not detach
+    nd.type "echo nd-$((20+2))\r"
+    -- a detach ends the attach, and no line follows it: either event ends the wait, so a detach
+    -- is a wrong result at once, never a hang
+    let settled ←
+      await s!"a capture of {name} to show nd-22, or its attach to end" do
+          return has (← e.out #["capture", "--history", name]) "nd-22" || (← hasEnded nd.pid)
+    let reached := has (← e.out #["capture", "--history", name]) "nd-22"
     -- `-1` from WNOHANG waitpid is "still running"
-    expect ((← Os.Shell.waitpidNohang nd.pid) == -1)
+    expect (ready && settled && reached && (← Os.Shell.waitpidNohang nd.pid) == -1)
         s!"LINGER_NO_DETACH_KEY={value}: ctrl-\\ does not detach (client still attached)"
     expect (has (← e.out #["ls"]) name) s!"LINGER_NO_DETACH_KEY={value}: session still live"
-    nd.type "echo nd-$((20+2))\r" -- still interactive: input reaches the pty
-    expect (← waitFor 4000 (return has (← e.out #["capture", "--history", name]) "nd-22"))
-        s!"LINGER_NO_DETACH_KEY={value}: input still reaches the session"
+    expect reached s!"LINGER_NO_DETACH_KEY={value}: input still reaches the session"
     e.killAll #[name]
     nd.bye (sendDetach := false)
 
@@ -972,12 +1050,13 @@ private def scrollbackChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   --     stacking a second copy is emitted AFTER the `ED 2` (the order ncurses
   --     `clear(1)` sends), because `restoreBody` already clears before `screensAnsi`.
   let s1 ← e.spawn #["attach", "sb"] cols rows
-  let _ ← waitFor 4000 (return (← e.info "sb" "clients") == some "1")
-  let _ ← drain s1.fd 300
+  let _ ← s1.awaitFrame "the attach to sb to draw its first frame"
   s1.type "i=1; while [ $i -le 60 ]; do echo sbline-$i; i=$((i+1)); done\r"
   let _ ←
-    waitFor 4000 (return (lines (← e.out #["capture", "--history", "sb"])).contains "sbline-60")
-  let _ ← drain s1.fd 1200
+    await "a capture of sb to hold the line sbline-60"
+        (return (lines (← e.out #["capture", "--history", "sb"])).contains "sbline-60")
+  -- the client reads the output in order: its last line ends what came before
+  let _ ← s1.awaitNeedle "sbline-60"
   -- exact-line membership, not substring: the typed line the tty echoed back
   -- contains `sbline-$i`, and only the shell's output lines are the markers
   -- themselves; `has` would weaken it.
@@ -986,10 +1065,13 @@ private def scrollbackChecks (e : Env) (cols rows : UInt32) : IO Unit := do
       (histS.contains "sbline-1" && !(histS.drop (histS.length - rows.toNat)).contains "sbline-1")
       "scrollback: the early lines are in the ring, off the 24-row screen"
   s1.detach
-  let _ ← waitFor 4000 (return (← e.info "sb" "clients") == some "0")
+  let _ ← e.awaitClients "sb" 0
   s1.bye (sendDetach := false)
   let s2 ← e.spawn #["attach", "sb"] cols rows
-  let burst ← drain s2.fd 2000
+  -- the reattach's repaint is one synchronized update, read until it closes
+  let burstSeen ← IO.mkRef ByteArray.empty
+  let _ ← s2.awaitText burstSeen (hasBytes · Render.syncEnd) (what := "the repaint of sb to close")
+  let burst ← burstSeen.get
   expect ((findText burst "sbline-1").isSome)
       "scrollback: a line that scrolled off the screen is replayed on reattach"
   expect ((findText burst "sbline-60").isSome) "scrollback: the screen is still replayed too"
@@ -1016,13 +1098,16 @@ private def scrollbackChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   IO.FS.writeFile tc tcScript
   s2.type s!"sh {tc}\r"
   let truecolour ← IO.mkRef ByteArray.empty
-  let _ ← s2.awaitText truecolour (hasText · "tcline-60") (ms := 8000)
-  let _ ← drain s2.fd 1500
+  let _ ← s2.awaitText truecolour (hasText · "tcline-60")
   s2.detach
-  let _ ← waitFor 4000 (return (← e.info "sb" "clients") == some "0")
+  let _ ← e.awaitClients "sb" 0
   s2.bye (sendDetach := false)
   let s3 ← e.spawn #["attach", "sb"] cols rows
-  let burstTc ← drain s3.fd 2500
+  let burstTcSeen ← IO.mkRef ByteArray.empty
+  let _ ←
+    s3.awaitText burstTcSeen (hasBytes · Render.syncEnd) (what :=
+        "the truecolour repaint of sb to close")
+  let burstTc ← burstTcSeen.get
   expect ((findText burstTc "tcline-1").isSome)
       "scrollback: a truecolour line that scrolled off is replayed too"
   expect (burstTc.size < outbufCap)
@@ -1057,27 +1142,27 @@ def run : IO UInt32 :=
     -- the tty echoes what was typed, so `marker-$((21+21))` would appear on screen
     -- even if nothing ran; only `marker-42` says the shell executed it.
     let c1 ← e.spawn #["attach", "demo"] cols rows
-    let _ ← waitFor 4000 (return (← e.info "demo" "clients") == some "1")
+    let _ ← e.awaitClients "demo" 1
     c1.type "echo marker-$((21+21))\r"
-    let out ← drain c1.fd 2000
-    expect (hasText out "marker-42") "attach: command executes, output streams back"
+    expect (← c1.awaitText (← IO.mkRef ByteArray.empty) (hasText · "marker-42"))
+        "attach: command executes, output streams back"
     -- 2. ctrl-\ detaches; the client exits but the session lives. WNOHANG waitpid
     -- sees the child gone (`Client.reap` returns the status; `-1` is "still running").
     c1.detach
-    let st1 ← c1.reap 2000
+    let st1 ← c1.awaitExit "the detached client of demo to exit"
     expect (st1 ≥ 0) "detach: client exited on ctrl-backslash"
     c1.bye (sendDetach := false) -- fd and any zombie only; the client already left
     expect (has (← e.out #["ls"]) "demo") "detach: session still listed"
     -- 3. background output while detached reaches the emulator: a session with zero
     -- clients still advances
     let _ ← e.cli #["send", "demo", "echo while-detached-$((40+2))\n"]
-    expect
-        (←
-          waitFor 4000 (return has (← e.out #["capture", "--history", "demo"]) "while-detached-42"))
-        "session advances while nobody attached"
+    expect (← e.awaitCapture "demo" "while-detached-42") "session advances while nobody attached"
     -- 4. reattach: restore shows the old screen contents
     let c2 ← e.spawn #["attach", "demo"] cols rows
-    let out2 ← drain c2.fd 1500
+    -- the repaint is one synchronized update, read until it closes
+    let seen2 ← IO.mkRef ByteArray.empty
+    let _ ← c2.awaitText seen2 (hasBytes · Render.syncEnd) (what := "the repaint of demo to close")
+    let out2 ← seen2.get
     expect (hasText out2 "marker-42" && hasText out2 "while-detached-42")
         "reattach: restore replays prior screen"
     -- The repaint is one synchronized update: the first bytes the attaching client writes open
@@ -1095,7 +1180,10 @@ def run : IO UInt32 :=
     shapeChecks e cols rows
     -- 5. two clients mirror output
     let c3 ← e.spawn #["attach", "demo"] cols rows
-    let out3 ← drain c3.fd 1000
+    let seen3 ← IO.mkRef ByteArray.empty
+    let _ ←
+      c3.awaitText seen3 (hasBytes · Render.syncEnd) (what := "the second repaint of demo to close")
+    let out3 ← seen3.get
     c2.type "printf '\\033]2;hostile-exit\\007'; echo both-$((2+1))\r"
     -- the title precedes the echo in the stream, so it has arrived with `both-3`
     let mirror2 ← IO.mkRef ByteArray.empty
@@ -1114,18 +1202,22 @@ def run : IO UInt32 :=
     c2.type "exit\r"
     -- Read both handbacks while the clients exit: Darwin discards a closed pty's unread
     -- output after about a second.
-    let drain2 ← IO.asTask (drain c2.fd 4000)
-    let drain3 ← IO.asTask (drain c3.fd 4000)
+    let drain2 ← IO.asTask (drainUntilEnd c2.fd)
+    let drain3 ← IO.asTask (drainUntilEnd c3.fd)
     expect
         (←
-          waitFor 4000 do
+          await "demo to be listed no longer" do
               return (← e.field "demo" "status").isNone && (← e.info "demo" "pid").isNone &&
                   !(← System.FilePath.pathExists s!"{e.dir}/demo.ckpt"))
         "shell exit in an attached session ends it, and nothing of it stays listed"
     let (seenRc, _, _) ← e.cli #["wait", "demo"]
     expect (seenRc == 0) s!"a seen ending's record still answers wait (rc={seenRc})"
-    let exit2 ← IO.ofExcept (← IO.wait drain2)
-    let exit3 ← IO.ofExcept (← IO.wait drain3)
+    let (exit2, ended2) ← IO.ofExcept (← IO.wait drain2)
+    let (exit3, ended3) ← IO.ofExcept (← IO.wait drain3)
+    unless ended2 do
+      hung "the first client of demo to end its output"
+    unless ended3 do
+      hung "the second client of demo to end its output"
     let handed2 := receiver2.feed exit2.toList
     let handed3 := receiver3.feed exit3.toList
     expect
