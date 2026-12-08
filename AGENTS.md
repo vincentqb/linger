@@ -106,8 +106,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `c/shim.c` the C they bind, `WorldCode.lean` the checked surface callers use,
   `CoreCode/Wait.lean` the bounded wait, `CoreCode/Write.lean` what a full write does after each
   attempt and `CoreCode/Listen.lean` how a report reads the system's socket tables; its test
-  driver, `oschecks` (`OsChecks.lean`), runs the checks of its world claims. The challenge
-  library trusts every module outside linger's package, and linger's headlines may name a
+  driver, `oschecks` (`OsChecks.lean`), runs the checks of its world claims, which wait under the
+  hang guard of `WorldCode/Checks/Guard.lean`, as linger's checks, suites and smoke tests do. The
+  challenge library trusts every module outside linger's package, and linger's headlines may name a
   package's parts, which its own headlines claim. Build one alone with `../../lake build` in its
   directory; it shares linger's `.lake/packages`.
 - ExactJSON ([vincentqb/exact-json](https://github.com/vincentqb/exact-json)), which linger

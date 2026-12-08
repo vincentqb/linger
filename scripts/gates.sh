@@ -342,15 +342,19 @@ library_roots() {
   || fail "the Linger library lost implementationOptions: $(library_decl Linger)"
 # The checks of linger's world claims are a default target, so every build compiles them: the
 # Checks library builds exactly each component's `WorldCode/Checks.lean`, which no program module
-# imports, and `Verify.Checks`, the root of the checks executable, runs them.
+# imports, and `Verify.Checks`, the root of the checks executable, runs them. No program module
+# imports the modules below a `WorldCode/Checks` either, such as the hang guard the checks wait
+# under (`Os.WorldCode.Checks.Guard`), which the modules of checks, the suites' harness and the
+# shim's smoke tests import.
 checks_want="$(git ls-files -- 'Linger/*/WorldCode/Checks.lean' | sed 's/[.]lean$//; s#/#.#g' \
   | awk '{ printf "%s`%s", (NR > 1 ? ", " : ""), $0 }')"
 [ -n "$checks_want" ] || fail "no module holds linger's checks"
 [ "$(library_decl Checks)" = "lean_lib Checks where roots := #[$checks_want] leanOptions := implementationOptions " ] \
   || fail "the Checks library must build exactly each WorldCode/Checks.lean: $(library_decl Checks)"
 checks_imported="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/WorldSpec*.lean' \
-    '*/WorldCode*.lean' Linger.lean | awk -F: "$IMPORT_AWK"'
-  import_mod($3) ~ /[.]WorldCode[.]Checks$/ { print "  " $1 ": " $3 }')"
+    '*/WorldCode*.lean' ':!*/WorldCode/Checks.lean' ':!*/WorldCode/Checks/*' Linger.lean \
+  | awk -F: "$IMPORT_AWK"'
+  import_mod($3) ~ /[.]WorldCode[.]Checks([.]|$)/ { print "  " $1 ": " $3 }')"
 [ -z "$checks_imported" ] || {
   printf '%s\n' "$checks_imported" >&2
   fail "a module of the program imports a module of checks, whose code would then ship in linger"; }
@@ -2198,7 +2202,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 # loaded host slows linger down without hanging it. A new sleep, nap or poll joins the list with
 # its bound, or waits on an event instead. Every bounded wait naps as `Os.Wait.next` decides
 # (`wait_ends`); the one sleep with no deadline is `pause`, named below. The checks of the world
-# claims are no part of the program: they run apart from it, and its modules never import them.
+# claims, and the hang guard they wait under (`Os.WorldCode.Checks.Guard`), are no part of the
+# program: they run apart from it, and its modules never import them.
 #   App/WorldCode/Api: a started daemon's report, every 10 ms for at most startWaitMs (30 s), then, once
 #     the daemon took the request's ticket, every 10 ms while it lives (`pause`); a spawned
 #     daemon's socket, every 30 ms for socketWaitFloorMs (3 s), then while that daemon lives,
@@ -2241,7 +2246,7 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:]])pause [0-9])' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
-    ':!packages/*/WorldCode/Checks.lean' \
+    ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' \
   | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
 expected_timers='Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: pause 10

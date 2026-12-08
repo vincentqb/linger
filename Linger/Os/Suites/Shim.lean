@@ -1,6 +1,7 @@
 module
 
 import Os.WorldCode
+import Os.WorldCode.Checks.Guard
 
 /-! # lingertest — IO smoke tests for the Posix shim
 
@@ -10,6 +11,8 @@ exit code is the count of failures. Run via `./lake exe lingertest`.
 -/
 
 open Os.Shell
+-- every wait for an event gives up at the hang guard of the checks of world claims, a hang
+open Os.Checks (hangMs)
 
 /-- The checks that have printed `FAIL` in this run. -/
 initialize failed : IO.Ref Nat ←
@@ -36,9 +39,18 @@ def orFalse (action : IO Bool) : IO Bool := do
   catch _ =>
     return false
 
-/-- How long a wait for an event lasts before it gives up, a hang: a wait returns as soon as its
-event comes, so only a hang outlasts it, however loaded the host. -/
-def hangMs : Nat := 60000
+/-- Drain a pty until what it shows holds `needle`, until EOF or until the deadline, via poll. -/
+def drainUntil (fd : UInt32) (needle : String) (deadlineMs : Nat) : IO ByteArray := do
+  let mut out := ByteArray.empty
+  while !((String.fromUTF8? out).getD "").contains needle && (← monotonicMs) < deadlineMs do
+    let revs ← poll #[fd] #[POLLIN] 200
+    if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
+      match ← read fd 65536 with
+      | none =>
+        return out
+      | some bs =>
+        out := out ++ bs
+  return out
 
 /-- Drain a pty until EOF or deadline, via poll — the daemon's read shape. -/
 def drain (fd : UInt32) (deadlineMs : Nat) (acc : ByteArray) : IO ByteArray := do
@@ -697,7 +709,8 @@ def testDeepCwd : IO Unit := do
       let deep :=
         s!"for i in $(seq 90); do mkdir -p {seg} && cd -P {seg} || exit 1; done; echo deep; cat"
       let (pid, master) ← spawnPty 80 24 dir.toString "sh" #["-c", deep] #[]
-      let out ← drain master ((← monotonicMs) + hangMs) .empty
+      -- the walk's end is its word: the `cat` after it never ends, so no end of file comes
+      let out ← drainUntil master "deep" ((← monotonicMs) + hangMs)
       let walked := (String.fromUTF8! out).contains "deep"
       let cwd ← getcwdOf pid
       -- Judged BEFORE the tree is removed. Evaluated after, `isDir` fails for *any*

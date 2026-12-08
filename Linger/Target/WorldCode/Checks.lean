@@ -3,6 +3,7 @@ module
 public import Linger.Target.WorldSpec
 import Linger.Target.CoreCode.Remote
 import Os.WorldCode
+import Os.WorldCode.Checks.Guard
 meta import SoftwareChallenge.Attributes -- shake: keep
 
 /-! # The checks of the remote commands' world claims
@@ -12,8 +13,9 @@ either way exactly, or runs nothing. The claim takes the world's reading as a pa
 Lean term computes, so its checks, tests marked `@[tests Remote.Transport.Delivers]`, observe it
 through the transports that run linger here, with no host to reach, with a `linger` of the check's
 own first on `PATH` that, given `serve` and nothing else, writes back every byte it reads, so that
-the bytes come back exactly when the transport ran `linger serve` and carried them both ways. No
-program module imports this one; `Verify.Checks` runs its tests. -/
+the bytes come back exactly when the transport ran `linger serve` and carried them both ways, each
+run to its end under the hang guard alone (`Os.Checks.run`). No program module imports this one;
+`Verify.Checks` runs its tests. -/
 
 namespace Linger.Target.Checks
 
@@ -38,9 +40,9 @@ public def echoLinger : String :=
   "#!/bin/sh\nprintf '%s\\000' \"$@\" > \"$LINGER_ARGV\"\n" ++
     "if [ \"$#\" -eq 1 ] && [ \"$1\" = serve ]; then exec cat; fi\nexit 99\n"
 
-/-- Run `argv` in `dir`, with `bin` first on `PATH` and a home of its own, writing `bytes` to its
-standard input and then its end: what it wrote to its standard output, and the words the
-check's `linger` was given. -/
+/-- Run `argv` to its end under the hang guard alone (`Os.Checks.run`), in `dir`, with `bin` first
+on `PATH` and a home of its own, writing `bytes` to its standard input and then its end: what it
+wrote to its standard output, and the words the check's `linger` was given. -/
 public def through (dir bin : System.FilePath) (argv : List String) (bytes : List UInt8) :
     IO (ByteArray × List String) := do
   let argvFile := dir / "argv"
@@ -48,28 +50,15 @@ public def through (dir bin : System.FilePath) (argv : List String) (bytes : Lis
     IO.FS.removeFile argvFile
   let some program := argv.head? | throw (IO.userError "a command names a program")
   let path := (← IO.getEnv "PATH").getD "/usr/bin:/bin"
-  let child0 ←
-    IO.Process.spawn
-        { cmd := program, args := argv.tail.toArray, cwd := some dir, stdin := .piped,
-          stdout := .piped, stderr := .null,
+  let ran ←
+    Os.Checks.run s!"{reprStr argv}, given {bytes.length} bytes, to carry them and end"
+        { cmd := program, args := argv.tail.toArray, cwd := some dir,
           env :=
             #[("PATH", some s!"{bin}:{path}"), ("HOME", some dir.toString),
               ("XDG_CONFIG_HOME", some dir.toString), ("ZDOTDIR", some dir.toString), ("ENV", none),
               ("BASH_ENV", none), ("LINGER_ARGV", some argvFile.toString)] }
-  let (input, child) ← child0.takeStdin
-  let output ← IO.asTask child.stdout.readBinToEnd Task.Priority.dedicated
-  let writing ←
-    IO.asTask
-        (do
-          try
-            input.write (ByteArray.mk bytes.toArray)
-            input.flush
-          catch _ =>
-            pure ())
-        Task.Priority.dedicated
-  discard <| IO.wait writing
-  let wrote ← IO.ofExcept (← IO.wait output)
-  discard child.wait
+        (ByteArray.mk bytes.toArray)
+  let wrote := ran.stdout
   let given ←
     if ← argvFile.pathExists then
       pure (((← IO.FS.readFile argvFile).splitOn "\x00").dropLast)

@@ -2,6 +2,7 @@ module
 
 public import Os.WorldSpec
 import Os.WorldCode
+import Os.WorldCode.Checks.Guard
 import Std.Async.TCP
 import Std.Async.UDP
 meta import SoftwareChallenge.Attributes -- shake: keep
@@ -39,7 +40,8 @@ public def checkWaitLasts : IO Unit := do
 
 /-- An exec keeps the process: a shell that started a child and holds the check's pipe at descriptor
 3 alone execs a second shell, which reads the same process id, finds the child's parent is still
-that process, and writes through descriptor 3 to the pipe the check reads. -/
+that process, and writes through descriptor 3 to the pipe the check reads. The check runs the shell
+to its end under the hang guard alone (`Os.Checks.run`). -/
 @[tests Os.Exec.Keeps]
 public def checkExecKeeps : IO Unit := do
   let script :=
@@ -47,8 +49,9 @@ public def checkExecKeeps : IO Unit := do
       "echo \"before $$ $child\" >&3\n" ++
       "exec /bin/sh -c 'echo \"after $$ $(ps -o ppid= -p \"$1\" | tr -d \" \")\" >&3; " ++
       "kill \"$1\"' sh \"$child\"\n"
-  let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", script] }
-  match (out.stdout.splitOn "\n").map (·.splitOn " ") with
+  let ran ← run "the shell that execs another to end" { cmd := "/bin/sh", args := #["-c", script] }
+  let out := (String.fromUTF8? ran.stdout).getD ""
+  match (out.splitOn "\n").map (·.splitOn " ") with
   | ["before", pid, _] :: ["after", pid', parent] :: _ =>
     unless pid == pid' do
       throw (IO.userError s!"a shell that was process {pid} reads {pid'} once it has exec'd")
@@ -57,7 +60,8 @@ public def checkExecKeeps : IO Unit := do
   | _ =>
     throw
         (IO.userError
-          s!"the exec'd shell wrote nothing through the descriptor it kept: {out.stdout} {out.stderr}")
+          s!"the exec'd shell wrote nothing through the descriptor it kept: {out} \
+          {(String.fromUTF8? ran.stderr).getD ""}")
 
 /-- A name is never replaced: in a directory of its own, a link and a rename onto a name that names
 a file both fail and leave both names as they were; onto a free name, a link leaves both names
@@ -157,11 +161,14 @@ public def checkLockTells : IO Unit := do
 
 /-- A signal to a process group reaches every member: a shell that leads a terminal session and a
 process group of its own starts two jobs in its group, each of which, like the shell, notes SIGTERM
-in a file of its own; one SIGTERM to the group, and each of the three notes it. -/
+in a file of its own and keeps running; one SIGTERM to the group, and each of the three notes it. -/
 @[tests Os.Signal.Group]
 public def checkSignalGroup : IO Unit := do
   IO.FS.withTempDir fun dir => do
-      let note (who : String) := s!"trap ': > {dir}/{who}; exit 0' TERM"
+      -- No process ends on the signal: a leader that ended would hang up its terminal, whose SIGHUP
+      -- to the group would end a job that had not yet run its trap, as one between two `sleep`s
+      -- runs it only once the next has ended.
+      let note (who : String) := s!"trap ': > {dir}/{who}' TERM"
       let member (who : String) :=
         s!"({note who}; : > {dir}/{who}.ready; while :; do sleep 0.05; done) &"
       -- the group is announced once each job has set its trap, so the signal finds them set
@@ -172,44 +179,20 @@ public def checkSignalGroup : IO Unit := do
           "while :; do sleep 0.05; done"
       let (pid, master) ← Os.Shell.spawnPty 80 24 "" "/bin/sh" #["-c", script] #[]
       try
-        let deadline := (← Os.Shell.monotonicMs) + 10000
-        let mut started := false
-        repeat
-          if ← (dir / "group").pathExists then
-            started := true
-            break
-          unless ← Os.Shell.nap deadline 20 do
-            break
-        unless started do
-          throw (IO.userError "the group's leader did not start its jobs")
+        await "the group's leader to start its jobs" (dir / "group").pathExists
         let pgid := (← IO.FS.readFile (dir / "group")).trimAscii.toString
         unless pgid == toString pid do
           throw (IO.userError s!"a job of the leader {pid} is in the process group {pgid}")
         unless ← Os.Shell.signalGroup pid 15 do
           throw (IO.userError s!"the process group {pid} had no process to signal")
-        let noted : IO Bool := do
-          return (← (dir / "leader").pathExists) && (← (dir / "first").pathExists) &&
-              (← (dir / "second").pathExists)
-        let notedBy := (← Os.Shell.monotonicMs) + 5000
-        let mut all := false
-        repeat
-          if ← noted then
-            all := true
-            break
-          unless ← Os.Shell.nap notedBy 20 do
-            break
-        unless all do
-          throw (IO.userError "a member of the process group did not note the SIGTERM sent to it")
+        await "each member of the process group to note the SIGTERM sent to it" do
+            return (← (dir / "leader").pathExists) && (← (dir / "first").pathExists) &&
+                (← (dir / "second").pathExists)
       finally
         discard <| (Os.Shell.signalGroup pid 9).toBaseIO
-        let reapBy := (← Os.Shell.monotonicMs) + 2000
-        repeat
-          match ← Os.Shell.reapNohang pid with
-          | .running =>
-            unless ← Os.Shell.nap reapBy 20 do
-              break
-          | _ =>
-            break
+        discard <|
+            settle s!"the group's leader {pid}, killed, to be reaped" do
+              return (← Os.Shell.reapNohang pid) != .running
         Os.Shell.close master
 
 /-- Datagrams sent to a Unix socket's path arrive whole and in order: four of different sizes, one
@@ -251,16 +234,12 @@ public def checkDgramWhole : IO Unit := do
 def sameEndpoints (a b : List Os.Listen.Endpoint) : Bool :=
   a.all (b.contains ·) && b.all (a.contains ·)
 
-/-- Wait until `Os.Shell.listening` reports exactly `want` of this process, under a guard of a
-minute, which only a hang outlasts, since a socket Lean holds closes once nothing refers to it. -/
-def awaitListening (pid : UInt32) (want : List Os.Listen.Endpoint) (what : String) : IO Unit := do
-  let deadline := (← Os.Shell.monotonicMs) + 60000
-  repeat
-    let got ← Os.Shell.listening pid
-    if sameEndpoints got want then
-      return
-    unless ← Os.Shell.nap deadline 20 do
-      throw (IO.userError s!"{what}: the report is {reprStr got}, not {reprStr want}, after 60 s")
+/-- Wait until `Os.Shell.listening` reports exactly `want` of this process once `what`, under the
+hang guard alone (`awaitSome`), since a socket Lean holds closes once nothing refers to it. -/
+def awaitListening (pid : UInt32) (want : List Os.Listen.Endpoint) (what : String) : IO Unit :=
+  awaitSome
+    (fun got => s!"the report, once {what}, to be {reprStr want} (the last was {reprStr got})")
+    (Os.Shell.listening pid) fun got => if sameEndpoints got want then some () else none
 
 /-- The sockets of `checkListenReports`, each with the descriptors of Unix ones in `fds` until it
 closes them, and what the report says as each kind closes. The TCP and UDP sockets are Lean's,

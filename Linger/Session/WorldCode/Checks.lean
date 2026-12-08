@@ -4,6 +4,7 @@ public import Linger.Session.WorldSpec
 import Linger.Session.CoreCode
 import Linger.Session.WorldCode.Daemon
 import Os.WorldCode
+import Os.WorldCode.Checks.Guard
 import Os.WorldSpec
 import Terminal.CoreCode.Replay
 meta import SoftwareChallenge.Attributes -- shake: keep
@@ -14,13 +15,19 @@ Each world claim the session headlines rest on has a check here, a test marked `
 which tests the foreign behaviour the claim constrains on the host it runs on, with its own
 programs, terminals, files and sockets. A claim takes that behaviour as a parameter, which no Lean
 term computes, so each check observes it by running the real thing. Each says what it covers; the
-claims are of every input. No program module imports this one; `Verify.Checks` runs its tests. -/
+claims are of every input. A check waits for what it observes under the hang guard alone
+(`Os.Checks.hangMs`), which only a hang outlasts. No program module imports this one;
+`Verify.Checks` runs its tests. -/
 
 namespace Linger.Session.Checks
 
 open Os.Shell
+open Os.Checks (await awaitSome settle)
 
-/-- Whether `done` holds before the monotonic clock reaches `deadline`, asked every 10 ms. -/
+/-- Whether `done` holds by the time the monotonic clock reaches `deadline`, asked every 10 ms and
+once after it: the measure of a bound a claim states, not a wait for an event, which waits under
+the hang guard (`Os.Checks.await`). A look the host delays past the deadline that sees `done`
+counts, so load on the check can only make it miss what the bound rules out. -/
 def within (deadline : Nat) (done : IO Bool) : IO Bool := do
   repeat
     if ← done then
@@ -33,31 +40,38 @@ def within (deadline : Nat) (done : IO Bool) : IO Bool := do
 def occurs (needle hay : List UInt8) : Bool :=
   (List.range (hay.length + 1)).any fun i => (hay.drop i).take needle.length == needle
 
-/-- Whether what the terminal `fd` shows holds `text` before the clock reaches `deadline`. -/
-def shows (fd : UInt32) (text : String) (deadline : Nat) : IO Bool := do
+/-- Whether what the terminal `fd` shows comes to hold `text`, read under the hang guard alone
+until it does, or until the terminal ends without it, `false`; a read after the guard's deadline
+still counts, and once the guard has expired, the check fails with its note for the wait for
+`what` (`Os.Checks.hung`). -/
+def shows (fd : UInt32) (text : String) (what : String) : IO Bool := do
+  let wanted := text.toUTF8.toList
+  let deadline := (← monotonicMs) + Os.Checks.hangMs
   let mut seen : List UInt8 := []
   repeat
-    if occurs text.toUTF8.toList seen then
+    if occurs wanted seen then
       return true
-    if (← monotonicMs) ≥ deadline then
-      return false
-    let revs ← poll #[fd] #[POLLIN] 50
+    let late := (← monotonicMs) ≥ deadline
+    let revs ← poll #[fd] #[POLLIN] (if late then 0 else 50)
     if revs.getD 0 0 &&& (POLLIN ||| POLLHUP) != 0 then
       match ← read fd 4096 with
       | some bytes =>
         seen := seen ++ bytes.toList
       | none =>
-        return occurs text.toUTF8.toList seen
+        return occurs wanted seen
+    if late && !occurs wanted seen then
+      throw (Os.Checks.hung what)
   return false
 
-/-- Stop the program `pid` that `spawnPty` started, unless it was reaped: kill it, wait up to
-10 s for it to end, reap it, and close its terminal. -/
+/-- Stop the program `pid` that `spawnPty` started, unless it was reaped: kill it, wait under the
+hang guard for it to end, reap it, and close its terminal; a guard that expires says so on standard
+error rather than hide the check's own verdict (`Os.Checks.settle`). -/
 def stop (pid master : UInt32) (reaped : Bool := false) : IO Unit := do
   try
     unless reaped do
       kill pid 9
       discard <|
-          within ((← monotonicMs) + 10000) do
+          settle s!"the program {pid}, killed, to be reaped" do
             return (← reapNohang pid) != .running
   finally
     close master
@@ -67,7 +81,8 @@ def refute {α : Type} (why : String) : IO α := throw (IO.userError why)
 
 /-- A record saved as linger saves one, through `Os.Shell.replaceFile`, reads back whole at every
 size, from none to a mebibyte; and a reader that reads while it is saved over and over reads one
-saved record whole each time, never part of one or a mix of two. -/
+saved record whole each time, never part of one or a mix of two. The check waits for the reader to
+stop under the hang guard alone. -/
 @[tests Record.Kept]
 public def checkRecordKept : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -93,12 +108,19 @@ public def checkRecordKept : IO Unit := do
                 | none => false
               if !whole then
                 torn := some read.length
-              if (← saved.get) || torn.isSome then
+              if (← saved.get) || torn.isSome || (← IO.checkCanceled) then
                 break
             return torn
       for v in List.range 64 do
         replaceFile path (version (v + 1))
       saved.set true
+      -- a reader the hang guard outlasts is told to stop, which it heeds between two reads
+      let stopped ←
+        (await "the reader of a record being saved to stop once the saves had ended"
+              (IO.hasFinished reader)).toBaseIO
+      if let .error note := stopped then
+        IO.cancel reader
+        throw note
       match ← IO.wait reader with
       | .ok none =>
         pure ()
@@ -140,17 +162,19 @@ public def checkPtyDelivers : IO Unit := do
         spawnPty 80 24 "" "/bin/sh"
             #["-c", "stty raw -echo; printf ready; exec cat > \"$1\"", "sh", file] #[]
       try
-        unless ← shows master "ready" ((← monotonicMs) + 10000) do
-          refute "the program did not set raw mode"
+        unless ← shows master "ready" "the program to say it set raw mode" do
+          refute "the program's terminal ended before it set raw mode"
         let every := (List.range 256).map UInt8.ofNat
         let payload := every ++ every.reverse
         writeAll master (ByteArray.mk payload.toArray)
         let readBack : IO (List UInt8) := do
           return (((← (IO.FS.readBinFile file).toBaseIO).toOption).map (·.toList)).getD []
-        discard <|
-            within ((← monotonicMs) + 10000) do
-              return (← readBack).length ≥ payload.length
-        let got ← readBack
+        let got ←
+          awaitSome
+              (fun (got : List UInt8) =>
+                s!"the {payload.length} bytes written to a program in raw mode to reach its \
+                file, of which {got.length} did")
+              readBack fun got => if got.length ≥ payload.length then some got else none
         unless got == payload do
           let differs :=
             ((got.zip payload).findIdx? fun (a, b) => a != b).getD (min got.length payload.length)
@@ -162,14 +186,13 @@ public def checkPtyDelivers : IO Unit := do
 
 /-- Start `/bin/sh` in a new terminal, in `dir`, running `script` with `words` and the extra
 environment `extra`, as a session's program starts, and give the lines it leaves in `out` once
-it writes them there, or `none` if it does not within 10 s. -/
+it writes them there, waiting under the hang guard alone. -/
 def startedSees (dir out script : String) (words extra : Array String) (reset : SpawnReset := {}) :
-    IO (Option (List String)) := do
+    IO (List String) := do
   let (pid, master) ← spawnPty 80 24 dir "/bin/sh" (#["-c", script] ++ words) extra reset
   try
-    unless ← within ((← monotonicMs) + 10000) (System.FilePath.pathExists out) do
-      return none
-    return some ((← IO.FS.readFile out).splitOn "\x00")
+    await "the started program to say what it sees" (System.FilePath.pathExists out)
+    return (← IO.FS.readFile out).splitOn "\x00"
   finally
     stop pid master
 
@@ -188,9 +211,7 @@ public def checkSpawnRuns : IO Unit := do
       let extra :=
         #["LINGER_CHECK=first", s!"LINGER_CHECK_OUT={out}", "LINGER_CHECK=last", s!"HOME={dir}",
           "HOME"]
-      let some seen ←
-        startedSees dir.toString out script words
-            extra | refute "the started program did not say what it sees"
+      let seen ← startedSees dir.toString out script words extra
       let wanted :=
         [(← IO.FS.realPath dir).toString] ++ words.toList ++
           ["last", "unset", (← IO.getEnv "PATH").getD "", ""]
@@ -201,15 +222,15 @@ public def checkSpawnRuns : IO Unit := do
 def textOf (path : String) : IO String := do
   return ((← (IO.FS.readFile path).toBaseIO).toOption).getD ""
 
-/-- What `Os.Shell.foreground` reports of the terminal `master`, once it reports `words` or the
-clock reaches `deadline`. -/
-def reportsWithin (master : UInt32) (words : List String) (deadline : Nat) :
-    IO (Option (UInt32 × List String × String)) := do
-  let mut report ← foreground master
-  while (report.map (·.2.1)) != some words && (← monotonicMs) < deadline do
-    IO.sleep 20
-    report ← foreground master
-  return report
+/-- What `Os.Shell.foreground` reports of the terminal `master` once it reports `words`, the
+foreground of `whose` terminal, waiting under the hang guard alone. -/
+def reports (master : UInt32) (words : List String) (whose : String) :
+    IO (UInt32 × List String × String) :=
+  awaitSome
+    (fun last =>
+      s!"{whose} terminal to report a foreground running {words} (the last report: \
+      {reprStr last})")
+    (foreground master) fun report => report.filter (·.2.1 == words)
 
 /-- The operating system reports a pty's foreground as its leader sees itself: a shell started in a
 new terminal, with words a shell would split or quote, moves to a directory of its own and writes
@@ -228,45 +249,38 @@ public def checkPtyForeground : IO Unit := do
       let words := #["-c", script, "two words", out, "ü ✓"]
       let (pid, master) ← spawnPty 80 24 dir.toString "/bin/sh" words #[]
       try
-        unless ← within ((← monotonicMs) + 10000) (System.FilePath.pathExists out) do
-          refute "the started shell did not say where it is"
+        await "the started shell to say where it is" (System.FilePath.pathExists out)
         let seen := ((← IO.FS.readFile out).splitOn "\n").headD ""
-        match ← reportsWithin master ["sleep", "60"] ((← monotonicMs) + 10000) with
-        | some (group, argv, cwd) =>
-          unless group == pid && argv == ["sleep", "60"] && cwd == seen do
-            refute
-                s!"the foreground of a started program, {pid} running sleep 60 in {seen}, \
-            was reported as {group} running {argv} in {cwd}"
-        | none =>
-          refute "a started program's terminal reported no foreground"
+        let (group, argv, cwd) ← reports master ["sleep", "60"] "a started program's"
+        unless group == pid && argv == ["sleep", "60"] && cwd == seen do
+          refute
+              s!"the foreground of a started program, {pid} running sleep 60 in {seen}, was \
+          reported as {group} running {argv} in {cwd}"
       finally
         stop pid master
       let (shell, master) ← spawnPty 80 24 dir.toString "/bin/sh" #["-i"] #[]
       try
         writeAll master ("cd job && sleep 61\n".toUTF8)
         let job := (← IO.FS.realPath (dir / "job")).toString
-        match ← reportsWithin master ["sleep", "61"] ((← monotonicMs) + 10000) with
-        | some (group, argv, cwd) =>
-          try
-            unless group != shell && argv == ["sleep", "61"] && cwd == job do
-              refute
-                  s!"the foreground job sleep 61 in {job} of an interactive shell {shell} was \
-              reported as {group} running {argv} in {cwd}"
-          finally
-            kill group 9
-        | none =>
-          refute "an interactive shell's terminal reported no foreground job"
+        let (group, argv, cwd) ← reports master ["sleep", "61"] "an interactive shell's"
+        try
+          unless group != shell && argv == ["sleep", "61"] && cwd == job do
+            refute
+                s!"the foreground job sleep 61 in {job} of an interactive shell {shell} was \
+            reported as {group} running {argv} in {cwd}"
+        finally
+          kill group 9
       finally
         stop shell master
 
-/-- What `Os.Shell.echoOf` reports of the terminal `master`, once it reports `wanted` or the clock
-reaches `deadline`. -/
-def echoWithin (master : UInt32) (wanted : Bool) (deadline : Nat) : IO (Option Bool) := do
-  let mut report ← echoOf master
-  while report != some wanted && (← monotonicMs) < deadline do
-    IO.sleep 20
-    report ← echoOf master
-  return report
+/-- Wait under the hang guard alone until `Os.Shell.echoOf` reports of the terminal `master` the
+echo `wanted` its program set. -/
+def echoes (master : UInt32) (wanted : Bool) : IO Unit :=
+  awaitSome
+    (fun last =>
+      s!"a terminal whose program set its echo {wanted} to report it (the last \
+      report: {last})")
+    (echoOf master) fun report => if report == some wanted then some () else none
 
 /-- A pty reports its echo as its program last set it: a shell in a new terminal turns echo off on
 its own end, says so in a file, and waits for a line, then turns echo on again and says so; after
@@ -281,17 +295,11 @@ public def checkPtyEcho : IO Unit := do
         "stty -echo && : > \"$1\" && read -r line && stty echo && : > \"$2\" && exec sleep 60"
       let (pid, master) ← spawnPty 80 24 dir.toString "/bin/sh" #["-c", script, "sh", off, on] #[]
       try
-        unless ← within ((← monotonicMs) + 10000) (System.FilePath.pathExists off) do
-          refute "the started shell did not turn echo off"
-        let silent ← echoWithin master false ((← monotonicMs) + 10000)
-        unless silent == some false do
-          refute s!"a terminal whose program turned echo off reported echo {silent}"
+        await "the started shell to turn echo off" (System.FilePath.pathExists off)
+        echoes master false
         writeAll master ("go\n".toUTF8)
-        unless ← within ((← monotonicMs) + 10000) (System.FilePath.pathExists on) do
-          refute "the started shell did not turn echo on"
-        let echoing ← echoWithin master true ((← monotonicMs) + 10000)
-        unless echoing == some true do
-          refute s!"a terminal whose program turned echo on reported echo {echoing}"
+        await "the started shell to turn echo on" (System.FilePath.pathExists on)
+        echoes master true
       finally
         stop pid master
 
@@ -316,8 +324,7 @@ public def checkSpawnClean : IO Unit := do
         exec sleep 60"
       let (pid, master) ← spawnPty 80 24 dir.toString "/bin/sh" #["-c", probe, "sh", out] #[]
       try
-        unless ← within ((← monotonicMs) + 10000) (System.FilePath.pathExists out) do
-          refute "the started program did not say what it holds"
+        await "the started program to say what it holds" (System.FilePath.pathExists out)
         match (← IO.FS.readFile out).splitOn "\x00" with
         | [tty, opened, hup, int, ""] =>
           unless tty == "yes" do
@@ -330,10 +337,8 @@ public def checkSpawnClean : IO Unit := do
           refute s!"a started program said {seen}"
         if ← System.FilePath.pathExists "/proc/self/status" then
           let entry := s!"/proc/{pid}"
-          let slept : IO Bool := do
-            return (← textOf s!"{entry}/cmdline").startsWith "sleep"
-          unless ← within ((← monotonicMs) + 10000) slept do
-            refute "the started program did not become sleep"
+          await "the started program to become sleep" do
+              return (← textOf s!"{entry}/cmdline").startsWith "sleep"
           let masks :=
             ((← textOf s!"{entry}/status").splitOn "\n").filter fun line =>
               line.startsWith "SigIgn:" || line.startsWith "SigBlk:"
@@ -353,12 +358,13 @@ public def checkSpawnClean : IO Unit := do
                           (·.toString)).getD
                       ""
             return (fds, targets)
-          let clean : IO Bool := do
-            let (fds, targets) ← held
-            return fds.toList == ["0", "1", "2"] && targets.all (some · == targets[0]?)
-          unless ← within ((← monotonicMs) + 10000) clean do
-            let (fds, targets) ← held
-            refute s!"a started program holds descriptors {fds} on {targets}"
+          awaitSome
+              (fun (fds, targets) =>
+                s!"the started program to hold only its terminal on descriptors 0, 1 and 2 (it \
+                holds {fds} on {targets})")
+              held fun (fds, targets) =>
+              if fds.toList == ["0", "1", "2"] && targets.all (some · == targets[0]?) then some ()
+              else none
       finally
         stop pid master
 
@@ -370,10 +376,13 @@ public def checkSignalEnds : IO Unit := do
     spawnPty 80 24 "" "/bin/sh" #["-c", "trap '' TERM INT HUP; printf ready; exec sleep 60"] #[]
   let reaped ← IO.mkRef false
   try
-    unless ← shows master "ready" ((← monotonicMs) + 10000) do
-      refute "the program did not start"
+    unless ← shows master "ready" "the program to say it started" do
+      refute "the program's terminal ended before it started"
     kill pid 9
     let sent ← monotonicMs
+    -- The claim's own bound, not a wait's window: the check fails only when a look a second or
+    -- more after SIGKILL finds the process running, and a look the host delays past the second
+    -- that finds it ended counts, so load on the check can only make it miss such a process.
     let gone ←
       within (sent + 1000) do
           match ← reapNohang pid with
@@ -389,13 +398,17 @@ public def checkSignalEnds : IO Unit := do
 
 /-- poll(2) waits out its timeout: a poll of a listening socket nobody connects to, with timeouts
 from 0 to 50 ms, returns with nothing ready no sooner than its timeout; and one with a negative
-timeout waits for its event, returning only once a connection arrives 100 ms later. -/
+timeout waits for its event, returning only once a connection arrives 100 ms later, a watchdog
+waking it once the hang guard has expired (`Os.Checks.watched`). -/
 @[tests Poll.Sleeps]
 public def checkPollSleeps : IO Unit := do
   IO.FS.withTempDir fun dir => do
       let path := (dir / "p.sock").toString
       let listen ← unixListen path
       try
+        -- The claim's own timeouts, not a wait's windows: a poll fails the check only by returning
+        -- before its timeout, or, with none, before the connection the task below makes 100 ms or
+        -- more after `before`, and load, which only delays a return, can only make it miss one.
         for timeout in [0, 1, 5, 20, 50] do
           let before ← monotonicMs
           let revs ← poll #[listen] #[POLLIN] (Int32.ofNat timeout)
@@ -409,13 +422,22 @@ public def checkPollSleeps : IO Unit := do
           IO.asTask do
               IO.sleep 100
               unixConnect path
-        let revs ← poll #[listen] #[POLLIN] (-1)
-        let after ← monotonicMs
-        if let .ok fd := ← IO.wait connector then
-          if fd ≥ 0 then
-            close fd.toUInt64.toUInt32
-        unless revs.getD 0 0 &&& POLLIN != 0 && before + 100 ≤ after do
-          refute s!"a poll with no timeout returned after {after - before} ms ({revs})"
+        -- The poll with no timeout is the claim's own wait, which a watchdog bounds from outside:
+        -- once the hang guard has expired, it wakes the poll through a socket of the check's own.
+        let (woken, waker) ← socketPair
+        try
+          let revs ←
+            Os.Checks.watched "a poll with no timeout to return once a connection came"
+                (writeAll waker (ByteArray.mk #[1])) (poll #[listen, woken] #[POLLIN, POLLIN] (-1))
+          let after ← monotonicMs
+          if let .ok fd := ← IO.wait connector then
+            if fd ≥ 0 then
+              close fd.toUInt64.toUInt32
+          unless revs.getD 0 0 &&& POLLIN != 0 && before + 100 ≤ after do
+            refute s!"a poll with no timeout returned after {after - before} ms ({revs})"
+        finally
+          close woken
+          close waker
       finally
         close listen
 
@@ -482,7 +504,7 @@ public def checkDriverResponds : IO Unit := do
           refute "the executor did not keep that an effect asked the daemon to exit"
         reaped.set
             (←
-              within ((← monotonicMs) + 10000) do
+              settle "the program the executor stopped to be reaped" do
                   return (← reapNohang pid) != .running)
       finally
         stop pid master (← reaped.get)
@@ -542,7 +564,8 @@ public def checkPlaceNoReplace : IO Unit := do
 /-- An exec keeps the process, its child and a kept descriptor: a shell that started a child and
 holds the check's pipe at descriptor 3 alone execs a second shell, which reads the same process id,
 finds the child's parent is still that process, and writes through descriptor 3 to the pipe the
-check reads. The upgrade suite upgrades live sessions the same way. -/
+check reads. The upgrade suite upgrades live sessions the same way. The check runs the shell to its
+end under the hang guard alone (`Os.Checks.run`). -/
 @[tests Os.Exec.Keeps]
 public def checkExecKeeps : IO Unit := do
   let script :=
@@ -550,8 +573,11 @@ public def checkExecKeeps : IO Unit := do
       "echo \"before $$ $child\" >&3\n" ++
       "exec /bin/sh -c 'echo \"after $$ $(ps -o ppid= -p \"$1\" | tr -d \" \")\" >&3; " ++
       "kill \"$1\"' sh \"$child\"\n"
-  let out ← IO.Process.output { cmd := "/bin/sh", args := #["-c", script] }
-  match (out.stdout.splitOn "\n").map (·.splitOn " ") with
+  let ran ←
+    Os.Checks.run "the shell that execs another to end"
+        { cmd := "/bin/sh", args := #["-c", script] }
+  let out := (String.fromUTF8? ran.stdout).getD ""
+  match (out.splitOn "\n").map (·.splitOn " ") with
   | ["before", pid, _] :: ["after", pid', parent] :: _ =>
     unless pid == pid' do
       throw (IO.userError s!"a shell that was process {pid} reads {pid'} once it has exec'd")
@@ -560,7 +586,8 @@ public def checkExecKeeps : IO Unit := do
   | _ =>
     throw
         (IO.userError
-          s!"the exec'd shell wrote nothing through the descriptor it kept: {out.stdout} {out.stderr}")
+          s!"the exec'd shell wrote nothing through the descriptor it kept: {out} \
+          {(String.fromUTF8? ran.stderr).getD ""}")
 
 /-- A session's notifications arrive whole and in order: at a socket bound as a daemon binds its own
 (`Os.Shell.dgramBind`), the notifications a program sends, `READY=1` and its status, a status
@@ -609,18 +636,15 @@ public def checkSignalGroup : IO Unit := do
           "while :; do sleep 0.05; done"
       let (pid, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", script] #[]
       try
-        unless ← within ((← monotonicMs) + 10000) (System.FilePath.pathExists (dir / "group")) do
-          refute "the program did not start its jobs"
+        await "the program to start its jobs" (System.FilePath.pathExists (dir / "group"))
         let pgid := (← IO.FS.readFile (dir / "group")).trimAscii.toString
         unless pgid == toString pid do
           refute s!"a job of the program {pid} is in the process group {pgid}"
         unless ← signalGroup pid first do
           refute s!"the program's process group {pid} had no process to signal"
-        let noted : IO Bool := do
-          return (← (dir / "program").pathExists) && (← (dir / "first").pathExists) &&
-              (← (dir / "second").pathExists)
-        unless ← within ((← monotonicMs) + 5000) noted do
-          refute "a process of the program's group did not note the signal sent to the group"
+        await "each process of the program's group to note the signal sent to the group" do
+            return (← (dir / "program").pathExists) && (← (dir / "first").pathExists) &&
+                (← (dir / "second").pathExists)
       finally
         discard <| (signalGroup pid 9).toBaseIO
         stop pid master

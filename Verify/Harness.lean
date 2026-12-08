@@ -1,6 +1,7 @@
 module
 
 public import Os.WorldCode
+import Os.WorldCode.Checks.Guard
 public import Linger.Display.CoreCode.Status
 public import Linger.Display.CoreCode.Listing
 import Linger.Selector.CoreCode.Picker
@@ -132,8 +133,9 @@ filling a 10,000-row ring, that a loaded host makes slower but that ends. At a l
 200 (2026-11-11), `capture --history` of a full ring took 3.5 s, six times what it cost when its
 budget was set, and at loads from 150 to 240 (2026-12) one start of the suites' binary took up
 to 4 s, which a picker's first listing pays three times. A wait returns as soon as its event
-comes, so the guard bounds only a failure, and only a hang outlasts it. -/
-def hangMs : Nat := 60000
+comes, so the guard bounds only a failure, and only a hang outlasts it. It is the guard of the
+checks of the world claims (`Os.Checks.hangMs`), so one guard bounds every wait of the verifier. -/
+def hangMs : Nat := Os.Checks.hangMs
 
 /-- How long a fixture holds what a regression would wait for, so that the regression outlasts
 the hang guard of the check that waits for it, which a regression that only slows a check down
