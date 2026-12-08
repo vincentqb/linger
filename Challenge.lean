@@ -107,6 +107,32 @@ def Linger.App.Serve.Screen.changes : Serve.Screen → Serve.Screen → Serve.Sc
 
 def Linger.App.Serve.paint : List UInt8 → List UInt8 := sorry
 
+def Linger.App.Serve.Table.row : Vt.Row → List Serve.Table.Span := sorry
+
+def Linger.App.Serve.Table.render : Vt.Vt → Serve.Table.Grid := sorry
+
+def Linger.App.Serve.Table.changes :
+    Nat → Option Serve.Table.Grid → Serve.Table.Grid → Serve.Table.Frame := sorry
+
+def Linger.App.Serve.Table.Peer.State : Type := sorry
+
+def Linger.App.Serve.Table.Peer.start :
+    String → Bool → App.Serve.Table.Peer.State × List Serve.Table.Peer.Effect := sorry
+
+def Linger.App.Serve.Table.Peer.State.readOnly : App.Serve.Table.Peer.State → Bool := sorry
+
+def Linger.App.Serve.Table.Peer.State.version : App.Serve.Table.Peer.State → Nat := sorry
+
+def Linger.App.Serve.Table.Peer.State.ended : App.Serve.Table.Peer.State → Bool := sorry
+
+@[instance_reducible]
+def Linger.App.Serve.Table.Peer.Control.reader : ExactJSON.FromValue Serve.Table.Peer.Control :=
+  sorry
+
+def Linger.App.Serve.Table.Peer.step :
+    App.Serve.Table.Peer.State →
+      Serve.Table.Peer.Event → App.Serve.Table.Peer.State × List Serve.Table.Peer.Effect := sorry
+
 def Linger.App.Serve.Remote.heard : List ExactJSON.Value → UInt32 → Serve.Remote.Heard := sorry
 
 def Linger.App.Serve.Remote.rows : String → List Serve.Record → List Serve.Record := sorry
@@ -4264,6 +4290,133 @@ theorem screen_table_exact_applies :
     ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : App.Serve.Screen) (_ :
       App.Serve.Screen) (_ : App.Serve.Screen) (_ : App.Serve.Log App.Serve.Line),
       s.phase = App.Serve.Phase.ready version := by
+  sorry
+
+theorem table_one_renderer :
+    Serve.Table.OneRenderer
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Vt.Vt.rowCount
+      Vt.Vt.colCount Vt.Vt.getRow Render.utf8s Render.dropTrailingBlanks Render.rowText
+      App.Serve.Screen.render App.Serve.Table.row App.Serve.Table.render
+      App.Serve.Table.changes := by
+  sorry
+
+@[kills table_one_renderer]
+theorem table_one_renderer_rejects_unmarked :
+    ¬Serve.Table.OneRenderer
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Vt.Vt.rowCount
+        Vt.Vt.colCount Vt.Vt.getRow Render.utf8s Render.dropTrailingBlanks Render.rowText
+        App.Serve.Screen.render Serve.Table.unmarked App.Serve.Table.render
+        App.Serve.Table.changes := by
+  sorry
+
+@[kills table_one_renderer]
+theorem table_one_renderer_rejects_spelled_shadow :
+    ¬Serve.Table.OneRenderer
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Vt.Vt.rowCount
+        Vt.Vt.colCount Vt.Vt.getRow Render.utf8s Render.dropTrailingBlanks Render.rowText
+        App.Serve.Screen.render Serve.Table.spelledShadow App.Serve.Table.render
+        App.Serve.Table.changes := by
+  sorry
+
+theorem table_follows (s : App.Serve.State) (version : String) (ready : s.phase = .ready version) :
+    Serve.TableFollows App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer
+      Os.Answer.code App.Serve.Table.changes s := by
+  sorry
+
+@[kills table_follows]
+theorem table_follows_rejects_every_row :
+    ¬∀ (s : App.Serve.State) (version : String),
+        s.phase = .ready version →
+          Serve.TableFollows App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer
+            Os.Answer.code Serve.Table.everyRow s := by
+  sorry
+
+@[kills table_follows]
+theorem table_follows_rejects_first_row :
+    ¬∀ (s : App.Serve.State) (version : String),
+        s.phase = .ready version →
+          Serve.TableFollows App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer
+            Os.Answer.code Serve.Table.firstRow s := by
+  sorry
+
+@[kills table_follows]
+theorem table_follows_rejects_kept_rows :
+    ¬∀ (s : App.Serve.State) (version : String),
+        s.phase = .ready version →
+          Serve.TableFollows App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer
+            Os.Answer.code Serve.Table.keepsRows s := by
+  sorry
+
+@[kills table_follows]
+theorem table_follows_rejects_gridless :
+    ¬∀ (s : App.Serve.State) (version : String),
+        s.phase = .ready version →
+          Serve.TableFollows App.Serve.State.watching (Serve.Table.gridless App.Serve.step)
+            App.Serve.result App.Api.answer Os.Answer.code App.Serve.Table.changes s := by
+  sorry
+
+@[witness table_follows]
+theorem table_follows_applies :
+    ∃ (s : App.Serve.State) (version : String), s.phase = App.Serve.Phase.ready version := by sorry
+
+theorem controls_reach (s : App.Serve.State) (version : String) (ready : s.phase = .ready version) :
+    Serve.ControlsReach App.Serve.State.watching App.Serve.step App.Serve.result s := by sorry
+
+@[kills controls_reach]
+theorem controls_reach_rejects_unrelayed :
+    ¬∀ (s : App.Serve.State) (version : String),
+        s.phase = .ready version →
+          Serve.ControlsReach App.Serve.State.watching (Serve.unrelayed App.Serve.step)
+            App.Serve.result s := by
+  sorry
+
+@[kills controls_reach]
+theorem controls_reach_rejects_types_always :
+    ¬∀ (s : App.Serve.State) (version : String),
+        s.phase = .ready version →
+          Serve.ControlsReach App.Serve.State.watching (Serve.typesAlways App.Serve.step)
+            App.Serve.result s := by
+  sorry
+
+@[witness controls_reach]
+theorem controls_reach_applies :
+    ∃ (s : App.Serve.State) (version : String), s.phase = App.Serve.Phase.ready version := by sorry
+
+theorem table_controls :
+    Serve.Table.Peer.Projects App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
+      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
+      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+  sorry
+
+@[kills table_controls]
+theorem table_controls_rejects_frames_first :
+    ¬Serve.Table.Peer.Projects (Serve.Table.Peer.framesFirst App.Serve.Table.Peer.start)
+        App.Serve.Table.Peer.State.readOnly App.Serve.Table.Peer.State.version
+        App.Serve.Table.Peer.State.ended App.Serve.Table.Peer.Control.reader
+        App.Serve.Table.Peer.step := by
+  sorry
+
+@[kills table_controls]
+theorem table_controls_rejects_typist :
+    ¬Serve.Table.Peer.Projects App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
+        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
+        App.Serve.Table.Peer.Control.reader
+        (Serve.Table.Peer.typist App.Serve.Table.Peer.step) := by
+  sorry
+
+@[kills table_controls]
+theorem table_controls_rejects_eager :
+    ¬Serve.Table.Peer.Projects App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
+        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
+        App.Serve.Table.Peer.Control.reader (Serve.Table.Peer.eager App.Serve.Table.Peer.step) := by
+  sorry
+
+@[kills table_controls]
+theorem table_controls_rejects_late_parser :
+    ¬Serve.Table.Peer.Projects App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
+        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
+        App.Serve.Table.Peer.Control.reader
+        (Serve.Table.Peer.lateParser App.Serve.Table.Peer.step) := by
   sorry
 
 theorem ticks_settle (s : State) (now t₁ : Nat)

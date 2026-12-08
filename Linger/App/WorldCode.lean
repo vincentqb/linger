@@ -148,20 +148,21 @@ private def cmdVersion : IO Answer := do
   return .done
 
 /-- Run one session command and give its answer, whose code is its exit status: the program's two
-options, `--help` and `--version`, stand alone; any other command line is a request
-(`Api.parse`), which `Api.perform` performs in the namespace the environment names, rendering
-what it says, what it shows and, as the answer, what it found (`Api.answer`), or a usage error,
-quoting its command's usage line (`Commands.usageLine`) when its first word names one and the
-command table otherwise. `serve` performs its requests through `server`, which `main` passes,
-with this command line's namespace and its remote hosts, whose transports reach no terminal: the
-one `serve` may have is its client's. `main` routes interactive selection and
-tmux interchange elsewhere; `__daemon` and its kin run a session's daemon in this process, in the
-namespace a leading `__dirs` names. -/
+options, `--help` and `--version`, stand alone; any other command line is a request (`Api.parse`),
+which `Api.perform` performs in the namespace the environment names, rendering what it says, what it
+shows and, as the answer, what it found (`Api.answer`), or a usage error, quoting its command's
+usage line (`Commands.usageLine`) when its first word names one and the command table otherwise.
+`serve` performs its requests through `server`, and `serve-table` speaks serve-table 1 through
+`peer`, which `main` passes, with this command line's namespace and its remote hosts, whose
+transports reach no terminal: the one `serve` may have is its client's, and `serve-table`'s its
+pane's. `main` routes interactive selection and tmux interchange elsewhere; `__daemon` and its kin
+run a session's daemon in this process, in the namespace a leading `__dirs` names. -/
 def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Linger.App.Api.Found)
-    (args : List String) : IO Answer := do
+    (peer : Linger.App.Api.Env → String → Bool → IO Linger.App.Api.Found) (args : List String) :
+    IO Answer := do
   match args with
   | "__dirs" :: sockets :: state :: rest =>
-    Paths.withDirs { sockets, state } (main source server rest)
+    Paths.withDirs { sockets, state } (main source server peer rest)
   | "__daemon" :: id :: name :: cwd :: client :: cmd =>
     Linger.App.Api.serveDaemon id name cwd client cmd
     return .done
@@ -194,10 +195,13 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
         { dirs := ← Paths.dirs, client := "cli", exe := (← IO.appPath).toString, source,
           remote := some { config := remoteConfig, terminal := true },
           say := fun said => IO.eprint said.render }
-      -- `serve` performs requests in this namespace and reaches the remote hosts, as this command
-      -- line would, but no transport of its shares its terminal, which is its client's
+      -- `serve` and `serve-table` perform requests in this namespace and reach the remote hosts,
+      -- as this command line would, but no transport of theirs shares their terminal, which is
+      -- their client's
+      let served := { env with remote := some { config := remoteConfig } }
       let env :=
-        { env with serve := some (server { env with remote := some { config := remoteConfig } }) }
+        { env with
+          serve := some (server served), table := some (peer served) }
       let reply ← Linger.App.Api.perform env request
       render request reply.shown
       return Linger.App.Api.answer reply.found

@@ -67,9 +67,10 @@ instance : LawfulValue Hue where
   view_max _ _ h := h
   toValue_valid h := by cases h <;> rfl
 
-derive_json LawfulValue for NoParams, Named, Listed, Attaching, Starting, Sending, Renaming,
-  Capturing, Resizing, Subscription, Keys, Sized, Info, Initialize, Style, Numbered, Scrolled,
-  Cursor, Shows, Result, Changed, ScreenChanged, HistoryChanged, Output, Abilities, Server, Welcome
+derive_json LawfulValue for NoParams, Named, Listed, Attaching, Tabling, Starting, Sending,
+  Renaming, Capturing, Resizing, Subscription, Keys, Sized, Info, Initialize, Style, Numbered,
+  Scrolled, Cursor, Shows, Result, Changed, ScreenChanged, HistoryChanged, Output, Abilities,
+  Server, Welcome, Table.Peer.Control
 
 end Linger.App.Serve
 
@@ -124,13 +125,15 @@ macro "codec_eq" " [" more:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
        simp only [record, present_opt, present, optional, Option.map_map, Function.comp_def,
          toValue_bool, toValue_string, toValue_nat, toValue_hue, toValue_id, toValue_strings,
          toValue_record, toValue_records, NoParams.json, Named.json, Listed.json, Attaching.json,
-         Starting.json, Sending.json, Renaming.json, Capturing.json, Resizing.json,
+         Tabling.json, Starting.json, Sending.json, Renaming.json, Capturing.json, Resizing.json,
          Subscription.json, Keys.json, Sized.json, Info.json, Initialize.json, Style.json, $more,*]
        try exact table_mk _ _ (by simp)))
 
 theorem toValue_listed (p : Listed) : toValue p = p.json := by codec_eq []
 
 theorem toValue_attaching (p : Attaching) : toValue p = p.json := by codec_eq []
+
+theorem toValue_tabling (p : Tabling) : toValue p = p.json := by codec_eq []
 
 theorem toValue_style (p : Style) : toValue p = p.json := by codec_eq []
 

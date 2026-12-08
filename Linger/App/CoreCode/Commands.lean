@@ -46,7 +46,9 @@ def table : List Command :=
     { word := "upgrade", op := .upgrade, args := "[name...]",
       summary := "Move live sessions onto this linger; programs keep running" },
     { word := "serve", op := .serve, args := "",
-      summary := "Answer JSON-RPC 2.0 on stdin and stdout, a message a line" }]
+      summary := "Answer JSON-RPC 2.0 on stdin and stdout, a message a line" },
+    { word := "serve-table", op := .serveTable, args := "[--read-only] <name>",
+      summary := "Serve a session's screen to a pane as serve-table 1" }]
 
 /-- The option that explains the command line. -/
 def helpOption : String := "--help"

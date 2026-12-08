@@ -770,8 +770,8 @@ theorem serve_attach_exact_rejects_unpainted :
   have quiet : Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
     simpa [Wire.decode] using Wire.decode_encode_stream [] (by simp)
   obtain ⟨rest, sent, streamed⟩ :=
-    ((h ({ stage := .ready "1", watches := [(.integer 1, .attaching)] } : App.Serve.StateRec) "1"
-            (.integer 1) {} [] (Wire.encode (.output [65])) [] .done {} rfl).1
+    ((h ({ stage := .ready "1", watches := [(.integer 1, .attaching false)] } : App.Serve.StateRec)
+            "1" (.integer 1) {} [] (Wire.encode (.output [65])) [] .done {} rfl false).1
         (by simp [App.Serve.State.watching])).1
   simp [App.Serve.unpainted, App.Serve.State.watching, App.Serve.step, App.Serve.readAttach,
     App.Serve.State.phase, App.Serve.streamed, quiet, App.Serve.State.setWatch] at sent streamed
@@ -795,8 +795,8 @@ theorem serve_attach_exact_rejects_unframed :
       Wire.decode_encode_stream [.input [66]]
         (by simpa using Wire.fits_wf _ (by simp [Wire.Msg.Fits, Wire.maxPayload]))
   obtain ⟨_, _, shown, _⟩ :=
-    (h ({ stage := .ready "1", watches := [(.integer 1, .attaching)] } : App.Serve.StateRec) "1"
-          (.integer 1) {} [] [] (Wire.encode (.input [66])) .done {} rfl).1
+    (h ({ stage := .ready "1", watches := [(.integer 1, .attaching false)] } : App.Serve.StateRec)
+          "1" (.integer 1) {} [] [] (Wire.encode (.input [66])) .done {} rfl false).1
       (by simp [App.Serve.State.watching])
   simp [App.Serve.unframed, App.Serve.State.watching, App.Serve.step, App.Serve.readAttach,
     App.Serve.State.phase, App.Serve.streamed, framed, Wire.shown, Wire.Msg.ends,
@@ -813,8 +813,10 @@ theorem serve_attach_exact_rejects_done_anyway :
   intro h
   -- the last update of an attach that found no session says `notFound`, not `done`
   obtain ⟨_, _, _, _, ⟨params, closed, last, _, closedIs, named, -⟩, _⟩ :=
-    (h ({ stage := .ready "1", watches := [(.integer 1, .stream {} [])] } : App.Serve.StateRec) "1"
-          (.integer 1) {} [] [] [] .missing {} rfl).2
+    (h
+          ({ stage := .ready "1", watches := [(.integer 1, .stream false {} [])] } :
+            App.Serve.StateRec)
+          "1" (.integer 1) {} [] [] [] .missing {} rfl false).2
       (by simp [App.Serve.State.watching])
   simp [App.Serve.State.watching, App.Serve.step, App.Serve.unwatched,
     App.Serve.State.phase] at last

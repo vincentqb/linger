@@ -411,6 +411,14 @@ theorem screen_table_exact_applies :
     { lines := [], cursor := ⟨0, 0, true⟩, title := "" },
     { lines := [], cursor := ⟨0, 0, true⟩, title := "" }, {}, rfl⟩
 
+theorem table_follows_applies :
+    ∃ (s : App.Serve.State) (version : String), s.phase = App.Serve.Phase.ready version :=
+  ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", rfl⟩
+
+theorem controls_reach_applies :
+    ∃ (s : App.Serve.State) (version : String), s.phase = App.Serve.Phase.ready version :=
+  ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", rfl⟩
+
 theorem ticks_settle_applies :
     ∃ (s : Session.State) (now : Nat) (t₁ : Nat),
       (Session.trace Session.step s [Session.Event.tick now]).fst.nextTick = some t₁ :=

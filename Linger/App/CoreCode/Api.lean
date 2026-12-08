@@ -101,6 +101,10 @@ def parseOp : Commands.Op → List String → Option Request
   | .upgrade, targets => some (.upgrade targets)
   | .serve, [] => some .serve
   | .serve, _ => none
+  | .serveTable, args =>
+    match flagged "--read-only" args with
+    | (readOnly, some (target, [])) => some (.serveTable readOnly target)
+    | _ => none
 
 /-- The request a session command line makes: its first word's command (`Commands.lookup`), and
 the rest as that command's operation reads it (`parseOp`). -/

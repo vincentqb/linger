@@ -36,7 +36,9 @@ update carrying only lines that changed and the last one how the session ended; 
 log, whose lines and drops are the lines that scrolled off, as `capture --history` prints them. It
 attaches to a session as a terminal client does: the stream's bytes, base64 in each update, open
 with the synchronized repaint, then carry what the session prints; it types into the session, sizes
-it, detaches, and hears the session's end in the stream's last update. A method `serve` does not
+it, detaches, and hears the session's end in the stream's last update; and an attach whose daemon
+hung up on its connection while `serve` held it back, its client not reading, refuses the keys and
+the size sent after with -32001, never `done`. A method `serve` does not
 answer, params it does not take and a line that is no JSON get JSON-RPC's errors, as ExactJSON's
 JSON-RPC writes them; a request whose JSON is no canonical text, one with a space, keys out of
 order, a raw line separator or an escape in uppercase, is read as any JSON text is and served, as is
@@ -60,7 +62,7 @@ open Os.Shell
 open Linger.App.Serve
 
 /-- A `linger serve` child: its process, the handle of its standard input while the suite holds it
-open, and the lines it wrote so far. -/
+open, the lines it wrote so far, and whether its output ended. -/
 structure Peer where
   /-- The child, its standard input taken. -/
   child : IO.Process.Child { stdin := .null, stdout := .piped, stderr := .piped }
@@ -68,29 +70,36 @@ structure Peer where
   input : IO.Ref (Option IO.FS.Handle)
   /-- The lines it wrote so far. -/
   lines : IO.Ref (Array String)
+  /-- Whether its output ended, so that `lines` holds every line it wrote. -/
+  ended : IO.Ref Bool
 
-/-- Start `linger serve` in the suite's namespace, reading what it writes on a thread of its own. -/
-def Peer.start (e : Env) : IO Peer := do
+/-- Start `linger serve`, or the command `args` name, in the suite's namespace with the variables
+`extra` sets, reading what it writes on a thread of its own. -/
+def Peer.start (e : Env) (args : Array String := #["serve"])
+    (extra : Array (String × Option String) := #[]) : IO Peer := do
   let child0 ←
     IO.Process.spawn
-        { cmd := e.bin, args := #["serve"], env := e.procEnv, stdin := .piped, stdout := .piped,
+        { cmd := e.bin, args, env := e.procEnv ++ extra, stdin := .piped, stdout := .piped,
           stderr := .piped }
   let (handle, child) ← child0.takeStdin
   let input ← IO.mkRef (some handle)
   let lines ← IO.mkRef (#[] : Array String)
+  let ended ← IO.mkRef false
   let out := child.stdout
   discard <|
       IO.asTask
-        (do
+        (try
           let mut reading := true
           while reading do
             let line ← out.getLine
             if line.isEmpty then
               reading := false
             else
-              lines.modify (·.push (line.dropSuffix "\n").copy))
+              lines.modify (·.push (line.dropSuffix "\n").copy)
+        finally
+          ended.set true)
         Task.Priority.dedicated
-  return { child, input, lines }
+  return { child, input, lines, ended }
 
 /-- Write one line to the peer. -/
 def Peer.say (p : Peer) (line : String) : IO Unit := do
@@ -972,6 +981,110 @@ private def attachStream (e : Env) (p : Peer) : IO Unit := do
               textAt? params ["closed", "code"] == some "7"
   expect closed "an attached session's end sends a last update that carries closed, program 7"
 
+/-- An attach whose daemon hung up on its connection while `serve` read it no further, its
+subscriber not reading, takes no keys or size after: those sent then are refused with -32001, as by
+an attach whose connection is gone, never answered `done`. The subscriber stops reading once its
+keys start a flood, which `serve` holds back, and the session is killed, so its daemon, which drains
+what it owes for at most its drain timeout, goes and hangs up on the attach, whose end `serve` has
+not read. -/
+private def hangUpChecks (e : Env) : IO Unit := do
+  let script := "read a; yes cutoff-flood-cutoff-flood | head -n 20000; printf 'flood-done'; read b"
+  let (rc, _, _) ← e.cli #["start", "cutoff", "/bin/sh", "-c", script]
+  let daemon ← e.daemonPid "cutoff"
+  let child0 ←
+    IO.Process.spawn
+        { cmd := e.bin, args := #["serve"], env := e.procEnv, stdin := .piped, stdout := .piped,
+          stderr := .null }
+  let (handle, child) ← child0.takeStdin
+  let input ← IO.mkRef (some handle)
+  let say (line : String) : IO Unit := do
+    if let some handle← input.get then
+      handle.putStr (line ++ "\n")
+      handle.flush
+  let lines ← IO.mkRef (#[] : Array String)
+  -- the reader stops at the answer to the keys that start the flood, so serve's output fills and
+  -- the attach reads its connection no further, until the suite lets it go on
+  let resume ← IO.Promise.new
+  let out := child.stdout
+  let reader ←
+    IO.asTask
+        (do
+          let mut stopped := false
+          repeat
+            let line ← out.getLine
+            if line.isEmpty then
+              break
+            let text := (line.dropSuffix "\n").copy
+            lines.modify (·.push text)
+            if !stopped && ((Json.parse text).toOption.bind (textAt? · ["id"])) == some "3" then
+              stopped := true
+              discard <| IO.wait resume.result?)
+        .dedicated
+  let answered (id : Nat) : IO (Option Json) := do
+    let found ← IO.mkRef (none : Option Json)
+    discard <|
+        await s!"serve's answer to request {id}" do
+          for line in ← lines.get do
+            if let .ok message := Json.parse line then
+              if textAt? message ["id"] == some (toString id) then
+                found.set (some message)
+                return true
+          return false
+    found.get
+  let keys (id : Nat) (text : String) : String :=
+    request id "session/input" (onAttach 2 [("data", .str (Base64.encode text.toUTF8.toList))])
+  try
+    say
+        (request 1 "initialize"
+          (.obj
+            [("protocolVersion", .str "1"), ("clientInfo", .obj [("name", .str "cutoff")]),
+              ("capabilities", .obj [])]))
+    say (notification "initialized")
+    say (request 2 "session/attach" (named "cutoff"))
+    let attached ← answered 2
+    say (keys 3 "\r")
+    let flowing ← answered 3
+    let flooded ←
+      await "cutoff to show flood-done" (return has (← e.out #["capture", "cutoff"]) "flood-done")
+    let (killed, _, _) ← e.cli #["kill", "cutoff"]
+    let gone ←
+      match daemon with
+      | some pid =>
+        await "the daemon of cutoff to end" (hasEnded pid)
+      | none =>
+        pure false
+    say (keys 4 "after-cut\r")
+    say (request 5 "session/resize" (onAttach 2 [("cols", .int 100), ("rows", .int 30)]))
+    -- a session the next line starts shows that serve stepped the two before it
+    say
+        (request 6 "session/start"
+          (.obj
+            [("name", .str "cutoff-mark"), ("program", .str "/bin/sleep"),
+              ("args", .arr [.str "30"])]))
+    let marked ← await "cutoff-mark to run" (return (← e.info "cutoff-mark" "pid").isSome)
+    resume.resolve ()
+    let typed ← answered 4
+    let sized ← answered 5
+    let refusal := ExactJSON.Value.render Linger.App.Serve.readOnlyRefused.value
+    let refused (message : Option Json) : Bool :=
+      (message.bind (at? · ["error"])).map Json.render == some refusal
+    expect
+        (rc == 0 && answerOf attached == some ("done", "0") &&
+          answerOf flowing == some ("done", "0") &&
+          flooded &&
+          killed == 0 &&
+          gone &&
+          marked &&
+          refused typed &&
+          refused sized)
+        s!"an attach whose daemon hung up on its connection while serve held it back refuses the keys and the size sent after with -32001, never done ({answerOf attached}, {answerOf flowing}, {flooded}, {killed}, {gone}, {marked}, {typed.map Json.render}, {sized.map Json.render})"
+  finally
+    resume.resolve ()
+    input.set none
+    reapOrKill child 1000
+    discard <| IO.wait reader
+    discard <| e.cli #["kill", "cutoff-mark"]
+
 /-- `session/attach` covers every session `attach` does: a saved session resumes and streams; an
 ended one's stream shows its final screen, then closes with how it ended, and the session is
 discarded; and a read-only attach of a saved one shows its screen until the subscriber detaches,
@@ -1267,6 +1380,7 @@ def run : IO UInt32 :=
       screenTable p
       historyLog p
       attachStream e p
+      hangUpChecks e
       everySession e p
       starters e p
       resubscribe e p

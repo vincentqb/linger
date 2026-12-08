@@ -1,0 +1,811 @@
+module
+
+public import Verify.Harness
+public import Linger.App.Suites.Serve
+
+import Linger.App.CoreCode.Base64
+import Linger.App.CoreCode.Peer
+import Linger.App.CoreCode.Serve
+import Linger.Display.CoreSpec
+import Linger.Session.CoreCode.Checkpoint
+import Linger.Target.Suites.Remote
+import Os.WorldCode
+import Terminal.CoreCode.Vt
+
+public section
+
+/-! # `linger serve-table`: a session's screen served to a pane as serve-table 1
+
+A pane runs `linger serve-table NAME` as a child with its three streams on pipes, in the suite's
+namespace, and speaks serve-table 1 to it, one JSON-RPC 2.0 object a line. The first line is the
+hello, whose digest is the SHA-256 of the protocol's text, as `sha256sum`, or `shasum -a 256` where
+there is none, gives it of `protocol/serve-table-1.txt`. Then the frames, `screen/changed`, applied
+to the grid the pane holds by the protocol's rule, rebuild the screen `capture` prints, row for row,
+with its pens and colours, its wide characters and marks, and the cursor and the title its program
+set. The pane's `ui/input` types its text's UTF-8 into the session and its `ui/resize` sizes it, as
+`stty size` reads it, a size outside 1 to 1000 refused; a read-only table refuses both with -32001,
+`read-only: input refused`, and the session receives nothing; and a line that is no request gets
+JSON-RPC 2.0's own error, a notification nothing. A pane that comes late gets the latest screen in
+one frame, not what led to it. When the session ends, the last frame shows its last screen, output
+that comes with the ending included, never an older screen a checkpoint holds, and the command
+exits as `attach` does of that ending, as it does when the session's daemon closes the table's
+connection before it lets the table in, as an ending one does; when the pane's standard input ends
+first, the table lets the session go, which runs on, and the command
+exits 0, as `serve` does. A saved session resumes, or shows its screen to a read-only table and
+stays saved, an ended one shows its final screen, and a `name@host` session is served through its
+host's `serve`, a fake host's transport. Through `linger serve`, `session/table` refuses params it
+does not take, refuses a target as `session/attach` does, and, read-only, refuses `session/input`
+and `session/resize` as a read-only `session/attach` does. In every pane the k-th frame carries k
+and a control's answer the number of the last frame written before it, each control answered once;
+every frame is one serve-table 1 admits; and every line is one JSON-RPC 2.0 object, in canonical
+text. -/
+
+namespace Linger.App.Suites.Table
+
+open Verify.Harness
+open Linger.App.Suites.Serve (Peer request at? textAt? errorOf answerOf named)
+open Linger.App.Serve.Table
+
+/-- Start `linger serve-table` with `args`, in the suite's namespace with the variables `extra`
+sets, as the serve suite's peer, kept in `panes` for the last checks. -/
+def Pane.start (panes : IO.Ref (List Peer)) (e : Env) (args : Array String)
+    (extra : Array (String × Option String) := #[]) : IO Peer := do
+  let p ← Peer.start e (#["serve-table"] ++ args) extra
+  panes.modify (· ++ [p])
+  return p
+
+/-- The lines a pane was written so far, each read as any JSON text, as ExactJSON reads it. -/
+def values (p : Peer) : IO (List (Option ExactJSON.Value)) := do
+  return (← p.lines.get).toList.map fun line =>
+      (ExactJSON.Value.read Linger.Display.Listing.depth line.toUTF8).toOption
+
+/-- Whether a message is serve-table 1's frame, `screen/changed`. -/
+def isFrame (message : ExactJSON.Value) : Bool :=
+  Linger.App.Serve.member? "method" message == some (.string "screen/changed")
+
+/-- The frames a pane was written so far, in order, each as serve-table 1 admits it, or none for
+one it does not admit. -/
+def frames (p : Peer) : IO (List (Option Frame)) := do
+  return (← values p).filterMap fun
+      | some message =>
+        if isFrame message then some ((Linger.App.Serve.member? "params" message).bind Frame.read?)
+        else none
+      | none => none
+
+/-- The grid a pane holds once it applied each frame it was written, by serve-table 1's rule
+(`Grid.apply`): none before the first frame, or once a frame is none the protocol admits. -/
+def held (p : Peer) : IO (Option Grid) := do
+  let written ← frames p
+  if written.any (·.isNone) then
+    return none
+  return (written.filterMap id).foldl (fun grid f => some (Grid.apply grid f)) none
+
+/-- A row of a grid as `capture` prints it: its cells' scalars, in order, the trailing blanks
+dropped, and a line feed. -/
+def rowText (spans : List Span) : String :=
+  String.ofList (((cellsOf spans).flatMap (·.scalars)).reverse.dropWhile (· == ' ')).reverse ++ "\n"
+
+/-- A grid's rows as `capture` prints a screen, top first. -/
+def gridText (g : Grid) : String := String.join (g.lines.map rowText)
+
+/-- The text the pane's grid shows, empty before its first frame. -/
+def shown (p : Peer) : IO String := do
+  return ((← held p).map gridText).getD ""
+
+/-- Wait, under the hang guard, for the pane's grid to show `text`. -/
+def awaitShown (p : Peer) (text : String) : IO Bool :=
+  await s!"the pane's frames to show {text}" (return has (← shown p) text)
+
+/-- Wait, under the hang guard, for the pane's output to end, so that its lines are every line
+serve-table wrote. -/
+def awaitEnded (p : Peer) : IO Bool := await "the pane's output to end" p.ended.get
+
+/-- Wait, under the hang guard, for the pane's grid to be the screen `capture` prints of `name`. -/
+def awaitCapture (e : Env) (p : Peer) (name : String) : IO Bool :=
+  await s!"the pane's frames to rebuild the capture of {name}" do
+    return (← shown p) == (← e.out #["capture", name]) && (← held p).isSome
+
+/-- The SHA-256 of a file in lower-case hexadecimal, as `sha256sum` gives it, or `shasum -a 256`
+where there is none, as on macOS. -/
+def sha256 (path : String) : IO (Option String) := do
+  for (cmd, args) in [("sha256sum", #[path]), ("shasum", #["-a", "256", path])] do
+    try
+      let out ← IO.Process.output { cmd, args }
+      if out.exitCode == 0 then
+        return (out.stdout.splitOn " ").head?
+    catch _ =>
+      pure ()
+  return none
+
+/-- The params of a `ui/input` of `text`. -/
+def typing (text : String) : Json := .obj [("bytes", .str text)]
+
+/-- The params of a `ui/resize` to `rows` by `cols`. -/
+def sizing (rows cols : Int) : Json := .obj [("rows", .int rows), ("cols", .int cols)]
+
+/-- Whether a message answers with the number of a frame, `{"version": N}`, and nothing else. -/
+def numbers (message : Option Json) : Bool :=
+  match message.bind (at? · ["result"]) with
+  | some (.obj [("version", .int _)]) => true
+  | _ => false
+
+/-- The error a message carries, in canonical text. -/
+def errorText (message : Option Json) : Option String :=
+  (message.bind (at? · ["error"])).map Json.render
+
+/-- serve-table 1's read-only refusal, -32001, in canonical text. -/
+def refusal : String := ExactJSON.Value.render Linger.App.Serve.readOnlyRefused.value
+
+/-- Why an invalid params error says its params do not read, its `data`. -/
+def whyOf (message : Option Json) : Option String := message.bind (textAt? · ["error", "data"])
+
+/-- The error serve-table gives a control of `method` whose params, the JSON text `params`, do not
+read as its peer reads a control, in canonical text: `Peer.callError` of why
+`Peer.Control.reader` refuses them, and nothing when it reads them. -/
+def unread (method params : String) : Option String := do
+  let value ← (ExactJSON.Value.read 8 params.toUTF8).toOption
+  match Linger.App.Serve.Table.Peer.Control.reader.fromValue? (.table #[(method, value)]) with
+  | .error why =>
+    some (ExactJSON.Value.render (Linger.App.Serve.Table.Peer.callError method value why).value)
+  | .ok _ =>
+    none
+
+/-- `serve`'s refusal of a size outside 1 to 1000, in canonical text. -/
+def sizeRefusal : String :=
+  ExactJSON.Value.render (ExactJSON.RPC.invalidParams Linger.App.Serve.sizeRange).value
+
+/-- What a pane's command wrote on its standard error, once it ended, read under the hang guard. -/
+def errors (p : Peer) : IO String := do
+  let reading ← IO.asTask p.child.stderr.readToEnd .dedicated
+  let _ ← await "serve-table's standard error to end" (IO.hasFinished reading)
+  if ← IO.hasFinished reading then
+    if let .ok text := reading.get then
+      return text
+  return ""
+
+/-- Start a session `name` running `/bin/sh -c script`, and wait for its capture to show
+`marker`. -/
+private def started (e : Env) (name script marker : String) : IO Bool := do
+  let (rc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
+  return rc == 0 && (← e.awaitCapture name marker)
+
+/-- The hello is the first line, serve-table 1's own, and its digest is the SHA-256 of the
+protocol's text; a line that is no JSON text gets -32700 and one that is no request -32600, each
+with id null, a method serve-table 1 does not have -32601 by its id, and a notification nothing. -/
+private def helloChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let ready ← started e "greeted" "printf 'greeted-ready'; read a" "greeted-ready"
+  let p ← Pane.start panes e #["greeted"]
+  try
+    let first ← await "serve-table's first line" (return !(← p.lines.get).isEmpty)
+    let line := (← p.lines.get)[0]?.getD ""
+    expect (ready && first && line == ExactJSON.Value.render hello)
+        s!"the first line serve-table writes is serve-table 1's hello: its protocol, its version 1 and its digest ({line})"
+    let sum ← sha256 ((← IO.currentDir) / "protocol" / "serve-table-1.txt").toString
+    let said := (Json.parse line).toOption.bind (textAt? · ["params", "digest"])
+    expect (sum.isSome && said == sum.map ("sha256:" ++ ·))
+        s!"the hello's digest is sha256: and the SHA-256 of protocol/serve-table-1.txt ({said}, {sum})"
+    let _ ← awaitShown p "greeted-ready"
+    p.say "not json"
+    p.say "[1, 2]"
+    p.say (request 9 "ui/zoom" (.obj []))
+    p.say "{\"jsonrpc\":\"2.0\",\"method\":\"ui/input\",\"params\":{\"bytes\":\"leaked\\r\"}}"
+    p.say (request 10 "ui/resize" (sizing 0 80))
+    let last ← p.answer 10
+    let answers :=
+      (← p.lines.get).toList.filterMap fun line =>
+        (Json.parse line).toOption.filter fun message => (at? message ["id"]).isSome
+    let codes := answers.map fun message => (textAt? message ["id"], errorOf (some message))
+    let quiet := !has (← e.out #["capture", "greeted"]) "leaked"
+    expect
+        (last.isSome && quiet &&
+          codes ==
+            [(none, some "-32700"), (none, some "-32600"), (some "9", some "-32601"),
+              (some "10", some "-32602")])
+        s!"a line that is no JSON text gets -32700 and one that is no request -32600, with id null, a method serve-table 1 lacks -32601 and a size outside 1 to 1000 -32602 by their ids, and a notification nothing ({codes}, {quiet})"
+    discard <| p.close
+  finally
+    reapOrKill p.child 1000
+
+/-- The frames rebuild the screen `capture` prints, with each cell's pen, a wide character's two
+columns and a mark in its base's cell, and the cursor and the title the program set. -/
+private def penChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let script :=
+    "printf '\\033]2;tbl-title\\007\\033[1;31mbold\\033[0m \\033[38;2;10;20;30mrgb\\033[0m " ++
+      "\\033[4;45munder\\033[0m 日本 e\\314\\201!\\n'; printf '\\033[3;9H'; read a"
+  let ready ← started e "pens" script "under"
+  let p ← Pane.start panes e #["pens"]
+  try
+    let rebuilt ← awaitCapture e p "pens"
+    expect (ready && rebuilt)
+        s!"the frames rebuild the screen capture prints, row for row ({(← shown p).length} characters)"
+    let g ← held p
+    let cells :=
+      ((g.map (·.lines)).getD []).headD [] |>.flatMap fun span => span.cells.map (span.pen, ·)
+    let pen (i : Nat) : Option Pen := (cells[i]?).map (·.1)
+    let cell (i : Nat) : Option Cell := (cells[i]?).map (·.2)
+    expect
+        (pen 0 == some ({ fg := .index 1, bg := .own, attrs := 1 } : Pen) &&
+          pen 4 == some ({ fg := .own, bg := .own, attrs := 0 } : Pen) &&
+          pen 5 == some ({ fg := .rgb 10 20 30, bg := .own, attrs := 0 } : Pen) &&
+          pen 9 == some ({ fg := .own, bg := .index 5, attrs := 8 } : Pen))
+        s!"each cell carries its pen: bold red, a 24-bit colour, underline on a palette background and the pane's own colours ({repr (pen 0)})"
+    expect
+        (cell 15 == some ({ width := 2, scalars := ['日'] } : Cell) &&
+          cell 16 == some ({ width := 0, scalars := [] } : Cell) &&
+          cell 17 == some ({ width := 2, scalars := ['本'] } : Cell) &&
+          cell 20 == some ({ width := 1, scalars := ['e', Char.ofNat 0x301] } : Cell))
+        s!"a wide character covers two cells, its right half holding no scalar, and a mark follows its base in one cell ({repr (cell 15)}, {repr (cell 20)})"
+    let cursor := g.map (·.cursor)
+    let expected : Linger.App.Serve.Cursor := { x := 8, y := 2, visible := true }
+    expect (cursor == some expected && (g.map (·.title)) == some "tbl-title")
+        s!"the frame's cursor and title are those the program set ({(g.map (·.title))})"
+    discard <| p.close
+  finally
+    reapOrKill p.child 1000
+
+/-- `ui/input` types its text's UTF-8 into the session and `ui/resize` sizes it, as `stty size`
+reads it, the frames taking its size; each is answered by its id with a frame's number. -/
+private def controlChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let script :=
+    "printf 'typed-ready'; while read line; do printf 'got:%s\\n' \"$line\"; stty size; done"
+  let ready ← started e "typed" script "typed-ready"
+  let p ← Pane.start panes e #["typed"]
+  try
+    let _ ← awaitShown p "typed-ready"
+    p.say (request 7 "ui/input" (typing "hello-tablé-日本\r"))
+    let answered ← p.answer 7
+    let typed ← e.awaitCapture "typed" "got:hello-tablé-日本"
+    let framed ← awaitShown p "got:hello-tablé-日本"
+    expect (ready && numbers answered && typed && framed)
+        s!"ui/input types its text's UTF-8 into the session, which the frames show, answered by its id with a frame's number ({answered.map Json.render})"
+    p.say (request 8 "ui/resize" (sizing 30 100))
+    let resized ← p.answer 8
+    p.say (request 11 "ui/input" (typing "\r"))
+    let _ ← p.answer 11
+    let read ← e.awaitCapture "typed" "30 100"
+    let sized ←
+      await "the frames of typed to be 30 by 100" do
+          return ((← held p).map fun g => (g.rows, g.cols)) == some (30, 100) &&
+              has (← shown p) "30 100"
+    expect (numbers resized && read && sized)
+        s!"ui/resize sizes the session, as stty size reads it, and the frames take its size ({resized.map Json.render})"
+    -- a control's params read as serve reads its own methods': a member it does not define left
+    -- out, a member of another type refused by the codec's own words, and a size outside 1 to 1000
+    -- serve's own refusal, passed on by the pane's id
+    p.say (request 12 "ui/input" (.obj [("bytes", .str "extra-ok\r"), ("zzz", .int 1)]))
+    let extra ← p.answer 12
+    let kept ← e.awaitCapture "typed" "got:extra-ok"
+    expect (numbers extra && kept)
+        s!"a member ui/input does not define is left out, as serve leaves out one its methods do not define ({extra.map Json.render})"
+    let mistyped : Json := .obj [("bytes", .int 5)]
+    let fraction := "{\"cols\":80,\"rows\":1.0}"
+    p.say (request 13 "ui/input" mistyped)
+    p.say (request 14 "ui/resize" (sizing 0 80))
+    p.say s!"\{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"ui/resize\",\"params\":{fraction}}"
+    let answers := [← p.answer 13, ← p.answer 14, ← p.answer 15]
+    let expected :=
+      [unread "ui/input" (Json.render mistyped), some sizeRefusal, unread "ui/resize" fraction]
+    expect
+        (expected.all (·.isSome) && answers.all (errorOf · == some "-32602") &&
+          answers.map errorText == expected)
+        s!"a control's params that do not read get -32602 by its id, in the words serve's codec uses for its own methods, and a size outside 1 to 1000 serve's own refusal ({answers.map whyOf})"
+    discard <| p.close
+  finally
+    reapOrKill p.child 1000
+
+/-- Controls the pane sends as it starts, before the table opens, reach the session: its size, as
+`stty size` reads it, and its keys, each answered by its id with a frame's number once it did. -/
+private def earlyChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let script := "printf 'early-ready'; read line; printf 'got:%s\\n' \"$line\"; stty size; read b"
+  let ready ← started e "early" script "early-ready"
+  let p ← Pane.start panes e #["early"]
+  try
+    p.say (request 2 "ui/resize" (sizing 33 101))
+    p.say (request 3 "ui/input" (typing "early-keys\r"))
+    let sized ← p.answer 2
+    let typed ← p.answer 3
+    let reached ← e.awaitCapture "early" "33 101"
+    let got := has (← e.out #["capture", "early"]) "got:early-keys"
+    expect (ready && numbers sized && numbers typed && reached && got)
+        s!"a size and keys the pane sends as it starts, before the table opens, reach the session, each answered by its id with a frame's number ({sized.map Json.render}, {typed.map Json.render}, {reached}, {got})"
+    discard <| p.close
+  finally
+    reapOrKill p.child 1000
+
+/-- A pane that keeps writing as the session ends gets nothing after the last frame: the last line
+serve-table writes is that frame, and it exits as `attach` does. -/
+private def floodChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let ready ← started e "flooded" "printf 'flood-ready'; read a; exit 9" "flood-ready"
+  let p ← Pane.start panes e #["flooded"]
+  let shown ← awaitShown p "flood-ready"
+  -- the pane writes until its output ends, or until serve-table is gone and a write fails
+  let batch := String.join (List.replicate 50 "not json\n")
+  let flood ←
+    IO.asTask
+        (do
+          p.say (request 2 "ui/input" (typing "\r"))
+          while !(← p.ended.get) do
+            p.say batch)
+        .dedicated
+  try
+    let code ← awaitProcess p.child "serve-table of flooded to end"
+    let over ← awaitEnded p
+    let lastFrame :=
+      match (← values p).getLast? with
+      | some (some message) => isFrame message
+      | _ => false
+    expect (ready && shown && code == some 9 && over && lastFrame)
+        s!"a pane that keeps writing as the session ends gets nothing after the last frame, and serve-table exits 9 ({code}, {lastFrame})"
+  finally
+    reapOrKill p.child 1000
+    discard <| IO.wait flood
+
+/-- A session that ends as its table opens, before, while or after it is attached, shows the screen
+its program left in the table's last frame, and serve-table exits as `attach` does of that ending,
+saying so as `attach` does, never that the session speaks another protocol; and the final screen
+stays, which `capture` prints after, as only a kill or the name's next session discards it. -/
+private def briefChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let mut seen : List (Option UInt32 × Bool × Bool × String) := []
+  let mut all := true
+  for (i, delay) in [(0, "0"), (1, "0.01"), (2, "0.02"), (3, "0.05"), (4, "0.1"), (5, "0.2")] do
+    let name := s!"brief{i}"
+    let (rc, _, _) ←
+      e.cli #["start", name, "/bin/sh", "-c", s!"sleep {delay}; echo fin-{i}-$((6*7)); exit 6"]
+    let p ← Pane.start panes e #[name]
+    try
+      let code ← awaitProcess p.child s!"serve-table of {name} to end"
+      let over ← awaitEnded p
+      let final := has (← shown p) s!"fin-{i}-42"
+      let err ← errors p
+      let truthful :=
+        !has err "protocol" && !has err "wire level" &&
+          has err s!"session '{name}' ended (status 6)"
+      let kept := has (← e.out #["capture", name]) s!"fin-{i}-42"
+      all := all && rc == 0 && code == some 6 && over && final && truthful && kept
+      seen := seen ++ [(code, final, kept, err.trimAscii.copy)]
+    finally
+      reapOrKill p.child 1000
+  expect all
+      s!"a session that ends as its table opens shows the screen its program left in the last frame, serve-table exits 6 saying how it ended, as attach does, and capture still prints that screen ({seen})"
+
+/-- A session that ends with its table attached shows, in the table's last frame, the screen its
+program left, never the older one its checkpoint holds, saved before the program's last output,
+which its daemon deletes only once it told its clients how the session ended: each of a dozen
+sessions, so that a table that read that checkpoint while it was still there would show it. -/
+private def staleChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let mut seen : List (Option UInt32 × Bool) := []
+  let mut all := true
+  for i in List.range 12 do
+    let name := s!"stale{i}"
+    let ready ←
+      started e name "printf 'stage-A\\n'; read x; echo stage-B-$((6*7)); exit 5" "stage-A"
+    -- the first save comes at once, of the screen before the last output, and the next a minute on
+    let saved ←
+      await s!"{name}'s checkpoint to be saved" (System.FilePath.pathExists s!"{e.dir}/{name}.ckpt")
+    let p ← Pane.start panes e #[name]
+    try
+      let painted ← awaitShown p "stage-A"
+      p.say (request 2 "ui/input" (typing "go\r"))
+      let code ← awaitProcess p.child s!"serve-table of {name} to end"
+      let over ← awaitEnded p
+      let final := has (← shown p) "stage-B-42"
+      all := all && ready && saved && painted && code == some 5 && over && final
+      seen := seen ++ [(code, final)]
+    finally
+      reapOrKill p.child 1000
+  expect all
+      s!"a session that ends with its table attached shows the screen its program left in the last frame, never the older one its checkpoint holds, and serve-table exits 5 ({seen})"
+
+/-- A session whose daemon closes the table's connection before it lets the table in, as an ending
+daemon closes the connections it has not let attach, is looked at again: the table shows the screen
+its program left and serve-table exits as `attach` does of that ending, saying so, writable or
+read-only, never that the connection was lost. The daemon is a fixture that answers `info` as this
+linger's does and is gone at the attach, in the place of a session that ended. -/
+private def unletChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  for (name, options) in [("unlet", #[]), ("unlet-ro", #["--read-only"])] do
+    let ready ←
+      started e name "printf 'unlet-ready'; read a; echo unlet-$((6*7)); exit 6" "unlet-ready"
+    let daemon ← e.daemonPid name
+    let _ ← e.cli #["send", name, "\r"]
+    let (waitRc, _, _) ← e.cli #["wait", name]
+    -- the session's daemon removes its socket as it goes, so the fixture binds there once it is gone
+    let gone ←
+      match daemon with
+      | some pid =>
+        await s!"the daemon of {name} to end" (hasEnded pid)
+      | none =>
+        pure false
+    let socketPath := s!"{e.dir}/{name}.sock"
+    let readyPath := s!"{e.dir}/{name}.ready"
+    let server ←
+      IO.Process.spawn
+          { cmd := (← IO.appPath).toString
+            args := #["--older-daemon", socketPath, readyPath, "ending"]
+            stdout := .null, stderr := .null }
+    try
+      let listening ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath)
+      let p ← Pane.start panes e (options.push name)
+      try
+        let code ← awaitProcess p.child s!"serve-table of {name} to end"
+        let over ← awaitEnded p
+        let final := has (← shown p) "unlet-42"
+        let err ← errors p
+        let truthful :=
+          has err s!"session '{name}' ended (status 6)" && !has err "lost" && !has err "let it in"
+        let served ← awaitProcess server s!"the fixture daemon of {name} to end"
+        expect
+            (ready && waitRc == 6 && gone && listening && code == some 6 && over && final &&
+              truthful &&
+              served == some 3)
+            s!"serve-table {String.intercalate " " (options.toList ++ [name])}, whose daemon closes the connection before it lets the table in, looks again, shows the screen the program left and exits 6 saying how the session ended ({code}, {final}, {served}, {err.trimAscii})"
+      finally
+        reapOrKill p.child 1000
+    finally
+      reapOrKill server 0
+      for path in [socketPath, readyPath] do
+        try
+          IO.FS.removeFile path
+        catch _ =>
+          pure ()
+
+/-- A pane that stops reading, its standard input still open, ends serve-table at once, which lets
+the session go, and the session runs on. -/
+private def deafChecks (e : Env) : IO Unit := do
+  let ready ← started e "deaf" "printf 'deaf-ready'; read a" "deaf-ready"
+  let child0 ←
+    IO.Process.spawn
+        { cmd := "/bin/sh", args := #["-c", "\"$0\" serve-table deaf | head -c 1 >/dev/null", e.bin]
+          env := e.procEnv, stdin := .piped, stdout := .null, stderr := .null }
+  let (held, child) ← child0.takeStdin
+  try
+    let code ← awaitProcess child "serve-table of deaf, whose pane stopped reading, to end"
+    let left ← e.awaitClients "deaf" 0
+    let live := (← e.info "deaf" "pid").isSome
+    expect (ready && code.isSome && left && live)
+        s!"a pane that stops reading, its standard input open, ends serve-table at once, which lets the session go, and it runs on ({code}, {left}, {live})"
+  finally
+    reapOrKill child 1000
+    try
+      held.flush
+    catch _ =>
+      pure ()
+
+/-- A detach from elsewhere ends serve-table as it ends `attach`: it exits 1, saying the connection
+was lost, as `attach` says it. -/
+private def detachChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let ready ← started e "loosed" "printf 'loosed-ready'; read a" "loosed-ready"
+  let p ← Pane.start panes e #["loosed"]
+  try
+    let _ ← awaitShown p "loosed-ready"
+    let (rc, _, _) ← e.cli #["detach", "loosed"]
+    let code ← awaitProcess p.child "serve-table of loosed to end"
+    let err ← errors p
+    expect (ready && rc == 0 && code == some 1 && has err "connection lost for 'loosed'")
+        s!"a detach from elsewhere ends serve-table as it ends attach: exit 1, saying the connection was lost ({code}, {err.trimAscii})"
+  finally
+    reapOrKill p.child 1000
+
+/-- A read-only table refuses `ui/input` and `ui/resize` with -32001 by their ids, and the session
+receives nothing: its program reads the next line typed elsewhere, and keeps its size. -/
+private def readOnlyChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let script := "printf 'ro-ready'; read line; printf 'line:%s\\n' \"$line\"; read b"
+  let ready ← started e "glass" script "ro-ready"
+  let p ← Pane.start panes e #["--read-only", "glass"]
+  try
+    let _ ← awaitShown p "ro-ready"
+    p.say (request 5 "ui/input" (typing "leak\r"))
+    p.say (request 6 "ui/resize" (sizing 10 40))
+    let typed ← p.answer 5
+    let sized ← p.answer 6
+    expect (ready && errorText typed == some refusal && errorText sized == some refusal)
+        s!"a read-only table refuses ui/input and ui/resize by their ids with -32001, read-only: input refused ({errorText typed}, {errorText sized})"
+    let _ ← e.cli #["send", "glass", "probe\r"]
+    let probed ← e.awaitCapture "glass" "line:probe"
+    let screen ← e.out #["capture", "glass"]
+    let rows ← e.info "glass" "rows"
+    expect (probed && !has screen "leak" && rows == some "24")
+        s!"the session receives nothing of a read-only table: its program reads the line typed next elsewhere, and keeps its size ({rows})"
+    discard <| p.close
+  finally
+    reapOrKill p.child 1000
+
+/-- A pane that comes late gets the latest screen in one frame, not what led to it. -/
+private def lateChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let script := "i=0; while [ $i -lt 3000 ]; do echo busy-$i; i=$((i+1)); done; read a"
+  let ready ← started e "busy" script "busy-2999"
+  let p ← Pane.start panes e #["busy"]
+  try
+    let rebuilt ← awaitCapture e p "busy"
+    -- the pane goes, which the table answers with no frame, so its lines are every frame written
+    discard <| p.close
+    let over ← awaitEnded p
+    let written ← frames p
+    expect (ready && rebuilt && over && written.length == 1 && has (← shown p) "busy-2999")
+        s!"a pane that comes late gets the latest screen in one frame, not a backlog ({written.length} frames)"
+  finally
+    reapOrKill p.child 1000
+
+/-- When the session ends, the last line is the frame of its last screen, output that comes with
+the ending included, and the command exits as `attach` does of that ending; when the pane's
+standard input ends first, the table lets the session go, which runs on, and the command exits 0,
+as `serve` does. -/
+private def endChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let ready ← started e "ender" "printf 'end-ready'; read a; echo bye-now; exit 3" "end-ready"
+  let p ← Pane.start panes e #["ender"]
+  try
+    let _ ← awaitShown p "end-ready"
+    p.say (request 3 "ui/input" (typing "\r"))
+    let code ← awaitProcess p.child "serve-table of ender to end"
+    let over ← awaitEnded p
+    let said := has (← shown p) "bye-now"
+    let lastFrame :=
+      match (← values p).getLast? with
+      | some (some message) => isFrame message
+      | _ => false
+    expect (ready && code == some 3 && over && lastFrame && said)
+        s!"when the session ends, the last line is the frame of its last screen, and serve-table exits as attach does, 3 ({code})"
+  finally
+    reapOrKill p.child 1000
+  -- the program writes its last output and ends while its daemon is stopped, so the daemon reads
+  -- them in one round and sends the output with the ending: only the mirror's last look shows it
+  let script :=
+    "printf 'part-ready'; read a; printf 'napping'; sleep 2; printf 'last-words'; exit 5"
+  let parted ← started e "parting" script "part-ready"
+  let program := ((← e.info "parting" "pid").bind (·.toNat?)).map UInt32.ofNat
+  let daemon ← e.daemonPid "parting"
+  let q ← Pane.start panes e #["parting"]
+  try
+    let _ ← awaitShown q "part-ready"
+    q.say (request 2 "ui/input" (typing "\r"))
+    let napping ← awaitShown q "napping"
+    let (paused, gone) ←
+      match daemon, program with
+      | some daemon, some program =>
+        signalByName daemon "STOP"
+        let paused ← await "the daemon of parting to stop" (stopped daemon)
+        let gone ← await "the program of parting to end" (hasEnded program)
+        signalByName daemon "CONT"
+        pure (paused, gone)
+      | _, _ =>
+        pure (false, false)
+    let code ← awaitProcess q.child "serve-table of parting to end"
+    let over ← awaitEnded q
+    let said := has (← shown q) "last-words"
+    let lastFrame :=
+      match (← values q).getLast? with
+      | some (some message) => isFrame message
+      | _ => false
+    expect (parted && napping && paused && gone && code == some 5 && over && said && lastFrame)
+        s!"output that comes with the session's ending, its daemon stopped meanwhile, is in the last frame, and serve-table exits 5 ({code})"
+  finally
+    if let some daemon := daemon then
+      signalByName daemon "CONT"
+    reapOrKill q.child 1000
+  let stays ← started e "stays" "printf 'stay-ready'; read a; read b" "stay-ready"
+  let q ← Pane.start panes e #["stays"]
+  try
+    let _ ← awaitShown q "stay-ready"
+    let code ← q.close
+    let left ← e.awaitClients "stays" 0
+    let live := (← e.info "stays" "pid").isSome
+    expect (stays && code == some 0 && left && live)
+        s!"when the pane's standard input ends, the table lets the session go, which runs on, and serve-table exits 0 as serve does ({code})"
+  finally
+    reapOrKill q.child 1000
+
+/-- A saved session resumes and is typed into; a read-only table shows a saved one's screen and
+keeps it saved; and an ended one shows its final screen, then ends the command with its ending and
+is discarded. -/
+private def everySessionChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let saved (name text : String) : IO Unit :=
+    IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
+      (Linger.Session.Checkpoint.saveBytes
+        ⟨(Terminal.Vt.Vt.init 40 5).feed text.toUTF8.toList, e.dir, []⟩)
+  saved "kept" "KEPT-MARK"
+  let p ← Pane.start panes e #["kept"]
+  try
+    let painted ← awaitShown p "KEPT-MARK"
+    p.say (request 2 "ui/input" (typing "echo resumed-$((2+3))\r"))
+    let typed ← awaitShown p "resumed-5"
+    let live := (← e.info "kept" "pid").isSome
+    expect (painted && typed && live)
+        s!"a table of a saved session resumes it, as attach does, and types into it ({live})"
+    discard <| p.close
+  finally
+    reapOrKill p.child 1000
+  saved "glimpsed" "GLIMPSED-MARK"
+  let q ← Pane.start panes e #["--read-only", "glimpsed"]
+  try
+    let painted ← awaitShown q "GLIMPSED-MARK"
+    let code ← q.close
+    let still ← System.FilePath.pathExists s!"{e.dir}/glimpsed.ckpt"
+    let unstarted := (← e.info "glimpsed" "pid").isNone
+    expect (painted && code == some 0 && still && unstarted)
+        s!"a read-only table of a saved session shows its screen until the pane goes, and keeps it saved ({code})"
+  finally
+    reapOrKill q.child 1000
+  let (startRc, _, _) ← e.cli #["start", "over", "/bin/sh", "-c", "echo final-$((6*7)); exit 7"]
+  let (waitRc, _, _) ← e.cli #["wait", "over"]
+  let r ← Pane.start panes e #["over"]
+  try
+    let code ← awaitProcess r.child "serve-table of over to end"
+    let final ← awaitShown r "final-42"
+    let discarded ←
+      await s!"{e.dir}/over.ckpt to go"
+          (return !(← System.FilePath.pathExists s!"{e.dir}/over.ckpt"))
+    expect (startRc == 0 && waitRc == 7 && code == some 7 && final && discarded)
+        s!"a table of an ended session shows its final screen, then ends with its ending, 7, and discards its checkpoint ({code})"
+  finally
+    reapOrKill r.child 1000
+
+/-- A `name@host` session is served through its host's `serve`, here a fake host's transport: the
+frames show the host's screen, the pane's keys and size reach it, and its end ends the command
+with its ending. -/
+private def remoteChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let root := System.FilePath.mk e.dir
+  let home := root / "home"
+  let transport := root / "transport"
+  let far : Env := { e with dir := (root / "far").toString }
+  for dir in [home / ".config" / "linger", transport, root / "far"] do
+    IO.FS.createDirAll dir
+  let query := transport / "query"
+  IO.FS.writeFile query
+      (Linger.Target.Suites.Remote.fakeTransport e.bin (transport / "query.log").toString far.dir)
+  Os.Shell.chmod query.toString 0o755
+  IO.FS.writeFile (home / ".config" / "linger" / "remotes") s!"far {query}\n"
+  let ready ←
+    started far "yonder"
+        "printf 'far-ready'; read a; echo far-$((5*5)); read b; stty size; read c; exit 4"
+        "far-ready"
+  let p ← Pane.start panes e #["yonder@far"] #[("HOME", some home.toString)]
+  try
+    let painted ← awaitShown p "far-ready"
+    p.say (request 2 "ui/input" (typing "\r"))
+    let typed ← awaitShown p "far-25"
+    p.say (request 3 "ui/resize" (sizing 20 60))
+    let sized ←
+      await "yonder to be 60 by 20" do
+          return (← far.info "yonder" "cols") == some "60" &&
+              (← far.info "yonder" "rows") == some "20"
+    -- the frames take the size the session's next output confirms, as a watch's lines do
+    p.say (request 4 "ui/input" (typing "\r"))
+    let framed ←
+      await "the frames of yonder to be 20 by 60" do
+          return ((← held p).map fun g => (g.rows, g.cols)) == some (20, 60) &&
+              has (← shown p) "20 60"
+    expect (ready && painted && typed && sized && framed)
+        s!"a table of name@host shows the host's screen, and the pane's keys and size reach it ({painted}, {typed}, {sized}, {framed})"
+    p.say (request 5 "ui/input" (typing "\r"))
+    let code ← awaitProcess p.child "serve-table of yonder@far to end"
+    expect (code == some 4)
+        s!"the end of a name@host session ends serve-table with its ending, 4 ({code})"
+  finally
+    reapOrKill p.child 1000
+  let early ←
+    started far "hither"
+        "printf 'hither-ready'; read line; printf 'got:%s\\n' \"$line\"; stty size; read b"
+        "hither-ready"
+  let q ← Pane.start panes e #["hither@far"] #[("HOME", some home.toString)]
+  try
+    q.say (request 2 "ui/resize" (sizing 33 101))
+    q.say (request 3 "ui/input" (typing "hither-keys\r"))
+    let sized ← q.answer 2
+    let typed ← q.answer 3
+    let reached ← far.awaitCapture "hither" "33 101"
+    let got := has (← far.out #["capture", "hither"]) "got:hither-keys"
+    expect (early && numbers sized && numbers typed && reached && got)
+        s!"a size and keys the pane sends as it starts reach a name@host session through its host's serve, each answered by its id with a frame's number ({sized.map Json.render}, {typed.map Json.render}, {reached}, {got})"
+    discard <| q.close
+  finally
+    reapOrKill q.child 1000
+
+/-- Through `linger serve`, `session/table` refuses params it does not take, refuses a target as
+`session/attach` does, and a read-only table refuses `session/input` and `session/resize` with
+-32001, as a read-only `session/attach` refuses `session/input`. -/
+private def serveChecks (e : Env) : IO Unit := do
+  let ready ← started e "served" "printf 'served-ready'; read a" "served-ready"
+  let p ← Peer.start e
+  try
+    p.say
+        (request 1 "initialize"
+          (.obj
+            [("protocolVersion", .str "1"), ("clientInfo", .obj [("name", .str "table-suite")]),
+              ("capabilities", .obj [])]))
+    let _ ← p.answer 1
+    p.say (Linger.App.Suites.Serve.notification "initialized")
+    p.say (request 2 "session/table" (.obj [("readOnly", .bool true)]))
+    let nameless ← p.answer 2
+    let opened :=
+      (← p.lines.get).any fun line =>
+        ((Json.parse line).toOption.bind (textAt? · ["method"])) == some "session/table/changed"
+    expect (errorOf nameless == some "-32602" && !opened)
+        s!"session/table with params it does not take gets -32602 and opens no table ({errorOf nameless})"
+    p.say (request 3 "session/attach" (named "x@"))
+    p.say (request 4 "session/table" (named "x@"))
+    let attached ← p.answer 3
+    let tabled ← p.answer 4
+    expect (answerOf tabled == answerOf attached && answerOf tabled != some ("done", "0"))
+        s!"session/table refuses a target as session/attach does ({answerOf tabled}, {answerOf attached})"
+    p.say (request 5 "session/table" (named "served" [("readOnly", .bool true)]))
+    let viewing ← p.answer 5
+    let keys := Linger.App.Serve.Base64.encode "x\r".toUTF8.toList
+    p.say (request 6 "session/input" (.obj [("subscription", .int 5), ("data", .str keys)]))
+    p.say
+        (request 7 "session/resize"
+          (.obj [("subscription", .int 5), ("cols", .int 40), ("rows", .int 10)]))
+    let typed ← p.answer 6
+    let sized ← p.answer 7
+    p.say (request 8 "session/attach" (named "served" [("readOnly", .bool true)]))
+    let _ ← p.answer 8
+    p.say (request 9 "session/input" (.obj [("subscription", .int 8), ("data", .str keys)]))
+    let attachTyped ← p.answer 9
+    expect
+        (ready && answerOf viewing == some ("done", "0") && errorText typed == some refusal &&
+          errorText sized == some refusal &&
+          errorText attachTyped == some refusal)
+        s!"through serve, a read-only table refuses session/input and session/resize with -32001, as a read-only session/attach refuses session/input ({errorText typed}, {errorText attachTyped})"
+    discard <| p.close
+  finally
+    reapOrKill p.child 1000
+
+/-- In every pane, the k-th frame carries k, a control's answer the number of the last frame written
+before it, and each control is answered once; every frame is one serve-table 1 admits; and every
+line is one JSON-RPC 2.0 object, in canonical text. -/
+private def lineChecks (panes : IO.Ref (List Peer)) : IO Unit := do
+  let mut numbered := true
+  let mut admitted := true
+  let mut objects := true
+  for p in ← panes.get do
+    let mut last : Int := 0
+    let mut ids : List String := []
+    for line in ← p.lines.get do
+      match ExactJSON.Value.readCanonical Linger.Display.Listing.depth line.toUTF8 with
+      | .ok message =>
+        objects := objects && Linger.App.Serve.member? "jsonrpc" message == some (.string "2.0")
+        if isFrame message then
+          let params := Linger.App.Serve.member? "params" message
+          admitted := admitted && (params.bind Frame.read?).isSome
+          numbered :=
+            numbered &&
+              (params.bind (Linger.App.Serve.member? "version")) == some (.integer (last + 1))
+          last := last + 1
+        else
+          if let some result := Linger.App.Serve.member? "result" message then
+            numbered :=
+              numbered && Linger.App.Serve.member? "version" result == some (.integer last)
+          if let some (.integer id) := Linger.App.Serve.member? "id" message then
+            numbered := numbered && !ids.contains (toString id)
+            ids := ids ++ [toString id]
+      | .error _ =>
+        objects := false
+  expect numbered
+      "in every pane the k-th frame carries k, and each control is answered once, with the number of the last frame written before its answer"
+  expect admitted "every frame serve-table writes is one serve-table 1 admits"
+  expect objects "every line serve-table writes is one JSON-RPC 2.0 object, in canonical text"
+
+/-- The suite. -/
+def run : IO UInt32 :=
+  Env.suite "table" fun e => do
+    let panes ← IO.mkRef []
+    try
+      helloChecks panes e
+      penChecks panes e
+      controlChecks panes e
+      earlyChecks panes e
+      readOnlyChecks panes e
+      lateChecks panes e
+      endChecks panes e
+      floodChecks panes e
+      briefChecks panes e
+      staleChecks panes e
+      unletChecks panes e
+      deafChecks e
+      detachChecks panes e
+      everySessionChecks panes e
+      remoteChecks panes e
+      serveChecks e
+      lineChecks panes
+    finally
+      e.endSessions
+
+end Linger.App.Suites.Table

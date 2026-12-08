@@ -149,10 +149,11 @@ theorem Output.update_closed (id : Id) (bytes : List UInt8) (found : Api.Found) 
   simp [Output.update_closing]
 
 /-- **A read of an attach's connection is `Streamed`**, for an attach the connection holds. -/
-theorem streamed_spec (s : State) (id : Id) (dec : Session.Wire.Decoder)
+theorem streamed_spec (s : State) (id : Id) (readOnly : Bool) (dec : Session.Wire.Decoder)
     (pending bytes : List UInt8) (held : (s.watching id).isSome) :
-    Streamed Session.Wire.Decoder.feed id dec pending bytes (streamed s id dec pending bytes).2
-      ((streamed s id dec pending bytes).1.watching id) := by
+    Streamed readOnly Session.Wire.Decoder.feed id dec pending bytes
+      (streamed s id readOnly dec pending bytes).2
+      ((streamed s id readOnly dec pending bytes).1.watching id) := by
   unfold Streamed
   split
   · rename_i broken
@@ -170,28 +171,29 @@ theorem streamed_spec (s : State) (id : Id) (dec : Session.Wire.Decoder)
 
 /-- A free writer sends an open attach what waits for its subscriber, as one update with no
 `closed`, and then nothing waits. -/
-theorem flush_stream (s : State) (version : String) (id : Id) (dec : Session.Wire.Decoder)
-    (pending : List UInt8) (ready : s.phase = .ready version)
-    (holds : s.watching id = some (.stream dec pending)) :
+theorem flush_stream (s : State) (version : String) (id : Id) (readOnly : Bool)
+    (dec : Session.Wire.Decoder) (pending : List UInt8) (ready : s.phase = .ready version)
+    (holds : s.watching id = some (.stream readOnly dec pending)) :
     (step s (.flush id)).2 =
         (if pending = [] then [] else [.notify "session/output" (Output.update id pending)]) ∧
-      (step s (.flush id)).1.watching id = some (.stream dec []) := by
+      (step s (.flush id)).1.watching id = some (.stream readOnly dec []) := by
   refine ⟨?_, ?_⟩ <;> simp [step, flushed, ready, holds, setWatch_watching]
 
 /-- **The first read of an attach answers its request `done`**, and is streamed as every read
 is. -/
-theorem read_attaching (s : State) (version : String) (id : Id) (bytes : List UInt8)
-    (ready : s.phase = .ready version) (asked : s.watching id = some .attaching) :
+theorem read_attaching (s : State) (version : String) (id : Id) (readOnly : Bool)
+    (bytes : List UInt8) (ready : s.phase = .ready version)
+    (asked : s.watching id = some (.attaching readOnly)) :
     step s (.read id bytes) =
-      ((streamed s id {} [] bytes).1,
-        .answer id (result .done {}) :: (streamed s id {} [] bytes).2) := by
+      ((streamed s id readOnly {} [] bytes).1,
+        .answer id (result .done {}) :: (streamed s id readOnly {} [] bytes).2) := by
   simp [step, readAttach, ready, asked]
 
 /-- A later read of an attach is streamed. -/
-theorem read_stream (s : State) (version : String) (id : Id) (dec : Session.Wire.Decoder)
-    (pending bytes : List UInt8) (ready : s.phase = .ready version)
-    (holds : s.watching id = some (.stream dec pending)) :
-    step s (.read id bytes) = streamed s id dec pending bytes := by
+theorem read_stream (s : State) (version : String) (id : Id) (readOnly : Bool)
+    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (ready : s.phase = .ready version)
+    (holds : s.watching id = some (.stream readOnly dec pending)) :
+    step s (.read id bytes) = streamed s id readOnly dec pending bytes := by
   simp [step, readAttach, ready, holds]
 
 /-! ## A shown screen -/
@@ -233,31 +235,32 @@ theorem feed_paint (screen : List UInt8) :
 
 /-- **A shown screen's read answers the attach's request `done`**, and leaves exactly the
 screen's bytes waiting for its subscriber. -/
-theorem read_paint (s : State) (version : String) (id : Id) (screen : List UInt8)
-    (ready : s.phase = .ready version) (asked : s.watching id = some .attaching) :
+theorem read_paint (s : State) (version : String) (id : Id) (readOnly : Bool) (screen : List UInt8)
+    (ready : s.phase = .ready version) (asked : s.watching id = some (.attaching readOnly)) :
     (step s (.read id (paint screen))).2 = [.answer id (result .done {})] ∧
-      (step s (.read id (paint screen))).1.watching id = some (.stream {} screen) := by
+      (step s (.read id (paint screen))).1.watching id = some (.stream readOnly {} screen) := by
   have shown := shown_outputFrames screen []
   simp only [Session.Wire.shown, List.append_nil] at shown
-  rw [read_attaching s version id (paint screen) ready asked]
+  rw [read_attaching s version id readOnly (paint screen) ready asked]
   simp [streamed, feed_paint, outputFrames_ends, shown, setWatch_watching, asked]
 
 /-! ## The attach's end -/
 
 /-- **An attach that ends before it opened answers its request** with what it found and what it
 said, and is held no more. -/
-theorem unwatched_attaching (s : State) (version : String) (id : Id) (found : Api.Found)
-    (said : Log String) (ready : s.phase = .ready version)
-    (asked : s.watching id = some .attaching) :
+theorem unwatched_attaching (s : State) (version : String) (id : Id) (readOnly : Bool)
+    (found : Api.Found) (said : Log String) (ready : s.phase = .ready version)
+    (asked : s.watching id = some (.attaching readOnly)) :
     (step s (.unwatched id found said)).2 = [.answer id (result found (saidShows said))] ∧
       (step s (.unwatched id found said)).1.watching id = none := by
   refine ⟨?_, ?_⟩ <;> simp [step, unwatched, ready, asked, dropWatch_watching]
 
 /-- **An open attach that ends sends its last update**, what waits and `closed` with what it found,
 and is held no more. -/
-theorem unwatched_stream (s : State) (version : String) (id : Id) (dec : Session.Wire.Decoder)
-    (pending : List UInt8) (found : Api.Found) (said : Log String)
-    (ready : s.phase = .ready version) (holds : s.watching id = some (.stream dec pending)) :
+theorem unwatched_stream (s : State) (version : String) (id : Id) (readOnly : Bool)
+    (dec : Session.Wire.Decoder) (pending : List UInt8) (found : Api.Found) (said : Log String)
+    (ready : s.phase = .ready version)
+    (holds : s.watching id = some (.stream readOnly dec pending)) :
     (step s (.unwatched id found said)).2 =
         [.notify "session/output" (Output.update id pending (some (closedResult found)))] ∧
       (step s (.unwatched id found said)).1.watching id = none := by
@@ -282,19 +285,21 @@ theorem attach_stream (s : State) (version : String) (id : Id) (dec : Session.Wi
     (ready : s.phase = .ready version) :
     AttachStream State.watching step result Api.answer Os.Answer.code paint
       Session.Wire.Decoder.feed s id dec pending bytes screen found said := by
+  intro readOnly
   refine ⟨fun asked => ?_, fun holds => ?_⟩
-  · obtain ⟨answered, dropped⟩ := unwatched_attaching s version id found said ready asked
-    obtain ⟨painted, shown⟩ := read_paint s version id screen ready asked
-    rw [read_attaching s version id bytes ready asked]
+  · obtain ⟨answered, dropped⟩ := unwatched_attaching s version id readOnly found said ready asked
+    obtain ⟨painted, shown⟩ := read_paint s version id readOnly screen ready asked
+    rw [read_attaching s version id readOnly bytes ready asked]
     exact
-      ⟨⟨_, rfl, streamed_spec s id {} [] bytes (by simp [asked])⟩, painted, shown, ⟨_, answered⟩,
-        dropped⟩
-  · obtain ⟨last, dropped⟩ := unwatched_stream s version id dec pending found said ready holds
+      ⟨⟨_, rfl, streamed_spec s id readOnly {} [] bytes (by simp [asked])⟩, painted, shown,
+        ⟨_, answered⟩, dropped⟩
+  · obtain ⟨last, dropped⟩ :=
+      unwatched_stream s version id readOnly dec pending found said ready holds
     obtain ⟨closed, closedIs, answerIs, codeIs⟩ := update_closed_members id pending found
-    rw [read_stream s version id dec pending bytes ready holds]
-    obtain ⟨sent, after⟩ := flush_stream s version id dec pending ready holds
+    rw [read_stream s version id readOnly dec pending bytes ready holds]
+    obtain ⟨sent, after⟩ := flush_stream s version id readOnly dec pending ready holds
     refine
-      ⟨streamed_spec s id dec pending bytes (by simp [holds]), ?_, ?_, after,
+      ⟨streamed_spec s id readOnly dec pending bytes (by simp [holds]), ?_, ?_, after,
         ⟨_, closed, last, Output.update_carries id pending _, closedIs, answerIs, codeIs⟩, dropped⟩
     · intro empty
       simp [sent, empty]

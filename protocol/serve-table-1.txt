@@ -1,0 +1,43 @@
+serve-table 1
+
+A peer serves a screen to a pane over the peer's standard input and output. This text is the
+protocol, and the SHA-256 of its bytes is the protocol's digest.
+
+Lines. Each side writes JSON values, one a line: UTF-8, each value ended by a line feed, no line
+feed inside a value. Every value is a JSON-RPC 2.0 object, its "jsonrpc" member "2.0".
+
+Hello. The peer's first line names the protocol it speaks:
+  {"jsonrpc": "2.0", "method": "serve/hello",
+   "params": {"protocol": "serve-table", "version": 1, "digest": DIGEST}}
+DIGEST is "sha256:" and the 64 lower-case hexadecimal digits of this text's SHA-256. A pane reads
+no other line of the peer's, and writes none, before a hello whose digest it knows; it ignores the
+hello's other members.
+
+Frames. A Table frame is a notification "screen/changed" whose params are
+  {"version": N, "size": [ROWS, COLS], "rows": [ROW, ...], "cursor": [Y, X, SHOWN],
+   "title": [SCALAR, ...]}
+where
+  ROW    [INDEX, [SPAN, ...]]   the row INDEX, 0 <= INDEX < ROWS, whole: its spans' cells in order
+  SPAN   [PEN, [CELL, ...]]     neighbouring cells drawn in one pen
+  PEN    [FG, BG, ATTRS]        the foreground, the background, and the attributes, a bit set:
+                                bold 1, dim 2, italic 4, underline 8, reverse 16, strike 32
+  FG, BG null | I | [R, G, B]   the pane's own colour, palette index I, or red, green and blue
+  CELL   [WIDTH, SCALAR, ...]   the columns the cell covers: 1, or 2 on a wide glyph's left half
+                                and 0 on its right half, which holds no scalar; the others hold
+                                a base scalar and its marks
+N, Y and X are integers at least 0; ROWS and COLS 0 to 1000; I, R, G and B 0 to 255; ATTRS 0 to
+63; every SCALAR a Unicode scalar value; SHOWN true or false. The pane holds a grid. A frame whose
+size differs from the grid's starts from a blank grid of its size; each ROW then replaces the row
+it names, and the cursor (row Y, column X, shown or not) and the title are the frame's. A blank
+cell is one column wide and shows a space in the pane's own colours. A row whose cells cover fewer
+than COLS columns is drawn with blank cells after them, one that covers more is cut at COLS. N is
+the peer's count of its frames.
+
+Controls. The pane's requests, each with an id of its own:
+  "ui/input"   {"bytes": TEXT}         the bytes a terminal sends for keys, a paste or a mouse
+                                       report, TEXT the JSON string of their UTF-8
+  "ui/resize"  {"rows": R, "cols": C}  the screen's new size, R and C 1 to 1000
+The peer answers each by its id: {"jsonrpc": "2.0", "id": ID, "result": {"version": N}}.
+
+The pane ignores any other notification of the peer's, and any answer. A line that is no JSON-RPC
+2.0 object, or a frame these rules do not admit, ends the pane's reading of the peer.

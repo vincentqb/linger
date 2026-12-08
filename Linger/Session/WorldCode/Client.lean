@@ -209,6 +209,9 @@ inductive Outcome where
   | refused (msg : String)
   /-- The socket closed or its framing became invalid before an outcome. -/
   | lost (why : String)
+  /-- The daemon closed the socket before it sent anything, so it never let the attach in, as an
+  ending daemon closes the connections it has not let attach, telling them nothing. -/
+  | unanswered
   /-- The signal with this number ended the client, which handed the terminal back first. -/
   | stopped (signal : UInt8)
   deriving Repr, Inhabited
@@ -311,6 +314,8 @@ private def converse (name : String) (fd : UInt32)
         let mut summary := ""
         let mut observer := Terminal.Vt.Vt.init 1 1
         let mut receivedOutput := false
+        -- whether the daemon sent anything: one that closes first never let the attach in
+        let mut heard := false
         let mut titleDirty := false
         let mut previous : Option (List (String × Linger.Display.Status.Attention)) := none
         let mut alerts : List (List UInt8) := []
@@ -355,10 +360,11 @@ private def converse (name : String) (fd : UInt32)
             if revs[1]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
               match ← read fd 65536 with
               | none =>
-                result := .lost "connection lost"
+                result := if heard then .lost "connection lost" else .unanswered
                 leaving := true
               | some bs =>
                 if !bs.isEmpty then
+                  heard := true
                   let (dec', msgs) := dec.feed bs.toList
                   dec := dec'
                   if dec.errored then

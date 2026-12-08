@@ -738,12 +738,15 @@ private def sigkillChecks : IO Unit := do
     expect (run.up && run.how == .signaled 9)
         s!"SIGKILL ends a {kind} process that ignores every other signal ({repr run.how})"
 
-/-- A daemon an earlier linger started, at `socketPath`, for one connection. `level-2` answers
-`info` as a daemon at wire level 2 does, with `wire` 2, and refuses the attach of this level as a
-message it does not know; `unleveled` answers `info` with no level, neither `wire` nor the
-`protocol` a linger from before `wire` names it, and drops the attach without a reply, as a daemon
-from before the level was reported did; `silent` answers nothing, as a stopped daemon. It ends once the client leaves: 0 when no attach came, 3 when one did, and 1 when
-no client came or the client never left. -/
+/-- A daemon an earlier linger started, or an ending one, at `socketPath`, for one connection.
+`level-2` answers `info` as a daemon at wire level 2 does, with `wire` 2, and refuses the attach of
+this level as a message it does not know; `unleveled` answers `info` with no level, neither `wire`
+nor the `protocol` a linger from before `wire` names it, and drops the attach without a reply, as a
+daemon from before the level was reported did; `silent` answers nothing, as a stopped daemon; and
+`ending` answers `info` as this linger's daemon does, then, at the attach, is gone, its socket
+removed and the attach's connection closed with nothing sent, as an ending daemon closes the
+connections it has not let attach. It ends once the client leaves: 0 when no attach came, 3 when
+one did, and 1 when no client came or the client never left. -/
 def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
   let lfd ← Os.Shell.unixListen socketPath
   Os.Shell.setNonblock lfd
@@ -751,7 +754,10 @@ def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
     IO.FS.writeFile readyPath "ready"
     let some fd ← acceptWithin lfd hangMs | return 1
     try
-      let fields := "pid\t1\ncmd\tfixture\n" ++ if mode == "level-2" then "wire\t2\n" else ""
+      let fields :=
+        "pid\t1\ncmd\tfixture\n" ++
+          if mode == "level-2" then "wire\t2\n"
+          else if mode == "ending" then s!"wire\t{Linger.Session.Wire.protocol}\n" else ""
       let send (m : Linger.Session.Wire.Msg) : IO Unit := do
         -- a client that refused may close before the last write
         try
@@ -784,6 +790,9 @@ def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
             attached := true
             if mode == "level-2" then
               send (.err "unknown message".toUTF8.toList)
+            if mode == "ending" then
+              IO.FS.removeFile socketPath
+              return 3
           | _ =>
             pure ()
       return 1
@@ -854,6 +863,59 @@ def olderDaemonChecks (e : Env) : IO Unit := do
         s!"attach {String.intercalate " " (options.toList ++ [name])} refuses a daemon an older \
           linger started, naming the session and its level, and without attaching (exit \
           {run.code}, daemon {run.served})"
+
+/-- A session whose daemon closes the attach's connection before it lets the attach in, as an
+ending daemon closes the connections it has not let attach, is looked at again, by a writable attach
+and a watcher alike: the attach shows the screen the program left and, once it is let go, says how
+the session ended, never that the connection was lost. The daemon is the `ending` fixture, which
+answers `info` as this linger's does, in the place of a session that ended. -/
+private def unletChecks (e : Env) : IO Unit := do
+  for options in [#[], #["--read-only"]] do
+    let name := s!"unlet{if options.isEmpty then "" else "-watched"}"
+    let script := "printf 'unlet-ready'; read a; echo unlet-$((6*7)); exit 6"
+    let (rc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
+    let ready ← e.awaitCapture name "unlet-ready"
+    let daemon ← e.daemonPid name
+    let _ ← e.cli #["send", name, "\r"]
+    let (waitRc, _, _) ← e.cli #["wait", name]
+    -- the session's daemon removes its socket as it goes, so the fixture binds there once it is gone
+    let gone ←
+      match daemon with
+      | some pid =>
+        await s!"the daemon of {name} to end" (hasEnded pid)
+      | none =>
+        pure false
+    let socketPath := s!"{e.dir}/{name}.sock"
+    let readyPath := s!"{e.dir}/{name}.ready"
+    let server ←
+      IO.Process.spawn
+          { cmd := (← IO.appPath).toString
+            args := #["--older-daemon", socketPath, readyPath, "ending"]
+            stdout := .null, stderr := .null }
+    try
+      let listening ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath)
+      let client ← e.spawn (#["attach"] ++ options ++ #[name])
+      try
+        let shown ← client.awaitNeedle "unlet-42"
+        client.detach
+        let told ← drainStr client.fd hangMs
+        let code ← client.awaitExit s!"the attach of {name} to exit"
+        let served ← awaitProcess server s!"the daemon of {name} to end"
+        expect
+            (rc == 0 && ready && waitRc == 6 && gone && listening && shown &&
+              has told s!"session '{name}' ended (status 6)" &&
+              !has told "lost" &&
+              served == some 3)
+            s!"attach {String.intercalate " " (options.toList ++ [name])}, whose daemon closes the connection before it lets the attach in, looks again, shows the screen the program left and says how the session ended (exit {code}, daemon {served})"
+      finally
+        client.bye (sendDetach := false)
+    finally
+      reapOrKill server 0
+      for path in [socketPath, readyPath] do
+        try
+          IO.FS.removeFile path
+        catch _ =>
+          pure ()
 
 /-- How many times `needle` occurs in `hay`, counting overlapping occurrences. -/
 private def occurrences (needle : List UInt8) : List UInt8 → Nat
@@ -1447,8 +1509,8 @@ private def scrollbackChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   s3.bye (sendDetach := false)
 
 /-- The attach suite: attach, detach, reattach, mirroring, waiting, hand-back and
-scrollback, a client's death, that input reaches no record, the alerts of another session's ask, the refusal of a daemon an older linger started, and that nothing of an ended
-session's terminal session outlives it. -/
+scrollback, a client's death, that input reaches no record, the alerts of another session's ask, the refusal of a daemon an older linger started, the look again at a daemon that closes the attach
+before it lets it in, and that nothing of an ended session's terminal session outlives it. -/
 def run : IO UInt32 :=
   Env.suite "attach" fun e => do
     secretChecks e
@@ -1458,6 +1520,7 @@ def run : IO UInt32 :=
     focusChecks e
     unsizedChecks e
     olderDaemonChecks e
+    unletChecks e
     -- one source for the pty geometry and for the off-the-screen window below
     let cols : UInt32 := 80
     let rows : UInt32 := 24

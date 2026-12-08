@@ -41,6 +41,7 @@ def Method.name : Method → String
   | .«session/screen» _ => "session/screen"
   | .«session/history» _ => "session/history"
   | .«session/attach» .. => "session/attach"
+  | .«session/table» .. => "session/table"
   | .«session/start» .. => "session/start"
   | .«session/resume» _ => "session/resume"
   | .«session/send» .. => "session/send"
@@ -634,6 +635,9 @@ theorem flushed_eq (s : State) (id : Id) : ∃ ws, (flushed s id).1 = { s with w
     first
     | exact setWatch_eq _ _ _
     | exact ⟨s.watches, rfl⟩
+    | ( split
+        · exact ⟨s.watches, rfl⟩
+        · exact setWatch_eq _ _ _)
 
 /-- A watch's end drops the watch it finds and nothing else. -/
 theorem unwatched_eq (s : State) (id : Id) (found : Api.Found) (said : Log String) :
@@ -664,6 +668,9 @@ theorem flushed_watching (s : State) (id : Id) (key : Id) :
   · rw [setWatch_watching]; split <;> simp
   · rw [setWatch_watching]; split <;> simp
   · rw [setWatch_watching]; split <;> simp
+  · split
+    · rfl
+    · rw [setWatch_watching]; split <;> simp
   · rfl
 
 /-- A watch's end holds a watch under an id only where the connection held one. -/
@@ -680,9 +687,9 @@ theorem unwatched_watching (s : State) (id : Id) (found : Api.Found) (said : Log
         · exact held)
 
 /-- A read of an attach's connection sets or drops the attach and nothing else. -/
-theorem streamed_eq (s : State) (id : Id) (dec : Session.Wire.Decoder)
+theorem streamed_eq (s : State) (id : Id) (readOnly : Bool) (dec : Session.Wire.Decoder)
     (pending bytes : List UInt8) :
-    ∃ ws, (streamed s id dec pending bytes).1 = { s with watches := ws } := by
+    ∃ ws, (streamed s id readOnly dec pending bytes).1 = { s with watches := ws } := by
   simp only [streamed]
   split
   · exact dropWatch_eq _ _
@@ -696,15 +703,15 @@ theorem readAttach_eq (s : State) (id : Id) (bytes : List UInt8) :
     ∃ ws, (readAttach s id bytes).1 = { s with watches := ws } := by
   unfold readAttach
   split
-  · exact streamed_eq _ _ _ _ _
-  · exact streamed_eq _ _ _ _ _
+  · exact streamed_eq _ _ _ _ _ _
+  · exact streamed_eq _ _ _ _ _ _
   · exact ⟨s.watches, rfl⟩
 
 /-- A read of an attach's connection holds a watch under an id only where the connection held
 one. -/
-theorem streamed_watching (s : State) (id : Id) (dec : Session.Wire.Decoder)
+theorem streamed_watching (s : State) (id : Id) (readOnly : Bool) (dec : Session.Wire.Decoder)
     (pending bytes : List UInt8) (key : Id)
-    (held : ((streamed s id dec pending bytes).1.watching key).isSome) :
+    (held : ((streamed s id readOnly dec pending bytes).1.watching key).isSome) :
     (s.watching key).isSome := by
   simp only [streamed] at held
   split at held
@@ -728,8 +735,8 @@ theorem read_watching (s : State) (id : Id) (bytes : List UInt8) (key : Id)
     (held : ((readAttach s id bytes).1.watching key).isSome) : (s.watching key).isSome := by
   unfold readAttach at held
   split at held
-  · exact streamed_watching s id {} [] bytes key held
-  · exact streamed_watching s id _ _ bytes key held
+  · exact streamed_watching s id _ {} [] bytes key held
+  · exact streamed_watching s id _ _ _ bytes key held
   · exact held
 
 /-- The sessions table's update is the one the spec states. -/
@@ -760,6 +767,12 @@ theorem log_update_names (id : Id) (log : Log Line) (closed : Option Result) :
     member? "subscription" (Log.changed id log closed) = some id.value := by
   simp only [Log.changed, toValue_historyChanged, HistoryChanged.json, member?, optional]
   cases closed <;> simp [List.lookup]
+
+/-- A table's update names its subscription, closed or not. -/
+theorem table_update_names (id : Id) (f : Table.Frame) (closed : Option Result) :
+    member? "subscription" (Table.update id f closed) = some id.value := by
+  cases closed <;> simp [Table.update, Table.Frame.head, Table.Frame.tail, member?, optional,
+    List.lookup]
 
 /-- **What a free writer sends the subscriber**: `sessions/changed`, exactly when the latest
 records differ from what it last told the subscriber, with the records that differ and the keys
@@ -989,16 +1002,51 @@ def Slot.ticket? : Slot → Option Nat
   | .later t => some t
   | _ => none
 
+/-- Whether a connection at `s` relays messages to what `id` names: an attach or a table open there
+and writable. -/
+def Relays (s : State) (id : Id) : Prop :=
+  (∃ dec pending, s.watching id = some (.stream false dec pending)) ∨
+    ∃ version told latest, s.watching id = some (.table false version told latest)
+
 /-- What an effect of a line's call may be, from a connection at `s`, the line holding the call as
 `ctx` says: a request performed as its client, a subscription's only for the request the line
-holds alone, the answer to a subscription's request, or messages relayed to an attach the
-connection streams; never a response or a notification. -/
+holds alone, the answer to a subscription's request, or messages relayed to an attach or a table
+the connection holds open and writable; never a response or a notification. -/
 def Quiet (ctx : Option (Option Id)) (s : State) : Effect → Prop
   | .perform (.call _) _ _ _ client => client = s.client
   | .perform (.stream id) _ _ _ client => client = s.client ∧ ctx = some (some id)
   | .answer _ _ => True
-  | .relay id _ => ∃ dec pending, s.watching id = some (.stream dec pending)
+  | .relay id _ => Relays s id
   | .respond _ | .notify _ _ => False
+
+/-- A connection relays to what it relayed to before a watch is dropped. -/
+theorem Relays.drop {s : State} {id key : Id} (h : Relays (s.dropWatch id) key) : Relays s key := by
+  unfold Relays at h ⊢
+  rw [dropWatch_watching] at h
+  by_cases hk : key = id
+  · simp [hk] at h
+  · simpa [hk] using h
+
+/-- A connection relays to what it relayed to before a watch is asked for. -/
+theorem Relays.asked {s : State} {id key : Id} {method : String} {readOnly : Bool}
+    (h : Relays { s with watches := s.watches ++ [(id, Watch.asking method readOnly)] } key) :
+    Relays s key := by
+  unfold Relays State.watching at h ⊢
+  rw [lookup_append_one] at h
+  cases held : s.watches.lookup key with
+  | some w =>
+    rw [held] at h
+    simpa using h
+  | none =>
+    rw [held] at h
+    exfalso
+    by_cases hk : key = id
+    · simp only [hk, ↓reduceIte, Option.none_or] at h
+      unfold Watch.asking at h
+      split at h
+      · simp at h
+      · split at h <;> simp at h
+    · simp [hk] at h
 
 /-- Whether the call `m` opens what `id` names, from a connection at `s`, the line holding it as
 `ctx` says: the line holds it alone, as a request with that id, the connection is ready, and the
@@ -1030,10 +1078,8 @@ structure Handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s s' : 
   streams :
     slot.streams = true →
       ∃ id method request input client, Effect.perform (.stream id) method request input client ∈ effects
-  /-- An attach streamed after was streamed before, as it was. -/
-  streaming :
-    ∀ key dec pending,
-      s'.watching key = some (.stream dec pending) → s.watching key = some (.stream dec pending)
+  /-- An attach or a table relayed to after was relayed to before. -/
+  streaming : ∀ key, Relays s' key → Relays s key
   /-- The sessions table opens only as `Opens` says. -/
   opens : ∀ id, s'.open? = some id → s.open? = some id ∨ Opens ctx s m id ["sessions/subscribe"]
   /-- A watch opens only as `Opens` says. -/
@@ -1041,7 +1087,7 @@ structure Handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s s' : 
     ∀ id,
       (s'.watching id).isSome →
         (s.watching id).isSome ∨
-          Opens ctx s m id ["session/screen", "session/history", "session/attach"]
+          Opens ctx s m id ["session/screen", "session/history", "session/attach", "session/table"]
   /-- Before the connection is ready, it does nothing and refuses the call. -/
   unready : (∀ version, s.stage ≠ .ready version) → effects = [] ∧ ∃ e, slot = .now (.error e)
 
@@ -1058,7 +1104,7 @@ theorem Handled.idle {ctx : Option (Option Id)} {limit : Nat} {m : Method} {s : 
   ticket := fun _ h => by cases h
   quiet := fun _ h => by cases h
   streams := fun h => by cases h
-  streaming := fun _ _ _ h => h
+  streaming := fun _ h => h
   opens := fun _ h => .inl h
   watches := fun _ h => .inl h
   unready := fun h => ⟨rfl, by obtain ⟨e, rfl⟩ := unready h; exact ⟨e, rfl⟩⟩
@@ -1084,11 +1130,7 @@ theorem unsubscribe_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method
           ticket := fun _ h => by cases h
           quiet := by split <;> simp [Quiet]
           streams := fun h => by cases h
-          streaming := fun k dec pending h => by
-            rw [dropWatch_watching] at h
-            split at h
-            · cases h
-            · exact h
+          streaming := fun _ h => Relays.drop h
           opens := fun id h => by simp [State.dropWatch] at h
           watches := fun id h => by
             rw [dropWatch_watching] at h
@@ -1104,11 +1146,7 @@ theorem unsubscribe_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method
           ticket := fun _ h => by cases h
           quiet := by split <;> simp [Quiet]
           streams := fun h => by cases h
-          streaming := fun k dec pending h => by
-            rw [dropWatch_watching] at h
-            split at h
-            · cases h
-            · exact h
+          streaming := fun _ h => Relays.drop h
           opens := fun id h => .inl h
           watches := fun id h => by
             rw [dropWatch_watching] at h
@@ -1135,11 +1173,7 @@ theorem converse_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
             ticket := fun _ h => by cases h
             quiet := by simp [Quiet]
             streams := fun h => by cases h
-            streaming := fun k dec pending h => by
-              rw [dropWatch_watching] at h
-              split at h
-              · cases h
-              · exact h
+            streaming := fun _ h => Relays.drop h
             opens := fun id h => .inl h
             watches := fun id h => by
               rw [dropWatch_watching] at h
@@ -1148,18 +1182,13 @@ theorem converse_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
               · exact .inl h
             unready := fun h => (ready_unready ready h).elim }
       · exact Handled.idle fun h => (ready_unready ready h).elim
-    · rename_i streamed
-      split
+    · split
       · exact
           { stage := rfl, client := rfl, pending := rfl, tickets := rfl, next := rfl
             ticket := fun _ h => by cases h
             quiet := by simp [Quiet]
             streams := fun h => by cases h
-            streaming := fun k dec pending h => by
-              rw [dropWatch_watching] at h
-              split at h
-              · cases h
-              · exact h
+            streaming := fun _ h => Relays.drop h
             opens := fun id h => .inl h
             watches := fun id h => by
               rw [dropWatch_watching] at h
@@ -1167,15 +1196,65 @@ theorem converse_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
               · cases h
               · exact .inl h
             unready := fun h => (ready_unready ready h).elim }
+      · exact Handled.idle fun h => (ready_unready ready h).elim
+    · rename_i readOnly _ _ held
+      split
       · exact
           { stage := rfl, client := rfl, pending := rfl, tickets := rfl, next := rfl
             ticket := fun _ h => by cases h
-            quiet := by simp [Quiet, streamed]
+            quiet := by simp [Quiet]
             streams := fun h => by cases h
-            streaming := fun _ _ _ h => h
+            streaming := fun _ h => Relays.drop h
             opens := fun id h => .inl h
-            watches := fun id h => .inl h
+            watches := fun id h => by
+              rw [dropWatch_watching] at h
+              split at h
+              · cases h
+              · exact .inl h
             unready := fun h => (ready_unready ready h).elim }
+      · split
+        · exact Handled.idle fun h => (ready_unready ready h).elim
+        · rename_i writable
+          simp only [Bool.not_eq_true] at writable
+          subst writable
+          exact
+            { stage := rfl, client := rfl, pending := rfl, tickets := rfl, next := rfl
+              ticket := fun _ h => by cases h
+              quiet := by simp [Quiet, Relays, held]
+              streams := fun h => by cases h
+              streaming := fun _ h => h
+              opens := fun id h => .inl h
+              watches := fun id h => .inl h
+              unready := fun h => (ready_unready ready h).elim }
+    · rename_i readOnly _ _ _ held
+      split
+      · exact
+          { stage := rfl, client := rfl, pending := rfl, tickets := rfl, next := rfl
+            ticket := fun _ h => by cases h
+            quiet := by simp [Quiet]
+            streams := fun h => by cases h
+            streaming := fun _ h => Relays.drop h
+            opens := fun id h => .inl h
+            watches := fun id h => by
+              rw [dropWatch_watching] at h
+              split at h
+              · cases h
+              · exact .inl h
+            unready := fun h => (ready_unready ready h).elim }
+      · split
+        · exact Handled.idle fun h => (ready_unready ready h).elim
+        · rename_i writable
+          simp only [Bool.not_eq_true] at writable
+          subst writable
+          exact
+            { stage := rfl, client := rfl, pending := rfl, tickets := rfl, next := rfl
+              ticket := fun _ h => by cases h
+              quiet := by simp [Quiet, Relays, held]
+              streams := fun h => by cases h
+              streaming := fun _ h => h
+              opens := fun id h => .inl h
+              watches := fun id h => .inl h
+              unready := fun h => (ready_unready ready h).elim }
     · exact Handled.idle fun h => (ready_unready ready h).elim
 
 /-- A call of a method `methods` lists, performed as its command line's request, handled. -/
@@ -1197,7 +1276,7 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
             ticket := fun _ h => by cases h
             quiet := by simp [Quiet]
             streams := fun _ => ⟨_, _, _, _, _, List.mem_singleton_self _⟩
-            streaming := fun _ _ _ h => h
+            streaming := fun _ h => h
             opens := fun id' h => by
               simp only [Option.some.injEq] at h
               subst h
@@ -1211,22 +1290,10 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
               ticket := fun _ h => by cases h
               quiet := by simp [Quiet]
               streams := fun _ => ⟨_, _, _, _, _, List.mem_singleton_self _⟩
-              streaming := fun k dec pending h => by
-                change (s.watches ++ [(id, Watch.asking call.method)]).lookup k = _ at h
-                rw [lookup_append_one] at h
-                cases held : s.watches.lookup k with
-                | some w =>
-                  rw [held] at h
-                  exact held.trans h
-                | none =>
-                  rw [held] at h
-                  split at h
-                  · unfold Watch.asking at h
-                    split at h <;> cases h
-                  · cases h
+              streaming := fun _ h => Relays.asked h
               opens := fun id' h => .inl h
               watches := fun id' h => by
-                change ((s.watches ++ [(id, Watch.asking call.method)]).lookup id').isSome at h
+                change ((s.watches ++ [(id, Watch.asking call.method (readsOnly req))]).lookup id').isSome at h
                 rw [lookup_append_one] at h
                 cases held : s.watches.lookup id' with
                 | some w => exact .inl (by simp [State.watching, held])
@@ -1238,10 +1305,12 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
                     refine .inr ⟨rfl, ready, call, called, ?_⟩
                     have spoken :
                         call.method = "sessions/subscribe" ∨ call.method = "session/screen" ∨
-                          call.method = "session/history" ∨ call.method = "session/attach" := by
+                          call.method = "session/history" ∨ call.method = "session/attach" ∨
+                            call.method = "session/table" := by
                       simpa [subscribes, or_assoc] using subscribing
-                    rcases spoken with h | h | h | h
+                    rcases spoken with h | h | h | h | h
                     · exact absurd h other
+                    · simp [h]
                     · simp [h]
                     · simp [h]
                     · simp [h]
@@ -1258,7 +1327,7 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
             exact ⟨rfl, below⟩
           quiet := by simp [Quiet]
           streams := fun h => by cases h
-          streaming := fun _ _ _ h => h
+          streaming := fun _ h => h
           opens := fun id h => .inl h
           watches := fun id h => .inl h
           unready := fun h => (ready_unready ready h).elim }
@@ -1336,10 +1405,8 @@ structure HandledAll (ctx : Option (Option Id)) (limit : Nat) (ms : List Method)
   streams :
     slots.any Slot.streams = true →
       ∃ id method request input client, Effect.perform (.stream id) method request input client ∈ effects
-  /-- An attach streamed after was streamed before, as it was. -/
-  streaming :
-    ∀ key dec pending,
-      s'.watching key = some (.stream dec pending) → s.watching key = some (.stream dec pending)
+  /-- An attach or a table relayed to after was relayed to before. -/
+  streaming : ∀ key, Relays s' key → Relays s key
   /-- The sessions table opens only as `Opens` says, for one of the calls. -/
   opens :
     ∀ id, s'.open? = some id → s.open? = some id ∨ ∃ m ∈ ms, Opens ctx s m id ["sessions/subscribe"]
@@ -1348,7 +1415,7 @@ structure HandledAll (ctx : Option (Option Id)) (limit : Nat) (ms : List Method)
     ∀ id,
       (s'.watching id).isSome →
         (s.watching id).isSome ∨
-          ∃ m ∈ ms, Opens ctx s m id ["session/screen", "session/history", "session/attach"]
+          ∃ m ∈ ms, Opens ctx s m id ["session/screen", "session/history", "session/attach", "session/table"]
   /-- Before the connection is ready, it does nothing and refuses every call. -/
   unready :
     (∀ version, s.stage ≠ .ready version) →
@@ -1378,10 +1445,7 @@ theorem responses_quiet {ctx : Option (Option Id)} {s : State} :
 
 theorem Quiet.back {ctx : Option (Option Id)} {s s' : State} {e : Effect}
     (client : s'.clientName = s.clientName)
-    (streaming :
-      ∀ key dec pending,
-        s'.watching key = some (.stream dec pending) → s.watching key = some (.stream dec pending))
-    (quiet : Quiet ctx s' e) : Quiet ctx s e := by
+    (streaming : ∀ key, Relays s' key → Relays s key) (quiet : Quiet ctx s' e) : Quiet ctx s e := by
   cases e with
   | perform asker method request input c =>
     cases asker with
@@ -1395,9 +1459,7 @@ theorem Quiet.back {ctx : Option (Option Id)} {s s' : State} {e : Effect}
       change c = s.clientName
       change c = s'.clientName at named
       rw [named, client]
-  | relay id messages =>
-    obtain ⟨dec, pending, held⟩ := quiet
-    exact ⟨dec, pending, streaming id dec pending held⟩
+  | relay id messages => exact streaming id quiet
   | answer => trivial
   | respond => exact quiet.elim
   | notify => exact quiet.elim
@@ -1420,7 +1482,7 @@ theorem handleCalls_handled (ctx : Option (Option Id)) (limit : Nat) :
       bound := Nat.le_max_left _ _
       quiet := fun _ h => by cases h
       streams := fun h => by cases h
-      streaming := fun _ _ _ h => h
+      streaming := fun _ h => h
       opens := fun _ h => .inl h
       watches := fun _ h => .inl h
       unready := fun _ => ⟨rfl, fun _ h => by cases h⟩ }
@@ -1485,7 +1547,7 @@ theorem handleCalls_handled (ctx : Option (Option Id)) (limit : Nat) :
             exact ⟨id, method, request, input, client, List.mem_append_left _ held⟩
           · obtain ⟨id, method, request, input, client, held⟩ := rest.streams h
             exact ⟨id, method, request, input, client, List.mem_append_right _ held⟩
-        streaming := fun k dec pending h => first.streaming k dec pending (rest.streaming k dec pending h)
+        streaming := fun k h => first.streaming k (rest.streaming k h)
         opens := fun id h => by
           rcases rest.opens id h with h | ⟨m', held, o⟩
           · rcases first.opens id h with h | o
@@ -2020,9 +2082,9 @@ theorem output_update_names (id : Id) (bytes : List UInt8) (closed : Option Resu
   cases closed <;> simp [Output.update, toValue_output, Output.json, member?, optional, List.lookup]
 
 /-- What a read of an attach's connection writes: the stream's updates, each naming the attach. -/
-theorem streamed_effects (s : State) (id : Id) (dec : Session.Wire.Decoder)
+theorem streamed_effects (s : State) (id : Id) (readOnly : Bool) (dec : Session.Wire.Decoder)
     (pending bytes : List UInt8) :
-    ∀ e ∈ (streamed s id dec pending bytes).2,
+    ∀ e ∈ (streamed s id readOnly dec pending bytes).2,
       ∃ params, e = .notify "session/output" params ∧ member? "subscription" params = some id.value := by
   simp only [streamed]
   split
@@ -2047,23 +2109,76 @@ theorem read_effects (s : State) (id : Id) (bytes : List UInt8) :
   · simp only [List.mem_cons]
     rintro e (sent | sent)
     · exact .inl sent
-    · exact .inr (streamed_effects s id {} [] bytes e sent)
+    · exact .inr (streamed_effects s id _ {} [] bytes e sent)
   · intro e sent
-    exact .inr (streamed_effects s id _ _ bytes e sent)
+    exact .inr (streamed_effects s id _ _ _ bytes e sent)
   · simp
 
 /-- A read of an attach's connection writes something only for an attach the connection holds. -/
 theorem read_holds (s : State) (id : Id) (bytes : List UInt8)
     (sends : (readAttach s id bytes).2 ≠ []) :
-    s.watching id = some .attaching ∨
-      ∃ decoder pending, s.watching id = some (.stream decoder pending) := by
+    (∃ readOnly, s.watching id = some (.attaching readOnly)) ∨
+      ∃ readOnly decoder pending, s.watching id = some (.stream readOnly decoder pending) := by
   unfold readAttach at sends
   split at sends
-  · rename_i holds
-    exact .inl holds
-  · rename_i decoder pending _ holds
-    exact .inr ⟨decoder, pending, holds⟩
+  · rename_i readOnly _ holds
+    exact .inl ⟨readOnly, holds⟩
+  · rename_i readOnly decoder pending _ holds
+    exact .inr ⟨readOnly, decoder, pending, holds⟩
   · simp at sends
+
+/-- A table's look sets the table it finds and nothing else. -/
+theorem tabled_eq (s : State) (id : Id) (grid : Table.Grid) :
+    ∃ ws, (tabled s id grid).1 = { s with watches := ws } := by
+  unfold tabled
+  split
+  all_goals
+    first
+    | exact setWatch_eq _ _ _
+    | exact ⟨s.watches, rfl⟩
+
+/-- A table's look holds a watch under an id exactly where the connection held one. -/
+theorem tabled_watching (s : State) (id : Id) (grid : Table.Grid) (key : Id) :
+    ((tabled s id grid).1.watching key).isSome = (s.watching key).isSome := by
+  unfold tabled
+  split
+  · rw [setWatch_watching]; split <;> simp
+  · rw [setWatch_watching]; split <;> simp
+  · rfl
+
+/-- What a table's look writes: at most the answer `done` to the request that asked for it. -/
+theorem tabled_effects (s : State) (id : Id) (grid : Table.Grid) :
+    ∀ e ∈ (tabled s id grid).2, e = .answer id (result .done {}) := by
+  unfold tabled
+  split <;> simp
+
+/-- A parting changes only the watches. -/
+theorem parted_eq (s : State) (id : Id) (last : Option Table.Grid) :
+    ∃ ws, (parted s id last).1 = { s with watches := ws } := by
+  unfold parted
+  split
+  · split
+    all_goals exact setWatch_eq _ _ _
+  all_goals
+    first
+    | exact setWatch_eq _ _ _
+    | exact ⟨s.watches, rfl⟩
+
+/-- A parting holds a watch under an id exactly where the connection held one. -/
+theorem parted_watching (s : State) (id : Id) (last : Option Table.Grid) (key : Id) :
+    ((parted s id last).1.watching key).isSome = (s.watching key).isSome := by
+  unfold parted
+  split
+  · split <;> (rw [setWatch_watching]; split <;> simp)
+  all_goals first | (rw [setWatch_watching]; split <;> simp) | rfl
+
+/-- What a parting writes: at most the answer `done` to the request of a table not answered yet. -/
+theorem parted_effects (s : State) (id : Id) (last : Option Table.Grid) :
+    ∀ e ∈ (parted s id last).2, e = .answer id (result .done {}) := by
+  unfold parted
+  split
+  · split <;> simp
+  all_goals simp
 
 /-- **What an event other than a line does to a connection**: its handshake, its subscription and
 its client stay as they were, and it holds no watch it did not hold. -/
@@ -2128,6 +2243,28 @@ theorem other_state (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
       rw [h]
     · show (readAttach s id bytes).1.clientName = s.clientName
       rw [h]
+  | tabled id grid =>
+    obtain ⟨ws, h⟩ := tabled_eq s id grid
+    refine ⟨?_, ?_, ?_, fun key held => ?_⟩
+    · show (tabled s id grid).1.stage = s.stage
+      rw [h]
+    · show (tabled s id grid).1.open? = s.open?
+      rw [h]
+    · show (tabled s id grid).1.clientName = s.clientName
+      rw [h]
+    · rw [← tabled_watching s id grid key]
+      exact held
+  | parted id last =>
+    obtain ⟨ws, h⟩ := parted_eq s id last
+    refine ⟨?_, ?_, ?_, fun key held => ?_⟩
+    · show (parted s id last).1.stage = s.stage
+      rw [h]
+    · show (parted s id last).1.open? = s.open?
+      rw [h]
+    · show (parted s id last).1.clientName = s.clientName
+      rw [h]
+    · rw [← parted_watching s id last key]
+      exact held
 
 theorem told_one {e x : Effect} (held : e ∈ [x])
     (told : (∃ id r, x = .answer id r) ∨ ∃ method params, x = .notify method params) :
@@ -2190,6 +2327,12 @@ theorem other_effects (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .rece
     rcases read_effects s id bytes e held with rfl | ⟨params, rfl, -⟩
     · exact .inl ⟨_, _, rfl⟩
     · exact .inr ⟨_, _, rfl⟩
+  | tabled id grid =>
+    obtain rfl := tabled_effects s id grid e held
+    exact .inl ⟨_, _, rfl⟩
+  | parted id last =>
+    obtain rfl := parted_effects s id last e held
+    exact .inl ⟨_, _, rfl⟩
 
 /-- **Before it is ready, an event other than a line does nothing.** -/
 theorem others_unready (s : State) (ev : Event) (unready : ∀ version, s.phase ≠ .ready version)
@@ -2216,6 +2359,12 @@ theorem others_unready (s : State) (ev : Event) (unready : ∀ version, s.phase 
     split <;> first | rfl | (exfalso; apply unready; assumption)
   | read id bytes =>
     simp only [step, readAttach]
+    split <;> first | rfl | (exfalso; apply unready; assumption)
+  | tabled id grid =>
+    simp only [step, tabled]
+    split <;> first | rfl | (exfalso; apply unready; assumption)
+  | parted id last =>
+    simp only [step, parted]
     split <;> first | rfl | (exfalso; apply unready; assumption)
 
 /-! ## How many responses an event writes -/
@@ -2519,8 +2668,8 @@ theorem request_answered (s : State) (v : Value) (id : Id) (method : String) (pa
       exact ⟨_, List.mem_append_right _ (List.mem_singleton.mpr rfl), _, rfl⟩
 
 /-- **A connection's notifications name a subscription open**, of their kind: `sessions/changed`
-the sessions table's, `session/screen/changed` a screen's, `session/history/changed` a history's
-and `session/output` an attach's. -/
+the sessions table's, `session/screen/changed` a screen's, `session/history/changed` a history's,
+`session/output` an attach's and `session/table/changed` a table's. -/
 theorem notify_open (s : State) (ev : Event) :
     ∀ e ∈ (step s ev).2,
       ∀ method params,
@@ -2533,8 +2682,12 @@ theorem notify_open (s : State) (ev : Event) :
                 method = "session/history/changed" ∧
                   (∃ pending, s.watching id = some (.history pending)) ∨
                 method = "session/output" ∧
-                  (s.watching id = some .attaching ∨
-                    ∃ decoder pending, s.watching id = some (.stream decoder pending))) := by
+                  ((∃ readOnly, s.watching id = some (.attaching readOnly)) ∨
+                    ∃ readOnly decoder pending,
+                      s.watching id = some (.stream readOnly decoder pending)) ∨
+                method = "session/table/changed" ∧
+                  ∃ readOnly version told latest,
+                    s.watching id = some (.table readOnly version told latest)) := by
   intro e held method params notified
   subst notified
   cases ev with
@@ -2597,26 +2750,41 @@ theorem notify_open (s : State) (ev : Event) :
       · simp only [List.mem_singleton, Effect.notify.injEq] at held
         obtain ⟨rfl, rfl⟩ := held
         exact ⟨id, log_update_names _ _ _, .inr (.inr (.inl ⟨rfl, pending, holds⟩))⟩
-    · rename_i version decoder pending _ holds
+    · rename_i version readOnly decoder pending _ holds
       split at held
       · cases held
       · simp only [List.mem_singleton, Effect.notify.injEq] at held
         obtain ⟨rfl, rfl⟩ := held
         exact
           ⟨id, output_update_names _ _ _,
-            .inr (.inr (.inr ⟨rfl, .inr ⟨decoder, pending, holds⟩⟩))⟩
+            .inr (.inr (.inr (.inl ⟨rfl, .inr ⟨readOnly, decoder, pending, holds⟩⟩)))⟩
+    · rename_i _ readOnly version told latest _ holds
+      split at held
+      · simp at held
+      · simp only [List.mem_singleton, Effect.notify.injEq] at held
+        obtain ⟨rfl, rfl⟩ := held
+        exact
+          ⟨id, table_update_names _ _ _,
+            .inr (.inr (.inr (.inr ⟨rfl, readOnly, version, told, latest, holds⟩)))⟩
     · cases held
   | unwatched id found said =>
     simp only [step, unwatched] at held
     split at held
     · simp at held
     · simp at held
-    · rename_i version decoder pending _ holds
+    · simp at held
+    · rename_i _ readOnly version told latest _ holds
+      simp only [List.mem_singleton, Effect.notify.injEq] at held
+      obtain ⟨rfl, rfl⟩ := held
+      exact
+        ⟨id, table_update_names _ _ _,
+          .inr (.inr (.inr (.inr ⟨rfl, readOnly, version, told, latest, holds⟩)))⟩
+    · rename_i version readOnly decoder pending _ holds
       simp only [List.mem_singleton, Effect.notify.injEq] at held
       obtain ⟨rfl, rfl⟩ := held
       exact
         ⟨id, output_update_names _ _ _,
-          .inr (.inr (.inr ⟨rfl, .inr ⟨decoder, pending, holds⟩⟩))⟩
+          .inr (.inr (.inr (.inl ⟨rfl, .inr ⟨readOnly, decoder, pending, holds⟩⟩)))⟩
     · rename_i version told latest _ holds
       simp only [List.mem_singleton, Effect.notify.injEq] at held
       obtain ⟨rfl, rfl⟩ := held
@@ -2632,13 +2800,20 @@ theorem notify_open (s : State) (ev : Event) :
     · simp only [Effect.notify.injEq] at same
       obtain ⟨rfl, rfl⟩ := same
       exact
-        ⟨id, names, .inr (.inr (.inr ⟨rfl, read_holds s id bytes (List.ne_nil_of_mem held)⟩))⟩
+        ⟨id, names,
+          .inr (.inr (.inr (.inl ⟨rfl, read_holds s id bytes (List.ne_nil_of_mem held)⟩)))⟩
+  | tabled id grid =>
+    cases tabled_effects s id grid _ held
+  | parted id last =>
+    cases parted_effects s id last _ held
 
-/-- **A connection relays messages only to an attach it streams.** -/
+/-- **A connection relays messages only to an attach or a table it holds open and writable.** -/
 theorem relay_streams (s : State) (ev : Event) :
     ∀ e ∈ (step s ev).2,
       ∀ id messages,
-        e = .relay id messages → ∃ decoder pending, s.watching id = some (.stream decoder pending) := by
+        e = .relay id messages →
+          (∃ decoder pending, s.watching id = some (.stream false decoder pending)) ∨
+            ∃ version told latest, s.watching id = some (.table false version told latest) := by
   intro e held id messages relayed
   subst relayed
   rcases event_line ev with ⟨read, rfl⟩ | notLine
@@ -2707,8 +2882,8 @@ theorem opens_subscription (s : State) (ev : Event) (id : Id)
     rw [← (other_state s ev notLine).2.1]
     exact after
 
-/-- **A watch opens only by its request**, `session/screen`, `session/history` or `session/attach`,
-a request of its own with its id, in a ready connection. -/
+/-- **A watch opens only by its request**, `session/screen`, `session/history`, `session/attach`
+or `session/table`, a request of its own with its id, in a ready connection. -/
 theorem opens_watch (s : State) (ev : Event) (id : Id)
     (after : ((step s ev).1.watching id).isSome) :
     (s.watching id).isSome ∨
@@ -2716,7 +2891,8 @@ theorem opens_watch (s : State) (ev : Event) (id : Id)
         s.phase = .ready version ∧ ev = .received (.ok v) ∧
           (ExactJSON.RPC.request? v = some (some id, "session/screen", params) ∨
             ExactJSON.RPC.request? v = some (some id, "session/history", params) ∨
-            ExactJSON.RPC.request? v = some (some id, "session/attach", params)) := by
+            ExactJSON.RPC.request? v = some (some id, "session/attach", params) ∨
+            ExactJSON.RPC.request? v = some (some id, "session/table", params)) := by
   rcases event_line ev with ⟨read, rfl⟩ | notLine
   · rcases line_forms s read with ⟨asked, m, -, -, -, hstep⟩ |
       ⟨s', effects, slots, facts, -, -, watches, -, -⟩
@@ -2734,10 +2910,11 @@ theorem opens_watch (s : State) (ev : Event) (id : Id)
       · obtain ⟨v, method, params, version, ready, rfl, asked, named⟩ := opens_request within opens
         refine .inr ⟨v, params, version, ready, rfl, ?_⟩
         simp only [List.mem_cons, List.not_mem_nil, or_false] at named
-        rcases named with rfl | rfl | rfl
+        rcases named with rfl | rfl | rfl | rfl
         · exact .inl asked
         · exact .inr (.inl asked)
-        · exact .inr (.inr asked)
+        · exact .inr (.inr (.inl asked))
+        · exact .inr (.inr (.inr asked))
   · exact .inl ((other_state s ev notLine).2.2.2 id after)
 
 /-! ## Subscriptions opened and closed -/

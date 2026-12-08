@@ -293,6 +293,7 @@ theorem Remote.call_performed (request : Api.Request) (name : String) (input : L
   | upgrade ts => simp (config := { decide := true }) [reader_upgrade, methods]
   | rename t new => simp (config := { decide := true }) [reader_rename, methods]
   | serve => simp
+  | serveTable readOnly t => simp
   | wait ts =>
     simp (config := { decide := true }) [reader_wait, methods]
     by_cases dash : ['-'] <+: name.toList <;> simp [dash]

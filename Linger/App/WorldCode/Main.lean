@@ -37,7 +37,7 @@ def main (args : List String) : IO UInt32 := do
       | .selector readOnly =>
         Linger.Selector.Shell.run (← IO.appPath).toString Linger.Session.Shell.Names.nameOf readOnly
       | .session argv =>
-        Linger.App.Shell.main source Linger.App.Serve.Shell.run argv
+        Linger.App.Shell.main source Linger.App.Serve.Shell.run Linger.App.Serve.Shell.table argv
     catch e =>
       IO.eprintln s!"linger: {e}"
       pure .notDone

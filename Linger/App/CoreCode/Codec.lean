@@ -33,14 +33,20 @@ instance : FromValue Id where
     | some id => .ok id
     | none => .error "expected a string, a number or null (an id)"
 
-derive_json ToValue, FromValue for NoParams, Named, Listed, Attaching, Starting, Sending, Renaming,
-  Capturing, Resizing, Subscription, Keys, Sized, Info, Initialize, Style, Numbered, Scrolled,
-  Cursor, Shows, Result, Changed, ScreenChanged, HistoryChanged, Output, Abilities, Server, Welcome,
-  Method
+derive_json ToValue, FromValue for NoParams, Named, Listed, Attaching, Tabling, Starting, Sending,
+  Renaming, Capturing, Resizing, Subscription, Keys, Sized, Info, Initialize, Style, Numbered,
+  Scrolled, Cursor, Shows, Result, Changed, ScreenChanged, HistoryChanged, Output, Abilities,
+  Server, Welcome, Method, Table.Peer.Control
 
 /-- **How `serve` reads a call**: `Method`'s codec, which reads the object of one member, a method
 `serve` answers, as that method with the named arguments its params give. -/
 @[instance_reducible]
 def Method.reader : FromValue Method := inferInstance
+
+/-- **How serve-table's peer reads a control of the pane's**: `Table.Peer.Control`'s codec, which
+reads the object of one member, a control serve-table 1 has, as that control with the named
+arguments its params give, as `serve` reads its calls (`Method.reader`). -/
+@[instance_reducible]
+def Table.Peer.Control.reader : FromValue Table.Peer.Control := inferInstance
 
 end Linger.App.Serve
