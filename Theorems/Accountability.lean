@@ -7,6 +7,7 @@ public import Linger.Os.CoreCode.Answer
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Driver
+public import Linger.Session.CoreCode.Handoff
 public import Linger.Session.CoreSpec
 public import Linger.Session.WorldSpec
 public import Terminal.CoreCode.Replay
@@ -107,229 +108,315 @@ theorem step_kill_stops_rejects_exit :
         (Session.feed_encode_fresh .kill (by simp [Wire.Msg.Fits])) rfl).1
   simp at stopped
 
-theorem step_ended_reports (s : State) (ev : Event) :
-    (Effect.exit ∈ (Session.step s ev).2 ↔ (ev.ends (seenBy s.roster)).isSome) ∧
-      ∀ e keep,
-        ev.ends (seenBy s.roster) = some (e, keep) →
-          ∃ front,
-            (Session.step s ev).2 =
-                front ++
-                  [.record e.record, if keep then Effect.checkpoint else Effect.dropCheckpoint,
-                    .exit] ∧
-              Effect.checkpoint ∉ front ∧
-              Effect.dropCheckpoint ∉ front ∧
-              (∀ c ∈ s.roster,
-                c.attached = true ∨ c.waiting = true → e.told.map (Effect.send c.id) <:+: front) ∧
-              (Session.step s ev).1.terminal = s.terminal := Session.step_ended_reports s ev
+theorem ending_protocol (o : Origin Vt.Vt) (pre : List Event) (ev : Event) :
+    ((ev.ends true).isSome = true →
+        (Session.reach State.boot Handoff.decode Session.step o pre).map
+              (fun s => (Session.step s ev).2) =
+            (Session.reach State.boot Handoff.decode Session.step o pre).map
+              (fun s => Ending.effects ev s.roster ((Session.step s ev).2.filter Effect.isOutput)) ∧
+          (Session.reach State.boot Handoff.decode Session.step o (pre ++ [ev])).map
+              State.terminal =
+            (Session.reach State.boot Handoff.decode Session.step o pre).map State.terminal) ∧
+      ((ev.ends true).isNone = true →
+        (Session.reach State.boot Handoff.decode Session.step o pre).all
+              (fun s => (Session.step s ev).2.all (!·.final)) =
+            true ∧
+          (o.isBoot = true →
+            (∀ e ∈ pre, (e.ends true).isNone) →
+            (Session.reach State.boot Handoff.decode Session.step o pre).all
+                (fun s => (Session.step s ev).2.all (!·.tells)) =
+              true)) := Session.ending_protocol_holds Handoff.decode o pre ev
 
-theorem step_ended_reports_rejects_status :
-    ¬∀ (s : State) (ev : Event),
-        (Effect.exit ∈
-              ((fun s _ =>
-                    (s,
-                      ([.send 0 (.exited 1), .record (.ended .unknown), .dropCheckpoint, .exit] :
-                        List (Effect Replay.Plan))))
-                  s ev).2 ↔
-            (ev.ends
-                (seenBy
-                  ((fun (_ : State) => [({ id := 0, attached := true } : Client)]) s))).isSome) ∧
-          ∀ e keep,
-            ev.ends (seenBy ((fun (_ : State) => [({ id := 0, attached := true } : Client)]) s)) =
-                some (e, keep) →
-              ∃ front,
-                ((fun s _ =>
-                          (s,
-                            ([.send 0 (.exited 1), .record (.ended .unknown), .dropCheckpoint,
-                                .exit] :
-                              List (Effect Replay.Plan))))
-                        s ev).2 =
-                    front ++
-                      [.record e.record, if keep then Effect.checkpoint else Effect.dropCheckpoint,
-                        .exit] ∧
-                  Effect.checkpoint ∉ front ∧
-                  Effect.dropCheckpoint ∉ front ∧
-                  (∀ c ∈ (fun (_ : State) => [({ id := 0, attached := true } : Client)]) s,
-                    c.attached = true ∨ c.waiting = true →
-                      e.told.map (Effect.send c.id) <:+: front) ∧
-                  ((fun s _ =>
-                          (s,
-                            ([.send 0 (.exited 1), .record (.ended .unknown), .dropCheckpoint,
-                                .exit] :
-                              List (Effect Replay.Plan))))
-                        s ev).1.terminal =
-                    s.terminal := by
+theorem ending_protocol_rejects_recorded :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            (Session.reach State.boot Handoff.decode (Session.recordsAlways Session.step) o pre).map
+                  (fun s => (Session.recordsAlways Session.step s ev).2) =
+                (Session.reach State.boot Handoff.decode (Session.recordsAlways Session.step) o
+                      pre).map
+                  (fun s =>
+                    Ending.effects ev s.roster
+                      ((Session.recordsAlways Session.step s ev).2.filter Effect.isOutput)) ∧
+              (Session.reach State.boot Handoff.decode (Session.recordsAlways Session.step) o
+                      (pre ++ [ev])).map
+                  State.terminal =
+                (Session.reach State.boot Handoff.decode (Session.recordsAlways Session.step) o
+                      pre).map
+                  State.terminal) ∧
+          ((ev.ends true).isNone = true →
+            (Session.reach State.boot Handoff.decode (Session.recordsAlways Session.step) o pre).all
+                  (fun s => (Session.recordsAlways Session.step s ev).2.all (!·.final)) =
+                true ∧
+              (o.isBoot = true →
+                (∀ e ∈ pre, (e.ends true).isNone) →
+                (Session.reach State.boot Handoff.decode (Session.recordsAlways Session.step) o
+                        pre).all
+                    (fun s => (Session.recordsAlways Session.step s ev).2.all (!·.tells)) =
+                  true)) := by
   intro h
-  obtain ⟨front, effects, -, -, heard, -⟩ :=
-    (h (State.boot (Vt.Vt.init 1 1) [] []) (.childExited .unknown)).2 (.program .unknown) false rfl
-  have only :
-    [Effect.send 0 (.exited 1)] ++ [.record (.ended .unknown), .dropCheckpoint, .exit] =
-      front ++ [.record (.ended .unknown), .dropCheckpoint, .exit] :=
-    effects
-  rw [← List.append_cancel_right only] at heard
-  -- the ending's two messages cannot fit in the one the wrong daemon sends
-  have short := (heard { id := 0, attached := true } (by simp) (.inl rfl)).length_le
-  simp [Ending.told] at short
+  -- the wrong daemon leaves an end record at a tick, which ends nothing
+  have untouched := ((h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0)).2 rfl).1
+  simp [Session.reach_boot, Session.trace, Session.recordsAlways, Effect.final] at untouched
 
-theorem step_record_iff (s : State) (ev : Event) (r : Record) :
-    Effect.record r ∈ (Session.step s ev).2 ↔
-      ∃ e keep, ev.ends (seenBy s.roster) = some (e, keep) ∧ r = e.record :=
-  Session.step_record_iff s ev r
-
-theorem step_record_iff_rejects_always :
-    ¬∀ (s : State) (ev : Event) (r : Record),
-        Effect.record r ∈ (Session.recordsAlways Session.step s ev).2 ↔
-          ∃ e keep, ev.ends (seenBy s.roster) = some (e, keep) ∧ r = e.record := by
+theorem ending_protocol_rejects_told :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            (Session.reach State.boot Handoff.decode (Session.tellsAlways Session.step) o pre).map
+                  (fun s => (Session.tellsAlways Session.step s ev).2) =
+                (Session.reach State.boot Handoff.decode (Session.tellsAlways Session.step) o
+                      pre).map
+                  (fun s =>
+                    Ending.effects ev s.roster
+                      ((Session.tellsAlways Session.step s ev).2.filter Effect.isOutput)) ∧
+              (Session.reach State.boot Handoff.decode (Session.tellsAlways Session.step) o
+                      (pre ++ [ev])).map
+                  State.terminal =
+                (Session.reach State.boot Handoff.decode (Session.tellsAlways Session.step) o
+                      pre).map
+                  State.terminal) ∧
+          ((ev.ends true).isNone = true →
+            (Session.reach State.boot Handoff.decode (Session.tellsAlways Session.step) o pre).all
+                  (fun s => (Session.tellsAlways Session.step s ev).2.all (!·.final)) =
+                true ∧
+              (o.isBoot = true →
+                (∀ e ∈ pre, (e.ends true).isNone) →
+                (Session.reach State.boot Handoff.decode (Session.tellsAlways Session.step) o
+                        pre).all
+                    (fun s => (Session.tellsAlways Session.step s ev).2.all (!·.tells)) =
+                  true)) := by
   intro h
-  -- the wrong daemon records an ending at a tick, which ends nothing
-  obtain ⟨_, _, ends, -⟩ :=
-    (h (State.boot (Vt.Vt.init 1 1) [] []) (.tick 0) (.ended .unknown)).mp List.mem_cons_self
-  simp [Event.ends] at ends
+  -- the wrong daemon tells connection 0 an exit at a tick, from a boot, before any ending
+  have silent := ((h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0)).2 rfl).2 rfl (by simp)
+  simp [Session.reach_boot, Session.trace, Session.tellsAlways, Effect.tells] at silent
 
-theorem step_final_screen (s : State) (ev : Event) :
-    (Effect.finalScreen ∈ (Session.step s ev).2 ↔ ∃ o, ev = .childExited o) ∧
-      ∀ o, ∃ rest, (Session.step s (.childExited o)).2 = .stopProgram :: .finalScreen :: rest :=
-  Session.step_final_screen s ev
-
-theorem step_final_screen_rejects_dropped :
-    ¬∀ (s : State) (ev : Event),
-        (Effect.finalScreen ∈ (Session.without Effect.isFinalScreen Session.step s ev).2 ↔
-            ∃ o, ev = .childExited o) ∧
-          ∀ o,
-            ∃ rest,
-              (Session.without Effect.isFinalScreen Session.step s (.childExited o)).2 =
-                .stopProgram :: .finalScreen :: rest := by
+theorem ending_protocol_rejects_dropped :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            (Session.reach State.boot Handoff.decode
+                      (Session.without Effect.isFinalScreen Session.step) o pre).map
+                  (fun s => (Session.without Effect.isFinalScreen Session.step s ev).2) =
+                (Session.reach State.boot Handoff.decode
+                      (Session.without Effect.isFinalScreen Session.step) o pre).map
+                  (fun s =>
+                    Ending.effects ev s.roster
+                      ((Session.without Effect.isFinalScreen Session.step s ev).2.filter
+                        Effect.isOutput)) ∧
+              (Session.reach State.boot Handoff.decode
+                      (Session.without Effect.isFinalScreen Session.step) o (pre ++ [ev])).map
+                  State.terminal =
+                (Session.reach State.boot Handoff.decode
+                      (Session.without Effect.isFinalScreen Session.step) o pre).map
+                  State.terminal) ∧
+          ((ev.ends true).isNone = true →
+            (Session.reach State.boot Handoff.decode
+                      (Session.without Effect.isFinalScreen Session.step) o pre).all
+                  (fun s =>
+                    (Session.without Effect.isFinalScreen Session.step s ev).2.all (!·.final)) =
+                true ∧
+              (o.isBoot = true →
+                (∀ e ∈ pre, (e.ends true).isNone) →
+                (Session.reach State.boot Handoff.decode
+                        (Session.without Effect.isFinalScreen Session.step) o pre).all
+                    (fun s =>
+                      (Session.without Effect.isFinalScreen Session.step s ev).2.all (!·.tells)) =
+                  true)) := by
   intro h
-  -- the wrong daemon saves no final screen when the program ends by itself
-  have saved := ((h (State.boot (Vt.Vt.init 1 1) [] []) (.childExited .unknown)).1.mpr ⟨_, rfl⟩)
-  simp [Session.without, Effect.isFinalScreen] at saved
+  -- the wrong daemon keeps no final screen when the program ends by itself
+  have effects :=
+    Option.some.inj ((h (.boot (Vt.Vt.init 1 1) [] []) [] (.childExited .unknown)).1 rfl).1
+  have kept := congrArg (Effect.finalScreen ∈ ·) effects
+  simp [Session.without, Effect.isFinalScreen, Ending.effects, Event.ends, Event.stopsAt] at kept
 
-theorem step_told_iff_recorded (vt : Vt.Vt) (fields metadata : List (String × String))
-    (evs : List Event) (quiet : ∀ e ∈ evs, (e.ends true).isNone) (ev : Event) (id : Nat)
-    (m : Wire.Msg) (tells : m.Tells) :
-    Effect.send id m ∈
-        (Session.step (Session.trace Session.step (State.boot vt fields metadata) evs).1 ev).2 ↔
-      ∃ e,
-        (ev.ends true).map (·.1) = some e ∧
-          m ∈ e.told ∧
-          Effect.record e.record ∈
-            (Session.step (Session.trace Session.step (State.boot vt fields metadata) evs).1 ev).2 ∧
-          ((Session.trace Session.step (State.boot vt fields metadata) evs).1.roster.any fun c =>
-              c.id == id && (c.attached || c.waiting)) =
-            true := Session.step_told_iff_recorded vt fields metadata evs quiet ev id m tells
-
-theorem step_told_iff_recorded_rejects_always :
-    ¬∀ (vt : Vt.Vt) (fields metadata : List (String × String)) (evs : List Event),
-        (∀ e ∈ evs, (e.ends true).isNone) →
-          ∀ (ev : Event) (id : Nat) (m : Wire.Msg),
-            m.Tells →
-              (Effect.send id m ∈
-                  (Session.tellsAlways Session.step
-                      (Session.trace (Session.tellsAlways Session.step)
-                          (State.boot vt fields metadata) evs).1
-                      ev).2 ↔
-                ∃ e,
-                  (ev.ends true).map (·.1) = some e ∧
-                    m ∈ e.told ∧
-                    Effect.record e.record ∈
-                      (Session.tellsAlways Session.step
-                          (Session.trace (Session.tellsAlways Session.step)
-                              (State.boot vt fields metadata) evs).1
-                          ev).2 ∧
-                    ((Session.trace (Session.tellsAlways Session.step)
-                            (State.boot vt fields metadata) evs).1.roster.any
-                        fun c => c.id == id && (c.attached || c.waiting)) =
-                      true) := by
-  intro h
-  -- the wrong daemon tells connection 0 an exit at a tick, which ends nothing
-  obtain ⟨_, ends, -⟩ :=
-    (h (Vt.Vt.init 1 1) [] [] [] (by simp) (.tick 0) 0 (.exited 0) trivial).mp
-      (List.mem_append_right _ List.mem_cons_self)
-  simp [Event.ends] at ends
-
-theorem step_ending_order (s : State) (ev : Event) (e : Ending) (keep : Bool)
-    (ends : ev.ends (seenBy s.roster) = some (e, keep)) :
-    (∃ o, ev = .stopped o) ∨ ∃ rest, (Session.step s ev).2 = .stopProgram :: rest :=
-  Session.step_ending_order s ev e keep ends
-
-theorem step_ending_order_rejects_unstopped :
-    ¬∀ (s : State) (ev : Event) (e : Ending) (keep : Bool),
-        ev.ends (seenBy s.roster) = some (e, keep) →
-          (∃ o, ev = .stopped o) ∨
-            ∃ rest, (Session.without Effect.stops Session.step s ev).2 = .stopProgram :: rest := by
+theorem ending_protocol_rejects_unstopped :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            (Session.reach State.boot Handoff.decode (Session.without Effect.stops Session.step) o
+                      pre).map
+                  (fun s => (Session.without Effect.stops Session.step s ev).2) =
+                (Session.reach State.boot Handoff.decode (Session.without Effect.stops Session.step)
+                      o pre).map
+                  (fun s =>
+                    Ending.effects ev s.roster
+                      ((Session.without Effect.stops Session.step s ev).2.filter Effect.isOutput)) ∧
+              (Session.reach State.boot Handoff.decode (Session.without Effect.stops Session.step) o
+                      (pre ++ [ev])).map
+                  State.terminal =
+                (Session.reach State.boot Handoff.decode (Session.without Effect.stops Session.step)
+                      o pre).map
+                  State.terminal) ∧
+          ((ev.ends true).isNone = true →
+            (Session.reach State.boot Handoff.decode (Session.without Effect.stops Session.step) o
+                      pre).all
+                  (fun s => (Session.without Effect.stops Session.step s ev).2.all (!·.final)) =
+                true ∧
+              (o.isBoot = true →
+                (∀ e ∈ pre, (e.ends true).isNone) →
+                (Session.reach State.boot Handoff.decode (Session.without Effect.stops Session.step)
+                        o pre).all
+                    (fun s => (Session.without Effect.stops Session.step s ev).2.all (!·.tells)) =
+                  true)) := by
   intro h
   -- the wrong daemon tells how a program ended by itself without ending what outlives it
-  rcases
-    h (State.boot (Vt.Vt.init 1 1) [] []) (.childExited .unknown) (.program .unknown) true rfl with
-    ⟨_, stopped⟩ | ⟨rest, effects⟩
-  · cases stopped
-  · have first :
-      Effect.stopProgram ∈
-        (Session.without Effect.stops Session.step (State.boot (Vt.Vt.init 1 1) [] [])
-            (.childExited .unknown)).2 := by
-      rw [effects]
-      exact List.mem_cons_self
-    simp [Session.without, Effect.stops] at first
+  have effects :=
+    Option.some.inj ((h (.boot (Vt.Vt.init 1 1) [] []) [] (.childExited .unknown)).1 rfl).1
+  have stopped := congrArg (Effect.stopProgram ∈ ·) effects
+  simp [Session.without, Effect.stops, Ending.effects, Event.ends, Event.stopsAt] at stopped
 
-theorem step_signal_saves (s : State) (n : UInt8) :
-    ∃ front,
-      (Session.step s (.signal n)).2 =
-          .stopProgram :: front ++ [.record (.saved n), .checkpoint, .exit] ∧
-        Effect.dropCheckpoint ∉ front ∧
-        (∀ c ∈ s.roster,
-          c.attached = true ∨ c.waiting = true → Effect.send c.id (.saved n) ∈ front) ∧
-        (Session.step s (.signal n)).1.terminal = s.terminal := Session.step_signal_saves s n
-
-theorem step_signal_saves_rejects_drop :
-    ¬∀ (s : State) (n : UInt8),
-        ∃ front,
-          ((fun (s : State) (_ : Event) =>
-                    (s,
-                      ([.stopProgram, .record (.saved 15), .dropCheckpoint, .exit] :
-                        List (Effect Replay.Plan))))
-                  s (.signal n)).2 =
-              .stopProgram :: front ++ [.record (.saved n), .checkpoint, .exit] ∧
-            Effect.dropCheckpoint ∉ front ∧
-            (∀ c ∈ s.roster,
-              c.attached = true ∨ c.waiting = true → Effect.send c.id (.saved n) ∈ front) ∧
-            ((fun (s : State) (_ : Event) =>
-                    (s,
-                      ([.stopProgram, .record (.saved 15), .dropCheckpoint, .exit] :
-                        List (Effect Replay.Plan))))
-                  s (.signal n)).1.terminal =
-              s.terminal := by
+theorem ending_protocol_rejects_unsaved :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            (Session.reach State.boot Handoff.decode (Session.without Effect.saves Session.step) o
+                      pre).map
+                  (fun s => (Session.without Effect.saves Session.step s ev).2) =
+                (Session.reach State.boot Handoff.decode (Session.without Effect.saves Session.step)
+                      o pre).map
+                  (fun s =>
+                    Ending.effects ev s.roster
+                      ((Session.without Effect.saves Session.step s ev).2.filter Effect.isOutput)) ∧
+              (Session.reach State.boot Handoff.decode (Session.without Effect.saves Session.step) o
+                      (pre ++ [ev])).map
+                  State.terminal =
+                (Session.reach State.boot Handoff.decode (Session.without Effect.saves Session.step)
+                      o pre).map
+                  State.terminal) ∧
+          ((ev.ends true).isNone = true →
+            (Session.reach State.boot Handoff.decode (Session.without Effect.saves Session.step) o
+                      pre).all
+                  (fun s => (Session.without Effect.saves Session.step s ev).2.all (!·.final)) =
+                true ∧
+              (o.isBoot = true →
+                (∀ e ∈ pre, (e.ends true).isNone) →
+                (Session.reach State.boot Handoff.decode (Session.without Effect.saves Session.step)
+                        o pre).all
+                    (fun s => (Session.without Effect.saves Session.step s ev).2.all (!·.tells)) =
+                  true)) := by
   intro h
-  obtain ⟨front, effects, -⟩ := h (State.boot (Vt.Vt.init 1 1) [] []) 15
-  have short := congrArg List.length effects
-  simp only [List.length_cons, List.length_append, List.length_nil] at short
-  have empty : front = [] := List.eq_nil_of_length_eq_zero (by omega)
-  subst empty
-  simp at effects
+  -- the wrong daemon keeps no checkpoint when a stop signal saves the session
+  have effects := Option.some.inj ((h (.boot (Vt.Vt.init 1 1) [] []) [] (.signal 15)).1 rfl).1
+  have saved := congrArg (Effect.checkpoint ∈ ·) effects
+  simp [Session.without, Effect.saves, Ending.effects, Event.ends, Event.stopsAt] at saved
 
-theorem step_signal_saves_rejects_silent :
-    ¬∀ (s : State) (n : UInt8),
-        ∃ front,
-          ((fun (s : State) (_ : Event) =>
-                    (s,
-                      ([.stopProgram, .record (.saved 15), .checkpoint, .exit] :
-                        List (Effect Replay.Plan))))
-                  s (.signal n)).2 =
-              .stopProgram :: front ++ [.record (.saved n), .checkpoint, .exit] ∧
-            Effect.dropCheckpoint ∉ front ∧
-            (∀ c ∈ (fun (_ : State) => [({ id := 0, attached := true } : Client)]) s,
-              c.attached = true ∨ c.waiting = true → Effect.send c.id (.saved n) ∈ front) ∧
-            ((fun (s : State) (_ : Event) =>
-                    (s,
-                      ([.stopProgram, .record (.saved 15), .checkpoint, .exit] :
-                        List (Effect Replay.Plan))))
-                  s (.signal n)).1.terminal =
-              s.terminal := by
+theorem ending_protocol_rejects_silent :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            (Session.reach State.boot Handoff.decode (Session.without Effect.tells Session.step) o
+                      pre).map
+                  (fun s => (Session.without Effect.tells Session.step s ev).2) =
+                (Session.reach State.boot Handoff.decode (Session.without Effect.tells Session.step)
+                      o pre).map
+                  (fun s =>
+                    Ending.effects ev s.roster
+                      ((Session.without Effect.tells Session.step s ev).2.filter Effect.isOutput)) ∧
+              (Session.reach State.boot Handoff.decode (Session.without Effect.tells Session.step) o
+                      (pre ++ [ev])).map
+                  State.terminal =
+                (Session.reach State.boot Handoff.decode (Session.without Effect.tells Session.step)
+                      o pre).map
+                  State.terminal) ∧
+          ((ev.ends true).isNone = true →
+            (Session.reach State.boot Handoff.decode (Session.without Effect.tells Session.step) o
+                      pre).all
+                  (fun s => (Session.without Effect.tells Session.step s ev).2.all (!·.final)) =
+                true ∧
+              (o.isBoot = true →
+                (∀ e ∈ pre, (e.ends true).isNone) →
+                (Session.reach State.boot Handoff.decode (Session.without Effect.tells Session.step)
+                        o pre).all
+                    (fun s => (Session.without Effect.tells Session.step s ev).2.all (!·.tells)) =
+                  true)) := by
   intro h
-  obtain ⟨front, effects, -, heard, -⟩ := h (State.boot (Vt.Vt.init 1 1) [] []) 15
-  have short := congrArg List.length effects
-  simp only [List.length_cons, List.length_append, List.length_nil] at short
-  have empty : front = [] := List.eq_nil_of_length_eq_zero (by omega)
-  subst empty
-  simpa using heard { id := 0, attached := true } (by simp) (.inl rfl)
+  -- the wrong daemon tells a connection attached to the session nothing of how its program ended
+  have effects :=
+    Option.some.inj
+      ((h (.boot (Vt.Vt.init 1 1) [] [])
+              [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]
+              (.childExited .unknown)).1
+          rfl).1
+  dsimp only at effects
+  have same :=
+    Session.trace_states Session.step (Session.without Effect.tells Session.step) fun _ _ => rfl
+  rw [same] at effects
+  have attached := Session.attached_roster_witness
+  generalize
+    (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] [])
+        [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1 =
+    s at effects attached
+  have told :
+    Effect.send 1 (.ended .unknown) ∈
+      (Session.without Effect.tells Session.step s (.childExited .unknown)).2 := by
+    rw [effects, Session.Ending.effects_of _ _ _ rfl]
+    exact
+      List.mem_append_left _ <|
+        List.mem_append_left _ <|
+        List.mem_append_right _ <|
+        List.mem_flatMap.mpr
+          ⟨_, List.mem_filter.mpr ⟨attached, rfl⟩, List.mem_map.mpr ⟨_, List.mem_cons_self, rfl⟩⟩
+  simp [Session.without, Effect.tells] at told
+
+theorem ending_protocol_rejects_hung_up :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            (Session.reach State.boot Handoff.decode (Session.closesFirst Session.step) o pre).map
+                  (fun s => (Session.closesFirst Session.step s ev).2) =
+                (Session.reach State.boot Handoff.decode (Session.closesFirst Session.step) o
+                      pre).map
+                  (fun s =>
+                    Ending.effects ev s.roster
+                      ((Session.closesFirst Session.step s ev).2.filter Effect.isOutput)) ∧
+              (Session.reach State.boot Handoff.decode (Session.closesFirst Session.step) o
+                      (pre ++ [ev])).map
+                  State.terminal =
+                (Session.reach State.boot Handoff.decode (Session.closesFirst Session.step) o
+                      pre).map
+                  State.terminal) ∧
+          ((ev.ends true).isNone = true →
+            (Session.reach State.boot Handoff.decode (Session.closesFirst Session.step) o pre).all
+                  (fun s => (Session.closesFirst Session.step s ev).2.all (!·.final)) =
+                true ∧
+              (o.isBoot = true →
+                (∀ e ∈ pre, (e.ends true).isNone) →
+                (Session.reach State.boot Handoff.decode (Session.closesFirst Session.step) o
+                        pre).all
+                    (fun s => (Session.closesFirst Session.step s ev).2.all (!·.tells)) =
+                  true)) := by
+  intro h
+  -- the wrong daemon hangs up on each connection before it tells how the session ended
+  have effects :=
+    Option.some.inj
+      ((h (.boot (Vt.Vt.init 1 1) [] [])
+              [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]
+              (.childExited .unknown)).1
+          rfl).1
+  dsimp only at effects
+  have same := Session.trace_states Session.step (Session.closesFirst Session.step) fun _ _ => rfl
+  rw [same] at effects
+  have attached := Session.attached_roster_witness
+  generalize
+    (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] [])
+        [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1 =
+    s at effects attached
+  have closed : Effect.close 1 ∈ (Session.step s (.childExited .unknown)).2 := by
+    rw [Session.step_ending_effects s _ rfl, Session.Ending.effects_of _ _ _ rfl]
+    exact List.mem_append_left _ <| List.mem_append_right _ <| List.mem_map.mpr ⟨_, attached, rfl⟩
+  rw [Session.Ending.effects_of _ _ _ rfl] at effects
+  simp only [Session.closesFirst] at effects
+  cases first : (Session.step s (.childExited .unknown)).2.filter Effect.closes with
+  | nil =>
+    have kept : Effect.close 1 ∈ (Session.step s (.childExited .unknown)).2.filter Effect.closes :=
+      List.mem_filter.mpr ⟨closed, rfl⟩
+    rw [first] at kept
+    cases kept
+  | cons x
+    rest =>
+    have closes : x.closes = true := by
+      have : x ∈ (Session.step s (.childExited .unknown)).2.filter Effect.closes := by
+        rw [first]
+        exact List.mem_cons_self
+      exact (List.mem_filter.mp this).2
+    rw [first] at effects
+    simp only [Event.stopsAt, List.cons_append, List.append_assoc] at effects
+    obtain ⟨rfl, -⟩ := List.cons.inj effects
+    simp [Effect.closes] at closes
 
 theorem visit_result (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave)
     (readOnly : Bool) (o : Outcome) (n : UInt8) (seen : Option Seen) :

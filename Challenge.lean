@@ -2765,197 +2765,238 @@ theorem step_kill_stops_applies :
       c.decoder.feed chunk = (dec, Session.Wire.Msg.kill :: rest) := by
   sorry
 
-theorem step_ended_reports (s : State) (ev : Event) :
-    (Effect.exit ∈ (Session.step s ev).2 ↔ (ev.ends (seenBy s.roster)).isSome) ∧
-      ∀ e keep,
-        ev.ends (seenBy s.roster) = some (e, keep) →
-          ∃ front,
-            (Session.step s ev).2 =
-                front ++
-                  [.record e.record, if keep then Effect.checkpoint else Effect.dropCheckpoint,
-                    .exit] ∧
-              Effect.checkpoint ∉ front ∧
-              Effect.dropCheckpoint ∉ front ∧
-              (∀ c ∈ s.roster,
-                c.attached = true ∨ c.waiting = true → e.told.map (Effect.send c.id) <:+: front) ∧
-              (Session.step s ev).1.terminal = s.terminal := by
+theorem ending_protocol (o : Origin Vt.Vt) (pre : List Event) (ev : Event) :
+    ((ev.ends true).isSome = true →
+        (Session.reach State.boot Handoff.decode Session.step o pre).map
+              (fun s => (Session.step s ev).2) =
+            (Session.reach State.boot Handoff.decode Session.step o pre).map
+              (fun s => Ending.effects ev s.roster ((Session.step s ev).2.filter Effect.isOutput)) ∧
+          (Session.reach State.boot Handoff.decode Session.step o (pre ++ [ev])).map
+              State.terminal =
+            (Session.reach State.boot Handoff.decode Session.step o pre).map State.terminal) ∧
+      ((ev.ends true).isNone = true →
+        (Session.reach State.boot Handoff.decode Session.step o pre).all
+              (fun s => (Session.step s ev).2.all (!·.final)) =
+            true ∧
+          (o.isBoot = true →
+            (∀ e ∈ pre, (e.ends true).isNone) →
+            (Session.reach State.boot Handoff.decode Session.step o pre).all
+                (fun s => (Session.step s ev).2.all (!·.tells)) =
+              true)) := by
   sorry
 
-@[kills step_ended_reports]
-theorem step_ended_reports_rejects_status :
-    ¬∀ (s : State) (ev : Event),
-        (Effect.exit ∈
-              ((fun s _ =>
-                    (s,
-                      ([.send 0 (.exited 1), .record (.ended .unknown), .dropCheckpoint, .exit] :
-                        List (Effect Replay.Plan))))
-                  s ev).2 ↔
-            (ev.ends
-                (seenBy
-                  ((fun (_ : State) => [({ id := 0, attached := true } : Client)]) s))).isSome) ∧
-          ∀ e keep,
-            ev.ends (seenBy ((fun (_ : State) => [({ id := 0, attached := true } : Client)]) s)) =
-                some (e, keep) →
-              ∃ front,
-                ((fun s _ =>
-                          (s,
-                            ([.send 0 (.exited 1), .record (.ended .unknown), .dropCheckpoint,
-                                .exit] :
-                              List (Effect Replay.Plan))))
-                        s ev).2 =
-                    front ++
-                      [.record e.record, if keep then Effect.checkpoint else Effect.dropCheckpoint,
-                        .exit] ∧
-                  Effect.checkpoint ∉ front ∧
-                  Effect.dropCheckpoint ∉ front ∧
-                  (∀ c ∈ (fun (_ : State) => [({ id := 0, attached := true } : Client)]) s,
-                    c.attached = true ∨ c.waiting = true →
-                      e.told.map (Effect.send c.id) <:+: front) ∧
-                  ((fun s _ =>
-                          (s,
-                            ([.send 0 (.exited 1), .record (.ended .unknown), .dropCheckpoint,
-                                .exit] :
-                              List (Effect Replay.Plan))))
-                        s ev).1.terminal =
-                    s.terminal := by
+@[kills ending_protocol]
+theorem ending_protocol_rejects_recorded :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            (Session.reach State.boot Handoff.decode (Session.recordsAlways Session.step) o pre).map
+                  (fun s => (Session.recordsAlways Session.step s ev).2) =
+                (Session.reach State.boot Handoff.decode (Session.recordsAlways Session.step) o
+                      pre).map
+                  (fun s =>
+                    Ending.effects ev s.roster
+                      ((Session.recordsAlways Session.step s ev).2.filter Effect.isOutput)) ∧
+              (Session.reach State.boot Handoff.decode (Session.recordsAlways Session.step) o
+                      (pre ++ [ev])).map
+                  State.terminal =
+                (Session.reach State.boot Handoff.decode (Session.recordsAlways Session.step) o
+                      pre).map
+                  State.terminal) ∧
+          ((ev.ends true).isNone = true →
+            (Session.reach State.boot Handoff.decode (Session.recordsAlways Session.step) o pre).all
+                  (fun s => (Session.recordsAlways Session.step s ev).2.all (!·.final)) =
+                true ∧
+              (o.isBoot = true →
+                (∀ e ∈ pre, (e.ends true).isNone) →
+                (Session.reach State.boot Handoff.decode (Session.recordsAlways Session.step) o
+                        pre).all
+                    (fun s => (Session.recordsAlways Session.step s ev).2.all (!·.tells)) =
+                  true)) := by
   sorry
 
-theorem step_record_iff (s : State) (ev : Event) (r : Record) :
-    Effect.record r ∈ (Session.step s ev).2 ↔
-      ∃ e keep, ev.ends (seenBy s.roster) = some (e, keep) ∧ r = e.record := by
+@[kills ending_protocol]
+theorem ending_protocol_rejects_told :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            (Session.reach State.boot Handoff.decode (Session.tellsAlways Session.step) o pre).map
+                  (fun s => (Session.tellsAlways Session.step s ev).2) =
+                (Session.reach State.boot Handoff.decode (Session.tellsAlways Session.step) o
+                      pre).map
+                  (fun s =>
+                    Ending.effects ev s.roster
+                      ((Session.tellsAlways Session.step s ev).2.filter Effect.isOutput)) ∧
+              (Session.reach State.boot Handoff.decode (Session.tellsAlways Session.step) o
+                      (pre ++ [ev])).map
+                  State.terminal =
+                (Session.reach State.boot Handoff.decode (Session.tellsAlways Session.step) o
+                      pre).map
+                  State.terminal) ∧
+          ((ev.ends true).isNone = true →
+            (Session.reach State.boot Handoff.decode (Session.tellsAlways Session.step) o pre).all
+                  (fun s => (Session.tellsAlways Session.step s ev).2.all (!·.final)) =
+                true ∧
+              (o.isBoot = true →
+                (∀ e ∈ pre, (e.ends true).isNone) →
+                (Session.reach State.boot Handoff.decode (Session.tellsAlways Session.step) o
+                        pre).all
+                    (fun s => (Session.tellsAlways Session.step s ev).2.all (!·.tells)) =
+                  true)) := by
   sorry
 
-@[kills step_record_iff]
-theorem step_record_iff_rejects_always :
-    ¬∀ (s : State) (ev : Event) (r : Record),
-        Effect.record r ∈ (Session.recordsAlways Session.step s ev).2 ↔
-          ∃ e keep, ev.ends (seenBy s.roster) = some (e, keep) ∧ r = e.record := by
+@[kills ending_protocol]
+theorem ending_protocol_rejects_dropped :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            (Session.reach State.boot Handoff.decode
+                      (Session.without Effect.isFinalScreen Session.step) o pre).map
+                  (fun s => (Session.without Effect.isFinalScreen Session.step s ev).2) =
+                (Session.reach State.boot Handoff.decode
+                      (Session.without Effect.isFinalScreen Session.step) o pre).map
+                  (fun s =>
+                    Ending.effects ev s.roster
+                      ((Session.without Effect.isFinalScreen Session.step s ev).2.filter
+                        Effect.isOutput)) ∧
+              (Session.reach State.boot Handoff.decode
+                      (Session.without Effect.isFinalScreen Session.step) o (pre ++ [ev])).map
+                  State.terminal =
+                (Session.reach State.boot Handoff.decode
+                      (Session.without Effect.isFinalScreen Session.step) o pre).map
+                  State.terminal) ∧
+          ((ev.ends true).isNone = true →
+            (Session.reach State.boot Handoff.decode
+                      (Session.without Effect.isFinalScreen Session.step) o pre).all
+                  (fun s =>
+                    (Session.without Effect.isFinalScreen Session.step s ev).2.all (!·.final)) =
+                true ∧
+              (o.isBoot = true →
+                (∀ e ∈ pre, (e.ends true).isNone) →
+                (Session.reach State.boot Handoff.decode
+                        (Session.without Effect.isFinalScreen Session.step) o pre).all
+                    (fun s =>
+                      (Session.without Effect.isFinalScreen Session.step s ev).2.all (!·.tells)) =
+                  true)) := by
   sorry
 
-theorem step_final_screen (s : State) (ev : Event) :
-    (Effect.finalScreen ∈ (Session.step s ev).2 ↔ ∃ o, ev = .childExited o) ∧
-      ∀ o, ∃ rest, (Session.step s (.childExited o)).2 = .stopProgram :: .finalScreen :: rest := by
+@[kills ending_protocol]
+theorem ending_protocol_rejects_unstopped :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            (Session.reach State.boot Handoff.decode (Session.without Effect.stops Session.step) o
+                      pre).map
+                  (fun s => (Session.without Effect.stops Session.step s ev).2) =
+                (Session.reach State.boot Handoff.decode (Session.without Effect.stops Session.step)
+                      o pre).map
+                  (fun s =>
+                    Ending.effects ev s.roster
+                      ((Session.without Effect.stops Session.step s ev).2.filter Effect.isOutput)) ∧
+              (Session.reach State.boot Handoff.decode (Session.without Effect.stops Session.step) o
+                      (pre ++ [ev])).map
+                  State.terminal =
+                (Session.reach State.boot Handoff.decode (Session.without Effect.stops Session.step)
+                      o pre).map
+                  State.terminal) ∧
+          ((ev.ends true).isNone = true →
+            (Session.reach State.boot Handoff.decode (Session.without Effect.stops Session.step) o
+                      pre).all
+                  (fun s => (Session.without Effect.stops Session.step s ev).2.all (!·.final)) =
+                true ∧
+              (o.isBoot = true →
+                (∀ e ∈ pre, (e.ends true).isNone) →
+                (Session.reach State.boot Handoff.decode (Session.without Effect.stops Session.step)
+                        o pre).all
+                    (fun s => (Session.without Effect.stops Session.step s ev).2.all (!·.tells)) =
+                  true)) := by
   sorry
 
-@[kills step_final_screen]
-theorem step_final_screen_rejects_dropped :
-    ¬∀ (s : State) (ev : Event),
-        (Effect.finalScreen ∈ (Session.without Effect.isFinalScreen Session.step s ev).2 ↔
-            ∃ o, ev = .childExited o) ∧
-          ∀ o,
-            ∃ rest,
-              (Session.without Effect.isFinalScreen Session.step s (.childExited o)).2 =
-                .stopProgram :: .finalScreen :: rest := by
+@[kills ending_protocol]
+theorem ending_protocol_rejects_unsaved :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            (Session.reach State.boot Handoff.decode (Session.without Effect.saves Session.step) o
+                      pre).map
+                  (fun s => (Session.without Effect.saves Session.step s ev).2) =
+                (Session.reach State.boot Handoff.decode (Session.without Effect.saves Session.step)
+                      o pre).map
+                  (fun s =>
+                    Ending.effects ev s.roster
+                      ((Session.without Effect.saves Session.step s ev).2.filter Effect.isOutput)) ∧
+              (Session.reach State.boot Handoff.decode (Session.without Effect.saves Session.step) o
+                      (pre ++ [ev])).map
+                  State.terminal =
+                (Session.reach State.boot Handoff.decode (Session.without Effect.saves Session.step)
+                      o pre).map
+                  State.terminal) ∧
+          ((ev.ends true).isNone = true →
+            (Session.reach State.boot Handoff.decode (Session.without Effect.saves Session.step) o
+                      pre).all
+                  (fun s => (Session.without Effect.saves Session.step s ev).2.all (!·.final)) =
+                true ∧
+              (o.isBoot = true →
+                (∀ e ∈ pre, (e.ends true).isNone) →
+                (Session.reach State.boot Handoff.decode (Session.without Effect.saves Session.step)
+                        o pre).all
+                    (fun s => (Session.without Effect.saves Session.step s ev).2.all (!·.tells)) =
+                  true)) := by
   sorry
 
-theorem step_told_iff_recorded (vt : Vt.Vt) (fields metadata : List (String × String))
-    (evs : List Event) (quiet : ∀ e ∈ evs, (e.ends true).isNone) (ev : Event) (id : Nat)
-    (m : Wire.Msg) (tells : m.Tells) :
-    Effect.send id m ∈
-        (Session.step (Session.trace Session.step (State.boot vt fields metadata) evs).1 ev).2 ↔
-      ∃ e,
-        (ev.ends true).map (·.1) = some e ∧
-          m ∈ e.told ∧
-          Effect.record e.record ∈
-            (Session.step (Session.trace Session.step (State.boot vt fields metadata) evs).1 ev).2 ∧
-          ((Session.trace Session.step (State.boot vt fields metadata) evs).1.roster.any fun c =>
-              c.id == id && (c.attached || c.waiting)) =
-            true := by
+@[kills ending_protocol]
+theorem ending_protocol_rejects_silent :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            (Session.reach State.boot Handoff.decode (Session.without Effect.tells Session.step) o
+                      pre).map
+                  (fun s => (Session.without Effect.tells Session.step s ev).2) =
+                (Session.reach State.boot Handoff.decode (Session.without Effect.tells Session.step)
+                      o pre).map
+                  (fun s =>
+                    Ending.effects ev s.roster
+                      ((Session.without Effect.tells Session.step s ev).2.filter Effect.isOutput)) ∧
+              (Session.reach State.boot Handoff.decode (Session.without Effect.tells Session.step) o
+                      (pre ++ [ev])).map
+                  State.terminal =
+                (Session.reach State.boot Handoff.decode (Session.without Effect.tells Session.step)
+                      o pre).map
+                  State.terminal) ∧
+          ((ev.ends true).isNone = true →
+            (Session.reach State.boot Handoff.decode (Session.without Effect.tells Session.step) o
+                      pre).all
+                  (fun s => (Session.without Effect.tells Session.step s ev).2.all (!·.final)) =
+                true ∧
+              (o.isBoot = true →
+                (∀ e ∈ pre, (e.ends true).isNone) →
+                (Session.reach State.boot Handoff.decode (Session.without Effect.tells Session.step)
+                        o pre).all
+                    (fun s => (Session.without Effect.tells Session.step s ev).2.all (!·.tells)) =
+                  true)) := by
   sorry
 
-@[kills step_told_iff_recorded]
-theorem step_told_iff_recorded_rejects_always :
-    ¬∀ (vt : Vt.Vt) (fields metadata : List (String × String)) (evs : List Event),
-        (∀ e ∈ evs, (e.ends true).isNone) →
-          ∀ (ev : Event) (id : Nat) (m : Wire.Msg),
-            m.Tells →
-              (Effect.send id m ∈
-                  (Session.tellsAlways Session.step
-                      (Session.trace (Session.tellsAlways Session.step)
-                          (State.boot vt fields metadata) evs).1
-                      ev).2 ↔
-                ∃ e,
-                  (ev.ends true).map (·.1) = some e ∧
-                    m ∈ e.told ∧
-                    Effect.record e.record ∈
-                      (Session.tellsAlways Session.step
-                          (Session.trace (Session.tellsAlways Session.step)
-                              (State.boot vt fields metadata) evs).1
-                          ev).2 ∧
-                    ((Session.trace (Session.tellsAlways Session.step)
-                            (State.boot vt fields metadata) evs).1.roster.any
-                        fun c => c.id == id && (c.attached || c.waiting)) =
-                      true) := by
-  sorry
-
-theorem step_ending_order (s : State) (ev : Event) (e : Ending) (keep : Bool)
-    (ends : ev.ends (seenBy s.roster) = some (e, keep)) :
-    (∃ o, ev = .stopped o) ∨ ∃ rest, (Session.step s ev).2 = .stopProgram :: rest := by sorry
-
-@[kills step_ending_order]
-theorem step_ending_order_rejects_unstopped :
-    ¬∀ (s : State) (ev : Event) (e : Ending) (keep : Bool),
-        ev.ends (seenBy s.roster) = some (e, keep) →
-          (∃ o, ev = .stopped o) ∨
-            ∃ rest, (Session.without Effect.stops Session.step s ev).2 = .stopProgram :: rest := by
-  sorry
-
-@[witness step_ending_order]
-theorem step_ending_order_applies :
-    ∃ (s : Session.State) (ev : Session.Event) (e : Session.Ending) (keep : Bool),
-      ev.ends (Session.seenBy s.roster) = some (e, keep) := by
-  sorry
-
-theorem step_signal_saves (s : State) (n : UInt8) :
-    ∃ front,
-      (Session.step s (.signal n)).2 =
-          .stopProgram :: front ++ [.record (.saved n), .checkpoint, .exit] ∧
-        Effect.dropCheckpoint ∉ front ∧
-        (∀ c ∈ s.roster,
-          c.attached = true ∨ c.waiting = true → Effect.send c.id (.saved n) ∈ front) ∧
-        (Session.step s (.signal n)).1.terminal = s.terminal := by
-  sorry
-
-@[kills step_signal_saves]
-theorem step_signal_saves_rejects_drop :
-    ¬∀ (s : State) (n : UInt8),
-        ∃ front,
-          ((fun (s : State) (_ : Event) =>
-                    (s,
-                      ([.stopProgram, .record (.saved 15), .dropCheckpoint, .exit] :
-                        List (Effect Replay.Plan))))
-                  s (.signal n)).2 =
-              .stopProgram :: front ++ [.record (.saved n), .checkpoint, .exit] ∧
-            Effect.dropCheckpoint ∉ front ∧
-            (∀ c ∈ s.roster,
-              c.attached = true ∨ c.waiting = true → Effect.send c.id (.saved n) ∈ front) ∧
-            ((fun (s : State) (_ : Event) =>
-                    (s,
-                      ([.stopProgram, .record (.saved 15), .dropCheckpoint, .exit] :
-                        List (Effect Replay.Plan))))
-                  s (.signal n)).1.terminal =
-              s.terminal := by
-  sorry
-
-@[kills step_signal_saves]
-theorem step_signal_saves_rejects_silent :
-    ¬∀ (s : State) (n : UInt8),
-        ∃ front,
-          ((fun (s : State) (_ : Event) =>
-                    (s,
-                      ([.stopProgram, .record (.saved 15), .checkpoint, .exit] :
-                        List (Effect Replay.Plan))))
-                  s (.signal n)).2 =
-              .stopProgram :: front ++ [.record (.saved n), .checkpoint, .exit] ∧
-            Effect.dropCheckpoint ∉ front ∧
-            (∀ c ∈ (fun (_ : State) => [({ id := 0, attached := true } : Client)]) s,
-              c.attached = true ∨ c.waiting = true → Effect.send c.id (.saved n) ∈ front) ∧
-            ((fun (s : State) (_ : Event) =>
-                    (s,
-                      ([.stopProgram, .record (.saved 15), .checkpoint, .exit] :
-                        List (Effect Replay.Plan))))
-                  s (.signal n)).1.terminal =
-              s.terminal := by
+@[kills ending_protocol]
+theorem ending_protocol_rejects_hung_up :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            (Session.reach State.boot Handoff.decode (Session.closesFirst Session.step) o pre).map
+                  (fun s => (Session.closesFirst Session.step s ev).2) =
+                (Session.reach State.boot Handoff.decode (Session.closesFirst Session.step) o
+                      pre).map
+                  (fun s =>
+                    Ending.effects ev s.roster
+                      ((Session.closesFirst Session.step s ev).2.filter Effect.isOutput)) ∧
+              (Session.reach State.boot Handoff.decode (Session.closesFirst Session.step) o
+                      (pre ++ [ev])).map
+                  State.terminal =
+                (Session.reach State.boot Handoff.decode (Session.closesFirst Session.step) o
+                      pre).map
+                  State.terminal) ∧
+          ((ev.ends true).isNone = true →
+            (Session.reach State.boot Handoff.decode (Session.closesFirst Session.step) o pre).all
+                  (fun s => (Session.closesFirst Session.step s ev).2.all (!·.final)) =
+                true ∧
+              (o.isBoot = true →
+                (∀ e ∈ pre, (e.ends true).isNone) →
+                (Session.reach State.boot Handoff.decode (Session.closesFirst Session.step) o
+                        pre).all
+                    (fun s => (Session.closesFirst Session.step s ev).2.all (!·.tells)) =
+                  true)) := by
   sorry
 
 theorem visit_result (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave)

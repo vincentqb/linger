@@ -2,9 +2,13 @@ module
 
 import all Linger.Session.CoreCode
 import all Linger.Session.CoreCode.Record
+import all Linger.Session.CoreCode.Wire
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
+import all Linger.Session.Proofs.Wire
+public import Linger.Session.CoreCode
 public import Linger.Session.CoreSpec
+public import Linger.Session.Proofs.Machine
 public import Linger.Session.WorldSpec
 
 /-! # An ending is told and recorded once, as it happened
@@ -78,7 +82,7 @@ theorem step_bytes_no_record (s : State) (id : Nat) (chunk : List UInt8) (r : Re
 the name an end record exactly when it ends the session (`Event.ends`), and the record is the
 one that ending leaves (`Ending.record`). So a daemon never records an ending that did not
 happen, nor one other than the one that did. -/
-theorem step_record_iff (s : State) (ev : Event) (r : Record) :
+public theorem step_record_iff (s : State) (ev : Event) (r : Record) :
     Effect.record r ∈ (step s ev).2 ↔
       ∃ e keep, ev.ends (seenBy s.roster) = some (e, keep) ∧ r = e.record := by
   cases ev with
@@ -230,7 +234,7 @@ record the daemon writes, a `running` one, as it writes before the program start
 runs, or an end record the trace's effects ask for, reads back, through a save that keeps what it
 wrote (`Record.Kept`), as the ending of the trace's last event, or as a program whose ending
 linger did not see. -/
-theorem records_kept_or_unknown (afterSave : List UInt8 → Option (List UInt8))
+public theorem records_kept_or_unknown (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) (s : State) (evs : List Event)
     (quiet : ∀ e ∈ evs, (e.ends true).isNone) (ev : Event) (r : Record)
     (written : (∃ seen, r = .running seen) ∨ Effect.record r ∈ (trace step s (evs ++ [ev])).2) :
@@ -253,7 +257,7 @@ theorem records_kept_or_unknown (afterSave : List UInt8 → Option (List UInt8))
 first of all that the session's processes end (`Effect.stopProgram`), before it tells anyone how
 the session ended or leaves its end record, unless it is the stopped program's end, the runtime's
 answer to such a stop, which ended them before it answered. -/
-theorem step_ending_order (s : State) (ev : Event) (e : Ending) (keep : Bool)
+public theorem step_ending_order (s : State) (ev : Event) (e : Ending) (keep : Bool)
     (ends : ev.ends (seenBy s.roster) = some (e, keep)) :
     (∃ o, ev = .stopped o) ∨ ∃ rest, (step s ev).2 = .stopProgram :: rest := by
   cases ev with
@@ -264,7 +268,7 @@ theorem step_ending_order (s : State) (ev : Event) (e : Ending) (keep : Bool)
 
 /-- Each event that ends the session, the stopped program's end aside, so asks: the stop comes
 before every message that tells how the session ended and before its end record. -/
-theorem step_stops_before (s : State) (ev : Event) (e : Ending) (keep : Bool)
+public theorem step_stops_before (s : State) (ev : Event) (e : Ending) (keep : Bool)
     (ends : ev.ends (seenBy s.roster) = some (e, keep)) (asked : ∀ o, ev ≠ .stopped o) :
     ∃ rest,
       (step s ev).2 = .stopProgram :: rest ∧
@@ -491,7 +495,7 @@ from boot whose events end nothing, the next event tells a connection how the se
 any message that tells it (`Msg.Tells`), exactly when that event ends the session, the message
 is one its ending tells (`Ending.told`), the event leaves that ending's end record, and the
 connection was attached or waiting for the end. -/
-theorem step_told_iff_recorded (vt : Vt.Vt) (fields metadata : List (String × String))
+public theorem step_told_iff_recorded (vt : Vt.Vt) (fields metadata : List (String × String))
     (evs : List Event) (quiet : ∀ e ∈ evs, (e.ends true).isNone) (ev : Event) (id : Nat)
     (m : Msg) (tells : m.Tells) :
     Effect.send id m ∈ (step (trace step (State.boot vt fields metadata) evs).1 ev).2 ↔
@@ -500,5 +504,489 @@ theorem step_told_iff_recorded (vt : Vt.Vt) (fields metadata : List (String × S
         ((trace step (State.boot vt fields metadata) evs).1.roster.any
             fun c => c.id == id && (c.attached || c.waiting)) = true :=
   step_told_iff _ (trace_unended vt fields metadata evs quiet) ev id m tells
+
+/-! ## A connection that asked to wait is waiting -/
+
+/-- A message from a connection attached or waiting leaves it attached or waiting: no message
+detaches its sender or ends its wait, and none drops its record. -/
+theorem onMsg_heard (s : State) (c : Client) (m : Msg) (hc : s.client? c.id = some c)
+    (heard : (c.attached || c.waiting) = true) :
+    ((onMsg s c m).1.client? c.id).any (fun c => c.attached || c.waiting) = true := by
+  suffices h : ∃ c', (onMsg s c m).1.client? c.id = some c' ∧ (c'.attached || c'.waiting) = true by
+    obtain ⟨c', h1, h2⟩ := h
+    rw [h1]
+    exact h2
+  cases m with
+  | attach mode cols rows =>
+    unfold onMsg
+    dsimp only
+    split
+    · exact ⟨c, hc, heard⟩
+    · let c' : Client :=
+        { c with
+          attached := true, mode, seq := s.attachSeq, cols, rows }
+      have h1 : (s.setClient c').client? c.id = some c' := client?_setClient (c := c') hc
+      refine ⟨c', ?_, rfl⟩
+      unfold resizeOwned
+      split
+      · simp only [State.client?, resize_clients]; exact h1
+      · exact h1
+  | resize cols rows =>
+    unfold onMsg
+    dsimp only
+    let c1 : Client :=
+      { c with
+        cols, rows }
+    let c2 : Client := { c1 with answered := true }
+    have h1 : (s.setClient c1).client? c.id = some c1 := client?_setClient (c := c1) hc
+    have h2 : ((s.setClient c1).setClient c2).client? c.id = some c2 :=
+      client?_setClient (c := c2) h1
+    split
+    · refine ⟨c1, ?_, heard⟩
+      unfold resizeOwned
+      split
+      · simp only [State.client?, resize_clients]; exact h1
+      · exact h1
+    · split
+      · exact ⟨c1, h1, heard⟩
+      · refine ⟨c2, ?_, heard⟩
+        unfold controlResize
+        split
+        · exact h2
+        · split
+          · exact h2
+          · simp only [State.client?, resize_clients]; exact h2
+  | info
+  | history
+  | screen =>
+    have h1 := client?_setClient (c := { c with answered := true }) hc
+    unfold onMsg
+    dsimp only
+    split
+    · exact ⟨c, hc, heard⟩
+    · refine ⟨{ c with answered := true }, ?_, heard⟩
+      simp only [State.client?] at h1 ⊢
+      exact h1
+  | wait =>
+    unfold onMsg
+    dsimp only
+    split
+    · exact ⟨c, hc, heard⟩
+    · exact
+        ⟨{ c with waiting := true }, client?_setClient (c := { c with waiting := true }) hc, by
+          simp⟩
+  | _ =>
+    refine ⟨c, ?_, heard⟩
+    unfold onMsg
+    dsimp only
+    repeat' split
+    all_goals exact hc
+
+/-- Before the session ends, a `wait` leaves its sender waiting and its record otherwise as it
+was. -/
+theorem onMsg_wait (s : State) (c : Client) (hc : s.client? c.id = some c)
+    (unended : s.ended = none) :
+    (onMsg s c .wait).1.client? c.id = some { c with waiting := true } := by
+  unfold onMsg
+  simp only [unended]
+  exact client?_setClient (c := { c with waiting := true }) hc
+
+/-- A message read while its sender is connected and nothing before it stopped the read is
+handled. -/
+theorem feedMsgs_one (id : Nat) (m : Msg) (acc : State × List (Effect Plan)) {c : Client}
+    (open' : Effect.close id ∉ acc.2) (live : Effect.exit ∉ acc.2)
+    (hc : acc.1.client? id = some c) :
+    feedMsgs id [m] acc = ((onMsg acc.1 c m).1, acc.2 ++ (onMsg acc.1 c m).2) := by
+  have h1 : acc.2.contains (.close id) = false := by simpa using open'
+  have h2 : acc.2.contains .exit = false := by simpa using live
+  simp only [feedMsgs, List.foldl_cons, List.foldl_nil, h1, h2, Bool.or_false, Bool.false_eq_true,
+    ↓reduceIte, hc]
+
+/-- A read only adds effects after those before it. -/
+theorem feedMsgs_grows (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)) :
+    ∃ more, (feedMsgs id msgs acc).2 = acc.2 ++ more :=
+  feedMsgs_induct id msgs acc (P := fun r => ∃ more, r.2 = acc.2 ++ more)
+    (fun current c m _ _ _ _ ⟨more, h⟩ => ⟨more ++ (onMsg current.1 c m).2, by simp [h]⟩)
+    ⟨[], by simp⟩
+
+/-- A read leaves a connection attached or waiting if it was. -/
+theorem feedMsgs_heard (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
+    (heard : (acc.1.client? id).any (fun c => c.attached || c.waiting) = true) :
+    ((feedMsgs id msgs acc).1.client? id).any (fun c => c.attached || c.waiting) = true :=
+  feedMsgs_preserves id msgs acc
+    (P := fun s => (s.client? id).any (fun c => c.attached || c.waiting) = true)
+    (fun s c m hc h => by
+      have hid := client?_id hc
+      subst hid
+      rw [hc] at h
+      exact onMsg_heard s c m hc h)
+    heard
+
+/-- A read that decodes a `wait` before the session ended, and asks no close of its connection,
+leaves the connection attached or waiting. -/
+theorem feedMsgs_wait (id : Nat) (msgs : List Msg) (s : State) {c : Client}
+    (hc : s.client? id = some c) (unended : s.ended = none) (read : Msg.wait ∈ msgs)
+    (kept : Effect.close id ∉ (feedMsgs id msgs (s, [])).2) :
+    ((feedMsgs id msgs (s, [])).1.client? id).any (fun c => c.attached || c.waiting) = true := by
+  obtain ⟨before, after, rfl⟩ := List.append_of_mem read
+  rw [feedMsgs_append, show Msg.wait :: after = [Msg.wait] ++ after from rfl, feedMsgs_append]
+    at kept ⊢
+  have present : ∃ c', (feedMsgs id before (s, [])).1.client? id = some c' :=
+    feedMsgs_preserves id before (s, []) (P := fun s => ∃ c', s.client? id = some c')
+      (fun s c m hc _ => by
+        have hid := client?_id hc
+        subst hid
+        obtain ⟨c', h', -⟩ := onMsg_sender s c m hc
+        exact ⟨c', h'⟩)
+      ⟨c, hc⟩
+  have still : (feedMsgs id before (s, [])).1.ended = none :=
+    feedMsgs_preserves id before (s, []) (P := fun s => s.ended = none)
+      (fun s c m _ h => (onMsg_ended s c m).trans h) unended
+  have live : Effect.exit ∉ (feedMsgs id before (s, [])).2 :=
+    feedMsgs_induct id before (s, []) (P := fun acc => Effect.exit ∉ acc.2)
+      (fun acc c m _ _ _ _ h => by
+        simp only [List.mem_append, not_or]
+        exact ⟨h, onMsg_no_exit acc.1 c m⟩)
+      (by simp)
+  have open' : Effect.close id ∉ (feedMsgs id before (s, [])).2 := by
+    intro h
+    apply kept
+    obtain ⟨more, hm⟩ :=
+      feedMsgs_grows id after (feedMsgs id [Msg.wait] (feedMsgs id before (s, [])))
+    obtain ⟨more', hm'⟩ := feedMsgs_grows id [Msg.wait] (feedMsgs id before (s, []))
+    rw [hm, hm']
+    simp [h]
+  obtain ⟨c', hc'⟩ := present
+  apply feedMsgs_heard
+  rw [feedMsgs_one id Msg.wait _ open' live hc']
+  dsimp only
+  have hid := client?_id hc'
+  subst hid
+  rw [onMsg_wait _ c' hc' still]
+  simp
+
+/-- An event leaves a connection attached or waiting, unless the connection hangs up or the event
+asks to close it. -/
+theorem step_heard (s : State) (ev : Event) (id : Nat)
+    (heard : (s.client? id).any (fun c => c.attached || c.waiting) = true)
+    (kept : Effect.close id ∉ (step s ev).2) (held : ev ≠ .closed id) :
+    ((step s ev).1.client? id).any (fun c => c.attached || c.waiting) = true := by
+  have dropped (cid : Nat) (ne : id ≠ cid) : (closeClient s cid).1.client? id = s.client? id := by
+    simp only [State.client?, closeClient_clients]
+    exact find?_filter_drop cid id ne s.clients
+  revert kept
+  cases ev with
+  | connected cid =>
+    simp only [step]
+    split
+    · exact fun _ => heard
+    · intro _
+      simp only [State.client?, List.find?_append] at heard ⊢
+      cases h : s.clients.find? (·.id == id) with
+      | none => rw [h] at heard; simp at heard
+      | some c => rw [h] at heard; simpa using heard
+  | bytes cid chunk =>
+    simp only [step]
+    split
+    · exact fun _ => heard
+    · rename_i c hc
+      split
+      · intro kept
+        by_cases same : cid = id
+        · subst same; simp at kept
+        · rw [dropped cid (Ne.symm same)]
+          exact heard
+      · intro _
+        by_cases same : cid = id
+        · subst same
+          apply feedMsgs_heard
+          dsimp only
+          have hid := client?_id hc
+          have hc' : s.client? c.id = some c := by rw [hid]; exact hc
+          rw [← hid, client?_setClient (c := { c with decoder := _, answered := false }) hc']
+          rw [hc] at heard
+          exact heard
+        · have other : id ≠ c.id := by rw [client?_id hc]; exact Ne.symm same
+          rw [feedMsgs_other cid _ _ (Ne.symm same)]
+          dsimp only
+          rw [setClient_other
+              (c := { c with decoder := (c.decoder.feed chunk).1, answered := false }) other]
+          exact heard
+  | closed cid =>
+    intro _
+    exact (dropped cid (fun h => held (by rw [h]))).symm ▸ heard
+  | tick now =>
+    simp only [step]
+    split <;> exact fun _ => heard
+  | ptyOut chunk => exact fun _ => heard
+  | childExited o => exact fun _ => heard
+  | stopped o => exact fun _ => heard
+  | signal n => exact fun _ => heard
+  | checkpointFailed => exact fun _ => heard
+  | observed o => exact fun _ => heard
+  | notified d => exact fun _ => heard
+
+/-- …and so do events none of which hangs it up or asks to close it. -/
+theorem trace_heard (s : State) (post : List Event) (id : Nat)
+    (heard : (s.client? id).any (fun c => c.attached || c.waiting) = true)
+    (kept : Effect.close id ∉ (trace step s post).2) (held : Event.closed id ∉ post) :
+    ((trace step s post).1.client? id).any (fun c => c.attached || c.waiting) = true := by
+  induction post generalizing s with
+  | nil => exact heard
+  | cons ev post ih =>
+    simp only [trace, List.mem_append, List.mem_cons, not_or] at kept held ⊢
+    exact ih _ (step_heard s ev id heard kept.1 fun h => held.1 h.symm) kept.2 held.2
+
+/-- A connection whose record is attached or waiting is so in the roster. -/
+theorem roster_heard (s : State) (id : Nat)
+    (h : (s.client? id).any (fun c => c.attached || c.waiting) = true) :
+    (s.roster.any fun c => c.id == id && (c.attached || c.waiting)) = true := by
+  cases hc : s.client? id with
+  | none => rw [hc] at h; simp at h
+  | some c =>
+    rw [hc, Option.any_some] at h
+    exact List.any_eq_true.mpr
+      ⟨c, client?_mem hc, by rw [client?_id hc, beq_self_eq_true, Bool.true_and]; exact h⟩
+
+/-- **A connection that asked to wait is waiting**: along a trace from boot, once a read of a
+connection decodes `wait` (`Msg.wait`) before any event ended the session, the connection is in
+the roster attached or waiting after every later event, as long as it does not hang up
+(`Event.closed`) and the daemon asks no close of it (`Effect.close`) from that read on, as an
+ending, a malformed read and a `kill` from it do. -/
+public theorem trace_bytes_wait_waiting (vt : Vt.Vt) (fields metadata : List (String × String))
+    (pre : List Event) (quiet : ∀ e ∈ pre, (e.ends true).isNone) (id : Nat) (chunk : List UInt8)
+    (post : List Event) {c : Client}
+    (connected : (trace step (State.boot vt fields metadata) pre).1.client? id = some c)
+    (read : Msg.wait ∈ (c.decoder.feed chunk).2)
+    (kept :
+      Effect.close id ∉
+        (trace step (trace step (State.boot vt fields metadata) pre).1 (.bytes id chunk :: post)).2)
+    (held : Event.closed id ∉ post) :
+    ((trace step (State.boot vt fields metadata) (pre ++ .bytes id chunk :: post)).1.roster.any
+        fun c => c.id == id && (c.attached || c.waiting)) = true := by
+  have unended := trace_unended vt fields metadata pre quiet
+  rw [trace_append]
+  apply roster_heard
+  simp only [trace, List.mem_append, not_or] at kept ⊢
+  apply trace_heard _ post id _ kept.2 held
+  have now := kept.1
+  revert now
+  simp only [step, connected]
+  split
+  · intro now
+    simp at now
+  · intro now
+    have hid := client?_id connected
+    have hc : (trace step (State.boot vt fields metadata) pre).1.client? c.id = some c := by
+      rw [hid]; exact connected
+    refine
+      feedMsgs_wait id _ _ (c := { c with decoder := (c.decoder.feed chunk).1, answered := false })
+        ?_ ((setClient_ended _ _).trans unended) read now
+    rw [← hid]
+    exact
+      client?_setClient (c := { c with decoder := (c.decoder.feed chunk).1, answered := false }) hc
+
+/-- A connection that connects to a booted session and sends `wait` is waiting: the case of
+`trace_bytes_wait_waiting` with nothing before the connection and nothing after its `wait`. -/
+public theorem trace_wait_waiting (vt : Vt.Vt) (fields metadata : List (String × String))
+    (id : Nat) :
+    ((trace step (State.boot vt fields metadata)
+            [.connected id, .bytes id (Wire.encode .wait)]).1.roster.any
+        fun c => c.id == id && (c.attached || c.waiting)) =
+      true := by
+  have dec :
+      ({} : Wire.Decoder).feed (Wire.encode .wait) =
+        ({ buf := [], errored := false }, [.wait]) := by
+    have :=
+      Wire.decode_encode_stream [.wait] (by
+        intro m hm
+        simp at hm
+        subst hm
+        exact ⟨by decide, trivial⟩)
+    simpa [Wire.decode] using this
+  have connected :
+      (trace step (State.boot vt fields metadata) [.connected id]).1.client? id = some { id } := by
+    simp [trace, step, State.boot, State.client?, maxClients]
+  exact
+    trace_bytes_wait_waiting vt fields metadata [.connected id] (by simp [Event.ends]) id _ []
+      connected (by simp [dec])
+      (by
+        simp [trace, step, State.boot, State.client?, dec, feedMsgs, onMsg, State.setClient,
+          maxClients])
+      (by simp)
+
+/-! ## What a session does as an event ends it -/
+
+/-- An effect tells how the session ended exactly when it sends a message that tells it. -/
+theorem Effect.tells_send (id : Nat) (m : Msg) :
+    (Effect.send id m : Effect Plan).tells = true ↔ m.Tells := by
+  cases m <;> simp [Effect.tells, Msg.Tells]
+
+/-- No message an ending tells is an output frame. -/
+theorem told_not_output (ending : Ending) (id : Nat) (m : Msg) (told : m ∈ ending.told) :
+    (Effect.send id m : Effect Plan).isOutput = false := by
+  cases ending with
+  | program o =>
+    simp only [Ending.told, List.mem_cons, List.not_mem_nil, or_false] at told
+    rcases told with rfl | rfl <;> rfl
+  | saved n =>
+    simp only [Ending.told, List.mem_cons, List.not_mem_nil, or_false] at told
+    subst told
+    rfl
+  | dismissed => simp [Ending.told] at told
+
+/-- What an ending does after its output holds no output frame: its told messages, its closes and
+its last three effects. -/
+theorem ending_rest_no_output (roster : List Client) (ending : Ending) (keep : Bool) :
+    ((roster.filter fun c => c.attached || c.waiting).flatMap
+            (fun c => ending.told.map (Effect.send c.id)) ++
+          roster.map (fun c => Effect.close c.id) ++
+        [.record ending.record, if keep then .checkpoint else .dropCheckpoint, .exit] :
+          List (Effect Plan)).filter Effect.isOutput = [] := by
+  rw [List.filter_eq_nil_iff]
+  intro eff h
+  simp only [List.mem_append, List.mem_flatMap, List.mem_map, List.mem_cons, List.not_mem_nil,
+    or_false] at h
+  rcases h with (⟨c, -, m, told, rfl⟩ | ⟨c, -, rfl⟩) | (rfl | rfl | rfl)
+  · simp [told_not_output ending c.id m told]
+  · simp [Effect.isOutput]
+  · simp [Effect.isOutput]
+  · cases keep <;> simp [Effect.isOutput]
+  · simp [Effect.isOutput]
+
+/-- An ending's effects: the output it flushes to its attached connections, then how it ended
+told to each connection attached or waiting, every connection closed, and its last three. -/
+theorem conclude_ending (s : State) (ending : Ending) (keep : Bool) :
+    ∃ flush : List (Effect Plan),
+      flush.all Effect.isOutput = true ∧
+        (conclude s ending keep).2 =
+          flush ++
+            ((s.roster.filter fun c => c.attached || c.waiting).flatMap
+                  (fun c => ending.told.map (Effect.send c.id)) ++
+                s.roster.map (fun c => Effect.close c.id) ++
+              [.record ending.record, if keep then .checkpoint else .dropCheckpoint, .exit]) := by
+  refine
+    ⟨broadcast { s with ended := some ending, scan := (Terminal.Mediation.finish s.scan).2 }
+        (Terminal.Mediation.finish s.scan).1, ?_, ?_⟩
+  · rw [List.all_eq_true]
+    intro eff h
+    obtain ⟨_, _, rfl⟩ := broadcast_output _ _ _ h
+    rfl
+  · rw [conclude_effects]
+    simp only [List.append_assoc]
+    rfl
+
+/-- **What a session does as an event ends it**: the effects of an event that ends the session are
+exactly those `Ending.effects` lists, given the output they flush: the stop of the session's
+processes, unless the stop ended it, and at the program's own end the final screen; that output;
+how the session ended, told to each connection attached or waiting; every connection closed; the
+end record; the save that keeps the session or the delete that discards it, as the ending says;
+and the exit. -/
+theorem step_ending_effects (s : State) (ev : Event) (ends : (ev.ends true).isSome = true) :
+    (step s ev).2 = Ending.effects ev s.roster ((step s ev).2.filter Effect.isOutput) := by
+  have split (stops : List (Effect Plan)) (quiet : stops.all (!·.isOutput) = true)
+      (ending : Ending) (keep : Bool)
+      (shape : Ending.effects ev s.roster =
+        fun flush => stops ++ flush ++
+            (s.roster.filter fun c => c.attached || c.waiting).flatMap
+              (fun c => ending.told.map (Effect.send c.id)) ++
+          s.roster.map (fun c => Effect.close c.id) ++
+          [.record ending.record, if keep then .checkpoint else .dropCheckpoint, .exit])
+      (effects : (step s ev).2 = stops ++ (conclude s ending keep).2) :
+      (step s ev).2 = Ending.effects ev s.roster ((step s ev).2.filter Effect.isOutput) := by
+    obtain ⟨flush, outputs, concluded⟩ := conclude_ending s ending keep
+    have none : stops.filter Effect.isOutput = [] := by
+      rw [List.filter_eq_nil_iff]
+      intro eff h
+      simpa using (List.all_eq_true.mp quiet) eff h
+    have all : flush.filter Effect.isOutput = flush :=
+      List.filter_eq_self.mpr fun eff h => (List.all_eq_true.mp outputs) eff h
+    rw [effects, concluded, List.filter_append, List.filter_append, none, all,
+      ending_rest_no_output, List.nil_append, List.append_nil, shape]
+    simp only [List.append_assoc]
+  cases ev with
+  | childExited o =>
+    exact split [.stopProgram, .finalScreen] rfl (.program o) (!seenBy s.roster) rfl
+      (step_childExited_effects s o)
+  | stopped o => exact split [] rfl (.program o) false rfl (step_stopped_effects s o)
+  | signal n => exact split [.stopProgram] rfl (.saved n) true rfl (step_signal_effects s n)
+  | _ => simp [Event.ends] at ends
+
+/-- An event that ends the session leaves its terminal as it was. -/
+theorem step_ending_terminal (s : State) (ev : Event) (ends : (ev.ends true).isSome = true) :
+    (step s ev).1.terminal = s.terminal := by
+  cases ev with
+  | childExited o => rw [step_childExited_state]; rfl
+  | stopped o => rfl
+  | signal n => rw [step_signal_state]; rfl
+  | _ => simp [Event.ends] at ends
+
+/-- **Only an ending records, exits or keeps a final screen**: an event that does not end the
+session asks for no end record, no final screen and no exit. -/
+theorem step_unending_final (s : State) (ev : Event) (quiet : (ev.ends true).isNone = true) :
+    (step s ev).2.all (!·.final) = true := by
+  have none : ∀ seen, ev.ends seen = none := by
+    intro seen
+    cases ev <;> simp_all [Event.ends]
+  rw [List.all_eq_true]
+  intro eff h
+  cases eff with
+  | record r =>
+    obtain ⟨e, keep, ends, -⟩ := (step_record_iff s ev r).mp h
+    rw [none] at ends
+    cases ends
+  | finalScreen =>
+    obtain ⟨o, rfl⟩ := (step_final_screen s ev).1.mp h
+    simp [Event.ends] at quiet
+  | exit =>
+    have ends := (step_exit_iff s ev true).mp h
+    rw [none] at ends
+    cases ends
+  | _ => rfl
+
+/-- **Before a session ends, nothing else tells how it ended**: at a state that has not ended, an
+event that does not end the session tells no connection how it ended. -/
+theorem step_unending_untold (s : State) (unended : s.ended = none) (ev : Event)
+    (quiet : (ev.ends true).isNone = true) : (step s ev).2.all (!·.tells) = true := by
+  rw [List.all_eq_true]
+  intro eff h
+  cases eff with
+  | send id m =>
+    cases told : (Effect.send id m : Effect Plan).tells
+    · rfl
+    · exact absurd h (step_untold s ev unended quiet id m ((Effect.tells_send id m).mp told))
+  | _ => rfl
+
+/-- In the session a connection attached to, that connection is on the roster, attached: the
+witness the kill of a daemon that tells nobody how its session ended starts from. -/
+theorem attached_roster_witness :
+    ({ id := 1, attached := true, cols := 80, rows := 24 } : Client) ∈
+      (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+          [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1.roster :=
+  client?_mem attached_client_witness
+
+/-- **The session's machine keeps the ending protocol** (`EndingProtocol`), whatever a handoff
+loads: at every state it reaches, an event that ends the session asks for exactly what
+`Ending.effects` lists and leaves the terminal as it was; any other event asks for no end record,
+final screen or exit, and from a boot, before any ending, tells nobody how the session ended. -/
+theorem ending_protocol_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    EndingProtocol State.boot load step State.roster State.terminal := by
+  intro o pre ev
+  refine ⟨fun ends => ⟨?_, ?_⟩, fun quiet => ⟨?_, fun boot before => ?_⟩⟩
+  · cases reach State.boot load step o pre with
+    | none => rfl
+    | some s => exact congrArg some (step_ending_effects s ev ends)
+  · rw [reach_snoc, Option.map_map]
+    cases reach State.boot load step o pre with
+    | none => rfl
+    | some s => exact congrArg some (step_ending_terminal s ev ends)
+  · cases reach State.boot load step o pre with
+    | none => rfl
+    | some s => exact step_unending_final s ev quiet
+  · cases o with
+    | boot vt fields metadata =>
+      rw [reach_boot]
+      exact step_unending_untold _ (trace_unended vt fields metadata pre before) ev quiet
+    | handed bytes => simp [Origin.isBoot] at boot
 
 end Linger.Session

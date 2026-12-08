@@ -1,5 +1,6 @@
 module
 
+public import Linger.Session.CoreCode.Start
 import all Linger.Session.CoreCode.Start
 
 /-! # What `start` does with a name
@@ -15,7 +16,7 @@ theorem plan_eq (live saved : Bool) :
     plan live saved = if live then .running else if saved then .saved else .take := rfl
 
 /-- `start` takes a name exactly when no session holds it. -/
-theorem plan_take_iff (live saved : Bool) :
+public theorem plan_take_iff (live saved : Bool) :
     plan live saved = .take ↔ live = false ∧ saved = false := by
   cases live <;> cases saved <;> simp [plan]
 
@@ -33,7 +34,7 @@ theorem result_eq (live saved : Bool) (fails : Option Spawn.Failure) :
 the name and the program could start; a session that holds the name keeps it, as `plan` says
 which; and a program that could not start under a name no session holds fails for its own
 reason, whatever it is. -/
-theorem start_one_owner (live saved : Bool) (fails : Option Spawn.Failure) :
+public theorem start_one_owner (live saved : Bool) (fails : Option Spawn.Failure) :
     (result live saved fails = .started ↔ live = false ∧ saved = false ∧ fails = none) ∧
       (∀ holder,
         result live saved fails = .held holder ↔ plan live saved = holder ∧ holder ≠ .take) ∧

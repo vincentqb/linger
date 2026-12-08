@@ -14,8 +14,9 @@ state keeps and how long its changes may go unsaved, the time its
 events tell it, and predicates over the session's operations, which they take as parameters:
 which messages fit a frame or look at the session, and what a decoder reads from
 a chunked stream, the bounds a state
-keeps, the events a session handles when every effect succeeds, the reachable states of the
-daemon's byte queues, and a model of how daemons and offline readers claim a session's
+keeps, the events a session handles when every effect succeeds, where the state a daemon runs
+comes from and the states it reaches, what a session does as an event ends it, the reachable
+states of the daemon's byte queues, and a model of how daemons and offline readers claim a session's
 resources, and the names that lead to sessions' IDs; and the wrong transition, decision,
 drivers, renames, start and resolution the kills put in place of the program's. Bodies are exposed: each definition here is its own specification. What the headlines
 assume of the world, the effect executor's answers among it, is in `Linger.Session.WorldSpec`. -/
@@ -905,6 +906,69 @@ def Effect.isFinalScreen {Plan : Type} : Effect Plan → Bool
   | .finalScreen => true
   | _ => false
 
+/-- Whether an effect saves a checkpoint. -/
+@[expose]
+def Effect.saves {Plan : Type} : Effect Plan → Bool
+  | .checkpoint => true
+  | _ => false
+
+/-- Whether an effect sends an `output` frame: program output to an attached connection, or a
+frame of a capture's reply. -/
+@[expose]
+def Effect.isOutput {Plan : Type} : Effect Plan → Bool
+  | .send _ (.output _) => true
+  | _ => false
+
+/-- Whether an effect tells a connection how the session ended: it sends a message that tells it
+(`Wire.Msg.Tells`), how the program ended, that ending's status, or that a signal stopped the
+daemon, which saved the session. -/
+@[expose]
+def Effect.tells {Plan : Type} : Effect Plan → Bool
+  | .send _ (.ended _) | .send _ (.exited _) | .send _ (.saved _) => true
+  | _ => false
+
+/-- Whether an effect is one that only a session's end asks for: its end record, its final screen
+or its exit. -/
+@[expose]
+def Effect.final {Plan : Type} : Effect Plan → Bool
+  | .record _ | .finalScreen | .exit => true
+  | _ => false
+
+/-- Whether an effect closes a connection. -/
+@[expose]
+def Effect.closes {Plan : Type} : Effect Plan → Bool
+  | .close _ => true
+  | _ => false
+
+/-- What an event that ends the session asks first: that the session's processes end
+(`Effect.stopProgram`), unless the event is the stopped program's end, the runtime's answer to
+that stop; and, at the program's own end, right after the stop, that the name keep the program's
+final screen (`Effect.finalScreen`). -/
+@[expose]
+def Event.stopsAt {Plan : Type} : Event → List (Effect Plan)
+  | .childExited _ => [.stopProgram, .finalScreen]
+  | .signal _ => [.stopProgram]
+  | _ => []
+
+/-- **What a session does as an event ends it** (`Event.ends`), at a state whose connections are
+`roster`, given the output it flushes, the last of the program's output that its attached
+connections are owed: in order, it ends the session's processes and, at its program's own end,
+keeps the final screen (`Event.stopsAt`); flushes that output; tells each connection attached or
+waiting, in roster order, how the session ended (`Ending.told`); closes every connection; leaves
+the ending's end record; keeps its checkpoint, or drops it, as the ending says; and exits, last.
+Nothing for an event that does not end the session. -/
+@[expose]
+def Ending.effects {Plan : Type} (ev : Event) (roster : List Client) (flush : List (Effect Plan)) :
+    List (Effect Plan) :=
+  match ev.ends (seenBy roster) with
+  | none => []
+  | some (ending, keep) =>
+    ev.stopsAt ++ flush ++
+      (roster.filter fun c => c.attached || c.waiting).flatMap
+        (fun c => ending.told.map (Effect.send c.id)) ++
+      roster.map (fun c => Effect.close c.id) ++
+      [.record ending.record, if keep then .checkpoint else .dropCheckpoint, .exit]
+
 /-- The session after a trace of events, given its transition: each event starts from the state
 the previous one left, and the effects come out in the order the events asked for them. -/
 @[expose]
@@ -914,6 +978,39 @@ def trace {S E F : Type} (step : S → E → S × List F) (s : S) : List E → S
     let r := step s ev
     let rest := trace step r.1 evs
     (rest.1, r.2 ++ rest.2)
+
+/-- Where the state a daemon runs comes from: a boot, with the terminal, the record fields and the
+metadata the session starts with, as a start or a resume gives them; or an upgrade's handoff,
+whatever bytes the old image wrote, which the new image loads or refuses. -/
+inductive Origin (V : Type) where
+  /-- A boot, with the terminal the session starts with, its record fields and its metadata. -/
+  | boot (vt : V) (fields metadata : List (String × String))
+  /-- An upgrade's handoff: the bytes the old image wrote. -/
+  | handed (bytes : List UInt8)
+
+/-- Whether an origin is a boot. -/
+@[expose]
+def Origin.isBoot {V : Type} : Origin V → Bool
+  | .boot .. => true
+  | .handed _ => false
+
+/-- The state a session starts from, given how it boots and how it loads a handoff: a boot's, or
+the state a handoff's bytes load into, none for bytes it refuses. -/
+@[expose]
+def Origin.start {V S W : Type} (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) : Origin V → Option S
+  | .boot vt fields metadata => some (boot vt fields metadata)
+  | .handed bytes => (load bytes).map (·.1)
+
+/-- **The states a daemon runs**: the state a session reaches from an origin after a trace of
+events, given how it boots, how it loads a handoff and its transition; none from a handoff it
+refuses. A daemon boots or loads a handoff, then steps each event in turn until one asks it to
+exit, so every state it runs is one of these, and a headline over every origin and trace holds of
+each. -/
+@[expose]
+def reach {V S W F : Type} (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List F) (o : Origin V)
+    (pre : List Event) : Option S := (o.start boot load).map fun s => (trace step s pre).1
 
 /-- A wrong transition: `step`, whose state a client's bytes, an attach among them, then
 rewrite (`rewrite`), as a daemon that took its latest client for the session's starter would. The
@@ -960,6 +1057,15 @@ it. -/
 @[expose]
 def tellsAlways {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (s : S) (ev : E) :
     S × List (Effect Plan) := ((step s ev).1, (step s ev).2 ++ [.send 0 (.exited 0)])
+
+/-- A wrong transition: `step`, which asks for its closes before every other effect, as a daemon
+that hung up on its connections before it told them how the session ended would. The headline that
+an ending tells each connection attached or waiting how it ended before it closes any is shown to
+reject it. -/
+@[expose]
+def closesFirst {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (s : S) (ev : E) :
+    S × List (Effect Plan) :=
+  ((step s ev).1, (step s ev).2.filter Effect.closes ++ (step s ev).2.filter (!Effect.closes ·))
 
 /-- A wrong transition: `step`, which also reads a program's notifications from its output, as
 if each chunk the program wrote to its terminal were a datagram to its notification socket. The
