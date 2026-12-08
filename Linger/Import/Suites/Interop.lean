@@ -47,6 +47,16 @@ private structure Fixture where
   tmuxEnv : Array (String × Option String)
   /-- The directories a save or a capture archive was written to, which no command may change. -/
   saveDirs : IO.Ref (List System.FilePath)
+  /-- What the check found where it asserted otherwise, in the order found, which its `FAIL` line
+  says (`Fixture.holds`). -/
+  notes : IO.Ref (List String)
+
+/-- Whether `cond` holds; when it does not, `what`, what the check found instead, goes to its
+`FAIL` line. -/
+private def Fixture.holds (f : Fixture) (cond : Bool) (what : String) : IO Bool := do
+  unless cond do
+    f.notes.modify (· ++ [what])
+  return cond
 
 private def Fixture.procEnv (f : Fixture) : Array (String × Option String) :=
   f.env.procEnv ++
@@ -128,11 +138,19 @@ private def Fixture.savedLabel (f : Fixture) (name key : String) : IO (Option St
 private def Fixture.resume (f : Fixture) (name : String) : IO Bool := do
   return (← f.cli #["resume", name]).1 == 0
 
+/-- Start `name`'s shell in `dir` and wait for its daemon's first checkpoint, which it saves on the
+shell's first output, as `lastCkptMs` starts at 0: a name the state directory did not hold. It
+saves again only a minute on, or as its last client leaves, over that file
+(`Os.Shell.replaceFile`), so every name the session keeps in the directory is there once this
+returns. -/
 private def Fixture.start (f : Fixture) (name : String) (dir : System.FilePath) : IO Unit := do
   f.own name
   let (code, _, err) ← f.cli #["start", name, "/bin/sh"] (cwd := some dir)
   unless code == 0 && (← f.cwdIs name dir) do
     throw (IO.userError s!"session did not start in {dir}: {name}: {err}")
+  let checkpoint := System.FilePath.mk f.env.dir / s!"{name}.ckpt"
+  unless ← await s!"{name}'s first checkpoint to be saved" checkpoint.pathExists do
+    throw (IO.userError s!"{name}'s daemon saved no checkpoint")
 
 private def Fixture.seed (f : Fixture) (name cwd : String) : IO Unit := do
   let ck : Ckpt Terminal.Vt.Vt := { vt := Terminal.Vt.Vt.init 20 5, cwd, fields := [] }
@@ -199,34 +217,85 @@ private def sameFields (a b : List (String × String)) : Bool :=
   a.toArray.qsort (fun x y => x.1 < y.1 || (x.1 == y.1 && x.2 < y.2)) ==
     b.toArray.qsort (fun x y => x.1 < y.1 || (x.1 == y.1 && x.2 < y.2))
 
-/-- `ls --resurrect`: its exit status, what it wrote to standard output and to standard error,
-and whether it left the state directory and the output directory as they were, since it
-writes no file. -/
+/-- What `ls --resurrect` did: its exit status, what it wrote to standard output and to standard
+error, what the state directory held after it, and whether the output directory held what it
+held before. -/
+private structure Export where
+  code : UInt32
+  out : String
+  err : String
+  /-- The names of the state directory after the export. -/
+  after : List String
+  /-- The names of the state directory after the export that it did not hold before. -/
+  added : List String
+  /-- Whether the output directory holds the names it held before the export. -/
+  outsKept : Bool
+
+/-- Whether `name` is the temporary of a daemon's write: a live session's daemon replaces its
+checkpoint (`Paths.ckptPath`) and its end record (`Paths.recordPath`) on its own schedule, by
+writing a file of the same name and `.tmp` and renaming it over the one it replaces
+(`Os.Shell.replaceFile`). -/
+private def daemonTemporary (name : String) : Bool :=
+  name.endsWith ".ckpt.tmp" || name.endsWith ".end.tmp"
+
+/-- `ls --resurrect`, which writes no file. A live session's daemon writes on its own schedule: its
+end record whenever what it sees of the output changes, and its checkpoint on the first output and
+then every minute while output comes, or as the last client leaves, each through a temporary
+(`daemonTemporary`) over a file the state directory holds, a new session's first checkpoint once
+`Fixture.start` has returned. So the listing after the export is the first that holds no daemon's
+temporary the listing before did not: every write that began while the export ran has ended, and
+the names the export left read apart from the daemons'. -/
 private def Fixture.export (f : Fixture) (extra : Array (String × Option String) := #[])
-    (cwd : Option System.FilePath := none) : IO (UInt32 × String × String × Bool) := do
+    (cwd : Option System.FilePath := none) : IO Export := do
   let state ← namesIn (System.FilePath.mk f.env.dir)
   let outs ← namesIn (f.root / "out")
   let (code, out, err) ← f.cli #["ls", "--resurrect"] extra cwd
-  -- the export takes the locks of the saved sessions it reads, whose lock files may appear
-  let unchanged :=
-    ((← namesIn (System.FilePath.mk f.env.dir)).filter (!state.contains ·)).all
-        (fun name => name.endsWith ".lock" || name == ".locks") &&
-      (← namesIn (f.root / "out")) == outs
-  return (code, out, err, unchanged)
+  let after ← IO.mkRef state
+  let _ ←
+    await "the writes the daemons began during the export to end" do
+        let names ← namesIn (System.FilePath.mk f.env.dir)
+        after.set names
+        return !names.any fun name => daemonTemporary name && !state.contains name
+  let after ← after.get
+  return { code, out, err, after, added := after.filter (!state.contains ·),
+           outsKept := (← namesIn (f.root / "out")) == outs }
+
+/-- Whether the export `what` exited 0, noting its exit status and what it said when not. -/
+private def Fixture.ran (f : Fixture) (what : String) (e : Export) : IO Bool :=
+  f.holds (e.code == 0) s!"{what} exited {e.code}: {e.err.quote}"
+
+/-- Whether the export `what` left the state directory as it was, but for the locks of the saved
+sessions it reads, whose lock files may appear, and the output directory as it was, noting the
+names it left when not. -/
+private def Fixture.kept (f : Fixture) (what : String) (e : Export) : IO Bool := do
+  let left := e.added.filter fun name => !(name.endsWith ".lock" || name == ".locks")
+  return (← f.holds left.isEmpty s!"{what} left {left} in the state directory") &&
+      (← f.holds e.outsKept s!"{what} changed the output directory")
+
+/-- Whether the save the export `what` wrote reads, a relative directory from `home`, as exactly
+the common fields `expected`, noting what it reads as when not. -/
+private def Fixture.wrote (f : Fixture) (what home : String) (e : Export)
+    (expected : List (String × String)) : IO Bool := do
+  let fields := commonFields home e.out
+  f.holds (fields.any (sameFields · expected)) s!"{what} wrote the fields {fields}, not {expected}"
 
 /-- `ls --resurrect` writes, to standard output alone, a save of exactly `expected`; the check
 keeps that save as `out/file`. -/
 private def Fixture.exportFields (f : Fixture) (file : String) (expected : List (String × String)) :
     IO Bool := do
-  let (code, text, _, unchanged) ← f.export
-  IO.FS.writeFile (f.root / "out" / file) text
-  let some fields := commonFields (f.root / "home").toString text | return false
-  return code == 0 && unchanged && sameFields fields expected
+  let e ← f.export
+  IO.FS.writeFile (f.root / "out" / file) e.out
+  let what := s!"the export kept as {file}"
+  return (← f.ran what e) && (← f.kept what e) &&
+      (← f.wrote what (f.root / "home").toString e expected)
 
 /-- `ls --resurrect` refuses, writing nothing to standard output and saying why. -/
 private def Fixture.refused (f : Fixture) : IO Bool := do
-  let (code, out, err, unchanged) ← f.export
-  return code == 1 && out.isEmpty && err.startsWith "linger: " && unchanged
+  let e ← f.export
+  return (← f.holds (e.code == 1) s!"the export exited {e.code}, not 1") &&
+      (← f.holds e.out.isEmpty s!"the export printed {e.out.utf8ByteSize} bytes") &&
+      (← f.holds (e.err.startsWith "linger: ") s!"the export said {e.err.quote}") &&
+      (← f.kept "the export" e)
 
 private def link (target path : System.FilePath) : IO Unit := do
   let (code, _, err) ← process { cmd := "ln", args := #["-s", target.toString, path.toString] }
@@ -622,8 +691,10 @@ private def sourceIndependent (f : Fixture) : IO Bool := do
   let first ← f.exportFields "replaced" expected
   IO.FS.removeFile f.latest
   let second ← f.exportFields "removed" expected
-  return first && second && !(← (System.FilePath.mk f.env.dir / "tmux-import.json").pathExists) &&
-      (← namesIn (f.root / "out")) == ["removed", "replaced"]
+  let recorded ← (System.FilePath.mk f.env.dir / "tmux-import.json").pathExists
+  let outs ← namesIn (f.root / "out")
+  return first && second && (← f.holds (!recorded) "the state directory holds tmux-import.json") &&
+      (← f.holds (outs == ["removed", "replaced"]) s!"the output directory holds {outs}")
 
 private def metadataOnlyImport (f : Fixture) : IO Bool := do
   setupRaw f
@@ -845,15 +916,18 @@ private def discardedCommands (f : Fixture) : IO Bool := do
   return code == 0 && ready && !(← (f.root / "saved-command-ran").pathExists)
 
 /-- `ls --resurrect` writes its save to standard output alone, a private file of no one's: no file
-appears in the state or output directory, and the save it writes reads back as the sessions. -/
+appears in the state or output directory, no temporary file is there but a daemon's write's, and
+the save it writes reads back as the sessions. -/
 private def exportStdout (f : Fixture) : IO Bool := do
   setupRaw f
-  let (code, text, err, unchanged) ← f.export
-  return code == 0 && err.isEmpty && unchanged &&
-      commonFields (f.root / "home").toString text ==
-        some [("unknown_window_fields", (f.root / "pane 'quoted' $cash a b").toString)] &&
-      (← namesIn (System.FilePath.mk f.env.dir)).all
-        (fun name => !name.contains '~' && !name.endsWith ".tmp")
+  let e ← f.export
+  let temporary :=
+    e.after.filter fun name => !daemonTemporary name && (name.contains '~' || name.endsWith ".tmp")
+  let expected := [("unknown_window_fields", (f.root / "pane 'quoted' $cash a b").toString)]
+  return (← f.ran "the export" e) && (← f.holds e.err.isEmpty s!"the export said {e.err.quote}") &&
+      (← f.kept "the export" e) &&
+      (← f.wrote "the export" (f.root / "home").toString e expected) &&
+      (← f.holds temporary.isEmpty s!"the state directory holds {temporary}")
 
 private def relativeEnvironment (f : Fixture) : IO Bool := do
   let origin := f.root / "invoke"
@@ -862,19 +936,21 @@ private def relativeEnvironment (f : Fixture) : IO Bool := do
   let extra :=
     #[("HOME", some "../home"), ("LINGER_DIR", some "../state"),
       ("XDG_RUNTIME_DIR", some "../runtime"), ("XDG_STATE_HOME", some "../persistent")]
-  let (importCode, _, _) ← f.cli #["resume", "relative-w0-p0"] extra (some origin)
-  let (exportCode, exported, _, _) ← f.export extra (some origin)
-  return importCode == 0 && exportCode == 0 && (← f.cwdIs "relative-w0-p0" (f.root / "home")) &&
-      commonFields "" exported == some [("relative-w0-p0", (f.root / "home").toString)]
+  let (importCode, _, importErr) ← f.cli #["resume", "relative-w0-p0"] extra (some origin)
+  let resumed ← f.holds (importCode == 0) s!"the resume exited {importCode}: {importErr.quote}"
+  let e ← f.export extra (some origin)
+  return resumed && (← f.ran "the export" e) && (← f.cwdIs "relative-w0-p0" (f.root / "home")) &&
+      (← f.wrote "the export" "" e [("relative-w0-p0", (f.root / "home").toString)])
 
 private def fallbackHome (f : Fixture) (home : Option String) : IO Bool := do
   f.writeSave (paneLine "fallback" "0" "0" "~" "")
-  let (importCode, _, _) ← f.cli #["resume", "fallback-w0-p0"] #[("HOME", home)]
-  let (exportCode, exported, _, _) ← f.export #[("HOME", home)]
+  let (importCode, _, importErr) ← f.cli #["resume", "fallback-w0-p0"] #[("HOME", home)]
+  let resumed ← f.holds (importCode == 0) s!"the resume exited {importCode}: {importErr.quote}"
+  let e ← f.export #[("HOME", home)]
   let some accountHome := (← Std.Async.System.getCurrentUser).homeDir | return false
   let cwd ← IO.FS.realPath accountHome
-  return importCode == 0 && exportCode == 0 && (← f.cwdIs "fallback-w0-p0" cwd) &&
-      commonFields "" exported == some [("fallback-w0-p0", cwd.toString)]
+  return resumed && (← f.ran "the export" e) && (← f.cwdIs "fallback-w0-p0" cwd) &&
+      (← f.wrote "the export" "" e [("fallback-w0-p0", cwd.toString)])
 
 private def withVariables {α : Type} (values : Array (String × Option String)) (action : IO α) :
     IO α := do
@@ -1138,14 +1214,18 @@ private def check (root : System.FilePath) (bin : String) (index : Nat) (label :
     IO.FS.createDirAll dir
   let owned ← IO.mkRef []
   let saveDirs ← IO.mkRef []
+  let notes ← IO.mkRef []
   let tmuxEnv ← tmuxFixtureEnv root
   let f : Fixture :=
-    { root, env := { bin, dir := (root / "state").toString }, owned, tmuxEnv, saveDirs }
-  let (ok, detail) ←
+    { root, env := { bin, dir := (root / "state").toString }, owned, tmuxEnv, saveDirs, notes }
+  let (ok, thrown) ←
     try
-      pure (← body f, label)
+      pure (← body f, none)
     catch error =>
-      pure (false, s!"{label}: {error}")
+      pure (false, some (toString error))
+  -- what the check found where it asserted otherwise, and what it threw, say why it failed
+  let why := (← notes.get) ++ thrown.toList
+  let detail := if ok || why.isEmpty then label else s!"{label}: {"; ".intercalate why}"
   let mut clean := true
   for (env, name) in ← owned.get do
     let cleanup := { f with env }
