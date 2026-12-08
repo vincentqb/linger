@@ -723,9 +723,13 @@ private theorem feedMsgs_eq_feedMsgsTR : @feedMsgs = @feedMsgsTR := by
 def step (s : State) (ev : Event) : State × List (Effect Plan) :=
   match ev with
   | .connected id =>
-    if s.clients.length ≥ maxClients then
-      (s, [.send id (.err "too many clients".toUTF8.toList), .close id])
-    else ({ s with clients := s.clients ++ [{ id }] }, [])
+    -- an identifier names one connection while it is open, as the daemon's descriptors do, so a
+    -- second `.connected` under an open one changes nothing; a refusal's close would hang it up
+    if s.clients.any (·.id == id) then (s, [])
+    else
+      if s.clients.length ≥ maxClients then
+        (s, [.send id (.err "too many clients".toUTF8.toList), .close id])
+      else ({ s with clients := s.clients ++ [{ id }] }, [])
   | .bytes id chunk =>
     match s.client? id with
     | none => (s, []) -- late bytes from a dropped client

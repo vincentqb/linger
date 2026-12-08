@@ -649,27 +649,51 @@ theorem bounded_iff_bounds (s : State) :
 /-! ### The roster cap at the door
 
 `Bounded.clientsLe` names `maxClients`, and `step_bounded` preserves it — but both are
-about the invariant *surviving*, and neither says the refusal happens. These two do, and
-they are the only statements in the tree about the `.connected` handler. -/
+about the invariant *surviving*, and neither says the refusal happens. These do: an identifier
+already open changes nothing, and a new one is refused at the cap and admitted below it. -/
 
-/-- **At the cap, the client is refused loudly and disconnected** — an error frame *and* a
+/-- Whether an identifier is open is whether a record carries it, which the `.connected`
+handler asks. -/
+theorem client?_isSome (s : State) (id : Nat) :
+    (s.client? id).isSome = s.clients.any (·.id == id) := List.isSome_find?
+
+/-- **An open identifier stays one connection**: a second `.connected` under it changes nothing
+and asks nothing, so no state holds two records under one identifier (`step_held`), and the
+refusal at the cap, whose close would hang up the open connection, never meets it. -/
+theorem step_connected_open (s : State) (id : Nat) (h : (s.client? id).isSome = true) :
+    step s (.connected id) = (s, []) := by
+  have h' : s.clients.any (·.id == id) = true := by
+    rw [← client?_isSome]; exact h
+  unfold step
+  dsimp only
+  rw [ite_eq_left h']
+
+/-- **At the cap, a new client is refused loudly and disconnected** — an error frame *and* a
 close. Not silently dropped, which would leave a peer waiting on a socket that will never
 answer, and not admitted, which would break the cap. -/
-theorem step_connected_refused (s : State) (id : Nat) (h : maxClients ≤ s.clients.length) :
+theorem step_connected_refused (s : State) (id : Nat) (fresh : s.client? id = none)
+    (h : maxClients ≤ s.clients.length) :
     step s (.connected id) =
       (s, [Effect.send id (.err "too many clients".toUTF8.toList), Effect.close id]) := by
+  have h' : s.clients.any (·.id == id) = false := by
+    rw [← client?_isSome, fresh]; rfl
   unfold step
   dsimp only
-  rw [ite_eq_left (show s.clients.length ≥ maxClients from h)]
+  rw [ite_eq_right (show ¬s.clients.any (·.id == id) = true by simp [h']),
+    ite_eq_left (show s.clients.length ≥ maxClients from h)]
 
-/-- **Below the cap it is admitted, and appended.** Append rather than prepend is the whole
-of attach ordering: `attachSeq` hands out the size owner role by arrival, so a prepend would
-silently make the newest client the oldest. -/
-theorem step_connected_admitted (s : State) (id : Nat) (h : s.clients.length < maxClients) :
+/-- **Below the cap a new client is admitted, and appended.** Append rather than prepend is the
+whole of attach ordering: `attachSeq` hands out the size owner role by arrival, so a prepend
+would silently make the newest client the oldest. -/
+theorem step_connected_admitted (s : State) (id : Nat) (fresh : s.client? id = none)
+    (h : s.clients.length < maxClients) :
     step s (.connected id) = ({ s with clients := s.clients ++ [{ id }] }, []) := by
+  have h' : s.clients.any (·.id == id) = false := by
+    rw [← client?_isSome, fresh]; rfl
   unfold step
   dsimp only
-  rw [ite_eq_right (show ¬(s.clients.length ≥ maxClients) from by omega)]
+  rw [ite_eq_right (show ¬s.clients.any (·.id == id) = true by simp [h']),
+    ite_eq_right (show ¬(s.clients.length ≥ maxClients) from by omega)]
 
 /-! ### The checkpoint cadence
 
@@ -933,6 +957,8 @@ theorem step_bounded (s : State) (ev : Event) (h : Bounded s) : Bounded (step s 
   · -- connected
     split
     · exact h'
+    split
+    · exact h'
     · rename_i hlt
       refine ⟨?_, hlb, ?_, hscan⟩
       · simp only [List.length_append, List.length_cons, List.length_nil]
@@ -989,6 +1015,155 @@ theorem step_bounded (s : State) (ev : Event) (h : Bounded s) : Bounded (step s 
   · -- a notification changes only what `info` reports
     exact ⟨hcl, hlb, hdec, hscan⟩
 
+/-! ## Connections as a boot's trace holds them
+
+A boot holds no connection and ranks its next attach 0; an attach alone sets a connection's mode
+and its rank, to the next attach's, which it advances; only a connection's leaving ends its
+attachment; and `step` admits no second connection under an open identifier. So every state a
+boot's trace reaches holds each identifier once, ranks each attached connection below the next
+attach and keeps each other one writable (`run_held`), which `Handoff.load` asks of a handoff. -/
+
+/-- A connection's rank and rights as a state whose next attach is `next` holds them: attached,
+it attached before that attach; not attached, it is writable, since only an attach sets a mode. -/
+def Ranked (next : Nat) (c : Client) : Prop :=
+  (c.attached = true → c.seq < next) ∧ (c.attached = false → c.mode = .writable)
+
+/-- How every state a boot's trace reaches holds its connections (`run_held`): one record under
+each identifier, and each connection ranked as `Ranked` says. -/
+def Held (s : State) : Prop := (s.clients.map (·.id)).Nodup ∧ ∀ c ∈ s.clients, Ranked s.attachSeq c
+
+/-- A connection ranked below one attach is ranked below every later one. -/
+theorem Ranked.mono {n m : Nat} {c : Client} (h : Ranked n c) (le : n ≤ m) : Ranked m c :=
+  ⟨fun a => Nat.lt_of_lt_of_le (h.1 a) le, h.2⟩
+
+/-- A boot holds no connection. -/
+theorem boot_held (vt : Vt.Vt) (fields metaKv : List (String × String)) :
+    Held (State.boot vt fields metaKv) := ⟨List.nodup_nil, nofun⟩
+
+/-- Rewriting a record keeps each identifier once, and keeps the roster held when the new record
+is ranked as the rest are. -/
+theorem setClient_held {s : State} {c : Client} (h : Held s) (hc : Ranked s.attachSeq c) :
+    Held (s.setClient c) := by
+  refine ⟨?_, ?_⟩
+  · have ids : (s.setClient c).clients.map (·.id) = s.clients.map (·.id) := by
+      simp only [State.setClient, List.map_map]
+      apply List.map_congr_left
+      intro c' _
+      by_cases e : c'.id = c.id <;> simp [e]
+    rw [ids]
+    exact h.1
+  · intro c' hc'
+    simp only [State.setClient, List.mem_map] at hc'
+    obtain ⟨c'', mem, rfl⟩ := hc'
+    by_cases e : c''.id = c.id
+    · have pick : (if c''.id == c.id then c else c'') = c := by simp [e]
+      rw [pick]
+      exact hc
+    · have pick : (if c''.id == c.id then c else c'') = c'' := by simp [e]
+      rw [pick]
+      exact h.2 c'' mem
+
+/-- An attach's rewrite, which advances the next attach past the rank it gives, keeps the roster
+held. -/
+theorem setClient_next_held {s : State} {c : Client} (h : Held s) (next : Nat)
+    (le : s.attachSeq ≤ next) (hc : Ranked next c) :
+    Held { s.setClient c with attachSeq := next } := by
+  have set :=
+    setClient_held (s := { s with attachSeq := next }) (c := c)
+      ⟨h.1, fun c' mem => (h.2 c' mem).mono le⟩ hc
+  exact set
+
+/-- A connection's leaving keeps the roster held. -/
+theorem closeClient_held (s : State) (id : Nat) (h : Held s) : Held (closeClient s id).1 := by
+  have next : (closeClient s id).1.attachSeq = s.attachSeq := by
+    unfold closeClient
+    dsimp only
+    split <;> rfl
+  have clients : (closeClient s id).1.clients = s.clients.filter (·.id != id) := by
+    unfold closeClient
+    dsimp only
+    split <;> rfl
+  refine ⟨?_, fun c hc => ?_⟩
+  · rw [clients]
+    exact h.1.sublist (List.filter_sublist.map _)
+  · rw [clients] at hc
+    rw [next]
+    exact h.2 c (List.mem_filter.mp hc).1
+
+/-- One message keeps the roster held: only an attach ranks a connection, at the next attach,
+which it advances, and every other message rewrites a record keeping its rank and rights. -/
+theorem onMsg_held (s : State) (c : Client) (m : Msg) (h : Held s) (hc : Ranked s.attachSeq c) :
+    Held (onMsg s c m).1 := by
+  have attach :
+    ∀ (mode : Mode) (cols rows : UInt32),
+      Ranked (s.attachSeq + 1)
+        { c with
+          attached := true, mode, seq := s.attachSeq, cols, rows } :=
+    fun _ _ _ => ⟨fun _ => Nat.lt_succ_self _, fun a => by simp at a⟩
+  unfold onMsg controlResize resizeOwned resize
+  dsimp only
+  repeat' split
+  all_goals
+    first
+    | exact h
+    | exact setClient_held h hc
+    | exact setClient_held (setClient_held h hc) hc
+    | exact setClient_next_held h _ (Nat.le_succ _) (attach _ _ _)
+
+/-- **Every state a boot's trace reaches holds its connections as a boot's trace does**, one
+event at a time. -/
+theorem step_held (s : State) (ev : Event) (h : Held s) : Held (step s ev).1 := by
+  unfold step
+  split
+  · -- connected
+    rename_i id
+    split
+    · exact h
+    split
+    · exact h
+    · rename_i fresh _
+      refine ⟨?_, fun c hc => ?_⟩
+      · simp only [List.map_append, List.map_cons, List.map_nil]
+        refine List.nodup_append.mpr ⟨h.1, List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩, ?_⟩
+        intro a ha b hb
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+        subst hb
+        intro e
+        subst e
+        obtain ⟨c, mem, rfl⟩ := List.mem_map.mp ha
+        exact fresh (List.any_eq_true.mpr ⟨c, mem, by simp⟩)
+      · rcases List.mem_append.mp hc with hc | hc
+        · exact h.2 c hc
+        · simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+          subst hc
+          exact ⟨fun a => by simp at a, fun _ => rfl⟩
+  · -- bytes
+    split
+    · exact h
+    · rename_i c hfind
+      dsimp only
+      split
+      · exact closeClient_held s _ h
+      · apply feedMsgs_preserves (P := Held)
+        · intro s' c' m hc' hs'
+          exact onMsg_held s' c' m hs' (hs'.2 c' (client?_mem hc'))
+        · exact setClient_held h (h.2 c (client?_mem hfind))
+  · exact closeClient_held s _ h
+  · exact h
+  · exact h
+  · exact h
+  · exact h
+  · split
+    · exact h
+    · exact h
+  · exact h
+  · exact h
+  · exact h
+
+/-- …and so does every trace from a state that holds them. -/
+theorem run_held (s : State) (evs : List Event) (h : Held s) : Held (run s evs).1 :=
+  run_preserves s evs (fun s ev _ hs => step_held s ev hs) h
+
 /-! ## VT preservation through the daemon -/
 
 /-- Every message either retains the terminal or resizes it. Any predicate
@@ -1009,6 +1184,8 @@ theorem step_vt_preserves {P : Vt.Vt → Prop}
   unfold step
   split
   · split
+    · exact h
+    split
     · exact h
     · exact h
   · split
@@ -2367,20 +2544,24 @@ theorem closeClient_client? (s : State) (id : Nat) : (closeClient s id).1.client
   intro c hc
   simpa using hc.2
 
-/-- A connection the session has room for joins the end of the roster as a fresh record, and
-one past `maxClients` is closed without joining; a closed connection leaves no record; pty output
-reaches the terminal byte for byte; and a lone ESC from the child puts an idle scanner inside an
-escape sequence. -/
+/-- A new connection the session has room for joins the end of the roster as a fresh record, and
+one past `maxClients` is closed without joining; a connection already open stays as it was; a
+closed connection leaves no record; pty output reaches the terminal byte for byte; and a lone ESC
+from the child puts an idle scanner inside an escape sequence. -/
 theorem events_observed (s : State) (id : Nat) (chunk : List UInt8) :
-    (s.roster.length < maxClients → (run s [.connected id]).1.roster = s.roster ++ [{ id }]) ∧
-      (maxClients ≤ s.roster.length →
+    (s.client? id = none →
+        s.roster.length < maxClients → (run s [.connected id]).1.roster = s.roster ++ [{ id }]) ∧
+      (s.client? id = none →
+        maxClients ≤ s.roster.length →
         (run s [.connected id]).1.roster = s.roster ∧ Effect.close id ∈ (run s [.connected id]).2) ∧
+      ((s.client? id).isSome = true → run s [.connected id] = (s, [])) ∧
       (run s [.closed id]).1.client? id = none ∧
       (run s [.ptyOut chunk]).1.terminal = s.terminal.feed chunk ∧
       (s.scanner = .ground → (run s [.ptyOut [0x1B]]).1.scanner = .esc) := by
-  refine ⟨fun h => ?_, fun h => ?_, ?_, ?_, fun h => ?_⟩
-  · simp [run, State.roster, step_connected_admitted s id h]
-  · simp [run, State.roster, step_connected_refused s id h]
+  refine ⟨fun fresh h => ?_, fun fresh h => ?_, fun h => ?_, ?_, ?_, fun h => ?_⟩
+  · simp [run, State.roster, step_connected_admitted s id fresh h]
+  · simp [run, State.roster, step_connected_refused s id fresh h]
+  · simp [run, step_connected_open s id h]
   · simpa [run, step] using closeClient_client? s id
   · simp [run, State.terminal, step_ptyOut_vt]
   · simp only [State.scanner] at h
@@ -2944,7 +3125,7 @@ theorem step_exit_iff (s : State) (ev : Event) (seen : Bool) :
     | closed id => rcases closed_effects s id _ h with h | h <;> cases h
     | connected id =>
       simp only [step] at h
-      split at h <;> simp at h
+      split at h <;> (try split at h) <;> simp at h
     | ptyOut chunk =>
       rw [step_ptyOut_effects] at h
       dsimp only at h
@@ -3146,7 +3327,7 @@ theorem step_fields_kept (s : State) (ev : Event) : (step s ev).1.fieldList = s.
             (fun t _ m _ ht => (onMsg_fields t _ m).trans ht) rfl
   | connected id =>
     dsimp only [step]
-    split <;> rfl
+    split <;> (try split) <;> rfl
   | closed id => simp [step]
   | tick now =>
     dsimp only [step]
@@ -3180,7 +3361,7 @@ theorem step_metaKv (s : State) (ev : Event) : (step s ev).1.metaKv = s.metaKv :
             (fun t _ m _ ht => (onMsg_metaKv t _ m).trans ht) rfl
   | connected id =>
     dsimp only [step]
-    split <;> rfl
+    split <;> (try split) <;> rfl
   | closed id => simp [step, closeClient_metaKv]
   | tick now =>
     dsimp only [step]
@@ -3354,7 +3535,7 @@ theorem step_vt_sources (s : State) (ev : Event) :
     right
     show Sized (step s (.connected id)).1.vt
     dsimp only [step]
-    split <;> exact kept
+    split <;> (try split) <;> exact kept
   | closed id =>
     right
     show Sized (step s (.closed id)).1.vt
@@ -3857,7 +4038,7 @@ theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
             (by simp) h
   | connected id =>
     simp only [step] at resized
-    split at resized <;> simp at resized
+    split at resized <;> (try split at resized) <;> simp at resized
   | closed id => rcases closed_effects s id _ resized with h | h <;> cases h
   | ptyOut chunk =>
     rw [step_ptyOut_effects] at resized
@@ -4065,7 +4246,7 @@ theorem step_changed_dirty (s : State) (ev : Event)
   | notified d => simp [step] at h
   | connected id =>
     simp only [step] at h ⊢
-    split at h <;> simp_all
+    split at h <;> (try split at h) <;> simp_all
   | closed id =>
     simp only [step, closeClient_vt, closeClient_labels] at h
     simp at h
@@ -4113,7 +4294,7 @@ theorem step_unsaved_kept (s : State) (ev : Event) (h : Effect.checkpoint ∉ (s
   | notified d => exact ⟨rfl, fun d => d⟩
   | connected i =>
     simp only [step]
-    split <;> exact ⟨rfl, fun d => d⟩
+    split <;> (try split) <;> exact ⟨rfl, fun d => d⟩
   | childExited o => exact ⟨rfl, fun d => d⟩
   | stopped o => exact ⟨rfl, fun d => d⟩
   | signal n => exact ⟨rfl, fun d => d⟩
@@ -4156,7 +4337,7 @@ theorem step_lastCkptMs (s : State) (ev : Event) :
   | connected i =>
     left
     simp only [step]
-    split <;> rfl
+    split <;> (try split) <;> rfl
   | closed i =>
     left
     simp only [step, closeClient]
@@ -4387,7 +4568,7 @@ theorem step_asking_raised (s : State) (ev : Event) (h : (step s ev).1.seen.asks
     revert h
     unfold step
     dsimp only
-    split <;> exact fun h => h
+    split <;> (try split) <;> exact fun h => h
   | childExited o => exact .inl h
   | stopped o => exact .inl h
   | signal n => exact .inl h
@@ -4446,7 +4627,7 @@ theorem step_asking_cleared (s : State) (ev : Event) (was : s.seen.asks = true)
   | connected id =>
     refine absurd ?_ kept
     dsimp only [step]
-    split <;> rfl
+    split <;> (try split) <;> rfl
   | childExited o => exact absurd rfl kept
   | stopped o => exact absurd rfl kept
   | signal n => exact absurd rfl kept
@@ -4490,7 +4671,7 @@ theorem step_notice_le (s : State) (ev : Event) (hs : s.scan.Bounded)
     split <;> exact hn
   | connected id =>
     dsimp only [step]
-    split <;> exact hn
+    split <;> (try split) <;> exact hn
   | childExited o => exact hn
   | stopped o => exact hn
   | signal n => exact hn
@@ -4664,7 +4845,7 @@ theorem step_running_kept (s : State) (ev : Event) (h : ∀ chunk, ev ≠ .ptyOu
     split <;> rfl
   | connected id =>
     dsimp only [step]
-    split <;> rfl
+    split <;> (try split) <;> rfl
   | childExited o => rfl
   | stopped o => rfl
   | signal n => rfl
@@ -4718,7 +4899,7 @@ theorem step_finished_changed (s : State) (ev : Event)
   | connected id =>
     refine absurd ?_ changed
     dsimp only [step]
-    split <;> rfl
+    split <;> (try split) <;> rfl
   | childExited o => exact absurd rfl changed
   | stopped o => exact absurd rfl changed
   | signal n => exact absurd rfl changed
@@ -4996,7 +5177,7 @@ theorem step_owned_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .ptyOu
   | connected id =>
     unfold step
     dsimp only
-    split <;> rfl
+    split <;> (try split) <;> rfl
   | closed id => exact closeClient_owned s id
   | childExited o => rfl
   | stopped o => rfl
@@ -5052,7 +5233,7 @@ theorem step_progress_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
           feedMsgs_preserves id (c.decoder.feed chunk).2 _ (P := fun t => t.progress = s.progress)
             (fun t c' m _ ht => (onMsg_progress t c' m).trans ht) rfl
   | connected id =>
-    unfold step; dsimp only; split <;> rfl
+    unfold step; dsimp only; split <;> (try split) <;> rfl
   | closed id =>
     unfold step closeClient; dsimp only; split <;> rfl
   | childExited o => simp only [step, conclude]
@@ -5112,7 +5293,7 @@ theorem step_unseen_raised (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
             t.unseenLines = true → s.unseenLines = true)
             (fun t c' m _ ht hm => ht (onMsg_unseen t c' m hm)) (fun hx => hx) h
   | connected id =>
-    revert h; unfold step; dsimp only; split <;> exact fun x => x
+    revert h; unfold step; dsimp only; split <;> (try split) <;> exact fun x => x
   | closed id =>
     revert h; unfold step closeClient; dsimp only; split <;> exact fun x => x
   | childExited o =>
@@ -5377,6 +5558,8 @@ theorem step_whole (s : State) (ev : Event) (framed : Framed Wire.encode ev) (h 
   | connected id =>
     unfold step
     dsimp only
+    split
+    · exact h
     split
     · exact h
     · intro c hc

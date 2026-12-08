@@ -126,8 +126,8 @@ theorem Ending.front_quiet {Plan : Type} (ev : Event) (roster : List Client)
 boots, how it loads a handoff and its transition, observed through its connections and its
 terminal. At every state the machine reaches, an event that ends the session asks for exactly
 what `Ending.effects` lists, given the output it flushes, and leaves the terminal as it was; any
-other event asks for no end record, final screen or exit, and, from a boot before any ending,
-tells no connection how the session ended. -/
+other event asks for no end record, final screen or exit, and, before any ending, tells no
+connection how the session ended. -/
 @[expose]
 def EndingProtocol {V S W T Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
@@ -142,8 +142,7 @@ def EndingProtocol {V S W T Plan : Type}
             (reach boot load step o pre).map terminal) ∧
       ((ev.ends true).isNone = true →
         (reach boot load step o pre).all (fun s => (step s ev).2.all (!·.final)) = true ∧
-          (o.isBoot = true →
-            (∀ e ∈ pre, (e.ends true).isNone) →
+          ((∀ e ∈ pre, (e.ends true).isNone) →
             (reach boot load step o pre).all (fun s => (step s ev).2.all (!·.tells)) = true))
 
 namespace EndingProtocol
@@ -178,7 +177,7 @@ theorem untold (h : EndingProtocol boot load step roster terminal) (vt : V)
     (fields metadata : List (String × String)) {pre : List Event}
     (before : ∀ e ∈ pre, (e.ends true).isNone) (ev : Event) (quiet : (ev.ends true).isNone = true) :
     (step (trace step (boot vt fields metadata) pre).1 ev).2.all (!·.tells) = true :=
-  ((h (.boot vt fields metadata) pre ev).2 quiet).2 rfl before
+  ((h (.boot vt fields metadata) pre ev).2 quiet).2 before
 
 /-- At a state the machine reaches, an event that does not end the session asks for none of an
 ending's effects, through any audience: no end record, no final screen and no exit. -/
@@ -348,7 +347,7 @@ theorem told_iff_recorded (h : EndingProtocol boot load step roster terminal) (v
     have silent :=
       List.all_eq_true.mp
         (by
-          have := ((h (.boot vt fields metadata) evs ev).2 none').2 rfl quiet
+          have := ((h (.boot vt fields metadata) evs ev).2 none').2 quiet
           rwa [reached] at this)
     have gone : ev.ends true = none := by
       rw [← Option.not_isSome_iff_eq_none, ending?]

@@ -103,7 +103,7 @@ public theorem step_record_iff (s : State) (ev : Event) (r : Record) :
     rcases closed_effects s id _ h with h | h <;> cases h
   | connected id =>
     simp only [step]
-    split <;> simp [Event.ends]
+    split <;> (try split) <;> simp [Event.ends]
   | ptyOut chunk =>
     rw [step_ptyOut_effects]
     simp only [Event.ends, reduceCtorEq, false_and, exists_false, iff_false]
@@ -193,7 +193,7 @@ theorem step_final_screen (s : State) (ev : Event) :
     rcases closed_effects s id _ h with h | h <;> cases h
   | connected id =>
     simp only [reduceCtorEq, exists_false, iff_false, step]
-    split <;> simp
+    split <;> (try split) <;> simp
   | ptyOut chunk =>
     simp only [reduceCtorEq, exists_false, iff_false]
     rw [step_ptyOut_effects]
@@ -357,7 +357,7 @@ theorem step_unended (s : State) (ev : Event) (unended : s.ended = none)
   | closed cid => exact (closeClient_ended _ _).trans unended
   | connected cid =>
     simp only [step]
-    split <;> exact unended
+    split <;> (try split) <;> exact unended
   | ptyOut chunk => exact unended
   | tick now =>
     simp only [step]
@@ -396,6 +396,8 @@ theorem step_untold (s : State) (ev : Event) (unended : s.ended = none)
     rcases closed_effects s cid _ h with h | h <;> cases h
   | connected cid =>
     simp only [step]
+    split
+    · simp
     split
     · intro h
       simp only [List.mem_cons, List.not_mem_nil, or_false] at h
@@ -481,14 +483,19 @@ theorem step_told_iff (s : State) (unended : s.ended = none) (ev : Event) (id : 
   | observed o => simpa [Event.ends] using step_untold s (.observed o) unended rfl id m tells
   | notified d => simpa [Event.ends] using step_untold s (.notified d) unended rfl id m tells
 
-/-- A booted session has not ended, and events that end nothing leave it so. -/
-theorem trace_unended (vt : Vt.Vt) (fields metadata : List (String × String)) (evs : List Event)
-    (quiet : ∀ e ∈ evs, (e.ends true).isNone) :
-    (trace step (State.boot vt fields metadata) evs).1.ended = none := by
+/-- Events that end nothing leave a session that has not ended unended. -/
+theorem trace_unended_from (s : State) (unended : s.ended = none) (evs : List Event)
+    (quiet : ∀ e ∈ evs, (e.ends true).isNone) : (trace step s evs).1.ended = none := by
   rw [trace_step]
   exact
     run_preserves _ evs (P := (·.ended = none))
-      (fun s ev member h => step_unended s ev h (quiet ev member)) rfl
+      (fun s ev member h => step_unended s ev h (quiet ev member)) unended
+
+/-- A booted session has not ended, and events that end nothing leave it so. -/
+theorem trace_unended (vt : Vt.Vt) (fields metadata : List (String × String)) (evs : List Event)
+    (quiet : ∀ e ∈ evs, (e.ends true).isNone) :
+    (trace step (State.boot vt fields metadata) evs).1.ended = none :=
+  trace_unended_from _ rfl evs quiet
 
 /-- **A client hears how a session ended exactly when its end record is written**: along a trace
 from boot whose events end nothing, the next event tells a connection how the session ended, by
@@ -678,6 +685,8 @@ theorem step_heard (s : State) (ev : Event) (id : Nat)
   cases ev with
   | connected cid =>
     simp only [step]
+    split
+    · exact fun _ => heard
     split
     · exact fun _ => heard
     · intro _
@@ -966,13 +975,15 @@ theorem attached_roster_witness :
   client?_mem attached_client_witness
 
 /-- **The session's machine keeps the ending protocol** (`EndingProtocol`), whatever a handoff
-loads: at every state it reaches, an event that ends the session asks for exactly what
-`Ending.effects` lists and leaves the terminal as it was; any other event asks for no end record,
-final screen or exit, and from a boot, before any ending, tells nobody how the session ended. -/
-theorem ending_protocol_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+loads, so long as it loads no ended session, as `Handoff.load` does not (`load_unended`): at every
+state it reaches, an event that ends the session asks for exactly what `Ending.effects` lists and
+leaves the terminal as it was; any other event asks for no end record, final screen or exit, and
+before any ending tells nobody how the session ended. -/
+theorem ending_protocol_holds {W : Type} (load : List UInt8 → Option (State × W))
+    (unended : ∀ l s w, load l = some (s, w) → s.ended = none) :
     EndingProtocol State.boot load step State.roster State.terminal := by
   intro o pre ev
-  refine ⟨fun ends => ⟨?_, ?_⟩, fun quiet => ⟨?_, fun boot before => ?_⟩⟩
+  refine ⟨fun ends => ⟨?_, ?_⟩, fun quiet => ⟨?_, fun before => ?_⟩⟩
   · cases reach State.boot load step o pre with
     | none => rfl
     | some s => exact congrArg some (step_ending_effects s ev ends)
@@ -987,6 +998,14 @@ theorem ending_protocol_holds {W : Type} (load : List UInt8 → Option (State ×
     | boot vt fields metadata =>
       rw [reach_boot]
       exact step_unending_untold _ (trace_unended vt fields metadata pre before) ev quiet
-    | handed bytes => simp [Origin.isBoot] at boot
+    | handed bytes =>
+      unfold reach
+      cases loaded : load bytes with
+      | none => simp [Origin.start, loaded]
+      | some r =>
+        simp only [Origin.start, loaded, Option.map_some, Option.all_some]
+        exact
+          step_unending_untold _ (trace_unended_from r.1 (unended bytes r.1 r.2 loaded) pre before)
+            ev quiet
 
 end Linger.Session

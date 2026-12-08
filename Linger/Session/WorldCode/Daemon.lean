@@ -1250,12 +1250,13 @@ private def unbindNotify (path : String) (fd : Option UInt32) : IO Unit := do
 /-- Take over the session the image this one replaced handed over at `path`, as `__upgraded`
 asks, and serve it as `serve` does: the session's whole state, and the listener, the pty, the
 signal pipe, the locks and every connection, open at the numbers the handoff names
-(`Handoff.decode`), with what the old image still owed the program and each connection. The
+(`Handoff.load`), with what the old image still owed the program and each connection. The
 handoff is read and removed, and the connection that asked hears `done`. A connection whose debt
 no longer fits `outbufCap`, as one whose repaint was under way can, is cut, as a slow client is.
 
-A handoff that does not decode, which a probe that named its format makes unlikely but cannot
-exclude, leaves no half-session: the session ends as a kill ends it, its program `pid`, which
+A handoff this image does not load, one that does not decode, which a probe that named its format
+makes unlikely but cannot exclude, or one that decodes to a session no daemon hands over, leaves
+no half-session: the session ends as a kill ends it, its program `pid`, which
 `__upgraded` names, stopped, the name's end record saying how it ended, and the checkpoint the
 replaced image saved just before its exec kept, for the first attach to show; every descriptor
 the handoff named closes as the process ends. -/
@@ -1273,11 +1274,11 @@ def adopt (id path : String) (pid : UInt32) (saveCkpt : State → IO Unit) (drop
     IO.FS.removeFile path
   catch _ =>
     pure ()
-  let some (st, w) := bytes.bind (Linger.Session.Handoff.decode ·.toList) |
+  let some (st, w) := bytes.bind (Linger.Session.Handoff.load ·.toList) |
     do
       report
           s!"linger: session '{← Names.said id}': the handoff from the image this one replaced does not \
-            decode; ending the session, whose checkpoint stays"
+            load; ending the session, whose checkpoint stays"
       let outcome ← stopChild pid
       try
         endSession pid

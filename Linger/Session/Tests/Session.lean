@@ -485,6 +485,22 @@ example :
        && effs.any (fun e => match e with | .send 16 (.err _) => true | _ => false))
       = true := by native_decide
 
+/-- A repeated `.connected` under an open identifier leaves that connection's one record as it
+was and asks nothing. -/
+example :
+    (let (s1, _) := run [.connected 1, .bytes 1 (encode (.attach .writable 80 24))]
+     let (s2, effs) := run [.connected 1] s1
+     s2.clients.length == 1 && (s2.client? 1).any (·.attached) && effs.isEmpty) = true := by
+  native_decide
+
+/-- At the cap, a repeated `.connected` under an open identifier still asks nothing: the refusal
+a new connection gets there would hang up the open one. -/
+example :
+    (let (s1, _) := run ((List.range 16).map Event.connected)
+     let (s2, effs) := run [.connected 3] s1
+     s2.clients.length == 16 && effs.isEmpty) = true := by
+  native_decide
+
 /-- A malformed frame (oversize length claim) gets the client dropped,
 not buffered (the decoder bound at the session layer). -/
 example :

@@ -1614,6 +1614,14 @@ done
   || fail "every daemon a command begins, for attach, start and resume, recovers through recoverFor"
 ! code_grep '(^|[^[:alnum:]_])loadBytes([^[:alnum:]_]|$)' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/Session/WorldCode/Resume.lean \
   || fail "a command decodes a checkpoint itself: ask Recovery.decide, which never takes bytes that do not decode for no checkpoint"
+# An upgraded image resumes only from a session a daemon hands over (`Handoff.load`, `load_valid`),
+# which the `ending_protocol` headline reaches every handed origin through: `adopt` takes the
+# handoff through it, and no program module decodes a handoff itself.
+# Linger.Session.Tests.Handoff refuses what no daemon hands over.
+code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]Linger[.]Session[.]Handoff[.]load ·[.]toList[)] [|]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "an upgraded image takes its handoff other than through Handoff.load"
+! code_grep '(^|[^[:alnum:]_])Handoff[.]decode([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' \
+  || fail "a program module decodes a handoff itself: take it through Handoff.load, which refuses a session no daemon hands over"
 # A request's answer is true (`start_answer_true`). The command makes the request's ticket before
 # it begins the daemon. The daemon takes it once, before its first report and at the commit point
 # just before its socket listens, and starts nothing when the command took it (`Start.proceeds`);

@@ -988,12 +988,6 @@ inductive Origin (V : Type) where
   /-- An upgrade's handoff: the bytes the old image wrote. -/
   | handed (bytes : List UInt8)
 
-/-- Whether an origin is a boot. -/
-@[expose]
-def Origin.isBoot {V : Type} : Origin V → Bool
-  | .boot .. => true
-  | .handed _ => false
-
 /-- The state a session starts from, given how it boots and how it loads a handoff: a boot's, or
 the state a handoff's bytes load into, none for bytes it refuses. -/
 @[expose]

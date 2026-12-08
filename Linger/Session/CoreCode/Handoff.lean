@@ -20,7 +20,9 @@ keeps but its partial parser state, so a daemon hands its session over only whil
 quiet (`Vt.quiet`); every other field is written here, and the round trip is exact
 (`decode_encode`). A handoff begins with its format (`Handoff.header`): a binary decodes the
 formats it lists (`Handoff.formats`) and refuses any other (`decode_unknown`), and a daemon hands
-its session only to a binary whose probe lists the format it writes (`Upgrade.proceeds`). -/
+its session only to a binary whose probe lists the format it writes (`Upgrade.proceeds`). The new
+image resumes only from a session a daemon hands over (`load`): one within the bounds every state
+keeps, unended, quiescent, and holding its connections as a boot's trace holds them. -/
 
 namespace Linger.Session.Handoff
 
@@ -344,6 +346,47 @@ def decode (l : List UInt8) : Option (State × World) := do
     some (s, w)
   else
     none
+
+/-- Whether the scanner holds no more of a pending sequence than its cap, as every state keeps it
+(`Mediation.Scan.Bounded`, `scanFits_iff`). -/
+def scanFits : Mediation.Scan → Bool
+  | .csi rev => decide (rev.length ≤ Mediation.csiCap)
+  | .osc rev _ => decide (rev.length ≤ Mediation.oscCap)
+  | .dcs kind payloadRev escSeen =>
+    decide
+      (([Mediation.ESC, 0x50, kind, 0x71] ++ payloadRev.reverse ++
+            (if escSeen then [Mediation.ESC] else [])).length ≤
+        Mediation.dcsCap)
+  | _ => true
+
+/-- Whether a session keeps the bounds every state a daemon runs keeps (`bounded_iff`): at most
+`maxClients` connections and `maxFields` fields, each connection's decoder healthy and holding
+less than a frame, and the scanner within its caps. -/
+def bounded (s : State) : Bool :=
+  decide (s.clients.length ≤ maxClients) && decide (s.fields.length ≤ maxFields) &&
+    s.clients.all
+      (fun c => !c.decoder.errored && decide (c.decoder.buf.length ≤ 4 + Wire.maxPayload)) &&
+    scanFits s.scan
+
+/-- Whether a session holds its connections as every state a boot's trace holds them
+(`held_iff`): one record under each identifier, each attached one ranked below the next attach,
+and each other one writable. -/
+def held (s : State) : Bool :=
+  decide (s.clients.map (·.id)).Nodup &&
+    s.clients.all fun c => if c.attached then decide (c.seq < s.attachSeq) else c.mode == .writable
+
+/-- Whether a decoded session is one a daemon hands over: within the bounds every state keeps,
+unended, no connection holding part of a frame, and holding its connections as a boot's trace
+holds them. Its terminal's parser is quiet already: the terminal's codec forgets a partial
+sequence (`rTerminal`). -/
+def valid (s : State) : Bool :=
+  bounded s && s.ended.isNone && s.clients.all (·.decoder.buf.isEmpty) && held s
+
+/-- The session and what the daemon kept for it, from a handoff that decodes (`decode`) to a
+session a daemon hands over (`valid`), `none` for any other: a new image resumes only from a
+state some boot's trace holds (`load_valid`), and every handoff a daemon writes loads
+(`load_encode`). -/
+def load (l : List UInt8) : Option (State × World) := (decode l).filter fun r => valid r.1
 
 /-- The descriptors an upgrade's exec keeps open for the new image: the listening socket, the pty,
 both ends of the signal pipe, the locks and every connection, each one the handoff names
