@@ -1318,7 +1318,7 @@ for tie in \
     || fail "a session starts outside Start.environment, Start.reset, Start.failureStatus, Start.metadata or Start.started: $tie"
 done
 # A session's end sends its program's process group, at once, and the rest of its terminal
-# session the signals of `Session.ending`, SIGHUP and then SIGKILL at the grace (`ending_clean`,
+# session the signals of `Session.ending`, SIGHUP and then SIGKILL at the grace (`stops_exactly`,
 # over the world claims `Os.Signal.Group` and `Signal.Ends`, which their checks and the attach
 # suite test), while the program is unreaped, by every ending alike, a kill's, a stop signal's and
 # the program's own (`stopProgram`: `stopChild` unless the program has ended, then `endSession`),
@@ -1334,13 +1334,14 @@ for tie in \
   printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "a session's processes end other than by Session.ending: $tie"
 done
-# A kill reaches the same ending as a program's own end (`step_kill_stops`,
-# `step_ended_reports`): the stop runs `Session.ending` and answers how the program ended, which
-# the driver hands back to the session as `.stopped`; every other ending asks for the stop
-# first (`step_ending_order`), and its answer goes unheard, since the ending stops the driver.
+# A kill reaches the same ending as a program's own end (`stops_exactly`,
+# `ending_protocol`): the stop runs `Session.ending` and answers how the program ended, which
+# the driver hands back to the session as `.stopped`, as the model's `Driver.feedback` says and
+# `daemon_performs_model` holds the driver to; every other ending asks for the stop first
+# (`step_ending_order`), and its answer goes unheard, since the ending stops the driver.
 printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])[|] [.]stopProgram => do let outcome ← stopProgram rt return [(][{] rt with ending := some outcome [}], outcome[)]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "the daemon stops a program other than by Session.ending, or keeps how it ended from the session"
-code_grep '^[[:space:]]+[|] [.]stopProgram, outcome => [[][.]stopped outcome[]]$' 'Linger/Session/CoreCode/Driver.lean' > /dev/null \
+code_grep '^[[:space:]]+[|] [.]stopProgram, outcome => [[][.]stopped outcome[]]$' 'Linger/Session/CoreSpec.lean' > /dev/null \
   || fail "the driver no longer hands a stopped program's end back to the session"
 # A stop signal to the daemon reaches the session as its event (`step_signal_saves`): the signal
 # pipe carries it, and the first stop signal a round heard is the session's event, before the

@@ -1,8 +1,10 @@
 module
 
+import all Linger.Session.CoreCode
 import all Linger.Session.CoreCode.Driver
 import all Linger.Session.Proofs.Session
 import Linger.Session.CoreSpec
+import Linger.Session.Proofs.Machine
 import Linger.Session.WorldSpec
 
 /-! The effect interpreter is an arbitrary total function on an abstract world.
@@ -577,5 +579,161 @@ theorem run_refines (execute : State → World → (eff : Effect Plan) → Id (W
             r.world ∧
         (run execute r events).exiting = exits :=
   execution_refines (execute := execute) succeeds (run_execution execute r events) running
+
+/-! ## The driver performs the model
+
+`daemon_performs_model` (`Challenge.lean`) states that the driver runs every batch as `spec` runs
+it over the session's transition, in every lawful monad, the daemon's own among them; `run_spec`
+proves it. `Linger/Session/Proofs/Machine.lean` derives three of the headlines it took the place
+of, `run_refines`, `run_feedback_alive` and `run_stop_exits`, of any driver that performs the
+model over a machine that keeps the ending protocol and the stop's discipline, as the daemon's
+does (`run_performs`). -/
+
+/-- A map over a monadic fold is a fold of the images: when each step of `f`, seen through `proj`,
+is the step of `g` on the element's `image`, so is the whole fold. -/
+theorem foldlM_proj {m : Type → Type} [Monad m] [LawfulMonad m] {α α' β γ : Type}
+    (f : β → α → m β) (g : γ → α' → m γ) (proj : β → γ) (image : α → α')
+    (sim : ∀ b a, proj <$> f b a = g (proj b) (image a)) (l : List α) (b : β) :
+    proj <$> l.foldlM f b = (l.map image).foldlM g (proj b) := by
+  induction l generalizing b with
+  | nil => simp
+  | cons a l ih =>
+    rw [List.foldlM_cons, List.map_cons, List.foldlM_cons, ← sim, bind_map_left, map_bind]
+    simp only [ih]
+
+/-- Executing effects with the proofs of their depth, as the driver does, collects what `performs`
+collects, in every lawful monad. -/
+theorem effects_performs {m : Type → Type} [Monad m] [LawfulMonad m]
+    (execute : State → World → (eff : Effect Plan) → m (World × Reply eff)) (st : State)
+    (world : World) (depth : Nat) (effs : List (Effect Plan))
+    (h : ∀ eff ∈ effs, effectDepth eff ≤ depth) :
+    (fun answer => (answer.1, answer.2.map Subtype.val)) <$> effects execute st world depth effs h =
+      performs execute st world effs := by
+  unfold effects performs
+  rw [map_bind]
+  have collected :
+      ∀ answer : World × List { ev : Event // eventDepth ev < depth },
+        (fun answer => (answer.1, answer.2.map Subtype.val)) <$>
+            (match answer with
+              | (world, reversed) => (pure (world, reversed.reverse) : m _)) =
+          pure (answer.1, answer.2.reverse.map Subtype.val) := by
+    intro answer
+    rcases answer with ⟨world, reversed⟩
+    simp
+  simp only [collected, bind_pure_comp]
+  rw [foldlM_proj (image := Subtype.val)
+      (g := fun (acc : World × List Event) (eff : Effect Plan) =>
+        (execute st acc.1 eff >>= fun answer => pure (answer.1, acc.2 ++ feedback eff answer.2) :
+          m (World × List Event)))]
+  · simp
+  · intro acc eff
+    simp [-List.map_subtype, Function.comp_def, List.attach_map_subtype_val]
+
+/-- Whether effects ask the daemon's exit, read through `Effect.exits`. -/
+theorem contains_exit (effs : List (Effect Plan)) : effs.contains .exit = effs.any Effect.exits := by
+  induction effs with
+  | nil => rfl
+  | cons eff rest ih => cases eff <;> simp_all [Effect.exits]
+
+/-- The driver settles an event as the model does, in every lawful monad. -/
+theorem handle_settle {m : Type → Type} [Monad m] [LawfulMonad m]
+    (execute : State → World → (eff : Effect Plan) → m (World × Reply eff))
+    (r : Result State World) (ev : Event) : handle execute r ev = settle step execute r ev := by
+  induction ev using (measure eventDepth).wf.induction generalizing r with
+  | h ev ih =>
+    rw [handle, settle.eq_def]
+    by_cases exited : r.exiting = true
+    · simp only [exited, ↓reduceIte]
+    · simp only [exited, Bool.false_eq_true, ↓reduceIte]
+      rw [← effects_performs execute _ r.world (eventDepth ev) _ (step_depth r.st ev), bind_map_left]
+      refine bind_congr fun answer => ?_
+      rcases answer with ⟨world, more⟩
+      simp only [contains_exit]
+      by_cases exits : (step r.st ev).2.any Effect.exits = true
+      · simp only [exits, ↓reduceIte]
+      · simp only [Bool.not_eq_true] at exits
+        simp only [exits, Bool.false_eq_true, ↓reduceIte]
+        have shallow :
+            ∀ ev' ∈ more.map Subtype.val, decide (eventDepth ev' < eventDepth ev) = true :=
+          fun ev' mem => by
+            obtain ⟨follow, _, rfl⟩ := List.mem_map.mp mem
+            exact decide_eq_true follow.property
+        have same :
+            (fun (r : Result State World) (follow : { ev' : Event // eventDepth ev' < eventDepth ev }) =>
+                handle execute r follow.val) =
+              fun r follow => settle step execute r follow.val :=
+          funext fun r => funext fun follow => ih follow.val follow.property r
+        rw [same, List.foldlM_subtype (g := settle step execute) (fun _ _ _ => rfl),
+          List.foldlM_subtype (g := settle step execute) (fun _ _ _ => rfl), List.unattach_attach,
+          List.filter_eq_self.mpr shallow]
+        rfl
+
+/-- **The driver performs the model**: in every lawful monad it runs a batch as `spec` runs it over
+the session's transition. -/
+theorem run_spec {m : Type → Type} [Monad m] [LawfulMonad m]
+    (execute : State → World → (eff : Effect Plan) → m (World × Reply eff))
+    (r : Result State World) (events : List Event) :
+    run execute r events = spec step execute r events := by
+  induction events generalizing r with
+  | nil => rfl
+  | cons ev rest ih =>
+    rw [run, spec, List.foldlM_cons]
+    by_cases exited : r.exiting = true
+    · rw [ite_eq_left exited, settle.eq_def, ite_eq_left exited, pure_bind,
+        settle_exited step execute r exited rest]
+    · rw [ite_eq_right exited, handle_settle]
+      exact bind_congr fun next => ih next
+
+/-- The daemon's driver performs the model over the session's transition. -/
+theorem run_performs : Performs step @run := fun execute r events => run_spec execute r events
+
+/-! ### Drivers that do not perform the model
+
+The kills of `daemon_performs_model` (`Challenge.lean`) replace the driver with `deaf run` and
+`restless run`; a batch below runs differently under each than under the model. -/
+
+/-- An executor under which every effect succeeds but a save, which fails. -/
+def saveFails : State → World → (eff : Effect Plan) → Id (World × Reply eff)
+  | _, world, .checkpoint => pure (world, true)
+  | _, world, eff => pure (world, success .unknown eff)
+
+/-- **A driver deaf to a failed save does not perform the model**: from a session with unsaved
+output whose save is due, a tick asks for the save; when it fails, the model hands the session the
+failure, which leaves it unsaved, to retry, and `deaf run` leaves it as if the save had
+succeeded. -/
+theorem deaf_differs :
+    ∃ (r : Result State Unit) (events : List Event),
+      deaf run (m := Id) saveFails r events ≠ spec step (m := Id) saveFails r events := by
+  let s₁ := (step (State.boot (Terminal.Vt.Vt.init 1 1) [] []) (.ptyOut [])).1
+  have due : (s₁.dirty && decide (ckptIntervalMs ≥ s₁.lastCkptMs + ckptIntervalMs)) = true := by
+    simp [s₁, step, State.boot]
+  have saves := Session.step_tick_checkpoint s₁ ckptIntervalMs due
+  have clean : (step s₁ (.tick ckptIntervalMs)).1.dirty = false := by simp_all [step]
+  refine ⟨{ st := s₁, world := () }, [.tick ckptIntervalMs], fun same => ?_⟩
+  have heard := congrArg (fun r : Result State Unit => r.st.dirty) same
+  simp only [deaf, run_spec, spec, List.foldlM_cons, List.foldlM_nil, bind_pure] at heard
+  simp [settle_eq, saves.1, performs, saveFails, feedback, unheard, Session.step_checkpointFailed,
+    eventDepth, Effect.exits] at heard
+  generalize (step s₁ (.tick ckptIntervalMs)).1 = s₂ at heard clean
+  change s₂.dirty = true at heard
+  rw [clean] at heard
+  cases heard
+
+/-- **A driver that forgets it is exiting does not perform the model**: once an event asked the
+daemon to exit, the model settles nothing more, and `restless run` settles the next event. -/
+theorem restless_differs :
+    ∃ (r : Result State Unit) (events : List Event),
+      restless run (m := Id) saveFails r events ≠ spec step (m := Id) saveFails r events := by
+  refine
+    ⟨{ st := State.boot (Terminal.Vt.Vt.init 1 1) [] [], world := (), exiting := true },
+      [.checkpointFailed], fun same => ?_⟩
+  have exited := congrArg Result.exiting same
+  rw [spec, settle_exited step saveFails _ rfl] at exited
+  have alive :=
+    run_feedback_alive saveFails { st := State.boot (Terminal.Vt.Vt.init 1 1) [] [], world := () }
+      [.checkpointFailed] rfl (by simp)
+  simp only [restless, List.foldlM_cons, List.foldlM_nil, bind_pure] at exited
+  rw [alive] at exited
+  cases exited
 
 end Linger.Session.Driver

@@ -4,9 +4,7 @@ public import Linger.Import.CoreCode.Resurrect
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Buf
 public import Linger.Session.CoreCode.Claim
-public import Os.WorldSpec
 public import Linger.Session.CoreSpec
-public import Linger.Session.WorldSpec
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
@@ -169,34 +167,5 @@ theorem captureBytes_bounded_rejects_unbounded :
           2 * Import.Resurrect.captureLimit := by
   intro h
   exact absurd (h "") (by simp)
-
-theorem ending_clean (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone)
-    (member reaches : Nat → Nat → Bool) (group : Os.Signal.Group member reaches) (program : Nat)
-    (alive : List Nat) (members : ∀ pid ∈ alive, member program pid = true) :
-    (Session.ending.head?.map (·.signal)) = some 1 ∧
-      Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] := by
-  rw [Session.ending_eq]
-  refine ⟨rfl, List.filter_eq_nil_iff.mpr fun pid mem => ?_⟩
-  -- SIGKILL to the group reaches each process of it that SIGHUP left, which then ends
-  have inGroup := members pid (List.mem_filter.mp mem).1
-  simp [Stop.reach, group program pid inGroup, ends pid Stop.grace (Nat.le_refl _)]
-
-theorem ending_clean_rejects_pid :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              ∀ (program : Nat) (alive : List Nat),
-                (∀ pid ∈ alive, member program pid = true) →
-                  (Stop.pidOnly.head?.map (·.signal)) = some 1 ∧
-                    Stop.pidOnly.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
-                      [] := by
-  intro h
-  -- a group of two, the program 0 and its job 1, where every signal ends what it reaches: the
-  -- job, which no signal to the program alone reaches, outlives the stop
-  have ends : Signal.Ends fun _ _ _ => true := fun _ _ _ => rfl
-  have group : Os.Signal.Group (fun _ _ => true) fun _ _ => true := fun _ _ _ => rfl
-  have survives := (h _ ends _ _ group 0 [1] fun _ _ => rfl).2
-  exact absurd survives (by decide)
 
 end Linger

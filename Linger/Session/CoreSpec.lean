@@ -969,6 +969,112 @@ def Ending.effects {Plan : Type} (ev : Event) (roster : List Client) (flush : Li
       roster.map (fun c => Effect.close c.id) ++
       [.record ending.record, if keep then .checkpoint else .dropCheckpoint, .exit]
 
+/-- Whether an effect drops the session's checkpoint. -/
+@[expose]
+def Effect.drops {Plan : Type} : Effect Plan → Bool
+  | .dropCheckpoint => true
+  | _ => false
+
+/-- Whether an effect asks the daemon to exit. -/
+@[expose]
+def Effect.exits {Plan : Type} : Effect Plan → Bool
+  | .exit => true
+  | _ => false
+
+/-- xterm's report that the terminal lost focus: `CSI O`. -/
+@[expose]
+def focusOut : List UInt8 := [0x1B, 0x5B, 0x4F]
+
+/-- Whether an effect is one a connection's close may ask: a save of the checkpoint, or the report
+that the terminal lost focus (`focusOut`), owed to a program that asked for focus reports once the
+last connection that could type is gone. -/
+@[expose]
+def Effect.closeOnly {Plan : Type} : Effect Plan → Bool
+  | .checkpoint => true
+  | .writePty bytes => bytes == focusOut
+  | _ => false
+
+/-- Whether an event is a tick of the session's clock. -/
+@[expose]
+def Event.isTick : Event → Bool
+  | .tick _ => true
+  | _ => false
+
+/-- Whether a connection's messages, read in order from its attachment `attached` and its mode
+`mode`, reach a kill while it may write: a watcher's kill is refused, an attach of a connection
+not yet attached gives it the mode it asks for, and a writer's `detachAll` hangs up every attached
+connection, its own included, after which nothing it sent acts. -/
+@[expose]
+def Kill.reached (attached : Bool) (mode : Mode) : List Wire.Msg → Bool
+  | [] => false
+  | .kill :: rest => mode != .readOnly || Kill.reached attached mode rest
+  | .attach asked _ _ :: rest =>
+    if attached then Kill.reached attached mode rest else Kill.reached true asked rest
+  | .detachAll :: rest => (mode == .readOnly || !attached) && Kill.reached attached mode rest
+  | _ :: rest => Kill.reached attached mode rest
+
+/-- Whether a read `chunk` from the connection `c` kills the session: its frames decode, through
+`feed` from the connection's decoder, without failing, and its messages reach a kill while the
+connection may write (`Kill.reached`). -/
+@[expose]
+def Kill.chunk (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) (c : Client)
+    (chunk : List UInt8) : Bool :=
+  !(feed c.decoder chunk).1.errored && Kill.reached c.attached c.mode (feed c.decoder chunk).2
+
+/-- Whether a read `chunk` from the connection `c` opens with a kill the connection may send: its
+frames decode without failing, the first of its messages is a kill, and the connection is no
+watcher. -/
+@[expose]
+def Kill.first (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) (c : Client)
+    (chunk : List UInt8) : Bool :=
+  !(feed c.decoder chunk).1.errored && c.mode != .readOnly &&
+    match (feed c.decoder chunk).2 with
+    | .kill :: _ => true
+    | _ => false
+
+/-- Whether effects end with the stop of the session's processes and then the close of the
+connection `id`, and ask the stop only there. -/
+@[expose]
+def Kill.ends {Plan : Type} (id : Nat) : List (Effect Plan) → Bool
+  | [.stopProgram, .close closed] => closed == id
+  | e :: rest => !e.stops && Kill.ends id rest
+  | [] => false
+
+/-- Whether effects are exactly the stop of the session's processes and then the close of the
+connection `id`. -/
+@[expose]
+def Kill.only {Plan : Type} (id : Nat) : List (Effect Plan) → Bool
+  | [.stopProgram, .close closed] => closed == id
+  | _ => false
+
+/-- Whether effects heed a kill in the read `chunk` from the connection `id`, whose record is
+`client`: when the chunk kills (`Kill.chunk`), they end with the stop of the session's processes
+and the close of the connection, asking the stop once, after what the chunk's earlier messages
+asked, and they are exactly those two when the kill opens the chunk (`Kill.first`). -/
+@[expose]
+def Kill.heeded {Plan : Type} (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (client : Option Client) (id : Nat) (chunk : List UInt8) (effs : List (Effect Plan)) : Bool :=
+  client.all fun c =>
+    !Kill.chunk feed c chunk ||
+      (Kill.ends id effs && (!Kill.first feed c chunk || Kill.only id effs))
+
+/-- Whether an event is a writer's kill: a read from a connection, which `client?` finds, that
+kills the session (`Kill.chunk`). -/
+@[expose]
+def Event.kills (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (client? : Nat → Option Client) : Event → Bool
+  | .bytes id chunk => (client? id).any (Kill.chunk feed · chunk)
+  | _ => false
+
+/-- Whether an event is a connection's leaving: its close, or a read from a connection, which
+`client?` finds, whose frames fail to decode, which the session closes. -/
+@[expose]
+def Event.leaves (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (client? : Nat → Option Client) : Event → Bool
+  | .closed _ => true
+  | .bytes id chunk => (client? id).any fun c => (feed c.decoder chunk).1.errored
+  | _ => false
+
 /-- The session after a trace of events, given its transition: each event starts from the state
 the previous one left, and the effects come out in the order the events asked for them. -/
 @[expose]
@@ -1060,6 +1166,27 @@ reject it. -/
 def closesFirst {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (s : S) (ev : E) :
     S × List (Effect Plan) :=
   ((step s ev).1, (step s ev).2.filter Effect.closes ++ (step s ev).2.filter (!Effect.closes ·))
+
+/-- A wrong transition: `step`, which at a read that asks the stop of the session's processes asks
+the daemon's exit in its place, as a daemon that took a client's kill for its own end would: it
+leaves the program running. The headline that only an ending or a writer's kill asks the stop,
+which a kill heeds, is shown to reject it. -/
+@[expose]
+def killExits {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .bytes id chunk =>
+    ((step s (.bytes id chunk)).1,
+      (step s (.bytes id chunk)).2.map fun e => if e.stops then .exit else e)
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which also stops the session's processes when a connection
+closes, as a daemon that took a client's end for the session's would. The headline that only an
+ending or a writer's kill asks the stop is shown to reject it. -/
+@[expose]
+def stopsOnClose {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .closed id => ((step s (.closed id)).1, .stopProgram :: (step s (.closed id)).2)
+  | ev => step s ev
 
 /-- A wrong transition: `step`, which also reads a program's notifications from its output, as
 if each chunk the program wrote to its terminal were a datagram to its notification socket. The
@@ -1291,26 +1418,130 @@ structure Result (S World : Type) where
   /-- An event's effects requested exit, so no later event is consumed. -/
   exiting : Bool := false
 
+/-- The events an effect's reply feeds back to the session: a transport effect whose connection
+went away feeds back its close, a save that failed the failure, and the stop how the program
+ended. -/
+@[expose]
+def feedback {Plan : Type} : (eff : Effect Plan) → Reply eff → List Event
+  | .send id _, gone => if gone then [.closed id] else []
+  | .replay id _, gone => if gone then [.closed id] else []
+  | .close id, gone => if gone then [.closed id] else []
+  | .checkpoint, failed => if failed then [.checkpointFailed] else []
+  | .stopProgram, outcome => [.stopped outcome]
+  | .writePty _, _ | .resizePty .., _ | .dropCheckpoint, _ | .finalScreen, _ | .record _, _ | .exit,
+    _ | .upgrade .., _ => []
+
+/-- How deep an event is in the chain of feedback: an event from outside, which may stop the
+program; the program's end once the daemon stopped it; a connection's close; a failed save. -/
+@[expose]
+def eventDepth : Event → Nat
+  | .checkpointFailed => 0
+  | .closed _ => 1
+  | .stopped _ => 2
+  | _ => 3
+
+/-- A strict upper bound on the depth of the events an effect's reply feeds back. -/
+@[expose]
+def effectDepth {Plan : Type} : Effect Plan → Nat
+  | .stopProgram => 3
+  | .send .. | .replay .. | .close .. => 2
+  | .checkpoint => 1
+  | _ => 0
+
+/-- How the driver performs one event's effects: it asks `execute` for each in turn, with the
+state the event left and the world the previous one left, and collects the events each reply
+feeds back (`feedback`), in the order of the effects. -/
+@[expose]
+def performs {S Plan World : Type} {m : Type → Type} [Monad m]
+    (execute : S → World → (eff : Effect Plan) → m (World × Reply eff)) (st : S) (world : World)
+    (effs : List (Effect Plan)) : m (World × List Event) :=
+  effs.foldlM
+    (fun acc eff => do
+      let answer ← execute st acc.1 eff
+      pure (answer.1, acc.2 ++ feedback eff answer.2))
+    (world, [])
+
+/-- How the driver settles one event, with the session's transition `step`: unless the daemon is
+exiting, the session steps the event, the driver performs the effects it asks for (`performs`),
+and the daemon exits if one asks it to; otherwise the driver settles in turn each event the
+replies fed back, before any other. A reply feeds back only events shallower than the event that
+asked for its effect (`eventDepth`), which keeps this total for any transition and drops none of
+the session's, whose effects are never deeper than their event. -/
+@[expose]
+def settle {S Plan World : Type} {m : Type → Type} [Monad m]
+    (step : S → Event → S × List (Effect Plan))
+    (execute : S → World → (eff : Effect Plan) → m (World × Reply eff)) (r : Result S World)
+    (ev : Event) : m (Result S World) :=
+  if r.exiting then pure r
+  else do
+    let answered ← performs execute (step r.st ev).1 r.world (step r.st ev).2
+    if (step r.st ev).2.any Effect.exits then
+      pure { st := (step r.st ev).1, world := answered.1, exiting := true }
+    else
+      (answered.2.filter (eventDepth · < eventDepth ev)).attach.foldlM
+          (fun r follow => settle step execute r follow.val)
+          { st := (step r.st ev).1, world := answered.1 }
+termination_by eventDepth ev
+decreasing_by exact of_decide_eq_true (List.mem_filter.mp follow.property).2
+
+/-- **What the daemon's driver does with a batch of events**, with the session's transition
+`step` and an executor `execute` of effects in any monad: it settles each event in turn
+(`settle`), so it performs every effect in the order the session asks for it, feeds the events
+each reply feeds back to the session before the next event of the batch, and stops once an
+event's effects ask the daemon to exit. -/
+@[expose]
+def spec {S Plan World : Type} {m : Type → Type} [Monad m]
+    (step : S → Event → S × List (Effect Plan))
+    (execute : S → World → (eff : Effect Plan) → m (World × Reply eff)) (r : Result S World)
+    (events : List Event) : m (Result S World) := events.foldlM (settle step execute) r
+
 /-- A wrong driver: it ignores its interpreter and its events and lands on `target`. The
-headline about the event driver is shown to reject it. -/
+headline that a batch keeps the session's bounds and its live terminal is shown to reject it. -/
 @[expose]
 def jump {S Plan : Type} (target : S) {m : Type → Type} [Monad m] {World : Type}
     (_ : S → World → (eff : Effect Plan) → m (World × Reply eff)) (r : Result S World)
     (_ : List Event) : m (Result S World) := pure { r with st := target }
 
-/-- A wrong driver: it stops the daemon whatever its events. The headline about disconnects and
-failed saves is shown to reject it. -/
+/-- What a reply says to a driver that never hears that a connection went away or that a save
+failed: every transport effect delivered and every checkpoint saved; a stop's reply, how the
+program ended, as it came. -/
 @[expose]
-def halt {S Plan : Type} {m : Type → Type} [Monad m] {World : Type}
-    (_ : S → World → (eff : Effect Plan) → m (World × Reply eff)) (r : Result S World)
-    (_ : List Event) : m (Result S World) := pure { r with exiting := true }
+def unheard {Plan : Type} : (eff : Effect Plan) → Reply eff → Reply eff
+  | .send .., _ | .replay .., _ | .close .., _ | .checkpoint, _ => false
+  | .stopProgram, outcome => outcome
+  | .writePty .., same | .resizePty .., same | .dropCheckpoint, same | .finalScreen, same |
+    .record _, same | .exit, same | .upgrade .., same => same
 
-/-- A wrong driver: it does nothing, handing the session no event and executing no effect, and
-returns its input. The headline that the driver runs the session's trace is shown to reject it. -/
+/-- A wrong driver: `run`, which never hears that a connection went away or that a save failed
+(`unheard`), as a daemon that ignored a failed write would: it keeps the record of a connection
+that hung up and never tries the save again. The headline that the driver performs the model is
+shown to reject it. -/
 @[expose]
-def inert {S Plan : Type} {m : Type → Type} [Monad m] {World : Type}
-    (_ : S → World → (eff : Effect Plan) → m (World × Reply eff)) (r : Result S World)
-    (_ : List Event) : m (Result S World) := pure r
+def deaf {S Plan : Type}
+    (run :
+      ∀ {m : Type → Type} [Monad m] {World : Type},
+        (S → World → (eff : Effect Plan) → m (World × Reply eff)) →
+          Result S World → List Event → m (Result S World))
+    {m : Type → Type} [Monad m] {World : Type}
+    (execute : S → World → (eff : Effect Plan) → m (World × Reply eff)) (r : Result S World)
+    (events : List Event) : m (Result S World) :=
+  run
+    (fun st world eff => (fun answer => (answer.1, unheard eff answer.2)) <$> execute st world eff)
+    r events
+
+/-- A wrong driver: `run`, handed each event as a batch of its own, which forgets between them
+that the daemon is exiting, as a daemon that read on after its session ended would. The headline
+that the driver performs the model is shown to reject it. -/
+@[expose]
+def restless {S Plan : Type}
+    (run :
+      ∀ {m : Type → Type} [Monad m] {World : Type},
+        (S → World → (eff : Effect Plan) → m (World × Reply eff)) →
+          Result S World → List Event → m (Result S World))
+    {m : Type → Type} [Monad m] {World : Type}
+    (execute : S → World → (eff : Effect Plan) → m (World × Reply eff)) (r : Result S World)
+    (events : List Event) : m (Result S World) :=
+  events.foldlM (fun r ev => run execute { r with exiting := false } [ev]) r
 
 end Linger.Session.Driver
 

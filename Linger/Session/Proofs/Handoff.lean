@@ -5,6 +5,7 @@ import all Linger.Session.CoreCode.Handoff
 import all Linger.Session.Proofs.Checkpoint
 import all Linger.Session.Proofs.Session
 import all Terminal.Proofs.Vt
+public import Linger.Session.CoreSpec
 
 /-! # The handoff round trip
 

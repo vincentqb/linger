@@ -350,14 +350,6 @@ theorem start_clean_applies :
     exact fun _ fd high => ite_eq_right (Nat.not_lt_of_le high)
   exact ⟨_, clean, "x", "n", "", "sh", [], [], _, rfl⟩
 
-theorem step_kill_stops_applies :
-    ∃ (s : Session.State) (id : Nat) (chunk : List UInt8) (c : Session.Client) (dec :
-      Session.Wire.Decoder) (rest : List Session.Wire.Msg) (_ : s.client? id = some c) (_ :
-      c.mode = Session.Mode.writable),
-      c.decoder.feed chunk = (dec, Session.Wire.Msg.kill :: rest) :=
-  ⟨_, 1, Wire.encode .kill, { id := 1 }, {}, [], Session.connected_client_witness.1, rfl,
-    Session.feed_encode_fresh .kill (by simp [Wire.Msg.Fits])⟩
-
 theorem step_unknown_refused_applies :
     ∃ (s : Session.State) (id : Nat) (chunk : List UInt8) (c : Session.Client) (dec :
       Session.Wire.Decoder) (tag : UInt8) (payload : List UInt8) (_ : s.client? id = some c),
@@ -365,17 +357,6 @@ theorem step_unknown_refused_applies :
   ⟨_, 1, Wire.encode (.unknown 200 []), { id := 1 }, {}, 200, [],
     Session.connected_client_witness.1,
     Session.feed_encode_fresh (.unknown 200 []) ⟨by simp, by decide⟩⟩
-
-theorem run_refines_applies :
-    ∃ (World : Type) (execute :
-      Session.State →
-        World → (eff : Session.Effect Replay.Plan) → Id (World × Session.Driver.Reply eff))
-      (ending : Session.Outcome) (_ :
-      ∀ (st : Session.State) (world : World) (eff : Session.Effect Replay.Plan),
-        (execute st world eff).snd = Session.Driver.success ending eff)
-      (r : Session.Driver.Result Session.State World) (_ : List Session.Event), r.exiting = false :=
-  ⟨Unit, fun _ world eff => (world, Driver.success .unknown eff), .unknown, fun _ _ _ => rfl,
-    { st := State.boot (Vt.Vt.init 1 1) [] [], world := () }, [], rfl⟩
 
 theorem run_total_safe_applies :
     ∃ (World : Type) (ε : Type) (execute :
@@ -403,31 +384,6 @@ theorem run_total_safe_applies :
         rw [scanner]; trivial⟩,
       by
       rw [wide]; exact .init 80 24⟩
-
-theorem run_feedback_alive_applies :
-    ∃ (World : Type) (_ :
-      Session.State →
-        World → (eff : Session.Effect Replay.Plan) → Id (World × Session.Driver.Reply eff))
-      (r : Session.Driver.Result Session.State World) (_ : List Session.Event), r.exiting = false :=
-  ⟨Unit, fun _ world eff => (world, Driver.success .unknown eff),
-    { st := State.boot (Vt.Vt.init 1 1) [] [], world := () }, [], rfl⟩
-
-theorem run_stop_exits_applies :
-    ∃ (World : Type) (_ :
-      Session.State →
-        World → (eff : Session.Effect Replay.Plan) → Id (World × Session.Driver.Reply eff))
-      (r : Session.Driver.Result Session.State World) (ev : Session.Event) (_ : r.exiting = false),
-      Session.Effect.stopProgram ∈ (Session.step r.st ev).snd := by
-  obtain ⟨joined, -⟩ := Session.connected_client_witness
-  have stops :=
-    (Session.step_kill_stops _ 1 (Wire.encode .kill) joined rfl
-        (Session.feed_encode_fresh .kill (by simp [Wire.Msg.Fits])) rfl).1
-  exact
-    ⟨Unit, fun _ world eff => (world, Driver.success .unknown eff),
-      { st := (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1,
-        world := () },
-      .bytes 1 (Wire.encode .kill), rfl, by
-      rw [stops]; simp⟩
 
 theorem reachableIn_bound_applies :
     ∃ (cap : Nat) (b : Session.Buf.Buf),

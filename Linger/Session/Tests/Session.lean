@@ -4,6 +4,8 @@ import all Linger.Session.CoreCode
 -- These fixtures read the screen they assert about and run compiled under `native_decide`.
 import all Terminal.CoreCode.Vt
 import all Linger.Session.CoreCode.Wire
+import Linger.Session.WorldSpec
+import Os.WorldSpec
 meta import Linger.Session.CoreCode
 
 /-! # Session state-machine scenario tests
@@ -983,5 +985,15 @@ example :
         untold plain) =
       true := by
   native_decide
+
+/-- `stops_exactly`'s hypotheses can be met together, by a group that is not empty: the program 1
+and its job 2 are the members of the group 1, which a signal to the group reaches, and SIGKILL
+has ended each process it reached once the grace has passed. -/
+example :
+    Signal.Ends (fun signal ms _ => signal == 9 && decide (1000 ≤ ms)) ∧
+      Os.Signal.Group (fun pgid pid => pgid == 1 && (pid == 1 || pid == 2))
+        (fun pgid pid => pgid == 1 && (pid == 1 || pid == 2)) ∧
+      [1, 2].all ((fun pgid pid => pgid == 1 && (pid == 1 || pid == 2)) 1) = true :=
+  ⟨fun _ _ grace => by simp [grace], fun _ _ reached => reached, rfl⟩
 
 end Linger.Session.Tests

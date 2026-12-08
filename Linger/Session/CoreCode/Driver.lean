@@ -9,31 +9,6 @@ namespace Linger.Session.Driver
 open Linger.Session (State Event Effect step)
 open Terminal.Replay (Plan)
 
-/-- The events an effect's reply feeds back to the session. -/
-def feedback : (eff : Effect Plan) → Reply eff → List Event
-  | .send id _, gone => if gone then [.closed id] else []
-  | .replay id _, gone => if gone then [.closed id] else []
-  | .close id, gone => if gone then [.closed id] else []
-  | .checkpoint, failed => if failed then [.checkpointFailed] else []
-  | .stopProgram, outcome => [.stopped outcome]
-  | .writePty _, _ | .resizePty .., _ | .dropCheckpoint, _ | .finalScreen, _ | .record _, _ | .exit,
-    _ | .upgrade .., _ => []
-
-/-- Feedback strictly descends: external input, which may stop the program; the program's end
-once the daemon stopped it; disconnect; checkpoint failure. -/
-def eventDepth : Event → Nat
-  | .checkpointFailed => 0
-  | .closed _ => 1
-  | .stopped _ => 2
-  | _ => 3
-
-/-- A strict upper bound on the depth of the events an effect's reply feeds back. -/
-def effectDepth : Effect Plan → Nat
-  | .stopProgram => 3
-  | .send .. | .replay .. | .close .. => 2
-  | .checkpoint => 1
-  | _ => 0
-
 theorem feedback_depth (eff : Effect Plan) (reply : Reply eff) :
     ∀ ev ∈ feedback eff reply, eventDepth ev < effectDepth eff := by
   cases eff <;> simp [feedback, eventDepth, effectDepth]

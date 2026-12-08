@@ -2731,42 +2731,6 @@ theorem start_clean_applies :
         some started := by
   sorry
 
-theorem step_kill_stops (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {rest : List Wire.Msg} (hc : s.client? id = some c)
-    (writable : c.mode = .writable) (read : c.decoder.feed chunk = (dec, .kill :: rest))
-    (healthy : dec.errored = false) :
-    (Session.step s (.bytes id chunk)).2 = [.stopProgram, .close id] ∧
-      (Session.step s (.bytes id chunk)).1.terminal = s.terminal ∧
-      (Session.step s (.bytes id chunk)).1.fieldList = s.fieldList := by
-  sorry
-
-@[kills step_kill_stops]
-theorem step_kill_stops_rejects_exit :
-    ¬∀ (s : State) (id : Nat) (chunk : List UInt8) {c : Client} {dec : Wire.Decoder}
-        {rest : List Wire.Msg},
-        s.client? id = some c →
-          c.mode = .writable →
-          c.decoder.feed chunk = (dec, .kill :: rest) →
-          dec.errored = false →
-          ((fun (s : State) (_ : Event) => (s, ([.exit] : List (Effect Replay.Plan)))) s
-                  (.bytes id chunk)).2 =
-              [.stopProgram, .close id] ∧
-            ((fun (s : State) (_ : Event) => (s, ([.exit] : List (Effect Replay.Plan)))) s
-                  (.bytes id chunk)).1.terminal =
-              s.terminal ∧
-            ((fun (s : State) (_ : Event) => (s, ([.exit] : List (Effect Replay.Plan)))) s
-                  (.bytes id chunk)).1.fieldList =
-              s.fieldList := by
-  sorry
-
-@[witness step_kill_stops]
-theorem step_kill_stops_applies :
-    ∃ (s : Session.State) (id : Nat) (chunk : List UInt8) (c : Session.Client) (dec :
-      Session.Wire.Decoder) (rest : List Session.Wire.Msg) (_ : s.client? id = some c) (_ :
-      c.mode = Session.Mode.writable),
-      c.decoder.feed chunk = (dec, Session.Wire.Msg.kill :: rest) := by
-  sorry
-
 theorem ending_protocol (o : Origin Vt.Vt) (pre : List Event) (ev : Event) :
     ((ev.ends true).isSome = true →
         (Session.reach State.boot Handoff.load Session.step o pre).map
@@ -3006,6 +2970,198 @@ theorem ending_protocol_rejects_unvalidated :
                 (Session.reach State.boot Handoff.decode Session.step o pre).all
                     (fun s => (Session.step s ev).2.all (!·.tells)) =
                   true)) := by
+  sorry
+
+theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat)
+    (chunk : List UInt8) (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone)
+    (member reaches : Nat → Nat → Bool) (group : Os.Signal.Group member reaches) (program : Nat)
+    (alive : List Nat) (members : alive.all (member program) = true) :
+    (Session.reach State.boot Handoff.load Session.step o pre).all
+          (fun s =>
+            !((Session.step s ev).2.any Effect.stops) ||
+              ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+        true ∧
+      (Session.reach State.boot Handoff.load Session.step o pre).all
+          (fun s =>
+            (!((Session.step s ev).2.any Effect.saves) ||
+                (ev.isTick || ev.leaves Wire.Decoder.feed s.client? || (ev.ends true).isSome)) &&
+              (!((Session.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
+        true ∧
+      (Session.reach State.boot Handoff.load Session.step o pre).all
+          (fun s =>
+            Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+              (Session.step s (.bytes id chunk)).2) =
+        true ∧
+      (Session.reach State.boot Handoff.load Session.step o (pre ++ [.bytes id chunk])).map
+          State.terminal =
+        (Session.reach State.boot Handoff.load Session.step o pre).map
+          (fun s =>
+            bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then s.terminal
+            else (Session.step s (.bytes id chunk)).1.terminal) ∧
+      (Session.reach State.boot Handoff.load Session.step o pre).all
+          (fun s => (Session.step s (.closed id)).2.all Effect.closeOnly) =
+        true ∧
+      (Session.reach State.boot Handoff.load Session.step o (pre ++ [.closed id])).map
+          State.terminal =
+        (Session.reach State.boot Handoff.load Session.step o pre).map State.terminal ∧
+      (Session.ending.head?.map (·.signal)) = some 1 ∧
+      Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] := by
+  sorry
+
+@[kills stops_exactly]
+theorem stops_exactly_rejects_exits :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              ∀ (program : Nat) (alive : List Nat),
+                alive.all (member program) = true →
+                  (Session.reach State.boot Handoff.load (Session.killExits Session.step) o pre).all
+                        (fun s =>
+                          !((Session.killExits Session.step s ev).2.any Effect.stops) ||
+                            ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
+                            pre).all
+                        (fun s =>
+                          (!((Session.killExits Session.step s ev).2.any Effect.saves) ||
+                              (ev.isTick || ev.leaves Wire.Decoder.feed s.client? ||
+                                (ev.ends true).isSome)) &&
+                            (!((Session.killExits Session.step s ev).2.any Effect.drops) ||
+                              (ev.ends true).isSome)) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
+                            pre).all
+                        (fun s =>
+                          Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+                            (Session.killExits Session.step s (.bytes id chunk)).2) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
+                            (pre ++ [.bytes id chunk])).map
+                        State.terminal =
+                      (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
+                            pre).map
+                        (fun s =>
+                          bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then
+                            s.terminal
+                          else (Session.killExits Session.step s (.bytes id chunk)).1.terminal) ∧
+                    (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
+                            pre).all
+                        (fun s =>
+                          (Session.killExits Session.step s (.closed id)).2.all Effect.closeOnly) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
+                            (pre ++ [.closed id])).map
+                        State.terminal =
+                      (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
+                            pre).map
+                        State.terminal ∧
+                    (Session.ending.head?.map (·.signal)) = some 1 ∧
+                    Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
+                      [] := by
+  sorry
+
+@[kills stops_exactly]
+theorem stops_exactly_rejects_closed :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              ∀ (program : Nat) (alive : List Nat),
+                alive.all (member program) = true →
+                  (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
+                            pre).all
+                        (fun s =>
+                          !((Session.stopsOnClose Session.step s ev).2.any Effect.stops) ||
+                            ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
+                            pre).all
+                        (fun s =>
+                          (!((Session.stopsOnClose Session.step s ev).2.any Effect.saves) ||
+                              (ev.isTick || ev.leaves Wire.Decoder.feed s.client? ||
+                                (ev.ends true).isSome)) &&
+                            (!((Session.stopsOnClose Session.step s ev).2.any Effect.drops) ||
+                              (ev.ends true).isSome)) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
+                            pre).all
+                        (fun s =>
+                          Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+                            (Session.stopsOnClose Session.step s (.bytes id chunk)).2) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
+                            (pre ++ [.bytes id chunk])).map
+                        State.terminal =
+                      (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
+                            pre).map
+                        (fun s =>
+                          bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then
+                            s.terminal
+                          else (Session.stopsOnClose Session.step s (.bytes id chunk)).1.terminal) ∧
+                    (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
+                            pre).all
+                        (fun s =>
+                          (Session.stopsOnClose Session.step s (.closed id)).2.all
+                            Effect.closeOnly) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
+                            (pre ++ [.closed id])).map
+                        State.terminal =
+                      (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
+                            pre).map
+                        State.terminal ∧
+                    (Session.ending.head?.map (·.signal)) = some 1 ∧
+                    Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
+                      [] := by
+  sorry
+
+@[kills stops_exactly]
+theorem stops_exactly_rejects_pid :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              ∀ (program : Nat) (alive : List Nat),
+                alive.all (member program) = true →
+                  (Session.reach State.boot Handoff.load Session.step o pre).all
+                        (fun s =>
+                          !((Session.step s ev).2.any Effect.stops) ||
+                            ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load Session.step o pre).all
+                        (fun s =>
+                          (!((Session.step s ev).2.any Effect.saves) ||
+                              (ev.isTick || ev.leaves Wire.Decoder.feed s.client? ||
+                                (ev.ends true).isSome)) &&
+                            (!((Session.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load Session.step o pre).all
+                        (fun s =>
+                          Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+                            (Session.step s (.bytes id chunk)).2) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load Session.step o
+                            (pre ++ [.bytes id chunk])).map
+                        State.terminal =
+                      (Session.reach State.boot Handoff.load Session.step o pre).map
+                        (fun s =>
+                          bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then
+                            s.terminal
+                          else (Session.step s (.bytes id chunk)).1.terminal) ∧
+                    (Session.reach State.boot Handoff.load Session.step o pre).all
+                        (fun s => (Session.step s (.closed id)).2.all Effect.closeOnly) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load Session.step o (pre ++ [.closed id])).map
+                        State.terminal =
+                      (Session.reach State.boot Handoff.load Session.step o pre).map
+                        State.terminal ∧
+                    (Stop.pidOnly.head?.map (·.signal)) = some 1 ∧
+                    Stop.pidOnly.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
+                      [] := by
   sorry
 
 theorem visit_result (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave)
@@ -3360,50 +3516,26 @@ theorem step_unknown_refused_applies :
       c.decoder.feed chunk = (dec, [Session.Wire.Msg.unknown tag payload]) := by
   sorry
 
-theorem run_refines {World : Type}
-    (execute : State → World → (eff : Effect Replay.Plan) → Id (World × Driver.Reply eff))
-    (ending : Outcome)
-    (succeeds : ∀ st world eff, (execute st world eff).2 = Driver.success ending eff)
-    (r : Driver.Result State World) (events : List Event) (running : r.exiting = false) :
-    ∃ handled exits,
-      Driver.Handles Session.step ending r.st events handled exits ∧
-        (Driver.run execute r events).st = (Session.trace Session.step r.st handled).1 ∧
-        (Driver.run execute r events).world =
-          (Session.trace (Driver.withState Session.step) r.st handled).2.foldl
-            (fun world (asked : State × Effect Replay.Plan) => (execute asked.1 world asked.2).1)
-            r.world ∧
-        (Driver.run execute r events).exiting = exits := by
+theorem daemon_performs_model {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
+    (execute : State → World → (eff : Effect Replay.Plan) → m (World × Driver.Reply eff))
+    (r : Driver.Result State World) (events : List Event) :
+    Driver.run execute r events = Driver.spec Session.step execute r events := by sorry
+
+@[kills daemon_performs_model]
+theorem daemon_performs_model_rejects_deaf :
+    ¬∀ {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
+        (execute : State → World → (eff : Effect Replay.Plan) → m (World × Driver.Reply eff))
+        (r : Driver.Result State World) (events : List Event),
+        Driver.deaf Driver.run execute r events = Driver.spec Session.step execute r events := by
   sorry
 
-@[kills run_refines]
-theorem run_refines_rejects_inert :
-    ¬∀ {World : Type}
-        (execute : State → World → (eff : Effect Replay.Plan) → Id (World × Driver.Reply eff))
-        (ending : Outcome),
-        (∀ st world eff, (execute st world eff).2 = Driver.success ending eff) →
-          ∀ (r : Driver.Result State World) (events : List Event),
-            r.exiting = false →
-              ∃ handled exits,
-                Driver.Handles Session.step ending r.st events handled exits ∧
-                  (Driver.inert execute r events).st = (Session.trace Session.step r.st handled).1 ∧
-                  (Driver.inert execute r events).world =
-                    (Session.trace (Driver.withState Session.step) r.st handled).2.foldl
-                      (fun world (asked : State × Effect Replay.Plan) =>
-                        (execute asked.1 world asked.2).1)
-                      r.world ∧
-                  (Driver.inert execute r events).exiting = exits := by
-  sorry
-
-@[witness run_refines]
-theorem run_refines_applies :
-    ∃ (World : Type) (execute :
-      Session.State →
-        World → (eff : Session.Effect Replay.Plan) → Id (World × Session.Driver.Reply eff))
-      (ending : Session.Outcome) (_ :
-      ∀ (st : Session.State) (world : World) (eff : Session.Effect Replay.Plan),
-        (execute st world eff).snd = Session.Driver.success ending eff)
-      (r : Session.Driver.Result Session.State World) (_ : List Session.Event),
-      r.exiting = false := by
+@[kills daemon_performs_model]
+theorem daemon_performs_model_rejects_restless :
+    ¬∀ {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
+        (execute : State → World → (eff : Effect Replay.Plan) → m (World × Driver.Reply eff))
+        (r : Driver.Result State World) (events : List Event),
+        Driver.restless Driver.run execute r events =
+          Driver.spec Session.step execute r events := by
   sorry
 
 theorem run_total_safe {World ε : Type}
@@ -3454,56 +3586,6 @@ theorem run_total_safe_applies :
       Session.Bounds Session.State.roster Session.State.fieldList Session.State.scanner r.st),
       Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
         (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes) r.st.terminal := by
-  sorry
-
-theorem run_feedback_alive {World : Type}
-    (execute : State → World → (eff : Effect Replay.Plan) → Id (World × Driver.Reply eff))
-    (r : Driver.Result State World) (events : List Event) (running : r.exiting = false)
-    (failures : ∀ ev ∈ events, ev = .checkpointFailed ∨ ∃ id, ev = .closed id) :
-    (Driver.run execute r events).exiting = false := by sorry
-
-@[kills run_feedback_alive]
-theorem run_feedback_alive_rejects_halt :
-    ¬∀ {World : Type}
-        (execute : State → World → (eff : Effect Replay.Plan) → Id (World × Driver.Reply eff))
-        (r : Driver.Result State World) (events : List Event),
-        r.exiting = false →
-          (∀ ev ∈ events, ev = .checkpointFailed ∨ ∃ id, ev = .closed id) →
-          (Driver.halt execute r events).exiting = false := by
-  sorry
-
-@[witness run_feedback_alive]
-theorem run_feedback_alive_applies :
-    ∃ (World : Type) (_ :
-      Session.State →
-        World → (eff : Session.Effect Replay.Plan) → Id (World × Session.Driver.Reply eff))
-      (r : Session.Driver.Result Session.State World) (_ : List Session.Event),
-      r.exiting = false := by
-  sorry
-
-theorem run_stop_exits {World : Type}
-    (execute : State → World → (eff : Effect Replay.Plan) → Id (World × Driver.Reply eff))
-    (r : Driver.Result State World) (ev : Event) (running : r.exiting = false)
-    (stops : Effect.stopProgram ∈ (Session.step r.st ev).2) :
-    (Driver.run execute r [ev]).exiting = true := by sorry
-
-@[kills run_stop_exits]
-theorem run_stop_exits_rejects_jump :
-    ¬∀ {World : Type}
-        (execute : State → World → (eff : Effect Replay.Plan) → Id (World × Driver.Reply eff))
-        (r : Driver.Result State World) (ev : Event),
-        r.exiting = false →
-          Effect.stopProgram ∈ (Session.step r.st ev).2 →
-          (Driver.jump (State.boot (Vt.Vt.init 1 1) [] []) execute r [ev]).exiting = true := by
-  sorry
-
-@[witness run_stop_exits]
-theorem run_stop_exits_applies :
-    ∃ (World : Type) (_ :
-      Session.State →
-        World → (eff : Session.Effect Replay.Plan) → Id (World × Session.Driver.Reply eff))
-      (r : Session.Driver.Result Session.State World) (ev : Session.Event) (_ : r.exiting = false),
-      Session.Effect.stopProgram ∈ (Session.step r.st ev).snd := by
   sorry
 
 theorem locks_named (records : Session.Records) (name : String)
@@ -3599,26 +3681,6 @@ theorem captureBytes_bounded_rejects_unbounded :
         ((fun (_ : String) => List.replicate (2 * Import.Resurrect.captureLimit + 1) (0 : UInt8))
               contents).length ≤
           2 * Import.Resurrect.captureLimit := by
-  sorry
-
-theorem ending_clean (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone)
-    (member reaches : Nat → Nat → Bool) (group : Os.Signal.Group member reaches) (program : Nat)
-    (alive : List Nat) (members : ∀ pid ∈ alive, member program pid = true) :
-    (Session.ending.head?.map (·.signal)) = some 1 ∧
-      Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] := by
-  sorry
-
-@[kills ending_clean]
-theorem ending_clean_rejects_pid :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              ∀ (program : Nat) (alive : List Nat),
-                (∀ pid ∈ alive, member program pid = true) →
-                  (Stop.pidOnly.head?.map (·.signal)) = some 1 ∧
-                    Stop.pidOnly.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
-                      [] := by
   sorry
 
 theorem handoff_carries (s : State) (w : Handoff.World)
