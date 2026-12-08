@@ -1468,4 +1468,363 @@ theorem InputUnrecorded.boot {V S W Plan : Type}
   simp only [Origin.start, Option.map_some] at effects
   exact ⟨Option.some.inj states, Option.some.inj effects⟩
 
+/-- Induction from the end of a list: a property of the empty list that survives appending one
+element holds of every list. -/
+theorem snoc_induction {α : Type} {motive : List α → Prop} (nil : motive [])
+    (snoc : ∀ l a, motive l → motive (l ++ [a])) (l : List α) : motive l := by
+  rw [← List.reverse_reverse l]
+  generalize l.reverse = r
+  induction r with
+  | nil => exact nil
+  | cons a r ih =>
+    rw [List.reverse_cons]
+    exact snoc _ a ih
+
+/-! ## The screen and the program
+
+`screen_is_output` and `program_hears_exactly` took the place of headlines over every state; each
+is derived here at every state a machine that meets them reaches. -/
+
+namespace ScreenIsOutput
+
+variable {V S W Plan : Type} {boot : V → List (String × String) → List (String × String) → S}
+  {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)} {screen : S → V}
+  {scanner : S → Terminal.Mediation.Scan} {feed : V → List UInt8 → V} {resize : V → Nat → Nat → V}
+  {mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V}
+
+/-- At every state the machine reaches, an event leaves the screen and the scanner as
+`Mediated.after` gives them. -/
+theorem at_state (h : ScreenIsOutput boot load step screen scanner feed resize mediate)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (ev : Event) :
+    (screen (step s ev).1, scanner (step s ev).1) =
+      Mediated.after feed resize mediate (screen s, scanner s) (step s ev).2 ev := by
+  have k := h.1 o pre ev
+  rw [reach_snoc, reached] at k
+  exact Option.some.inj k
+
+/-- **The terminal's one source, the headline `screen_is_output` replaced, which
+`step_vt_sources` proves of the session's machine**: at every state the machine reaches, an event
+leaves the screen fed a chunk of output, or resized to some sizes in turn. -/
+theorem terminal_sources (h : ScreenIsOutput boot load step screen scanner feed resize mediate)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (ev : Event) :
+    (∃ chunk, ev = .ptyOut chunk ∧ screen (step s ev).1 = feed (screen s) chunk) ∨
+      ∃ sizes : List (Nat × Nat),
+        screen (step s ev).1 =
+          sizes.foldl (fun v (size : Nat × Nat) => resize v size.1 size.2) (screen s) := by
+  have e := congrArg Prod.fst (at_state h reached ev)
+  cases ev with
+  | ptyOut chunk => exact .inl ⟨chunk, rfl, e⟩
+  | childExited _ => exact .inr ⟨[], e⟩
+  | stopped _ => exact .inr ⟨[], e⟩
+  | signal _ => exact .inr ⟨[], e⟩
+  | connected id => exact .inr ⟨(step s (.connected id)).2.filterMap Effect.ptySize, e⟩
+  | bytes id chunk => exact .inr ⟨(step s (.bytes id chunk)).2.filterMap Effect.ptySize, e⟩
+  | closed id => exact .inr ⟨(step s (.closed id)).2.filterMap Effect.ptySize, e⟩
+  | tick ms => exact .inr ⟨(step s (.tick ms)).2.filterMap Effect.ptySize, e⟩
+  | observed obs => exact .inr ⟨(step s (.observed obs)).2.filterMap Effect.ptySize, e⟩
+  | checkpointFailed => exact .inr ⟨(step s .checkpointFailed).2.filterMap Effect.ptySize, e⟩
+  | notified d => exact .inr ⟨(step s (.notified d)).2.filterMap Effect.ptySize, e⟩
+
+end ScreenIsOutput
+
+/-- A write to the program's terminal is among effects exactly when its bytes are among what they
+write it. -/
+theorem Effect.writePty_mem {Plan : Type} {bytes : List UInt8} {effs : List (Effect Plan)} :
+    Effect.writePty bytes ∈ effs ↔ bytes ∈ effs.filterMap Effect.pty? := by
+  rw [List.mem_filterMap]
+  constructor
+  · intro mem
+    exact ⟨_, mem, rfl⟩
+  · rintro ⟨e, mem, he⟩
+    cases e with
+    | writePty b =>
+      cases he
+      exact mem
+    | _ => cases he
+
+/-- Effects that all write the program's terminal are the writes of what they write it. -/
+theorem Effect.of_pty {Plan : Type} :
+    ∀ {effs : List (Effect Plan)},
+      effs.all (·.pty?.isSome) = true → effs = (effs.filterMap Effect.pty?).map Effect.writePty
+  | [], _ => rfl
+  | e :: rest, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    have ih := Effect.of_pty h.2
+    cases e with
+    | writePty bytes => exact congrArg (Effect.writePty bytes :: ·) ih
+    | _ => simp [Effect.pty?] at h
+
+/-- No connection but `id` can type exactly when each other one is detached or watches. -/
+theorem Hears.others_eq_false {roster : List Client} {id : Nat} :
+    Hears.others roster id = false ↔
+      ∀ other ∈ roster, other.id ≠ id → (other.attached && other.mode == .writable) = false := by
+  simp only [Hears.others, List.any_eq_false]
+  refine forall_congr' fun other => imp_congr_right fun _ => ?_
+  by_cases hid : other.id = id
+  · simp [hid]
+  · have other_id : (other.id != id) = true := bne_iff_ne.mpr hid
+    simp [other_id, hid]
+
+namespace HearsExactly
+
+variable {V S W Plan : Type} {boot : V → List (String × String) → List (String × String) → S}
+  {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
+  {client? : S → Nat → Option Client} {roster : S → List Client} {screen : S → V}
+  {scanner : S → Terminal.Mediation.Scan} {modes : V → Terminal.Vt.Modes}
+  {mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V}
+  {feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg}
+
+/-- At every state the machine reaches, an event writes the program what `Hears.owed` gives. -/
+theorem at_state (h : HearsExactly boot load step client? roster screen scanner modes mediate feed)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (ev : Event) :
+    (step s ev).2.filterMap Effect.pty? =
+      Hears.owed feed mediate (modes (screen s)).focusEvents (client? s) (roster s)
+        (screen s, scanner s) ev := by
+  have k := (h o pre ev 0 []).1
+  rw [reached] at k
+  exact Option.some.inj k
+
+/-- At every state the machine reaches, a read of only input asks nothing but writes to the
+program's terminal. -/
+theorem typed_only
+    (h : HearsExactly boot load step client? roster screen scanner modes mediate feed)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    {id : Nat} {chunk : List UInt8} {c : Client} (hc : client? s id = some c)
+    (typed : Hears.typed feed c chunk = true) :
+    (step s (.bytes id chunk)).2.all (·.pty?.isSome) = true := by
+  have k := (h o pre (.bytes id chunk) id chunk).2
+  rw [reached] at k
+  simp only [Option.all_some, Bool.and_eq_true, hc] at k
+  simpa [typed] using k.2
+
+/-- **`step_input_exact`, which `program_hears_exactly` replaced**: at every state the machine
+reaches, a healthy read of only input from a connection that can type writes the program exactly
+that input, and asks nothing else. -/
+theorem input_exact
+    (h : HearsExactly boot load step client? roster screen scanner modes mediate feed)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    {id : Nat} {chunk : List UInt8} {c : Client} {dec : Wire.Decoder} {inputs : List (List UInt8)}
+    (hc : client? s id = some c) (typist : c.mode = .writable)
+    (read : feed c.decoder chunk = (dec, inputs.map Wire.Msg.input))
+    (healthy : dec.errored = false) :
+    (step s (.bytes id chunk)).2 = inputs.map Effect.writePty := by
+  have typed : Hears.typed feed c chunk = true := by simp [Hears.typed, read, healthy]
+  rw [Effect.of_pty (typed_only h reached hc typed), at_state h reached]
+  simp only [Hears.owed, hc, Option.elim_some, read, healthy, Bool.false_eq_true, ↓reduceIte]
+  congr 1
+  clear read
+  induction inputs with
+  | nil => rfl
+  | cons bytes rest ih =>
+    simp only [List.map_cons, Hears.msgs, ih]
+    simp [Rights.of, typist]
+
+/-- **`step_attach_focus`, which `program_hears_exactly` replaced**: at every state the machine
+reaches, a healthy read of one attach writes the program the focus-in report, and nothing else,
+exactly when the program asked for focus reports, the connection was not attached and asks to
+write, and no other connection can type. -/
+theorem attach_focus
+    (h : HearsExactly boot load step client? roster screen scanner modes mediate feed)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    {id : Nat} {chunk : List UInt8} {c : Client} {dec : Wire.Decoder} {mode : Mode}
+    {cols rows : UInt32} (hc : client? s id = some c)
+    (read : feed c.decoder chunk = (dec, [.attach mode cols rows])) (healthy : dec.errored = false)
+    (bytes : List UInt8) :
+    Effect.writePty bytes ∈ (step s (.bytes id chunk)).2 ↔
+      bytes = [0x1B, 0x5B, 0x49] ∧
+        (modes (screen s)).focusEvents = true ∧
+        c.attached = false ∧
+        mode = .writable ∧
+        ∀ other ∈ roster s,
+          other.id ≠ id → (other.attached && other.mode == .writable) = false := by
+  rw [Effect.writePty_mem, at_state h reached, ← Hears.others_eq_false]
+  simp only [Hears.owed, hc, Option.elim_some, read, healthy, Bool.false_eq_true, ↓reduceIte,
+    Hears.msgs, Rights.of]
+  cases c.attached <;> cases mode <;> cases (modes (screen s)).focusEvents <;>
+    cases Hears.others (roster s) id <;>
+    simp [focusIn]
+
+end HearsExactly
+
 end Linger.Session
+
+namespace Linger.Session.Buf
+
+/-- The pty-input queue's history: the input it `accepted`, the bytes it handed the kernel
+(`written`), and the queue, as capped offers and flushes move it. A flush hands the kernel the
+first `n` bytes of what the queue holds (`pending`), then drops them. -/
+inductive InputLife {B : Type} (empty : B) (offer : Nat → B → ByteArray → B × Bool)
+    (advance : B → Nat → B) (pending : B → ByteArray) (cap : Nat) :
+    ByteArray → ByteArray → B → Prop where
+  /-- The queue every session starts with: nothing accepted, nothing written. -/
+  | empty : InputLife empty offer advance pending cap .empty .empty empty
+  /-- An offer: its frame joins the accepted input unless the queue refused it. -/
+  |
+  offer (accepted written : ByteArray) (b : B) (more : ByteArray) :
+    InputLife empty offer advance pending cap accepted written b →
+      InputLife empty offer advance pending cap
+        (if (offer cap b more).2 then accepted else accepted ++ more) written (offer cap b more).1
+  /-- A flush of `n` bytes. -/
+  |
+  advance (accepted written : ByteArray) (b : B) (n : Nat) :
+    InputLife empty offer advance pending cap accepted written b →
+      InputLife empty offer advance pending cap accepted (written ++ (pending b).extract 0 n)
+        (advance b n)
+
+variable {B : Type} {empty : B} {offer enqueue : Nat → B → ByteArray → B × Bool}
+  {advance : B → Nat → B} {pending : B → ByteArray} {cap : Nat}
+
+/-- One more offer moves the queue's history as `run` moves it at an offer. -/
+theorem run_offer (ops : List Op) (frame : ByteArray) :
+    run empty offer advance pending cap (ops ++ [.offer frame]) =
+      ((offer cap (run empty offer advance pending cap ops).1 frame).1,
+        bif (offer cap (run empty offer advance pending cap ops).1 frame).2 then
+          (run empty offer advance pending cap ops).2.1
+        else (run empty offer advance pending cap ops).2.1 ++ frame,
+        (run empty offer advance pending cap ops).2.2) := by
+  simp only [run, List.foldl_append, List.foldl_cons, List.foldl_nil]
+
+/-- …and at a flush. -/
+theorem run_flush (ops : List Op) (n : Nat) :
+    run empty offer advance pending cap (ops ++ [.flush n]) =
+      (advance (run empty offer advance pending cap ops).1 n,
+        (run empty offer advance pending cap ops).2.1,
+        (run empty offer advance pending cap ops).2.2 ++
+          (pending (run empty offer advance pending cap ops).1).extract 0 n) := by
+  simp only [run, List.foldl_append, List.foldl_cons, List.foldl_nil]
+
+/-- One more offer moves a kept output queue as `kept` moves it at an offer. -/
+theorem kept_offer (ops : List Op) (frame : ByteArray) :
+    kept empty enqueue advance cap (ops ++ [.offer frame]) =
+      (kept empty enqueue advance cap ops).bind fun b =>
+        bif (enqueue cap b frame).2 then none else some (enqueue cap b frame).1 := by
+  simp only [kept, List.foldl_append, List.foldl_cons, List.foldl_nil]
+
+/-- …and at a flush. -/
+theorem kept_flush (ops : List Op) (n : Nat) :
+    kept empty enqueue advance cap (ops ++ [.flush n]) =
+      (kept empty enqueue advance cap ops).bind fun b => some (advance b n) := by
+  simp only [kept, List.foldl_append, List.foldl_cons, List.foldl_nil]
+
+/-- The run of any operations is a history of the queue. -/
+theorem run_life (ops : List Op) :
+    InputLife empty offer advance pending cap (run empty offer advance pending cap ops).2.1
+      (run empty offer advance pending cap ops).2.2
+      (run empty offer advance pending cap ops).1 := by
+  induction ops using snoc_induction with
+  | nil => exact .empty
+  | snoc ops op ih =>
+    cases op with
+    | offer frame =>
+      have life := InputLife.offer _ _ _ frame ih
+      simp only [run_offer, Bool.cond_eq_ite]
+      exact life
+    | flush n =>
+      simp only [run_flush]
+      exact InputLife.advance _ _ _ n ih
+
+/-- Every history of the queue is the run of some operations. -/
+theorem InputLife.runs {accepted written : ByteArray} {b : B}
+    (life : InputLife empty offer advance pending cap accepted written b) :
+    ∃ ops, run empty offer advance pending cap ops = (b, accepted, written) := by
+  induction life with
+  | empty => exact ⟨[], rfl⟩
+  | offer accepted written b more _ ih =>
+    obtain ⟨ops, hops⟩ := ih
+    exact ⟨ops ++ [.offer more], by simp only [run_offer, hops, Bool.cond_eq_ite]⟩
+  | advance accepted written b n _ ih =>
+    obtain ⟨ops, hops⟩ := ih
+    exact ⟨ops ++ [.flush n], by simp only [run_flush, hops]⟩
+
+/-- Every state the queue reaches is the queue some operations run to. -/
+theorem InputReach.runs {b : B} (reached : InputReach empty offer advance cap b) :
+    ∃ ops, (run empty offer advance pending cap ops).1 = b := by
+  induction reached with
+  | empty => exact ⟨[], rfl⟩
+  | offer b more _ ih =>
+    obtain ⟨ops, hops⟩ := ih
+    exact ⟨ops ++ [.offer more], by simp only [run_offer, hops]⟩
+  | advance b n _ ih =>
+    obtain ⟨ops, hops⟩ := ih
+    exact ⟨ops ++ [.flush n], by simp only [run_flush, hops]⟩
+
+/-- The queue any operations run to is one the queue reaches. -/
+theorem run_reach (ops : List Op) :
+    InputReach empty offer advance cap (run empty offer advance pending cap ops).1 := by
+  induction ops using snoc_induction with
+  | nil => exact .empty
+  | snoc ops op ih =>
+    cases op with
+    | offer frame =>
+      simp only [run_offer]
+      exact .offer _ frame ih
+    | flush n =>
+      simp only [run_flush]
+      exact .advance _ n ih
+
+/-- Every output queue the daemon keeps is one its appends that cut nobody and its flushes reach. -/
+theorem kept_reach (ops : List Op) :
+    ∀ b, kept empty enqueue advance cap ops = some b → OutputReach empty enqueue advance cap b := by
+  induction ops using snoc_induction with
+  | nil =>
+    intro b kept
+    cases kept
+    exact .empty
+  | snoc ops op ih =>
+    intro b hb
+    cases op with
+    | offer frame =>
+      rw [kept_offer] at hb
+      cases hk : kept empty enqueue advance cap ops with
+      | none =>
+        rw [hk] at hb
+        cases hb
+      | some q =>
+        rw [hk] at hb
+        cases cut : (enqueue cap q frame).2
+        · simp [cut] at hb
+          subst hb
+          exact .enqueue q frame (ih q hk) cut
+        · simp [cut] at hb
+    | flush n =>
+      rw [kept_flush] at hb
+      cases hk : kept empty enqueue advance cap ops with
+      | none =>
+        rw [hk] at hb
+        cases hb
+      | some q =>
+        rw [hk] at hb
+        cases hb
+        exact .advance q n (ih q hk)
+
+/-- **`input_exact`, which `queue_exact` replaced**: of any queue that meets `QueueExact` for a
+program that reads as the kernel delivers, every history hands the kernel bytes that, followed by
+those the queue holds, are the input it accepted, as the program reads them too, and the queue
+refuses a frame exactly when holding it would pass the cap. -/
+theorem QueueExact.input_exact {owed : B → Nat} {reads : Pty.Mode → ByteArray → ByteArray}
+    (h : QueueExact empty offer enqueue advance owed pending reads) (delivers : Pty.Delivers reads)
+    {accepted written : ByteArray} {b : B}
+    (life : InputLife empty offer advance pending cap accepted written b) :
+    written ++ pending b = accepted ∧
+      reads .raw written ++ pending b = accepted ∧
+      ∀ more, (offer cap b more).2 = true ↔ cap < owed b + more.size := by
+  obtain ⟨ops, hops⟩ := life.runs
+  have k := h cap ops
+  rw [hops] at k
+  have exact : reads .raw written ++ pending b = accepted := (k .empty).1
+  refine ⟨?_, exact, fun more => (k more).2.1⟩
+  rwa [delivers written] at exact
+
+/-- **`reachableIn_bound`, which `queue_exact` replaced**: of any queue that meets `QueueExact`,
+every state its capped offers and flushes reach owes at most the cap. -/
+theorem QueueExact.reachable_bound {owed : B → Nat} {reads : Pty.Mode → ByteArray → ByteArray}
+    (h : QueueExact empty offer enqueue advance owed pending reads) {b : B}
+    (reached : InputReach empty offer advance cap b) : owed b ≤ cap := by
+  obtain ⟨ops, hops⟩ := reached.runs (pending := pending)
+  have bound := (h cap ops .empty).2.2.2.1
+  rwa [hops] at bound
+
+end Linger.Session.Buf

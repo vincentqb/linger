@@ -405,40 +405,6 @@ theorem started_by_kept_rejects_rewritten :
   rw [Session.infoFields_started] at k
   simp [State.boot, Start.started, recordField, maxFields] at k
 
-theorem step_terminal_sources (s : State) (ev : Event) :
-    (∃ chunk, ev = .ptyOut chunk ∧ (Session.step s ev).1.terminal = s.terminal.feed chunk) ∨
-      ∃ sizes : List (Nat × Nat),
-        (Session.step s ev).1.terminal =
-          sizes.foldl (fun v (size : Nat × Nat) => v.resize size.1 size.2) s.terminal :=
-  Session.step_vt_sources s ev
-
-theorem step_terminal_sources_rejects_print :
-    ¬∀ (s : State) (ev : Event),
-        (∃ chunk,
-            ev = .ptyOut chunk ∧
-              ((fun (s : State) (_ : Event) =>
-                      (State.boot (s.terminal.feed [0x41]) [] [], ([] : List (Effect Replay.Plan))))
-                    s ev).1.terminal =
-                s.terminal.feed chunk) ∨
-          ∃ sizes : List (Nat × Nat),
-            ((fun (s : State) (_ : Event) =>
-                    (State.boot (s.terminal.feed [0x41]) [] [], ([] : List (Effect Replay.Plan))))
-                  s ev).1.terminal =
-              sizes.foldl (fun v (size : Nat × Nat) => v.resize size.1 size.2) s.terminal := by
-  intro h
-  obtain ⟨-, -, kept, -, -, -⟩ := Session.boot_observed (Vt.Vt.init 2 1) [] []
-  obtain ⟨-, -, printed, -, -, -⟩ :=
-    Session.boot_observed ((State.boot (Vt.Vt.init 2 1) [] []).terminal.feed [0x41]) [] []
-  rcases h (State.boot (Vt.Vt.init 2 1) [] []) (.tick 0) with ⟨_, ticked, -⟩ | ⟨sizes, resized⟩
-  · cases ticked
-  · change
-      (State.boot ((State.boot (Vt.Vt.init 2 1) [] []).terminal.feed [0x41]) [] []).terminal =
-        _ at resized
-    rw [printed, kept] at resized
-    have moved : ((Vt.Vt.init 2 1).feed [0x41]).cursorPos = (1, 0) := by decide +kernel
-    rw [resized, Session.foldl_resize_origin _ (by decide +kernel)] at moved
-    simp at moved
-
 theorem step_owned (s : State) (ev : Event) :
     (∀ chunk,
         ev = .ptyOut chunk →

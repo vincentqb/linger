@@ -10,7 +10,6 @@ public import Linger.Import.CoreCode.Resurrect
 public import Linger.Selector.CoreCode.Picker
 public import ExactJSON.Solution
 public import Linger.Session.CoreCode
-public import Linger.Session.CoreCode.Buf
 public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Claim
 public import Linger.Session.CoreCode.Driver
@@ -67,33 +66,10 @@ theorem step_attach_repaint_applies :
   ⟨_, 1, Wire.encode (.attach .writable 80 24), { id := 1 }, {}, .writable, 80, 24,
     Session.connected_client_witness.1, rfl, Session.feed_encode_fresh _ trivial⟩
 
-theorem step_input_exact_applies :
-    ∃ (s : Session.State) (id : Nat) (chunk : List UInt8) (c : Session.Client) (dec :
-      Session.Wire.Decoder) (inputs : List (List UInt8)) (_ : s.client? id = some c) (_ :
-      c.mode = Session.Mode.writable),
-      c.decoder.feed chunk = (dec, List.map Session.Wire.Msg.input inputs) :=
-  ⟨_, 1, Wire.encode (.input [0x61]), { id := 1 }, {}, [[0x61]], Session.connected_client_witness.1,
-    rfl, Session.feed_encode_fresh (.input [0x61]) (by simp [Wire.Msg.Fits, Wire.maxPayload])⟩
-
-theorem input_exact_applies :
-    ∃ (reads : Session.Pty.Mode → ByteArray → ByteArray) (_ : Session.Pty.Delivers reads) (cap :
-      Nat) (accepted : ByteArray) (written : ByteArray) (b : Session.Buf.Buf),
-      Session.Buf.InputLife Session.Buf.Buf.empty Session.Buf.bufOffer Session.Buf.bufAdvance
-        Session.Buf.writeFrom cap accepted written b :=
-  ⟨fun _ written => written, fun _ => rfl, 0, .empty, .empty, Buf.Buf.empty, .empty⟩
-
 theorem decode_encode_chunked_applies :
     ∃ (ms : List Session.Wire.Msg) (_ : ∀ (m : Session.Wire.Msg), m ∈ ms → m.Fits) (chunks :
       List (List UInt8)), chunks.flatten = List.flatMap Session.Wire.encode ms :=
   ⟨[], by simp, [], rfl⟩
-
-theorem step_attach_focus_applies :
-    ∃ (s : Session.State) (id : Nat) (chunk : List UInt8) (c : Session.Client) (dec :
-      Session.Wire.Decoder) (mode : Session.Mode) (cols : UInt32) (rows : UInt32) (_ :
-      s.client? id = some c),
-      c.decoder.feed chunk = (dec, [Session.Wire.Msg.attach mode cols rows]) :=
-  ⟨_, 1, Wire.encode (.attach .readOnly 80 24), { id := 1 }, {}, .readOnly, 80, 24,
-    Session.connected_client_witness.1, Session.feed_encode_fresh _ trivial⟩
 
 theorem one_owner_applies :
     ∃ (grant : Session.Claim.State → Nat → Nat → Bool) (_ : Session.Claim.Exclusive grant) (s :
@@ -335,11 +311,6 @@ theorem run_total_safe_applies :
         rw [scanner]; trivial⟩,
       by
       rw [wide]; exact .init 80 24⟩
-
-theorem reachableIn_bound_applies :
-    ∃ (cap : Nat) (b : Session.Buf.Buf),
-      Session.Buf.InputReach Session.Buf.Buf.empty Session.Buf.bufOffer Session.Buf.bufAdvance cap
-        b := ⟨0, Buf.Buf.empty, .empty⟩
 
 theorem handoff_carries_applies :
     ∃ (s : Session.State) (_ : Session.Handoff.World) (_ :

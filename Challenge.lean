@@ -488,64 +488,61 @@ theorem step_output_delivered_rejects_drop :
               ∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536 := by
   sorry
 
-theorem step_input_exact (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {inputs : List (List UInt8)} (hc : s.client? id = some c)
-    (typist : c.mode = .writable) (read : c.decoder.feed chunk = (dec, inputs.map Wire.Msg.input))
-    (healthy : dec.errored = false) :
-    (Session.step s (.bytes id chunk)).2 = inputs.map Effect.writePty := by sorry
-
-@[kills step_input_exact]
-theorem step_input_exact_rejects_drop :
-    ¬∀ (s : State) (id : Nat) (chunk : List UInt8) {c : Client} {dec : Wire.Decoder}
-        {inputs : List (List UInt8)},
-        s.client? id = some c →
-          c.mode = .writable →
-          c.decoder.feed chunk = (dec, inputs.map Wire.Msg.input) →
-          dec.errored = false →
-          ((fun (s : State) (_ : Event) => (s, ([] : List (Effect Replay.Plan)))) s
-                (.bytes id chunk)).2 =
-            inputs.map Effect.writePty := by
+theorem screen_is_output :
+    ScreenIsOutput State.boot Handoff.load Session.step State.terminal State.scanner Vt.Vt.feed
+      Vt.Vt.resize Mediation.feed := by
   sorry
 
-@[witness step_input_exact]
-theorem step_input_exact_applies :
-    ∃ (s : Session.State) (id : Nat) (chunk : List UInt8) (c : Session.Client) (dec :
-      Session.Wire.Decoder) (inputs : List (List UInt8)) (_ : s.client? id = some c) (_ :
-      c.mode = Session.Mode.writable),
-      c.decoder.feed chunk = (dec, List.map Session.Wire.Msg.input inputs) := by
+@[kills screen_is_output]
+theorem screen_is_output_rejects_muted :
+    ¬ScreenIsOutput State.boot Handoff.load (mutesScreen Session.step) State.terminal State.scanner
+        Vt.Vt.feed Vt.Vt.resize Mediation.feed := by
   sorry
 
-theorem input_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads)
-    {cap : Nat} {accepted written : ByteArray} {b : Buf.Buf}
-    (life :
-      Buf.InputLife Buf.Buf.empty Buf.bufOffer Buf.bufAdvance Buf.writeFrom cap accepted written
-        b) :
-    written ++ Buf.writeFrom b = accepted ∧
-      reads .raw written ++ Buf.writeFrom b = accepted ∧
-      ∀ more, (Buf.bufOffer cap b more).2 = true ↔ cap < Buf.owedLen b + more.size := by
+theorem program_hears_exactly :
+    HearsExactly State.boot Handoff.load Session.step State.client? State.roster State.terminal
+      State.scanner Vt.Vt.getModes Mediation.feed Wire.Decoder.feed := by
   sorry
 
-@[kills input_exact]
-theorem input_exact_rejects_lost :
+@[kills program_hears_exactly]
+theorem program_hears_exactly_rejects_raw :
+    ¬HearsExactly State.boot Handoff.load (forwardsRaw Session.step) State.client? State.roster
+        State.terminal State.scanner Vt.Vt.getModes Mediation.feed Wire.Decoder.feed := by
+  sorry
+
+@[kills program_hears_exactly]
+theorem program_hears_exactly_rejects_unanswered :
+    ¬HearsExactly State.boot Handoff.load (unanswering Session.step) State.client? State.roster
+        State.terminal State.scanner Vt.Vt.getModes Mediation.feed Wire.Decoder.feed := by
+  sorry
+
+theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
+    Buf.QueueExact Buf.Buf.empty Buf.bufOffer Buf.bufEnqueue Buf.bufAdvance Buf.owedLen
+      Buf.writeFrom reads := by
+  sorry
+
+@[kills queue_exact]
+theorem queue_exact_rejects_prefix :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
         Pty.Delivers reads →
-          ∀ {cap : Nat} {accepted written : ByteArray} {b : Buf.Buf},
-            Buf.InputLife Buf.Buf.empty (fun (_ : Nat) (b : Buf.Buf) (_ : ByteArray) => (b, false))
-                Buf.bufAdvance Buf.writeFrom cap accepted written b →
-              written ++ Buf.writeFrom b = accepted ∧
-                reads .raw written ++ Buf.writeFrom b = accepted ∧
-                ∀ more,
-                  ((fun (_ : Nat) (b : Buf.Buf) (_ : ByteArray) => (b, false)) cap b more).2 =
-                      true ↔
-                    cap < Buf.owedLen b + more.size := by
+          Buf.QueueExact Buf.Buf.empty (Buf.keepsPrefix Buf.bufOffer Buf.owedLen) Buf.bufEnqueue
+            Buf.bufAdvance Buf.owedLen Buf.writeFrom reads := by
   sorry
 
-@[witness input_exact]
-theorem input_exact_applies :
-    ∃ (reads : Session.Pty.Mode → ByteArray → ByteArray) (_ : Session.Pty.Delivers reads) (cap :
-      Nat) (accepted : ByteArray) (written : ByteArray) (b : Session.Buf.Buf),
-      Session.Buf.InputLife Session.Buf.Buf.empty Session.Buf.bufOffer Session.Buf.bufAdvance
-        Session.Buf.writeFrom cap accepted written b := by
+@[kills queue_exact]
+theorem queue_exact_rejects_refusing :
+    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
+        Pty.Delivers reads →
+          Buf.QueueExact Buf.Buf.empty Buf.refusesAll Buf.bufEnqueue Buf.bufAdvance Buf.owedLen
+            Buf.writeFrom reads := by
+  sorry
+
+@[kills queue_exact]
+theorem queue_exact_rejects_uncut :
+    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
+        Pty.Delivers reads →
+          Buf.QueueExact Buf.Buf.empty Buf.bufOffer (Buf.uncut Buf.bufEnqueue) Buf.bufAdvance
+            Buf.owedLen Buf.writeFrom reads := by
   sorry
 
 theorem decode_encode_chunked (ms : List Wire.Msg) (fits : ∀ m ∈ ms, m.Fits)
@@ -580,75 +577,6 @@ theorem inputFrames_exact_rejects_one :
           (fun (bytes : List UInt8) => [Wire.Msg.input bytes]) bytes = chunks.map Wire.Msg.input ∧
             chunks.flatten = bytes ∧
             ∀ m ∈ (fun (bytes : List UInt8) => [Wire.Msg.input bytes]) bytes, m.Fits := by
-  sorry
-
-theorem step_attach_focus (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {mode : Mode} {cols rows : UInt32} (hc : s.client? id = some c)
-    (read : c.decoder.feed chunk = (dec, [.attach mode cols rows])) (healthy : dec.errored = false)
-    (bytes : List UInt8) :
-    Effect.writePty bytes ∈ (Session.step s (.bytes id chunk)).2 ↔
-      bytes = [0x1B, 0x5B, 0x49] ∧
-        s.terminal.getModes.focusEvents = true ∧
-        c.attached = false ∧
-        mode = .writable ∧
-        ∀ other ∈ s.roster,
-          other.id ≠ id → (other.attached && other.mode == .writable) = false := by
-  sorry
-
-@[kills step_attach_focus]
-theorem step_attach_focus_rejects_eager :
-    ¬∀ (s : State) (id : Nat) (chunk : List UInt8) {c : Client} {dec : Wire.Decoder} {mode : Mode}
-        {cols rows : UInt32},
-        s.client? id = some c →
-          c.decoder.feed chunk = (dec, [.attach mode cols rows]) →
-          dec.errored = false →
-          ∀ (bytes : List UInt8),
-            Effect.writePty bytes ∈
-                ((fun (s : State) (_ : Event) =>
-                      (s, ([.writePty [0x1B, 0x5B, 0x49]] : List (Effect Replay.Plan))))
-                    s (.bytes id chunk)).2 ↔
-              bytes = [0x1B, 0x5B, 0x49] ∧
-                s.terminal.getModes.focusEvents = true ∧
-                c.attached = false ∧
-                mode = .writable ∧
-                ∀ other ∈ s.roster,
-                  other.id ≠ id → (other.attached && other.mode == .writable) = false := by
-  sorry
-
-@[witness step_attach_focus]
-theorem step_attach_focus_applies :
-    ∃ (s : Session.State) (id : Nat) (chunk : List UInt8) (c : Session.Client) (dec :
-      Session.Wire.Decoder) (mode : Session.Mode) (cols : UInt32) (rows : UInt32) (_ :
-      s.client? id = some c),
-      c.decoder.feed chunk = (dec, [Session.Wire.Msg.attach mode cols rows]) := by
-  sorry
-
-theorem step_closed_focus (s : State) (id : Nat) (bytes : List UInt8) :
-    Effect.writePty bytes ∈ (Session.step s (.closed id)).2 ↔
-      bytes = [0x1B, 0x5B, 0x4F] ∧
-        s.terminal.getModes.focusEvents = true ∧
-        (s.client? id).any (·.mode == .writable) = true ∧
-        s.roster.any (fun c => c.attached && c.mode == .writable) = true ∧
-        (Session.step s (.closed id)).1.roster.any (fun c => c.attached && c.mode == .writable) =
-          false := by
-  sorry
-
-@[kills step_closed_focus]
-theorem step_closed_focus_rejects_eager :
-    ¬∀ (s : State) (id : Nat) (bytes : List UInt8),
-        Effect.writePty bytes ∈
-            ((fun (s : State) (_ : Event) =>
-                  (s, ([.writePty [0x1B, 0x5B, 0x4F]] : List (Effect Replay.Plan))))
-                s (.closed id)).2 ↔
-          bytes = [0x1B, 0x5B, 0x4F] ∧
-            s.terminal.getModes.focusEvents = true ∧
-            (s.client? id).any (·.mode == .writable) = true ∧
-            s.roster.any (fun c => c.attached && c.mode == .writable) = true ∧
-            ((fun (s : State) (_ : Event) =>
-                      (s, ([.writePty [0x1B, 0x5B, 0x4F]] : List (Effect Replay.Plan))))
-                    s (.closed id)).1.roster.any
-                (fun c => c.attached && c.mode == .writable) =
-              false := by
   sorry
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant)
@@ -908,29 +836,6 @@ theorem started_by_kept_rejects_rewritten :
                       evs').1).lookup
               "started_by" =
             some starter := by
-  sorry
-
-theorem step_terminal_sources (s : State) (ev : Event) :
-    (∃ chunk, ev = .ptyOut chunk ∧ (Session.step s ev).1.terminal = s.terminal.feed chunk) ∨
-      ∃ sizes : List (Nat × Nat),
-        (Session.step s ev).1.terminal =
-          sizes.foldl (fun v (size : Nat × Nat) => v.resize size.1 size.2) s.terminal := by
-  sorry
-
-@[kills step_terminal_sources]
-theorem step_terminal_sources_rejects_print :
-    ¬∀ (s : State) (ev : Event),
-        (∃ chunk,
-            ev = .ptyOut chunk ∧
-              ((fun (s : State) (_ : Event) =>
-                      (State.boot (s.terminal.feed [0x41]) [] [], ([] : List (Effect Replay.Plan))))
-                    s ev).1.terminal =
-                s.terminal.feed chunk) ∨
-          ∃ sizes : List (Nat × Nat),
-            ((fun (s : State) (_ : Event) =>
-                    (State.boot (s.terminal.feed [0x41]) [] [], ([] : List (Effect Replay.Plan))))
-                  s ev).1.terminal =
-              sizes.foldl (fun v (size : Nat × Nat) => v.resize size.1 size.2) s.terminal := by
   sorry
 
 theorem step_owned (s : State) (ev : Event) :
@@ -3668,23 +3573,6 @@ theorem locks_named_rejects_kept :
             ∀ held ∈ ((fun (records : Session.Records) (_ : String) => records) records name).locks,
               ((fun (records : Session.Records) (_ : String) => records) records name).holds held =
                 true := by
-  sorry
-
-theorem reachableIn_bound {cap : Nat} {b : Buf.Buf}
-    (h : Buf.InputReach Buf.Buf.empty Buf.bufOffer Buf.bufAdvance cap b) : Buf.owedLen b ≤ cap := by
-  sorry
-
-@[kills reachableIn_bound]
-theorem reachableIn_bound_rejects_append :
-    ¬∀ {cap : Nat} {b : Buf.Buf},
-        Buf.InputReach Buf.Buf.empty Buf.bufEnqueue Buf.bufAdvance cap b → Buf.owedLen b ≤ cap := by
-  sorry
-
-@[witness reachableIn_bound]
-theorem reachableIn_bound_applies :
-    ∃ (cap : Nat) (b : Session.Buf.Buf),
-      Session.Buf.InputReach Session.Buf.Buf.empty Session.Buf.bufOffer Session.Buf.bufAdvance cap
-        b := by
   sorry
 
 theorem step_bytes_one_reply (s : State) (id : Nat) (chunk : List UInt8) :

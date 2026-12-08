@@ -16,10 +16,11 @@ which messages fit a frame or look at the session, and what a decoder reads from
 a chunked stream, the bounds a state
 keeps, the events a session handles when every effect succeeds, where the state a daemon runs
 comes from and the states it reaches, what a session does as an event ends it, what a connection
-may do after its messages and the sizes a read owes the pty, the reachable
-states of the daemon's byte queues, and a model of how daemons and offline readers claim a session's
-resources, and the names that lead to sessions' IDs; and the wrong transition, decision,
-drivers, renames, start and resolution the kills put in place of the program's. Bodies are exposed: each definition here is its own specification. What the headlines
+may do after its messages and the sizes a read owes the pty, what changes the screen and what
+reaches the program, the reachable states and histories of the daemon's byte queues, and a model
+of how daemons and offline readers claim a session's resources, and the names that lead to
+sessions' IDs; and the wrong transitions, decision, drivers, queues, renames, start and
+resolution the kills put in place of the program's. Bodies are exposed: each definition here is its own specification. What the headlines
 assume of the world, the effect executor's answers among it, is in `Linger.Session.WorldSpec`. -/
 
 namespace Linger.Session
@@ -986,6 +987,10 @@ def Effect.exits {Plan : Type} : Effect Plan → Bool
 @[expose]
 def focusOut : List UInt8 := [0x1B, 0x5B, 0x4F]
 
+/-- xterm's report that the terminal gained focus: `CSI I`. -/
+@[expose]
+def focusIn : List UInt8 := [0x1B, 0x5B, 0x49]
+
 /-- Whether an effect is one a connection's close may ask: a save of the checkpoint, or the report
 that the terminal lost focus (`focusOut`), owed to a program that asked for focus reports once the
 last connection that could type is gone. -/
@@ -1464,6 +1469,178 @@ def watchesUnsized {S : Type} (client? : S → Nat → Option Client) (s : S) (i
   (client? s id).map fun c =>
     { c with mode := if c.cols = 0 ∨ c.rows = 0 then .readOnly else c.mode }
 
+/-! ## What reaches the screen and the program -/
+
+/-- The bytes an effect writes the program's terminal, if it writes it. -/
+@[expose]
+def Effect.pty? {Plan : Type} : Effect Plan → Option (List UInt8)
+  | .writePty bytes => some bytes
+  | _ => none
+
+/-- Whether the writes to the program's terminal among effects lead them: none follows an effect
+of another kind. -/
+@[expose]
+def Effect.ptyLeads {Plan : Type} (effs : List (Effect Plan)) : Bool :=
+  (effs.dropWhile (·.pty?.isSome)).all (·.pty?.isNone)
+
+/-- **The screen and the scanner after an event**, from the screen and the scanner `m` before it:
+a chunk of the program's output feeds the screen (`feed`) and moves the scanner as the mediation
+`mediate` does; an ending returns the scanner to ground and keeps the screen; any other event
+keeps the scanner and resizes the screen (`resize`) at each size the event's effects `effs` ask
+the pty, in order. -/
+@[expose]
+def Mediated.after {V Plan : Type} (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
+    (m : V × Terminal.Mediation.Scan) (effs : List (Effect Plan)) :
+    Event → V × Terminal.Mediation.Scan
+  | .ptyOut chunk => (feed m.1 chunk, (mediate m.1 m.2 chunk).scan)
+  | .childExited _ | .stopped _ | .signal _ => (m.1, .ground)
+  | _ => ((effs.filterMap Effect.ptySize).foldl (fun v size => resize v size.1 size.2) m.1, m.2)
+
+/-- **The screen is the program's output** (`screen_is_output`), of a machine, how it boots, how
+it loads a handoff and its transition, whose screen and scanner `screen` and `scanner` observe:
+from every origin, each event leaves the screen and the scanner as `Mediated.after` gives them
+from those before it, through the terminal's `feed` and `resize` and the mediation `mediate`; and
+a boot starts from its terminal, with the scanner at ground. So the screen is the start's, fed
+every chunk the program wrote and resized at every pty resize, in order, and nothing else changes
+it; an ending changes the scanner alone. -/
+@[expose, reducible]
+def ScreenIsOutput {V S W Plan : Type}
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
+    (screen : S → V) (scanner : S → Terminal.Mediation.Scan) (feed : V → List UInt8 → V)
+    (resize : V → Nat → Nat → V)
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V) : Prop :=
+  (∀ (o : Origin V) (pre : List Event) (ev : Event),
+      (reach boot load step o (pre ++ [ev])).map (fun s => (screen s, scanner s)) =
+        (reach boot load step o pre).map fun s =>
+          Mediated.after feed resize mediate (screen s, scanner s) (step s ev).2 ev) ∧
+    ∀ (vt : V) (fields metadata : List (String × String)),
+      screen (boot vt fields metadata) = vt ∧ scanner (boot vt fields metadata) = .ground
+
+/-- A wrong transition: `step`, which on each chunk of output asks the effects `step` asks and
+keeps the state as it was, as a daemon that sent the output to its clients and never fed its
+screen would. The headline that the screen is the program's output is shown to reject it. -/
+@[expose]
+def mutesScreen {S F : Type} (step : S → Event → S × List F) (s : S) : Event → S × List F
+  | .ptyOut chunk => (s, (step s (.ptyOut chunk)).2)
+  | ev => step s ev
+
+/-- Whether a connection other than `id`, among the records `roster`, can type: it is attached
+and writable. -/
+@[expose]
+def Hears.others (roster : List Client) (id : Nat) : Bool :=
+  roster.any fun c => c.id != id && c.attached && c.mode == .writable
+
+/-- The focus report owed as the connection whose record is `c` leaves, to a program that asked
+for focus reports (`events`), when `others` says whether another connection can type: `focusOut`
+when it was the last that could. -/
+@[expose]
+def Hears.left (events others : Bool) (c : Client) : List (List UInt8) :=
+  if events && !others && c.attached && c.mode == .writable then [focusOut] else []
+
+/-- **What a read's messages write the program**, read in order from the rights `r` of the
+connection that sent them, to a program that asked for focus reports when `events` says, when
+`others` says whether another connection can type: the bytes of each input message from a
+connection that is no watcher; `focusIn` when an attach of a connection not yet attached, asking
+to write, makes it the first that can; and nothing after a message that ends what its read does,
+a kill from a connection that is no watcher or a `detachAll` from an attached one
+(`Rights.read`). -/
+@[expose]
+def Hears.msgs (events others : Bool) : Rights → List Wire.Msg → List (List UInt8)
+  | _, [] => []
+  | r, .input bytes :: rest =>
+    (if r.mode == .readOnly then [] else [bytes]) ++ Hears.msgs events others r rest
+  | r, .attach asked _ _ :: rest =>
+    if r.attached then Hears.msgs events others r rest
+    else
+      (if events && !others && asked == .writable then [focusIn] else []) ++
+        Hears.msgs events others ⟨true, asked⟩ rest
+  | r, .kill :: rest => if r.mode == .readOnly then Hears.msgs events others r rest else []
+  | r, .detachAll :: rest =>
+    if r.mode == .readOnly || !r.attached then Hears.msgs events others r rest else []
+  | r, _ :: rest => Hears.msgs events others r rest
+
+/-- Whether a read `chunk` from the connection `c` holds only input: its frames decode, through
+`feed` from the connection's decoder, without failing, and every message it decodes is an
+`input`. -/
+@[expose]
+def Hears.typed (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) (c : Client)
+    (chunk : List UInt8) : Bool :=
+  !(feed c.decoder chunk).1.errored &&
+    (feed c.decoder chunk).2.all fun
+      | .input _ => true
+      | _ => false
+
+/-- **What the program is owed at an event**, in order, at a state whose records `client?` finds
+and whose connections are `roster`, whose program asked for focus reports when `events` says, and
+whose screen and scanner are `m`: at a read from a connection the state holds a record of, what
+its messages write (`Hears.msgs`), read through `feed` from its record's decoder, or the report
+it owes as it leaves (`Hears.left`) when its frames fail to decode, since the session then closes
+it; at a connection's close, the report it owes as it leaves; at a chunk of output, in one write,
+the answers the mediation `mediate` gives to the queries in it, if any; and nothing at any other
+event. -/
+@[expose]
+def Hears.owed {V : Type} (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
+    (events : Bool) (client? : Nat → Option Client) (roster : List Client)
+    (m : V × Terminal.Mediation.Scan) : Event → List (List UInt8)
+  | .bytes id chunk =>
+    (client? id).elim [] fun c =>
+      if (feed c.decoder chunk).1.errored then Hears.left events (Hears.others roster id) c
+      else Hears.msgs events (Hears.others roster id) (Rights.of c) (feed c.decoder chunk).2
+  | .closed id => (client? id).elim [] (Hears.left events (Hears.others roster id))
+  | .ptyOut chunk =>
+    if (mediate m.1 m.2 chunk).replies.isEmpty then [] else [(mediate m.1 m.2 chunk).replies]
+  | _ => []
+
+/-- **The program hears exactly its input, its focus reports and its answers**
+(`program_hears_exactly`), of a machine, how it boots, how it loads a handoff and its transition,
+whose records `client?` finds and whose connections are `roster`, and whose screen, scanner and
+terminal modes `screen`, `scanner` and `modes` observe, with the mediation `mediate` and the frame
+decoder `feed`: at every state the machine reaches, each event writes the program's terminal
+exactly what `Hears.owed` gives; a chunk of output asks those writes before any other effect
+(`Effect.ptyLeads`); and a read of only input (`Hears.typed`) asks nothing but writes to the
+program's terminal. -/
+@[expose, reducible]
+def HearsExactly {V S W Plan : Type}
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
+    (client? : S → Nat → Option Client) (roster : S → List Client) (screen : S → V)
+    (scanner : S → Terminal.Mediation.Scan) (modes : V → Terminal.Vt.Modes)
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
+    (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) : Prop :=
+  ∀ (o : Origin V) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
+    (reach boot load step o pre).map (fun s => (step s ev).2.filterMap Effect.pty?) =
+        (reach boot load step o pre).map
+          (fun s =>
+            Hears.owed feed mediate (modes (screen s)).focusEvents (client? s) (roster s)
+              (screen s, scanner s) ev) ∧
+      (reach boot load step o pre).all
+          (fun s =>
+            Effect.ptyLeads (step s (.ptyOut chunk)).2 &&
+              (client? s id).all fun c =>
+                !Hears.typed feed c chunk || (step s (.bytes id chunk)).2.all (·.pty?.isSome)) =
+        true
+
+/-- A wrong transition: `step`, which writes the program every read's bytes as they come, as a
+daemon that skipped framing and authority would. The headline that the program hears exactly
+its input, its focus reports and its answers is shown to reject it. -/
+@[expose]
+def forwardsRaw {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .bytes id chunk => ((step s (.bytes id chunk)).1, [.writePty chunk])
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which drops what it writes the program at each chunk of output,
+as a daemon that never answered its program's queries would. The headline that the program hears
+exactly its input, its focus reports and its answers is shown to reject it. -/
+@[expose]
+def unanswering {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .ptyOut chunk => ((step s (.ptyOut chunk)).1, (step s (.ptyOut chunk)).2.filter (·.pty?.isNone))
+  | ev => step s ev
+
 /-- The session bounds, read through a state's client roster, record fields and pty scanner: the
 roster and the fields within their caps, every client's frame decoder healthy and
 holding at most one frame, and the scanner within its caps. -/
@@ -1897,7 +2074,7 @@ def header (v : Nat) : List UInt8 := magic ++ [UInt8.ofNat v]
 
 end Linger.Session.Handoff
 
-/-! ## Reachable queue states
+/-! ## The daemon's byte queues
 
 A queue starts empty and moves only through the given operations, so each predicate covers
 every queue a plain importer can hold when the queue type is sealed. -/
@@ -1937,26 +2114,85 @@ inductive OutputReach {B : Type} (empty : B) (enqueue : Nat → B → ByteArray 
   advance (b : B) (n : Nat) :
     OutputReach empty enqueue advance cap b → OutputReach empty enqueue advance cap (advance b n)
 
-/-- The pty-input queue's history: the input it `accepted`, the bytes it handed the kernel
-(`written`), and the queue, as capped offers and flushes move it. A flush hands the kernel the
-first `n` bytes of what the queue holds (`pending`), then drops them. -/
-inductive InputLife {B : Type} (empty : B) (offer : Nat → B → ByteArray → B × Bool)
-    (advance : B → Nat → B) (pending : B → ByteArray) (cap : Nat) :
-    ByteArray → ByteArray → B → Prop where
-  /-- The queue every session starts with: nothing accepted, nothing written. -/
-  | empty : InputLife empty offer advance pending cap .empty .empty empty
-  /-- An offer: its frame joins the accepted input unless the queue refused it. -/
-  |
-  offer (accepted written : ByteArray) (b : B) (more : ByteArray) :
-    InputLife empty offer advance pending cap accepted written b →
-      InputLife empty offer advance pending cap
-        (if (offer cap b more).2 then accepted else accepted ++ more) written (offer cap b more).1
-  /-- A flush of `n` bytes. -/
-  |
-  advance (accepted written : ByteArray) (b : B) (n : Nat) :
-    InputLife empty offer advance pending cap accepted written b →
-      InputLife empty offer advance pending cap accepted (written ++ (pending b).extract 0 n)
-        (advance b n)
+/-- One operation on a byte queue: an offer of a frame, or a flush of `n` bytes. -/
+inductive Op where
+  /-- An offer of a frame, which a capped queue may refuse. -/
+  | offer (frame : ByteArray)
+  /-- A flush that hands the kernel the first `n` bytes the queue holds. -/
+  | flush (n : Nat)
+
+/-- **The pty-input queue's history after operations** `ops`, from `empty`, under the cap `cap`:
+the queue, the input it accepted and the bytes it handed the kernel. An offer moves the queue as
+`offer` does, and its frame joins the accepted input unless the queue refused it; a flush of `n`
+bytes hands the kernel the first `n` bytes the queue holds (`pending`), then drops them
+(`advance`). -/
+@[expose]
+def run {B : Type} (empty : B) (offer : Nat → B → ByteArray → B × Bool) (advance : B → Nat → B)
+    (pending : B → ByteArray) (cap : Nat) (ops : List Op) : B × ByteArray × ByteArray :=
+  ops.foldl
+    (fun h op =>
+      match op with
+      | .offer frame =>
+        ((offer cap h.1 frame).1, bif (offer cap h.1 frame).2 then h.2.1 else h.2.1 ++ frame, h.2.2)
+      | .flush n => (advance h.1 n, h.2.1, h.2.2 ++ (pending h.1).extract 0 n))
+    (empty, .empty, .empty)
+
+/-- **A client's output queue after operations** `ops`, from `empty`, under the cap `cap`, while
+the daemon keeps it: an offer appends its frame as `enqueue` does, and one that reports the cap
+passed cuts the client, whose queue the daemon drops (none); a flush drops the bytes written
+(`advance`). -/
+@[expose]
+def kept {B : Type} (empty : B) (enqueue : Nat → B → ByteArray → B × Bool) (advance : B → Nat → B)
+    (cap : Nat) (ops : List Op) : Option B :=
+  ops.foldl
+    (fun q op =>
+      q.bind fun b =>
+        match op with
+        | .offer frame => bif (enqueue cap b frame).2 then none else some (enqueue cap b frame).1
+        | .flush n => some (advance b n))
+    (some empty)
+
+/-- **The program reads exactly the input its queue accepted** (`queue_exact`), of a pty-input
+queue and a client's output queue, which start `empty`, take capped offers (`offer`) and appends
+(`enqueue`), flush (`advance`), and owe (`owed`) and hold (`pending`) bytes, to a program that
+reads the bytes it is written as `reads` delivers them: after any operations under any cap, the
+bytes the queue handed the kernel, as a raw program reads them, followed by those it holds, are
+the input it accepted (`run`), so it accepts or refuses each frame whole; it refuses a frame
+exactly when holding it would pass the cap; it owes what it holds, never more than the cap; and an
+output queue the daemon keeps (`kept`) owes at most the cap. -/
+@[expose, reducible]
+def QueueExact {B : Type} (empty : B) (offer enqueue : Nat → B → ByteArray → B × Bool)
+    (advance : B → Nat → B) (owed : B → Nat) (pending : B → ByteArray)
+    (reads : Pty.Mode → ByteArray → ByteArray) : Prop :=
+  ∀ (cap : Nat) (ops : List Op) (frame : ByteArray),
+    reads .raw (run empty offer advance pending cap ops).2.2 ++
+          pending (run empty offer advance pending cap ops).1 =
+        (run empty offer advance pending cap ops).2.1 ∧
+      ((offer cap (run empty offer advance pending cap ops).1 frame).2 = true ↔
+        cap < owed (run empty offer advance pending cap ops).1 + frame.size) ∧
+      owed (run empty offer advance pending cap ops).1 =
+        (pending (run empty offer advance pending cap ops).1).size ∧
+      owed (run empty offer advance pending cap ops).1 ≤ cap ∧
+      (kept empty enqueue advance cap ops).all (owed · ≤ cap) = true
+
+/-- A wrong offer: `offer` of only the part of a frame that fits under the cap, given what the
+queue owes (`owed`), as a queue that cut a paste short would. The headline that the program reads
+exactly the input its queue accepted is shown to reject it. -/
+@[expose]
+def keepsPrefix {B : Type} (offer : Nat → B → ByteArray → B × Bool) (owed : B → Nat) (cap : Nat)
+    (b : B) (frame : ByteArray) : B × Bool := offer cap b (frame.extract 0 (cap - owed b))
+
+/-- A wrong offer, which refuses every frame. The headline that the program reads exactly the
+input its queue accepted is shown to reject it. -/
+@[expose]
+def refusesAll {B : Type} (_ : Nat) (b : B) (_ : ByteArray) : B × Bool := (b, true)
+
+/-- A wrong append: `enqueue`, which never reports the cap passed, as a queue that never cut a
+slow client would. The headline that the program reads exactly the input its queue accepted is
+shown to reject it. -/
+@[expose]
+def uncut {B : Type} (enqueue : Nat → B → ByteArray → B × Bool) (cap : Nat) (b : B)
+    (frame : ByteArray) : B × Bool := ((enqueue cap b frame).1, false)
 
 end Linger.Session.Buf
 

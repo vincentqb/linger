@@ -2,7 +2,6 @@ module
 
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Session.CoreCode
-public import Linger.Session.CoreCode.Buf
 public import Linger.Session.CoreCode.Claim
 public import Linger.Session.CoreSpec
 public import Terminal.CoreCode.Replay
@@ -104,21 +103,6 @@ theorem locks_named_rejects_kept :
     (h { sockets := [], checkpoints := [], endings := [], locks := ["a"] } "a" (by simp)).2.2.2.2.2
       "a" (by simp)
   simp [Session.Records.holds] at this
-
-theorem reachableIn_bound {cap : Nat} {b : Buf.Buf}
-    (h : Buf.InputReach Buf.Buf.empty Buf.bufOffer Buf.bufAdvance cap b) : Buf.owedLen b ≤ cap :=
-  Buf.reachableIn_bound h
-
-theorem reachableIn_bound_rejects_append :
-    ¬∀ {cap : Nat} {b : Buf.Buf},
-        Buf.InputReach Buf.Buf.empty Buf.bufEnqueue Buf.bufAdvance cap b → Buf.owedLen b ≤ cap := by
-  intro h
-  have owed :=
-    @h 0 (Buf.bufEnqueue 0 Buf.Buf.empty (ByteArray.mk #[0])).1
-      (.offer Buf.Buf.empty (ByteArray.mk #[0]) .empty)
-  obtain ⟨empty, -, -, -, appended, -⟩ := Buf.buf_observed 0 0 Buf.Buf.empty (ByteArray.mk #[0])
-  rw [appended, empty] at owed
-  exact absurd owed (by decide)
 
 theorem step_bytes_one_reply (s : State) (id : Nat) (chunk : List UInt8) :
     ((Session.step s (.bytes id chunk)).2.all (!·.rendered) ∨
