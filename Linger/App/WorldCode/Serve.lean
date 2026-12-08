@@ -7,7 +7,6 @@ import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Peer
 import Linger.Session.CoreCode
 import Linger.Session.CoreCode.Wire
-import Linger.Session.WorldCode.Client
 import Terminal.CoreCode.Vt
 import Terminal.CoreCode.Replay
 import Os.WorldCode

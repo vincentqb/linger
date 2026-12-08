@@ -6,8 +6,9 @@ public import Linger.Target.CoreCode.Remote
 import all Linger.Selector.CoreCode.Picker
 import all Linger.Display.CoreCode.Listing
 import all Linger.Target.CoreCode.Remote
-public import Linger.Display.Proofs.Record
-public import ExactJSON.Solution
+import Linger.Display.Proofs.Record
+import ExactJSON.Lawful
+import ExactJSON.TypedLaws
 
 /-! # The chooser reads what `ls --porcelain` prints
 

@@ -256,11 +256,15 @@ among them, and the lines that left the screen.
 onto it: its daemon replaces its own image with that binary, keeping its process, its program,
 its terminal and every connection, so the program and attached clients see nothing happen. A
 daemon an older linger started cannot do this; it keeps running, as does one whose new binary
-cannot take the session over, and `upgrade` says why. `linger attach NAME` does the same first,
-saying nothing, when the session's daemon was built at an earlier step than the attaching linger,
-as `ls NAME --porcelain` reports in `build`, or reports no build, and can hand its session over;
-a daemon that refuses keeps running, and the attach says why on one line before it attaches. A
-read-only attach, `ls`, the chooser and `capture` never upgrade.
+cannot take the session over, and `upgrade` says why. A writable attach does the same first,
+saying nothing, when the session's daemon was built at an earlier step than the linger that
+attaches, as `ls NAME --porcelain` reports in `build`, or reports no build, and can hand its
+session over: `linger attach NAME`, `linger serve-table NAME` and `serve`'s `session/attach` and
+`session/table` hand it to the linger that runs them, and an attach or a table of a `name@host`
+session to the linger its host's `serve` runs. A daemon that refuses keeps running, and the attach
+says why on one line among what it says, `linger attach NAME` before it attaches. Their read-only
+forms, `attach --read-only`, `serve-table --read-only` and `readOnly`, never upgrade, nor do
+`session/screen`, `session/history`, `ls`, the chooser and `capture`.
 
 Before a daemon replaces its image, it writes the session down for the new binary and asks that
 binary whether it takes it, by the binary's own reading of what was written; on anything but a

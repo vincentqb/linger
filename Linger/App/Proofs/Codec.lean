@@ -1,10 +1,8 @@
 module
 
 public import Linger.App.CoreCode.Codec
-public import ExactJSON.Lawful
-public import ExactJSON.Solution
-public import Linger.Display.Proofs.Record
-meta import ExactJSON.Derive
+import ExactJSON.Lawful
+import Linger.Display.Proofs.Record
 
 @[expose] public section
 

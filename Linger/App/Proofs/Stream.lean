@@ -4,7 +4,6 @@ public import Linger.App.CoreSpec
 import all Linger.App.CoreSpec
 import all Linger.App.CoreCode.Base64
 import all Linger.App.CoreCode.Codec
-public import Linger.App.Proofs.Codec
 import all Linger.App.CoreCode.Serve
 import all Linger.App.Proofs.Serve
 import all Linger.Session.Proofs.Wire

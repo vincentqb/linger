@@ -2,7 +2,6 @@ module
 
 public import Linger.App.CoreSpec
 public import ExactJSON.Derive
-meta import ExactJSON.Derive
 
 @[expose] public section
 

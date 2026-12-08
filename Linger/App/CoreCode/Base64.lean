@@ -1,7 +1,5 @@
 module
 
-public import Linger.App.CoreSpec
-
 public section
 
 /-! # Linger.App.Serve.Base64 — bytes as base64 text

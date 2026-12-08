@@ -8,7 +8,7 @@ import Linger.App.CoreCode.Codec
 import Linger.Target.CoreCode.Remote
 import Linger.Session.CoreCode.Wire
 import Os.WorldCode
-public import Os.WorldCode.Command
+import Os.WorldCode.Command
 import Std.Sync.Mutex
 
 public section

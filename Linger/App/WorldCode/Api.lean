@@ -17,7 +17,6 @@ public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec
 public import Linger.App.CoreSpec
 import Linger.App.CoreCode.Api
-import Linger.App.CoreCode.Base64
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Serve
 import Linger.App.CoreCode.Handover

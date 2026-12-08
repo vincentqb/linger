@@ -4,6 +4,7 @@ public import Verify.Harness
 public import Linger.App.Suites.Serve
 
 import Linger.App.CoreCode.Base64
+import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Peer
 import Linger.App.CoreCode.Serve
 import Linger.Display.CoreSpec

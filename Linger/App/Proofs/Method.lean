@@ -1,6 +1,8 @@
 module
 
-public import Linger.App.Proofs.Codec
+public import Linger.App.CoreCode.Codec
+import Linger.App.Proofs.Codec
+import ExactJSON.Lawful
 
 @[expose] public section
 

@@ -8,7 +8,6 @@ import all Linger.App.CoreCode.Api
 import all Linger.App.CoreCode.Commands
 import all Linger.App.CoreCode.Base64
 import all Linger.App.CoreCode.Codec
-public import Linger.App.Proofs.Codec
 import Linger.Display.Proofs.Record
 import all Linger.App.Proofs.Stream
 import all Linger.App.Proofs.Serve

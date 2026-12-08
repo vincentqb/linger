@@ -48,7 +48,7 @@ import Linger.Selector.Proofs.Porcelain
 import all Linger.App.CoreCode.Codec
 import all Linger.App.Proofs.Codec
 import Linger.Display.Proofs.Record
-public import ExactJSON.Solution
+import ExactJSON.LinesLaws
 import all Linger.Display.Proofs.Title
 import all Linger.Os.Proofs.Answer
 import all Linger.Os.Proofs.Env

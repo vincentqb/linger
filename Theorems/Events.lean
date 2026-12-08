@@ -1,6 +1,7 @@
 module
 
 public import Linger.App.CoreCode.Api
+public import Linger.App.CoreCode.Codec
 public import Linger.App.CoreCode.Peer
 public import Linger.App.CoreCode.Serve
 public import Linger.Os.CoreCode.Answer

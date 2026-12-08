@@ -1,11 +1,12 @@
 module
 
 public import Linger.Display.CoreSpec
-public import ExactJSON.Lawful
+public import ExactJSON.Codec
 public import ExactJSON.Canonical
 public import Linger.Display.CoreCode.Listing
 import all Linger.Display.CoreCode.Listing
 import all Terminal.Proofs.Render.Ends
+import ExactJSON.CodecLaws
 
 /-! # A session's record as JSON
 

@@ -7,9 +7,10 @@ import all Linger.App.CoreCode.Api
 import all Linger.App.CoreCode.Commands
 import all Linger.App.Proofs.Api
 import all Linger.App.CoreCode.Codec
-public import Linger.App.Proofs.Codec
-public import Linger.App.Proofs.Method
+import Linger.App.Proofs.Codec
+import Linger.App.Proofs.Method
 import ExactJSON.ReadLaws
+import ExactJSON.StreamLaws
 
 /-! # A connection: JSON-RPC's answers, its requests command lines, its handshake first
 
