@@ -1151,7 +1151,14 @@ code_grep "$VT_ALL_RE" '*.lean' \
 # 39: the process at the other end of a Unix connection (SO_PEERCRED, LOCAL_PEERPID), so that
 # `Linger.App.Api.listening` finds each live session's daemon by a connection to its socket; Lean
 # core reads no socket option.
-SHIM_CAP=39
+# 36: three bindings give way to what Lean 4.36's runtime does exactly: link(2), by `IO.FS.hardLink`,
+# which refuses a name that names a file; the environment's names, by
+# `Std.Internal.UV.System.osEnviron`; and the real user id, by `/proc/self/status`, else the
+# account database's entry for the effective one, else `/usr/bin/id -ru`. Signals, links and a
+# process's words and directory stay bindings until Lean sends a signal and reads a link itself:
+# a child that does them for linger can deliver a signal after linger gave it up, and a path's
+# lookup can block on a mount that stopped answering, which readlink(2) of `/proc` never does.
+SHIM_CAP=36
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

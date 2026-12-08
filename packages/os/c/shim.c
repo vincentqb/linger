@@ -905,16 +905,6 @@ LEAN_EXPORT lean_obj_res linger_fsync_path(b_lean_obj_arg path, uint8_t director
 /* -------------------------------------------------------------------- */
 /* names placed without replacing                                        */
 
-/* linger_link_new : @& String -> @& String -> IO Bool
- * link(2) the name `dst` to the file `src` names: true once linked, false
- * when `dst` already names something (EEXIST), which link never replaces. */
-LEAN_EXPORT lean_obj_res linger_link_new(b_lean_obj_arg src, b_lean_obj_arg dst) {
-    if (link(lean_string_cstr(src), lean_string_cstr(dst)) == 0)
-        return lean_io_result_mk_ok(lean_box(1));
-    if (errno == EEXIST) return lean_io_result_mk_ok(lean_box(0));
-    return io_err("link");
-}
-
 /* linger_rename_new : @& String -> @& String -> IO Bool
  * Rename `src` to `dst` in one step, only while `dst` names nothing:
  * renameat2(RENAME_NOREPLACE) on Linux, renamex_np(RENAME_EXCL) on macOS.
@@ -1044,18 +1034,6 @@ LEAN_EXPORT lean_obj_res linger_kill_group(uint32_t pgid, uint32_t sig) {
     if (kill(-(pid_t)pgid, (int)sig) == 0) return lean_io_result_mk_ok(lean_box(1));
     if (errno == ESRCH) return lean_io_result_mk_ok(lean_box(0));
     return io_err("kill(-pgid)");
-}
-
-/* linger_environ_names : IO (Array String)  the names of this process's environment */
-LEAN_EXPORT lean_obj_res linger_environ_names(void) {
-    extern char **environ;
-    lean_object *names = lean_mk_empty_array();
-    for (size_t i = 0; environ[i]; i++) {
-        const char *eq = strchr(environ[i], '=');
-        size_t len = eq ? (size_t)(eq - environ[i]) : strlen(environ[i]);
-        names = lean_array_push(names, lean_mk_string_from_bytes(environ[i], len));
-    }
-    return lean_io_result_mk_ok(names);
 }
 
 /* linger_alive : UInt32 -> IO Bool  (kill(pid, 0)) */
@@ -1305,11 +1283,6 @@ LEAN_EXPORT lean_obj_res linger_signal_session(uint32_t sid, uint32_t sig) {
 
 /* getpid, chmod, both clocks, hostname, stdin tty detection, and the
  * full-write loop are Lean/core; see packages/os/Os/WorldCode.lean. */
-
-/* linger_getuid : IO UInt32 */
-LEAN_EXPORT lean_obj_res linger_getuid(void) {
-    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)getuid()));
-}
 
 /* linger_getcwd_of : UInt32 -> IO String
  * Where the session's shell currently sits, for checkpointing. Falls back

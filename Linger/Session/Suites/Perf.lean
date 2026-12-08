@@ -32,9 +32,11 @@ answers within the shared window. An attach refuses a silent daemon once its `in
 overdue, `Client.replySilenceMs`, and a kill ends a program that ignores SIGHUP once its grace,
 `Stop.grace`, has passed, each within a second more; SIGKILL ends a process within a second, as the
 daemon's own wait looks (`Signal.Ends`); an attach whose daemon cannot read its checkpoint gives up
-long before the 30 s cap of its wait. Each cost prints with its budget and the host's one-minute
-load average, so a slow run says how busy the host was. Budgets are about five times the cost
-measured when they were set, so on an idle host only a pathological regression exceeds one.
+long before the 30 s cap of its wait. First, and without a budget, it prints what each call of
+`Os.Shell` that Lean's runtime answers costs (`callsRun`). Each cost prints with its budget and the
+host's one-minute load average, so a slow run says how busy the host was. Budgets are about five
+times the cost measured when they were set, so on an idle host only a pathological regression
+exceeds one.
 
 `suites perf` reports: a cost over its budget says so and fails nothing. `suites perf strict`
 fails it. In either mode a workload that did not complete fails, since its cost would measure
@@ -68,6 +70,30 @@ def idleBudgetMs : Nat := 100
 the 3 s floor of its wait for the daemon's socket has passed, and this is the wait's 30 s cap less
 ten seconds, the window the resume suite held it to before its time became this suite's claim. -/
 def readFailBudgetMs : Nat := 20000
+
+/-- How many times `callsRun` makes each call. -/
+def callCount : Nat := 200
+
+/-- What the calls of `Os.Shell` that Lean's runtime answers cost, in microseconds a call over
+`callCount` calls each: the user's id, which each call answers as `id -ru` prints it, the names of
+this process's environment, which it lists, and a link to a free name, which it places. Each label
+comes with whether every call answered so. -/
+def callsRun : IO (List (String × Bool × Nat)) := do
+  let printed ← IO.Process.output { cmd := "id", args := #["-ru"] }
+  let real := printed.stdout.trimAscii.toString.toNat?
+  IO.FS.withTempDir fun dir => do
+      IO.FS.writeFile (dir / "file") "x"
+      let time (label : String) (act : Nat → IO Bool) : IO (String × Bool × Nat) := do
+        let start ← IO.monoNanosNow
+        let mut answered := true
+        for i in [0:callCount] do
+          answered := (← act i) && answered
+        return (label, answered, ((← IO.monoNanosNow) - start) / 1000 / callCount)
+      return [← time "getuid" fun _ => return some (← Os.Shell.getuid).toNat == real,
+          ← time "environNames" fun _ => return !(← Os.Shell.environNames).isEmpty,
+          ←
+            time "linkNew" fun i =>
+                Os.Shell.linkNew (dir / "file").toString (dir / s!"link{i}").toString]
 
 /-- The host's one-minute load average as the system reports it: the first field of
 `/proc/loadavg`, else of `sysctl -n vm.loadavg` (macOS, `{ 1.23 1.45 1.67 }`), else `unknown`. -/
@@ -104,6 +130,9 @@ def run (strict : Bool) : IO UInt32 :=
     IO.println
         s!"perf: {if strict then "strict" else "report"} mode, at load {← loadAverage}; \
           {if strict then "a cost over its budget fails" else "a cost over its budget fails nothing"}"
+    for (label, answered, us) in ← callsRun do
+      let load ← loadAverage
+      expect answered s!"{label}: {us} µs a call, at load {load}"
     let s ← Linger.Session.Suites.Resume.scaleRun e
     let (fill, capture, replay, save) := scaleBudgetMs
     cost strict "fill a full ring at 200 columns" s.filled s.fillMs fill

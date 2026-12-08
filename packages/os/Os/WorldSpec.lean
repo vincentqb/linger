@@ -78,9 +78,6 @@ private opaque accept (fd : UInt32) : IO Int64
 @[extern "linger_flock"]
 private opaque flock (path : @& String) : IO Int64
 
-@[extern "linger_link_new"]
-private opaque linkNew (src dst : @& String) : IO Bool
-
 @[extern "linger_rename_new"]
 private opaque renameNew (src dst : @& String) : IO Bool
 
@@ -116,12 +113,6 @@ private opaque signalSession (sid sig : UInt32) (valid : 0 < sid ∧ sid ≤ 0x7
 
 @[extern "linger_kill_group"]
 private opaque killGroup (pgid sig : UInt32) (valid : 1 < pgid ∧ pgid ≤ 0x7FFFFFFF) : IO Bool
-
-@[extern "linger_environ_names"]
-private opaque environNames : IO (Array String)
-
-@[extern "linger_getuid"]
-private opaque getuid : IO UInt32
 
 @[extern "linger_getcwd_of"]
 private opaque getcwdOf (pid : UInt32) : IO String

@@ -17,7 +17,8 @@ Every binding of `Os.WorldSpec`, in namespace `Os.Boundary`, is private, and eac
 under its own name, so this module is the program's only route to `packages/os/c/shim.c`. The
 wrappers check what the C side cannot represent and state the binding's contract. A few operations
 are thin wrappers over Lean core's own primitives rather than our shim — `getpid`, `chmod`,
-`monotonicMs`, `realtimeS`, `stdinIsTty`, `gethostname` — so the shim is smaller for them.
+`monotonicMs`, `realtimeS`, `stdinIsTty`, `gethostname`, `linkNew`, `environNames` and `getuid` —
+so the shim is smaller for them.
 
 Strings passed to the shim are checked for NUL before conversion to C strings.
 Rejecting an unrepresentable value prevents a path or argument from silently
@@ -312,13 +313,20 @@ def unlinkHeld (fd : UInt32) (path : String) : IO Unit := do
   if ← namesHeld fd path then
     IO.FS.removeFile path
 
-/-- Make the name `dst` name the file `src` names, as link(2) does, only while `dst` names
-nothing: `true` once it does, `false` when `dst` names something, which stays as it is
-(`Os.Place.NoReplace`). Any other failure throws. -/
+/-- Make the name `dst` name the file `src` names, as link(2) does, through Lean's runtime
+(`IO.FS.hardLink`), only while `dst` names nothing: `true` once it does, `false` when `dst` names
+something, which stays as it is, as link(2) refuses with `EEXIST` (`Os.Place.NoReplace`). Any other
+failure throws. -/
 def linkNew (src dst : String) : IO Bool := do
   checkCString "linkNew source" src
   checkCString "linkNew destination" dst
-  Boundary.linkNew src dst
+  match ← (IO.FS.hardLink src dst).toBaseIO with
+  | .ok () =>
+    return true
+  | .error (.alreadyExists ..) =>
+    return false
+  | .error error =>
+    throw error
 
 /-- Rename `src` to `dst` in one step, only while `dst` names nothing: `true` once renamed,
 `false` when `dst` names something, which stays as it is, as `src` does (`Os.Place.NoReplace`).
@@ -496,8 +504,9 @@ def signalGroup (pgid sig : UInt32) : IO Bool := do
   else
     throw (IO.userError s!"signalGroup: {pgid} is not a process group linger may signal")
 
-/-- The names of this process's environment, in its order. -/
-def environNames : IO (Array String) := Boundary.environNames
+/-- The names of this process's environment, in its order, as Lean's runtime lists it; an entry
+without `=`, which names no variable, has none. -/
+def environNames : IO (Array String) := return (← Std.Internal.UV.System.osEnviron).map (·.1)
 
 /-- Send `sig` to every process whose session id is `sid`, other than `sid` itself, and return
 how many it reached; signal 0 only counts them. The caller keeps the session's leader, its
@@ -522,8 +531,57 @@ def waitpidNohang (pid : UInt32) : IO Int64 := do
   | .signaled signal =>
     return 128 + signal.toNat.toInt64
 
-/-- getuid(2): the real user id, which names the default socket directory. -/
-def getuid : IO UInt32 := Boundary.getuid
+/-- This process's real user id, once it has read it: none changes it, since linger never calls
+setuid. -/
+private initialize realUid : IO.Ref (Option UInt32) ←
+  IO.mkRef none
+
+/-- The real user id that a Linux `/proc/self/status` states: the first number of its `Uid:`
+line. -/
+private def statusUid (status : String) : Option Nat :=
+  (status.splitOn "\n").findSome? fun line =>
+    if line.startsWith "Uid:" then
+      ((line.drop 4).toString.split (fun c => c == '\t' || c == ' ')).toStringList.findSome?
+        String.toNat?
+    else none
+
+/-- getuid(2): the real user id, which names the default socket directory, read once per process.
+On Linux it is the first number of the `Uid:` line of `/proc/self/status`. Where no `/proc` tells
+it, as on macOS, it is the id of the account database's entry for the process's effective user id,
+as Lean's runtime reads it (`Std.Async.System.getCurrentUser`, which asks libuv for the entry of
+geteuid(2)), the real user id unless linger runs set-user-ID. For an effective user the database
+has no entry for, it is what `/usr/bin/id -ru` prints. Throws when none tells it. -/
+def getuid : IO UInt32 := do
+  if let some uid← realUid.get then
+    return uid
+  let proc ←
+    try
+      pure (statusUid (← IO.FS.readFile "/proc/self/status"))
+    catch _ =>
+      pure none
+  let account ←
+    if proc.isSome then
+      pure none
+    else
+      try
+        pure ((← Std.Async.System.getCurrentUser).userId.map (·.toNat))
+      catch _ =>
+        pure none
+  let uid ←
+    match proc <|> account with
+    | some uid =>
+      pure uid
+    | none =>
+      let out ← IO.Process.output { cmd := "/usr/bin/id", args := #["-ru"] }
+      match out.exitCode, out.stdout.trimAscii.toString.toNat? with
+      | 0, some uid =>
+        pure uid
+      | _, _ =>
+        throw (IO.userError s!"getuid: /usr/bin/id -ru printed no user id: {out.stderr}")
+  unless uid < UInt32.size do
+    throw (IO.userError s!"getuid: {uid} is no user id")
+  realUid.set (some uid.toUInt32)
+  return uid.toUInt32
 
 /-- Is stdin a terminal? Thin wrapper over Lean core. -/
 def stdinIsTty : IO Bool := do

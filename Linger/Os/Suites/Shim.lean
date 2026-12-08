@@ -639,6 +639,25 @@ def testPlace : IO Unit :=
     check "renameNew onto a free name moves the name"
         ((← renameNew (at_ "c") (at_ "d")) && (← read "c") == none && (← read "d") == some "a")
 
+/-- What Lean's runtime answers where a binding did: `getuid` is the real user id, as `id -ru`
+prints it, and, where `/proc` holds this process's environment, `environNames` is the name of each
+of its entries that names a variable, the part before its first `=`, in its order. -/
+def testRuntimeAnswers : IO Unit := do
+  let printed ← IO.Process.output { cmd := "id", args := #["-ru"] }
+  check "getuid is the real user id, as id -ru prints it"
+      (printed.exitCode == 0 && printed.stdout.trimAscii.toString.toNat? == some (← getuid).toNat)
+  let environ : System.FilePath := "/proc/self/environ"
+  if ← environ.pathExists then
+    let entries := (String.fromUTF8? (← IO.FS.readBinFile environ)).map (·.splitOn "\x00")
+    let names :=
+      entries.map fun entries =>
+        entries.filterMap fun entry =>
+          match entry.splitOn "=" with
+          | name :: _ :: _ => some name
+          | _ => none
+    check "environNames names each variable of the environment, in its order"
+        (names == some (← environNames).toList)
+
 /-- The public UInt32 dimensions must fit the kernel's unsigned-short fields
 without wrapping. Zero retains POSIX's unspecified-size meaning. -/
 def testWinsizeBounds : IO Unit := do
@@ -795,6 +814,7 @@ public def main (args : List String) : IO UInt32 := do
   testDeepCwd
   testDurable
   testPlace
+  testRuntimeAnswers
   testWaits
   testExecFails
   testSignalPipe
