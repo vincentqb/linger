@@ -185,6 +185,24 @@ theorem step_record_iff_rejects_always :
     (h (State.boot (Vt.Vt.init 1 1) [] []) (.tick 0) (.ended .unknown)).mp List.mem_cons_self
   simp [Event.ends] at ends
 
+theorem step_final_screen (s : State) (ev : Event) :
+    (Effect.finalScreen ∈ (Session.step s ev).2 ↔ ∃ o, ev = .childExited o) ∧
+      ∀ o, ∃ rest, (Session.step s (.childExited o)).2 = .stopProgram :: .finalScreen :: rest :=
+  Session.step_final_screen s ev
+
+theorem step_final_screen_rejects_dropped :
+    ¬∀ (s : State) (ev : Event),
+        (Effect.finalScreen ∈ (Session.without Effect.isFinalScreen Session.step s ev).2 ↔
+            ∃ o, ev = .childExited o) ∧
+          ∀ o,
+            ∃ rest,
+              (Session.without Effect.isFinalScreen Session.step s (.childExited o)).2 =
+                .stopProgram :: .finalScreen :: rest := by
+  intro h
+  -- the wrong daemon saves no final screen when the program ends by itself
+  have saved := ((h (State.boot (Vt.Vt.init 1 1) [] []) (.childExited .unknown)).1.mpr ⟨_, rfl⟩)
+  simp [Session.without, Effect.isFinalScreen] at saved
+
 theorem step_told_iff_recorded (vt : Vt.Vt) (fields metadata : List (String × String))
     (evs : List Event) (quiet : ∀ e ∈ evs, (e.ends true).isNone) (ev : Event) (id : Nat)
     (m : Wire.Msg) (tells : m.Tells) :

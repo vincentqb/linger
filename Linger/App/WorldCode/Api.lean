@@ -185,7 +185,9 @@ private abbrev socketWaitCapMs : Nat := 30000
 
 /-- The name's end record on disk, as a daemon keeps it. -/
 private def recordFile (name : String) : Daemon.RecordFile :=
-  { load := Record.load name, save := Record.save name, restore := Record.restore name }
+  { load := Record.load name, save := Record.save name, restore := Record.restore name,
+    loadFinal := Resume.readFinal name, saveFinal := Resume.saveFinal name,
+    restoreFinal := Resume.restoreFinal name }
 
 /-- A command named a session that does not exist: say so; it found the name `missing`, as a
 shell answers for a command it cannot find. -/
@@ -1359,36 +1361,53 @@ private def runHolding (s : Names.Ref) (plan : List Linger.App.Capture.Step)
     | .unlocked step =>
       run step
 
-/-- A connected daemon is authoritative, including its errors: the output frames of its reply to
-`m` are what the capture shows. Only an absent connection followed by successful ownership
-acquisition permits an offline read, which takes the steps of `Capture.plan`: it holds both locks
-through loading and rendering, and lets them go before it writes what it rendered, to the bytes it
-shows, so a reader that does not read holds up no attach or resume (`capture_waits_unlocked`).
-Never start or modify a session. -/
-private def cmdRead (env : Env) (s : Names.Ref) (m : Msg) (render : Terminal.Vt.Vt → List UInt8) :
-    IO Reply := do
-  let out ← IO.mkRef ByteArray.empty
-  let sink (bytes : ByteArray) : IO Unit := out.modify (· ++ bytes)
-  match ← Client.oneShot s.id m sink with
-  | some result =>
-    let found ← requestStatus env s.name result
-    return { found, shown := .bytes (← out.get) }
-  | none =>
-    let file ← IO.mkRef (none : Option ByteArray)
-    let shown ← IO.mkRef (Captured.refusal .missing (← refusalText s .notFound))
-    let found ← IO.mkRef Found.unknown
-    runHolding s Linger.App.Capture.plan fun
-        | .load => do
-          file.set (← Resume.readCkpt s.id)
-        | .render => do
-          match Linger.App.Recovery.decide false (← file.get) with
+/-- What one offline read of `capture` found: what it showed, or that another process holds the
+name, as `why` says. -/
+private inductive Offline where
+  /-- It took the name and showed the saved session, or said why there is none: `found`. -/
+  | read (found : Found)
+  /-- Another process holds the name, or its locks could not be taken, as `why` says. -/
+  | held (why : String)
+
+/-- One offline read of the name for `capture`, the steps of `Capture.plan`: it holds both locks
+through loading and rendering, and lets them go before it writes what it rendered to `sink`, so a
+reader that does not read holds up no attach or resume (`capture_waits_unlocked`). It shows the
+saved session the checkpoint holds, or else the final screen a program that ended by itself left
+(`Effect.finalScreen`), each rendered by `render`, and otherwise says why there is none: a name
+another process holds is `held`, with why. Never start or modify a session. -/
+private def readOffline (env : Env) (s : Names.Ref) (render : Terminal.Vt.Vt → List UInt8)
+    (sink : ByteArray → IO Unit) : IO Offline := do
+  -- the bytes it read, and whether they are the final screen's
+  let file ← IO.mkRef (none : Option (ByteArray × Bool))
+  let shown ← IO.mkRef (Captured.refusal .missing (← refusalText s .notFound))
+  let found ← IO.mkRef Found.unknown
+  -- whether a step ran: none does when the locks cannot be taken
+  let entered ← IO.mkRef false
+  try
+    runHolding s Linger.App.Capture.plan fun step => do
+        entered.set true
+        match step with
+        | .load =>
+          match ← Resume.readCkpt s.id with
+          | some bytes =>
+            file.set (some (bytes, false))
+          | none =>
+            file.set ((← Resume.readFinal s.id).map (·, true))
+        | .render =>
+          match Linger.App.Recovery.decide false ((← file.get).map (·.1)) with
           | .resume ck =>
             shown.set (.session (render ck.vt))
           | .refuse refusal =>
-            shown.set (.refusal (recoveryFound refusal) (← refusalText s refusal))
+            if refusal != .notFound && (← file.get).any (·.2) then
+              shown.set
+                  (.refusal .refused
+                    s!"session '{s.name}': its final screen {← Paths.finalPath s.id} is damaged and \
+                  does not decode, so it stays as it is; linger kill {s.name} discards it")
+            else
+              shown.set (.refusal (recoveryFound refusal) (← refusalText s refusal))
           | .fresh =>
             shown.set (.refusal .missing (← refusalText s .notFound))
-        | .write => do
+        | .write =>
           match ← shown.get with
           | .session bytes =>
             sink (ByteArray.mk bytes.toArray)
@@ -1396,8 +1415,84 @@ private def cmdRead (env : Env) (s : Names.Ref) (m : Msg) (render : Terminal.Vt.
           | .refusal said why =>
             say env why
             found.set said
-        | .acquire | .release => pure ()
-    return { found := ← found.get, shown := .bytes (← out.get) }
+        | .acquire | .release =>
+          pure ()
+  catch err =>
+    if ← entered.get then
+      throw err
+    return .held err.toString
+  return .read (← found.get)
+
+/-- Whether the daemon of the session `id` answers `info` within `Client.replySilenceMs`: one that
+lost a conversation and still answers lost it itself, and one that does not answer has gone or is
+going. -/
+private def answers (id : String) : IO Bool := do
+  match
+    ←
+      queryInfo id (some ((← monotonicMs) + Client.replySilenceMs.toNatClampNeg))
+          (retainUnavailable := false) with
+  | some (.ok _) =>
+    return true
+  | _ =>
+    return false
+
+/-- A connected daemon is authoritative, including its errors: the output frames of its reply to
+`m` are what the capture shows. A daemon that goes before it answers, as an ending one closes the
+connections it has not answered and says nothing to those it has not accepted, answers nothing,
+and the capture is answered as if it came after the daemon went: it reads the name offline
+(`readOffline`), the saved session, or the final screen the session's program left when it ended
+by itself, which the daemon saved before anyone heard the ending. A daemon that lost the
+conversation and still answers (`answers`) is asked once more, and a second loss is its answer;
+one that stays silent for `Client.replySilenceMs`, longer than an ending holds a name, is
+`refused` unless the name has come free meanwhile. A name another process holds, as an ending
+daemon holds it until it has gone, is looked at again, the daemon asked again, until it has been
+held for `Wait.heldNameMs` from the look that first found it so, which covers an ending daemon's
+drain and its program's stop, and then the capture could not find out, as `wait` could not,
+`unknown`, and says why. -/
+private def cmdRead (env : Env) (s : Names.Ref) (m : Msg) (render : Terminal.Vt.Vt → List UInt8) :
+    IO Reply := do
+  let out ← IO.mkRef ByteArray.empty
+  let sink (bytes : ByteArray) : IO Unit := out.modify (· ++ bytes)
+  let mut heldSince : Option Nat := none
+  let mut cut := false
+  repeat
+    out.set ByteArray.empty
+    let mut offline := true
+    let mut silent := false
+    match ← Client.oneShot s.id m sink with
+    | some (.lost why) =>
+      if ← answers s.id then
+        if cut then
+          say env s!"{why} for '{s.name}'"
+          return { found := .refused, shown := .bytes ByteArray.empty }
+        cut := true
+        offline := false
+    | some .silent =>
+      silent := true
+    | some (.exited _) =>
+      -- the session ended before its daemon answered
+      pure ()
+    | some result =>
+      let found ← requestStatus env s.name result
+      return { found, shown := .bytes (← out.get) }
+    | none =>
+      pure ()
+    if offline then
+      out.set ByteArray.empty
+      match ← readOffline env s render sink with
+      | .read found =>
+        return { found, shown := .bytes (← out.get) }
+      | .held why =>
+        if silent then
+          say env s!"no reply from '{s.name}'"
+          return { found := .refused, shown := .bytes ByteArray.empty }
+        let now ← monotonicMs
+        let first := heldSince.getD now
+        if first + Wait.heldNameMs ≤ now then
+          say env s!"no answer for '{s.name}': {why}"
+          return { found := .unknown, shown := .bytes ByteArray.empty }
+        heldSince := some first
+        discard <| nap (first + Wait.heldNameMs) 20
 
 /-- `send <name> -`: stdin to the session's pty, byte-exact, each read (≤ 64 KiB) in the
 frames `Wire.inputFrames` cuts, each within the decoder's cap (`inputFrames_exact`). The agent's
@@ -1590,15 +1685,16 @@ private def waitAll (env : Env) (m : Msg) (names : List String) (deadline : Opti
       return found
   return found
 
-/-- Whether `name` had a checkpoint, which this discards. -/
+/-- Whether `name` had a checkpoint or a final screen, which this discards. -/
 private def dropSaved (name : String) : IO Bool := do
+  let final ← Resume.dropFinal name
   if ← System.FilePath.pathExists (← Paths.ckptPath name) then
     Resume.dropCkpt name
     return true
-  return false
+  return final
 
-/-- Discard the saved session `name` while holding the name: whether it had a checkpoint to
-discard, or why another process holds the name. -/
+/-- Discard the saved or ended session `name` while holding the name: whether it had a checkpoint
+or a final screen to discard, or why another process holds the name. -/
 private def discardSaved (name : String) : IO (Except String Bool) := do
   let discarded ←
     try
@@ -1673,8 +1769,12 @@ once a newer session does, which can take it only after that, and it says so. Th
 is the one that answers its `info` on the same connection (`askEnd`), told by the start it reports
 (`startOf`): once that daemon has had `Wait.heldNameMs`, a session it still answers for as itself
 has not ended, `refused`, and one whose name a process holds that `kill` cannot tell from it is
-`unknown`, each said. With no daemon, a saved session is discarded instead, an ended one included,
-whose end record stays for `wait` and `ls`, and a name no record names whose pane the latest
+`unknown`, each said. Once no process holds the name, what a program that ended by itself as the
+kill came left, its final screen and, when nobody saw it end, its checkpoint, is discarded, as for
+a session with no daemon. With no daemon, a saved session is discarded instead, an ended one
+included, its final screen too, whose end record stays for `wait` and `ls`, so a kill of a session
+whose ending was seen discards its final screen and is `done`; and a name no record names whose
+pane the latest
 tmux-resurrect save has gets the end record a kill leaves, which hides the pane
 (`Source.dismiss`). No session is `missing`; a refusal, or a saved session's name another process
 holds, says why and is `refused`. -/
@@ -1697,7 +1797,10 @@ private def cmdKill (env : Env) (m : Msg) (s : Names.Ref) : IO Found := do
         | .held =>
           say env s!"could not find out whether session '{s.name}' ended: {why}"
         | .free =>
-          pure ()
+          -- a program that ended by itself as the kill came left its final screen and, when
+          -- nobody saw it end, its checkpoint: the kill discards them as it discards a saved
+          -- session's, so what it leaves does not depend on which came first
+          discard <| discardSaved s.id
         return found
       | .again =>
         discard <| nap (taken + Wait.heldNameMs) 20
@@ -1745,7 +1848,8 @@ files stay where they are: only its name changes, the old name's entry moving to
 an entry made for it, neither replacing a name (`Names.move`, `Names.create`). An entry the new
 name has whose session is gone is removed first, holding that session's ID, as is a name that is
 its own free ID held, so that no start takes the new name meanwhile; a start that places it first
-wins, and the rename then refuses. -/
+wins, and the rename then refuses. A rename that takes a name an ended session had removes the
+final screen its program left, as a start that takes the name does. -/
 private def cmdRename (env : Env) (new old : String) : IO Found := do
   -- a new name is clean text; an older key that starts with `-` stays reachable, but is no new name
   let valid := Linger.Target.Name.usable new
@@ -1786,7 +1890,12 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
                     return false
                   if (table.lookup new).isSome then
                     Names.remove new
-                  place
+                  -- the name's next session is this one, so the final screen an ended one left
+                  -- under the name goes, as a start's does
+                  let placed ← place
+                  if placed then
+                    discard <| Resume.dropFinal free
+                  return placed
             | none =>
               place
           unless placed do

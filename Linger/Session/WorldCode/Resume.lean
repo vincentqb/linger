@@ -64,4 +64,48 @@ def readCkpt (name : String) : IO (Option ByteArray) := do
   catch err =>
     throw (IO.userError s!"checkpoint read failed: {err}")
 
+/-! ## The name's final screen
+
+`Paths.finalPath`, in the checkpoint's format and replaced whole and durably as a checkpoint is:
+the terminal a session's program left when it ended by itself (`Effect.finalScreen`), which a
+capture shows once the session has ended and nothing ever resumes. Only the daemon that holds the
+name writes it, before anyone hears how the program ended; the next session that takes the name,
+by a start or a rename, removes it, as a daemon that takes over an upgraded session removes one an
+older linger left, and a kill discards it. -/
+
+/-- Leave the session's terminal and record fields as the name's final screen, whole and durably,
+with the directory the daemon recorded it started in: its program has ended, so no live directory
+remains to read. -/
+def saveFinal (name : String) (st : State) : IO Unit := do
+  let cwd := (st.metaKv.lookup "start_dir").getD ""
+  let ck : Ckpt Terminal.Vt.Vt := { vt := st.terminal, cwd, fields := st.fieldList }
+  Os.Shell.replaceFile (← Paths.finalPath name) (saveBytes ck)
+
+/-- The bytes of the name's final screen, `none` when there is none; one that exists and cannot be
+read throws. -/
+def readFinal (name : String) : IO (Option ByteArray) := do
+  match ← (IO.FS.readBinFile (← Paths.finalPath name)).toBaseIO with
+  | .ok bytes =>
+    return some bytes
+  | .error (.noFileOrDirectory ..) =>
+    return none
+  | .error err =>
+    throw (IO.userError s!"final screen read failed: {err}")
+
+/-- Remove the name's final screen: whether there was one. -/
+def dropFinal (name : String) : IO Bool := do
+  match ← (IO.FS.removeFile (← Paths.finalPath name)).toBaseIO with
+  | .ok () =>
+    return true
+  | .error (.noFileOrDirectory ..) =>
+    return false
+  | .error err =>
+    throw err
+
+/-- Put back the bytes `readFinal` gave, whole, or remove the final screen when it gave none. -/
+def restoreFinal (name : String) : Option ByteArray → IO Unit
+  | some bytes => do
+    Os.Shell.replaceFile (← Paths.finalPath name) bytes
+  | none => discard <| dropFinal name
+
 end Linger.Session.Shell.Resume

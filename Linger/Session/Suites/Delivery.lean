@@ -388,7 +388,9 @@ def serveProbe (dir : String) : IO UInt32 := do
   serve "tail" "tail" dir [bin.toString, "--delivery-child", s!"{dir}/go"] saveEnded
       (IO.FS.writeFile s!"{dir}/exited" "")
       (fun _ => pure (.ok (some (Terminal.Vt.Vt.init 20 5, dir, []))))
-      { load := pure none, save := fun _ => pure (), restore := fun _ => pure () } "delivery-probe"
+      { load := pure none, save := fun _ => pure (), restore := fun _ => pure (),
+        loadFinal := pure none, saveFinal := fun _ => pure (), restoreFinal := fun _ => pure () }
+      "delivery-probe"
   return 0
 
 private def serveTail (dir : String) : IO Unit := do

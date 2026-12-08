@@ -2832,6 +2832,22 @@ theorem step_record_iff_rejects_always :
           ∃ e keep, ev.ends (seenBy s.roster) = some (e, keep) ∧ r = e.record := by
   sorry
 
+theorem step_final_screen (s : State) (ev : Event) :
+    (Effect.finalScreen ∈ (Session.step s ev).2 ↔ ∃ o, ev = .childExited o) ∧
+      ∀ o, ∃ rest, (Session.step s (.childExited o)).2 = .stopProgram :: .finalScreen :: rest := by
+  sorry
+
+@[kills step_final_screen]
+theorem step_final_screen_rejects_dropped :
+    ¬∀ (s : State) (ev : Event),
+        (Effect.finalScreen ∈ (Session.without Effect.isFinalScreen Session.step s ev).2 ↔
+            ∃ o, ev = .childExited o) ∧
+          ∀ o,
+            ∃ rest,
+              (Session.without Effect.isFinalScreen Session.step s (.childExited o)).2 =
+                .stopProgram :: .finalScreen :: rest := by
+  sorry
+
 theorem step_told_iff_recorded (vt : Vt.Vt) (fields metadata : List (String × String))
     (evs : List Event) (quiet : ∀ e ∈ evs, (e.ends true).isNone) (ev : Event) (id : Nat)
     (m : Wire.Msg) (tells : m.Tells) :

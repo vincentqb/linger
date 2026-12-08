@@ -37,7 +37,7 @@ state. -/
 structure Dirs where
   /-- Sockets and their name locks. -/
   sockets : String
-  /-- Checkpoints, end records, names, logs and reports. -/
+  /-- Checkpoints, end records, final screens, names, logs and reports. -/
   state : String
   deriving Repr, DecidableEq
 
@@ -180,6 +180,11 @@ def ckptPath (name : String) : IO String := do
 /-- The name's end record (`Linger.Session.Record`), `<name>.end` in `stateDir`. -/
 def recordPath (name : String) : IO String := do
   namedPath (← stateDir) name ".end"
+
+/-- The name's final screen, `<name>.final` in `stateDir`: what the screen showed when the name's
+last session's program ended by itself, beside the end record that says how. -/
+def finalPath (name : String) : IO String := do
+  namedPath (← stateDir) name ".final"
 
 /-- Name-ownership lock (see `Os.Shell.flock`). Lives beside the socket: same directory
 lifetime, same 0700 permissions. Its holder deletes it, holding it, once no record names the

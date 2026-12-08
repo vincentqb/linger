@@ -49,6 +49,18 @@ process group and terminal session, with SIGHUP and, for one that outlives a sec
 SIGKILL. So when a program exits leaving a job that ignores SIGHUP, a wait and an attached viewer
 hear how it ended up to that second later, as after a kill.
 
+## Capture
+
+`linger capture NAME` prints a session's screen, and `--history` its scrollback too. What it
+prints depends on neither timing nor who was attached. A live session's daemon answers it. When
+a program ends by itself, its daemon keeps the screen it left as the name's final screen before
+anyone hears how it ended, and a capture shows that screen until the next session takes the name,
+by a start or a rename, or a kill discards it. A kill leaves none, so a capture after a kill finds
+no session. A capture that meets a daemon as it ends, one that goes before it answers, is answered
+as if it came after the ending: it looks at the name again while the ending holds it. A name held
+for eight seconds with no daemon answering gets the answer `wait` gives one, no answer, with
+status 125.
+
 ## A Lean library
 
 `Linger.App.Api` gives each command as a Lean function with typed arguments and results: what the
@@ -162,8 +174,9 @@ sends an attach client: the synchronized repaint, then the output as it comes. `
 `cols`, `rows`) gives it the client's size, and `session/detach` (`subscription`) ends the attach;
 the session runs on. When the session ends, the last update carries `closed` with the answer its
 ending gives. Every session `linger attach` reaches, `session/attach` reaches as it does: a saved
-session is resumed and streams; an ended one's stream is its final screen's repaint, then `closed`
-with how its program ended, and the session is discarded, its ending kept for `wait` and `ls`; a
+session is resumed and streams; an ended one whose ending nobody saw streams the repaint of the
+screen its program left, then `closed` with how its program ended, and its checkpoint is
+discarded, its ending kept for `wait` and `ls` and its final screen for `capture`; a
 read-only attach of a saved one shows its screen until the client detaches, and keeps it saved;
 and a `name@host` session streams from its host's `session/attach`. A client that stops reading is
 cut off as an attach client is: `serve` stops reading the daemon while 64 KiB wait for the client,
@@ -187,8 +200,10 @@ read-only attach, `ls`, the chooser and `capture` never upgrade.
 `linger rename old new` gives a session a new name; its program, terminal, clients, waiters and
 status stay as they were, and so does `LINGER_SESSION`, which holds the session's ID, fixed when
 the session was created. A new session's ID is its name; a name whose ID a renamed session still
-holds gets a fresh one. `rename` refuses a name a live, saved or ended session has, and a session
-an older linger started until `linger upgrade` moves it onto this one.
+holds gets a fresh one. `rename` refuses a name a live or saved session has, an ended one `ls`
+still lists included, and a session an older linger started until `linger upgrade` moves it onto
+this one. A name whose session's ending was seen it takes as a start does, and the final screen
+that session left goes.
 
 ## tmux-resurrect saves
 

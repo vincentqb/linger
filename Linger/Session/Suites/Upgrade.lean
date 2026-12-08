@@ -256,6 +256,10 @@ def run : IO UInt32 :=
     discard <|
         await "capture of c to show before" do
           return has (← e.out #["capture", "c"]) "before"
+    -- a final screen under c's ID is an earlier session's, which an older linger that started
+    -- c did not remove
+    let earlierFinal := s!"{e.dir}/c.final"
+    IO.FS.writeFile earlierFinal "an earlier session's final screen"
     -- every live session, the ticker and the cat, moves onto the second copy
     let upgraded ← runAs e next #["upgrade"]
     let (upRc, upOut, upErr) := upgraded.getD (999, "", "")
@@ -299,6 +303,12 @@ def run : IO UInt32 :=
           return has (← e.out #["capture", "c"]) "after"
     expect (sendRc == 0 && sendAfterRc == 0 && echoed && (← e.daemonPid "c") == catDaemon)
         "keystrokes reach the program after the upgrade as before"
+    let removed ←
+      await "the daemon of c to remove the final screen an earlier session left" do
+          return !(← System.FilePath.pathExists earlierFinal)
+    expect removed
+        "a daemon that takes an upgraded session over removes the final screen an earlier \
+          session left under its ID"
     expect
         ((← client.ending 0).isNone && !hasText (← seen.get) "ended" &&
           !hasText (← seen.get) "lost")

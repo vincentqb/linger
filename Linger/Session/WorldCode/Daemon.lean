@@ -223,6 +223,9 @@ structure Rt where
   /-- Replace the name's end record, as `RecordFile.save` does; nothing in a suite that serves
   without one. -/
   saveRecord : Linger.Session.Record → IO Unit := fun _ => pure ()
+  /-- Leave the session's terminal as the name's final screen, as `RecordFile.saveFinal` does;
+  nothing in a suite that serves without one. -/
+  saveFinal : State → IO Unit := fun _ => pure ()
   /-- Writes of what the daemon saw to the name's end record, off the loop. -/
   records : Offloop := {}
   /-- What the daemon last asked the record to say it saw. -/
@@ -635,7 +638,15 @@ private def perform (st : State) (rt : Rt) : (eff : Effect Plan) → IO (Rt × D
     catch err =>
       report s!"linger: checkpoint delete failed: {err}"
     return (rt, ())
-  -- the end record is written last, once the session's processes have ended (`serve`)
+  -- the final screen reaches the disk before anyone hears how the program ended, so a capture
+  -- that follows what it heard finds it, and the end record is written last, once the session's
+  -- processes have ended (`serve`)
+  | .finalScreen => do
+    try
+      rt.saveFinal st
+    catch err =>
+      report s!"linger: saving the final screen failed: {err}"
+    return (rt, ())
   | .record r => do
     return ({ rt with final := some r }, ())
   | .exit => do
@@ -658,7 +669,8 @@ private def failed (rt : Rt) : (eff : Effect Plan) → BaseIO (Rt × Driver.Repl
     return (rt, true)
   | .stopProgram => do
     return ({ rt with ending := some .unknown }, .unknown)
-  | .writePty _ | .resizePty .. | .dropCheckpoint | .record _ | .exit | .upgrade .. => do
+  | .writePty _ | .resizePty .. | .dropCheckpoint | .finalScreen | .record _ | .exit |
+    .upgrade .. => do
     return (rt, ())
 
 /-- The executor the driver runs, which answers every effect and raises nothing
@@ -964,6 +976,12 @@ structure RecordFile where
   save : Linger.Session.Record → IO Unit
   /-- Put back the bytes `load` gave, or remove the record when it gave none. -/
   restore : Option (List UInt8) → IO Unit
+  /-- The bytes of the name's final screen, or `none` when there is none. -/
+  loadFinal : IO (Option ByteArray)
+  /-- Leave the session's terminal as the name's final screen. -/
+  saveFinal : State → IO Unit
+  /-- Put back what `loadFinal` gave, or remove the final screen when it gave none. -/
+  restoreFinal : Option ByteArray → IO Unit
 
 /-- Answer connection `id` that its request is refused, saying `why`, through the session's
 driver, so a connection that is gone is the session's event as for any reply. -/
@@ -1275,6 +1293,12 @@ def adopt (id path : String) (pid : UInt32) (saveCkpt : State → IO Unit) (drop
       catch _ =>
         pure ()
       unbindNotify (← Paths.notifyPath id) none
+  -- a live session has left no final screen, so one under its ID is an earlier session's, which
+  -- an older linger that began this one did not remove
+  try
+    record.restoreFinal none
+  catch err =>
+    report s!"linger: removing an earlier session's final screen failed: {err}"
   let listenFd := UInt32.ofNat w.listenFd
   let notifyPath ← Paths.notifyPath id
   let notifyFd ← bindNotify notifyPath
@@ -1301,7 +1325,7 @@ def adopt (id path : String) (pid : UInt32) (saveCkpt : State → IO Unit) (drop
     { st, listenFd, ptyFd := UInt32.ofNat w.ptyFd, childPid := UInt32.ofNat w.childPid, conns,
       ptyIn := (bufOffer ptyInCap .empty (ByteArray.mk w.ptyIn.toArray)).1, signals,
       signalWrite := signals.map fun _ => sigWrite, locks := w.locks.map UInt32.ofNat, notifyFd,
-      saveCkpt, dropCkpt, saveRecord := record.save }
+      saveCkpt, dropCkpt, saveRecord := record.save, saveFinal := record.saveFinal }
   let (rt, answered) ← runEffect rt (.send w.asker .done)
   let latest ← IO.mkRef (← pump rt (cut ++ answered))
   try
@@ -1444,10 +1468,37 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
             pure none
         -- The name is this session's from here on: should the daemon end without saying how
         -- its program ended, a reader that holds the name hears that the ending is unknown,
-        -- never the previous session's. A record that cannot be written starts nothing, and a
-        -- program that cannot start puts the previous record back.
+        -- never the previous session's, and no capture shows the previous session's final
+        -- screen, which goes first, so that no record names this session beside it. A final
+        -- screen that cannot be removed, or a record that cannot be written, starts nothing,
+        -- and a program that cannot start puts the previous record and final screen back. A
+        -- final screen that cannot be read, or put back, is reported and changes no start's
+        -- answer.
         let previous ← record.load
-        record.save (.running none)
+        let previousFinal ←
+          try
+            record.loadFinal
+          catch err =>
+            report
+                s!"linger: the final screen cannot be read, so a start that fails cannot put \
+              it back: {err}"
+            pure none
+        let putFinalBack : IO Unit := do
+          try
+            record.restoreFinal previousFinal
+          catch err =>
+            report s!"linger: putting the final screen back failed: {err}"
+        let putBack : IO Unit := do
+          try
+            record.restore previous
+          finally
+            putFinalBack
+        record.restoreFinal none
+        try
+          record.save (.running none)
+        catch err =>
+          putFinalBack
+          throw err
         let spawned ←
           try
             trySpawnPty (UInt32.ofNat (Terminal.Vt.clampDim vt0.colCount))
@@ -1457,10 +1508,10 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
                   | (key, none) => key)
                 (resetOf Start.reset)
           catch err =>
-            record.restore previous
+            putBack
             throw err
         if let .error reported := spawned then
-          record.restore previous
+          putBack
           let failure := failureOf reported
           let why := failureText failure prog cwd
           match start with
@@ -1487,7 +1538,7 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
           IO.mkRef
               ({ st, listenFd, ptyFd, childPid := pid, signals := signals.map (·.1),
                  signalWrite := signals.map (·.2), locks, notifyFd, saveCkpt, dropCkpt,
-                 saveRecord := record.save } :
+                 saveRecord := record.save, saveFinal := record.saveFinal } :
                 Rt)
         run id argv.isEmpty record latest
       finally

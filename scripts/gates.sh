@@ -1301,7 +1301,7 @@ for tie in \
   'private def resetOf [(]reset : Linger[.]Session[.]Spawn[.]Reset[)] : SpawnReset := [{] dispositions := reset[.]dispositions, mask := reset[.]mask, descriptors := reset[.]descriptors [}]' \
   'req[.]tell [(][.]failed [(]Start[.]failureStatus failure[)] why[.]toUTF8[.]toList[)]' \
   'private def failureOf : SpawnFailure → Linger[.]Session[.]Spawn[.]Failure [|] [.]directory why => [.]directory why [|] [.]notFound why => [.]notFound why [|] [.]notRunnable why => [.]notRunnable why' \
-  'if let [.]error reported := spawned then record[.]restore previous let failure := failureOf reported' \
+  'if let [.]error reported := spawned then putBack let failure := failureOf reported' \
   'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Start[.]started client let st := State[.]boot vt0 fields [(]Start[.]metadata name [(]toString pid[)] [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)][)]'; do
   printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "a session starts outside Start.environment, Start.reset, Start.failureStatus, Start.metadata or Start.started: $tie"
@@ -1649,9 +1649,42 @@ retrying="$(code_grep '(^|[^[:alnum:]_])with(Session)?Lock(Retrying|Held)([^[:al
 for tie in \
   'finally close listenFd unbindNotify notifyPath notifyFd try IO[.]FS[.]removeFile sockPath catch _ => pure [(][)][[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
   'finally let rt ← latest[.]get for c in rt[.]conns do close c[.]fd let outcome ← stopProgram rt let rt ← settleRecord rt try record[.]save [(]rt[.]final[.]getD [(][.]ended outcome[)][)]' \
-  'let previous ← record[.]load record[.]save [(][.]running none[)] let spawned ← try trySpawnPty'; do
+  'let previous ← record[.]load let previousFinal ← try record[.]loadFinal catch err => report' \
+  'let putFinalBack : IO Unit := do try record[.]restoreFinal previousFinal catch err => report' \
+  'let putBack : IO Unit := do try record[.]restore previous finally putFinalBack record[.]restoreFinal none try record[.]save [(][.]running none[)] catch err => putFinalBack throw err let spawned ← try trySpawnPty' \
+  'catch err => putBack throw err if let [.]error reported := spawned then'; do
   printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "daemon resource cleanup escaped its ownership lifetime: $tie"
+done
+# A program that ends by itself leaves the name its final screen (`step_final_screen`): the daemon
+# performs `.finalScreen` at once, before the effects after it tell anyone how the program ended,
+# saving the state the step left, which the driver passes it, not `rt.st`, which the driver sets
+# only once every effect of the step is performed. Every daemon a command begins, and every one
+# that adopts an upgraded image, keeps the command's final screen. The attach suite captures
+# sessions as their programs end and after a kill.
+printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])[|] [.]finalScreen => do try rt[.]saveFinal st catch err =>([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "the daemon no longer saves the stepped state as the final screen when the step asks"
+[ "$(code_count 'saveFinal := record[.]saveFinal' Linger/Session/WorldCode/Daemon.lean)" -eq 2 ] \
+  || fail "a daemon serves without the final screen of its record file"
+# A live session has left no final screen, so a daemon that takes over an upgraded session removes
+# one under its ID, which an older linger that began the session left.
+printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])try record[.]restoreFinal none catch err => report s!"linger: removing an earlier session.s final screen failed: [{]err[}]" let listenFd := UInt32[.]ofNat w[.]listenFd([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a daemon that takes over an upgraded session keeps an earlier session's final screen"
+tie='private def recordFile [(]name : String[)] : Daemon[.]RecordFile := [{] load := Record[.]load name, save := Record[.]save name, restore := Record[.]restore name, loadFinal := Resume[.]readFinal name, saveFinal := Resume[.]saveFinal name, restoreFinal := Resume[.]restoreFinal name [}]'
+printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  || fail "a daemon's record file does not keep the name's final screen: $tie"
+# A kill of a saved session discards its final screen with its checkpoint, so a capture then
+# finds no session.
+# What a program that ended by itself as a kill came left is discarded once the name is free, so
+# what a kill leaves does not depend on which came first; and a rename that takes a name removes
+# the final screen an ended session left there, as a start does. The attach suite kills a session
+# whose daemon took the kill as its program ended, and renames a session over an ended one's name.
+for tie in \
+  'private def dropSaved [(]name : String[)] : IO Bool := do let final ← Resume[.]dropFinal name if ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath name[)] then Resume[.]dropCkpt name return true return final' \
+  'discard <[|] discardSaved s[.]id return found' \
+  'let placed ← place if placed then discard <[|] Resume[.]dropFinal free return placed'; do
+  printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+    || fail "a kill or a rename no longer discards the name's final screen: $tie"
 done
 # A name's end record and a session's checkpoint, a daemon's or an imported one, are replaced
 # whole and durably (`Os.Shell.replaceFile`): a temporary sibling made private, written and
@@ -1674,12 +1707,24 @@ printf '%s\n' "$os_shell_code" | CG_RE='(^|[[:space:]])def replaceFile [(]path :
 # `capture` of a saved session takes the steps of `Capture.plan` (`fault_contained`) in
 # the phases `Capture.phases` cuts them into, each locked one inside one `withSessionLock`, which
 # hold the locks where `Capture.work` reads them held: it loads and renders holding both locks
-# and writes once it has let them go. The robust suite resumes a session while a capture of it
-# waits on a pipe nobody reads.
+# and writes once it has let them go. It reads the checkpoint, or else the final screen a program
+# that ended by itself left (`step_final_screen`). A daemon that went before it answered, or a
+# name held, as an ending daemon holds it, is looked at again for `Wait.heldNameMs`, and then the
+# capture could not find out, as `wait` could not; a daemon that lost the conversation and still
+# answers `info` is asked once more, and a second loss is its answer, so no live daemon renders a
+# reply it cuts for every look. The robust suite resumes a session while a capture of it waits on
+# a pipe nobody reads, and the attach suite captures sessions as their programs end and a daemon
+# that cuts every capture.
 for tie in \
   'private def runHolding [(]s : Names[.]Ref[)] [(]plan : List Linger[.]App[.]Capture[.]Step[)] [(]run : Linger[.]App[.]Capture[.]Step → IO Unit[)] : IO Unit := do for phase in Linger[.]App[.]Capture[.]phases plan do match phase with [|] [.]locked inside => Paths[.]withSessionLock s[.]id [(]inside[.]forM run[)] [|] [.]unlocked step => run step' \
-  '[|] none => let file ← IO[.]mkRef [(]none : Option ByteArray[)] let shown ← IO[.]mkRef [(]Captured[.]refusal [.]missing [(]← refusalText s [.]notFound[)][)] let found ← IO[.]mkRef Found[.]unknown runHolding s Linger[.]App[.]Capture[.]plan fun [|] [.]load => do file[.]set [(]← Resume[.]readCkpt s[.]id[)] [|] [.]render => do match Linger[.]App[.]Recovery[.]decide false [(]← file[.]get[)] with [|] [.]resume ck => shown[.]set [(][.]session [(]render ck[.]vt[)][)]' \
-  '[|] [.]write => do match ← shown[.]get with [|] [.]session bytes => sink [(]ByteArray[.]mk bytes[.]toArray[)] found[.]set [.]done [|] [.]refusal said why => say env why found[.]set said [|] [.]acquire [|] [.]release => pure [(][)] return [{] found := ← found[.]get, shown := [.]bytes [(]← out[.]get[)] [}]' \
+  'try runHolding s Linger[.]App[.]Capture[.]plan fun step => do entered[.]set true match step with [|] [.]load => match ← Resume[.]readCkpt s[.]id with [|] some bytes => file[.]set [(]some [(]bytes, false[)][)] [|] none => file[.]set [(][(]← Resume[.]readFinal s[.]id[)][.]map [(]·, true[)][)] [|] [.]render => match Linger[.]App[.]Recovery[.]decide false [(][(]← file[.]get[)][.]map [(]·[.]1[)][)] with [|] [.]resume ck => shown[.]set [(][.]session [(]render ck[.]vt[)][)]' \
+  '[|] [.]write => match ← shown[.]get with [|] [.]session bytes => sink [(]ByteArray[.]mk bytes[.]toArray[)] found[.]set [.]done [|] [.]refusal said why => say env why found[.]set said [|] [.]acquire [|] [.]release => pure [(][)] catch err => if ← entered[.]get then throw err return [.]held err[.]toString return [.]read [(]← found[.]get[)]' \
+  'private def answers [(]id : String[)] : IO Bool := do match ← queryInfo id [(]some [(][(]← monotonicMs[)] [+] Client[.]replySilenceMs[.]toNatClampNeg[)][)] [(]retainUnavailable := false[)] with [|] some [(][.]ok _[)] => return true [|] _ => return false' \
+  'match ← Client[.]oneShot s[.]id m sink with [|] some [(][.]lost why[)] => if ← answers s[.]id then if cut then say env' \
+  'cut := true offline := false [|] some [.]silent => silent := true [|] some [(][.]exited _[)] =>' \
+  '[|] some result => let found ← requestStatus env s[.]name result return [{] found, shown := [.]bytes [(]← out[.]get[)] [}] [|] none => pure [(][)] if offline then out[.]set ByteArray[.]empty match ← readOffline env s render sink with [|] [.]read found => return [{] found, shown := [.]bytes [(]← out[.]get[)] [}] [|] [.]held why => if silent then say env' \
+  'let now ← monotonicMs let first := heldSince[.]getD now if first [+] Wait[.]heldNameMs ≤ now then say env' \
+  'return [{] found := [.]unknown, shown := [.]bytes ByteArray[.]empty [}] heldSince := some first discard <[|] nap [(]first [+] Wait[.]heldNameMs[)] 20' \
   'if mode == [.]readOnly then match ← Client[.]connect s[.]id with [|] some fd => attachSpoken env s fd mode [|] none => match ← visitOffline env s true with' \
   'let [(]steps, record, file[)] ← Paths[.]withSessionLock s[.]id do let record ← [(]Record[.]load s[.]id[)][.]toBaseIO let steps := Linger[.]App[.]Recovery[.]visit readOnly record[.]toOption[.]join if steps == [[][.]resume[]] then return [(]steps, record, none[)] return [(]steps, record, ← Resume[.]readCkpt s[.]id[)]' \
   'Paths[.]withSessionLock s[.]id do if [(]← Resume[.]readCkpt s[.]id[)][.]map [(]·[.]data[)] == some shown[.]data then Resume[.]dropCkpt s[.]id'; do
@@ -1834,7 +1879,8 @@ done
 resume_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Resume.lean)"
 for tie in \
   'let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] let bytes := saveBytes ck Os[.]Shell[.]replaceFile path bytes' \
-  'if ![(]← System[.]FilePath[.]pathExists path[)] then return none try return some [(]← IO[.]FS[.]readBinFile path[)]'; do
+  'if ![(]← System[.]FilePath[.]pathExists path[)] then return none try return some [(]← IO[.]FS[.]readBinFile path[)]' \
+  'def saveFinal [(]name : String[)] [(]st : State[)] : IO Unit := do let cwd := [(]st[.]metaKv[.]lookup "start_dir"[)][.]getD "" let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] Os[.]Shell[.]replaceFile [(]← Paths[.]finalPath name[)] [(]saveBytes ck[)]'; do
   printf '%s\n' "$resume_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "checkpoint hooks bypassed the proved codec: $tie"
 done
@@ -2150,7 +2196,9 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     the daemon took the request's ticket, every 10 ms while it lives (`pause`); a spawned
 #     daemon's socket, every 30 ms for socketWaitFloorMs (3 s), then while that daemon lives,
 #     up to socketWaitCapMs (30 s); remote listings, every 5 ms for at most
-#     remoteQueryTimeoutMs (3 s); `send -` wakes only for input, replies and closes; `wait`
+#     remoteQueryTimeoutMs (3 s); `capture` looks at a held name, or one whose daemon went before
+#     it answered, every 20 ms for at most heldNameMs (8 s) from the look that first found it
+#     held; `send -` wakes only for input, replies and closes; `wait`
 #     looks at a held name every 20 ms for at most heldNameMs (8 s) from the look that first
 #     found it so, as `Wait.decide` says, and `kill` at the name it asked to end as long from when
 #     its daemon took the request, as `Kill.decide` says, each look asking the daemon that answers
@@ -2192,6 +2240,7 @@ expected_timers='Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: pause 10
 Linger/App/WorldCode/Api.lean: unless ← nap (start + socketWaitCapMs) 30 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 5 do
+Linger/App/WorldCode/Api.lean: discard <| nap (first + Wait.heldNameMs) 20
 Linger/App/WorldCode/Api.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] (-1)
 Linger/App/WorldCode/Api.lean: discard <| nap (first + Wait.heldNameMs) 20
 Linger/App/WorldCode/Api.lean: discard <| nap (taken + Wait.heldNameMs) 20

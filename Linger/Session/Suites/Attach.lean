@@ -165,6 +165,256 @@ private def unseenChecks (e : Env) : IO Unit := do
         afterRc == 37)
       s!"the first attach to an ended session shows its last screen and how it ended, and \
         discards it once it leaves ({lookerRc}, {afterRc}, {told})"
+  -- what its program left stays the name's final screen (`step_final_screen`)
+  let (keptRc, kept, _) ← e.cli #["capture", "w5"]
+  let (keptHistoryRc, keptHistory, _) ← e.cli #["capture", "--history", "w5"]
+  expect (keptRc == 0 && has kept "exit 37" && keptHistoryRc == 0 && has keptHistory "exit 37")
+      s!"a capture shows what an ended session's program left once the first attach has \
+        discarded it (rc={keptRc}, {keptHistoryRc})"
+
+/-- A live daemon that cuts every reply it owes, as a daemon cuts a client whose reply its cap
+cannot hold, at `socketPath`: it answers `info` with its program's pid, and closes the connection
+on any other request, writing to `countPath` how many it has cut. It serves one connection at a
+time until the hang guard and holds no lock on the name, as a daemon that has gone holds none. -/
+def cuttingDaemon (socketPath readyPath countPath : String) : IO UInt32 := do
+  let lfd ← Os.Shell.unixListen socketPath
+  Os.Shell.setNonblock lfd
+  try
+    IO.FS.writeFile readyPath "ready"
+    let fields := "pid\t1\ncreated\tfixture\ncmd\tfixture\n"
+    let mut cut := 0
+    let deadline := (← Os.Shell.monotonicMs) + hangMs
+    while (← Os.Shell.monotonicMs) < deadline do
+      let some fd ← acceptWithin lfd 100 | continue
+      try
+        let mut dec : Linger.Session.Wire.Decoder := {}
+        let mut serving := true
+        while serving && (← Os.Shell.monotonicMs) < deadline do
+          let revs ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] 100
+          if revs[0]! &&& (Os.Shell.POLLIN ||| Os.Shell.POLLHUP ||| Os.Shell.POLLERR) == 0 then
+            continue
+          -- a client that is done closes the connection or resets it
+          let received ←
+            try
+              Os.Shell.read fd 65536
+            catch _ =>
+              pure none
+          let some bytes := received | break
+          let (next, msgs) := dec.feed bytes.toList
+          dec := next
+          for m in msgs do
+            match m with
+            | .info =>
+              try
+                Linger.Session.Shell.Client.sendMsg fd (.infoReply fields.toUTF8.toList)
+                Linger.Session.Shell.Client.sendMsg fd .done
+              catch _ =>
+                serving := false
+            | _ =>
+              cut := cut + 1
+              IO.FS.writeFile countPath (toString cut)
+              serving := false
+      finally
+        Os.Shell.close fd
+    return 0
+  finally
+    Os.Shell.close lfd
+
+/-- Run `linger args` while a daemon that cuts every reply it owes (`--cutting-daemon`) listens
+for the session `name`: what the command returned, and how many requests the daemon cut. -/
+private def cutRun (e : Env) (name : String) (args : Array String) :
+    IO ((UInt32 × String × String) × Nat) := do
+  let socketPath := s!"{e.dir}/{name}.sock"
+  let readyPath := s!"{e.dir}/{name}.ready"
+  let countPath := s!"{e.dir}/{name}.cut"
+  let server ←
+    IO.Process.spawn
+        { cmd := (← IO.appPath).toString,
+          args := #["--cutting-daemon", socketPath, readyPath, countPath], stdout := .null,
+          stderr := .null }
+  try
+    unless ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath) do
+      throw (IO.userError s!"cutting daemon {name} did not become ready")
+    let ran ← e.cli args
+    let counted ←
+      try
+        pure (← IO.FS.readFile countPath).toNat?
+      catch _ =>
+        pure none
+    return (ran, counted.getD 0)
+  finally
+    reapOrKill server 0
+    for path in [socketPath, readyPath, countPath] do
+      try
+        IO.FS.removeFile path
+      catch _ =>
+        pure ()
+
+/-- End a new session `name` as a client attached to it sees: its shell prints what `echo`
+computes, so the screen shows the result and the typed line does not, and exits with `status`.
+Whether the client was attached and the daemon has gone, so the name is free. -/
+private def endSeen (e : Env) (name echo : String) (status : Nat) : IO Bool := do
+  let client ← e.spawn #["attach", name] 80 24
+  let attached ← e.awaitClients name 1
+  let daemon ← e.daemonPid name
+  client.type s!"echo {echo}; exec sh -c 'exit {status}'\r"
+  let _ ← client.awaitExit s!"the client of {name} to exit as its program ends"
+  client.bye (sendDetach := false)
+  let some pid := daemon | return false
+  let gone ← await s!"the daemon of {name} to end" (hasEnded pid)
+  return attached && gone
+
+/-- A program's own end leaves its terminal as the name's final screen, seen or not
+(`step_final_screen`): a capture shows it, screen and history, once the session has ended, until a
+kill discards it or the next session under the name starts; a kill's ending leaves none. A
+capture that races the program's end is answered as if it came after it: never that its
+connection was lost, nor that another process holds the name. -/
+private def finalChecks (e : Env) : IO Unit := do
+  -- seen: a client is attached as the program ends, so the session itself is discarded
+  let seen ← e.spawn #["attach", "fin"] 80 24
+  let attached ← e.awaitClients "fin" 1
+  seen.type "echo fin-$((6*7)); exec sh -c 'exit 3'\r"
+  let _ ← seen.awaitExit "the client of fin to exit as its program ends"
+  seen.bye (sendDetach := false)
+  let (screenRc, screen, _) ← e.cli #["capture", "fin"]
+  let (historyRc, history, _) ← e.cli #["capture", "--history", "fin"]
+  let discarded := !(← System.FilePath.pathExists s!"{e.dir}/fin.ckpt")
+  expect
+      (attached && discarded && screenRc == 0 && has screen "fin-42" && historyRc == 0 &&
+        has history "fin-42")
+      s!"a capture of a session whose program ended as it was seen shows its final screen and \
+        history (rc={screenRc}, {historyRc})"
+  -- the next session under the name removes it as it starts, and a kill's ending leaves none
+  let (startRc, _, _) ← e.cli #["start", "fin", "sleep", "600"]
+  let (liveRc, live, _) ← e.cli #["capture", "fin"]
+  let (killRc, _, _) ← e.cli #["kill", "fin"]
+  let (afterRc, _, afterErr) ← e.cli #["capture", "fin"]
+  expect
+      (startRc == 0 && liveRc == 0 && !has live "fin-42" && killRc == 0 && afterRc == 127 &&
+        has afterErr "no session")
+      s!"the next session under a name removes its final screen, and a kill's ending leaves \
+        none (rc={startRc}, {liveRc}, {killRc}, {afterRc})"
+  -- a kill of an ended session discards its final screen with its checkpoint
+  let _ ← e.typeIn "fin-kill" #["echo kept-$((6*7)); exec sh -c 'exit 5'"]
+  let ended ←
+    await "fin-kill to be listed as ended with status 5" do
+        return (← e.state "fin-kill") == .exitedBad && (← e.field "fin-kill" "exit") == some "5"
+  let (shownRc, shown, _) ← e.cli #["capture", "fin-kill"]
+  let left ← System.FilePath.pathExists s!"{e.dir}/fin-kill.final"
+  let (discardRc, _, _) ← e.cli #["kill", "fin-kill"]
+  let (goneRc, _, goneErr) ← e.cli #["capture", "fin-kill"]
+  let gone := !(← System.FilePath.pathExists s!"{e.dir}/fin-kill.final")
+  expect
+      (ended && shownRc == 0 && has shown "kept-42" && left && discardRc == 0 && goneRc == 127 &&
+        has goneErr "no session" &&
+        gone)
+      s!"kill discards an ended session's final screen, and capture then finds none \
+        (rc={shownRc}, {discardRc}, {goneRc})"
+  -- a capture as the program ends: whatever it meets, the daemon answering, ending or gone, it
+  -- shows the screen, which the ending leaves as it was
+  let mut answered := true
+  let mut said := ""
+  for i in [0:6] do
+    let name := s!"fin-race-{i}"
+    let _ ← e.typeIn name #[s!"echo race-$((40+{i})); read line; exit 0"]
+    let marker := s!"race-{40 + i}"
+    let shownLive ← e.awaitCapture name marker
+    let _ ← e.typeIn name #[""]
+    let (raceRc, raced, raceErr) ← e.cli #["capture", name]
+    unless shownLive && raceRc == 0 && has raced marker do
+      answered := false
+      said := said ++ s!" {name}: rc={raceRc} {raceErr.trimAscii}"
+    let _ ← await s!"{name} to be listed as ended" (return (← e.state name) == .exitedOk)
+    let _ ← e.cli #["kill", name]
+  expect answered s!"a capture as the program ends shows its screen:{said}"
+  -- one round: the program prints and ends while its daemon is stopped, so the round after the
+  -- daemon continues reads its last output and its end together, and the final screen is the
+  -- state that round leaves, the last output's. A client is attached, so the ending is seen and
+  -- leaves no checkpoint, and the capture reads the final screen.
+  let fifo := s!"{e.dir}/fin-batch.fifo"
+  let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
+  let (batchRc, _, _) ←
+    e.cli
+        #["start", "fin-batch", "sh", "-c",
+          s!"read go < '{fifo}'; printf 'batch-%s' $((6*7)); exit 6"]
+  let batch ← e.spawn #["attach", "fin-batch"] 80 24
+  let watched ← e.awaitClients "fin-batch" 1
+  let program := ((← e.field "fin-batch" "pid").bind String.toNat?).map UInt32.ofNat
+  let daemon ← e.daemonPid "fin-batch"
+  let mut ordered := false
+  if let (some pid, some dpid) := (program, daemon) then
+    signalByName dpid "STOP"
+    let paused ← await "the daemon of fin-batch to stop" (stopped dpid)
+    -- the program opens the fifo to read it, so this write ends once the program has read it
+    let _ ← IO.asTask (prio := .dedicated) (IO.FS.writeFile fifo "go\n")
+    let ended ← await "the program of fin-batch to end while its daemon is stopped" (hasEnded pid)
+    signalByName dpid "CONT"
+    ordered := paused && ended
+  let _ ← batch.awaitExit "the client of fin-batch to exit as its program ends"
+  batch.bye (sendDetach := false)
+  let (lastRc, last, _) ← e.cli #["capture", "fin-batch"]
+  let unsaved := !(← System.FilePath.pathExists s!"{e.dir}/fin-batch.ckpt")
+  expect
+      (made.exitCode == 0 && batchRc == 0 && watched && ordered && unsaved && lastRc == 0 &&
+        has last "batch-42")
+      s!"the final screen holds the output the daemon read in the round of the program's end \
+        (rc={batchRc}, {lastRc}; stopped and ended: {ordered})"
+  let _ ← e.cli #["kill", "fin-batch"]
+  -- a kill that a daemon takes as its program ends by itself: the daemon closes the connection
+  -- and goes, holding no lock, and the final screen its program left is there, which the kill
+  -- discards once the name is free, as it does with no daemon
+  let krSeen ← endSeen e "fin-kr" "kr-$((6*7))" 0
+  let krLeft ← System.FilePath.pathExists s!"{e.dir}/fin-kr.final"
+  let ((krRc, _, _), krCut) ← cutRun e "fin-kr" #["kill", "fin-kr"]
+  let (krAfterRc, _, krAfterErr) ← e.cli #["capture", "fin-kr"]
+  expect
+      (krSeen && krLeft && krRc == 0 && krCut == 1 && krAfterRc == 127 &&
+        has krAfterErr "no session")
+      s!"a kill a daemon takes as its program ends by itself discards the final screen the \
+        program left (rc={krRc}, {krAfterRc}; cut {krCut})"
+  -- a live daemon that cuts every capture, as its cap cuts a reply it cannot hold, and still
+  -- answers `info` is asked once more, and its second cut is its answer
+  let ((cutRc, _, cutErr), cutCount) ← cutRun e "fin-cut" #["capture", "fin-cut"]
+  expect (cutRc == 1 && has cutErr "connection lost for 'fin-cut'" && cutCount == 2)
+      s!"a capture a live daemon cuts twice says the connection was lost (rc={cutRc}, cut \
+        {cutCount}: {cutErr.trimAscii})"
+  -- a rename onto the name of a session whose ending was seen takes it as a start does: the
+  -- final screen goes, so once the renamed session moves on, the name has no session
+  let rnSeen ← endSeen e "fin-rn" "rn-$((6*7))" 0
+  let (rnStartRc, _, _) ← e.cli #["start", "fin-rn-b", "sleep", "600"]
+  let (rnInRc, _, _) ← e.cli #["rename", "fin-rn-b", "fin-rn"]
+  let (rnOutRc, _, _) ← e.cli #["rename", "fin-rn", "fin-rn-c"]
+  let (rnRc, _, rnErr) ← e.cli #["capture", "fin-rn"]
+  expect
+      (rnSeen && rnStartRc == 0 && rnInRc == 0 && rnOutRc == 0 && rnRc == 127 &&
+        has rnErr "no session")
+      s!"a rename onto the name of a session whose ending was seen removes its final screen \
+        (rc={rnStartRc}, {rnInRc}, {rnOutRc}, {rnRc})"
+  let _ ← e.cli #["kill", "fin-rn-c"]
+  -- a start over a final screen it cannot read starts, and removes it: only putting it back
+  -- after a failed start needs its bytes
+  let urSeen ← endSeen e "fin-ur" "ur-$((6*7))" 0
+  let urFinal := s!"{e.dir}/fin-ur.final"
+  let urLocked ← IO.Process.output { cmd := "chmod", args := #["000", urFinal] }
+  let (urRc, _, urErr) ← e.cli #["start", "fin-ur", "sleep", "600"]
+  let (urShownRc, urShown, _) ← e.cli #["capture", "fin-ur"]
+  let urGone := !(← System.FilePath.pathExists urFinal)
+  expect
+      (urSeen && urLocked.exitCode == 0 && urRc == 0 && urShownRc == 0 && !has urShown "ur-42" &&
+        urGone)
+      s!"a start over a final screen it cannot read starts and removes it (rc={urRc}, \
+        {urShownRc}: {urErr.trimAscii})"
+  let _ ← e.cli #["kill", "fin-ur"]
+  -- a start whose program cannot start, over a final screen it cannot put back, answers as the
+  -- program's failure does
+  let pbSeen ← endSeen e "fin-pb" "pb-$((6*7))" 0
+  let pbBlock := s!"{e.dir}/fin-pb.final.tmp"
+  IO.FS.createDirAll pbBlock
+  let (pbRc, _, pbErr) ← e.cli #["start", "fin-pb", "linger-no-such-program-42"]
+  IO.FS.removeDirAll pbBlock
+  expect (pbSeen && pbRc == 127 && has pbErr "not found")
+      s!"a program that cannot start answers 127 though the final screen cannot be put back \
+        (rc={pbRc}: {pbErr.trimAscii})"
 
 /-- A `find` result in a failure label: `-1` for absent. -/
 private def idxStr (o : Option Nat) : String := (o.map toString).getD "-1"
@@ -810,6 +1060,7 @@ private def waitChecks (e : Env) : IO Unit := do
   let (bothRc, _, _) ← e.cli #["wait", "w3", "w5"]
   expect (bothRc == 37) s!"wait reports the last of several sessions (rc={bothRc})"
   unseenChecks e
+  finalChecks e
   -- `wait` takes no time limit of its own: `timeout` composes with it, which stops the wait
   -- with 124 and leaves the session running, and `--timeout` is a usage error. Its program
   -- runs for 30 s, so a 124 says the limit, not the program, ended the wait.

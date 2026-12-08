@@ -195,8 +195,9 @@ inductive Step where
   | show
   /-- Tell the viewer how the session's program ended, and answer as its ending does. -/
   | tell (outcome : Linger.Session.Outcome)
-  /-- Discard the session, as `kill` discards a saved one: delete its checkpoint, when it is
-  still the one shown, and leave its end record, which `wait` and `ls` read. -/
+  /-- Discard the session: delete its checkpoint, when it is still the one shown, and leave its
+  end record, which `wait` and `ls` read, and its final screen, which `capture` shows until the
+  next session takes the name or a kill discards it. -/
   | discard
   deriving Repr, DecidableEq
 
@@ -500,9 +501,9 @@ the name. -/
 inductive Step where
   /-- Take both of the name's locks, as every offline reader does: one attempt each. -/
   | acquire
-  /-- Read the bytes of the name's checkpoint file. -/
+  /-- Read the bytes of the name's checkpoint file, or of its final screen when it has none. -/
   | load
-  /-- Render what they decode to: the saved screen or history, or why there is none. -/
+  /-- Render what they decode to: the saved or final screen or history, or why there is none. -/
   | render
   /-- Let both locks go. -/
   | release

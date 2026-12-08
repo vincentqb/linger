@@ -762,11 +762,13 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
     -- ending and a kill end them, so nobody hears the session ended before they have; an ended
     -- session is then a result until someone sees it: told to an attached client, it is
     -- discarded as a kill discards it; with nobody attached its last screen is saved, until the
-    -- first attach shows it
+    -- first attach shows it; seen or not, the terminal it left is the name's final screen, saved
+    -- before anyone hears how it ended, so that whoever hears it can capture what it left
     let r := conclude s (.program outcome) (!seenBy s.clients)
-    (r.1, .stopProgram :: r.2)
+    (r.1, .stopProgram :: .finalScreen :: r.2)
   | .stopped outcome =>
-    -- a session the daemon stopped, as `kill` asks, ends the same way and is discarded
+    -- a session the daemon stopped, as `kill` asks, ends the same way and is discarded, leaving
+    -- no final screen
     conclude s (.program outcome) false
   | .signal signal =>
     -- the environment stopping linger, not the program ending: the daemon stops the program,

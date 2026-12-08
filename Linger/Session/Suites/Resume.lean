@@ -670,7 +670,8 @@ def run : IO UInt32 :=
           (← e.info "boot" "pid") == pid)
         "resume runs an ended session's program again on its last screen, and leaves a live one as it is"
     -- the resumed shell ends with nobody attached; the first attach shows its last screen and how
-    -- it ended, and once it leaves nothing of the session stays but its end record
+    -- it ended, and once it leaves, nothing of the session stays but its end record and its
+    -- final screen
     let _ ← e.cli #["send", "boot", "exit\n"]
     let _ ← await "boot to be listed as ended again" (return (← e.state "boot") == .exitedOk)
     let boot3 ← e.spawn #["attach", "boot"] cols rows
@@ -690,10 +691,20 @@ def run : IO UInt32 :=
           !(← System.FilePath.pathExists s!"{e.dir}/nosuch.ckpt") &&
           !(← System.FilePath.pathExists s!"{e.dir}/nosuch.sock"))
         "resume of a name no session holds starts nothing and exits 127"
+    -- what a seen ending leaves is its final screen, which capture shows until a kill discards it
+    let (finalRc, final, _) ← e.cli #["capture", "--history", "boot"]
     let (goneRc, _, _) ← e.cli #["kill", "boot"]
+    let (afterRc, _, afterErr) ← e.cli #["capture", "boot"]
+    let (againRc, _, _) ← e.cli #["kill", "boot"]
     let ckpts3 ← e.dirNames ".ckpt"
-    expect (goneRc == 127 && ckpts3 == [] && !has (← e.out #["ls"]) "boot")
-        s!"a seen ending leaves kill nothing to discard ({ckpts3})"
+    expect
+        (finalRc == 0 && has final "LAST-42" && goneRc == 0 && afterRc == 127 &&
+          has afterErr "no session" &&
+          againRc == 127 &&
+          ckpts3 == [] &&
+          !has (← e.out #["ls"]) "boot")
+        s!"a seen ending leaves its final screen, which kill discards, and then nothing \
+          (rc={finalRc}, {goneRc}, {afterRc}, {againRc}; {ckpts3})"
     damagedChecks e
     durableChecks e
     -- ── the resumed pty is born at the CHECKPOINT's size, not a fixed 80x24 ────

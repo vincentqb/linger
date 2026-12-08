@@ -82,8 +82,9 @@ theorem step_record_iff (s : State) (ev : Event) (r : Record) :
     Effect.record r ∈ (step s ev).2 ↔
       ∃ e keep, ev.ends (seenBy s.roster) = some (e, keep) ∧ r = e.record := by
   cases ev with
-  | childExited o =>
-    rw [step_childExited_effects, List.mem_cons, conclude_record_iff]
+  | childExited
+    o =>
+    rw [step_childExited_effects, List.mem_cons, List.mem_cons, conclude_record_iff]
     simp [Event.ends]
   | stopped o =>
     rw [step_stopped_effects, conclude_record_iff]
@@ -113,6 +114,96 @@ theorem step_record_iff (s : State) (ev : Event) (r : Record) :
   | checkpointFailed => simp [checkpointFailed_effects, Event.ends]
   | observed o => simp [step, Event.ends]
   | notified d => simp [step, Event.ends]
+
+/-- Messages to clients and closes save no final screen. -/
+theorem front_no_final {front : List (Effect Plan)}
+    (only : ∀ eff ∈ front, (∃ id m, eff = .send id m) ∨ ∃ id, eff = .close id) :
+    Effect.finalScreen ∉ front := fun h => by rcases only _ h with ⟨_, _, he⟩ | ⟨_, he⟩ <;> cases he
+
+/-- An ending saves no final screen of its own: only a program's own end adds one. -/
+theorem conclude_no_final (s : State) (ending : Ending) (keep : Bool) :
+    Effect.finalScreen ∉ (conclude s ending keep).2 := by
+  obtain ⟨front, effects, only, -⟩ := conclude_shape s ending keep
+  rw [effects]
+  intro h
+  rcases List.mem_append.mp h with h | h
+  · exact front_no_final only h
+  · cases keep <;> simp at h
+
+/-- No message saves a final screen. -/
+theorem onMsg_no_final (s : State) (c : Client) (m : Msg) :
+    Effect.finalScreen ∉ (onMsg s c m).2 := by
+  cases m
+  all_goals
+    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs outputMsgs
+    dsimp only
+    repeat' split
+  all_goals simp
+
+/-- A read never saves a final screen. -/
+theorem step_bytes_no_final (s : State) (id : Nat) (chunk : List UInt8) :
+    Effect.finalScreen ∉ (step s (.bytes id chunk)).2 := by
+  simp only [step]
+  split
+  · simp
+  · split
+    · intro h
+      rcases List.mem_cons.mp h with h | h
+      · cases h
+      · rcases closed_effects s id _ (by simpa only [step] using h) with h | h <;> cases h
+    · exact
+        feedMsgs_induct _ _ _ (P := fun acc => Effect.finalScreen ∉ acc.2)
+          (fun acc c m _ _ _ _ hacc h => by
+            rcases List.mem_append.mp h with h | h
+            · exact hacc h
+            · exact onMsg_no_final acc.1 c m h)
+          (by simp)
+
+/-- **A program's own end leaves its final screen, and nothing else does**: an event saves the
+session's terminal as the name's final screen exactly when it is the program's own end, seen or
+not, and then right after the stop of what outlives the program, so before anyone hears how it
+ended. A kill and a signal to the daemon save none. -/
+theorem step_final_screen (s : State) (ev : Event) :
+    (Effect.finalScreen ∈ (step s ev).2 ↔ ∃ o, ev = .childExited o) ∧
+      ∀ o, ∃ rest, (step s (.childExited o)).2 = .stopProgram :: .finalScreen :: rest := by
+  refine ⟨?_, fun o => ⟨_, step_childExited_effects s o⟩⟩
+  cases ev with
+  | childExited o => simp [step_childExited_effects]
+  | stopped o =>
+    simp only [reduceCtorEq, exists_false, iff_false]
+    rw [step_stopped_effects]
+    exact conclude_no_final s _ _
+  | signal n =>
+    simp only [reduceCtorEq, exists_false, iff_false]
+    rw [step_signal_effects]
+    intro h
+    rcases List.mem_cons.mp h with h | h
+    · cases h
+    · exact conclude_no_final s _ _ h
+  | bytes id chunk =>
+    simp only [reduceCtorEq, exists_false, iff_false]
+    exact step_bytes_no_final s id chunk
+  | closed id =>
+    simp only [reduceCtorEq, exists_false, iff_false]
+    intro h
+    rcases closed_effects s id _ h with h | h <;> cases h
+  | connected id =>
+    simp only [reduceCtorEq, exists_false, iff_false, step]
+    split <;> simp
+  | ptyOut chunk =>
+    simp only [reduceCtorEq, exists_false, iff_false]
+    rw [step_ptyOut_effects]
+    intro h
+    rcases List.mem_append.mp h with h | h
+    · split at h <;> simp at h
+    · obtain ⟨_, _, he⟩ := broadcast_sends _ _ _ h
+      cases he
+  | tick now =>
+    simp only [reduceCtorEq, exists_false, iff_false, step]
+    split <;> simp
+  | checkpointFailed => simp [checkpointFailed_effects]
+  | observed o => simp [step]
+  | notified d => simp [step]
 
 /-- Along a trace, the end records are those its endings leave, one for each event that ends the
 session, whatever the state before it. -/
@@ -366,7 +457,7 @@ theorem step_told_iff (s : State) (unended : s.ended = none) (ev : Event) (id : 
           (s.roster.any fun c => c.id == id && (c.attached || c.waiting)) = true := by
   cases ev with
   | childExited o =>
-    rw [step_childExited_effects, List.mem_cons]
+    rw [step_childExited_effects, List.mem_cons, List.mem_cons]
     rw [conclude_told_iff _ _ _ _ _ tells]
     simp [Event.ends, conclude_record_iff]
   | stopped o =>

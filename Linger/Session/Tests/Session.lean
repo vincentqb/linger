@@ -110,17 +110,18 @@ example :
        second.1.scan == .ground) = true := by
   native_decide
 
-/-- Child exit first ends what of the program's group and terminal session outlives it, then
-flushes an incomplete prefix before exited/close effects and resets the scanner without feeding
-those bytes to `Vt` again; the attached client saw the ending, so the checkpoint is deleted. -/
+/-- Child exit first ends what of the program's group and terminal session outlives it, saves the
+terminal as the name's final screen, then flushes an incomplete prefix before exited/close
+effects and resets the scanner without feeding those bytes to `Vt` again; the attached client saw
+the ending, so the checkpoint is deleted. -/
 example :
     (let s : State := { s0 with scan := .csi [0x5B, ESC],
                                 clients := [{ id := 7, attached := true }] }
      let r := step s (.childExited (.exited 0))
      r.1.scan == .ground && r.1.vt.cursor == s.vt.cursor &&
-       r.2 == [.stopProgram, .send 7 (.output [ESC, 0x5B]), .send 7 (.ended (.exited 0)),
-               .send 7 (.exited 0), .close 7, .record (.ended (.exited 0)), .dropCheckpoint,
-               .exit]) = true := by
+       r.2 == [.stopProgram, .finalScreen, .send 7 (.output [ESC, 0x5B]),
+               .send 7 (.ended (.exited 0)), .send 7 (.exited 0), .close 7,
+               .record (.ended (.exited 0)), .dropCheckpoint, .exit]) = true := by
   native_decide
 
 /-- A watcher is told the same ending, and sees it as a typist does. A connection that only
@@ -131,8 +132,8 @@ example :
      (step watched (.childExited (.exited 0))).2.getLast? == some .exit &&
        (step watched (.childExited (.exited 0))).2.contains .dropCheckpoint &&
        (step waited (.childExited (.exited 0))).2 ==
-         [.stopProgram, .send 7 (.ended (.exited 0)), .send 7 (.exited 0), .close 7,
-           .record (.ended (.exited 0)), .checkpoint, .exit]) = true := by
+         [.stopProgram, .finalScreen, .send 7 (.ended (.exited 0)), .send 7 (.exited 0),
+           .close 7, .record (.ended (.exited 0)), .checkpoint, .exit]) = true := by
   native_decide
 
 /-- A client closing changes nothing but the roster (a checkpoint

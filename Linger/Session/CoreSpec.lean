@@ -808,6 +808,10 @@ inductive Effect (Plan : Type) where
   | checkpoint
   /-- Delete the session's checkpoint. -/
   | dropCheckpoint
+  /-- Save the session's terminal, its screen and its scrollback, as the name's final screen: what
+  a capture of the name shows once the session has ended, until the next session takes the name
+  or a kill discards it. -/
+  | finalScreen
   /-- Leave this as the name's end record, which the daemon writes before it gives the name
   up. -/
   | record (record : Record)
@@ -893,6 +897,12 @@ def Effect.replays {Plan : Type} : Effect Plan → Bool
 @[expose]
 def Effect.stops {Plan : Type} : Effect Plan → Bool
   | .stopProgram => true
+  | _ => false
+
+/-- Whether an effect leaves the name a final screen. -/
+@[expose]
+def Effect.isFinalScreen {Plan : Type} : Effect Plan → Bool
+  | .finalScreen => true
   | _ => false
 
 /-- The session after a trace of events, given its transition: each event starts from the state
@@ -1132,7 +1142,8 @@ target stayed connected, its checkpoint was saved, or its program ended that way
 def success {Plan : Type} (ending : Outcome) : (eff : Effect Plan) → Reply eff
   | .send .. | .replay .. | .close .. | .checkpoint => false
   | .stopProgram => ending
-  | .writePty .. | .resizePty .. | .dropCheckpoint | .record _ | .exit | .upgrade .. => ()
+  | .writePty .. | .resizePty .. | .dropCheckpoint | .finalScreen | .record _ | .exit |
+    .upgrade .. => ()
 
 /-- What an effect that succeeded feeds back to the session: a stop's reply, how its program
 ended, as the event `stopped ending`, and nothing for any other effect, since its target stayed

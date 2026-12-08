@@ -94,6 +94,8 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Robust.nonblockingStdout full cmd args
   | ["--older-daemon", socketPath, readyPath, mode] =>
     Linger.Session.Suites.Attach.olderDaemon socketPath readyPath mode
+  | ["--cutting-daemon", socketPath, readyPath, countPath] =>
+    Linger.Session.Suites.Attach.cuttingDaemon socketPath readyPath countPath
   | ["--previous-daemon", socketPath, readyPath, stopPath] =>
     Linger.App.Suites.Serve.previousDaemon socketPath readyPath stopPath
   | "--discovery-ssh" :: root :: rest =>
