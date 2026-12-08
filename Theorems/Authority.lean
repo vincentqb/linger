@@ -49,9 +49,11 @@ import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
 import all Linger.Session.Proofs.Driver
 import all Linger.Session.Proofs.Record
+import all Linger.Session.Proofs.Authority
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Start
 import all Linger.Session.Proofs.Wire
+public import Linger.Session.CoreCode.Handoff
 public import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Wire
 public import Linger.Session.CoreCode.Start
@@ -664,185 +666,314 @@ theorem start_one_owner_rejects_saved :
       ((Session.Start.start_one_owner false false none).1.mpr ⟨rfl, rfl, rfl⟩)
   cases taken.2.1
 
-theorem run_bytes_isolates (s : State) (id : Nat) (chunks : List (List UInt8)) {other : Nat}
-    (h : other ≠ id) :
-    (Session.trace Session.step s (chunks.map (Event.bytes id))).1.client? other =
-      s.client? other := by
-  rw [Session.trace_step]
-  exact Session.run_bytes_isolates s id chunks h
+theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat)
+    (chunk : List UInt8) :
+    (Session.reach State.boot Handoff.load Session.step o pre).all
+          (fun s =>
+            (!Rights.inert (s.client? id) ||
+                (Session.step s (.bytes id chunk)).2.all (Effect.only id)) &&
+              (s.client? id).all
+                (fun c =>
+                  !Unknown.only Wire.Decoder.feed c chunk ||
+                    (Session.step s (.bytes id chunk)).2 ==
+                      Unknown.refusals Wire.Decoder.feed c id chunk) &&
+              ((Session.step s ev).1.client? id).map Rights.of ==
+                Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
+              (Session.step s ev).2.filterMap Effect.ptySize ==
+                Size.owed Wire.Decoder.feed s.client? s.roster
+                  (s.terminal.colCount, s.terminal.rowCount) ev &&
+              ((Session.step s (.bytes id chunk)).1.terminal.colCount,
+                  (Session.step s (.bytes id chunk)).1.terminal.rowCount) ==
+                Size.after Wire.Decoder.feed s.client? s.roster
+                  (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
+        true ∧
+      (Session.reach State.boot Handoff.load Session.step o (pre ++ [.bytes id chunk])).map
+          State.terminal =
+        (Session.reach State.boot Handoff.load Session.step o pre).map
+          (fun s =>
+            bif
+                Rights.inert (s.client? id) ||
+                  (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+              s.terminal
+            else (Session.step s (.bytes id chunk)).1.terminal) :=
+  Session.writers_only_holds Handoff.load (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.2.1)
+    o pre ev id chunk
 
-theorem run_bytes_isolates_rejects_reset :
-    ¬∀ (s : State) (id : Nat) (chunks : List (List UInt8)) {other : Nat},
-        other ≠ id →
-          (Session.trace
-                  (fun _ _ => (State.boot (Vt.Vt.init 1 1) [] [], ([] : List (Effect Replay.Plan))))
-                  s (chunks.map (Event.bytes id))).1.client?
-              other =
-            s.client? other := by
+theorem writers_only_rejects_kept :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
+        (Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o pre).all
+              (fun s =>
+                (!Rights.inert (s.client? id) ||
+                    ((Session.keepsInput Session.step) s (.bytes id chunk)).2.all
+                      (Effect.only id)) &&
+                  (s.client? id).all
+                    (fun c =>
+                      !Unknown.only Wire.Decoder.feed c chunk ||
+                        ((Session.keepsInput Session.step) s (.bytes id chunk)).2 ==
+                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                  (((Session.keepsInput Session.step) s ev).1.client? id).map Rights.of ==
+                    Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
+                  ((Session.keepsInput Session.step) s ev).2.filterMap Effect.ptySize ==
+                    Size.owed Wire.Decoder.feed s.client? s.roster
+                      (s.terminal.colCount, s.terminal.rowCount) ev &&
+                  (((Session.keepsInput Session.step) s (.bytes id chunk)).1.terminal.colCount,
+                      ((Session.keepsInput Session.step) s
+                          (.bytes id chunk)).1.terminal.rowCount) ==
+                    Size.after Wire.Decoder.feed s.client? s.roster
+                      (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
+            true ∧
+          (Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o
+                  (pre ++ [.bytes id chunk])).map
+              State.terminal =
+            (Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o pre).map
+              (fun s =>
+                bif
+                    Rights.inert (s.client? id) ||
+                      (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+                  s.terminal
+                else ((Session.keepsInput Session.step) s (.bytes id chunk)).1.terminal) := by
+  -- a connection the session holds no record of sends `A`: the wrong step shows it
   intro h
-  obtain ⟨joined, empty⟩ := Session.connected_client_witness
-  have forgot :=
-    @h (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 0 [[]] 1
-      (by decide)
-  have reset :
-    (Session.trace
-          (fun _ _ => (State.boot (Vt.Vt.init 1 1) [] [], ([] : List (Effect Replay.Plan))))
-          (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
-          ([[]].map (Event.bytes 0))).1 =
-      State.boot (Vt.Vt.init 1 1) [] [] :=
-    rfl
-  rw [reset, empty, joined] at forgot
-  cases forgot
+  have shown :=
+    congrArg (Option.map Vt.Vt.cursorPos)
+      (h (.boot (Vt.Vt.init 10 1) [] []) [] (.connected 0) 0 [0x41]).2
+  revert shown
+  decide +kernel
 
-theorem run_readonly (s : State) (id : Nat) (chunks : List (List UInt8)) {c : Client}
-    (hc : s.client? id = some c) (attached : c.attached = true) (watcher : c.mode = .readOnly) :
-    (Session.trace Session.step s (chunks.map (Event.bytes id))).1.terminal = s.terminal ∧
-      (Session.trace Session.step s (chunks.map (Event.bytes id))).1.fieldList = s.fieldList ∧
-      ∀ eff ∈ (Session.trace Session.step s (chunks.map (Event.bytes id))).2,
-        (∃ m, eff = .send id m) ∨ eff = .close id ∨ eff = .checkpoint := by
-  rw [Session.trace_step]
-  exact Session.run_readonly s id chunks hc attached watcher
-
-theorem run_readonly_rejects_kill :
-    ¬∀ (s : State) (id : Nat) (chunks : List (List UInt8)) {c : Client},
-        (fun (_ : State) (i : Nat) =>
-                some ({ id := i, attached := true, mode := .readOnly } : Client))
-              s id =
-            some c →
-          c.attached = true →
-          c.mode = .readOnly →
-          (Session.trace (fun s _ => (s, ([.stopProgram] : List (Effect Replay.Plan)))) s
-                  (chunks.map (Event.bytes id))).1.terminal =
-              s.terminal ∧
-            (Session.trace (fun s _ => (s, ([.stopProgram] : List (Effect Replay.Plan)))) s
-                  (chunks.map (Event.bytes id))).1.fieldList =
-              s.fieldList ∧
-            ∀
-              eff ∈
-                (Session.trace (fun s _ => (s, ([.stopProgram] : List (Effect Replay.Plan)))) s
-                    (chunks.map (Event.bytes id))).2,
-              (∃ m, eff = .send id m) ∨ eff = .close id ∨ eff = .checkpoint := by
+theorem writers_only_rejects_watched :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
+        (Session.reach State.boot Handoff.load (Session.watcherSizes Wire.Decoder.feed Session.step)
+                  o pre).all
+              (fun s =>
+                (!Rights.inert (s.client? id) ||
+                    ((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                          (.bytes id chunk)).2.all
+                      (Effect.only id)) &&
+                  (s.client? id).all
+                    (fun c =>
+                      !Unknown.only Wire.Decoder.feed c chunk ||
+                        ((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                              (.bytes id chunk)).2 ==
+                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                  (((Session.watcherSizes Wire.Decoder.feed Session.step) s ev).1.client? id).map
+                      Rights.of ==
+                    Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
+                  ((Session.watcherSizes Wire.Decoder.feed Session.step) s ev).2.filterMap
+                      Effect.ptySize ==
+                    Size.owed Wire.Decoder.feed s.client? s.roster
+                      (s.terminal.colCount, s.terminal.rowCount) ev &&
+                  (((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                          (.bytes id chunk)).1.terminal.colCount,
+                      ((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                          (.bytes id chunk)).1.terminal.rowCount) ==
+                    Size.after Wire.Decoder.feed s.client? s.roster
+                      (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
+            true ∧
+          (Session.reach State.boot Handoff.load
+                  (Session.watcherSizes Wire.Decoder.feed Session.step) o
+                  (pre ++ [.bytes id chunk])).map
+              State.terminal =
+            (Session.reach State.boot Handoff.load
+                  (Session.watcherSizes Wire.Decoder.feed Session.step) o pre).map
+              (fun s =>
+                bif
+                    Rights.inert (s.client? id) ||
+                      (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+                  s.terminal
+                else
+                  ((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                      (.bytes id chunk)).1.terminal) := by
+  -- a connection the session holds no record of sends a resize: the wrong step applies it
   intro h
-  obtain ⟨-, -, effects⟩ :=
-    @h (State.boot (Vt.Vt.init 1 1) [] []) 0 [[]] { id := 0, attached := true, mode := .readOnly }
-      rfl rfl rfl
-  rcases effects .stopProgram (by simp [Session.trace]) with ⟨_, sent⟩ | closed | saved
-  · cases sent
-  · cases closed
-  · cases saved
+  exact
+    absurd (h (.boot (Vt.Vt.init 1 1) [] []) [] (.connected 0) 0 (Wire.encode (.resize 5 5))).1
+      (by decide +kernel)
 
-theorem step_attach_mode (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {mode : Mode} {cols rows : UInt32} (hc : s.client? id = some c)
-    (fresh : c.attached = false) (read : c.decoder.feed chunk = (dec, [.attach mode cols rows]))
-    (healthy : dec.errored = false) :
-    ∃ c',
-      (Session.step s (.bytes id chunk)).1.client? id = some c' ∧
-        c'.attached = true ∧ c'.mode = mode :=
-  Session.step_attach_mode s id chunk hc fresh read healthy
-
-theorem step_attach_mode_rejects_unsized :
-    ¬∀ (s : State) (id : Nat) (chunk : List UInt8) {c : Client} {dec : Wire.Decoder} {mode : Mode}
-        {cols rows : UInt32},
-        (fun (s : State) (i : Nat) =>
-                (s.client? i).map fun c =>
-                  { c with mode := if c.cols = 0 ∨ c.rows = 0 then .readOnly else c.mode })
-              s id =
-            some c →
-          c.attached = false →
-          c.decoder.feed chunk = (dec, [.attach mode cols rows]) →
-          dec.errored = false →
-          ∃ c',
-            (fun (s : State) (i : Nat) =>
-                    (s.client? i).map fun c =>
-                      { c with mode := if c.cols = 0 ∨ c.rows = 0 then .readOnly else c.mode })
-                  (Session.step s (.bytes id chunk)).1 id =
-                some c' ∧
-              c'.attached = true ∧ c'.mode = mode := by
+theorem writers_only_rejects_unsized :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
+        (Session.reach State.boot Handoff.load (Session.without Effect.resizes Session.step) o
+                  pre).all
+              (fun s =>
+                (!Rights.inert (s.client? id) ||
+                    ((Session.without Effect.resizes Session.step) s (.bytes id chunk)).2.all
+                      (Effect.only id)) &&
+                  (s.client? id).all
+                    (fun c =>
+                      !Unknown.only Wire.Decoder.feed c chunk ||
+                        ((Session.without Effect.resizes Session.step) s (.bytes id chunk)).2 ==
+                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                  (((Session.without Effect.resizes Session.step) s ev).1.client? id).map
+                      Rights.of ==
+                    Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
+                  ((Session.without Effect.resizes Session.step) s ev).2.filterMap Effect.ptySize ==
+                    Size.owed Wire.Decoder.feed s.client? s.roster
+                      (s.terminal.colCount, s.terminal.rowCount) ev &&
+                  (((Session.without Effect.resizes Session.step) s
+                          (.bytes id chunk)).1.terminal.colCount,
+                      ((Session.without Effect.resizes Session.step) s
+                          (.bytes id chunk)).1.terminal.rowCount) ==
+                    Size.after Wire.Decoder.feed s.client? s.roster
+                      (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
+            true ∧
+          (Session.reach State.boot Handoff.load (Session.without Effect.resizes Session.step) o
+                  (pre ++ [.bytes id chunk])).map
+              State.terminal =
+            (Session.reach State.boot Handoff.load (Session.without Effect.resizes Session.step) o
+                  pre).map
+              (fun s =>
+                bif
+                    Rights.inert (s.client? id) ||
+                      (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+                  s.terminal
+                else
+                  ((Session.without Effect.resizes Session.step) s
+                      (.bytes id chunk)).1.terminal) := by
+  -- a writer attaches at 20×5 to a session at 1×1: the wrong step asks the pty for no size
   intro h
-  -- a writable attach from a terminal with no size: today's rule would make it read-only
-  obtain ⟨joined, -⟩ := Session.connected_client_witness
-  obtain ⟨c', seen, -, writable⟩ :=
-    @h (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 1
-      (Wire.encode (.attach .writable 0 0)) { id := 1 } {} .writable 0 0 (by simp [joined]) rfl
-      (Session.feed_encode_fresh (.attach .writable 0 0) trivial) rfl
-  dsimp only at seen
-  rw [Session.step_attach_record joined rfl (Session.feed_encode_fresh _ trivial) rfl] at seen
-  simp only [Option.map_some, Option.some.injEq] at seen
-  rw [← seen] at writable
-  simp at writable
+  exact
+    absurd
+      (h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1]
+          (.bytes 1 (Wire.encode (.attach .writable 20 5))) 2 []).1
+      (by decide +kernel)
 
-theorem step_resize_mode (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {sizes : List (UInt32 × UInt32)} (hc : s.client? id = some c)
-    (read : c.decoder.feed chunk = (dec, sizes.map fun size => .resize size.1 size.2))
-    (healthy : dec.errored = false) :
-    ((Session.step s (.bytes id chunk)).1.client? id).map (·.mode) = some c.mode :=
-  Session.step_resize_mode s id chunk hc read healthy
-
-theorem step_resize_mode_rejects_unsized :
-    ¬∀ (s : State) (id : Nat) (chunk : List UInt8) {c : Client} {dec : Wire.Decoder}
-        {sizes : List (UInt32 × UInt32)},
-        (fun (s : State) (i : Nat) =>
-                (s.client? i).map fun c =>
-                  { c with mode := if c.cols = 0 ∨ c.rows = 0 then .readOnly else c.mode })
-              s id =
-            some c →
-          c.decoder.feed chunk = (dec, sizes.map fun size => .resize size.1 size.2) →
-          dec.errored = false →
-          ((fun (s : State) (i : Nat) =>
-                    (s.client? i).map fun c =>
-                      { c with mode := if c.cols = 0 ∨ c.rows = 0 then .readOnly else c.mode })
-                  (Session.step s (.bytes id chunk)).1 id).map
-              (·.mode) =
-            some c.mode := by
+theorem writers_only_rejects_moded :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
+        (Session.reach State.boot Handoff.load Session.step o pre).all
+              (fun s =>
+                (!Rights.inert (Session.watchesUnsized State.client? s id) ||
+                    (Session.step s (.bytes id chunk)).2.all (Effect.only id)) &&
+                  (Session.watchesUnsized State.client? s id).all
+                    (fun c =>
+                      !Unknown.only Wire.Decoder.feed c chunk ||
+                        (Session.step s (.bytes id chunk)).2 ==
+                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                  (Session.watchesUnsized State.client? (Session.step s ev).1 id).map Rights.of ==
+                    Rights.after Wire.Decoder.feed (Session.watchesUnsized State.client? s)
+                      s.roster.length ev id &&
+                  (Session.step s ev).2.filterMap Effect.ptySize ==
+                    Size.owed Wire.Decoder.feed (Session.watchesUnsized State.client? s) s.roster
+                      (s.terminal.colCount, s.terminal.rowCount) ev &&
+                  ((Session.step s (.bytes id chunk)).1.terminal.colCount,
+                      (Session.step s (.bytes id chunk)).1.terminal.rowCount) ==
+                    Size.after Wire.Decoder.feed (Session.watchesUnsized State.client? s) s.roster
+                      (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
+            true ∧
+          (Session.reach State.boot Handoff.load Session.step o (pre ++ [.bytes id chunk])).map
+              State.terminal =
+            (Session.reach State.boot Handoff.load Session.step o pre).map
+              (fun s =>
+                bif
+                    Rights.inert (Session.watchesUnsized State.client? s id) ||
+                      (Session.watchesUnsized State.client? s id).any
+                        (Unknown.only Wire.Decoder.feed · chunk) then
+                  s.terminal
+                else (Session.step s (.bytes id chunk)).1.terminal) := by
+  -- a writer attached from a terminal with no size types: the wrong lookup reads it as a watcher,
+  -- whose input the session still writes to the program
   intro h
-  -- a writable client at 80×24 whose terminal loses its size: today's rule would drop its typing
-  have joined := Session.attached_client_witness
-  have kept :=
-    @h
-      (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] [])
-          [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1
-      1 (Wire.encode (.resize 0 0)) { id := 1, attached := true, cols := 80, rows := 24 } {}
-      [(0, 0)] (by simp [joined]) (Session.feed_encode_fresh (.resize 0 0) trivial) rfl
-  dsimp only at kept
-  rw [Session.step_resize_record joined rfl (Session.feed_encode_fresh (.resize 0 0) trivial)
-      rfl] at kept
-  simp at kept
+  exact
+    absurd
+      (h (.boot (Vt.Vt.init 1 1) [] [])
+          [.connected 1, .bytes 1 (Wire.encode (.attach .writable 0 0))] (.connected 2) 1
+          (Wire.encode (.input [0x41]))).1
+      (by decide +kernel)
 
-theorem step_resizes_sized (s : State) (ev : Event) (cols rows : UInt32)
-    (resized : Effect.resizePty cols rows ∈ (Session.step s ev).2) :
-    0 < cols ∧
-      0 < rows ∧
-      ∃ id chunk c,
-        ev = .bytes id chunk ∧
-          s.client? id = some c ∧
-          ∃ m ∈ (c.decoder.feed chunk).2,
-            ∃ mode width height,
-              (m = .attach mode width height ∨ m = .resize width height) ∧
-                width ≠ 0 ∧
-                height ≠ 0 ∧
-                cols.toNat = Vt.clampDim width.toNat ∧ rows.toNat = Vt.clampDim height.toNat :=
-  Session.step_resizes_sized s ev cols rows resized
-
-theorem step_resizes_sized_rejects_zero :
-    ¬∀ (s : State) (ev : Event) (cols rows : UInt32),
-        Effect.resizePty cols rows ∈
-            ((fun (s : State) (_ : Event) => (s, ([.resizePty 0 0] : List (Effect Replay.Plan)))) s
-                ev).2 →
-          0 < cols ∧
-            0 < rows ∧
-            ∃ id chunk c,
-              ev = .bytes id chunk ∧
-                s.client? id = some c ∧
-                ∃ m ∈ (c.decoder.feed chunk).2,
-                  ∃ mode width height,
-                    (m = .attach mode width height ∨ m = .resize width height) ∧
-                      width ≠ 0 ∧
-                      height ≠ 0 ∧
-                      cols.toNat = Vt.clampDim width.toNat ∧
-                      rows.toNat = Vt.clampDim height.toNat := by
+theorem writers_only_rejects_silent :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
+        (Session.reach State.boot Handoff.load (Session.without Effect.refuses Session.step) o
+                  pre).all
+              (fun s =>
+                (!Rights.inert (s.client? id) ||
+                    ((Session.without Effect.refuses Session.step) s (.bytes id chunk)).2.all
+                      (Effect.only id)) &&
+                  (s.client? id).all
+                    (fun c =>
+                      !Unknown.only Wire.Decoder.feed c chunk ||
+                        ((Session.without Effect.refuses Session.step) s (.bytes id chunk)).2 ==
+                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                  (((Session.without Effect.refuses Session.step) s ev).1.client? id).map
+                      Rights.of ==
+                    Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
+                  ((Session.without Effect.refuses Session.step) s ev).2.filterMap Effect.ptySize ==
+                    Size.owed Wire.Decoder.feed s.client? s.roster
+                      (s.terminal.colCount, s.terminal.rowCount) ev &&
+                  (((Session.without Effect.refuses Session.step) s
+                          (.bytes id chunk)).1.terminal.colCount,
+                      ((Session.without Effect.refuses Session.step) s
+                          (.bytes id chunk)).1.terminal.rowCount) ==
+                    Size.after Wire.Decoder.feed s.client? s.roster
+                      (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
+            true ∧
+          (Session.reach State.boot Handoff.load (Session.without Effect.refuses Session.step) o
+                  (pre ++ [.bytes id chunk])).map
+              State.terminal =
+            (Session.reach State.boot Handoff.load (Session.without Effect.refuses Session.step) o
+                  pre).map
+              (fun s =>
+                bif
+                    Rights.inert (s.client? id) ||
+                      (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+                  s.terminal
+                else
+                  ((Session.without Effect.refuses Session.step) s
+                      (.bytes id chunk)).1.terminal) := by
+  -- a connection sends a message this version does not know: the wrong step does not refuse it
   intro h
-  have zero := h (State.boot (Vt.Vt.init 1 1) [] []) (.tick 0) 0 0 (by simp)
-  exact absurd zero.1 (by decide)
+  exact
+    absurd
+      (h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] (.connected 2) 1
+          (Wire.encode (.unknown 200 []))).1
+      (by decide +kernel)
+
+theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event)
+    (framed : ∀ ev ∈ evs, Framed Wire.encode ev) (typed : Typed Wire.encode evs evs') :
+    Session.reach State.boot Handoff.load Session.step o evs =
+        Session.reach State.boot Handoff.load Session.step o evs' ∧
+      (o.start State.boot Handoff.load).map
+          (fun s => (Session.trace Session.step s evs).2.map Effect.blind) =
+        (o.start State.boot Handoff.load).map
+          (fun s => (Session.trace Session.step s evs').2.map Effect.blind) :=
+  Session.input_unrecorded_holds Handoff.load (fun _ _ _ => Session.load_whole) o evs evs' framed
+    typed
+
+theorem input_unrecorded_rejects_kept :
+    ¬∀ (o : Origin Vt.Vt) (evs evs' : List Event),
+        (∀ ev ∈ evs, Framed Wire.encode ev) →
+          Typed Wire.encode evs evs' →
+          Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o evs =
+              Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o evs' ∧
+            (o.start State.boot Handoff.load).map
+                (fun s =>
+                  (Session.trace (Session.keepsInput Session.step) s evs).2.map Effect.blind) =
+              (o.start State.boot Handoff.load).map
+                (fun s =>
+                  (Session.trace (Session.keepsInput Session.step) s evs').2.map Effect.blind) := by
+  -- a session that keeps what a client typed in its terminal tells two typings apart
+  intro h
+  have fits : ∀ bytes : List UInt8, bytes.length ≤ 2 → ∀ m ∈ [Wire.Msg.input bytes], m.Fits := by
+    intro bytes hb m hm
+    simp only [List.mem_singleton] at hm
+    subst hm
+    simp only [Wire.Msg.Fits]
+    exact Nat.le_trans hb (by decide)
+  have typed :
+    Typed Wire.encode [.connected 0, .bytes 0 ([Wire.Msg.input [0x41]].flatMap Wire.encode)]
+      [.connected 0, .bytes 0 ([Wire.Msg.input [0x41, 0x41]].flatMap Wire.encode)] :=
+    .same _ (.input 0 _ _ (fits [0x41] (by decide)) (fits [0x41, 0x41] (by decide)) rfl .nil)
+  have framed :
+    ∀ ev ∈ [Event.connected 0, .bytes 0 ([Wire.Msg.input [0x41]].flatMap Wire.encode)],
+      Framed Wire.encode ev := by
+    intro ev hev
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hev
+    rcases hev with rfl | rfl
+    · trivial
+    · exact ⟨_, rfl, fits [0x41] (by decide)⟩
+  have same := (h (.boot (Vt.Vt.init 10 1) [] []) _ _ framed typed).1
+  simp only [Session.reach_boot, Option.some.injEq] at same
+  have shown := congrArg (fun s => s.terminal.cursorPos) same
+  rw [Session.keepsInput_terminal _ (by decide), Session.keepsInput_terminal _ (by decide)] at shown
+  revert shown
+  decide +kernel
 
 theorem rowFields_name (socketName : String) (info : List (String × String)) :
     (Listing.rowFields socketName info).lookup "name" = some socketName :=

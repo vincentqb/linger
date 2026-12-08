@@ -153,46 +153,11 @@ theorem one_name_applies :
       0, by simp, ?_⟩
   simp [Names.Call.run, Names.call, placed]
 
-theorem run_readonly_applies :
-    ∃ (s : Session.State) (id : Nat) (_ : List (List UInt8)) (c : Session.Client),
-      s.client? id = some c := ⟨_, 1, [], { id := 1 }, Session.connected_client_witness.1⟩
-
-theorem step_attach_mode_applies :
-    ∃ (s : Session.State) (id : Nat) (chunk : List UInt8) (c : Session.Client) (dec :
-      Session.Wire.Decoder) (mode : Session.Mode) (cols : UInt32) (rows : UInt32) (_ :
-      s.client? id = some c) (_ : c.attached = false),
-      c.decoder.feed chunk = (dec, [Session.Wire.Msg.attach mode cols rows]) :=
-  ⟨_, 1, Wire.encode (.attach .writable 0 0), { id := 1 }, {}, .writable, 0, 0,
-    Session.connected_client_witness.1, rfl, Session.feed_encode_fresh _ trivial⟩
-
-theorem step_resize_mode_applies :
-    ∃ (s : Session.State) (id : Nat) (chunk : List UInt8) (c : Session.Client) (dec :
-      Session.Wire.Decoder) (sizes : List (UInt32 × UInt32)) (_ : s.client? id = some c),
-      c.decoder.feed chunk =
-        (dec,
-          List.map (fun (size : UInt32 × UInt32) => Session.Wire.Msg.resize size.fst size.snd)
-            sizes) :=
-  ⟨_, 1, Wire.encode (.resize 0 0), { id := 1 }, {}, [(0, 0)], Session.connected_client_witness.1,
-    Session.feed_encode_fresh (.resize 0 0) trivial⟩
-
-theorem step_resizes_sized_applies :
-    ∃ (s : Session.State) (ev : Session.Event) (cols : UInt32) (rows : UInt32),
-      Session.Effect.resizePty cols rows ∈ (Session.step s ev).snd := by
-  -- a client that attaches at 80×24 to a session at 1×1 resizes its pty
-  have resizes :
-    ((Session.step (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
-            (.bytes 1 (Wire.encode (.attach .writable 80 24)))).2.any
-        fun eff =>
-        match eff with
-        | .resizePty _ _ => true
-        | _ => false) =
-      true := by
-    decide +kernel
-  obtain ⟨eff, member, found⟩ := List.any_eq_true.mp resizes
-  cases eff <;>
-    first
-    | exact ⟨_, _, _, _, member⟩
-    | exact absurd found (by simp)
+theorem input_unrecorded_applies :
+    ∃ (_ : Session.Origin Vt.Vt) (evs : List Session.Event) (evs' : List Session.Event) (_ :
+      ∀ (ev : Session.Event), ev ∈ evs → Session.Framed Session.Wire.encode ev),
+      Session.Typed Session.Wire.encode evs evs' :=
+  ⟨.boot (Vt.Vt.init 1 1) [] [], [], [], by simp, .nil⟩
 
 theorem rowText_clean_applies :
     ∃ (width : Option Nat) (layout : Display.Listing.Layout) (info : List (String × String)) (c :
@@ -293,12 +258,6 @@ theorem dismiss_hides_applies :
   ⟨⟨[], [], [], [], [], []⟩, Import.Resurrect.dismiss ⟨[], [], [], [], [], []⟩ "a",
     { name := "a", dir := "", line := 0 }, [], fun _ member => member⟩
 
-theorem input_unrecorded_applies :
-    ∃ (_ : Vt.Vt) (_ : List (String × String)) (_ : List (String × String)) (evs :
-      List Session.Event) (evs' : List Session.Event) (_ :
-      ∀ (ev : Session.Event), ev ∈ evs → Session.Framed Session.Wire.encode ev),
-      Session.Typed Session.Wire.encode evs evs' := ⟨Vt.Vt.init 1 1, [], [], [], [], by simp, .nil⟩
-
 theorem start_runs_applies :
     ∃ (inherited : String → Option String) (start :
       String →
@@ -349,14 +308,6 @@ theorem start_clean_applies :
     refine ⟨fun fd low => ite_eq_left low, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
     exact fun _ fd high => ite_eq_right (Nat.not_lt_of_le high)
   exact ⟨_, clean, "x", "n", "", "sh", [], [], _, rfl⟩
-
-theorem step_unknown_refused_applies :
-    ∃ (s : Session.State) (id : Nat) (chunk : List UInt8) (c : Session.Client) (dec :
-      Session.Wire.Decoder) (tag : UInt8) (payload : List UInt8) (_ : s.client? id = some c),
-      c.decoder.feed chunk = (dec, [Session.Wire.Msg.unknown tag payload]) :=
-  ⟨_, 1, Wire.encode (.unknown 200 []), { id := 1 }, {}, 200, [],
-    Session.connected_client_witness.1,
-    Session.feed_encode_fresh (.unknown 200 []) ⟨by simp, by decide⟩⟩
 
 theorem run_total_safe_applies :
     ∃ (World : Type) (ε : Type) (execute :

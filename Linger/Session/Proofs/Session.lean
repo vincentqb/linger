@@ -43,7 +43,7 @@ Proved here:
   event stream; `Bounded` is the `Bounds` that `run_total_safe` (`Challenge.lean`, part 5)
   states.
 * An `unknown` wire message is refused with an error reply and produces no state change
-  (`onMsg_unknown`; `step_unknown_refused`, part 5).
+  (`onMsg_unknown`, `step_unknown_refused`; `writers_only`, part 2).
 -/
 
 namespace Linger.Session
@@ -5717,8 +5717,7 @@ theorem trace_typed (s : State) (h : Whole s) (evs evs' : List Event)
 /-- A session that keeps each read's bytes in its terminal, as a checkpoint that appended the last
 input would keep them, shows a connection's typed input there: the kill's witness. -/
 theorem keepsInput_terminal (bytes : List UInt8) (fits : bytes.length ≤ Wire.maxPayload) :
-    (trace (keepsInput step fun (s : State) (chunk : List UInt8) => (step s (.ptyOut chunk)).1)
-          (State.boot (Vt.Vt.init 10 1) [] [])
+    (trace (keepsInput step) (State.boot (Vt.Vt.init 10 1) [] [])
           [.connected 0, .bytes 0 ([Msg.input bytes].flatMap Wire.encode)]).1.terminal =
       (Vt.Vt.init 10 1).feed (Wire.encode (.input bytes)) := by
   have hc :

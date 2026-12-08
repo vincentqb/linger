@@ -15,7 +15,8 @@ events tell it, and predicates over the session's operations, which they take as
 which messages fit a frame or look at the session, and what a decoder reads from
 a chunked stream, the bounds a state
 keeps, the events a session handles when every effect succeeds, where the state a daemon runs
-comes from and the states it reaches, what a session does as an event ends it, the reachable
+comes from and the states it reaches, what a session does as an event ends it, what a connection
+may do after its messages and the sizes a read owes the pty, the reachable
 states of the daemon's byte queues, and a model of how daemons and offline readers claim a session's
 resources, and the names that lead to sessions' IDs; and the wrong transition, decision,
 drivers, renames, start and resolution the kills put in place of the program's. Bodies are exposed: each definition here is its own specification. What the headlines
@@ -1075,6 +1076,237 @@ def Event.leaves (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wi
   | .bytes id chunk => (client? id).any fun c => (feed c.decoder chunk).1.errored
   | _ => false
 
+/-- Whether an effect is one a read from a connection that cannot write may ask: a message to the
+connection `id`, its close, or a save of the checkpoint, which a last attached watcher's close
+asks of a session that changed. -/
+@[expose]
+def Effect.only {Plan : Type} (id : Nat) : Effect Plan → Bool
+  | .send to _ | .close to => to == id
+  | .checkpoint => true
+  | _ => false
+
+/-- The size an effect asks the pty for, its columns and rows, if it resizes the pty. -/
+@[expose]
+def Effect.ptySize {Plan : Type} : Effect Plan → Option (Nat × Nat)
+  | .resizePty cols rows => some (cols.toNat, rows.toNat)
+  | _ => none
+
+/-- Whether an effect refuses a request: it sends a connection an error. -/
+@[expose]
+def Effect.refuses {Plan : Type} : Effect Plan → Bool
+  | .send _ (.err _) => true
+  | _ => false
+
+/-- What a connection may do: whether it is attached, and its mode. -/
+structure Rights where
+  /-- The connection attached and receives the session's output. -/
+  attached : Bool
+  /-- The mode it attached with, and `writable` before it attaches. -/
+  mode : Mode
+  deriving Repr, DecidableEq
+
+/-- A connection's rights, as its record holds them. -/
+@[expose]
+def Rights.of (c : Client) : Rights := ⟨c.attached, c.mode⟩
+
+/-- Whether rights are a watcher's: attached read-only. -/
+@[expose]
+def Rights.watcher (r : Rights) : Bool := r.attached && r.mode == .readOnly
+
+/-- Whether a connection, whose record is `client` if the session holds one, cannot write: the
+session holds no record of it, as of a connection that never connected or whose frames failed to
+decode, which the session closed, or it is a watcher. -/
+@[expose]
+def Rights.inert (client : Option Client) : Bool := (client.map Rights.of).all Rights.watcher
+
+/-- The rights a connection holds after its messages, read in order from the rights `r`: an attach
+of a connection not yet attached gives it the mode it asks for; a kill from a connection that is no
+watcher, or a `detachAll` from one that is attached, ends what its messages do, since the session
+then closes the connection; no other message changes them. -/
+@[expose]
+def Rights.read : Rights → List Wire.Msg → Rights
+  | r, [] => r
+  | r, .attach asked _ _ :: rest =>
+    if r.attached then Rights.read r rest else Rights.read ⟨true, asked⟩ rest
+  | r, .kill :: rest => if r.mode == .readOnly then Rights.read r rest else r
+  | r, .detachAll :: rest => if r.mode == .readOnly || !r.attached then Rights.read r rest else r
+  | r, _ :: rest => Rights.read r rest
+
+/-- **The rights of the connection `id` after an event**, at a state whose records `client?` finds
+and which holds `count` connections: a connection the session holds no record of gains a writer's
+rights, unattached, when it connects while the session holds fewer than `maxClients`; a read from
+the connection gives it the rights its messages give it (`Rights.read`), through `feed` from its
+record's decoder, and none when its frames fail to decode, since the session closes it; its close
+ends its rights; and no other event changes them. -/
+@[expose]
+def Rights.after (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (client? : Nat → Option Client) (count : Nat) (ev : Event) (id : Nat) : Option Rights :=
+  match ev with
+  | .connected i =>
+    if i == id && (client? id).isNone then
+      if count < maxClients then some ⟨false, .writable⟩ else none
+    else (client? id).map Rights.of
+  | .bytes i chunk =>
+    if i == id then
+      (client? id).bind fun c =>
+        if (feed c.decoder chunk).1.errored then none
+        else some (Rights.read (Rights.of c) (feed c.decoder chunk).2)
+    else (client? id).map Rights.of
+  | .closed i => if i == id then none else (client? id).map Rights.of
+  | _ => (client? id).map Rights.of
+
+/-- Whether a read `chunk` from the connection `c` holds only messages this version does not know:
+its frames decode, through `feed` from the connection's decoder, without failing, and every
+message it decodes, if any, is `unknown`. -/
+@[expose]
+def Unknown.only (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) (c : Client)
+    (chunk : List UInt8) : Bool :=
+  !(feed c.decoder chunk).1.errored &&
+    (feed c.decoder chunk).2.all fun
+      | .unknown _ _ => true
+      | _ => false
+
+/-- The refusal of a message this version does not know, to the connection `id` that sent it. -/
+@[expose]
+def Unknown.refusal {Plan : Type} (id : Nat) : Effect Plan :=
+  .send id (.err "unknown message".toUTF8.toList)
+
+/-- The refusals a read `chunk` from the connection `c`, whose identifier is `id`, is owed: one for
+each message it decodes, through `feed` from the connection's decoder, in order. -/
+@[expose]
+def Unknown.refusals {Plan : Type} (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (c : Client) (id : Nat) (chunk : List UInt8) : List (Effect Plan) :=
+  (feed c.decoder chunk).2.map fun _ => Unknown.refusal id
+
+/-- Whether a connection's record sizes the session: attached, writable, and with a terminal that
+has a size. A watcher never does, nor does a terminal with no size yet. -/
+@[expose]
+def Size.sizes (c : Client) : Bool :=
+  c.attached && c.mode == .writable && c.cols != 0 && c.rows != 0
+
+/-- The record that owns the session's size among the records `roster`: of those that size the
+session (`Size.sizes`), the one that attached last (`Client.seq`), the later in the roster on a
+tie. -/
+@[expose]
+def Size.owner (roster : List Client) : Option Client :=
+  roster.foldl (fun best c => if Size.sizes c && best.all (·.seq ≤ c.seq) then some c else best)
+    none
+
+/-- The records `roster` with the record `c` in place of each that has its identifier. -/
+@[expose]
+def Size.placed (roster : List Client) (c : Client) : List Client :=
+  roster.map fun b => if b.id == c.id then c else b
+
+/-- Whether the record `c` of an attached connection, in place of its own among the records
+`roster` (`Size.placed`), applies its size: it sizes the session and owns the size, which it does
+at once when it attached in the read at hand (`fresh`), since an attach ranks above every
+connection attached before it. -/
+@[expose]
+def Size.owns (roster : List Client) (c : Client) (fresh : Bool) : Bool :=
+  Size.sizes c && (fresh || (Size.owner (Size.placed roster c)).any (·.id == c.id))
+
+/-- The size a request of `cols` by `rows` gives a terminal whose size is `size`: none when the
+terminal's size already meets it, exactly or once clamped, and otherwise the request clamped as the
+terminal clamps it (`Terminal.Vt.clampDim`). -/
+@[expose]
+def Size.next (size : Nat × Nat) (cols rows : UInt32) : Option (Nat × Nat) :=
+  if
+      (size.1 == cols.toNat && size.2 == rows.toNat) ||
+        (size.1 == Terminal.Vt.clampDim cols.toNat &&
+          size.2 == Terminal.Vt.clampDim rows.toNat) then
+    none
+  else some (Terminal.Vt.clampDim cols.toNat, Terminal.Vt.clampDim rows.toNat)
+
+/-- **The size rule**, at one message of a read, from the connection whose record reads as `c`,
+among the records `roster` the session held as the read began, with `fresh` whether the
+connection attached in this read, `answered` whether a request of the read was answered, and
+`size` the terminal's size: the size the message gives the pty, if any, and the record, `fresh`
+and `answered` after it; none when the message ends what the read does, as a kill from a
+connection that is no watcher does, or a `detachAll` from one that is attached. An attach of a
+connection not yet attached, or a resize from an attached one, applies its size when its record
+owns the size after it (`Size.owns`); a resize from a connection not attached, the read's first
+request, applies its size, when it has no zero, while no record sizes the session. -/
+@[expose]
+def Size.ask (roster : List Client) (c : Client) (fresh answered : Bool) (size : Nat × Nat) :
+    Wire.Msg → Option (Option (Nat × Nat) × Client × Bool × Bool)
+  | .attach mode cols rows =>
+    if c.attached then some (none, c, fresh, answered)
+    else
+      some
+        (if
+              Size.owns roster
+                { c with
+                  attached := true, mode, cols, rows }
+                true then
+            Size.next size cols rows
+          else none,
+          { c with
+            attached := true, mode, cols, rows },
+          true, answered)
+  | .resize cols rows =>
+    if c.attached then
+      some
+        (if
+              Size.owns roster
+                { c with
+                  cols, rows }
+                fresh then
+            Size.next size cols rows
+          else none,
+          { c with
+            cols, rows },
+          fresh, answered)
+    else
+      if answered then some (none, c, fresh, answered)
+      else
+        some
+          (if (Size.owner (Size.placed roster c)).isNone && cols != 0 && rows != 0 then
+              Size.next size cols rows
+            else none,
+            c, fresh, true)
+  | .kill => if c.mode == .readOnly then some (none, c, fresh, answered) else none
+  | .detachAll =>
+    if c.mode == .readOnly || !c.attached then some (none, c, fresh, answered) else none
+  | .info | .history | .screen => some (none, c, fresh, true)
+  | _ => some (none, c, fresh, answered)
+
+/-- The sizes the size rule gives the pty at a read's messages, in order (`Size.ask`), each from
+the terminal's size the sizes before it leave. -/
+@[expose]
+def Size.asks (roster : List Client) :
+    Client → Bool → Bool → Nat × Nat → List Wire.Msg → List (Nat × Nat)
+  | _, _, _, _, [] => []
+  | c, fresh, answered, size, m :: rest =>
+    match Size.ask roster c fresh answered size m with
+    | none => []
+    | some (next, c', fresh', answered') =>
+      next.toList ++ Size.asks roster c' fresh' answered' (next.getD size) rest
+
+/-- **The sizes the pty is owed at an event**, at a state whose records `client?` finds and whose
+connections are `roster`, with a terminal whose size is `size`: at a read from a connection the
+state holds a record of, whose frames decode, the sizes the size rule gives its messages, read
+from the messages `feed` decodes from its record's decoder and never from what the session asks;
+none at any other event. -/
+@[expose]
+def Size.owed (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (client? : Nat → Option Client) (roster : List Client) (size : Nat × Nat) :
+    Event → List (Nat × Nat)
+  | .bytes id chunk =>
+    match client? id with
+    | none => []
+    | some c =>
+      if (feed c.decoder chunk).1.errored then []
+      else Size.asks roster c false false size (feed c.decoder chunk).2
+  | _ => []
+
+/-- **The terminal's size after a read**, or any event, as the size rule gives it, at a state whose
+records `client?` finds and whose connections are `roster`, with a terminal whose size is `size`:
+the last size the pty is owed at the event (`Size.owed`), and `size` when it is owed none. -/
+@[expose]
+def Size.after (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (client? : Nat → Option Client) (roster : List Client) (size : Nat × Nat) (ev : Event) :
+    Nat × Nat := (Size.owed feed client? roster size ev).getLast?.getD size
+
 /-- The session after a trace of events, given its transition: each event starts from the state
 the previous one left, and the effects come out in the order the events asked for them. -/
 @[expose]
@@ -1198,14 +1430,39 @@ def outputNotifies {S F : Type} (step : S → Event → S × List F) (s : S) : E
       (step s (.ptyOut chunk)).2 ++ (step (step s (.ptyOut chunk)).1 (.notified chunk)).2)
   | ev => step s ev
 
-/-- A wrong transition: `step`, after which a read's bytes are kept by `keep` too, as a checkpoint
-that appended the last input would keep them. The headline that input is never recorded is shown
-to reject it. -/
+/-- A wrong transition: `step`, after which a read's bytes reach the terminal as the program's
+output does, as a checkpoint that appended the last input would keep them. The headlines that
+input is never recorded and that a connection that cannot write leaves the screen as it was are
+shown to reject it. -/
 @[expose]
-def keepsInput {S F : Type} (step : S → Event → S × List F) (keep : S → List UInt8 → S) (s : S) :
-    Event → S × List F
-  | .bytes id chunk => (keep (step s (.bytes id chunk)).1 chunk, (step s (.bytes id chunk)).2)
+def keepsInput {S F : Type} (step : S → Event → S × List F) (s : S) : Event → S × List F
+  | .bytes id chunk =>
+    ((step (step s (.bytes id chunk)).1 (.ptyOut chunk)).1, (step s (.bytes id chunk)).2)
   | ev => step s ev
+
+/-- A wrong transition: `step`, which also resizes the pty at each resize a read holds, decoding
+the read itself through `feed` from a fresh decoder, whoever sent it, as a daemon that let a
+watcher size the session would. The headline that a connection that cannot write asks only
+effects addressed to it is shown to reject it. -/
+@[expose]
+def watcherSizes {S Plan : Type} (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (step : S → Event → S × List (Effect Plan)) (s : S) : Event → S × List (Effect Plan)
+  | .bytes id chunk =>
+    ((step s (.bytes id chunk)).1,
+      (step s (.bytes id chunk)).2 ++
+        (feed {} chunk).2.filterMap fun
+          | .resize cols rows => some (.resizePty cols rows)
+          | _ => none)
+  | ev => step s ev
+
+/-- A wrong lookup: `client?`, which reads each record whose terminal has no size as a watcher's,
+as a daemon that took a connection's rights from its size would. The headline that a connection's
+messages alone give it its rights is shown to reject it. -/
+@[expose]
+def watchesUnsized {S : Type} (client? : S → Nat → Option Client) (s : S) (id : Nat) :
+    Option Client :=
+  (client? s id).map fun c =>
+    { c with mode := if c.cols = 0 ∨ c.rows = 0 then .readOnly else c.mode }
 
 /-- The session bounds, read through a state's client roster, record fields and pty scanner: the
 roster and the fields within their caps, every client's frame decoder healthy and

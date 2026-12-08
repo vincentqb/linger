@@ -980,37 +980,6 @@ theorem older_info_wire_rejects_dropped :
   have k := (h [("protocol", "4")]).2.1
   simp at k
 
-theorem step_unknown_refused (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {tag : UInt8} {payload : List UInt8} (hc : s.client? id = some c)
-    (read : c.decoder.feed chunk = (dec, [.unknown tag payload])) (healthy : dec.errored = false) :
-    (Session.step s (.bytes id chunk)).2 = [.send id (.err "unknown message".toUTF8.toList)] ∧
-      (Session.step s (.bytes id chunk)).1.terminal = s.terminal ∧
-      (Session.step s (.bytes id chunk)).1.fieldList = s.fieldList :=
-  Session.step_unknown_refused s id chunk hc read healthy
-
-theorem step_unknown_refused_rejects_silence :
-    ¬∀ (s : State) (id : Nat) (chunk : List UInt8) {c : Client} {dec : Wire.Decoder} {tag : UInt8}
-        {payload : List UInt8},
-        s.client? id = some c →
-          c.decoder.feed chunk = (dec, [.unknown tag payload]) →
-          dec.errored = false →
-          ((fun (s : State) (_ : Event) => (s, ([] : List (Effect Replay.Plan)))) s
-                  (.bytes id chunk)).2 =
-              [.send id (.err "unknown message".toUTF8.toList)] ∧
-            ((fun (s : State) (_ : Event) => (s, ([] : List (Effect Replay.Plan)))) s
-                  (.bytes id chunk)).1.terminal =
-              s.terminal ∧
-            ((fun (s : State) (_ : Event) => (s, ([] : List (Effect Replay.Plan)))) s
-                  (.bytes id chunk)).1.fieldList =
-              s.fieldList := by
-  intro h
-  obtain ⟨joined, -⟩ := Session.connected_client_witness
-  have refused :=
-    (@h (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 1
-        (Wire.encode (.unknown 200 [])) { id := 1 } {} 200 [] joined
-        (Session.feed_encode_fresh (.unknown 200 []) ⟨by simp, by decide⟩) rfl).1
-  simp at refused
-
 theorem daemon_performs_model {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
     (execute : State → World → (eff : Effect Replay.Plan) → m (World × Driver.Reply eff))
     (r : Driver.Result State World) (events : List Event) :

@@ -1078,4 +1078,394 @@ theorem stop_exits (protocol : EndingProtocol boot load step roster terminal)
 
 end Driver.Performs
 
+/-! ## Authority
+
+What a connection that cannot write may ask, what rights a connection's messages give it, and the
+sizes a read owes the pty, of any machine, and the headlines `writers_only` and `input_unrecorded`
+(`Challenge.lean`) took the place of, derived at every state it reaches. -/
+
+/-- A watcher's messages leave it a watcher's rights. -/
+theorem Rights.read_watcher :
+    ∀ msgs : List Wire.Msg, Rights.read ⟨true, .readOnly⟩ msgs = ⟨true, .readOnly⟩
+  | [] => rfl
+  | m :: rest => by cases m <;> simp [Rights.read, Rights.read_watcher rest]
+
+/-- Resizes leave a connection's rights as they were. -/
+theorem Rights.read_resizes (r : Rights) :
+    ∀ sizes : List (UInt32 × UInt32),
+      Rights.read r (sizes.map fun size => .resize size.1 size.2) = r
+  | [] => rfl
+  | _ :: rest => by
+    simp only [List.map_cons, Rights.read]
+    exact Rights.read_resizes r rest
+
+/-- A read from a connection that cannot write leaves it unable to write. -/
+theorem Rights.after_inert (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (client? : Nat → Option Client) (count id : Nat) (chunk : List UInt8)
+    (inert : Rights.inert (client? id) = true) :
+    (Rights.after feed client? count (.bytes id chunk) id).all Rights.watcher = true := by
+  simp only [Rights.after, beq_self_eq_true, ↓reduceIte]
+  cases hc : client? id with
+  | none => rfl
+  | some
+    c =>
+    simp only [Rights.inert, hc, Option.map_some, Option.all_some, Rights.watcher, Rights.of,
+      Bool.and_eq_true, beq_iff_eq] at inert
+    have watched : Rights.of c = ⟨true, .readOnly⟩ := by simp only [Rights.of, inert.1, inert.2]
+    simp only [Option.bind_some, watched, Rights.read_watcher]
+    split <;> rfl
+
+/-- An effect a connection that cannot write may ask is a message to it, its close or a save. -/
+theorem Effect.only_cases {Plan : Type} {id : Nat} {eff : Effect Plan}
+    (h : Effect.only id eff = true) :
+    (∃ m, eff = .send id m) ∨ eff = .close id ∨ eff = .checkpoint := by
+  cases eff <;> simp_all [Effect.only]
+
+/-- A size the rule gives is the request, clamped. -/
+theorem Size.next_eq {size p : Nat × Nat} {cols rows : UInt32}
+    (h : Size.next size cols rows = some p) :
+    p = (Terminal.Vt.clampDim cols.toNat, Terminal.Vt.clampDim rows.toNat) := by
+  unfold Size.next at h
+  split at h
+  · cases h
+  · exact (Option.some.inj h).symm
+
+/-- A message at which the size rule gives the pty a size is an attach or a resize with no zero in
+its size, and the size it gives is that size, clamped. -/
+theorem Size.ask_sized {roster : List Client} {c : Client} {fresh answered : Bool}
+    {size p : Nat × Nat} {m : Wire.Msg} {c' : Client} {fresh' answered' : Bool}
+    (h : Size.ask roster c fresh answered size m = some (some p, c', fresh', answered')) :
+    ∃ mode width height,
+      (m = .attach mode width height ∨ m = .resize width height) ∧
+        width ≠ 0 ∧
+        height ≠ 0 ∧ p = (Terminal.Vt.clampDim width.toNat, Terminal.Vt.clampDim height.toNat) := by
+  cases m with
+  | attach mode cols rows =>
+    simp only [Size.ask] at h
+    split at h
+    · simp at h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨next, -⟩ := h
+      split at next
+      · rename_i owns
+        simp only [Size.owns, Size.sizes, Bool.and_eq_true, bne_iff_ne, ne_eq] at owns
+        exact ⟨mode, cols, rows, .inl rfl, owns.1.1.2, owns.1.2, Size.next_eq next⟩
+      · cases next
+  | resize cols rows =>
+    simp only [Size.ask] at h
+    split at h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨next, -⟩ := h
+      split at next
+      · rename_i owns
+        simp only [Size.owns, Size.sizes, Bool.and_eq_true, bne_iff_ne, ne_eq] at owns
+        exact ⟨.writable, cols, rows, .inr rfl, owns.1.1.2, owns.1.2, Size.next_eq next⟩
+      · cases next
+    · split at h
+      · simp at h
+      · simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨next, -⟩ := h
+        split at next
+        · rename_i real
+          simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at real
+          exact ⟨.writable, cols, rows, .inr rfl, real.1.2, real.2, Size.next_eq next⟩
+        · cases next
+  | kill =>
+    simp only [Size.ask] at h
+    split at h <;> simp at h
+  | detachAll =>
+    simp only [Size.ask] at h
+    split at h <;> simp at h
+  | _ => simp [Size.ask] at h
+
+/-- Every size the size rule gives the pty over a read's messages is an attach's or a resize's
+among them with no zero in its size, clamped. -/
+theorem Size.asks_sized (roster : List Client) :
+    ∀ (msgs : List Wire.Msg) (c : Client) (fresh answered : Bool) (size p : Nat × Nat),
+      p ∈ Size.asks roster c fresh answered size msgs →
+        ∃ m ∈ msgs,
+          ∃ mode width height,
+            (m = .attach mode width height ∨ m = .resize width height) ∧
+              width ≠ 0 ∧
+              height ≠ 0 ∧ p = (Terminal.Vt.clampDim width.toNat, Terminal.Vt.clampDim height.toNat)
+  | [], _, _, _, _, _, h => by simp [Size.asks] at h
+  | m :: rest, c, fresh, answered, size, p, h => by
+    simp only [Size.asks] at h
+    cases asked : Size.ask roster c fresh answered size m with
+    | none => simp [asked] at h
+    | some r =>
+      obtain ⟨next, c', fresh', answered'⟩ := r
+      simp only [asked, List.mem_append] at h
+      rcases h with h | h
+      · cases next with
+        | none => simp at h
+        | some q =>
+          simp only [Option.toList_some, List.mem_singleton] at h
+          subst h
+          exact ⟨m, List.mem_cons_self, Size.ask_sized asked⟩
+      · obtain ⟨m', mem, sized⟩ := Size.asks_sized roster rest c' fresh' answered' _ p h
+        exact ⟨m', List.mem_cons_of_mem _ mem, sized⟩
+
+/-- **Every size a read owes the pty is a writer's, real and clamped**: it is the size, clamped, of
+an attach or a resize the read decodes, with no zero in it; and no other event owes the pty a
+size. -/
+theorem Size.owed_sized (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (client? : Nat → Option Client) (roster : List Client) (size p : Nat × Nat) (ev : Event)
+    (h : p ∈ Size.owed feed client? roster size ev) :
+    ∃ id chunk c,
+      ev = .bytes id chunk ∧
+        client? id = some c ∧
+        ∃ m ∈ (feed c.decoder chunk).2,
+          ∃ mode width height,
+            (m = .attach mode width height ∨ m = .resize width height) ∧
+              width ≠ 0 ∧
+              height ≠ 0 ∧
+              p = (Terminal.Vt.clampDim width.toNat, Terminal.Vt.clampDim height.toNat) := by
+  cases ev with
+  | bytes id chunk =>
+    cases hc : client? id with
+    | none => simp [Size.owed, hc] at h
+    | some c =>
+      simp only [Size.owed, hc] at h
+      split at h
+      · simp at h
+      · exact ⟨id, chunk, c, rfl, hc, Size.asks_sized roster _ c false false size p h⟩
+  | _ => simp [Size.owed] at h
+
+/-- The authority that `Challenge.lean`'s `writers_only` states, of any machine: how it boots, how
+it loads a handoff and its transition, observed through the record an identifier finds
+(`client?`), its connections (`roster`), its terminal and the terminal's size (`size`), with its
+frame decoder `feed`. At every state the machine reaches, a read from a connection that cannot
+write (`Rights.inert`) asks only effects addressed to it and saves (`Effect.only`); a read of only
+messages this version does not know (`Unknown.only`) asks exactly their refusals; every event
+leaves a connection the rights `Rights.after` gives it, and asks the pty exactly the sizes the size
+rule owes it (`Size.owed`), read from the messages and never from the effects; a read leaves the
+terminal the size the rule gives it (`Size.after`); and a read of either kind leaves the terminal
+as it was. -/
+@[expose]
+def WritersOnly {V S W T Plan : Type} [DecidableEq Plan]
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
+    (client? : S → Nat → Option Client) (roster : S → List Client) (terminal : S → T)
+    (size : S → Nat × Nat) (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) :
+    Prop :=
+  ∀ (o : Origin V) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
+    (reach boot load step o pre).all
+          (fun s =>
+            (!Rights.inert (client? s id) || (step s (.bytes id chunk)).2.all (Effect.only id)) &&
+              (client? s id).all
+                (fun c =>
+                  !Unknown.only feed c chunk ||
+                    (step s (.bytes id chunk)).2 == Unknown.refusals feed c id chunk) &&
+              (client? (step s ev).1 id).map Rights.of ==
+                Rights.after feed (client? s) (roster s).length ev id &&
+              (step s ev).2.filterMap Effect.ptySize ==
+                Size.owed feed (client? s) (roster s) (size s) ev &&
+              size (step s (.bytes id chunk)).1 ==
+                Size.after feed (client? s) (roster s) (size s) (.bytes id chunk)) =
+        true ∧
+      (reach boot load step o (pre ++ [.bytes id chunk])).map terminal =
+        (reach boot load step o pre).map
+          (fun s =>
+            bif Rights.inert (client? s id) || (client? s id).any (Unknown.only feed · chunk) then
+              terminal s
+            else terminal (step s (.bytes id chunk)).1)
+
+namespace WritersOnly
+
+variable {V S W T Plan : Type} [DecidableEq Plan]
+  {boot : V → List (String × String) → List (String × String) → S}
+  {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
+  {client? : S → Nat → Option Client} {roster : S → List Client} {terminal : S → T}
+  {size : S → Nat × Nat} {feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg}
+
+/-- What a machine that keeps that authority does at a state it reaches. -/
+theorem at_state (h : WritersOnly boot load step client? roster terminal size feed) {o : Origin V}
+    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (ev : Event)
+    (id : Nat) (chunk : List UInt8) :
+    (!Rights.inert (client? s id) || (step s (.bytes id chunk)).2.all (Effect.only id)) = true ∧
+      (client? s id).all
+          (fun c =>
+            !Unknown.only feed c chunk ||
+              (step s (.bytes id chunk)).2 == Unknown.refusals feed c id chunk) =
+        true ∧
+      (client? (step s ev).1 id).map Rights.of =
+        Rights.after feed (client? s) (roster s).length ev id ∧
+      (step s ev).2.filterMap Effect.ptySize = Size.owed feed (client? s) (roster s) (size s) ev ∧
+      size (step s (.bytes id chunk)).1 =
+        Size.after feed (client? s) (roster s) (size s) (.bytes id chunk) ∧
+      ((Rights.inert (client? s id) || (client? s id).any (Unknown.only feed · chunk)) = true →
+        terminal (step s (.bytes id chunk)).1 = terminal s) := by
+  obtain ⟨all, kept⟩ := h o pre ev id chunk
+  simp only [reached, Option.all_some, Bool.and_eq_true] at all
+  obtain ⟨⟨⟨⟨only, refused⟩, rights⟩, owed⟩, sized⟩ := all
+  simp only [reach_snoc, reached, Option.map_some] at kept
+  refine
+    ⟨only, refused, beq_iff_eq.mp rights, beq_iff_eq.mp owed, beq_iff_eq.mp sized, fun holds => ?_⟩
+  have same := Option.some.inj kept
+  rw [holds] at same
+  exact same
+
+/-- **`run_readonly`, at every state the machine reaches**: a watcher's reads, however chunked,
+leave the terminal as it was, and the session's fields, observed through `fieldList`, of a machine
+whose events keep them, as `step_fields_kept` says; and they ask only messages to the watcher, its
+close and saves. -/
+theorem readonly (h : WritersOnly boot load step client? roster terminal size feed) {F : Type}
+    (fieldList : S → F) (fields : ∀ s ev, fieldList (step s ev).1 = fieldList s) {o : Origin V}
+    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (id : Nat)
+    (chunks : List (List UInt8)) {c : Client} (hc : client? s id = some c)
+    (attached : c.attached = true) (watcher : c.mode = .readOnly) :
+    terminal (trace step s (chunks.map (Event.bytes id))).1 = terminal s ∧
+      fieldList (trace step s (chunks.map (Event.bytes id))).1 = fieldList s ∧
+      ∀ eff ∈ (trace step s (chunks.map (Event.bytes id))).2,
+        (∃ m, eff = .send id m) ∨ eff = .close id ∨ eff = .checkpoint := by
+  have inert : Rights.inert (client? s id) = true := by
+    simp [Rights.inert, hc, Rights.of, Rights.watcher, attached, watcher]
+  clear hc attached watcher
+  induction chunks generalizing pre s with
+  | nil => exact ⟨rfl, rfl, fun _ h => by cases h⟩
+  | cons chunk rest
+    ih =>
+    obtain ⟨only, -, rights, -, -, kept⟩ := h.at_state reached (.bytes id chunk) id chunk
+    have next :
+      reach boot load step o (pre ++ [.bytes id chunk]) = some (step s (.bytes id chunk)).1 := by
+      rw [reach_snoc, reached]
+      rfl
+    have inert' : Rights.inert (client? (step s (.bytes id chunk)).1 id) = true := by
+      rw [Rights.inert, rights]
+      exact Rights.after_inert feed (client? s) _ id chunk inert
+    obtain ⟨same, kept', effects⟩ := ih next inert'
+    simp only [inert, Bool.not_true, Bool.false_or] at only
+    refine ⟨same.trans (kept (by simp [inert])), kept'.trans (fields _ _), fun eff mem => ?_⟩
+    rcases List.mem_append.mp mem with mem | mem
+    · exact Effect.only_cases ((List.all_eq_true.mp only) eff mem)
+    · exact effects eff mem
+
+/-- **`step_attach_mode`, at every state the machine reaches**: a read of one attach, from a
+connection not yet attached, attaches it with the mode it asks for, whatever its size. -/
+theorem attach_mode (h : WritersOnly boot load step client? roster terminal size feed)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (id : Nat) (chunk : List UInt8) {c : Client} {dec : Wire.Decoder} {mode : Mode}
+    {cols rows : UInt32} (hc : client? s id = some c) (fresh : c.attached = false)
+    (read : feed c.decoder chunk = (dec, [.attach mode cols rows]))
+    (healthy : dec.errored = false) :
+    ∃ c',
+      client? (step s (.bytes id chunk)).1 id = some c' ∧ c'.attached = true ∧ c'.mode = mode := by
+  obtain ⟨-, -, rights, -, -, -⟩ := h.at_state reached (.bytes id chunk) id chunk
+  simp only [Rights.after, beq_self_eq_true, ↓reduceIte, hc, Option.bind_some, read, healthy,
+    Bool.false_eq_true, Rights.read, Rights.of, fresh] at rights
+  cases hc' : client? (step s (.bytes id chunk)).1 id with
+  | none =>
+    rw [hc'] at rights
+    cases rights
+  | some c' =>
+    rw [hc', Option.map_some, Option.some.injEq, Rights.of] at rights
+    simp only [Rights.mk.injEq] at rights
+    exact ⟨c', rfl, rights.1, rights.2⟩
+
+/-- **`step_resize_mode`, at every state the machine reaches**: a read of resizes alone keeps its
+sender's mode, whatever the sizes. -/
+theorem resize_mode (h : WritersOnly boot load step client? roster terminal size feed)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (id : Nat) (chunk : List UInt8) {c : Client} {dec : Wire.Decoder}
+    {sizes : List (UInt32 × UInt32)} (hc : client? s id = some c)
+    (read : feed c.decoder chunk = (dec, sizes.map fun size => .resize size.1 size.2))
+    (healthy : dec.errored = false) :
+    (client? (step s (.bytes id chunk)).1 id).map (·.mode) = some c.mode := by
+  obtain ⟨-, -, rights, -, -, -⟩ := h.at_state reached (.bytes id chunk) id chunk
+  simp only [Rights.after, beq_self_eq_true, ↓reduceIte, hc, Option.bind_some, read, healthy,
+    Bool.false_eq_true, Rights.read_resizes] at rights
+  have modes := congrArg (Option.map Rights.mode) rights
+  simpa [Option.map_map, Function.comp_def, Rights.of] using modes
+
+/-- **`step_resizes_sized`, at every state the machine reaches**: every pty resize has positive
+dimensions, and is the size, clamped, of an attach or a resize with no zero in it that the read
+which asked for it decodes. -/
+theorem resizes_sized (h : WritersOnly boot load step client? roster terminal size feed)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (ev : Event) (cols rows : UInt32) (resized : Effect.resizePty cols rows ∈ (step s ev).2) :
+    0 < cols ∧
+      0 < rows ∧
+      ∃ id chunk c,
+        ev = .bytes id chunk ∧
+          client? s id = some c ∧
+          ∃ m ∈ (feed c.decoder chunk).2,
+            ∃ mode width height,
+              (m = .attach mode width height ∨ m = .resize width height) ∧
+                width ≠ 0 ∧
+                height ≠ 0 ∧
+                cols.toNat = Terminal.Vt.clampDim width.toNat ∧
+                rows.toNat = Terminal.Vt.clampDim height.toNat := by
+  obtain ⟨-, -, -, owed, -, -⟩ := h.at_state reached ev 0 []
+  have mem : (cols.toNat, rows.toNat) ∈ (step s ev).2.filterMap Effect.ptySize :=
+    List.mem_filterMap.mpr ⟨_, resized, rfl⟩
+  rw [owed] at mem
+  obtain ⟨id, chunk, c, rfl, hc, m, hm, mode, width, height, which, w0, h0, eq⟩ :=
+    Size.owed_sized feed (client? s) (roster s) (size s) _ _ mem
+  simp only [Prod.mk.injEq] at eq
+  have lw : 1 ≤ Terminal.Vt.clampDim width.toNat := by
+    simp only [Terminal.Vt.clampDim]; omega
+  have lh : 1 ≤ Terminal.Vt.clampDim height.toNat := by
+    simp only [Terminal.Vt.clampDim]; omega
+  refine ⟨?_, ?_, id, chunk, c, rfl, hc, m, hm, mode, width, height, which, w0, h0, eq.1, eq.2⟩
+  · rw [UInt32.lt_iff_toNat_lt, UInt32.toNat_zero]
+    omega
+  · rw [UInt32.lt_iff_toNat_lt, UInt32.toNat_zero]
+    omega
+
+/-- **`step_unknown_refused`, at every state the machine reaches**: a read of one message this
+version does not know asks exactly its refusal, and leaves the terminal as it was, and the session's
+fields, observed through `fieldList`, of a machine whose events keep them. -/
+theorem unknown_refused (h : WritersOnly boot load step client? roster terminal size feed)
+    {F : Type} (fieldList : S → F) (fields : ∀ s ev, fieldList (step s ev).1 = fieldList s)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (id : Nat) (chunk : List UInt8) {c : Client} {dec : Wire.Decoder} {tag : UInt8}
+    {payload : List UInt8} (hc : client? s id = some c)
+    (read : feed c.decoder chunk = (dec, [.unknown tag payload])) (healthy : dec.errored = false) :
+    (step s (.bytes id chunk)).2 = [.send id (.err "unknown message".toUTF8.toList)] ∧
+      terminal (step s (.bytes id chunk)).1 = terminal s ∧
+      fieldList (step s (.bytes id chunk)).1 = fieldList s := by
+  obtain ⟨-, refused, -, -, -, kept⟩ := h.at_state reached (.bytes id chunk) id chunk
+  have only : Unknown.only feed c chunk = true := by simp [Unknown.only, read, healthy]
+  simp only [hc, Option.all_some, only, Bool.not_true, Bool.false_or] at refused
+  refine ⟨?_, kept (by simp [hc, only]), fields _ _⟩
+  rw [beq_iff_eq.mp refused]
+  simp [Unknown.refusals, read, Unknown.refusal]
+
+end WritersOnly
+
+/-- That typed input is never recorded, as `Challenge.lean`'s `input_unrecorded` states it, of any
+machine: how it boots, how it loads a handoff, its transition and the frame encoding `encode`. From
+every origin, two traces that differ only in the input their reads carry, each read whole frames
+(`Typed`, `Framed`), reach the same state, and ask the same effects but for what they write the
+program (`Effect.blind`). -/
+@[expose]
+def InputUnrecorded {V S W Plan : Type}
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
+    (encode : Wire.Msg → List UInt8) : Prop :=
+  ∀ (o : Origin V) (evs evs' : List Event),
+    (∀ ev ∈ evs, Framed encode ev) →
+      Typed encode evs evs' →
+      reach boot load step o evs = reach boot load step o evs' ∧
+        (o.start boot load).map (fun s => (trace step s evs).2.map Effect.blind) =
+          (o.start boot load).map (fun s => (trace step s evs').2.map Effect.blind)
+
+/-- **`input_unrecorded`'s statement from boot, of any machine that never records input**: two
+traces from a boot that differ only in the input their reads carry, each read whole frames, end in
+the same state, with the same effects but for what they write the program. -/
+theorem InputUnrecorded.boot {V S W Plan : Type}
+    {boot : V → List (String × String) → List (String × String) → S}
+    {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
+    {encode : Wire.Msg → List UInt8} (h : InputUnrecorded boot load step encode) (vt : V)
+    (fields metadata : List (String × String)) (evs evs' : List Event)
+    (framed : ∀ ev ∈ evs, Framed encode ev) (typed : Typed encode evs evs') :
+    (trace step (boot vt fields metadata) evs).1 = (trace step (boot vt fields metadata) evs').1 ∧
+      (trace step (boot vt fields metadata) evs).2.map Effect.blind =
+        (trace step (boot vt fields metadata) evs').2.map Effect.blind := by
+  obtain ⟨states, effects⟩ := h (.boot vt fields metadata) evs evs' framed typed
+  rw [reach_boot, reach_boot] at states
+  simp only [Origin.start, Option.map_some] at effects
+  exact ⟨Option.some.inj states, Option.some.inj effects⟩
+
 end Linger.Session

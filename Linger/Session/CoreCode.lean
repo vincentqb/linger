@@ -27,7 +27,8 @@ What `step` keeps:
   part 5) keeps.
 * An `unknown` message is refused and changes nothing (`onMsg_unknown`); the event that
   carries it answers only the refusal and keeps the terminal and the record's fields
-  (`step_unknown_refused`, part 5).
+  (`step_unknown_refused`), and at every state a daemon reaches a read of such messages alone
+  answers each with its refusal and keeps the terminal (`writers_only`, part 2).
 -/
 
 namespace Linger.Session
