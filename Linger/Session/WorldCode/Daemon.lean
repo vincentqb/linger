@@ -693,7 +693,9 @@ Effect feedback precedes the next queued event, in effect order: a close must
 remove its client before already-read bytes from that client are considered. Nothing it runs
 raises, since its executor answers every effect. -/
 def pump (rt : Rt) (evs : List Event) : BaseIO Rt := do
-  let result ← Driver.run executeEffect { st := rt.st, world := rt, exiting := rt.exiting } evs
+  let result ←
+    Session.drive.run Session.step executeEffect { st := rt.st, world := rt, exiting := rt.exiting }
+        evs
   return { result.world with
       st := result.st, exiting := result.exiting }
 

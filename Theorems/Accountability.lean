@@ -770,29 +770,33 @@ theorem answers_true_rejects_silence :
     Session.outcomeFields_ne_nil (.exited 0)
       ((Session.endingFields_program _).symm.trans ((h some (fun _ => rfl)).2.2.2.2.2.1 _))
 
-theorem daemon_performs_model {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
-    (execute : State → World → (eff : Effect Replay.Plan) → m (World × Driver.Reply eff))
-    (r : Driver.Result State World) (events : List Event) :
-    Driver.run execute r events = Driver.spec Session.step execute r events :=
-  Driver.run_spec execute r events
+theorem daemon_performs_model {S Plan : Type} (step : S → Event → S × List (Effect Plan))
+    {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
+    (execute : S → World → (eff : Effect Plan) → m (World × Driver.Reply eff))
+    (r : Driver.Result S World) (events : List Event) :
+    Session.drive.run step execute r events = Driver.spec step execute r events :=
+  Driver.run_spec step execute r events
 
 theorem daemon_performs_model_rejects_deaf :
-    ¬∀ {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
-        (execute : State → World → (eff : Effect Replay.Plan) → m (World × Driver.Reply eff))
-        (r : Driver.Result State World) (events : List Event),
-        Driver.deaf Driver.run execute r events = Driver.spec Session.step execute r events := by
+    ¬∀ {S Plan : Type} (step : S → Event → S × List (Effect Plan)) {m : Type → Type} [Monad m]
+        [LawfulMonad m] {World : Type}
+        (execute : S → World → (eff : Effect Plan) → m (World × Driver.Reply eff))
+        (r : Driver.Result S World) (events : List Event),
+        (Driver.deaf Session.drive).run step execute r events =
+          Driver.spec step execute r events := by
   intro h
   obtain ⟨r, events, differs⟩ := Driver.deaf_differs
-  exact differs (h Driver.saveFails r events)
+  exact differs (h Session.step Driver.saveFails r events)
 
 theorem daemon_performs_model_rejects_restless :
-    ¬∀ {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
-        (execute : State → World → (eff : Effect Replay.Plan) → m (World × Driver.Reply eff))
-        (r : Driver.Result State World) (events : List Event),
-        Driver.restless Driver.run execute r events =
-          Driver.spec Session.step execute r events := by
+    ¬∀ {S Plan : Type} (step : S → Event → S × List (Effect Plan)) {m : Type → Type} [Monad m]
+        [LawfulMonad m] {World : Type}
+        (execute : S → World → (eff : Effect Plan) → m (World × Driver.Reply eff))
+        (r : Driver.Result S World) (events : List Event),
+        (Driver.restless Session.drive).run step execute r events =
+          Driver.spec step execute r events := by
   intro h
   obtain ⟨r, events, differs⟩ := Driver.restless_differs
-  exact differs (h Driver.saveFails r events)
+  exact differs (h Session.step Driver.saveFails r events)
 
 end Linger

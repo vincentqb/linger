@@ -2234,13 +2234,6 @@ def spec {S Plan World : Type} {m : Type → Type} [Monad m]
     (execute : S → World → (eff : Effect Plan) → m (World × Reply eff)) (r : Result S World)
     (events : List Event) : m (Result S World) := events.foldlM (settle step execute) r
 
-/-- A wrong driver: it ignores its interpreter and its events and lands on `target`. The
-headline that a batch keeps the session's bounds and its live terminal is shown to reject it. -/
-@[expose]
-def jump {S Plan : Type} (target : S) {m : Type → Type} [Monad m] {World : Type}
-    (_ : S → World → (eff : Effect Plan) → m (World × Reply eff)) (r : Result S World)
-    (_ : List Event) : m (Result S World) := pure { r with st := target }
-
 /-- What a reply says to a driver that never hears that a connection went away or that a save
 failed: every transport effect delivered and every checkpoint saved; a stop's reply, how the
 program ended, as it came. -/
@@ -2251,36 +2244,47 @@ def unheard {Plan : Type} : (eff : Effect Plan) → Reply eff → Reply eff
   | .writePty .., same | .resizePty .., same | .dropCheckpoint, same | .finalScreen, same |
     .record _, same | .exit, same | .upgrade .., same => same
 
-/-- A wrong driver: `run`, which never hears that a connection went away or that a save failed
+end Linger.Session.Driver
+
+namespace Linger.Session
+
+/-- **A driver**: how the daemon runs a batch of events through a session's transition `step`,
+with an executor `execute` of effects in any monad and over any world: from the driver's state
+between events, it hands the events to `step` and asks `execute` for the effects they ask for. -/
+structure Driver where
+  /-- Run the batch `events` through `step` from `r`, asking `execute` for each effect. -/
+  run :
+    {S Plan : Type} →
+      (S → Event → S × List (Effect Plan)) →
+        {m : Type → Type} →
+          [Monad m] →
+          {World : Type} →
+          (S → World → (eff : Effect Plan) → m (World × Driver.Reply eff)) →
+            Driver.Result S World → List Event → m (Driver.Result S World)
+
+end Linger.Session
+
+namespace Linger.Session.Driver
+
+/-- A wrong driver: `D`, which never hears that a connection went away or that a save failed
 (`unheard`), as a daemon that ignored a failed write would: it keeps the record of a connection
 that hung up and never tries the save again. The headline that the driver performs the model is
 shown to reject it. -/
 @[expose]
-def deaf {S Plan : Type}
-    (run :
-      ∀ {m : Type → Type} [Monad m] {World : Type},
-        (S → World → (eff : Effect Plan) → m (World × Reply eff)) →
-          Result S World → List Event → m (Result S World))
-    {m : Type → Type} [Monad m] {World : Type}
-    (execute : S → World → (eff : Effect Plan) → m (World × Reply eff)) (r : Result S World)
-    (events : List Event) : m (Result S World) :=
-  run
-    (fun st world eff => (fun answer => (answer.1, unheard eff answer.2)) <$> execute st world eff)
-    r events
+def deaf (D : Driver) : Driver where
+  run := fun step => fun execute r events =>
+    D.run step
+      (fun st world eff =>
+        (fun answer => (answer.1, unheard eff answer.2)) <$> execute st world eff)
+      r events
 
-/-- A wrong driver: `run`, handed each event as a batch of its own, which forgets between them
-that the daemon is exiting, as a daemon that read on after its session ended would. The headline
-that the driver performs the model is shown to reject it. -/
+/-- A wrong driver: `D`, handed each event as a batch of its own, which forgets between them that
+the daemon is exiting, as a daemon that read on after its session ended would. The headline that
+the driver performs the model is shown to reject it. -/
 @[expose]
-def restless {S Plan : Type}
-    (run :
-      ∀ {m : Type → Type} [Monad m] {World : Type},
-        (S → World → (eff : Effect Plan) → m (World × Reply eff)) →
-          Result S World → List Event → m (Result S World))
-    {m : Type → Type} [Monad m] {World : Type}
-    (execute : S → World → (eff : Effect Plan) → m (World × Reply eff)) (r : Result S World)
-    (events : List Event) : m (Result S World) :=
-  events.foldlM (fun r ev => run execute { r with exiting := false } [ev]) r
+def restless (D : Driver) : Driver where
+  run := fun step => fun execute r events =>
+    events.foldlM (fun r ev => D.run step execute { r with exiting := false } [ev]) r
 
 end Linger.Session.Driver
 

@@ -24,48 +24,133 @@ variable {World : Type}
 /-- A total effect interpreter over an abstract world, with typed replies. -/
 abbrev Interpreter (World : Type) := State → World → (eff : Effect Plan) → World × Reply eff
 
+/-- The events `shallower` keeps of a reply are those of its feedback shallower than `depth`. -/
+theorem shallower_val {P : Type} (eff : Effect P) (reply : Reply eff) (depth : Nat) :
+    (shallower eff reply depth).unattach = (feedback eff reply).filter (eventDepth · < depth) := by
+  unfold shallower
+  rw [List.unattach, List.map_map]
+  exact List.attach_map_subtype_val _
+
+/-- A map over a monadic fold is a fold of the images: when each step of `f`, seen through `proj`,
+is the step of `g` on the element's `image`, so is the whole fold. -/
+theorem foldlM_proj {m : Type → Type} [Monad m] [LawfulMonad m] {α α' β γ : Type} (f : β → α → m β)
+    (g : γ → α' → m γ) (proj : β → γ) (image : α → α')
+    (sim : ∀ b a, proj <$> f b a = g (proj b) (image a)) (l : List α) (b : β) :
+    proj <$> l.foldlM f b = (l.map image).foldlM g (proj b) := by
+  induction l generalizing b with
+  | nil => simp
+  | cons a l
+    ih =>
+    rw [List.foldlM_cons, List.map_cons, List.foldlM_cons, ← sim, bind_map_left, map_bind]
+    simp only [ih]
+
+/-- Executing effects as the driver does collects what `performs` collects, less the events no
+shallower than `depth`, in every lawful monad and over any transition's states. -/
+theorem effects_performs {S P : Type} {m : Type → Type} [Monad m] [LawfulMonad m]
+    (execute : S → World → (eff : Effect P) → m (World × Reply eff)) (st : S) (world : World)
+    (depth : Nat) (effs : List (Effect P)) :
+    (fun answer => (answer.1, answer.2.map Subtype.val)) <$> effects execute st world depth effs =
+      (fun answer => (answer.1, answer.2.filter (eventDepth · < depth))) <$>
+        performs execute st world effs := by
+  let shallow := fun (acc : World × List Event) (eff : Effect P) =>
+    (execute st acc.1 eff >>= fun answer =>
+        pure (answer.1, acc.2 ++ (feedback eff answer.2).filter (eventDepth · < depth)) :
+      m (World × List Event))
+  have kept :
+    (fun answer => (answer.1, answer.2.map Subtype.val)) <$> effects execute st world depth effs =
+      effs.foldlM shallow (world, []) := by
+    unfold effects
+    rw [map_bind]
+    have collected :
+      ∀ answer : World × List { ev : Event // eventDepth ev < depth },
+        (fun answer => (answer.1, answer.2.map Subtype.val)) <$>
+            (match answer with
+            | (world, reversed) => (pure (world, reversed.reverse) : m _)) =
+          pure (answer.1, answer.2.reverse.map Subtype.val) := by
+      intro answer
+      rcases answer with ⟨world, reversed⟩
+      simp
+    simp only [collected, bind_pure_comp]
+    rw [foldlM_proj (image := id) (g := shallow)]
+    · simp
+    · intro acc eff
+      simp [shallow, shallower_val]
+  have filtered :
+    (fun answer => (answer.1, answer.2.filter (eventDepth · < depth))) <$>
+        performs execute st world effs =
+      effs.foldlM shallow (world, []) := by
+    unfold performs
+    rw [foldlM_proj (image := id) (g := shallow)]
+    · simp
+    · intro acc eff
+      simp [shallow, List.filter_append]
+  rw [kept, filtered]
+
+/-- Whether effects ask the daemon's exit, read through `Effect.exits`. -/
+theorem contains_exit (effs : List (Effect Plan)) :
+    effs.contains .exit = effs.any Effect.exits := by
+  induction effs with
+  | nil => rfl
+  | cons eff rest ih => cases eff <;> simp_all [Effect.exits]
+
+/-- What effects executed in order feed back comes from them: each event is one the accumulator
+held, or one an effect's reply fed back, which is shallower than the effect. -/
+theorem foldl_feedback_shallow (execute : Interpreter World) (st : State) (depth : Nat)
+    (effs : List (Effect Plan)) (h : ∀ eff ∈ effs, effectDepth eff ≤ depth)
+    (acc : World × List Event) (shallow : ∀ ev ∈ acc.2, eventDepth ev < depth) :
+    ∀
+      ev ∈
+        (effs.foldl
+            (fun (acc : World × List Event) eff =>
+              let answer := execute st acc.1 eff
+              (answer.1, acc.2 ++ feedback eff answer.2))
+            acc).2,
+      eventDepth ev < depth := by
+  induction effs generalizing acc with
+  | nil => exact shallow
+  | cons eff rest ih =>
+    rw [List.foldl_cons]
+    refine ih (fun e he => h e (List.mem_cons_of_mem eff he)) _ fun ev mem => ?_
+    rcases List.mem_append.mp mem with held | fed
+    · exact shallow ev held
+    · exact Nat.lt_of_lt_of_le (feedback_depth eff _ ev fed) (h eff (by simp))
+
 /-- Erasing the termination witnesses gives ordinary left-to-right effect
-execution and FIFO feedback. Reversing either order changes this equation. -/
+execution and FIFO feedback, every event of which the driver keeps when no effect is deeper than
+its event. Reversing either order changes this equation. -/
 theorem effects_in_order (execute : Interpreter World) (st : State) (world : World) (depth : Nat)
     (effs : List (Effect Plan)) (h : ∀ eff ∈ effs, effectDepth eff ≤ depth) :
-    let answered := effects (m := Id) execute st world depth effs h
+    let answered := effects (m := Id) execute st world depth effs
     (answered.1, answered.2.map Subtype.val) =
       effs.foldl
         (fun (acc : World × List Event) eff =>
           let answer := execute st acc.1 eff
           (answer.1, acc.2 ++ feedback eff answer.2))
         (world, []) := by
-  let project := fun (acc : World × List { ev : Event // eventDepth ev < depth }) =>
-    (acc.1, acc.2.reverse.map Subtype.val)
+  have generic := effects_performs (m := Id) execute st world depth effs
   change
     (fun answered => (answered.1, answered.2.map Subtype.val))
-        (effects (m := Id) execute st world depth effs h).run =
+        (effects (m := Id) execute st world depth effs).run =
       _
-  rw [effects]
-  simp only [Id.run_bind, Id.run_pure, List.idRun_foldlM]
-  change project (effs.attach.foldl _ (world, [])) = _
-  rw [←
-    List.foldl_hom project (g₂ := fun acc eff =>
-      let answer := execute st acc.1 eff.val
-      (answer.1, acc.2 ++ feedback eff.val answer.2))]
-  · dsimp [project]
-    simpa only [List.map_nil] using
-      (List.foldl_attach (l := effs) (f := fun (acc : World × List Event) eff =>
-        let answer := execute st acc.1 eff
-        (answer.1, acc.2 ++ feedback eff answer.2))
-        (b := (world, [])))
-  · intro acc eff
-    simp only [List.map_reverse, Id.run, List.map_append, List.map_map, Function.comp_def,
-      List.reverse_append, List.reverse_reverse, Prod.mk.injEq, List.append_cancel_left_eq,
-      true_and, project]
-    exact (List.attach_map_subtype_val _).symm
+  have unfolded :
+    (fun answer => (answer.1, answer.2.filter (eventDepth · < depth)))
+        (performs (m := Id) execute st world effs).run =
+      (effs.foldl
+        (fun (acc : World × List Event) eff =>
+            let answer := execute st acc.1 eff
+            (answer.1, acc.2 ++ feedback eff answer.2))
+        (world, [])) := by
+    unfold performs
+    simp only [List.idRun_foldlM, Id.run_bind, Id.run_pure]
+    refine Prod.ext rfl (List.filter_eq_self.mpr fun ev mem => decide_eq_true ?_)
+    exact foldl_feedback_shallow execute st depth effs h (world, []) (by simp) ev mem
+  exact (congrArg Id.run generic).trans unfolded
 
 /-- One event's complete effect batch, with feedback in execution order. -/
 def batch (execute : Interpreter World) (r : Result State World) (ev : Event) :
     Result State World × List Event :=
   let stepped := step r.st ev
-  let answered :=
-    effects (m := Id) execute stepped.1 r.world (eventDepth ev) stepped.2 (step_depth r.st ev)
+  let answered := effects (m := Id) execute stepped.1 r.world (eventDepth ev) stepped.2
   ({ st := stepped.1, world := answered.1, exiting := stepped.2.contains .exit },
     answered.2.map Subtype.val)
 
@@ -80,14 +165,15 @@ theorem batch_feedback_decreases (execute : Interpreter World) (r : Result State
   exact value.property
 
 theorem handle_eq (execute : Interpreter World) (r : Result State World) (ev : Event) :
-    handle (m := Id) execute r ev =
+    handle step (m := Id) execute r ev =
       if r.exiting then r
       else
         let next := batch execute r ev
         if next.1.exiting then next.1
-        else next.2.foldl (handle (m := Id) execute) next.1 := by
-  change (handle (m := Id) execute r ev).run = _
+        else next.2.foldl (handle step (m := Id) execute) next.1 := by
+  change (handle step (m := Id) execute r ev).run = _
   rw [handle]
+  simp only [← contains_exit]
   split <;>
     simp_all only [Id.run_pure, Bool.not_eq_true, List.contains_eq_mem, decide_eq_true_eq,
       decide_true, decide_false, List.foldlM_subtype, Id.run_bind, batch, List.map_subtype,
@@ -128,17 +214,17 @@ theorem Execution.append {execute : Interpreter World} {r mid out : Result State
 
 theorem foldl_execution (execute : Interpreter World) (events : List Event)
     (heach : ∀ ev ∈ events, ∀ r,
-      Execution execute r [ev] (handle (m := Id) execute r ev)) (r : Result State World) :
-    Execution execute r events (events.foldl (handle (m := Id) execute) r) := by
+      Execution execute r [ev] (handle step (m := Id) execute r ev)) (r : Result State World) :
+    Execution execute r events (events.foldl (handle step (m := Id) execute) r) := by
   induction events generalizing r with
   | nil => exact .idle r
   | cons ev rest ih =>
-    have tail := ih (fun e he => heach e (by simp [he])) (handle (m := Id) execute r ev)
+    have tail := ih (fun e he => heach e (by simp [he])) (handle step (m := Id) execute r ev)
     simpa only [List.foldl_cons, List.singleton_append] using
       (heach ev (by simp) r).append tail
 
 theorem handle_execution (execute : Interpreter World) (r : Result State World) (ev : Event) :
-    Execution execute r [ev] (handle (m := Id) execute r ev) := by
+    Execution execute r [ev] (handle step (m := Id) execute r ev) := by
   induction ev using (measure eventDepth).wf.induction generalizing r with
   | h ev ih =>
     rw [handle_eq]
@@ -159,16 +245,16 @@ theorem handle_execution (execute : Interpreter World) (r : Result State World) 
 /-- Every finite input batch finishes the actual feedback-queue semantics.
 This quantifies over every permitted pattern of operation failures. -/
 theorem run_execution (execute : Interpreter World) (r : Result State World) (events : List Event) :
-    Execution execute r events (run (m := Id) execute r events) := by
+    Execution execute r events (runBatch step (m := Id) execute r events) := by
   induction events generalizing r with
   | nil => exact .idle r
   | cons ev rest ih =>
-    change Execution execute r (ev :: rest) (run (m := Id) execute r (ev :: rest)).run
-    simp only [run]
+    change Execution execute r (ev :: rest) (runBatch step (m := Id) execute r (ev :: rest)).run
+    simp only [runBatch]
     split
     · rename_i hexit
       exact .stopped r _ hexit
-    · have tail := ih (handle (m := Id) execute r ev)
+    · have tail := ih (handle step (m := Id) execute r ev)
       simpa only [bind, Id.run, List.singleton_append] using
         (handle_execution execute r ev).append tail
 
@@ -186,7 +272,7 @@ theorem Execution.preserves {execute : Interpreter World} {r out : Result State 
 including transport failures and failed checkpoint saves. -/
 theorem run_safe (execute : Interpreter World) (r : Result State World) (events : List Event)
     (hwf : WF r.st) (hlive : LiveVt r.st) :
-    WF (run (m := Id) execute r events).st ∧ LiveVt (run (m := Id) execute r events).st :=
+    WF (runBatch step (m := Id) execute r events).st ∧ LiveVt (runBatch step (m := Id) execute r events).st :=
   (run_execution execute r events).preserves (fun st => WF st ∧ LiveVt st)
     (fun st ev h => ⟨Session.step_wf st ev h.1, Session.step_vt_live st ev h.2⟩)
     ⟨hwf, hlive⟩
@@ -204,7 +290,7 @@ theorem feedback_step_no_exit (st : State) (ev : Event) (h : eventDepth ev < 2) 
 even when its own effects fail as well. -/
 theorem handle_feedback_keeps_alive (execute : Interpreter World) (r : Result State World)
     (ev : Event) (hactive : r.exiting = false) (hdepth : eventDepth ev < 2) :
-    (handle (m := Id) execute r ev).exiting = false := by
+    (handle step (m := Id) execute r ev).exiting = false := by
   induction ev using (measure eventDepth).wf.induction generalizing r with
   | h ev ih =>
     have hnext : (batch execute r ev).1.exiting = false := by
@@ -269,7 +355,7 @@ theorem batch_stopped (execute : Interpreter World) (r : Result State World) (ev
 /-- An exited driver handles nothing more. -/
 theorem foldl_handle_exited (execute : Interpreter World) (events : List Event)
     (r : Result State World) (exited : r.exiting = true) :
-    events.foldl (handle (m := Id) execute) r = r := by
+    events.foldl (handle step (m := Id) execute) r = r := by
   induction events with
   | nil => rfl
   | cons ev rest ih =>
@@ -278,7 +364,7 @@ theorem foldl_handle_exited (execute : Interpreter World) (events : List Event)
 
 /-- Once the program's end comes back from a stop, the session ends: the driver exits. -/
 theorem handle_stopped_exits (execute : Interpreter World) (r : Result State World)
-    (o : Session.Outcome) : (handle (m := Id) execute r (.stopped o)).exiting = true := by
+    (o : Session.Outcome) : (handle step (m := Id) execute r (.stopped o)).exiting = true := by
   rw [handle_eq]
   split
   · assumption
@@ -289,7 +375,7 @@ theorem handle_stopped_exits (execute : Interpreter World) (r : Result State Wor
 /-- Handling events among which a stopped program's end is ends with the driver exited. -/
 theorem foldl_handle_stopped (execute : Interpreter World) (events : List Event)
     (o : Session.Outcome) (told : Event.stopped o ∈ events) (r : Result State World) :
-    (events.foldl (handle (m := Id) execute) r).exiting = true := by
+    (events.foldl (handle step (m := Id) execute) r).exiting = true := by
   induction events generalizing r with
   | nil => simp at told
   | cons ev rest ih =>
@@ -303,15 +389,15 @@ theorem foldl_handle_stopped (execute : Interpreter World) (events : List Event)
 program's end back to the session, which then ends, so the daemon never runs on past a kill. -/
 theorem run_stop_exits (execute : Interpreter World) (r : Result State World) (ev : Event)
     (running : r.exiting = false) (stops : Effect.stopProgram ∈ (step r.st ev).2) :
-    (run (m := Id) execute r [ev]).exiting = true := by
-  have handled : (handle (m := Id) execute r ev).exiting = true := by
+    (runBatch step (m := Id) execute r [ev]).exiting = true := by
+  have handled : (handle step (m := Id) execute r ev).exiting = true := by
     rw [handle_eq]
     simp only [running, Bool.false_eq_true, ↓reduceIte]
     split
     · assumption
     · obtain ⟨o, told⟩ := batch_stopped execute r ev stops
       exact foldl_handle_stopped execute _ o told _
-  simpa [run, running] using handled
+  simpa [runBatch, running] using handled
 
 theorem bind_total {α β ε : Type} (x : Except ε α) (f : α → Except ε β)
     (hx : ∃ a, x = .ok a) (hf : ∀ a, ∃ b, f a = .ok b) :
@@ -344,9 +430,8 @@ theorem foldlM_preserves {α β ε : Type} (xs : List α) (f : β → α → Exc
 result, so the effects of one event complete. -/
 theorem effects_no_error {ε : Type}
     (execute : State → World → (eff : Effect Plan) → Except ε (World × Reply eff))
-    (hw : Responds execute) (st : State) (world : World) (depth : Nat) (effs : List (Effect Plan))
-    (h : ∀ eff ∈ effs, effectDepth eff ≤ depth) :
-    ∃ answer, effects execute st world depth effs h = .ok answer := by
+    (hw : Responds execute) (st : State) (world : World) (depth : Nat) (effs : List (Effect Plan)) :
+    ∃ answer, effects execute st world depth effs = .ok answer := by
   unfold effects
   apply bind_total
   · apply foldlM_total
@@ -363,15 +448,14 @@ theorem handle_total {ε : Type}
     (hw : Responds execute) (P : State → Prop)
     (hstep : ∀ st ev, P st → P (step st ev).1)
     (r : Result State World) (ev : Event) (hstart : P r.st) :
-    ∃ out, handle execute r ev = .ok out ∧ P out.st := by
+    ∃ out, handle step execute r ev = .ok out ∧ P out.st := by
   induction ev using (measure eventDepth).wf.induction generalizing r with
   | h ev ih =>
     rw [handle]
     split
     · exact ⟨r, rfl, hstart⟩
     · obtain ⟨⟨world, more⟩, heffects⟩ :=
-        effects_no_error execute hw (step r.st ev).1 r.world
-          (eventDepth ev) (step r.st ev).2 (step_depth r.st ev)
+        effects_no_error execute hw (step r.st ev).1 r.world (eventDepth ev) (step r.st ev).2
       dsimp only
       rw [heffects]
       simp only [bind, Except.bind]
@@ -389,11 +473,11 @@ theorem run_total {ε : Type}
     (hw : Responds execute) (P : State → Prop)
     (hstep : ∀ st ev, P st → P (step st ev).1)
     (r : Result State World) (events : List Event) (hstart : P r.st) :
-    ∃ out, run execute r events = .ok out ∧ P out.st := by
+    ∃ out, runBatch step execute r events = .ok out ∧ P out.st := by
   induction events generalizing r with
   | nil => exact ⟨r, rfl, hstart⟩
   | cons ev rest ih =>
-    rw [run]
+    rw [runBatch]
     split
     · exact ⟨r, rfl, hstart⟩
     · obtain ⟨next, hn, hp⟩ := handle_total execute hw P hstep r ev hstart
@@ -406,7 +490,7 @@ client traffic, terminal bytes or event ordering is needed. -/
 theorem run_no_error {ε : Type}
     (execute : State → World → (eff : Effect Plan) → Except ε (World × Reply eff))
     (hw : Responds execute) (r : Result State World) (events : List Event) :
-    ∃ out, run execute r events = .ok out := by
+    ∃ out, runBatch step execute r events = .ok out := by
   obtain ⟨out, ho, _⟩ := run_total execute hw (fun _ => True) (by simp) r events True.intro
   exact ⟨out, ho⟩
 
@@ -416,7 +500,7 @@ theorem run_total_safe {ε : Type}
     (execute : State → World → (eff : Effect Plan) → Except ε (World × Reply eff))
     (hw : Responds execute) (r : Result State World) (events : List Event)
     (hwf : WF r.st) (hlive : LiveVt r.st) :
-    ∃ out, run execute r events = .ok out ∧ WF out.st ∧ LiveVt out.st :=
+    ∃ out, runBatch step execute r events = .ok out ∧ WF out.st ∧ LiveVt out.st :=
   run_total execute hw (fun st => WF st ∧ LiveVt st)
     (fun st ev h => ⟨Session.step_wf st ev h.1, Session.step_vt_live st ev h.2⟩)
     r events ⟨hwf, hlive⟩
@@ -426,15 +510,15 @@ holds for the shared driver in every monad, including the daemon's interpreter. 
 theorem run_exited {m : Type → Type} [Monad m]
     (execute : State → World → (eff : Effect Plan) → m (World × Reply eff))
     (r : Result State World) (events : List Event) (h : r.exiting = true) :
-    run execute r events = pure r := by
-  cases events <;> simp [run, h]
+    runBatch step execute r events = pure r := by
+  cases events <;> simp [runBatch, h]
 
 /-- **Disconnects and failed saves never stop the daemon**: handling a batch of them keeps it
 running, whatever the interpreter reports about their own effects. -/
 theorem run_feedback_alive (execute : Interpreter World) (r : Result State World)
     (events : List Event) (running : r.exiting = false)
     (failures : ∀ ev ∈ events, ev = .checkpointFailed ∨ ∃ id, ev = .closed id) :
-    (run (m := Id) execute r events).exiting = false := by
+    (runBatch step (m := Id) execute r events).exiting = false := by
   induction events generalizing r with
   | nil => exact running
   | cons ev rest ih =>
@@ -442,8 +526,8 @@ theorem run_feedback_alive (execute : Interpreter World) (r : Result State World
       rcases failures ev (by simp) with rfl | ⟨id, rfl⟩ <;> simp [eventDepth]
     have hnext := handle_feedback_keeps_alive execute r ev running hdepth
     have hrest :=
-      ih (handle (m := Id) execute r ev) hnext (fun e he => failures e (List.mem_cons_of_mem ev he))
-    simp only [run, running, Bool.false_eq_true, ↓reduceIte]
+      ih (handle step (m := Id) execute r ev) hnext (fun e he => failures e (List.mem_cons_of_mem ev he))
+    simp only [runBatch, running, Bool.false_eq_true, ↓reduceIte]
     exact hrest
 
 /-! ## Succeeding effects
@@ -572,112 +656,84 @@ theorem run_refines (execute : State → World → (eff : Effect Plan) → Id (W
     (r : Result State World) (events : List Event) (running : r.exiting = false) :
     ∃ handled exits,
       Handles step ending r.st events handled exits ∧
-        (run execute r events).st = (Session.trace step r.st handled).1 ∧
-        (run execute r events).world =
+        (runBatch step execute r events).st = (Session.trace step r.st handled).1 ∧
+        (runBatch step execute r events).world =
           (Session.trace (withState step) r.st handled).2.foldl
             (fun world (asked : State × Effect Plan) => (execute asked.1 world asked.2).1)
             r.world ∧
-        (run execute r events).exiting = exits :=
+        (runBatch step execute r events).exiting = exits :=
   execution_refines (execute := execute) succeeds (run_execution execute r events) running
 
 /-! ## The driver performs the model
 
 `daemon_performs_model` (`Challenge.lean`) states that the driver runs every batch as `spec` runs
-it over the session's transition, in every lawful monad, the daemon's own among them; `run_spec`
-proves it. `Linger/Session/Proofs/Machine.lean` derives three of the headlines it took the place
-of, `run_refines`, `run_feedback_alive` and `run_stop_exits`, of any driver that performs the
-model over a machine that keeps the ending protocol and the stop's discipline, as the daemon's
-does (`run_performs`). -/
+it, over any transition, in every lawful monad, the daemon's own among them; `run_spec` proves it.
+`Linger/Session/Proofs/Machine.lean` derives three of the headlines it took the place of,
+`run_refines`, `run_feedback_alive` and `run_stop_exits`, of any driver that performs the model over
+a machine that keeps the ending protocol and the stop's discipline, as the daemon's does
+(`run_performs`). -/
 
-/-- A map over a monadic fold is a fold of the images: when each step of `f`, seen through `proj`,
-is the step of `g` on the element's `image`, so is the whole fold. -/
-theorem foldlM_proj {m : Type → Type} [Monad m] [LawfulMonad m] {α α' β γ : Type}
-    (f : β → α → m β) (g : γ → α' → m γ) (proj : β → γ) (image : α → α')
-    (sim : ∀ b a, proj <$> f b a = g (proj b) (image a)) (l : List α) (b : β) :
-    proj <$> l.foldlM f b = (l.map image).foldlM g (proj b) := by
-  induction l generalizing b with
-  | nil => simp
-  | cons a l ih =>
-    rw [List.foldlM_cons, List.map_cons, List.foldlM_cons, ← sim, bind_map_left, map_bind]
-    simp only [ih]
-
-/-- Executing effects with the proofs of their depth, as the driver does, collects what `performs`
-collects, in every lawful monad. -/
-theorem effects_performs {m : Type → Type} [Monad m] [LawfulMonad m]
-    (execute : State → World → (eff : Effect Plan) → m (World × Reply eff)) (st : State)
-    (world : World) (depth : Nat) (effs : List (Effect Plan))
-    (h : ∀ eff ∈ effs, effectDepth eff ≤ depth) :
-    (fun answer => (answer.1, answer.2.map Subtype.val)) <$> effects execute st world depth effs h =
-      performs execute st world effs := by
-  unfold effects performs
-  rw [map_bind]
-  have collected :
-      ∀ answer : World × List { ev : Event // eventDepth ev < depth },
-        (fun answer => (answer.1, answer.2.map Subtype.val)) <$>
-            (match answer with
-              | (world, reversed) => (pure (world, reversed.reverse) : m _)) =
-          pure (answer.1, answer.2.reverse.map Subtype.val) := by
-    intro answer
-    rcases answer with ⟨world, reversed⟩
-    simp
-  simp only [collected, bind_pure_comp]
-  rw [foldlM_proj (image := Subtype.val)
-      (g := fun (acc : World × List Event) (eff : Effect Plan) =>
-        (execute st acc.1 eff >>= fun answer => pure (answer.1, acc.2 ++ feedback eff answer.2) :
-          m (World × List Event)))]
-  · simp
-  · intro acc eff
-    simp [-List.map_subtype, Function.comp_def, List.attach_map_subtype_val]
-
-/-- Whether effects ask the daemon's exit, read through `Effect.exits`. -/
-theorem contains_exit (effs : List (Effect Plan)) : effs.contains .exit = effs.any Effect.exits := by
-  induction effs with
-  | nil => rfl
-  | cons eff rest ih => cases eff <;> simp_all [Effect.exits]
-
-/-- The driver settles an event as the model does, in every lawful monad. -/
-theorem handle_settle {m : Type → Type} [Monad m] [LawfulMonad m]
-    (execute : State → World → (eff : Effect Plan) → m (World × Reply eff))
-    (r : Result State World) (ev : Event) : handle execute r ev = settle step execute r ev := by
+/-- The driver settles an event as the model does, over any transition, in every lawful monad. -/
+theorem handle_settle {S P : Type} (step : S → Event → S × List (Effect P)) {m : Type → Type}
+    [Monad m] [LawfulMonad m] (execute : S → World → (eff : Effect P) → m (World × Reply eff))
+    (r : Result S World) (ev : Event) : handle step execute r ev = settle step execute r ev := by
   induction ev using (measure eventDepth).wf.induction generalizing r with
   | h ev ih =>
     rw [handle, settle.eq_def]
     by_cases exited : r.exiting = true
     · simp only [exited, ↓reduceIte]
     · simp only [exited, Bool.false_eq_true, ↓reduceIte]
-      rw [← effects_performs execute _ r.world (eventDepth ev) _ (step_depth r.st ev), bind_map_left]
-      refine bind_congr fun answer => ?_
-      rcases answer with ⟨world, more⟩
-      simp only [contains_exit]
-      by_cases exits : (step r.st ev).2.any Effect.exits = true
-      · simp only [exits, ↓reduceIte]
-      · simp only [Bool.not_eq_true] at exits
-        simp only [exits, Bool.false_eq_true, ↓reduceIte]
-        have shallow :
-            ∀ ev' ∈ more.map Subtype.val, decide (eventDepth ev' < eventDepth ev) = true :=
-          fun ev' mem => by
-            obtain ⟨follow, _, rfl⟩ := List.mem_map.mp mem
-            exact decide_eq_true follow.property
-        have same :
-            (fun (r : Result State World) (follow : { ev' : Event // eventDepth ev' < eventDepth ev }) =>
-                handle execute r follow.val) =
-              fun r follow => settle step execute r follow.val :=
-          funext fun r => funext fun follow => ih follow.val follow.property r
-        rw [same, List.foldlM_subtype (g := settle step execute) (fun _ _ _ => rfl),
-          List.foldlM_subtype (g := settle step execute) (fun _ _ _ => rfl), List.unattach_attach,
-          List.filter_eq_self.mpr shallow]
-        rfl
+      let after := fun (answer : World × List Event) =>
+        if (step r.st ev).2.any Effect.exits then
+          (pure { st := (step r.st ev).1, world := answer.1, exiting := true } : m (Result S World))
+        else answer.2.foldlM (settle step execute) { st := (step r.st ev).1, world := answer.1 }
+      calc
+        _ =
+            effects execute (step r.st ev).1 r.world (eventDepth ev) (step r.st ev).2 >>=
+              fun answer => after (answer.1, answer.2.map Subtype.val) := by
+          refine bind_congr fun answer => ?_
+          rcases answer with ⟨world, more⟩
+          by_cases exits : (step r.st ev).2.any Effect.exits = true
+          · simp only [after, exits, ↓reduceIte]
+          · simp only [Bool.not_eq_true] at exits
+            simp only [after, exits, Bool.false_eq_true, ↓reduceIte]
+            have same :
+                (fun (r : Result S World) (follow : { ev' : Event // eventDepth ev' < eventDepth ev }) =>
+                    handle step execute r follow.val) =
+                  fun r follow => settle step execute r follow.val :=
+              funext fun r => funext fun follow => ih follow.val follow.property r
+            rw [same, List.foldlM_subtype (g := settle step execute) (fun _ _ _ => rfl)]
+            rfl
+        _ =
+            ((fun answer => (answer.1, answer.2.map Subtype.val)) <$>
+                effects execute (step r.st ev).1 r.world (eventDepth ev) (step r.st ev).2) >>=
+              after := by
+          rw [bind_map_left]
+        _ =
+            ((fun answer => (answer.1, answer.2.filter (eventDepth · < eventDepth ev))) <$>
+                performs execute (step r.st ev).1 r.world (step r.st ev).2) >>=
+              after := by
+          rw [effects_performs]
+        _ = _ := by
+          rw [bind_map_left]
+          refine bind_congr fun answered => ?_
+          by_cases exits : (step r.st ev).2.any Effect.exits = true
+          · simp only [exits, ↓reduceIte]
+          · simp only [Bool.not_eq_true] at exits
+            simp only [exits, Bool.false_eq_true, ↓reduceIte]
+            rw [List.foldlM_subtype (g := settle step execute) (fun _ _ _ => rfl),
+              List.unattach_attach]
 
-/-- **The driver performs the model**: in every lawful monad it runs a batch as `spec` runs it over
-the session's transition. -/
-theorem run_spec {m : Type → Type} [Monad m] [LawfulMonad m]
-    (execute : State → World → (eff : Effect Plan) → m (World × Reply eff))
-    (r : Result State World) (events : List Event) :
-    run execute r events = spec step execute r events := by
+/-- **The driver performs the model**: over any transition, in every lawful monad, it runs a batch
+as `spec` runs it. -/
+theorem run_spec {S P : Type} (step : S → Event → S × List (Effect P)) {m : Type → Type} [Monad m]
+    [LawfulMonad m] (execute : S → World → (eff : Effect P) → m (World × Reply eff))
+    (r : Result S World) (events : List Event) :
+    runBatch step execute r events = spec step execute r events := by
   induction events generalizing r with
   | nil => rfl
   | cons ev rest ih =>
-    rw [run, spec, List.foldlM_cons]
+    rw [runBatch, spec, List.foldlM_cons]
     by_cases exited : r.exiting = true
     · rw [ite_eq_left exited, settle.eq_def, ite_eq_left exited, pure_bind,
         settle_exited step execute r exited rest]
@@ -685,12 +741,14 @@ theorem run_spec {m : Type → Type} [Monad m] [LawfulMonad m]
       exact bind_congr fun next => ih next
 
 /-- The daemon's driver performs the model over the session's transition. -/
-theorem run_performs : Performs step @run := fun execute r events => run_spec execute r events
+theorem run_performs : Performs step (Session.drive.run step) := fun execute r events =>
+  run_spec step execute r events
 
 /-! ### Drivers that do not perform the model
 
-The kills of `daemon_performs_model` (`Challenge.lean`) replace the driver with `deaf run` and
-`restless run`; a batch below runs differently under each than under the model. -/
+The kills of `daemon_performs_model` (`Challenge.lean`) replace the driver with `deaf drive` and
+`restless drive`; a batch below, through the session's transition, runs differently under each
+than under the model. -/
 
 /-- An executor under which every effect succeeds but a save, which fails. -/
 def saveFails : State → World → (eff : Effect Plan) → Id (World × Reply eff)
@@ -699,11 +757,12 @@ def saveFails : State → World → (eff : Effect Plan) → Id (World × Reply e
 
 /-- **A driver deaf to a failed save does not perform the model**: from a session with unsaved
 output whose save is due, a tick asks for the save; when it fails, the model hands the session the
-failure, which leaves it unsaved, to retry, and `deaf run` leaves it as if the save had
+failure, which leaves it unsaved, to retry, and `deaf drive` leaves it as if the save had
 succeeded. -/
 theorem deaf_differs :
     ∃ (r : Result State Unit) (events : List Event),
-      deaf run (m := Id) saveFails r events ≠ spec step (m := Id) saveFails r events := by
+      (deaf Session.drive).run step (m := Id) saveFails r events ≠
+        spec step (m := Id) saveFails r events := by
   let s₁ := (step (State.boot (Terminal.Vt.Vt.init 1 1) [] []) (.ptyOut [])).1
   have due : (s₁.dirty && decide (ckptIntervalMs ≥ s₁.lastCkptMs + ckptIntervalMs)) = true := by
     simp [s₁, step, State.boot]
@@ -711,7 +770,8 @@ theorem deaf_differs :
   have clean : (step s₁ (.tick ckptIntervalMs)).1.dirty = false := by simp_all [step]
   refine ⟨{ st := s₁, world := () }, [.tick ckptIntervalMs], fun same => ?_⟩
   have heard := congrArg (fun r : Result State Unit => r.st.dirty) same
-  simp only [deaf, run_spec, spec, List.foldlM_cons, List.foldlM_nil, bind_pure] at heard
+  simp only [deaf, Session.drive, run_spec, spec, List.foldlM_cons, List.foldlM_nil, bind_pure]
+    at heard
   simp [settle_eq, saves.1, performs, saveFails, feedback, unheard, Session.step_checkpointFailed,
     eventDepth, Effect.exits] at heard
   generalize (step s₁ (.tick ckptIntervalMs)).1 = s₂ at heard clean
@@ -720,10 +780,11 @@ theorem deaf_differs :
   cases heard
 
 /-- **A driver that forgets it is exiting does not perform the model**: once an event asked the
-daemon to exit, the model settles nothing more, and `restless run` settles the next event. -/
+daemon to exit, the model settles nothing more, and `restless drive` settles the next event. -/
 theorem restless_differs :
     ∃ (r : Result State Unit) (events : List Event),
-      restless run (m := Id) saveFails r events ≠ spec step (m := Id) saveFails r events := by
+      (restless Session.drive).run step (m := Id) saveFails r events ≠
+        spec step (m := Id) saveFails r events := by
   refine
     ⟨{ st := State.boot (Terminal.Vt.Vt.init 1 1) [] [], world := (), exiting := true },
       [.checkpointFailed], fun same => ?_⟩
@@ -732,7 +793,7 @@ theorem restless_differs :
   have alive :=
     run_feedback_alive saveFails { st := State.boot (Terminal.Vt.Vt.init 1 1) [] [], world := () }
       [.checkpointFailed] rfl (by simp)
-  simp only [restless, List.foldlM_cons, List.foldlM_nil, bind_pure] at exited
+  simp only [restless, Session.drive, List.foldlM_cons, List.foldlM_nil, bind_pure] at exited
   rw [alive] at exited
   cases exited
 

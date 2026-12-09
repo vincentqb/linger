@@ -9,7 +9,7 @@ namespace Linger.Session.Driver
 open Linger.Session (State Event Effect step)
 open Terminal.Replay (Plan)
 
-theorem feedback_depth (eff : Effect Plan) (reply : Reply eff) :
+theorem feedback_depth {P : Type} (eff : Effect P) (reply : Reply eff) :
     ∀ ev ∈ feedback eff reply, eventDepth ev < effectDepth eff := by
   cases eff <;> simp [feedback, eventDepth, effectDepth]
 
@@ -28,54 +28,64 @@ theorem step_depth (s : State) (ev : Event) :
     intro eff _
     cases eff <;> simp [effectDepth, eventDepth]
 
-/-- Execute a finite effect list in order, retaining the proof that each
-feedback event has lower depth than the event that produced this batch. -/
-private def effects {m : Type → Type} [Monad m] {World : Type}
-    (execute : State → World → (eff : Effect Plan) → m (World × Reply eff)) (st : State)
-    (world : World) (depth : Nat) (effs : List (Effect Plan))
-    (h : ∀ eff ∈ effs, effectDepth eff ≤ depth) :
+/-- The events a reply feeds back that are shallower than `depth`, the depth of the event that
+asked for its effect, each with the proof that it is: every one, when the effect is no deeper than
+its event, as each of the session's is (`step_depth`). -/
+private def shallower {P : Type} (eff : Effect P) (reply : Reply eff) (depth : Nat) :
+    List { ev : Event // eventDepth ev < depth } :=
+  ((feedback eff reply).filter (eventDepth · < depth)).attach.map fun ev =>
+    ⟨ev.val, by
+      have kept := (List.mem_filter.mp ev.property).2
+      exact of_decide_eq_true kept⟩
+
+/-- Execute a finite effect list in order, keeping the events each reply feeds back that are
+shallower than `depth`, with the proof that they are. -/
+private def effects {S P : Type} {m : Type → Type} [Monad m] {World : Type}
+    (execute : S → World → (eff : Effect P) → m (World × Reply eff)) (st : S) (world : World)
+    (depth : Nat) (effs : List (Effect P)) :
     m (World × List { ev : Event // eventDepth ev < depth }) := do
   let (world, reversed) ←
-    effs.attach.foldlM
+    effs.foldlM
         (fun (acc : World × List { ev : Event // eventDepth ev < depth }) eff => do
-          let (world, reply) ← execute st acc.1 eff.val
-          let more :=
-            (feedback eff.val reply).attach.map fun ev =>
-              (⟨ev.val,
-                  Nat.lt_of_lt_of_le (feedback_depth eff.val reply ev.val ev.property)
-                    (h eff.val eff.property)⟩ :
-                { ev : Event // eventDepth ev < depth })
-          return (world, more.reverse ++ acc.2))
+          let (world, reply) ← execute st acc.1 eff
+          return (world, (shallower eff reply depth).reverse ++ acc.2))
         (world, [])
   return (world, reversed.reverse)
 
 /-- Settle one event and its feedback before consuming another external event.
 Recursion is justified by feedback depth, never by a retry count or fuel. -/
-private def handle {m : Type → Type} [Monad m] {World : Type}
-    (execute : State → World → (eff : Effect Plan) → m (World × Reply eff)) (r : Result State World)
-    (ev : Event) : m (Result State World) := do
+private def handle {S P : Type} (step : S → Event → S × List (Effect P)) {m : Type → Type} [Monad m]
+    {World : Type} (execute : S → World → (eff : Effect P) → m (World × Reply eff))
+    (r : Result S World) (ev : Event) : m (Result S World) := do
   if r.exiting then
     return r
   let stepped := step r.st ev
-  let (world, more) ←
-    effects execute stepped.1 r.world (eventDepth ev) stepped.2 (step_depth r.st ev)
-  let next : Result State World := { st := stepped.1, world, exiting := stepped.2.contains .exit }
+  let (world, more) ← effects execute stepped.1 r.world (eventDepth ev) stepped.2
+  let next : Result S World := { st := stepped.1, world, exiting := stepped.2.any Effect.exits }
   if next.exiting then
     return next
-  more.foldlM (fun r follow => handle execute r follow.val) next
+  more.foldlM (fun r follow => handle step execute r follow.val) next
 termination_by eventDepth ev
 decreasing_by exact follow.property
 
-/-- The daemon's finite-batch driver, parameterized by its effect interpreter.
-The interpreter owns world state; only `Session.step` owns session state. -/
-def run {m : Type → Type} [Monad m] {World : Type}
-    (execute : State → World → (eff : Effect Plan) → m (World × Reply eff))
-    (r : Result State World) : List Event → m (Result State World)
+/-- The daemon's finite-batch driver over the transition `step`, parameterized by its effect
+interpreter. The interpreter owns world state; only `step` owns session state. -/
+def runBatch {S P : Type} (step : S → Event → S × List (Effect P)) {m : Type → Type} [Monad m]
+    {World : Type} (execute : S → World → (eff : Effect P) → m (World × Reply eff))
+    (r : Result S World) : List Event → m (Result S World)
   | [] => pure r
   | ev :: rest => do
     if r.exiting then
       return r
-    let next ← handle execute r ev
-    run execute next rest
+    let next ← handle step execute r ev
+    runBatch step execute next rest
 
 end Linger.Session.Driver
+
+namespace Linger.Session
+
+/-- The daemon's driver, `Driver.runBatch`, which the daemon runs every batch of events through. -/
+def drive : Driver where
+  run := fun step => fun execute r events => Driver.runBatch step execute r events
+
+end Linger.Session

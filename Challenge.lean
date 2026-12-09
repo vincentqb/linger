@@ -303,12 +303,7 @@ def Linger.Session.Record.answer : Option (List UInt8) → Option Ending := sorr
 
 def Linger.Session.bootVt : Option Vt.Vt → Vt.Vt := sorry
 
-def Linger.Session.Driver.run :
-    {m : Type → Type} →
-      [Monad m] →
-      {World : Type} →
-      (State → World → (eff : Effect Replay.Plan) → m (World × Driver.Reply eff)) →
-        Driver.Result State World → List Event → m (Driver.Result State World) := sorry
+def Linger.Session.drive : Session.Driver := sorry
 
 def Linger.Session.Checkpoint.saveBytes : Checkpoint.Ckpt Vt.Vt → ByteArray := sorry
 
@@ -2545,26 +2540,30 @@ theorem answers_true_rejects_silence :
             afterSave := by
   sorry
 
-theorem daemon_performs_model {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
-    (execute : State → World → (eff : Effect Replay.Plan) → m (World × Driver.Reply eff))
-    (r : Driver.Result State World) (events : List Event) :
-    Driver.run execute r events = Driver.spec Session.step execute r events := by sorry
+theorem daemon_performs_model {S Plan : Type} (step : S → Event → S × List (Effect Plan))
+    {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
+    (execute : S → World → (eff : Effect Plan) → m (World × Driver.Reply eff))
+    (r : Driver.Result S World) (events : List Event) :
+    Session.drive.run step execute r events = Driver.spec step execute r events := by sorry
 
 @[kills daemon_performs_model]
 theorem daemon_performs_model_rejects_deaf :
-    ¬∀ {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
-        (execute : State → World → (eff : Effect Replay.Plan) → m (World × Driver.Reply eff))
-        (r : Driver.Result State World) (events : List Event),
-        Driver.deaf Driver.run execute r events = Driver.spec Session.step execute r events := by
+    ¬∀ {S Plan : Type} (step : S → Event → S × List (Effect Plan)) {m : Type → Type} [Monad m]
+        [LawfulMonad m] {World : Type}
+        (execute : S → World → (eff : Effect Plan) → m (World × Driver.Reply eff))
+        (r : Driver.Result S World) (events : List Event),
+        (Driver.deaf Session.drive).run step execute r events =
+          Driver.spec step execute r events := by
   sorry
 
 @[kills daemon_performs_model]
 theorem daemon_performs_model_rejects_restless :
-    ¬∀ {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
-        (execute : State → World → (eff : Effect Replay.Plan) → m (World × Driver.Reply eff))
-        (r : Driver.Result State World) (events : List Event),
-        Driver.restless Driver.run execute r events =
-          Driver.spec Session.step execute r events := by
+    ¬∀ {S Plan : Type} (step : S → Event → S × List (Effect Plan)) {m : Type → Type} [Monad m]
+        [LawfulMonad m] {World : Type}
+        (execute : S → World → (eff : Effect Plan) → m (World × Driver.Reply eff))
+        (r : Driver.Result S World) (events : List Event),
+        (Driver.restless Session.drive).run step execute r events =
+          Driver.spec step execute r events := by
   sorry
 
 theorem bounded :
