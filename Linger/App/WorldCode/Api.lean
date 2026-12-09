@@ -932,7 +932,7 @@ private def handOver (env : Env) (s : Names.Ref) : IO (Option String) := do
 
 /-- Attach over `fd` as `attachHeard` does, once the daemon of `s` has said in an `info` answer on
 `fd` what it is, handing it over first to this binary when `Handover.plan` says so of the attach's
-mode, this binary's build and that answer (`attach_upgrades`): a writable attach by a higher build
+mode, this binary's build and that answer (`upgrade_continues`): a writable attach by a higher build
 to a daemon that can hand its session to this binary closes `fd`, asks the daemon to replace its
 image with this binary, says on one line why when the daemon keeps its own, and attaches over a new
 connection to the daemon that answers. Any other attach attaches over `fd`, saying nothing. -/

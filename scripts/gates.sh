@@ -1712,14 +1712,19 @@ code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]Linger[.]Session
   || fail "an upgraded image takes its handoff other than through Handoff.load"
 ! code_grep '(^|[^[:alnum:]_])Handoff[.]decode([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' \
   || fail "a program module decodes a handoff itself: take it through Handoff.load, which refuses a session no daemon hands over"
-# A daemon replaces its image only with a binary that takes the handoff written for it
-# (`upgrade_probes`): `upgradeTo` writes the handoff, runs the binary as `__handoff-takes PATH`,
+# A daemon writes only the handoff `Handoff.save` gives (`upgrade_continues`): no program module
+# encodes one itself.
+! code_grep '(^|[^[:alnum:]_])Handoff[.]encode([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' \
+  || fail "a program module encodes a handoff itself: write the one Handoff.save gives, which refuses a session the handoff would lose part of"
+# A daemon writes only the handoff `Handoff.save` gives, which refuses a session it would lose
+# part of, and replaces its image only with a binary that takes the handoff written for it
+# (`upgrade_continues`): `upgradeTo` writes the handoff, runs the binary as `__handoff-takes PATH`,
 # decides by `Upgrade.proceeds` on both probes' answers and, on any answer but yes, removes the
 # handoff and keeps its image, all before its one exec; the route answers by the binary's own load
 # (`Upgrade.takes`). Linger.Session.Suites.Upgrade refuses a target that declines and one that
 # does not know the question.
 for tie in \
-  'IO[.]FS[.]writeBinFile path [(]ByteArray[.]mk [(]Linger[.]Session[.]Handoff[.]encode rt[.]st world[)][.]toArray[)] catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]Upgrade[.]readTakes unless Linger[.]Session[.]Upgrade[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]Handoff[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
+  'let handoff ← match Linger[.]Session[.]Handoff[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)] try IO[.]FS[.]writeBinFile path [(]ByteArray[.]mk handoff[.]toArray[)] catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]Upgrade[.]readTakes unless Linger[.]Session[.]Upgrade[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]Handoff[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
   printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "a daemon execs a new image before that binary takes the handoff written for it: $tie"
 done
@@ -2514,7 +2519,7 @@ printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Cl
   || fail "only wait and upgrade may choose a one-shot request's silence budget"
 
 # An attach hands its session's daemon over to its own binary exactly as `Handover.plan` decides of
-# the attach's mode, this binary's build and the daemon's `info` answer (`attach_upgrades`), and
+# the attach's mode, this binary's build and the daemon's `info` answer (`upgrade_continues`), and
 # asks for the upgrade as `upgrade` does; after that it attaches as any attach does. Only `upgrade`
 # and the attach ask a daemon to replace its image, so `ls`, the chooser and `capture` never do.
 for tie in \

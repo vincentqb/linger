@@ -1366,6 +1366,40 @@ def reach {V S W F : Type} (boot : V → List (String × String) → List (Strin
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List F) (o : Origin V)
     (pre : List Event) : Option S := (o.start boot load).map fun s => (trace step s pre).1
 
+/-- Whether `p` holds of the terminal an origin starts with: of a boot's, the terminal it boots
+with; of a handoff, always, since the terminal its load takes is one the checkpoint codec
+decoded. -/
+@[expose]
+def Origin.holds {V : Type} (p : V → Prop) : Origin V → Prop
+  | .boot vt _ _ => p vt
+  | .handed _ => True
+
+/-- The effects a daemon asks for over the events `rest` after a trace `pre` from an origin,
+given how it boots, how it loads a handoff and its transition, in order: none from a handoff it
+refuses. -/
+@[expose]
+def traceAfter {V S W F : Type} (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List F) (o : Origin V)
+    (pre rest : List Event) : Option (List F) :=
+  (reach boot load step o pre).map fun s => (trace step s rest).2
+
+/-- The handoff the state a daemon reaches from an origin after a trace saves, with what the
+daemon kept for it (`w`), given how it boots, loads a handoff, steps and saves one: none from a
+handoff it refuses, and none when the state saves none. -/
+@[expose]
+def saveAt {V S W F : Type} (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List F)
+    (save : S → W → Option (List UInt8)) (o : Origin V) (pre : List Event) (w : W) :
+    Option (List UInt8) := (reach boot load step o pre).bind (save · w)
+
+/-- **Whether a handoff of a state loses nothing of the trace that reached it**, given the
+connections a state holds (`roster`): no event of the trace `pre` ended the session, and every
+connection the state `s` it reached holds has sent whole frames, its decoder holding no part of
+one. -/
+@[expose]
+def Trace.quiescent {S : Type} (roster : S → List Client) (pre : List Event) (s : S) : Bool :=
+  pre.all (fun ev => (ev.ends true).isNone) && (roster s).all (·.decoder.buf.isEmpty)
+
 /-- A wrong transition: `step`, whose state a client's bytes, an attach among them, then
 rewrite (`rewrite`), as a daemon that took its latest client for the session's starter would. The
 headline that a session's starter is the name its starter gave, whatever happens after, is shown

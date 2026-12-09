@@ -1,8 +1,6 @@
 module
 
 public import Linger.App.CoreCode.Serve
-public import Linger.Session.CoreCode
-public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Claim
 public import Linger.Session.CoreCode.Names
 public import Linger.Session.CoreCode.Start
@@ -10,7 +8,6 @@ public import Linger.Session.CoreCode.Wire
 public import Linger.Session.CoreSpec
 public import Linger.Session.WorldSpec
 public import Os.WorldSpec
-public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Serve
@@ -173,16 +170,6 @@ theorem start_clean_applies :
     refine ⟨fun fd low => ite_eq_left low, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
     exact fun _ fd high => ite_eq_right (Nat.not_lt_of_le high)
   exact ⟨_, clean, "x", "n", "", "sh", [], [], _, rfl⟩
-
-theorem handoff_carries_applies :
-    ∃ (s : Session.State) (_ : Session.Handoff.World) (_ :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes) s.terminal),
-      s.terminal.quiesce = s.terminal :=
-  ⟨State.boot (Vt.Vt.init 1 1) [] [],
-    { listenFd := 0, ptyFd := 0, childPid := 0, signals := (0, 0), locks := [], conns := [],
-      ptyIn := [], login := false, asker := 0 },
-    .init 1 1, Vt.quiesce_of_quiet rfl⟩
 
 theorem changed_exactly_applies :
     ∃ (s : App.Serve.State) (version : String) (id : App.Serve.Id) (told : List App.Serve.Record)

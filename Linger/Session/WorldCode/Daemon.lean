@@ -1089,14 +1089,15 @@ private def upgradeBlocked (rt : Rt) : Option String :=
 connection `asker`, as `Effect.upgrade` asks. The binary must name the handoff format this one
 writes when run as `__handoff-formats` (`Upgrade.readFormats`). The daemon then waits for its
 saves and its record write, saves its checkpoint, which a new image that still cannot take the
-handoff leaves to resume, and writes the handoff (`Handoff.encode`). It then asks the binary, run
-as `__handoff-takes handoff`, whether it takes the handoff, which the binary judges by its own
-load (`Upgrade.takes`): the very bytes it would resume from, since the daemon steps nothing
-before the exec. On any answer but yes within `probeMs` it removes the handoff and keeps its
-image (`Upgrade.proceeds`); on a yes it execs the binary as `__upgraded id handoff pid`, keeping
-its listener, its pty, its signal pipe, its locks and every connection open
-(`Os.Shell.execImage`). It closes nothing first. It returns only when it does not replace its
-image, with why, and the daemon carries on from the state it kept. -/
+handoff leaves to resume, and writes the handoff `Handoff.save` gives, which refuses a session
+the handoff would lose part of. It then asks the binary, run as `__handoff-takes handoff`,
+whether it takes the handoff, which the binary judges by its own load (`Upgrade.takes`): the
+very bytes it would resume from, since the daemon steps nothing before the exec. On any answer
+but yes within `probeMs` it removes the handoff and keeps its image (`Upgrade.proceeds`); on a
+yes it execs the binary as `__upgraded id handoff pid`, keeping its listener, its pty, its signal
+pipe, its locks and every connection open (`Os.Shell.execImage`). It closes nothing first. It
+returns only when it does not replace its image, with why, and the daemon carries on from the
+state it kept. -/
 private def upgradeTo (id : String) (login : Bool) (rt : Rt) (asker : Nat) (exe : List UInt8) :
     IO (Rt × String) := do
   let some exe :=
@@ -1138,8 +1139,16 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt) (asker : Nat) (exe 
       signals := (sigRead.toNat, sigWrite.toNat), locks := rt.locks.map (·.toNat), conns,
       ptyIn := (Linger.Session.Buf.writeFrom rt.ptyIn).toList, login, asker }
   let path ← Paths.handoffPath id
+  -- the handoff of a session it loses nothing of, which the new image loads as the very state
+  -- saved (`upgrade_continues`)
+  let handoff ←
+    match Linger.Session.Handoff.save rt.st world with
+    | some handoff =>
+      pure handoff
+    | none =>
+      return (rt, "the handoff would lose part of the session, so the session keeps running")
   try
-    IO.FS.writeBinFile path (ByteArray.mk (Linger.Session.Handoff.encode rt.st world).toArray)
+    IO.FS.writeBinFile path (ByteArray.mk handoff.toArray)
   catch err =>
     return (rt, s!"writing the handoff failed: {err}, so the session keeps running")
   let asked ← probe exe #["__handoff-takes", path]
@@ -1150,7 +1159,7 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt) (asker : Nat) (exe 
     catch _ =>
       pure ()
     return (rt, s!"{exe} {untaken asked taken}, so the session keeps running")
-  -- the exec keeps every descriptor the handoff names (`upgrade_keeps`)
+  -- the exec keeps every descriptor the handoff names (`upgrade_continues`)
   let keep := ((Linger.Session.Handoff.kept world).map UInt32.ofNat).toArray
   try
     execImage exe ((← Paths.childArgs) ++ ["__upgraded", id, path, toString rt.childPid]).toArray

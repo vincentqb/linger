@@ -316,6 +316,8 @@ def Linger.Session.Handoff.load : List UInt8 → Option (State × Handoff.World)
 
 def Linger.Session.Handoff.kept : Handoff.World → List Nat := sorry
 
+def Linger.Session.Handoff.save : State → Handoff.World → Option (List UInt8) := sorry
+
 def Linger.Session.Upgrade.takes : List UInt8 → Bool := sorry
 
 def Linger.Session.Upgrade.proceeds : Option (List Nat) → Option Bool → Bool := sorry
@@ -2696,171 +2698,97 @@ theorem bounded_rejects_unbounded :
         Import.Resurrect.captureLimit := by
   sorry
 
-theorem handoff_carries (s : State) (w : Handoff.World)
-    (h :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Checkpoint.Decoded Checkpoint.loadBytes) s.terminal)
-    (quiet : s.terminal.quiesce = s.terminal) :
-    Handoff.decode (Handoff.encode s w) = some (s, w) := by sorry
-
-@[kills handoff_carries]
-theorem handoff_carries_rejects_rebuilt :
-    ¬∀ (s : State) (w : Handoff.World),
-        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-            (Checkpoint.Decoded Checkpoint.loadBytes) s.terminal →
-          s.terminal.quiesce = s.terminal →
-          Handoff.decode
-              ((fun (s : State) (w : Handoff.World) =>
-                  Handoff.encode (State.boot s.terminal s.fieldList []) w)
-                s w) =
-            some (s, w) := by
+theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
+    (keeps : Os.Exec.Keeps exec) :
+    App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+      Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal State.fieldList
+      Session.infoFields State.seen State.roster State.nextTick State.scanner Upgrade.takes
+      Upgrade.proceeds Handoff.kept Handover.plan exec := by
   sorry
 
-@[witness handoff_carries]
-theorem handoff_carries_applies :
-    ∃ (s : Session.State) (_ : Session.Handoff.World) (_ :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes) s.terminal),
-      s.terminal.quiesce = s.terminal := by
-  sorry
-
-theorem upgrade_keeps (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
-    (keeps : Os.Exec.Keeps exec) (pid : Nat) (w : Handoff.World) :
-    (exec pid [w.childPid] (Handoff.kept w)).1 = pid ∧
-      (exec pid [w.childPid] (Handoff.kept w)).2.1 = [w.childPid] ∧
-      ∀ fd ∈ w.fds, fd ∈ (exec pid [w.childPid] (Handoff.kept w)).2.2 := by
-  sorry
-
-@[kills upgrade_keeps]
-theorem upgrade_keeps_rejects_unconnected :
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_rebuilt :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
-          ∀ (pid : Nat) (w : Handoff.World),
-            (exec pid [w.childPid] ((fun (w : Handoff.World) => [w.listenFd, w.ptyFd]) w)).1 = pid ∧
-              (exec pid [w.childPid] ((fun (w : Handoff.World) => [w.listenFd, w.ptyFd]) w)).2.1 =
-                [w.childPid] ∧
-              ∀ fd ∈ w.fds,
-                fd ∈
-                  (exec pid [w.childPid]
-                      ((fun (w : Handoff.World) => [w.listenFd, w.ptyFd]) w)).2.2 := by
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step
+            (fun (s : State) (w : Handoff.World) =>
+              Handoff.save (State.boot s.terminal s.fieldList []) w)
+            State.terminal State.fieldList Session.infoFields State.seen State.roster State.nextTick
+            State.scanner Upgrade.takes Upgrade.proceeds Handoff.kept Handover.plan exec := by
   sorry
 
-theorem upgrade_probes (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool) :
-    Upgrade.takes bytes = (Handoff.load bytes).isSome ∧
-      (Upgrade.proceeds reported taken = true ↔
-        (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧ taken = some true) := by
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_unconnected :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
+            Upgrade.takes Upgrade.proceeds (fun (w : Handoff.World) => [w.listenFd, w.ptyFd])
+            Handover.plan exec := by
   sorry
 
-@[kills upgrade_probes]
-theorem upgrade_probes_rejects_unprobed :
-    ¬∀ (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool),
-        Upgrade.takes bytes = (Handoff.load bytes).isSome ∧
-          ((fun (_ : Option (List Nat)) (_ : Option Bool) => true) reported taken = true ↔
-            (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧
-              taken = some true) := by
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_unprobed :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
+            Upgrade.takes (fun (_ : Option (List Nat)) (_ : Option Bool) => true) Handoff.kept
+            Handover.plan exec := by
   sorry
 
-@[kills upgrade_probes]
-theorem upgrade_probes_rejects_unasked :
-    ¬∀ (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool),
-        Upgrade.takes bytes = (Handoff.load bytes).isSome ∧
-          (Upgrade.skipsTake Upgrade.proceeds reported taken = true ↔
-            (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧
-              taken = some true) := by
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_unasked :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
+            Upgrade.takes (Upgrade.skipsTake Upgrade.proceeds) Handoff.kept Handover.plan exec := by
   sorry
 
-@[kills upgrade_probes]
-theorem upgrade_probes_rejects_credulous :
-    ¬∀ (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool),
-        Upgrade.takesAll bytes = (Handoff.load bytes).isSome ∧
-          (Upgrade.proceeds reported taken = true ↔
-            (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧
-              taken = some true) := by
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_credulous :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
+            Upgrade.takesAll Upgrade.proceeds Handoff.kept Handover.plan exec := by
   sorry
 
-theorem attach_upgrades (mode : Mode) (b : Nat) (info : List (String × String)) (took : Bool) :
-    (Handover.plan mode b info = .handOver ↔
-        mode = .writable ∧
-          (Handover.Daemon.ofInfo info).hands = true ∧
-          (Handover.Daemon.ofInfo info).older b = true) ∧
-      (mode = .writable →
-        (Handover.Daemon.ofInfo info).hands = true →
-        (∃ n,
-            Handover.after (Handover.plan mode b info) took (Handover.Daemon.ofInfo info) b =
-                some n ∧
-              b ≤ n) ∨
-          Handover.plan mode b info = .handOver ∧
-            took = false ∧
-            Handover.after (Handover.plan mode b info) took (Handover.Daemon.ofInfo info) b =
-              (Handover.Daemon.ofInfo info).build) := by
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_kept :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
+            Upgrade.takes Upgrade.proceeds Handoff.kept
+            (fun (_ : Mode) (_ : Nat) (_ : List (String × String)) => Handover.Plan.keep) exec := by
   sorry
 
-@[kills attach_upgrades]
-theorem attach_upgrades_rejects_kept :
-    ¬∀ (mode : Mode) (b : Nat) (info : List (String × String)) (took : Bool),
-        ((fun (_ : Mode) (_ : Nat) (_ : List (String × String)) => Handover.Plan.keep) mode b info =
-              .handOver ↔
-            mode = .writable ∧
-              (Handover.Daemon.ofInfo info).hands = true ∧
-              (Handover.Daemon.ofInfo info).older b = true) ∧
-          (mode = .writable →
-            (Handover.Daemon.ofInfo info).hands = true →
-            (∃ n,
-                Handover.after
-                      ((fun (_ : Mode) (_ : Nat) (_ : List (String × String)) => Handover.Plan.keep)
-                        mode b info)
-                      took (Handover.Daemon.ofInfo info) b =
-                    some n ∧
-                  b ≤ n) ∨
-              (fun (_ : Mode) (_ : Nat) (_ : List (String × String)) => Handover.Plan.keep) mode b
-                    info =
-                  .handOver ∧
-                took = false ∧
-                Handover.after
-                    ((fun (_ : Mode) (_ : Nat) (_ : List (String × String)) => Handover.Plan.keep)
-                      mode b info)
-                    took (Handover.Daemon.ofInfo info) b =
-                  (Handover.Daemon.ofInfo info).build) := by
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_equal :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
+            Upgrade.takes Upgrade.proceeds Handoff.kept Handover.anyBuild exec := by
   sorry
 
-@[kills attach_upgrades]
-theorem attach_upgrades_rejects_equal :
-    ¬∀ (mode : Mode) (b : Nat) (info : List (String × String)) (took : Bool),
-        (Handover.anyBuild mode b info = .handOver ↔
-            mode = .writable ∧
-              (Handover.Daemon.ofInfo info).hands = true ∧
-              (Handover.Daemon.ofInfo info).older b = true) ∧
-          (mode = .writable →
-            (Handover.Daemon.ofInfo info).hands = true →
-            (∃ n,
-                Handover.after (Handover.anyBuild mode b info) took (Handover.Daemon.ofInfo info)
-                      b =
-                    some n ∧
-                  b ≤ n) ∨
-              Handover.anyBuild mode b info = .handOver ∧
-                took = false ∧
-                Handover.after (Handover.anyBuild mode b info) took (Handover.Daemon.ofInfo info)
-                    b =
-                  (Handover.Daemon.ofInfo info).build) := by
-  sorry
-
-@[kills attach_upgrades]
-theorem attach_upgrades_rejects_watcher :
-    ¬∀ (mode : Mode) (b : Nat) (info : List (String × String)) (took : Bool),
-        (Handover.anyMode mode b info = .handOver ↔
-            mode = .writable ∧
-              (Handover.Daemon.ofInfo info).hands = true ∧
-              (Handover.Daemon.ofInfo info).older b = true) ∧
-          (mode = .writable →
-            (Handover.Daemon.ofInfo info).hands = true →
-            (∃ n,
-                Handover.after (Handover.anyMode mode b info) took (Handover.Daemon.ofInfo info) b =
-                    some n ∧
-                  b ≤ n) ∨
-              Handover.anyMode mode b info = .handOver ∧
-                took = false ∧
-                Handover.after (Handover.anyMode mode b info) took (Handover.Daemon.ofInfo info) b =
-                  (Handover.Daemon.ofInfo info).build) := by
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_watcher :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
+            Upgrade.takes Upgrade.proceeds Handoff.kept Handover.anyMode exec := by
   sorry
 
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))

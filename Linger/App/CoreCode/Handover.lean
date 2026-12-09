@@ -9,7 +9,7 @@ public section
 Before an attach, the attaching binary reads its daemon's `info` answer, and hands the daemon
 over to itself, by the handoff `linger upgrade` asks for, when it may type into the session, the
 daemon writes a handoff format it reads, and the daemon's binary is older than its own
-(`attach_upgrades`): a daemon that names no build was started by an older linger. A read-only
+(`upgrade_continues`): a daemon that names no build was started by an older linger. A read-only
 attach, `ls`, the chooser and `capture` never ask. -/
 
 namespace Linger.App.Handover

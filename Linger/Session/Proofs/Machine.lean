@@ -48,6 +48,17 @@ theorem reach_snoc {V S W F : Type} (boot : V → List (String × String) → Li
   unfold reach
   cases o.start boot load <;> simp [trace_snoc]
 
+/-- A trace of two runs of events reaches the state the second run leaves the state the first
+reached in. -/
+theorem reach_append {V S W F : Type}
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List F) (o : Origin V)
+    (pre rest : List Event) :
+    reach boot load step o (pre ++ rest) =
+      (reach boot load step o pre).map fun s => (trace step s rest).1 := by
+  unfold reach
+  cases o.start boot load <;> simp [trace_append]
+
 /-- A boot's trace reaches the state its events leave the booted state in. -/
 theorem reach_boot {V S W F : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List F) (vt : V)

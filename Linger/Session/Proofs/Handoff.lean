@@ -5,20 +5,26 @@ import all Linger.Session.CoreCode.Handoff
 import all Linger.Session.Proofs.Checkpoint
 import all Linger.Session.Proofs.Session
 import all Terminal.Proofs.Vt
+import all Linger.Session.Proofs.Ending
+import Linger.Session.Proofs.Machine
 public import Linger.Session.CoreSpec
 
 /-! # The handoff round trip
 
-The headlines `handoff_carries`, `formats_round_trip` and `upgrade_probes` (`Challenge.lean`,
-part 7) rest on `decode_encode`, `encode_header`, `decode_unknown`, `takes_eq` and `proceeds_iff`
-below. Each field codec inverts its writer whatever follows it (`RT`), as the checkpoint's do;
+The headlines `formats_round_trip` and `upgrade_continues` (`Challenge.lean`, part 7) rest on
+`decode_encode`, `encode_header`, `decode_unknown`, `saveAt_isSome`, `saveAt_load`,
+`saveAt_continues`, `takes_eq` and `proceeds_iff` below. Each field codec inverts its writer
+whatever follows it (`RT`), as the checkpoint's do;
 the terminal's inverts its writer for a terminal a live session can hold whose parser is quiet,
 since the checkpoint codec it goes through forgets a partial sequence.
 
 What a new image takes is `load`: `decode`, then a refusal of a session no daemon hands over
 (`valid`), whose checks are twins of the invariants every state a daemon runs keeps
 (`bounded_iff`, `held_iff`). A loaded session keeps them (`load_valid`, `load_wf`), so its trace
-does (`reach_kept`), and every handoff a daemon writes loads (`reach_load_encode`). -/
+does (`reach_kept`), and every handoff a daemon writes loads (`reach_load_encode`). A daemon
+writes one only through `save`, exactly when the handoff loses nothing of the trace that reached
+its state (`saveAt_isSome`); the new image loads it as that very state (`saveAt_load`), and so
+goes on as the old one would on every later trace (`saveAt_continues`). -/
 
 namespace Linger.Session.Handoff
 
@@ -289,6 +295,91 @@ theorem reach_load_encode {o : Origin Vt.Vt} {pre : List Event} {s : State}
     load (encode s w) = some (s, w) := by
   obtain ⟨bounded, held, alive⟩ := reach_kept live reached
   exact load_encode s w alive quiet bounded held unended whole
+
+/-- A daemon saves a handoff exactly when the handoff loses nothing: the session unended, its
+terminal's parser quiet, every connection holding whole frames and no input owed to its program. -/
+theorem save_isSome (s : State) (w : World) :
+    (save s w).isSome =
+      (s.vt.quiet && s.ended.isNone && s.clients.all (·.decoder.buf.isEmpty) &&
+        w.ptyIn.isEmpty) := by
+  unfold save
+  split <;> simp_all
+
+/-- What a daemon saves is the handoff of its session and what it kept for it, of a session the
+handoff loses nothing of. -/
+theorem save_eq_some {s : State} {w : World} {b : List UInt8} (h : save s w = some b) :
+    b = encode s w ∧
+      s.vt.quiet = true ∧
+      s.ended = none ∧ (∀ c ∈ s.clients, c.decoder.buf = []) ∧ w.ptyIn = [] := by
+  unfold save at h
+  split at h
+  · rename_i ok
+    simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, List.all_eq_true,
+      List.isEmpty_iff] at ok
+    obtain ⟨⟨⟨quiet, unended⟩, whole⟩, owed⟩ := ok
+    exact ⟨(Option.some.inj h).symm, quiet, unended, whole, owed⟩
+  · cases h
+
+/-- The state a daemon starts from has not ended: a boot's, or a loaded session's. -/
+theorem start_unended {o : Origin Vt.Vt} {s : State} (started : o.start State.boot load = some s) :
+    s.ended = none := by
+  cases o with
+  | boot vt fields metadata =>
+    simp only [Origin.start, Option.some.injEq] at started
+    subst started
+    rfl
+  | handed bytes =>
+    simp only [Origin.start, Option.map_eq_some_iff] at started
+    obtain ⟨⟨s', w⟩, loaded, rfl⟩ := started
+    exact load_unended loaded
+
+/-- **A daemon saves a handoff exactly when the handoff loses nothing of its trace**: at the state
+it reaches from a boot or a handoff, exactly when its terminal's parser is quiet, no event of the
+trace ended the session, every connection holds whole frames and no input is owed to its
+program; from a handoff it refuses, never. -/
+theorem saveAt_isSome (o : Origin Vt.Vt) (pre : List Event) (w : World) :
+    (saveAt State.boot load step save o pre w).isSome =
+      ((reach State.boot load step o pre).any
+          (fun s => s.terminal.quiet && Trace.quiescent State.roster pre s) &&
+        w.ptyIn.isEmpty) := by
+  unfold saveAt reach
+  cases started : o.start State.boot load with
+  | none => rfl
+  | some s0 =>
+    simp only [Option.map_some, Option.bind_some, Option.any_some]
+    rw [save_isSome, trace_ended_isNone, start_unended started]
+    simp only [Trace.quiescent, State.terminal, State.roster, Option.isNone_none, Bool.true_and,
+      Bool.and_assoc]
+
+/-- **A handoff a daemon saves loads back as the very state it saved**: from a boot whose terminal
+a live session can hold, or from a handoff, the bytes the state a trace reached saves load as that
+state and what the daemon kept for it. -/
+theorem saveAt_load {o : Origin Vt.Vt} {pre : List Event} {w : World} {b : List UInt8}
+    (live : ∀ vt fields metadata, o = .boot vt fields metadata → Vt.LiveReachableVt vt)
+    (saved : saveAt State.boot load step save o pre w = some b) :
+    ∃ s, reach State.boot load step o pre = some s ∧ load b = some (s, w) := by
+  unfold saveAt at saved
+  obtain ⟨s, reached, saves⟩ := Option.bind_eq_some_iff.mp saved
+  obtain ⟨rfl, quiet, unended, whole, -⟩ := save_eq_some saves
+  exact ⟨s, reached, reach_load_encode live reached unended whole (Vt.quiesce_of_quiet quiet) w⟩
+
+/-- **A loaded handoff behaves as its source on every continuation**: from a boot whose terminal a
+live session can hold, or from a handoff, the new image that loads the bytes the state a trace
+reached saves asks on every later trace for the effects the old image would ask for after it, and
+reaches the state the old image would reach. -/
+theorem saveAt_continues {o : Origin Vt.Vt} {pre : List Event} {w : World} {b : List UInt8}
+    (live : ∀ vt fields metadata, o = .boot vt fields metadata → Vt.LiveReachableVt vt)
+    (saved : saveAt State.boot load step save o pre w = some b) (rest : List Event) :
+    traceAfter State.boot load step (.handed b) [] rest =
+        traceAfter State.boot load step o pre rest ∧
+      reach State.boot load step (.handed b) rest = reach State.boot load step o (pre ++ rest) := by
+  obtain ⟨s, reached, loaded⟩ := saveAt_load live saved
+  have handed : reach State.boot load step (.handed b) [] = some s := by
+    simp [reach, Origin.start, loaded, trace]
+  refine ⟨?_, ?_⟩
+  · simp only [traceAfter, handed, reached]
+  · rw [reach_append, reached]
+    simp [reach, Origin.start, loaded]
 
 /-- **What `load` refuses matters**: a session a boot ends with connection 1 open, whose handoff
 decodes and which `load` refuses, and where a `wait` from that connection hears how the session

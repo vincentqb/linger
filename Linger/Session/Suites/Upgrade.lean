@@ -11,13 +11,13 @@ public section
 
 `linger upgrade` asks each daemon to replace its own image with the binary that asked, in place,
 by an exec that keeps the daemon's process, its program and its descriptors (`Os.Exec.Keeps`),
-and the new image resumes from the handoff (`handoff_carries`). The program sees nothing: the
+and the new image resumes from the handoff (`upgrade_continues`). The program sees nothing: the
 suite's program reports, every tenth of a second, a counter, its parent and its terminal, and
 the client attached across the upgrade receives every line once, in order, from the same
 parent on the same terminal; a waiter keeps waiting and hears the real ending; keystrokes reach
 a program after it as before. The upgrade's target is a second copy of the built binary, so
 the daemon's image is seen to change. A target that names no format this version writes,
-cannot be run, or fails leaves the daemon serving, as it was (`upgrade_probes`), as does one that
+cannot be run, or fails leaves the daemon serving, as it was (`upgrade_continues`), as does one that
 names it but, asked before the exec whether it takes the handoff written for it, does not answer
 yes, though the suite's would end the program if it ran, and as does one that names it but leaves
 a child in the background holding its output, which ends with it once its probe's time has passed
@@ -25,7 +25,7 @@ a child in the background holding its output, which ends with it once its probe'
 linger, never asked.
 
 A writable attach by a binary of a higher build hands the daemon over to that binary first
-(`attach_upgrades`). The suite makes a binary of build 0 by rewriting the digits of the built
+(`upgrade_continues`). The suite makes a binary of build 0 by rewriting the digits of the built
 binary's stamp in a copy (`copyAsBuildZero`), and that copy starts the sessions: an attach by the
 built binary hands its daemon over, in the same process, the program keeping its pid and a client
 attached across it every line; an attach by an equal build or a lower one, a read-only attach,

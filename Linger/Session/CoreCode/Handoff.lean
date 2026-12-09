@@ -19,12 +19,14 @@ rebuilt. The terminal goes through the checkpoint codec, which keeps every field
 keeps but its partial parser state, so a daemon hands its session over only while its parser is
 quiet (`Vt.quiet`); every other field is written here, and the round trip is exact
 (`decode_encode`). A handoff begins with its format (`Handoff.header`): a binary decodes the
-formats it lists (`Handoff.formats`) and refuses any other (`decode_unknown`). The new image
-resumes only from a session a daemon hands over (`load`): one within the bounds every state
-keeps, unended, quiescent, and holding its connections as a boot's trace holds them. A daemon
-hands its session only to a binary whose probe lists the format it writes and which, asked about
-the handoff written for it, answers that it takes it, its own `load` resuming a session from it
-(`Upgrade.takes`, `Upgrade.proceeds`). -/
+formats it lists (`Handoff.formats`) and refuses any other (`decode_unknown`). A daemon writes one
+only through `save`, which refuses a session the handoff would lose part of: an ended one, one
+whose parser is partway through a sequence, one with a connection partway through a frame, or
+one that owes its program input. The new image resumes only from a session a daemon hands over
+(`load`): one within the bounds every state keeps, unended, quiescent, and holding its
+connections as a boot's trace holds them. A daemon hands its session only to a binary whose probe
+lists the format it writes and which, asked about the handoff written for it, answers that it takes
+it, its own `load` resuming a session from it (`Upgrade.takes`, `Upgrade.proceeds`). -/
 
 namespace Linger.Session.Handoff
 
@@ -392,9 +394,20 @@ def load (l : List UInt8) : Option (State × World) := (decode l).filter fun r =
 
 /-- The descriptors an upgrade's exec keeps open for the new image: the listening socket, the pty,
 both ends of the signal pipe, the locks and every connection, each one the handoff names
-(`upgrade_keeps`). -/
+(`upgrade_continues`). -/
 def kept (w : World) : List Nat :=
   [w.listenFd, w.ptyFd, w.signals.1, w.signals.2] ++ w.locks ++ w.conns.map (·.fd)
+
+/-- The handoff a daemon writes of its session `s`, with what it kept for it (`w`), when the
+handoff loses nothing: the session unended, its terminal's parser quiet, since the terminal's
+codec forgets a partial sequence (`Vt.quiet`), every connection holding whole frames and no input
+owed to its program; none when one of them fails, and the daemon keeps its image. The new image
+loads it as the very state saved (`saveAt_load`), so it goes on as the old one would
+(`upgrade_continues`). -/
+def save (s : State) (w : World) : Option (List UInt8) :=
+  if s.vt.quiet && s.ended.isNone && s.clients.all (·.decoder.buf.isEmpty) && w.ptyIn.isEmpty then
+    some (encode s w)
+  else none
 
 end Linger.Session.Handoff
 

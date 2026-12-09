@@ -19,8 +19,8 @@ at a name and does next, what `kill` hears on each look at a name once a daemon 
 request and does next, and the steps of `capture` of a saved session, which of them hold the
 name's locks and which wait on a party outside linger, what such a capture shows, what a resume
 restores and what a crash costs a session, where a session's fields come from and what a status
-declares, and what a daemon's `info` answer says that decides whether an attach hands the daemon
-over to the attaching binary. What a command
+declares, what a daemon's `info` answer says that decides whether an attach hands the daemon
+over to the attaching binary, and what an upgrade carries over. What a command
 answers is the operating system's vocabulary, `Linger.Os.Answer`, which the selector answers in
 too. It also states what every exit status and variable linger reads means, and that what linger
 writes to a terminal is clean text. -/
@@ -3918,7 +3918,7 @@ inductive Plan where
 /-- The build of the session's daemon after an attach by build `b` that planned `p` for the
 daemon `d`, which `took` the handoff or not: `b` when the attach handed the daemon over and the
 daemon took it, the new image being the attaching binary, and `d`'s own otherwise, since a
-daemon that refuses a handoff serves on as it was (`upgrade_probes`). -/
+daemon that refuses a handoff serves on as it was (`upgrade_continues`). -/
 @[expose]
 def after (p : Plan) (took : Bool) (d : Daemon) (b : Nat) : Option Nat :=
   match p, took with
@@ -4080,6 +4080,92 @@ def WritesClean {V S W F : Type}
     (∀ title, Display.Clean (titleAnsi title)) ∧
     (∀ v title, Display.Clean (titleUpdate v title)) ∧
     (∀ v, Display.Clean (screenText v)) ∧ (∀ v, Display.Clean (history v)) ∧ Display.Clean leaveAnsi
+
+/-! ## What an upgrade carries over -/
+
+/-- **An attach hands a daemon over exactly when it may**, as `plan` decides it of an attach's
+mode, the attaching binary's build `b` and the daemon's `info` answer: it plans the handover
+exactly when it is writable and the daemon can hand its session to this binary and is of an older
+build; and after a writable attach of a daemon that can hand over, the daemon is of this build or
+a later one, or the attach planned the handover and the daemon did not take it, which leaves its
+build as it was. -/
+@[expose, reducible]
+def Handover.Exact (plan : Session.Mode → Nat → List (String × String) → Handover.Plan) : Prop :=
+  ∀ (mode : Session.Mode) (b : Nat) (info : List (String × String)) (took : Bool),
+    (plan mode b info = .handOver ↔
+        mode = .writable ∧
+          (Handover.Daemon.ofInfo info).hands = true ∧
+          (Handover.Daemon.ofInfo info).older b = true) ∧
+      (mode = .writable →
+        (Handover.Daemon.ofInfo info).hands = true →
+        (∃ n,
+            Handover.after (plan mode b info) took (Handover.Daemon.ofInfo info) b = some n ∧
+              b ≤ n) ∨
+          plan mode b info = .handOver ∧
+            took = false ∧
+            Handover.after (plan mode b info) took (Handover.Daemon.ofInfo info) b =
+              (Handover.Daemon.ofInfo info).build)
+
+/-- **An upgrade carries the session over, and its new image goes on as the old one would**,
+given the terminal's operations, the states its decoder's door admits (`decodable`) and whether
+its parser holds no partial sequence (`quiet`), how a session boots, loads a handoff, steps and
+saves a handoff, what a session shows (its terminal, its record fields, its `info` answer, the
+status it has seen, its connections, when it asks to be woken and its scanner), whether a binary
+takes a handoff (`takes`), whether an upgrade proceeds (`proceeds`), the descriptors an upgrade's
+exec keeps (`kept`), what an attach plans for a daemon (`plan`) and how an exec treats the
+descriptors it keeps (`exec`): a daemon saves a handoff exactly when the handoff loses nothing,
+the session unended, its terminal quiet, every connection holding whole frames and no input owed
+to its program; from a boot whose terminal a live session can hold, or from a handoff, the bytes
+it saves load back to the world it saved, and the new image then asks for the effects the old one
+would ask for on every later trace of events and shows after it what the old one would show; a
+binary takes a handoff exactly when its own load resumes a session from it; an upgrade proceeds
+exactly when the binary names the format this version writes and answers that it takes the
+handoff; the exec keeps every descriptor the handoff names; and an attach hands a daemon over
+exactly when it may (`Handover.Exact`). -/
+@[expose, reducible]
+def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → List UInt8 → V)
+    (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop) (quiet : V → Bool)
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × Session.Handoff.World)) (step : S → Session.Event → S × List F)
+    (save : S → Session.Handoff.World → Option (List UInt8)) (terminal : S → V)
+    (fieldList infoFields : S → List (String × String)) (seen : S → Session.Seen)
+    (roster : S → List Session.Client) (nextTick : S → Option Nat)
+    (scanner : S → Terminal.Mediation.Scan) (takes : List UInt8 → Bool)
+    (proceeds : Option (List Nat) → Option Bool → Bool) (kept : Session.Handoff.World → List Nat)
+    (plan : Session.Mode → Nat → List (String × String) → Handover.Plan)
+    (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
+  (∀ (o : Session.Origin V) (pre : List Session.Event) (w : Session.Handoff.World),
+      (Session.saveAt boot load step save o pre w).isSome =
+        ((Session.reach boot load step o pre).any
+            (fun s => quiet (terminal s) && Session.Trace.quiescent roster pre s) &&
+          w.ptyIn.isEmpty)) ∧
+    (∀ (o : Session.Origin V),
+      o.holds (Terminal.Vt.Live init feed resize quiesce decodable) →
+        ∀ (pre rest : List Session.Event) (w : Session.Handoff.World),
+          (Session.saveAt boot load step save o pre w).map (fun b => (load b).map Prod.snd) =
+              (Session.saveAt boot load step save o pre w).map (fun _ => some w) ∧
+            (Session.saveAt boot load step save o pre w).map
+                (fun b => Session.traceAfter boot load step (.handed b) [] rest) =
+              (Session.saveAt boot load step save o pre w).map
+                (fun _ => Session.traceAfter boot load step o pre rest) ∧
+            (Session.saveAt boot load step save o pre w).map
+                (fun b =>
+                  (Session.reach boot load step (.handed b) rest).map fun s =>
+                    (terminal s, fieldList s, infoFields s, seen s, roster s, nextTick s,
+                      scanner s)) =
+              (Session.saveAt boot load step save o pre w).map
+                (fun _ =>
+                  (Session.reach boot load step o (pre ++ rest)).map fun s =>
+                    (terminal s, fieldList s, infoFields s, seen s, roster s, nextTick s,
+                      scanner s))) ∧
+    (∀ (bytes : List UInt8), takes bytes = (load bytes).isSome) ∧
+    (∀ (reported : Option (List Nat)) (taken : Option Bool),
+      proceeds reported taken = true ↔
+        (∃ formats, reported = some formats ∧ Session.Handoff.version ∈ formats) ∧
+          taken = some true) ∧
+    (∀ (pid : Nat) (w : Session.Handoff.World),
+      w.fds.all (exec pid [w.childPid] (kept w)).2.2.contains = true) ∧
+    Handover.Exact plan
 
 /-! ## What each listing shows -/
 

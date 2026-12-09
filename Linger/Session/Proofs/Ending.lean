@@ -499,6 +499,60 @@ theorem trace_unended (vt : Vt.Vt) (fields metadata : List (String × String)) (
     (trace step (State.boot vt fields metadata) evs).1.ended = none :=
   trace_unended_from _ rfl evs quiet
 
+/-- An event that does not end the session leaves its ending as it was, ended or not. -/
+theorem step_ended_eq (s : State) (ev : Event) (quiet : (ev.ends true).isNone) :
+    (step s ev).1.ended = s.ended := by
+  cases ev with
+  | childExited o => simp [Event.ends] at quiet
+  | stopped o => simp [Event.ends] at quiet
+  | signal n => simp [Event.ends] at quiet
+  | bytes cid chunk =>
+    simp only [step]
+    split
+    · rfl
+    · split
+      · exact closeClient_ended _ _
+      · exact
+          feedMsgs_preserves _ _ _ (P := (·.ended = s.ended))
+            (fun s c m _ h => (onMsg_ended s c m).trans h) (setClient_ended _ _)
+  | closed cid => exact closeClient_ended _ _
+  | connected cid =>
+    simp only [step]
+    split <;> (try split) <;> rfl
+  | ptyOut chunk => rfl
+  | tick now =>
+    simp only [step]
+    split <;> rfl
+  | checkpointFailed => rfl
+  | observed o => rfl
+  | notified d => rfl
+
+/-- An event that ends the session leaves it ended. -/
+theorem step_ends_ended (s : State) (ev : Event) (ends : (ev.ends true).isSome) :
+    (step s ev).1.ended.isSome := by
+  cases ev with
+  | childExited o => rfl
+  | stopped o => rfl
+  | signal n => rfl
+  | _ => simp [Event.ends] at ends
+
+/-- **A session has not ended after a trace exactly when it had not before and no event of the
+trace ended it**: an ending is never undone. -/
+theorem trace_ended_isNone (s : State) (evs : List Event) :
+    (trace step s evs).1.ended.isNone =
+      (s.ended.isNone && evs.all fun ev => (ev.ends true).isNone) := by
+  induction evs generalizing s with
+  | nil => simp [trace]
+  | cons ev evs ih =>
+    simp only [trace, List.all_cons]
+    rw [ih]
+    cases h : (ev.ends true).isNone
+    · have ended := step_ends_ended s ev (by simpa using h)
+      simp [Option.isSome_iff_ne_none, Option.isNone_iff_eq_none] at ended ⊢
+      simp [ended]
+    · rw [step_ended_eq s ev h]
+      simp
+
 /-- **A client hears how a session ended exactly when its end record is written**: along a trace
 from boot whose events end nothing, the next event tells a connection how the session ended, by
 any message that tells it (`Msg.Tells`), exactly when that event ends the session, the message
