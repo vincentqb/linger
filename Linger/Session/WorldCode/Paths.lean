@@ -1,7 +1,6 @@
 module
 
 import Linger.Os.CoreCode.Env
-import Linger.Session.CoreCode.Claim
 import Linger.Session.CoreCode.Names
 import Linger.Session.CoreCode.Sockets
 import Os.WorldCode
@@ -289,7 +288,7 @@ private def lockFilesGo (name socket notify checkpoint ending : String) : IO Boo
       checkpoints := only (← System.FilePath.pathExists checkpoint),
       endings := only (← System.FilePath.pathExists ending), entries := only (← entryLeadsTo name),
       locks := [name] }
-  return !(Linger.Session.Locks.release records name).locks.contains name
+  return !(Linger.Session.names.release records name).locks.contains name
 
 /-- Act as the session's owner: take the socket lock at `socket`, then the checkpoint lock at
 the path `checkpoint` gives, and run `action` only when `Claim.enters` says a process holding
@@ -311,7 +310,7 @@ private def withOwnership {α : Type} (socket : String) (checkpoint : IO String)
           let path ← checkpoint
           pure (← acquire path retry listed, path)
     try
-      unless Claim.enters held.isSome state.isSome do
+      unless Linger.Session.names.enters held.isSome state.isSome do
         throw (IO.userError s!"session is owned by another process ({refused})")
       action (held.toList ++ state.toList)
     finally

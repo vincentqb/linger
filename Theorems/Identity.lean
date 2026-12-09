@@ -76,16 +76,13 @@ open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem names_one_to_one
     (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
-    (noReplace : Os.Place.NoReplace placed) :
-    App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename Names.Rename.plan
-      Names.call Names.entryFile Names.entryName Target.impl :=
+    (noReplace : Os.Place.NoReplace placed) : App.NamesOneToOne placed Session.names Target.impl :=
   App.names_one_to_one_holds placed noReplace
 
 theorem names_one_to_one_rejects_stale :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolveStale Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Target.impl := by
+          App.NamesOneToOne placed (Names.Directory.stale Session.names) Target.impl := by
   intro h
   -- `x` renamed `y`: the stale resolution still reaches it by `x`
   have wf : Names.Wf [("y", "x")] := by simp [Names.Wf]
@@ -97,8 +94,7 @@ theorem names_one_to_one_rejects_stale :
 theorem names_one_to_one_rejects_reid :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.renameReid
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Target.impl := by
+          App.NamesOneToOne placed (Names.Directory.reid Session.names) Target.impl := by
   intro h
   have valid : Name.check "a" = some "a" :=
     (Name.check_eq_some_iff "a" "a").mpr
@@ -108,16 +104,18 @@ theorem names_one_to_one_rejects_reid :
   have moved :=
     ((h App.placeNew App.placeNew_noReplace).2.2.1 [] (by simp [Names.Wf]) "a" "b" "a" found
         (by decide) (by decide)).2.1
-  have : Names.resolve (Names.renameReid [] "a" "b" "a") "b" = some "b" := by
-    simp [Names.renameReid, Names.resolve]
+  have :
+    (Names.Directory.reid Session.names).resolve
+        ((Names.Directory.reid Session.names).rename [] "a" "b" "a") "b" =
+      some "b" := by
+    simp [Names.Directory.reid, Names.renameReid, Names.resolve]
   rw [this] at moved
   exact absurd moved (by decide)
 
 theorem names_one_to_one_rejects_self :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claimSelf Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Target.impl := by
+          App.NamesOneToOne placed (Names.Directory.selfClaimed Session.names) Target.impl := by
   intro h
   -- `n` renamed `x`, so `n` leads nowhere; a start that took `n` for the ID would share it
   have unnamed : Names.resolve [("x", "n")] "n" = none := by simp [Names.resolve, List.lookup_cons]
@@ -125,13 +123,12 @@ theorem names_one_to_one_rejects_self :
   have :=
     ((h App.placeNew App.placeNew_noReplace).2.2.2.1 [("x", "n")] (by simp [Names.Wf]) "n" ".a"
         unnamed fresh (by decide)).2.1
-  simp [Names.claimSelf, Names.resolve] at this
+  simp [Names.Directory.selfClaimed, Names.claimSelf, Names.resolve] at this
 
 theorem names_one_to_one_rejects_bare :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOfBare Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Target.impl := by
+          App.NamesOneToOne placed (Names.Directory.bare Session.names) Target.impl := by
   intro h
   rcases (h App.placeNew App.placeNew_noReplace).2.2.2.2.1 [] ".a" ".a" rfl with mem | checked
   · simp at mem
@@ -141,19 +138,15 @@ theorem names_one_to_one_rejects_bare :
 theorem names_one_to_one_rejects_move :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            (fun (_ _ _ _ : Bool) => Names.Rename.Plan.move) Names.call Names.entryFile
-            Names.entryName Target.impl := by
+          App.NamesOneToOne placed (Names.Directory.alwaysMoves Session.names) Target.impl := by
   intro h
   have := (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.1 false true false false
-  simp [Names.Rename.planOf] at this
+  simp [Names.Directory.alwaysMoves, Names.Rename.planOf] at this
 
 theorem names_one_to_one_rejects_replace :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            Names.Rename.plan (fun (_ : Names.Op) => Names.Call.replace) Names.entryFile
-            Names.entryName Target.impl := by
+          App.NamesOneToOne placed (Names.Directory.replacing Session.names) Target.impl := by
   intro h
   have :=
     ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.1 .create .create
@@ -162,14 +155,12 @@ theorem names_one_to_one_rejects_replace :
           if p = "d" then (if "s" = "s" then some 0 else none)
           else if p = "s" then none else (if p = "s" then some 0 else none))
         (by simp) rfl).2
-  simp [Names.Call.run] at this
+  simp [Names.Directory.replacing, Names.Call.run] at this
 
 theorem names_one_to_one_rejects_keyed :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName
-            (Target.keysOnly Target.impl) := by
+          App.NamesOneToOne placed Session.names (Target.keysOnly Target.impl) := by
   intro h
   have :=
     ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.1 "a b" "a b").1.mpr
@@ -180,9 +171,7 @@ theorem names_one_to_one_rejects_keyed :
 theorem names_one_to_one_rejects_any_name :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName
-            (Target.anyKey Target.impl) := by
+          App.NamesOneToOne placed Session.names (Target.anyKey Target.impl) := by
   intro h
   exact
     absurd (((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.1 "" "").mp rfl).2.1
@@ -191,9 +180,7 @@ theorem names_one_to_one_rejects_any_name :
 theorem names_one_to_one_rejects_any_target :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName
-            (Target.anyTarget Target.impl) := by
+          App.NamesOneToOne placed Session.names (Target.anyTarget Target.impl) := by
   intro h
   have := (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2 ""
   simp [Target.anyTarget, Remote.validOf] at this
@@ -201,9 +188,7 @@ theorem names_one_to_one_rejects_any_target :
 theorem names_one_to_one_rejects_any_hosts :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName
-            (Target.anyHosts Target.impl) := by
+          App.NamesOneToOne placed Session.names (Target.anyHosts Target.impl) := by
   intro h
   have twice :=
     (((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.1 ["a", "a"] ["a", "a"]).mp
@@ -211,14 +196,13 @@ theorem names_one_to_one_rejects_any_hosts :
   simp at twice
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
-    App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer Import.impl
-      Session.Locks.release := App.one_owner_holds grant exclusive
+    App.OneOwner grant Session.names Start.plan Start.result Start.proceeds Start.answer Import.impl := App.one_owner_holds grant exclusive
 
 theorem one_owner_rejects_socket :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant (fun (socket _ : Bool) => socket) Start.plan Start.result
-            Start.proceeds Start.answer Import.impl Session.Locks.release := by
+          App.OneOwner grant (Names.Directory.socketOnly Session.names) Start.plan Start.result
+            Start.proceeds Start.answer Import.impl := by
   intro h
   -- process 1 takes socket 1 and acts on lease (1, 3); process 2 takes socket 2 and checkpoint 3
   let s1 : Claim.State := { Claim.initial with locks := Claim.put Claim.initial.locks 1 (some 1) }
@@ -238,8 +222,8 @@ theorem one_owner_rejects_socket :
 theorem one_owner_rejects_take :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Claim.enters (fun (_ _ : Bool) => Start.Plan.take) Start.result
-            Start.proceeds Start.answer Import.impl Session.Locks.release := by
+          App.OneOwner grant Session.names (fun (_ _ : Bool) => Start.Plan.take) Start.result
+            Start.proceeds Start.answer Import.impl := by
   intro h
   -- a plan that takes a name a live session holds
   have taken := (h _ App.freeGrant_exclusive).2.1 true false
@@ -248,9 +232,9 @@ theorem one_owner_rejects_take :
 theorem one_owner_rejects_saved :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Claim.enters Start.plan
+          App.OneOwner grant Session.names Start.plan
             (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
-            Start.proceeds Start.answer Import.impl Session.Locks.release := by
+            Start.proceeds Start.answer Import.impl := by
   intro h
   -- the wrong start takes the name a saved session holds
   have taken := (h _ App.freeGrant_exclusive).2.2.1 false true none
@@ -259,8 +243,8 @@ theorem one_owner_rejects_saved :
 theorem one_owner_rejects_proceed :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Claim.enters Start.plan Start.result (fun (_ : Bool) => true)
-            Start.answer Import.impl Session.Locks.release := by
+          App.OneOwner grant Session.names Start.plan Start.result (fun (_ : Bool) => true)
+            Start.answer Import.impl := by
   intro h
   have taken :=
     Start.Reachable.step (proceeds := fun (_ : Bool) => true) (answer := Start.answer) .init
@@ -273,8 +257,8 @@ theorem one_owner_rejects_proceed :
 theorem one_owner_rejects_started :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds
-            (fun (_ _ : Bool) => Start.Answer.started) Import.impl Session.Locks.release := by
+          App.OneOwner grant Session.names Start.plan Start.result Start.proceeds
+            (fun (_ _ : Bool) => Start.Answer.started) Import.impl := by
   intro h
   have taken :=
     Start.Reachable.step (proceeds := Start.proceeds) (answer := fun (_ _ : Bool) =>
@@ -284,8 +268,8 @@ theorem one_owner_rejects_started :
 theorem one_owner_rejects_never :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
-            (Import.Importer.listsNothing Import.impl) Session.Locks.release := by
+          App.OneOwner grant Session.names Start.plan Start.result Start.proceeds Start.answer
+            (Import.Importer.listsNothing Import.impl) := by
   intro h
   -- a pane no record holds, which a listing of nothing leaves out
   have offered :=
@@ -296,8 +280,8 @@ theorem one_owner_rejects_never :
 theorem one_owner_rejects_overwrite :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
-            (Import.Importer.overwrites Import.impl) Session.Locks.release := by
+          App.OneOwner grant Session.names Start.plan Start.result Start.proceeds Start.answer
+            (Import.Importer.overwrites Import.impl) := by
   intro h
   -- a record that holds the pane's name, which the wrong adoption overwrites
   have written :=
@@ -308,15 +292,15 @@ theorem one_owner_rejects_overwrite :
 theorem one_owner_rejects_kept :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
-            Import.impl (fun (records : Session.Records) (_ : String) => records) := by
+          App.OneOwner grant (Names.Directory.keepsLocks Session.names) Start.plan Start.result Start.proceeds Start.answer
+            Import.impl := by
   intro h
   -- the lock of a name no record holds, which a release that keeps everything keeps
   have kept :=
     congrArg Session.Records.locks
       ((h _ App.freeGrant_exclusive).2.2.2.2.2.2
         { sockets := [], checkpoints := [], endings := [], locks := ["a"] } "a")
-  simp [Session.Locks.releaseOf, Session.Records.holds] at kept
+  simp [Names.Directory.keepsLocks, Session.Locks.releaseOf, Session.Records.holds] at kept
 
 theorem runs_what_was_asked :
     Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf Start.environment Start.reset

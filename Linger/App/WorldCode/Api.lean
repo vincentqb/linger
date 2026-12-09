@@ -1966,8 +1966,8 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
   let outcome ←
     Names.withLock do
         let table ← Names.load
-        let oldId := Linger.Session.Names.resolve table old
-        let newId := if valid then Linger.Session.Names.resolve table new else none
+        let oldId := Linger.Session.names.resolve table old
+        let newId := if valid then Linger.Session.names.resolve table new else none
         let oldHeld ←
           match oldId with
           | some id =>
@@ -1988,7 +1988,7 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
             (oldId.mapM olderDaemon)
           else
             pure none
-        match Linger.Session.Names.Rename.plan valid oldHeld (older.getD false) newHeld, oldId with
+        match Linger.Session.names.renamePlan valid oldHeld (older.getD false) newHeld, oldId with
         | .move, some id =>
           let place : IO Bool :=
             if (table.lookup old).isSome then Names.move old new else Names.create new id
@@ -2012,10 +2012,10 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
             return .refuse .taken
           -- the name placed, it leads where `Names.rename` says: to the session's ID
           -- (`rename_moves`), which no other rename can change while this one holds the lock
-          let after := Linger.Session.Names.rename table old new id
+          let after := Linger.Session.names.rename table old new id
           unless
-            Linger.Session.Names.resolve (← Names.load) new ==
-              Linger.Session.Names.resolve after new do
+            Linger.Session.names.resolve (← Names.load) new ==
+              Linger.Session.names.resolve after new do
             throw (IO.userError s!"the names changed while '{old}' was renamed '{new}'")
           return Linger.Session.Names.Rename.Plan.move
         | .move, none =>
@@ -2111,7 +2111,7 @@ private def cmdUpgrade (env : Env) (names : List String) : IO Reply := do
   let names ←
     if names.isEmpty then
       let table ← Names.load
-      pure ((← Paths.listSocketNames).filterMap (Linger.Session.Names.nameOf table ·.name))
+      pure ((← Paths.listSocketNames).filterMap (Linger.Session.names.nameOf table ·.name))
     else
       pure names
   let mut found : Found := .done

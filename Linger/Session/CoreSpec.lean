@@ -2951,6 +2951,88 @@ def planOf (valid oldHeld older newHeld : Bool) : Plan :=
 
 end Linger.Session.Names.Rename
 
+namespace Linger.Session.Names
+
+/-- **What a names directory is made of**: which ID a name leads to and which name an ID shows as,
+what a start's claim of a name and a rename leave of the table, what a rename does, how each
+operation places a name on disk, the file a name's entry is in and the name a file holds, whether a
+process that holds a session's locks may act as its owner, and what a process leaves of the lock
+files as it lets a name's locks go. -/
+structure Directory where
+  /-- The ID a name leads to in a table, if any. -/
+  resolve : Table → String → Option String
+  /-- The name the session with an ID shows in a table, if any. -/
+  nameOf : Table → String → Option String
+  /-- The table once a start gave a name, which leads nowhere, a fresh ID. -/
+  claim : Table → String → String → Table
+  /-- The table once the session with an ID, which the old name leads to, is renamed the new one. -/
+  rename : Table → String → String → String → Table
+  /-- What a rename does, from whether the new name is valid, whether a live or saved session has
+  the old name, whether its daemon was started by an older linger, and whether a live or saved
+  session has the new name. -/
+  renamePlan : Bool → Bool → Bool → Bool → Rename.Plan
+  /-- How each operation places a name on disk. -/
+  call : Op → Call
+  /-- The file a name's entry is in. -/
+  entryFile : String → String
+  /-- The name an entry's file holds, if any. -/
+  entryName : String → Option String
+  /-- Whether a process that holds a session's socket lock and its checkpoint lock may act as its
+  owner. -/
+  enters : Bool → Bool → Bool
+  /-- What a process that held a name's locks leaves of the lock files as it lets them go. -/
+  release : Records → String → Records
+
+namespace Directory
+
+/-- A wrong directory: `N`, but a name leads to the ID that is the name even when a rename gave
+that ID's session another name (`Names.resolveStale`). The headline that names lead to sessions
+one to one is shown to reject it. -/
+@[expose]
+def stale (N : Directory) : Directory := { N with resolve := resolveStale }
+
+/-- A wrong directory: `N`, but a rename gives the session its new name for its ID too
+(`Names.renameReid`). The headline that a rename leads the new name to the session's ID is shown
+to reject it. -/
+@[expose]
+def reid (N : Directory) : Directory := { N with rename := renameReid }
+
+/-- A wrong directory: `N`, but a start takes the name for the new session's ID
+(`Names.claimSelf`). The headline that a start's claim leads the name to its fresh ID is shown to
+reject it. -/
+@[expose]
+def selfClaimed (N : Directory) : Directory := { N with claim := claimSelf }
+
+/-- A wrong directory: `N`, but every ID shows as itself (`Names.nameOfBare`). The headline that a
+name an ID shows as is its entry's or the ID itself, checked, is shown to reject it. -/
+@[expose]
+def bare (N : Directory) : Directory := { N with nameOf := nameOfBare }
+
+/-- A wrong directory: `N`, but a rename always moves the name. The headline that a rename plans
+as `Rename.planOf` says is shown to reject it. -/
+@[expose]
+def alwaysMoves (N : Directory) : Directory := { N with renamePlan := fun _ _ _ _ => .move }
+
+/-- A wrong directory: `N`, but every operation places a name with a rename that replaces. The
+headline that of two placements of a name the second fails is shown to reject it. -/
+@[expose]
+def replacing (N : Directory) : Directory := { N with call := fun _ => .replace }
+
+/-- A wrong directory: `N`, but a process that holds a session's socket lock acts as its owner,
+whatever it holds of the checkpoint lock. The headline that no two processes enter leases that
+share a resource is shown to reject it. -/
+@[expose]
+def socketOnly (N : Directory) : Directory := { N with enters := fun socket _ => socket }
+
+/-- A wrong directory: `N`, but a process that lets a name's locks go leaves every lock file. The
+headline that a release keeps only the locks a record still holds is shown to reject it. -/
+@[expose]
+def keepsLocks (N : Directory) : Directory := { N with release := fun records _ => records }
+
+end Directory
+
+end Linger.Session.Names
+
 namespace Linger.Session
 
 /-- A wrong part for what a session's daemon listens on: the sockets `listens` lists, and TCP port

@@ -267,7 +267,7 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
   let table ← Names.load
   let named (ids : List Paths.Listed) : List (Paths.Listed × String) :=
     ids.filterMap fun listed =>
-      (Linger.Session.Names.nameOf table listed.name).bind fun name =>
+      (Linger.Session.names.nameOf table listed.name).bind fun name =>
         if only.all (·.contains name) then some (listed, name) else none
   -- names as people read them, `w2` before `w10` (`View.before`)
   let sockets := (Linger.Display.View.byName (·.2) (named (← Paths.listSocketNames))).toArray

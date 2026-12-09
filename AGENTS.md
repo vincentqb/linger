@@ -76,8 +76,8 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `Linger.Session.drive`, the `Wire` format, whose codec is one bundle, `Linger.Session.wire`,
   `Buf` queues, one bundle, `Linger.Session.queue`, `Checkpoint`s and end `Record`s, whose store
   is one bundle, `Linger.Session.store`, the `Handoff` an upgrade carries to the daemon's new
-  image, the `Names` that lead to sessions' IDs and the `Sockets` a daemon listens on
-  (`CoreCode/`);
+  image, the `Names` that lead to sessions' IDs and the `Claim`s of their locks, whose directory
+  is one bundle, `Linger.Session.names`, and the `Sockets` a daemon listens on (`CoreCode/`);
   `WorldCode/` holds the daemon, the attach client, checkpoint files, state paths, keyed by ID,
   and the names directory.
 - `Linger/Selector/`: interactive selection: `Key` bindings of the `input` package's keys and

@@ -494,3 +494,52 @@ theorem call_second_fails
   · exact (noReplace true after src' dst).1 taken
 
 end Linger.Session.Names
+
+namespace Linger.Session
+
+/-! ## linger's names directory
+
+`names` bundles the names directory's parts: each of its fields is the part these modules prove
+things of, so that a statement over `names` reads, once simplified, as one over the parts. -/
+
+/-- linger's names directory leads a name to an ID as `Names.resolve` does. -/
+@[simp]
+theorem names_resolve : names.resolve = Names.resolve := rfl
+
+/-- linger's names directory shows an ID as a name as `Names.nameOf` does. -/
+@[simp]
+theorem names_nameOf : names.nameOf = Names.nameOf := rfl
+
+/-- linger's names directory claims a name for a start as `Names.claim` does. -/
+@[simp]
+theorem names_claim : names.claim = Names.claim := rfl
+
+/-- linger's names directory renames a session as `Names.rename` does. -/
+@[simp]
+theorem names_rename : names.rename = Names.rename := rfl
+
+/-- linger's names directory plans a rename as `Names.Rename.plan` does. -/
+@[simp]
+theorem names_renamePlan : names.renamePlan = Names.Rename.plan := rfl
+
+/-- linger's names directory places a name on disk as `Names.call` says. -/
+@[simp]
+theorem names_call : names.call = Names.call := rfl
+
+/-- linger's names directory spells a name's entry file as `Names.entryFile` does. -/
+@[simp]
+theorem names_entryFile : names.entryFile = Names.entryFile := rfl
+
+/-- linger's names directory reads a name from an entry file as `Names.entryName` does. -/
+@[simp]
+theorem names_entryName : names.entryName = Names.entryName := rfl
+
+/-- linger's names directory lets a process act as a session's owner as `Claim.enters` does. -/
+@[simp]
+theorem names_enters : names.enters = Claim.enters := rfl
+
+/-- linger's names directory lets a name's locks go as `Locks.release` does. -/
+@[simp]
+theorem names_release : names.release = Locks.release := rfl
+
+end Linger.Session

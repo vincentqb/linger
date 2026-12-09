@@ -1,6 +1,7 @@
 module
 
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreCode.Claim
 import Linger.Target.CoreCode.Remote
 
 public section
@@ -122,3 +123,24 @@ def Rename.plan (valid oldHeld older newHeld : Bool) : Rename.Plan :=
     else if newHeld then .refuse .taken else if older then .refuse .older else .move
 
 end Linger.Session.Names
+
+namespace Linger.Session
+
+/-- **linger's names directory**, the bundle `names_one_to_one` and `one_owner` state: each field
+is the function of its name in `Linger.Session.Names`, `renamePlan` its `Rename.plan`, and `enters`
+and `release` `Claim.enters` and `Locks.release` (`Linger/Session/CoreCode/Claim.lean`), which the
+pure code calls by those names and the runtime through the bundle. -/
+@[expose]
+def names : Names.Directory where
+  resolve := Names.resolve
+  nameOf := Names.nameOf
+  claim := Names.claim
+  rename := Names.rename
+  renamePlan := Names.Rename.plan
+  call := Names.call
+  entryFile := Names.entryFile
+  entryName := Names.entryName
+  enters := Claim.enters
+  release := Locks.release
+
+end Linger.Session

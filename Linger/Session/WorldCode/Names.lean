@@ -49,7 +49,7 @@ private def entryPath (name : String) : IO String := do
       name | throw (IO.userError s!"invalid session name (use {Paths.nameRule})")
   let dir ← namesDir
   Paths.ensureDir dir
-  let path := s!"{dir}/{Linger.Session.Names.entryFile name}"
+  let path := s!"{dir}/{Linger.Session.names.entryFile name}"
   Paths.checkSpelling path
   return path
 
@@ -62,7 +62,7 @@ def load : IO Table := do
     return []
   let mut table := []
   for entry in ← System.FilePath.readDir dir do
-    if let some name := Linger.Session.Names.entryName entry.fileName then
+    if let some name := Linger.Session.names.entryName entry.fileName then
       let id ←
         try
           pure (some (← IO.FS.readFile entry.path).trimAscii.toString)
@@ -75,7 +75,7 @@ def load : IO Table := do
 
 /-- The ID `name` leads to now (`Names.resolve`). -/
 def resolve (name : String) : IO (Option String) := do
-  return Linger.Session.Names.resolve (← load) name
+  return Linger.Session.names.resolve (← load) name
 
 /-- The session `name` leads to now, or `none`. -/
 def find (name : String) : IO (Option Ref) := do
@@ -83,7 +83,7 @@ def find (name : String) : IO (Option Ref) := do
 
 /-- The name the session with ID `id` shows now (`Names.nameOf`). -/
 def nameOf (id : String) : IO (Option String) := do
-  return Linger.Session.Names.nameOf (← load) id
+  return Linger.Session.names.nameOf (← load) id
 
 /-- The name to say in a message about the session with ID `id`: the name it shows, or `?` for
 an ID no name leads to, since an ID is never shown as a name. -/
@@ -94,7 +94,7 @@ def said (id : String) : IO String := do
 that may not replace (`Os.Place.NoReplace`): `false` when `dst` already names something, which
 stays as it is. No operation places a name with a rename that replaces. -/
 private def place (op : Linger.Session.Names.Op) (src dst : String) : IO Bool := do
-  match Linger.Session.Names.call op with
+  match Linger.Session.names.call op with
   | .link =>
     Os.Shell.linkNew src dst
   | .renameNew =>
@@ -157,13 +157,13 @@ an entry (`create`, `Names.claim_fresh`). A start or a rename that places the na
 and then the name leads to that one's session. -/
 def claim (name : String) : IO Ref := do
   let table ← load
-  if let some id := Linger.Session.Names.resolve table name then
+  if let some id := Linger.Session.names.resolve table name then
     return { name, id }
   let id ← mint
   if ← create name id then
     -- the entry placed, the name leads where `Names.claim` says: to the fresh ID (`claim_fresh`)
     if let some id :=
-        Linger.Session.Names.resolve (Linger.Session.Names.claim table name id) name then
+        Linger.Session.names.resolve (Linger.Session.names.claim table name id) name then
       return { name, id }
   match ← resolve name with
   | some other =>

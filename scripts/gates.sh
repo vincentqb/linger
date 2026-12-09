@@ -556,6 +556,13 @@ printf '%s\n' "$selector_code" | CG_RE='(^|[[:space:]])def impl : Machine where 
 cli_bundle_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/CoreCode/Cli.lean)"
 printf '%s\n' "$cli_bundle_code" | CG_RE='(^|[[:space:]])def cli : Cli where route := Entry[.]route table := Commands[.]table lookup := Commands[.]lookup helpLine := Commands[.]helpLine helpLines := Commands[.]helpLines versionLine := Commands[.]versionLine parse := Api[.]parse plan := Api[.]plan answer := Api[.]answer render := Api[.]Said[.]render fields := Fields[.]table code := Linger[.]Os[.]Answer[.]code build := Linger[.]Session[.]Build[.]number[[:space:]]+end Linger[.]App([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "a field of Linger.App.cli, the command line the headlines state, is not the function of its name"
+# The names directory is one bundle, `Linger.Session.names`, the directory `names_one_to_one` and
+# `one_owner` state: each field is the function of its name in the names and claim modules, so that
+# the pure code that calls one by its name runs the field they state, as the runtime, which the ties
+# below pin to the bundle, does.
+names_dir_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Names.lean)"
+printf '%s\n' "$names_dir_code" | CG_RE='(^|[[:space:]])def names : Names[.]Directory where resolve := Names[.]resolve nameOf := Names[.]nameOf claim := Names[.]claim rename := Names[.]rename renamePlan := Names[.]Rename[.]plan call := Names[.]call entryFile := Names[.]entryFile entryName := Names[.]entryName enters := Claim[.]enters release := Locks[.]release[[:space:]]+end Linger[.]Session([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a field of Linger.Session.names, the names directory the headlines state, is not the function of its name"
 # What a session's daemon listens on is spelled in the os package's endpoints alone.
 import_closure Linger/Session/CoreCode/Sockets.lean 'public import Os.CoreSpec;'
 # The answers every command gives sit in the bottom layer and depend on nothing above it.
@@ -1738,7 +1745,8 @@ done
 # Lifetime ownership covers two resources: the socket namespace and the saved
 # state namespace. The model takes the operating system's lock contract as the world claim
 # `Claim.Exclusive`, which its check and Linger.Session.Suites.Robust test, and linger's decision to act as
-# an owner as `Claim.enters`, which every two-lock acquisition asks before it acts; these IO ties
+# an owner as its names directory's `enters` (`Linger.Session.names`), which every two-lock
+# acquisition asks before it acts; these IO ties
 # and Linger.Session.Suites.Identity check acquisition before use and release after cleanup. A
 # connected daemon's failure must never fall back to older saved data.
 paths_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Paths.lean)"
@@ -1754,12 +1762,12 @@ for tie in \
   'def logPath [(]name : String[)] : IO String := do namedPath [(][(]← stateDir[)] [+][+] "/logs"[)] name "[.]log"' \
   'def acquire [(]path : String[)] [(]retry : IO Bool[)] [(]listed : Bool[)] : IO [(]Option UInt32[)] := do let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode path while fd < 0 do unless ← retry do break fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode path if fd < 0 then return none let held := fd[.]toUInt64[.]toUInt32 unless listed do try checkSpelling path catch err => Os[.]Shell[.]close held throw err return some held' \
   'def withLockRetrying [{]α : Type[}] [(]path : String[)] [(]retry : IO Bool[)] [(]action : IO α[)] [(]listed : Bool := false[)] : IO α := do let some fd ← acquire path retry listed [|] throw [(]IO[.]userError s!"session is owned by another process [(][{]path[}][)]"[)] try action finally Os[.]Shell[.]close fd' \
-  'def withOwnership [{]α : Type[}] [(]socket : String[)] [(]checkpoint : IO String[)] [(]retry : IO Bool[)] [(]listed : Bool[)] [(]release : IO Bool[)] [(]action : List UInt32 → IO α[)] : IO α := do let held ← acquire socket retry listed try let [(]state, refused[)] ← match held with [|] none => pure [(]none, socket[)] [|] some _ => do let path ← checkpoint pure [(]← acquire path retry listed, path[)] try unless Claim[.]enters held[.]isSome state[.]isSome do throw [(]IO[.]userError s!"session is owned by another process [(][{]refused[}][)]"[)] action [(]held[.]toList [+][+] state[.]toList[)] finally if let some fd := state then try if ← release then Os[.]Shell[.]unlinkHeld fd refused finally Os[.]Shell[.]close fd finally if let some fd := held then try if ← release then Os[.]Shell[.]unlinkHeld fd socket finally Os[.]Shell[.]close fd' \
+  'def withOwnership [{]α : Type[}] [(]socket : String[)] [(]checkpoint : IO String[)] [(]retry : IO Bool[)] [(]listed : Bool[)] [(]release : IO Bool[)] [(]action : List UInt32 → IO α[)] : IO α := do let held ← acquire socket retry listed try let [(]state, refused[)] ← match held with [|] none => pure [(]none, socket[)] [|] some _ => do let path ← checkpoint pure [(]← acquire path retry listed, path[)] try unless Linger[.]Session[.]names[.]enters held[.]isSome state[.]isSome do throw [(]IO[.]userError s!"session is owned by another process [(][{]refused[}][)]"[)] action [(]held[.]toList [+][+] state[.]toList[)] finally if let some fd := state then try if ← release then Os[.]Shell[.]unlinkHeld fd refused finally Os[.]Shell[.]close fd finally if let some fd := held then try if ← release then Os[.]Shell[.]unlinkHeld fd socket finally Os[.]Shell[.]close fd' \
   'def Listed[.]withLock [{]α : Type[}] [(]n : Listed[)] [(]action : IO α[)] : IO α := do withLockRetrying [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]pure false[)] action [(]listed := true[)]' \
   'def Listed[.]withSessionLock [{]α : Type[}] [(]n : Listed[)] [(]action : IO α[)] : IO α := do withOwnership [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]do let locks := [(]← stateDir[)] [+][+] "/[.]locks" ensureDir locks pathIn locks n[.]name "[.]lock" true[)] [(]pure false[)] true [(]do lockFilesGo n[.]name [(]← n[.]socketPath[)] [(]← n[.]notifyPath[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]ckpt" true[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]end" true[)][)] fun _ => action' \
   'def notifyPath [(]name : String[)] : IO String := socketIn name false false' \
   'def Listed[.]notifyPath [(]n : Listed[)] : IO String := socketIn n[.]name false true' \
-  'def lockFilesGo [(]name socket notify checkpoint ending : String[)] : IO Bool := do let only := fun [(]present : Bool[)] => if present then [[]name[]] else [[][]] let records : Linger[.]Session[.]Records := [{] sockets := only [(]← System[.]FilePath[.]pathExists socket[)], notifies := only [(]← System[.]FilePath[.]pathExists notify[)], checkpoints := only [(]← System[.]FilePath[.]pathExists checkpoint[)], endings := only [(]← System[.]FilePath[.]pathExists ending[)], entries := only [(]← entryLeadsTo name[)], locks := [[]name[]] [}] return ![(]Linger[.]Session[.]Locks[.]release records name[)][.]locks[.]contains name' \
+  'def lockFilesGo [(]name socket notify checkpoint ending : String[)] : IO Bool := do let only := fun [(]present : Bool[)] => if present then [[]name[]] else [[][]] let records : Linger[.]Session[.]Records := [{] sockets := only [(]← System[.]FilePath[.]pathExists socket[)], notifies := only [(]← System[.]FilePath[.]pathExists notify[)], checkpoints := only [(]← System[.]FilePath[.]pathExists checkpoint[)], endings := only [(]← System[.]FilePath[.]pathExists ending[)], entries := only [(]← entryLeadsTo name[)], locks := [[]name[]] [}] return ![(]Linger[.]Session[.]names[.]release records name[)][.]locks[.]contains name' \
   'def withLock [{]α : Type[}] [(]path : String[)] [(]action : IO α[)] : IO α := withLockRetrying path [(]pure false[)] action' \
   'def withSessionLockRetrying [{]α : Type[}] [(]name : String[)] [(]retry : IO Bool[)] [(]action : IO α[)] : IO α := do withOwnership [(]← lockPath name[)] [(]stateLockPath name[)] retry false [(]release name[)] fun _ => action' \
   'def withSessionLockHeld [{]α : Type[}] [(]name : String[)] [(]retry : IO Bool[)] [(]action : List UInt32 → IO α[)] : IO α := do withOwnership [(]← lockPath name[)] [(]stateLockPath name[)] retry false [(]release name[)] action' \
@@ -1843,18 +1851,25 @@ done
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
   || fail "a program module spells a session's socket itself: Paths names each by Session.listenPath, which reads Session.listens (user_alone)"
 # A session's name is placed only where none is (`one_name`, `Os.Place.NoReplace`): every entry and
-# every fresh ID's lock is placed through `Names.call`, which never replaces a name, and nothing
-# else in the session library links or renames without replacing. `rename` decides by
-# `Names.Rename.plan` (`rename_plan`) from what it read holding the names lock.
+# every fresh ID's lock is placed through the names directory's `call` (`Linger.Session.names`),
+# which never replaces a name, and nothing else in the session library links or renames without
+# replacing. `rename` decides by its `renamePlan` (`rename_plan`) from what it read holding the
+# names lock.
 names_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Names.lean)"
-printf '%s\n' "$names_code" | CG_RE='(^|[[:space:]])private def place [(]op : Linger[.]Session[.]Names[.]Op[)] [(]src dst : String[)] : IO Bool := do match Linger[.]Session[.]Names[.]call op with [|] [.]link => Os[.]Shell[.]linkNew src dst [|] [.]renameNew => Os[.]Shell[.]renameNew src dst [|] [.]replace => throw([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
-  || fail "a session's name is placed other than through Names.call, which never replaces one"
+printf '%s\n' "$names_code" | CG_RE='(^|[[:space:]])private def place [(]op : Linger[.]Session[.]Names[.]Op[)] [(]src dst : String[)] : IO Bool := do match Linger[.]Session[.]names[.]call op with [|] [.]link => Os[.]Shell[.]linkNew src dst [|] [.]renameNew => Os[.]Shell[.]renameNew src dst [|] [.]replace => throw([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a session's name is placed other than through Linger.Session.names.call, which never replaces one"
 [ "$(code_count 'Os[.]Shell[.](linkNew|renameNew)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
   || fail "a link or a rename that may not replace is made outside Names.place"
-printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])let outcome ← Names[.]withLock do let table ← Names[.]load let oldId := Linger[.]Session[.]Names[.]resolve table old let newId := if valid then Linger[.]Session[.]Names[.]resolve table new else none([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])let outcome ← Names[.]withLock do let table ← Names[.]load let oldId := Linger[.]Session[.]names[.]resolve table old let newId := if valid then Linger[.]Session[.]names[.]resolve table new else none([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "rename reads the names other than holding the names lock"
-printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])match Linger[.]Session[.]Names[.]Rename[.]plan valid oldHeld [(]older[.]getD false[)] newHeld, oldId with([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
-  || fail "rename decides other than by Names.Rename.plan"
+printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])match Linger[.]Session[.]names[.]renamePlan valid oldHeld [(]older[.]getD false[)] newHeld, oldId with([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "rename decides other than by Linger.Session.names.renamePlan"
+# The runtime calls the names directory's parts through the bundle `names_one_to_one` and
+# `one_owner` state, `Linger.Session.names`, as the ties above pin, and none by the name the bundle
+# is built of: the `Names.resolve`, `Names.nameOf` and `Names.claim` it calls bare are its own IO
+# (`Linger.Session.Shell.Names`), which reads the directory on disk.
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.]Names[.](resolve|nameOf|claim|rename|call|entryFile|entryName|Rename[.]plan)|((Linger[.])?Session[.])?(Claim[.]enters|Locks[.]release))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  || fail "a runtime shell calls a part of the names directory by its name: call it through Linger.Session.names, the directory the headlines state"
 # A start takes a name only by Start.result (`start_one_owner`), as Start.plan says, decided before
 # the program's start, by the command and again by the daemon holding the name, and never loads a
 # checkpoint; a resume runs only a saved session's program, by Start.resumePlan, or nothing. Every other

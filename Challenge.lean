@@ -142,14 +142,6 @@ def Linger.Session.State : Type := sorry
 def Linger.Session.State.boot : Vt.Vt → List (String × String) → List (String × String) → State :=
   sorry
 
-def Linger.Session.Claim.enters : Bool → Bool → Bool := sorry
-
-def Linger.Session.Locks.release : Session.Records → String → Session.Records := sorry
-
-def Linger.Session.Names.entryFile : String → String := sorry
-
-def Linger.Session.Names.entryName : String → Option String := sorry
-
 def Linger.Session.ending : List Linger.Session.Stop.Send := sorry
 
 def Linger.Session.drainTimeoutMs : Nat := sorry
@@ -232,17 +224,7 @@ def Linger.Session.Start.metadata :
 
 def Linger.Session.Start.started : String → List (String × String) := sorry
 
-def Linger.Session.Names.resolve : Names.Table → String → Option String := sorry
-
-def Linger.Session.Names.nameOf : Names.Table → String → Option String := sorry
-
-def Linger.Session.Names.claim : Names.Table → String → String → Names.Table := sorry
-
-def Linger.Session.Names.rename : Names.Table → String → String → String → Names.Table := sorry
-
-def Linger.Session.Names.call : Names.Op → Names.Call := sorry
-
-def Linger.Session.Names.Rename.plan : Bool → Bool → Bool → Bool → Names.Rename.Plan := sorry
+def Linger.Session.names : Names.Directory := sorry
 
 def Linger.Session.queue : Buf.Queue := sorry
 
@@ -1464,164 +1446,146 @@ theorem subscriptions_exact_rejects_late_parser :
 theorem names_one_to_one
     (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
     (noReplace : Os.Place.NoReplace placed) :
-    App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename Names.Rename.plan
-      Names.call Names.entryFile Names.entryName Target.impl := by
-  sorry
+    App.NamesOneToOne placed Session.names Target.impl := by sorry
 
 @[kills names_one_to_one]
 theorem names_one_to_one_rejects_stale :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolveStale Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Target.impl := by
+          App.NamesOneToOne placed (Names.Directory.stale Session.names) Target.impl := by
   sorry
 
 @[kills names_one_to_one]
 theorem names_one_to_one_rejects_reid :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.renameReid
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Target.impl := by
+          App.NamesOneToOne placed (Names.Directory.reid Session.names) Target.impl := by
   sorry
 
 @[kills names_one_to_one]
 theorem names_one_to_one_rejects_self :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claimSelf Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Target.impl := by
+          App.NamesOneToOne placed (Names.Directory.selfClaimed Session.names) Target.impl := by
   sorry
 
 @[kills names_one_to_one]
 theorem names_one_to_one_rejects_bare :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOfBare Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Target.impl := by
+          App.NamesOneToOne placed (Names.Directory.bare Session.names) Target.impl := by
   sorry
 
 @[kills names_one_to_one]
 theorem names_one_to_one_rejects_move :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            (fun (_ _ _ _ : Bool) => Names.Rename.Plan.move) Names.call Names.entryFile
-            Names.entryName Target.impl := by
+          App.NamesOneToOne placed (Names.Directory.alwaysMoves Session.names) Target.impl := by
   sorry
 
 @[kills names_one_to_one]
 theorem names_one_to_one_rejects_replace :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            Names.Rename.plan (fun (_ : Names.Op) => Names.Call.replace) Names.entryFile
-            Names.entryName Target.impl := by
+          App.NamesOneToOne placed (Names.Directory.replacing Session.names) Target.impl := by
   sorry
 
 @[kills names_one_to_one]
 theorem names_one_to_one_rejects_keyed :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName
-            (Target.keysOnly Target.impl) := by
+          App.NamesOneToOne placed Session.names (Target.keysOnly Target.impl) := by
   sorry
 
 @[kills names_one_to_one]
 theorem names_one_to_one_rejects_any_name :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName
-            (Target.anyKey Target.impl) := by
+          App.NamesOneToOne placed Session.names (Target.anyKey Target.impl) := by
   sorry
 
 @[kills names_one_to_one]
 theorem names_one_to_one_rejects_any_target :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName
-            (Target.anyTarget Target.impl) := by
+          App.NamesOneToOne placed Session.names (Target.anyTarget Target.impl) := by
   sorry
 
 @[kills names_one_to_one]
 theorem names_one_to_one_rejects_any_hosts :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
-          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName
-            (Target.anyHosts Target.impl) := by
+          App.NamesOneToOne placed Session.names (Target.anyHosts Target.impl) := by
   sorry
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
-    App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer Import.impl
-      Session.Locks.release := by
+    App.OneOwner grant Session.names Start.plan Start.result Start.proceeds Start.answer
+      Import.impl := by
   sorry
 
 @[kills one_owner]
 theorem one_owner_rejects_socket :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant (fun (socket _ : Bool) => socket) Start.plan Start.result
-            Start.proceeds Start.answer Import.impl Session.Locks.release := by
+          App.OneOwner grant (Names.Directory.socketOnly Session.names) Start.plan Start.result
+            Start.proceeds Start.answer Import.impl := by
   sorry
 
 @[kills one_owner]
 theorem one_owner_rejects_take :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Claim.enters (fun (_ _ : Bool) => Start.Plan.take) Start.result
-            Start.proceeds Start.answer Import.impl Session.Locks.release := by
+          App.OneOwner grant Session.names (fun (_ _ : Bool) => Start.Plan.take) Start.result
+            Start.proceeds Start.answer Import.impl := by
   sorry
 
 @[kills one_owner]
 theorem one_owner_rejects_saved :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Claim.enters Start.plan
+          App.OneOwner grant Session.names Start.plan
             (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
-            Start.proceeds Start.answer Import.impl Session.Locks.release := by
+            Start.proceeds Start.answer Import.impl := by
   sorry
 
 @[kills one_owner]
 theorem one_owner_rejects_proceed :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Claim.enters Start.plan Start.result (fun (_ : Bool) => true)
-            Start.answer Import.impl Session.Locks.release := by
+          App.OneOwner grant Session.names Start.plan Start.result (fun (_ : Bool) => true)
+            Start.answer Import.impl := by
   sorry
 
 @[kills one_owner]
 theorem one_owner_rejects_started :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds
-            (fun (_ _ : Bool) => Start.Answer.started) Import.impl Session.Locks.release := by
+          App.OneOwner grant Session.names Start.plan Start.result Start.proceeds
+            (fun (_ _ : Bool) => Start.Answer.started) Import.impl := by
   sorry
 
 @[kills one_owner]
 theorem one_owner_rejects_never :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
-            (Import.Importer.listsNothing Import.impl) Session.Locks.release := by
+          App.OneOwner grant Session.names Start.plan Start.result Start.proceeds Start.answer
+            (Import.Importer.listsNothing Import.impl) := by
   sorry
 
 @[kills one_owner]
 theorem one_owner_rejects_overwrite :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
-            (Import.Importer.overwrites Import.impl) Session.Locks.release := by
+          App.OneOwner grant Session.names Start.plan Start.result Start.proceeds Start.answer
+            (Import.Importer.overwrites Import.impl) := by
   sorry
 
 @[kills one_owner]
 theorem one_owner_rejects_kept :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
-            Import.impl (fun (records : Session.Records) (_ : String) => records) := by
+          App.OneOwner grant (Names.Directory.keepsLocks Session.names) Start.plan Start.result
+            Start.proceeds Start.answer Import.impl := by
   sorry
 
 theorem runs_what_was_asked :
