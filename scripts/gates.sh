@@ -1366,6 +1366,14 @@ printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])let received ← try read c
   || fail "client read errors must close only that peer through the proved transition"
 printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])def Rt[.]closeConn [(]rt : Rt[)] [(]fd : UInt32[)] : IO Rt := do close fd return [{] rt with conns := rt[.]conns[.]filter [(]·[.]fd != fd[)] [}]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "Rt.closeConn must close the fd before it forgets only that connection"
+# A round reads at most `Notify.perRound` of the program's notifications, each one datagram of at
+# most `Notify.cap` bytes, and steps each as one `notified` event, which the daemon makes nowhere
+# else: a program that floods its socket holds up a round by that many reads at most. No headline
+# can state it, since the step steps every event it is given.
+printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])for _ in List[.]range Linger[.]Session[.]Notify[.]perRound do match ← read fd [(]USize[.]ofNat Linger[.]Session[.]Notify[.]cap[)] with [|] some bs => if bs[.]isEmpty then break events := events [+][+] [[][.]notified bs[.]toList[]]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a round reads more notifications than Notify.perRound, or more of one than Notify.cap"
+[ "$(code_count '[.]notified([^[:alnum:]_]|$)' 'Linger/*/WorldCode/*.lean')" -eq 1 ] \
+  || fail "a notified event comes from outside a round's bounded notification reads"
 # A session runs exactly the program and words it was given (`Start.programOf`, the
 # `start_runs` headline), and without a command Env.shellOf's program, which an unset or
 # empty SHELL makes sh (shellOf_absent). Linger.Session.Suites.Agent creates sessions with both.

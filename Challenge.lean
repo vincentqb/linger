@@ -3447,56 +3447,6 @@ theorem daemon_performs_model_rejects_restless :
           Driver.spec Session.step execute r events := by
   sorry
 
-theorem run_total_safe {World ε : Type}
-    (execute : State → World → (eff : Effect Replay.Plan) → Except ε (World × Driver.Reply eff))
-    (hw : Driver.Responds execute) (r : Driver.Result State World) (events : List Event)
-    (hb : Bounds State.roster State.fieldList State.scanner r.st)
-    (hlive :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Checkpoint.Decoded Checkpoint.loadBytes) r.st.terminal) :
-    ∃ out,
-      Driver.run execute r events = .ok out ∧
-        Bounds State.roster State.fieldList State.scanner out.st ∧
-        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-          (Checkpoint.Decoded Checkpoint.loadBytes) out.st.terminal := by
-  sorry
-
-@[kills run_total_safe]
-theorem run_total_safe_rejects_jump :
-    ¬∀ {World ε : Type}
-        (execute :
-          State → World → (eff : Effect Replay.Plan) → Except ε (World × Driver.Reply eff)),
-        Driver.Responds execute →
-          ∀ (r : Driver.Result State World) (events : List Event),
-            Bounds State.roster
-                (fun st =>
-                  if st.terminal.colCount = 80 then [] else List.replicate (maxFields + 1) ("", ""))
-                State.scanner r.st →
-              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-                (Checkpoint.Decoded Checkpoint.loadBytes) r.st.terminal →
-              ∃ out,
-                Driver.jump (State.boot (Vt.Vt.init 1 1) [] []) execute r events = .ok out ∧
-                  Bounds State.roster
-                    (fun st =>
-                      if st.terminal.colCount = 80 then []
-                      else List.replicate (maxFields + 1) ("", ""))
-                    State.scanner out.st ∧
-                  Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-                    (Checkpoint.Decoded Checkpoint.loadBytes) out.st.terminal := by
-  sorry
-
-@[witness run_total_safe]
-theorem run_total_safe_applies :
-    ∃ (World : Type) (ε : Type) (execute :
-      Session.State →
-        World → (eff : Session.Effect Replay.Plan) → Except ε (World × Session.Driver.Reply eff))
-      (_ : Session.Driver.Responds execute) (r : Session.Driver.Result Session.State World) (_ :
-      List Session.Event) (_ :
-      Session.Bounds Session.State.roster Session.State.fieldList Session.State.scanner r.st),
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes) r.st.terminal := by
-  sorry
-
 theorem locks_named (records : Session.Records) (name : String)
     (before : ∀ held ∈ records.locks, held = name ∨ records.holds held = true) :
     (Session.Locks.release records name).sockets = records.sockets ∧
@@ -3530,49 +3480,95 @@ theorem locks_named_rejects_kept :
                 true := by
   sorry
 
-theorem step_bytes_one_reply (s : State) (id : Nat) (chunk : List UInt8) :
-    ((Session.step s (.bytes id chunk)).2.all (!·.rendered) ∨
-        ∃ pre frames post,
-          (Session.step s (.bytes id chunk)).2 = pre ++ frames ++ Effect.send id .done :: post ∧
-            frames.all (·.rendered) ∧ (pre ++ post).all (!·.rendered)) ∧
-      (((Session.step s (.bytes id chunk)).1.client? id).all (!·.attached) →
-        ((Session.step s (.bytes id chunk)).2.filter (·.resizes)).length ≤ 1) := by
+theorem bounded :
+    App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
+      State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases Capture.plan
+      Import.Resurrect.captureBytes Import.Resurrect.captureLimit := by
   sorry
 
-@[kills step_bytes_one_reply]
-theorem step_bytes_one_reply_rejects_twice :
-    ¬∀ (s : State) (id : Nat) (chunk : List UInt8),
-        (((fun (s : State) (_ : Event) =>
-                    (s, ([.resizePty 1 1, .resizePty 1 1] : List (Effect Replay.Plan))))
-                  s (.bytes id chunk)).2.all
-              (!·.rendered) ∨
-            ∃ pre frames post,
-              ((fun (s : State) (_ : Event) =>
-                        (s, ([.resizePty 1 1, .resizePty 1 1] : List (Effect Replay.Plan))))
-                      s (.bytes id chunk)).2 =
-                  pre ++ frames ++ Effect.send id .done :: post ∧
-                frames.all (·.rendered) ∧ (pre ++ post).all (!·.rendered)) ∧
-          ((((fun (s : State) (_ : Event) =>
-                        (s, ([.resizePty 1 1, .resizePty 1 1] : List (Effect Replay.Plan))))
-                      s (.bytes id chunk)).1.client?
-                  id).all
-              (!·.attached) →
-            (((fun (s : State) (_ : Event) =>
-                        (s, ([.resizePty 1 1, .resizePty 1 1] : List (Effect Replay.Plan))))
-                      s (.bytes id chunk)).2.filter
-                  (·.resizes)).length ≤
-              1) := by
+@[kills bounded]
+theorem bounded_rejects_crowded :
+    ¬App.Bounded State.boot Handoff.load Session.step State.client?
+        (fun (_ : State) => List.replicate (maxClients + 1) ({ id := 0 } : Client)) State.fieldList
+        State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases Capture.plan
+        Import.Resurrect.captureBytes Import.Resurrect.captureLimit := by
   sorry
 
-theorem captureBytes_bounded (contents : String) :
-    (Import.Resurrect.captureBytes contents).length ≤ 2 * Import.Resurrect.captureLimit := by sorry
+@[kills bounded]
+theorem bounded_rejects_overfull :
+    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster
+        (fun st =>
+          if st.terminal.colCount = 80 then [] else List.replicate (maxFields + 1) ("", ""))
+        State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases Capture.plan
+        Import.Resurrect.captureBytes Import.Resurrect.captureLimit := by
+  sorry
 
-@[kills captureBytes_bounded]
-theorem captureBytes_bounded_rejects_unbounded :
-    ¬∀ (contents : String),
-        ((fun (_ : String) => List.replicate (2 * Import.Resurrect.captureLimit + 1) (0 : UInt8))
-              contents).length ≤
-          2 * Import.Resurrect.captureLimit := by
+@[kills bounded]
+theorem bounded_rejects_oversize :
+    ¬App.Bounded State.boot Handoff.load
+        (fun (s : State) (_ : Event) =>
+          (s,
+            ([.send 0 (.output (List.replicate (Wire.maxPayload + 1) 0))] :
+              List (Effect Replay.Plan))))
+        State.client? State.roster State.fieldList State.nextTick Session.pollTimeout Offloop.ask
+        Offloop.done Capture.phases Capture.plan Import.Resurrect.captureBytes
+        Import.Resurrect.captureLimit := by
+  sorry
+
+@[kills bounded]
+theorem bounded_rejects_twice :
+    ¬App.Bounded State.boot Handoff.load
+        (fun (s : State) (_ : Event) =>
+          (s, ([.resizePty 1 1, .resizePty 1 1] : List (Effect Replay.Plan))))
+        State.client? State.roster State.fieldList State.nextTick Session.pollTimeout Offloop.ask
+        Offloop.done Capture.phases Capture.plan Import.Resurrect.captureBytes
+        Import.Resurrect.captureLimit := by
+  sorry
+
+@[kills bounded]
+theorem bounded_rejects_poll :
+    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
+        (fun (_ : State) => (some 0 : Option Nat)) Session.pollTimeout Offloop.ask Offloop.done
+        Capture.phases Capture.plan Import.Resurrect.captureBytes
+        Import.Resurrect.captureLimit := by
+  sorry
+
+@[kills bounded]
+theorem bounded_rejects_polling :
+    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
+        State.nextTick (fun (_ : Nat) (_ : List Nat) => (100 : Int32)) Offloop.ask Offloop.done
+        Capture.phases Capture.plan Import.Resurrect.captureBytes
+        Import.Resurrect.captureLimit := by
+  sorry
+
+@[kills bounded]
+theorem bounded_rejects_eager :
+    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
+        State.nextTick Session.pollTimeout Offloop.eager Offloop.done Capture.phases Capture.plan
+        Import.Resurrect.captureBytes Import.Resurrect.captureLimit := by
+  sorry
+
+@[kills bounded]
+theorem bounded_rejects_held :
+    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
+        State.nextTick Session.pollTimeout Offloop.ask Offloop.done (fun steps => [.locked steps])
+        Capture.plan Import.Resurrect.captureBytes Import.Resurrect.captureLimit := by
+  sorry
+
+@[kills bounded]
+theorem bounded_rejects_inside :
+    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
+        State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases
+        [.acquire, .load, .render, .write, .release] Import.Resurrect.captureBytes
+        Import.Resurrect.captureLimit := by
+  sorry
+
+@[kills bounded]
+theorem bounded_rejects_unbounded :
+    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
+        State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases Capture.plan
+        (fun (_ : String) => List.replicate (2 * Import.Resurrect.captureLimit + 1) (0 : UInt8))
+        Import.Resurrect.captureLimit := by
   sorry
 
 theorem handoff_carries (s : State) (w : Handoff.World)
@@ -4281,49 +4277,6 @@ theorem table_controls_rejects_late_parser :
         App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
         App.Serve.Table.Peer.Control.reader
         (Serve.Table.Peer.lateParser App.Serve.Table.Peer.step) := by
-  sorry
-
-theorem ticks_settle (s : State) (now t₁ : Nat)
-    (h₁ : (Session.trace Session.step s [.tick now]).1.nextTick = some t₁) :
-    (Session.trace Session.step s [.tick now, .tick t₁]).1.nextTick = none := by sorry
-
-@[kills ticks_settle]
-theorem ticks_settle_rejects_poll :
-    ¬∀ (s : State) (now t₁ : Nat),
-        (fun (_ : State) => (some 0 : Option Nat)) (Session.trace Session.step s [.tick now]).1 =
-            some t₁ →
-          (fun (_ : State) => (some 0 : Option Nat))
-              (Session.trace Session.step s [.tick now, .tick t₁]).1 =
-            none := by
-  sorry
-
-@[witness ticks_settle]
-theorem ticks_settle_applies :
-    ∃ (s : Session.State) (now : Nat) (t₁ : Nat),
-      (Session.trace Session.step s [Session.Event.tick now]).fst.nextTick = some t₁ := by
-  sorry
-
-theorem poll_wakes (quiet : Int32 → Nat → Prop) (sleeps : Poll.Sleeps quiet) (now : Nat)
-    (deadlines : List Nat) (fit : ∀ d ∈ deadlines, d - now ≤ 2147483647) (ms : Nat)
-    (woke : quiet (Session.pollTimeout now deadlines) ms) :
-    ∃ due, deadlines.min? = some due ∧ due - now ≤ ms := by sorry
-
-@[kills poll_wakes]
-theorem poll_wakes_rejects_polling :
-    ¬∀ (quiet : Int32 → Nat → Prop),
-        Poll.Sleeps quiet →
-          ∀ (now : Nat) (deadlines : List Nat),
-            (∀ d ∈ deadlines, d - now ≤ 2147483647) →
-              ∀ (ms : Nat),
-                quiet ((fun (_ : Nat) (_ : List Nat) => (100 : Int32)) now deadlines) ms →
-                  ∃ due, deadlines.min? = some due ∧ due - now ≤ ms := by
-  sorry
-
-@[witness poll_wakes]
-theorem poll_wakes_applies :
-    ∃ (quiet : Int32 → Nat → Prop) (_ : Session.Poll.Sleeps quiet) (now : Nat) (deadlines :
-      List Nat) (_ : ∀ (d : Nat), d ∈ deadlines → d - now ≤ 2147483647) (ms : Nat),
-      quiet (Session.pollTimeout now deadlines) ms := by
   sorry
 
 theorem picker_repaints_changes (sa sb : Selector.Picker.State) (na nb : Selector.Picker.Snapshot)

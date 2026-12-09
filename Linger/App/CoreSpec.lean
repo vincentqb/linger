@@ -557,6 +557,17 @@ def Phase.work : Phase → List (Step × Bool)
   | .locked steps => steps.map (·, true)
   | .unlocked step => [(step, false)]
 
+/-- **A capture holds the name's locks only to read**, given how the shell runs a plan's steps
+(`phases`) and the plan: the shell holds the locks exactly where `work` says, whatever the steps;
+and the plan loads, renders and writes, in that order, loads holding them, and takes no step
+holding them that waits on a party outside linger. -/
+@[expose, reducible]
+def LocksToRead (phases : List Step → List Phase) (plan : List Step) : Prop :=
+  (∀ steps, (phases steps).flatMap Phase.work = work steps false) ∧
+    (work plan false).map Prod.fst = [.load, .render, .write] ∧
+    (.load, true) ∈ work plan false ∧
+    ∀ step, (step, true) ∈ work plan false → step.waitsOutside = false
+
 end Linger.App.Capture
 
 namespace Linger.App.Serve
@@ -3411,23 +3422,34 @@ def Fault.Contained {V S P B σ : Type}
             entries.length
   | .stuckDaemon, .session => rowStatus (.live []) = ⟨.none, .unknown⟩
   | .remoteHost, .session => classify { known := false } = ⟨.none, .unknown⟩
-  | .optionalWork, .bound =>
-    ((∀ steps, (phases steps).flatMap Capture.Phase.work = Capture.work steps false) ∧
-        (Capture.work plan false).map Prod.fst = [.load, .render, .write] ∧
-        (.load, true) ∈ Capture.work plan false ∧
-        ∀ step, (step, true) ∈ Capture.work plan false → step.waitsOutside = false) ∧
-      ∀ {W : Type} (earlier : List (Session.Offloop.Op W)) (w : W) (ends : Nat),
-        (((earlier ++ (.ask w : Session.Offloop.Op W) :: List.replicate ends .done).foldl
-                  (Session.Offloop.cycle ask done) ({}, [])).2.getLast? =
-              some w ∨
-            ends = 0 ∧
-              ((earlier ++ (.ask w : Session.Offloop.Op W) :: List.replicate ends .done).foldl
-                    (Session.Offloop.cycle ask done) ({}, [])).1.waiting =
-                some w) ∧
-          ∀ ops : List (Session.Offloop.Op W),
-            (ops.foldl (Session.Offloop.cycle ask done) ({}, [])).2.length ≤
-              (ops.filter Session.Offloop.Op.isDone).length + 1
+  | .optionalWork, .bound => Capture.LocksToRead phases plan ∧ Session.Offloop.Coalesces ask done
   | _, _ => False
+
+/-! ## What linger bounds -/
+
+/-- **What linger bounds**, given how a session boots, loads a handoff and steps, its
+observations, how its daemon polls and decides its off-loop writes, how a capture of a saved
+session runs, and how an import captures a tmux pane: every state a daemon runs keeps the
+session's bounds (`Session.Bounds`); the daemon's off-loop writes coalesce
+(`Session.Offloop.Coalesces`); a capture holds the name's locks only to read
+(`Capture.LocksToRead`); the daemon's poll waits until its earliest deadline
+(`Session.Poll.timeoutOf`); and a pane's capture is at most `2 * captureLimit` bytes, a newline
+becoming two. -/
+@[expose, reducible]
+def Bounded {V S H P : Type} (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
+    (client? : S → Nat → Option Session.Client) (roster : S → List Session.Client)
+    (fields : S → List (String × String)) (nextTick : S → Option Nat)
+    (pollTimeout : Nat → List Nat → Int32)
+    (ask : {R W : Type} → Session.Offloop R W → W → Session.Offloop R W × Option W)
+    (done : {R W : Type} → Session.Offloop R W → Session.Offloop R W × Option W)
+    (phases : List Capture.Step → List Capture.Phase) (plan : List Capture.Step)
+    (captureBytes : String → List UInt8) (captureLimit : Nat) : Prop :=
+  Session.Bounds boot load step client? roster fields nextTick ∧
+    Session.Offloop.Coalesces ask done ∧
+    Capture.LocksToRead phases plan ∧
+    (∀ now deadlines, pollTimeout now deadlines = Session.Poll.timeoutOf now deadlines) ∧
+    ∀ contents, (captureBytes contents).length ≤ 2 * captureLimit
 
 end Linger.App
 

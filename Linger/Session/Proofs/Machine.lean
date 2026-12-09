@@ -1940,6 +1940,71 @@ theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Termina
 
 end ClientsSeeScreen
 
+/-! ## What the session bounds
+
+A read answers its connection once at most and resizes the pty once at most when it leaves its
+connection unattached, and a session ticked when it asks asks for no other tick, at every state a
+machine that keeps the session's bounds reaches; and a poll that waits `Poll.timeoutOf` of its
+deadlines wakes on its own only once the earliest is due. -/
+
+namespace Bounds
+
+variable {V S W Plan : Type} {boot : V → List (String × String) → List (String × String) → S}
+  {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
+  {client? : S → Nat → Option Client} {roster : S → List Client}
+  {fields : S → List (String × String)} {nextTick : S → Option Nat}
+
+/-- **A read answers its connection once at most**, as the session's bounds state it, which
+`step_bytes_one_reply_observed` proves of the session's machine: at every state the machine
+reaches, a read's effects hold no frame of a rendered reply, or one reply, its rendered frames in
+one run that `done` to its connection ends, and no other; and, unless the read leaves its
+connection attached, they resize the pty once at most. -/
+theorem one_reply (h : Bounds boot load step client? roster fields nextTick) {o : Origin V}
+    {evs : List Event} {s : S} (reached : reach boot load step o evs = some s) (id : Nat)
+    (chunk : List UInt8) :
+    ((step s (.bytes id chunk)).2.all (!·.rendered) ∨
+        ∃ pre frames post,
+          (step s (.bytes id chunk)).2 = pre ++ frames ++ Effect.send id .done :: post ∧
+            frames.all (·.rendered) ∧ (pre ++ post).all (!·.rendered)) ∧
+      ((client? (step s (.bytes id chunk)).1 id).all (!·.attached) →
+        ((step s (.bytes id chunk)).2.filter (·.resizes)).length ≤ 1) :=
+  (h o evs s reached).2.2.2.1 id chunk
+
+/-- **Ticks settle**, as the session's bounds state it, which `ticks_settle` proves of the
+session's machine: at every state the machine reaches, a session that a tick leaves asking for
+one at `t₁` asks for none once ticked then. -/
+theorem settles (h : Bounds boot load step client? roster fields nextTick) {o : Origin V}
+    {evs : List Event} {s : S} (reached : reach boot load step o evs = some s) (now t₁ : Nat)
+    (h₁ : nextTick (trace step s [.tick now]).1 = some t₁) :
+    nextTick (trace step s [.tick now, .tick t₁]).1 = none := (h o evs s reached).2.2.2.2 now t₁ h₁
+
+end Bounds
+
+/-- **A daemon's poll wakes on its own only once its earliest deadline is due**: a poll that
+waits `Poll.timeoutOf` of its deadlines, as `bounded` states the daemon's does, each at most
+`Int32`'s largest from `now`, and that sleeps as poll's standard reads the timeout
+(`Poll.Sleeps`), wakes on its own only after the earliest of them, and never when it holds
+none. -/
+theorem poll_wakes {pollTimeout : Nat → List Nat → Int32}
+    (timeout : ∀ now deadlines, pollTimeout now deadlines = Poll.timeoutOf now deadlines)
+    (quiet : Int32 → Nat → Prop) (sleeps : Poll.Sleeps quiet) (now : Nat) (deadlines : List Nat)
+    (fit : ∀ d ∈ deadlines, d - now ≤ 2147483647) (ms : Nat)
+    (woke : quiet (pollTimeout now deadlines) ms) :
+    ∃ due, deadlines.min? = some due ∧ due - now ≤ ms := by
+  have waited := sleeps _ _ woke
+  rw [timeout, Poll.timeoutOf] at waited
+  cases h : deadlines.min? with
+  | none =>
+    simp only [h, Option.map_none, Option.getD_none] at waited
+    exact absurd waited.1 (by decide)
+  | some due =>
+    have near : due - now ≤ 2147483647 := fit due (List.min?_mem h)
+    have small : due - now < 2 ^ 31 := by omega
+    rw [h] at waited
+    simp only [Option.map_some, Option.getD_some, Nat.min_eq_left near,
+      Int32.toInt_ofNat_of_lt small] at waited
+    exact ⟨due, rfl, by omega⟩
+
 end Linger.Session
 
 namespace Linger.Session.Buf

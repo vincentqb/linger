@@ -532,4 +532,11 @@ theorem named_reads (fields : List (String × String)) :
       ⟨lookup_rename_protocol _, by
         rw [lookup_rename_wire _ wired]; rfl, fun key hw hp => lookup_rename_other _ hw hp⟩
 
+/-- A text's bytes count its UTF-8 encoding: `ByteArray.toList` keeps every byte. -/
+theorem toUTF8_length (s : String) : s.toUTF8.toList.length = s.utf8ByteSize := by
+  have loop (bs : ByteArray) (i : Nat) (r : List UInt8) :
+    (ByteArray.toList.loop bs i r).length = r.length + (bs.size - i) := by
+    fun_induction ByteArray.toList.loop bs i r with simp_all <;> omega
+  simpa [ByteArray.toList] using loop s.toUTF8 0 []
+
 end Linger.Session.Wire

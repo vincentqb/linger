@@ -273,33 +273,6 @@ theorem start_clean_applies :
     exact fun _ fd high => ite_eq_right (Nat.not_lt_of_le high)
   exact ⟨_, clean, "x", "n", "", "sh", [], [], _, rfl⟩
 
-theorem run_total_safe_applies :
-    ∃ (World : Type) (ε : Type) (execute :
-      Session.State →
-        World → (eff : Session.Effect Replay.Plan) → Except ε (World × Session.Driver.Reply eff))
-      (_ : Session.Driver.Responds execute) (r : Session.Driver.Result Session.State World) (_ :
-      List Session.Event) (_ :
-      Session.Bounds Session.State.roster Session.State.fieldList Session.State.scanner r.st),
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes) r.st.terminal := by
-  obtain ⟨-, -, wide, roster, fields, scanner⟩ := Session.boot_observed (Vt.Vt.init 80 24) [] []
-  let execute : State → Unit → (eff : Effect Replay.Plan) → Except Unit (Unit × Driver.Reply eff) :=
-    fun _ world eff => .ok (world, Driver.success .unknown eff)
-  exact
-    ⟨Unit, Unit, execute, fun _ _ _ => ⟨_, rfl⟩,
-      { st := State.boot (Vt.Vt.init 80 24) [] [], world := () }, [],
-      ⟨by
-        rw [roster]; decide, by
-        show (State.boot (Vt.Vt.init 80 24) [] []).fieldList.length ≤ maxFields
-        rw [fields]; decide, fun c member =>
-        absurd member
-          (by
-            rw [roster]; exact List.not_mem_nil),
-        by
-        rw [scanner]; trivial⟩,
-      by
-      rw [wide]; exact .init 80 24⟩
-
 theorem handoff_carries_applies :
     ∃ (s : Session.State) (_ : Session.Handoff.World) (_ :
       Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
@@ -377,20 +350,6 @@ theorem table_follows_applies :
 theorem controls_reach_applies :
     ∃ (s : App.Serve.State) (version : String), s.phase = App.Serve.Phase.ready version :=
   ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", rfl⟩
-
-theorem ticks_settle_applies :
-    ∃ (s : Session.State) (now : Nat) (t₁ : Nat),
-      (Session.trace Session.step s [Session.Event.tick now]).fst.nextTick = some t₁ :=
-  -- a session that printed has unsaved changes, which a tick before their deadline leaves
-  ⟨(Session.step (State.boot (Vt.Vt.init 1 1) [] []) (.ptyOut [0x41])).1, 0, 60000, by
-    decide +kernel⟩
-
-theorem poll_wakes_applies :
-    ∃ (quiet : Int32 → Nat → Prop) (_ : Session.Poll.Sleeps quiet) (now : Nat) (deadlines :
-      List Nat) (_ : ∀ (d : Nat), d ∈ deadlines → d - now ≤ 2147483647) (ms : Nat),
-      quiet (Session.pollTimeout now deadlines) ms :=
-  ⟨fun (t : Int32) (ms : Nat) => 0 ≤ t.toInt ∧ t.toInt ≤ ms, fun _ _ waited => waited, 0, [5], by
-    simp, 5, ⟨by decide, by decide⟩⟩
 
 theorem start_answer_true_applies :
     ∃ (r : Session.Start.Request),

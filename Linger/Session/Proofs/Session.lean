@@ -40,8 +40,8 @@ Proved here:
   (≤ `maxFields`), a wire decoder per client (≤ the decoder's cap, never
   errored — a malformed peer is closed, not buffered) and the terminal
   scanner (`Bounded.scanOk`). `step` preserves all four against any
-  event stream; `Bounded` is the `Bounds` that `run_total_safe` (`Challenge.lean`, part 5)
-  states.
+  event stream; `bounded` (`Challenge.lean`, part 6) states the first two at every state a
+  daemon runs (`bounds_holds`).
 * An `unknown` wire message is refused with an error reply and produces no state change
   (`onMsg_unknown`, `step_unknown_refused`; `writers_only`, part 2).
 -/
@@ -633,18 +633,14 @@ theorem onMsg_input_readonly (s : State) (c : Client) (bs : List UInt8) (h : c.m
 
 /-! ## The session bounds -/
 
-/-- The composite session bound. `Linger.Session.Bounds` (`Linger/Session/CoreSpec.lean`) states
-it through the state's observations; `bounded_iff_bounds` relates the two. -/
+/-- The composite session bound: the roster and the fields within their caps, which the session's
+bounds state (`Linger.Session.Bounds`, `bounds_holds`), and, internal, every client's decoder
+healthy and holding at most one frame and the scanner within its caps. -/
 structure Bounded (s : State) : Prop where
   clientsLe : s.clients.length ≤ maxClients
   fieldsLe : s.fields.length ≤ maxFields
   decOk : ∀ c ∈ s.clients, c.decoder.errored = false ∧ c.decoder.buf.length ≤ 4 + Wire.maxPayload
   scanOk : s.scan.Bounded
-
-/-- The private bound and the specification's agree. -/
-theorem bounded_iff_bounds (s : State) :
-    Bounded s ↔ Bounds State.roster State.fieldList State.scanner s :=
-  ⟨fun h => ⟨h.1, h.2, h.3, h.4⟩, fun h => ⟨h.1, h.2, h.3, h.4⟩⟩
 
 /-! ### The roster cap at the door
 

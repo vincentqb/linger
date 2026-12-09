@@ -1457,7 +1457,7 @@ private inductive Captured where
   | refusal (found : Found) (why : String)
 
 /-- Run the steps of `plan` through `run`, in order, in the phases `Capture.phases` cuts them into,
-which hold the locks where `Capture.work` reads them held (`capture_waits_unlocked`): each locked
+which hold the locks where `Capture.work` reads them held (`locks_to_read_holds`): each locked
 phase inside one `Paths.withSessionLock` of `name`, which takes both of the name's locks once and
 lets them go however its steps end, and the other steps outside it. -/
 private def runHolding (s : Names.Ref) (plan : List Linger.App.Capture.Step)
@@ -1479,7 +1479,7 @@ private inductive Offline where
 
 /-- One offline read of the name for `capture`, the steps of `Capture.plan`: it holds both locks
 through loading and rendering, and lets them go before it writes what it rendered to `sink`, so a
-reader that does not read holds up no attach or resume (`capture_waits_unlocked`). It shows the
+reader that does not read holds up no attach or resume (`locks_to_read_holds`). It shows the
 saved session the checkpoint holds, or else the final screen a program that ended by itself left
 (`Effect.finalScreen`), each rendered by `render`, and otherwise says why there is none: a name
 another process holds is `held`, with why. Never start or modify a session. -/

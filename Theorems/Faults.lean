@@ -102,27 +102,6 @@ theorem start_answer_true_rejects_proceed :
   have ran := Start.Reachable.step taken (.daemonDecides _ rfl rfl true)
   exact absurd ((h _ ran).2 (by simp [Start.answer_command])) (by decide)
 
-theorem offloop_coalesces {W : Type} (earlier : List (Offloop.Op W)) (w : W) (ends : Nat) :
-    (((earlier ++ (.ask w : Offloop.Op W) :: List.replicate ends .done).foldl
-              (Offloop.cycle Offloop.ask Offloop.done) ({}, [])).2.getLast? =
-          some w ∨
-        ends = 0 ∧
-          ((earlier ++ (.ask w : Offloop.Op W) :: List.replicate ends .done).foldl
-                (Offloop.cycle Offloop.ask Offloop.done) ({}, [])).1.waiting =
-            some w) ∧
-      ∀ ops : List (Offloop.Op W),
-        (ops.foldl (Offloop.cycle Offloop.ask Offloop.done) ({}, [])).2.length ≤
-          (ops.filter Offloop.Op.isDone).length + 1 :=
-  ⟨Session.Offloop.latest_started earlier w ends, Session.Offloop.started_bound⟩
-
-theorem capture_waits_unlocked :
-    (∀ steps,
-        (App.Capture.phases steps).flatMap App.Capture.Phase.work = App.Capture.work steps false) ∧
-      (App.Capture.work App.Capture.plan false).map Prod.fst = [.load, .render, .write] ∧
-      (.load, true) ∈ App.Capture.work App.Capture.plan false ∧
-      ∀ step, (step, true) ∈ App.Capture.work App.Capture.plan false → step.waitsOutside = false :=
-  ⟨App.Capture.phases_work, App.Capture.waits_unlocked⟩
-
 theorem log_bounded {α : Type} (cap : Nat) (entries : List α) :
     (entries.foldl (App.Serve.Log.push cap) {}).tail = entries.drop (entries.length - cap) ∧
       (entries.foldl (App.Serve.Log.push cap) {}).dropped = entries.length - cap ∧
@@ -258,7 +237,7 @@ theorem fault_contained (f : App.Fault)
   · exact ⟨Buf.reachableIn_bound, reachableOut_bound, table_converges, log_bounded⟩
   · exact (Status.classify_iff _ _).mpr ⟨⟨rfl, rfl⟩, rfl⟩
   · exact (Status.classify_iff _ _).mpr ⟨⟨rfl, rfl⟩, rfl⟩
-  · exact ⟨capture_waits_unlocked, offloop_coalesces⟩
+  · exact ⟨App.Capture.locks_to_read_holds, Offloop.coalesces_holds⟩
 
 theorem fault_contained_rejects_uncut :
     ¬∀ f afterCrash,

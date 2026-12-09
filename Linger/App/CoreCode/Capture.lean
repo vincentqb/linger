@@ -8,7 +8,7 @@ public section
 
 A capture of a name no live session holds reads the name's checkpoint as every offline reader
 does, holding both of its locks, and writes what it rendered only once it has let them go
-(`capture_waits_unlocked`): its write waits for whoever reads it, a pager that is not reading or
+(`locks_to_read_holds`): its write waits for whoever reads it, a pager that is not reading or
 a pipe nobody reads, and an attach or a resume that starts the session meanwhile waits for the
 locks only as long as a load and a render take. The shell runs the phases `phases` cuts the
 steps into, in order, each run of steps between an `acquire` and the next `release` inside one
@@ -37,7 +37,7 @@ def phasesFrom : Option (List Step) → List Step → List Phase
     | step, none => .unlocked step :: phasesFrom none rest
 
 /-- The phases the shell runs a plan's steps in, holding no lock when it begins
-(`capture_waits_unlocked`). -/
+(`locks_to_read_holds`). -/
 def phases (steps : List Step) : List Phase := phasesFrom none steps
 
 end Linger.App.Capture

@@ -6,6 +6,7 @@ import all Terminal.CoreCode.Vt
 import Linger.Target.Proofs.Name
 import all Terminal.Proofs.Vt
 import all Linger.Session.Proofs.Checkpoint
+import all Linger.Session.Proofs.Wire
 
 /-! Kernel-checked importer contracts.
 
@@ -238,12 +239,7 @@ theorem commandNotice_bounded (details : Details) :
           String.length_utf8EncodeChar, List.length_cons]
         omega
     simpa [String.length_toList] using bound s.toList
-  have count (s : String) : s.toUTF8.toList.length = s.utf8ByteSize := by
-    have loop (bs : ByteArray) (i : Nat) (r : List UInt8) :
-        (ByteArray.toList.loop bs i r).length = r.length + (bs.size - i) := by
-      fun_induction ByteArray.toList.loop bs i r with simp_all <;> omega
-    simpa [ByteArray.toList] using loop s.toUTF8 0 []
-  rw [count]
+  rw [Session.Wire.toUTF8_length]
   let command := if details.savedCommand.isEmpty then details.command else details.savedCommand
   have chosen : command.length ≤ details.command.length + details.savedCommand.length := by
     dsimp only [command]

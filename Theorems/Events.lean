@@ -7,11 +7,8 @@ public import Linger.App.CoreCode.Serve
 public import Linger.Os.CoreCode.Answer
 public import Linger.Selector.CoreCode.Picker
 public import Linger.Selector.CoreCode.Fetch
-public import Linger.Session.CoreCode
 public import Linger.Session.CoreSpec
-public import Linger.Session.WorldSpec
 public import Terminal.CoreCode.Render
-public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Capture
@@ -52,8 +49,6 @@ import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Start
 import all Linger.Session.Proofs.Wire
-public import Linger.Session.CoreCode.Record
-public import Linger.Session.CoreCode.Wire
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.History
@@ -281,54 +276,6 @@ theorem table_controls_rejects_late_parser :
         (App.Serve.Table.Peer.lateParser App.Serve.Table.Peer.step) :=
   -- a peer whose table ended answers a line of the pane's
   App.Serve.Table.Peer.rejects_lateParser
-
-theorem ticks_settle (s : State) (now t₁ : Nat)
-    (h₁ : (Session.trace Session.step s [.tick now]).1.nextTick = some t₁) :
-    (Session.trace Session.step s [.tick now, .tick t₁]).1.nextTick = none :=
-  Session.ticks_settle s now t₁ h₁
-
-theorem ticks_settle_rejects_poll :
-    ¬∀ (s : State) (now t₁ : Nat),
-        (fun (_ : State) => (some 0 : Option Nat)) (Session.trace Session.step s [.tick now]).1 =
-            some t₁ →
-          (fun (_ : State) => (some 0 : Option Nat))
-              (Session.trace Session.step s [.tick now, .tick t₁]).1 =
-            none := by
-  intro h
-  exact absurd (h (State.boot (Vt.Vt.init 1 1) [] []) 0 0 rfl) (by simp)
-
-theorem poll_wakes (quiet : Int32 → Nat → Prop) (sleeps : Poll.Sleeps quiet) (now : Nat)
-    (deadlines : List Nat) (fit : ∀ d ∈ deadlines, d - now ≤ 2147483647) (ms : Nat)
-    (woke : quiet (Session.pollTimeout now deadlines) ms) :
-    ∃ due, deadlines.min? = some due ∧ due - now ≤ ms := by
-  have waited := sleeps _ _ woke
-  rw [Session.pollTimeout_eq] at waited
-  cases h : deadlines.min? with
-  | none =>
-    simp only [h, Option.map_none, Option.getD_none] at waited
-    exact absurd waited.1 (by decide)
-  | some due =>
-    have near : due - now ≤ 2147483647 := fit due (List.min?_mem h)
-    have small : due - now < 2 ^ 31 := by omega
-    rw [h] at waited
-    simp only [Option.map_some, Option.getD_some, Nat.min_eq_left near,
-      Int32.toInt_ofNat_of_lt small] at waited
-    exact ⟨due, rfl, by omega⟩
-
-theorem poll_wakes_rejects_polling :
-    ¬∀ (quiet : Int32 → Nat → Prop),
-        Poll.Sleeps quiet →
-          ∀ (now : Nat) (deadlines : List Nat),
-            (∀ d ∈ deadlines, d - now ≤ 2147483647) →
-              ∀ (ms : Nat),
-                quiet ((fun (_ : Nat) (_ : List Nat) => (100 : Int32)) now deadlines) ms →
-                  ∃ due, deadlines.min? = some due ∧ due - now ≤ ms := by
-  intro h
-  -- a poll that waits out its timeout and then returns, as the claim allows
-  have sleeps : Poll.Sleeps fun (t : Int32) (ms : Nat) => 0 ≤ t.toInt ∧ t.toInt ≤ ms :=
-    fun _ _ waited => waited
-  obtain ⟨_, none_due, -⟩ := h _ sleeps 0 [] (by simp) 100 ⟨by decide, by decide⟩
-  simp at none_due
 
 theorem picker_repaints_changes (sa sb : Selector.Picker.State) (na nb : Selector.Picker.Snapshot)
     (fa fb : String → Status.Status) (la ca ta lb cb tb : Bool) (aa ab : Option Nat) (v : Vt.Vt)

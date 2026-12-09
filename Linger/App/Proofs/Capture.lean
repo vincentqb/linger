@@ -7,7 +7,7 @@ import all Linger.App.CoreCode.Capture
 
 The shell runs each step holding the name's locks exactly when `work` says it does, whatever the
 plan; and the plan loads, renders and writes, in that order, loads holding the locks, and takes
-no step holding them that waits on a party outside linger. -/
+no step holding them that waits on a party outside linger (`locks_to_read_holds`). -/
 
 namespace Linger.App.Capture
 
@@ -35,5 +35,9 @@ theorem waits_unlocked :
   · rfl
   · cases h
   · exact h.elim
+
+/-- **A capture holds the name's locks only to read** (`LocksToRead`): the shell holds them where
+`work` says, and the plan lets them go before it writes. -/
+theorem locks_to_read_holds : LocksToRead phases plan := ⟨phases_work, waits_unlocked⟩
 
 end Linger.App.Capture

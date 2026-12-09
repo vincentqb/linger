@@ -942,6 +942,23 @@ def Effect.closes {Plan : Type} : Effect Plan → Bool
   | .close _ => true
   | _ => false
 
+/-- Whether an effect is one a connection can read: a message it sends is one the encoder may
+send, within one frame's payload (`Wire.Msg.Fits`); every other effect sends no frame. -/
+@[expose]
+def Effect.Fits {Plan : Type} : Effect Plan → Prop
+  | .send _ m => m.Fits
+  | _ => True
+
+/-- What a read's effects `effs` answer its connection `id`: no frame of a rendered reply
+(`Effect.rendered`), or one reply, its rendered frames in one run that `done` to the connection
+ends, and no other rendered frame. -/
+@[expose]
+def Effect.OneReply {Plan : Type} (id : Nat) (effs : List (Effect Plan)) : Prop :=
+  effs.all (!·.rendered) ∨
+    ∃ pre frames post,
+      effs = pre ++ frames ++ Effect.send id .done :: post ∧
+        frames.all (·.rendered) ∧ (pre ++ post).all (!·.rendered)
+
 /-- What an event that ends the session asks first: that the session's processes end
 (`Effect.stopProgram`), unless the event is the stopped program's end, the runtime's answer to
 that stop; and, at the program's own end, right after the stop, that the name keep the program's
@@ -1765,19 +1782,30 @@ def ClientsSeeScreen {V S W Plan : Type}
               Output.Sent (roster s) bytes ((step s ev).2.filter Effect.isOutput)) ∧
           ((step s (.bytes id chunk)).2.filter Effect.isOutput).all (Effect.only id) = true
 
-/-- The session bounds, read through a state's client roster, record fields and pty scanner: the
-roster and the fields within their caps, every client's frame decoder healthy and
-holding at most one frame, and the scanner within its caps. -/
-structure Bounds {S : Type} (roster : S → List Client) (fields : S → List (String × String))
-    (scanner : S → Terminal.Mediation.Scan) (s : S) : Prop where
-  /-- At most `maxClients` clients. -/
-  clientsLe : (roster s).length ≤ maxClients
-  /-- At most `maxFields` fields. -/
-  fieldsLe : (fields s).length ≤ maxFields
-  /-- Every client's decoder is healthy and holds at most one frame. -/
-  decOk : ∀ c ∈ roster s, c.decoder.errored = false ∧ c.decoder.buf.length ≤ 4 + Wire.maxPayload
-  /-- The pty scanner is within its caps. -/
-  scanOk : (scanner s).Bounded
+/-- **The session's bounds**, at every state a daemon runs, given how it boots, how it loads a
+handoff and its transition, read through its connections by id, its roster, its fields and its
+next tick: it holds at most `maxClients` connections and `maxFields` fields of its own; every
+event asks only effects a connection can read (`Effect.Fits`); a read answers its connection once
+at most (`Effect.OneReply`), and resizes the pty once at most unless the read leaves its
+connection attached; and once a tick leaves the session asking for another, that one, when it
+comes, leaves it asking for none. -/
+@[expose, reducible]
+def Bounds {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
+    (client? : S → Nat → Option Client) (roster : S → List Client)
+    (fields : S → List (String × String)) (nextTick : S → Option Nat) : Prop :=
+  ∀ (o : Origin V) (pre : List Event) (s : S),
+    reach boot load step o pre = some s →
+      (roster s).length ≤ maxClients ∧
+        (fields s).length ≤ maxFields ∧
+        (∀ ev, ∀ e ∈ (step s ev).2, e.Fits) ∧
+        (∀ id chunk,
+          Effect.OneReply id (step s (.bytes id chunk)).2 ∧
+            ((client? (step s (.bytes id chunk)).1 id).all (!·.attached) →
+              ((step s (.bytes id chunk)).2.filter (·.resizes)).length ≤ 1)) ∧
+        ∀ now t₁,
+          nextTick (trace step s [.tick now]).1 = some t₁ →
+            nextTick (trace step s [.tick now, .tick t₁]).1 = none
 
 end Linger.Session
 
@@ -1833,6 +1861,33 @@ def Offloop.cycle {W : Type} (ask : Offloop W W → W → Offloop W W × Option 
     | .done => done o.1) with
   | (s, none) => (s, o.2)
   | (s, some w) => ({ s with running := some w }, o.2 ++ [w])
+
+/-- **A daemon's off-loop writes of one kind coalesce**, given its decisions `ask`, for a write
+asked for, and `done`, when the running one ends (`Offloop.cycle`): the last write asked for is
+the last to start once the ends after it come, or waits while none has; and the writes started
+outnumber the ends heard by one at most, so that one runs at a time. -/
+@[expose, reducible]
+def Offloop.Coalesces (ask : {R W : Type} → Offloop R W → W → Offloop R W × Option W)
+    (done : {R W : Type} → Offloop R W → Offloop R W × Option W) : Prop :=
+  ∀ {W : Type} (earlier : List (Offloop.Op W)) (w : W) (ends : Nat),
+    (((earlier ++ (.ask w : Offloop.Op W) :: List.replicate ends .done).foldl
+              (Offloop.cycle ask done) ({}, [])).2.getLast? =
+          some w ∨
+        ends = 0 ∧
+          ((earlier ++ (.ask w : Offloop.Op W) :: List.replicate ends .done).foldl
+                (Offloop.cycle ask done) ({}, [])).1.waiting =
+            some w) ∧
+      ∀ ops : List (Offloop.Op W),
+        (ops.foldl (Offloop.cycle ask done) ({}, [])).2.length ≤
+          (ops.filter Offloop.Op.isDone).length + 1
+
+/-- What a daemon's poll waits, in milliseconds from `now`, for the earliest of the deadlines it
+holds: the time until it, at most `Int32`'s largest, and no wait for one already past; or `-1`,
+which poll's standard reads as waiting for an event however long that takes, when it holds
+none. -/
+@[expose]
+def Poll.timeoutOf (now : Nat) (deadlines : List Nat) : Int32 :=
+  (deadlines.min?.map fun due => Int32.ofNat (min (due - now) 2147483647)).getD (-1)
 
 /-- How a program has set its terminal to hand it input. -/
 inductive Pty.Mode where

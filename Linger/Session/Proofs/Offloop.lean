@@ -7,7 +7,8 @@ import all Linger.Session.CoreCode
 
 Writes of one kind run one at a time (`Offloop.ask`, `Offloop.done`): a write starts only when
 none runs, so the writes started outnumber the writes that ended by at most the one running, and
-the latest write asked for is the last to start, at once or as soon as the running one ends. -/
+the latest write asked for is the last to start, at once or as soon as the running one ends
+(`Offloop.coalesces_holds`). -/
 
 namespace Linger.Session
 
@@ -120,5 +121,10 @@ theorem Offloop.latest_started {W : Type} (earlier : List (Offloop.Op W)) (w : W
       simp [Offloop.cycle, Offloop.ask, r]
     rw [asked, foldl_ends ends _ idle]
     simp
+
+/-- **A daemon's off-loop writes coalesce** (`Offloop.Coalesces`): the latest write asked for is
+the last to start, and the writes started outnumber the ends heard by one at most. -/
+theorem Offloop.coalesces_holds : Offloop.Coalesces Offloop.ask Offloop.done :=
+  fun earlier w ends => ⟨Offloop.latest_started earlier w ends, Offloop.started_bound⟩
 
 end Linger.Session
