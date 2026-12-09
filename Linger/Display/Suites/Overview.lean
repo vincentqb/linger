@@ -29,9 +29,10 @@ namespace Linger.Display.Suites.Overview
 open Verify.Harness
 open Linger.Display.Listing (terminalListing)
 
-/-- The row of session `name` in a plain `linger ls`, or `""` when none lists it. -/
+/-- The row of session `name` in a plain `linger ls` in which its daemon answered (`Env.rows`), or
+`""` when none lists it. -/
 def rowOf (e : Env) (name : String) : IO String := do
-  let rows ← lines <$> e.out #["ls"]
+  let rows ← e.rows [name]
   return (rows.find? fun row => rowName row == name).getD ""
 
 /-- A row shows the session's present: a description an older linger saved, where the program's
@@ -156,7 +157,7 @@ def columns (e : Env) : IO Unit := do
             (← e.status "b-printed") == ⟨.unread, .idle⟩ &&
             (← e.field "a-alt" "fg") == some "sleep 100" &&
             (← e.state "d-ended") == .exitedBad
-  let rows := lines (← e.out #["ls"])
+  let rows ← e.rows ["c-rang", "b-printed", "a-alt", "d-ended"]
   let rowOf := fun name => (rows.find? fun row => rowName row == name).getD ""
   expect (settled && (rowOf "c-rang").startsWith (head .asked .working "c-rang"))
       s!"a session that rang while it works shows both, {mark .asked} {icon .working}: {rows}"
@@ -169,9 +170,16 @@ def columns (e : Env) : IO Unit := do
   let order := rows.map rowName
   expect (order == ["c-rang", "b-printed", "d-ended", "a-alt"])
       s!"a view lists by attention, then by lifecycle, then by name: {order}"
-  let (src, summary, _) ← e.cli #["ls", "--summary"]
-  expect (src == 0 && summary == Linger.Display.Status.summary [.asked, .unread, .unread] ++ "\n")
-      s!"the summary counts attention alone: {summary.trimAscii}"
+  -- a summary asks a daemon whose end record does not yet say what it saw within a reply window of
+  -- its own, which a loaded host can make it miss
+  let expected := Linger.Display.Status.summary [.asked, .unread, .unread] ++ "\n"
+  let summary ← IO.mkRef ""
+  let counted ←
+    await s!"ls --summary to print {expected.trimAscii}" do
+        let (src, text, _) ← e.cli #["ls", "--summary"]
+        summary.set text
+        return src == 0 && text == expected
+  expect counted s!"the summary counts attention alone: {(← summary.get).trimAscii}"
   let fields := (← e.row "c-rang").filter fun kv => kv.1 == "attention" || kv.1 == "status"
   expect (fields == [("attention", "asked"), ("status", "working")])
       s!"the porcelain gives each column one machine field: {fields}"

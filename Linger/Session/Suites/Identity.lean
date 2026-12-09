@@ -21,6 +21,12 @@ private def splitEnv (e : Env) (runtime : Nat) : Array (String × Option String)
   #[("LINGER_DIR", none), ("XDG_RUNTIME_DIR", some s!"{e.dir}/r{runtime}"),
     ("XDG_STATE_HOME", some s!"{e.dir}/state")]
 
+/-- The record of `work` that `ls work --porcelain` lists under the environment `extra`, from a
+listing in which its daemon answered (`Env.reading`), or no fields when it lists none. -/
+private def workRecord (e : Env) (extra : Array (String × Option String)) :
+    IO (List (String × String)) := do
+  return (← e.reading "work" #["ls", "work", "--porcelain"] extra).record.getD []
+
 /-- A third runtime directory with its own state directory. -/
 def isolatedEnv (e : Env) : Array (String × Option String) :=
   (splitEnv e 3).push ("XDG_STATE_HOME", some s!"{e.dir}/state-other")
@@ -454,7 +460,7 @@ def run : IO UInt32 :=
       let checkpoint := s!"{e.dir}/state/linger/{host}/work.ckpt"
       let (firstRc, _, _) ← e.typeInEnv (splitEnv e 1) "work" #["true"]
       let saved ← awaitPath checkpoint
-      let first := records (← e.cliEnv (splitEnv e 1) #["ls", "work", "--porcelain"]).2.1
+      let first ← workRecord e (splitEnv e 1)
       let firstPid := first.find? (·.1 == "pid")
       expect (firstRc == 0 && saved && firstPid.isSome)
           "first runtime owns a live session and its checkpoint"
@@ -472,19 +478,19 @@ def run : IO UInt32 :=
       -- a negative window: a deletion the refused kill set off would show within it, and load
       -- can only hide one
       IO.sleep 250
-      let firstAfter := records (← e.cliEnv (splitEnv e 1) #["ls", "work", "--porcelain"]).2.1
+      let firstAfter ← workRecord e (splitEnv e 1)
       expect
           (otherKillRc != 0 && firstAfter.find? (·.1 == "pid") == firstPid &&
             (← System.FilePath.pathExists checkpoint))
           "commands in the other runtime cannot delete the live owner's saved state"
       let isolated := isolatedEnv e
       let (isolatedRc, _, _) ← e.typeInEnv isolated "work" #["true"]
-      let separate := records (← e.cliEnv isolated #["ls", "work", "--porcelain"]).2.1
+      let separate ← workRecord e isolated
       let separatePid := separate.find? (·.1 == "pid")
       expect (isolatedRc == 0 && separatePid.isSome && separatePid != firstPid)
           "independent runtime and state directories allow the same session name"
       let _ ← e.cliEnv isolated #["kill", "work"]
-      let original := records (← e.cliEnv (splitEnv e 1) #["ls", "work", "--porcelain"]).2.1
+      let original ← workRecord e (splitEnv e 1)
       expect (original.find? (·.1 == "pid") == firstPid)
           "ending an independent namesake leaves the original session intact"
       let _ ← e.cliEnv (splitEnv e 1) #["kill", "work"]
@@ -492,7 +498,7 @@ def run : IO UInt32 :=
         await "the first runtime's work socket to go" do
             return !(← System.FilePath.pathExists s!"{e.dir}/r1/linger/work.sock")
       let (handoffRc, _, _) ← e.typeInEnv (splitEnv e 2) "work" #["true"]
-      let successor := records (← e.cliEnv (splitEnv e 2) #["ls", "work", "--porcelain"]).2.1
+      let successor ← workRecord e (splitEnv e 2)
       expect
           (released && handoffRc == 0 && (successor.find? (·.1 == "pid")).isSome &&
             successor.find? (·.1 == "pid") != firstPid)

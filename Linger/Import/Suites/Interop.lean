@@ -106,8 +106,11 @@ private def Fixture.own (f : Fixture) (name : String) : IO Unit :=
     if names.any (fun (e, n) => e.dir == f.env.dir && n == name) then names
     else (f.env, name) :: names
 
+/-- One field of `ls NAME --porcelain`, from a listing in which the daemon of `name` answered
+(`readThrough`, `recordsLate`); `none` when the listing fails. -/
 private def Fixture.info (f : Fixture) (name field : String) : IO (Option String) := do
-  let (code, out, _) ← f.cli #["ls", name, "--porcelain"]
+  let ((code, out, _), _) ←
+    readThrough [name] (f.cli #["ls", name, "--porcelain"]) (recordsLate [name] ·.2.1)
   return if code != 0 then none else (records out |>.find? (·.1 == field)).map (·.2)
 
 private def Fixture.pid (f : Fixture) (name : String) : IO (Option UInt32) := do
@@ -811,9 +814,10 @@ private def resumableCwd (f : Fixture) : IO Bool := do
     if ← Os.Shell.alive shellPid then
       Os.Shell.kill shellPid 9
 
-/-- The row of session `name` in `ls`, empty when none lists it. -/
+/-- The row of session `name` in `ls`, from a listing in which its daemon answered (`readThrough`,
+`rowsLate`), empty when none lists it. -/
 private def Fixture.row (f : Fixture) (name : String) : IO String := do
-  let (_, out, _) ← f.cli #["ls"]
+  let ((_, out, _), _) ← readThrough [name] (f.cli #["ls"]) (rowsLate [name] ·.2.1)
   return ((out.splitOn "\n").find? fun line => rowName line == name).getD ""
 
 /-- A session an import made before a row had a description: its checkpoint, in the format a

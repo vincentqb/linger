@@ -52,41 +52,66 @@ def recordFailure : IO Unit := recorded.modify (· + 1)
 /-- The failures recorded so far, for a caller that compares before and after. -/
 def failureCount : IO Nat := recorded.get
 
-/-- The hang guards that expired on each thread and bear on its checks (`hung`): the thread's id,
-what each guard's wait was for, latest first, and whether a check has printed since the latest
-expired. -/
-private initialize expired : IO.Ref (List (UInt64 × List String × Bool)) ←
+/-- What bears on a thread's checks (`expect`): the waits whose hang guard expired (`hung`) and
+the listings that lacked what a check read of them (`misread`), since the thread last began a wait
+after a check (`beginWait`). -/
+private structure Bearing where
+  /-- What each wait whose hang guard expired was for, latest first. -/
+  hangs : List String := []
+  /-- What each listing that lacked what a check read of it held, latest first, under its key, the
+  session and what was read of it: the latest for each key, and at most `misreadsKept` keys. -/
+  misreads : List (String × String) := []
+  /-- Whether a check has printed since the latest. -/
+  checked : Bool := false
+
+/-- What bears on each thread's checks, by the thread's id. -/
+private initialize bearings : IO.Ref (List (UInt64 × Bearing)) ←
   IO.mkRef []
 
-/-- What the hang guards that bear on this thread's checks waited for, oldest first, noting that a
-check has printed since they expired. A wait's outcome may feed several checks, the first of which
-need not be the one it fails, so a guard bears on every check until its thread begins another
-wait (`beginWait`). -/
-private def bearing : IO (List String) := do
+/-- What bears on this thread's checks, noting that a check has printed since. A wait's outcome,
+or a listing's, may feed several checks, the first of which need not be the one it fails, so what
+bears on a check bears on every check until its thread begins another wait (`beginWait`). -/
+private def bearing : IO Bearing := do
   let thread ← IO.getTID
-  expired.modifyGet fun all =>
+  bearings.modifyGet fun all =>
       match all.lookup thread with
-      | some (notes, _) => (notes.reverse, (thread, notes, true) :: all.filter (·.1 != thread))
-      | none => ([], all)
+      | some b => (b, (thread, { b with checked := true }) :: all.filter (·.1 != thread))
+      | none => ({}, all)
 
-/-- Begin a wait on this thread: once a check has printed since its latest expired guard, what
-the checks after this wait read is this wait's, and the guards that expired before bear on none
-of them. -/
+/-- Begin a wait on this thread: once a check has printed since what bears on it, what the checks
+after this wait read is this wait's, and what came before bears on none of them. -/
 private def beginWait : IO Unit := do
   let thread ← IO.getTID
-  expired.modify (·.filter fun (t, _, checked) => t != thread || !checked)
+  bearings.modify (·.filter fun (t, b) => t != thread || !b.checked)
+
+/-- Add to what bears on this thread's checks, `add`: once a check has printed since the latest, it
+begins a new set of what bears on the checks to come. -/
+private def bear (add : Bearing → Bearing) : IO Unit := do
+  let thread ← IO.getTID
+  bearings.modify fun all =>
+      let earlier :=
+        match all.lookup thread with
+        | some b => if b.checked then {} else b
+        | none => {}
+      (thread, add earlier) :: all.filter (·.1 != thread)
 
 /-- One check: print its `PASS` or `FAIL` line, recording a failure for `FAIL`. A failed check
-on a thread whose hang guard expired since it last began a wait after a check (`hung`,
-`beginWait`) says so in its `FAIL` line, naming what each such wait was for; a check that saw a
-wrong result after waits that held says nothing more. -/
+says in its `FAIL` line what bears on it, on its thread since the thread last began a wait after a
+check (`beginWait`): what each wait whose hang guard expired was for (`hung`), and what each
+listing that lacked what a check read of it held (`misread`), oldest first; a check that saw a
+wrong result after waits that held and listings that had what it read says nothing more. -/
 def expect (cond : Bool) (name : String) : IO Unit := do
-  let hangs ← bearing
+  let bears ← bearing
   if cond then
     IO.println s!"PASS {name}"
   else
-    let why := if hangs.isEmpty then "" else s!" [hang guard expired: {"; ".intercalate hangs}]"
-    IO.println s!"FAIL {name}{why}"
+    let hangs :=
+      if bears.hangs.isEmpty then ""
+      else s!" [hang guard expired: {"; ".intercalate bears.hangs.reverse}]"
+    let misreads :=
+      if bears.misreads.isEmpty then ""
+      else s!" [read: {"; ".intercalate (bears.misreads.reverse.map (·.2))}]"
+    IO.println s!"FAIL {name}{hangs}{misreads}"
     recordFailure
 
 /-- One check whose claim rests on a measurement the platform may not offer, as `/proc` on
@@ -149,13 +174,7 @@ happened reads apart from one that saw a wrong result. A guard that expires afte
 printed begins a new set of the guards that bear on the checks to come. -/
 def hung (what : String) (ms : Nat := hangMs) : IO Unit := do
   let note := s!"{what}, not within {ms} ms"
-  let thread ← IO.getTID
-  expired.modify fun all =>
-      let earlier :=
-        match all.lookup thread with
-        | some (notes, false) => notes
-        | _ => []
-      (thread, note :: earlier, false) :: all.filter (·.1 != thread)
+  bear fun bears => { bears with hangs := note :: bears.hangs }
   IO.println s!"hang guard expired: {note}"
 
 /-- Wait for an event, `p`, under the hang guard alone: poll it until it holds, or until `ms`
@@ -800,15 +819,151 @@ def listingRecords (txt : String) : List (List (String × String)) :=
 holds, or each session's `name` in turn. -/
 def records (txt : String) : List (String × String) := (listingRecords txt).flatten
 
-/-- One field of `linger ls --porcelain -- <name>`. -/
-def Env.info (e : Env) (name field : String) : IO (Option String) := do
-  let recs := records (← e.out #["ls", "--porcelain", "--", name])
-  return (recs.find? (·.1 == field)).map (·.2)
+/-- The most keys of the listings that lacked what a check read of them that bear on a check
+(`misread`). -/
+private def misreadsKept : Nat := 4
 
-/-- One field of one session's `ls --porcelain` record. -/
+/-- Note, for the checks of this thread it bears on (`expect`), what a listing held that lacked
+what a check read of it, `note`, under `key`, the session and what was read of it: the latest
+note for each key, and those of the latest `misreadsKept` keys. -/
+private def misread (key note : String) : IO Unit :=
+  bear fun bears =>
+    { bears with misreads := ((key, note) :: bears.misreads.filter (·.1 != key)).take misreadsKept }
+
+/-- The name a human `linger ls` row lists: its first word after the attention's mark, the
+state's glyph and the space after each. -/
+def rowName (row : String) : String := ((String.ofList (row.toList.drop 4)).splitOn " ").headD ""
+
+/-- Whether a listing's record is of a session whose daemon did not answer the listing: its state
+`live` and its status unknown, as `Inventory.localRows` lists a session whose daemon did not
+answer within its deadline (`rowStatus (.live [])`), which `status_declared` says reads `?` with
+no attention. -/
+def notAnswered (record : List (String × String)) : Bool :=
+  record.lookup "state" == some "live" && (Linger.Display.Listing.statusOf record).state == .unknown
+
+/-- Whether a row of a human listing reads its session's daemon as not having answered: the unknown
+state's icon in its state column, after its attention's mark and a blank (`rowName`). -/
+def rowNotAnswered (row : String) : Bool :=
+  (row.toList.drop 2).head? == some (Linger.Display.Status.icon .unknown)
+
+/-- Whether a porcelain listing, `out`, holds a record of one of `names`, or of any session when
+`names` is empty, whose daemon did not answer it (`notAnswered`). -/
+def recordsLate (names : List String) (out : String) : Bool :=
+  (listingRecords out).any fun record =>
+    (names.isEmpty || names.any (record.lookup "name" == some ·)) && notAnswered record
+
+/-- Whether a human listing, `out`, holds a row of one of `names`, or of any session when `names`
+is empty, whose daemon did not answer it (`rowNotAnswered`). -/
+def rowsLate (names : List String) (out : String) : Bool :=
+  (lines out).any fun row => (names.isEmpty || names.contains (rowName row)) && rowNotAnswered row
+
+/-- `the daemon of a`, or `the daemons of a, b`, as a listing's wait names them, or `the daemon
+of each session listed` for no names. -/
+private def daemonsOf (names : List String) : String :=
+  if names.isEmpty then "the daemon of each session listed"
+  else s!"the daemon{if names.length == 1 then "" else "s"} of {", ".intercalate names}"
+
+/-- Take listings, `listing`, until one is not `late`, one in which the daemon of each of `names`,
+or of each session listed for no names, answered, under the hang guard, as a wait (`waitFor`,
+`hung`). A listing's deadline is its own: a loaded host can delay a daemon's answer past it, and
+the listing then honestly reads the session as unknown (`status_declared`), so a check that took
+one listing for the session's answer would read latency as a verdict, where load changes latency,
+never results. After each late listing it runs `onLate` before the next, for a check that holds a
+daemon back across a listing. The result is the last listing and how many came back late; when
+any did, a line of its own, which no check's line begins as, says how many. -/
+def readThrough {α : Type} (names : List String) (listing : IO α) (late : α → Bool)
+    (onLate : IO Unit := pure ()) : IO (α × Nat) := do
+  beginWait
+  let last ← IO.mkRef (← listing)
+  let count ← IO.mkRef 0
+  -- a look reads the listing taken before it, and takes the next only after a late one
+  let look : IO Bool := do
+    unless late (← last.get) do
+      return true
+    count.modify (· + 1)
+    onLate
+    last.set (← listing)
+    return false
+  let _ ← waitFor hangMs look
+  let got ← last.get
+  let answered := !late got
+  -- the last listing, when it too came back late, is one more
+  let n := (← count.get) + if answered then 0 else 1
+  let plural := if n == 1 then "" else "s"
+  if !answered then
+    hung s!"a listing in which {daemonsOf names} answered, after {n} that came back unanswered"
+  else if n > 0 then
+    IO.println s!"unanswered: {n} listing{plural} came back before {daemonsOf names} answered"
+  return (got, n)
+
+/-- A listing, `linger ls --porcelain` of every session or of one, and one session's record in
+it, from a listing in which its daemon answered (`Env.reading`). -/
+structure Reading where
+  /-- The listing's exit status. -/
+  code : UInt32
+  /-- What the listing printed on stdout. -/
+  out : String
+  /-- What the listing printed on stderr. -/
+  err : String
+  /-- The session's record, `none` when the listing holds none. -/
+  record : Option (List (String × String))
+  /-- How many listings came back before it in which the session's daemon had not answered
+  (`notAnswered`). -/
+  unanswered : Nat
+
+/-- A listing's text on one line, for a check's `FAIL` line: its lines joined by the two
+characters `\n`. -/
+private def oneLine (text : String) : String := "\\n".intercalate (lines text)
+
+/-- What a reading of session `name` held, for a check that read of it what it lacked: its record's
+state, status and attention, or that it has none, how many listings came back before it while its
+daemon had not answered, and the whole listing, its exit status, stdout and stderr. -/
+def Reading.why (r : Reading) (name : String) : String :=
+  let record :=
+    match r.record with
+    | none => s!"no record names {name}"
+    | some fields =>
+      let shown (key : String) := (fields.lookup key).getD "(none)"
+      s!"its record reads state {shown "state"}, status {shown "status"}, attention \
+        {shown "attention"}"
+  let plural := if r.unanswered == 1 then "" else "s"
+  let late :=
+    if r.unanswered == 0 then ""
+    else s!", after {r.unanswered} listing{plural} its daemon did not answer"
+  s!"{record}{late}; the listing exited {r.code}, stdout: {oneLine r.out}, stderr: \
+    {oneLine r.err}"
+
+/-- Session `name`'s record in the listing `linger <args>` prints with the extra environment
+`extra` (`Env.cliEnv`), from one in which its daemon answered (`readThrough`, `recordsLate`),
+running `onLate` after each that came back before: a session the listing holds no record of, or
+one that is not live, is read from the first. -/
+def Env.reading (e : Env) (name : String) (args : Array String)
+    (extra : Array (String × Option String) := #[]) (onLate : IO Unit := pure ()) : IO Reading := do
+  let ((code, out, err), unanswered) ←
+    readThrough [name] (e.cliEnv extra args) (fun (_, out, _) => recordsLate [name] out) onLate
+  let record := (listingRecords out).find? (·.lookup "name" == some name)
+  return { code, out, err, record, unanswered }
+
+/-- The rows of the human listing `linger <args>`, from one in which the daemon of each of `names`
+that it lists answered (`readThrough`, `rowsLate`). -/
+def Env.rows (e : Env) (names : List String) (args : Array String := #["ls"]) : IO (List String) :=
+  (lines ·.1) <$> readThrough names (e.out args) (rowsLate names)
+
+/-- Field `field` of a reading's record of session `name`; when it has none, what the reading held
+bears on this thread's checks (`misread`). -/
+def Reading.field (r : Reading) (name field : String) : IO (Option String) := do
+  let value := r.record.bind (·.lookup field)
+  if value.isNone then
+    misread s!"{name} {field}" s!"{name} has no {field}: {r.why name}"
+  return value
+
+/-- One field of `linger ls --porcelain -- <name>` (`Env.reading`, `Reading.field`). -/
+def Env.info (e : Env) (name field : String) : IO (Option String) := do
+  (← e.reading name #["ls", "--porcelain", "--", name]).field name field
+
+/-- One field of one session's `ls --porcelain` record (`Env.reading`, `Reading.field`). -/
 def Env.field (e : Env) (name field : String) : IO (Option String) := do
-  let row := (listingRecords (← e.out #["ls", "--porcelain"])).find? (·.lookup "name" == some name)
-  return row.bind (·.lookup field)
+  (← e.reading name #["ls", "--porcelain"]).field name field
 
 /-- Wait, under the hang guard, for session `name` to count `n` attached clients (`await`). -/
 def Env.awaitClients (e : Env) (name : String) (n : Nat) : IO Bool :=
@@ -825,14 +980,15 @@ def Env.awaitCapture (e : Env) (name marker : String) : IO Bool :=
 def awaitPath (path : System.FilePath) : IO Bool :=
   await s!"{path} to exist" (System.FilePath.pathExists path)
 
-/-- The name a human `linger ls` row lists: its first word after the attention's mark, the
-state's glyph and the space after each. -/
-def rowName (row : String) : String := ((String.ofList (row.toList.drop 4)).splitOn " ").headD ""
-
-/-- One session's `ls --porcelain` record, from one listing: its fields but its `name`. -/
+/-- One session's `ls --porcelain` record, from a listing in which its daemon answered
+(`Env.reading`): its fields but its `name`. When the listing holds no record of it, or one whose
+daemon did not answer (`notAnswered`), what the listing held bears on this thread's checks
+(`misread`). -/
 def Env.row (e : Env) (name : String) : IO (List (String × String)) := do
-  let row := (listingRecords (← e.out #["ls", "--porcelain"])).find? (·.lookup "name" == some name)
-  return (row.getD []).filter (·.1 != "name")
+  let r ← e.reading name #["ls", "--porcelain"]
+  if r.record.all notAnswered then
+    misread s!"{name} status" s!"{name}'s status: {r.why name}"
+  return (r.record.getD []).filter (·.1 != "name")
 
 /-- A session's two status columns, its attention and its state, from one listing, parsed with
 `Linger.Display.Listing.statusOf` rather than compared as string literals, so a renamed

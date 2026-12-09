@@ -774,9 +774,15 @@ private def usageChecks (e : Env) : IO Unit := do
       let titled ←
         await "named-one's title to be first one" do
             return has (← f.piped #["ls", "named-one", "--porcelain"]).2.1 "\"title\":\"first one\""
-      let (rc, out, err) ← f.piped #["ls", "named-two", "named-one", "--porcelain"]
-      let (allRc, all, _) ← f.piped #["ls", "--porcelain"]
-      let (humanRc, human, _) ← f.piped #["ls", "named-one"]
+      -- each listing read from one in which the daemons it reads answered (`readThrough`)
+      let both := ["named-two", "named-one"]
+      let ((rc, out, err), _) ←
+        readThrough both (f.piped #["ls", "named-two", "named-one", "--porcelain"])
+            (recordsLate both ·.2.1)
+      let ((allRc, all, _), _) ←
+        readThrough both (f.piped #["ls", "--porcelain"]) (recordsLate both ·.2.1)
+      let ((humanRc, human, _), _) ←
+        readThrough ["named-one"] (f.piped #["ls", "named-one"]) (rowsLate ["named-one"] ·.2.1)
       let (missingRc, missingOut, missingErr) ← f.piped #["ls", "--porcelain", "named-missing"]
       IO.FS.writeFile (f.root / "named-observation") s!"{rc} {repr out} {repr err}\n{repr human}\n"
       let blocks := listingRecords

@@ -403,6 +403,32 @@ private def operations (e : Env) (p : Peer) : IO Unit := do
   expect ((← unparsed.get).bind (at? · ["id"]) matches some .null)
       "a line that is no JSON gets -32700, with no id"
 
+/-- `sessions/list`'s answer to request `id`, and the status and text of `ls --porcelain`, both
+taken again, the list then asked with `retry` and the ids after it, until neither holds a live
+session whose daemon did not answer (`readThrough`, `recordsLate`): each listing has a deadline of
+its own, which a loaded host can make a daemon miss in one and not the other. -/
+private def listings (e : Env) (p : Peer) (id retry : Nat) : IO (Option Json × UInt32 × String) :=
+  do
+  let tries ← IO.mkRef 0
+  let servedLate (listed : Option Json) : Bool :=
+    match listed.bind (at? · ["result", "records"]) with
+    | some (.arr items) =>
+      items.any fun record =>
+        textAt? record ["state"] == some "live" &&
+          textAt? record ["status"] == some (Linger.Display.Status.name .unknown)
+    | _ => false
+  let (got, _) ←
+    readThrough []
+        (do
+          let tried ← tries.modifyGet fun k => (k, k + 1)
+          let ask := if tried == 0 then id else retry + tried
+          p.say (request ask "sessions/list" (.obj []))
+          let listed ← p.answer ask
+          let (rc, printed, _) ← e.cli #["ls", "--porcelain"]
+          return (listed, rc, printed))
+        fun (listed, _, printed) => servedLate listed || recordsLate [] printed
+  return got
+
 /-- The chooser and a client read the same list: the records `sessions/list` sends are, under each
 name and in order, what the chooser reads from `ls --porcelain`, as it reads the listing it runs,
 read without `idle` and `lastout`, which a second listing may read a second later. -/
@@ -412,9 +438,7 @@ private def sameList (e : Env) (p : Peer) : IO Unit := do
         (.obj
           [("name", .str "steady"), ("program", .str "/bin/sleep"), ("args", .arr [.str "300"])]))
   let _ ← p.answer 29
-  p.say (request 30 "sessions/list" (.obj []))
-  let listed ← p.answer 30
-  let (rc, printed, _) ← e.cli #["ls", "--porcelain"]
+  let (listed, rc, printed) ← listings e p 30 4000
   let served : List (List (String × String)) :=
     match listed.bind (at? · ["result", "records"]) with
     | some (.arr items) =>
@@ -631,9 +655,7 @@ private def ids (p : Peer) : IO Unit := do
 each the record's canonical JSON text, read without `idle` and `lastout`, which a second listing may
 read a second later. -/
 private def porcelainLines (e : Env) (p : Peer) : IO Unit := do
-  p.say (request 39 "sessions/list" (.obj []))
-  let listed ← p.answer 39
-  let (rc, printed, _) ← e.cli #["ls", "--porcelain"]
+  let (listed, rc, printed) ← listings e p 39 4100
   let lines := (printed.splitOn "\n").filter (!·.isEmpty)
   let served : List Json :=
     match listed.bind (at? · ["result", "records"]) with
@@ -1217,7 +1239,7 @@ private def starters (e : Env) (p : Peer) : IO Unit := do
       s!"a session a signal saved, resumed from the command line, keeps its started_by ({resumeRc}, {← e.info "began" "started_by"})"
   let wire ← e.info "began" "wire"
   let protocol ← e.info "began" "protocol"
-  let (_, line, _) ← e.cli #["ls", "--porcelain", "--", "began"]
+  let line := (← e.reading "began" #["ls", "--porcelain", "--", "began"]).out
   let typed :=
     match Json.parse (line.trimAscii.toString) with
     | .ok record => (at? record ["wire"] matches some (.int _))
@@ -1328,7 +1350,7 @@ private def previousChecks (e : Env) (p : Peer) : IO Unit := do
           stderr := .null }
   try
     let ready ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath)
-    let (_, line, _) ← e.cli #["ls", "--porcelain", "--", name]
+    let line := (← e.reading name #["ls", "--porcelain", "--", name]).out
     let wired :=
       match Json.parse line.trimAscii.toString with
       | .ok record =>

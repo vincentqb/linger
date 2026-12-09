@@ -179,9 +179,10 @@ private def asksGlyph : String := String.singleton (Linger.Display.Status.mark .
 /-- The porcelain name of that attention. -/
 private def asksName : String := Linger.Display.Status.attentionName .asked
 
-/-- The row of session `name` in a plain `linger ls`, or `""` when none lists it. -/
+/-- The row of session `name` in a plain `linger ls` in which its daemon answered (`Env.rows`), or
+`""` when none lists it. -/
 private def rowOf (e : Env) (name : String) : IO String := do
-  let rows ← lines <$> e.out #["ls"]
+  let rows ← e.rows [name]
   return (rows.find? fun row => rowName row == name).getD ""
 
 /-- Whether session `name`'s history comes to show `marker`, under the hang guard: what its program
@@ -253,7 +254,7 @@ def checkInputUnowned (e : Env) : IO Unit := do
   let _ ← e.cli #["send", "typed", marks ++ "\n"]
   let _ ← e.cli #["send", "typed", "sync\n"]
   let synced ← printed e "typed" "synced-2"
-  let fields ← records <$> e.out #["ls", "--porcelain", "--", "typed"]
+  let fields := ((← e.reading "typed" #["ls", "--porcelain", "--", "typed"]).record).getD []
   let untouched :=
     ["title", "notice", "lastcmd", "lastexit"].all (fun k => fields.lookup k |>.isNone) &&
       fields.lookup "attention" != some asksName
@@ -261,7 +262,7 @@ def checkInputUnowned (e : Env) : IO Unit := do
   let _ ← e.cli #["send", "typed", "emit\n"]
   let titled ←
     await "typed to be titled owned-title" (return (← e.info "typed" "title") == some "owned-title")
-  let fields ← records <$> e.out #["ls", "--porcelain", "--", "typed"]
+  let fields := ((← e.reading "typed" #["ls", "--porcelain", "--", "typed"]).record).getD []
   expect
       (titled && fields.lookup "notice" == some "owned-notice" &&
         fields.lookup "lastcmd" == some "owned-cmd" &&
@@ -281,7 +282,7 @@ def checkAsks (e : Env) : IO Unit := do
   expect (rang && (← e.field "z-bell" "attention") == some asksName)
       "a program that rings the bell asks for you"
   let unread ← printed e "a-out" "out-2"
-  let rows := lines (← e.out #["ls"])
+  let rows ← e.rows ["z-bell", "a-out"]
   expect
       (unread && rows.length == 2 && (rows.headD "").startsWith asksGlyph &&
         rowName (rows.headD "") == "z-bell" &&
@@ -440,7 +441,10 @@ private def holdUntil (path : String) : Array String :=
 indeterminate state, reads `⣷` at every sample while it holds, whatever time passes, and once it
 clears the report with `OSC 9;4;0` it reads quiet at every sample, as `progress` says. It holds
 the busy state until the samples are read (`holdUntil`). Each marker the program prints is
-computed by the shell, so the echo of the typed command cannot show it. -/
+computed by the shell, so the echo of the typed command cannot show it. A listing taken while the
+session's daemon is stopped comes back without its answer, and a reading of it takes listings
+until one has it (`Env.reading`), which a check that took one listing for the session's answer
+would read as no progress at all. -/
 def checkDeclared (e : Env) : IO Unit := do
   let read := s!"{e.dir}/decl.read"
   let _ ←
@@ -451,10 +455,26 @@ def checkDeclared (e : Env) : IO Unit := do
   let busy ← printed e "decl" "busy-2"
   let progress ← e.info "decl" "progress"
   let during ← sampleStatus e "decl" 6000
+  -- a listing taken while the daemon is stopped comes back without its answer, honestly unknown,
+  -- and a reading takes listings until one has it, once the daemon goes on
+  let daemon ← e.daemonPid "decl"
+  let mut held := (0, none)
+  if let some pid := daemon then
+    signalByName pid "STOP"
+    try
+      if ← await "the daemon of decl to stop" (stopped pid) then
+        let reading ←
+          e.reading "decl" #["ls", "--porcelain", "--", "decl"] (onLate := signalByName pid "CONT")
+        held := (reading.unanswered, ← reading.field "decl" "progress")
+    finally
+      signalByName pid "CONT"
   IO.FS.writeFile read ""
   expect (busy && progress == some "indeterminate" && during.all (·.state == .working))
       s!"a program that declared itself busy reads working while it holds: {progress} \
         {names during}"
+  expect (held.1 ≥ 1 && held.2 == some "indeterminate")
+      s!"a listing that came back while the daemon was stopped is read again once it answers: \
+        {held}"
   let cleared ← printed e "decl" "done-2"
   let progress ← e.info "decl" "progress"
   let after ← sampleStatus e "decl" 3000
@@ -572,7 +592,7 @@ def run : IO UInt32 :=
     expect (behind > 0) "behind counts unseen output"
     -- 4. the human column renders one mark for it — `Status.mark`'s own,
     -- which is what `Listing.humanRow` puts at the head of the row.
-    let human ← e.out #["ls"]
+    let human := "\n".intercalate (← e.rows ["st"])
     expect (has human (String.singleton (Linger.Display.Status.mark .unread)))
         "human listing shows the unread mark"
     -- A real daemon retires when its child exits. Exercise a completed info

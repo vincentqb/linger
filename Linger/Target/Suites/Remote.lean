@@ -933,15 +933,17 @@ private def heldOnce (e : Env) (env : Array (String × Option String)) (args : A
       signalByName listing.pid "CONT"
       reapOrKill listing 0
 
-/-- `heldOnce` until a listing is held, a new one starting only within the hang guard of the
-first: a listing whose deadline came before its holder could hold it, as a loaded host can make
-it, tells nothing of the holder's answer, so another runs. -/
+/-- `heldOnce` until a listing is held and what it printed is not `late`, a new one starting only
+within the hang guard of the first: a listing whose deadline came before its holder could hold
+it, as a loaded host can make it, tells nothing of the holder's answer, and one whose host's own
+listing came back before a daemon there answered (`recordsLate`) tells nothing of that daemon's,
+so another runs. -/
 private def heldListing (e : Env) (env : Array (String × Option String)) (args : Array String)
-    (holder : String) (after : List String) (slug : String) (cwd : Option System.FilePath := none) :
-    IO Held := do
+    (holder : String) (after : List String) (slug : String) (cwd : Option System.FilePath := none)
+    (late : String → Bool := fun _ => false) : IO Held := do
   let deadline := (← Os.Shell.monotonicMs) + hangMs
   let mut run ← heldOnce e env args cwd holder after slug 1
-  while !run.held && (← Os.Shell.monotonicMs) < deadline do
+  while (!run.held || late run.out) && (← Os.Shell.monotonicMs) < deadline do
     run ← heldOnce e env args cwd holder after slug (run.runs + 1)
   return run
 
@@ -966,6 +968,7 @@ private def listingChecks (e : Env) (h : Hosts) : IO Unit := do
   let plain ← heldListing e h.procPath #["ls", "-r", pair] devHost [deadHost] "pair"
   let porcelain ←
     heldListing e h.procPath #["ls", "--porcelain", "-r", pair] devHost [deadHost] "pair-porcelain"
+        (late := recordsLate [s!"alpha@{devHost}"])
   let out := plain.out
   let pout := porcelain.out
   let recs := records pout
@@ -1037,7 +1040,9 @@ private def verbChecks (e : Env) (h : Hosts) : IO Unit := do
   let (historyRc, history, _, historyServed) ← h.viaServe e #["capture", "--history", "work@far"]
   expect (historyRc == 0 && historyServed && has history "SENT-42")
       "capture --history name@host shows the far session's history"
-  let (listRc, listed, _, listServed) ← h.viaServe e #["ls", "work@far", "--porcelain"]
+  let ((listRc, listed, _, listServed), _) ←
+    readThrough ["work@far"] (h.viaServe e #["ls", "work@far", "--porcelain"])
+        (recordsLate ["work@far"] ·.2.1)
   let cmd ← h.far.field "work" "cmd"
   let (humanRc, human, _) ← e.cliEnv h.procPath #["ls", "work@far"]
   expect
