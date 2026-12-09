@@ -1479,14 +1479,15 @@ private inductive Offline where
 
 /-- One offline read of the name for `capture`, the steps of `Capture.plan`: it holds both locks
 through loading and rendering, and lets them go before it writes what it rendered to `sink`, so a
-reader that does not read holds up no attach or resume (`locks_to_read_holds`). It shows the
-saved session the checkpoint holds, or else the final screen a program that ended by itself left
-(`Effect.finalScreen`), each rendered by `render`, and otherwise says why there is none: a name
-another process holds is `held`, with why. Never start or modify a session. -/
+reader that does not read holds up no attach or resume (`locks_to_read_holds`). It reads the
+name's checkpoint, or, when it has none, the final screen a program that ended by itself left
+(`Effect.finalScreen`), and shows what `Capture.shows` decides of them (`resume_restores`): a
+terminal, rendered by `render`, or why there is none; a name another process holds is `held`,
+with why. Never start or modify a session. -/
 private def readOffline (env : Env) (s : Names.Ref) (render : Terminal.Vt.Vt → List UInt8)
     (sink : ByteArray → IO Unit) : IO Offline := do
-  -- the bytes it read, and whether they are the final screen's
-  let file ← IO.mkRef (none : Option (ByteArray × Bool))
+  -- the bytes it read of the checkpoint, and of the final screen when there is no checkpoint
+  let files ← IO.mkRef ((none, none) : Option ByteArray × Option ByteArray)
   let shown ← IO.mkRef (Captured.refusal .missing (← refusalText s .notFound))
   let found ← IO.mkRef Found.unknown
   -- whether a step ran: none does when the locks cannot be taken
@@ -1498,23 +1499,23 @@ private def readOffline (env : Env) (s : Names.Ref) (render : Terminal.Vt.Vt →
         | .load =>
           match ← Resume.readCkpt s.id with
           | some bytes =>
-            file.set (some (bytes, false))
+            files.set (some bytes, none)
           | none =>
-            file.set ((← Resume.readFinal s.id).map (·, true))
+            files.set (none, ← Resume.readFinal s.id)
         | .render =>
-          match Linger.App.Recovery.decide false ((← file.get).map (·.1)) with
-          | .resume ck =>
-            shown.set (.session (render ck.vt))
-          | .refuse refusal =>
-            if refusal != .notFound && (← file.get).any (·.2) then
-              shown.set
-                  (.refusal .refused
-                    s!"session '{s.name}': its final screen {← Paths.finalPath s.id} is damaged and \
-                  does not decode, so it stays as it is; linger kill {s.name} discards it")
-            else
-              shown.set (.refusal (recoveryFound refusal) (← refusalText s refusal))
-          | .fresh =>
+          let (saved, final) ← files.get
+          match Linger.App.Capture.shows saved final with
+          | .screen vt =>
+            shown.set (.session (render vt))
+          | .missing =>
             shown.set (.refusal .missing (← refusalText s .notFound))
+          | .damaged .checkpoint =>
+            shown.set (.refusal .refused (← refusalText s .notDone))
+          | .damaged .finalScreen =>
+            shown.set
+                (.refusal .refused
+                  s!"session '{s.name}': its final screen {← Paths.finalPath s.id} is damaged and \
+                does not decode, so it stays as it is; linger kill {s.name} discards it")
         | .write =>
           match ← shown.get with
           | .session bytes =>

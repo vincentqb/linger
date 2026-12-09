@@ -17,9 +17,9 @@ session model and one row of the command table, an operation's one command, what
 does with a name's saved session and what an attach to it does, what `wait` hears on each look
 at a name and does next, what `kill` hears on each look at a name once a daemon has taken its
 request and does next, and the steps of `capture` of a saved session, which of them hold the
-name's locks and which wait on a party outside linger, what a resume restores and what a crash
-costs a session, and what a daemon's `info` answer says that decides whether an attach hands the
-daemon over to the attaching binary. What a command
+name's locks and which wait on a party outside linger, what such a capture shows, what a resume
+restores and what a crash costs a session, and what a daemon's `info` answer says that decides
+whether an attach hands the daemon over to the attaching binary. What a command
 answers is the operating system's vocabulary, `Linger.Os.Answer`, which the selector answers in
 too. It also states what every exit status and variable linger reads means, and that what linger
 writes to a terminal is clean text. -/
@@ -571,6 +571,25 @@ def LocksToRead (phases : List Step → List Phase) (plan : List Step) : Prop :=
     (work plan false).map Prod.fst = [.load, .render, .write] ∧
     (.load, true) ∈ work plan false ∧
     ∀ step, (step, true) ∈ work plan false → step.waitsOutside = false
+
+/-- A file a capture of a saved session reads: the name's checkpoint, or, when it has none, the
+final screen its program left when it ended by itself. -/
+inductive File where
+  /-- The name's checkpoint. -/
+  | checkpoint
+  /-- The name's final screen. -/
+  | finalScreen
+  deriving Repr, DecidableEq
+
+/-- What a capture of a name no live session holds shows, of the terminals `V`: a terminal a file
+saved, or why it shows none. -/
+inductive Shown (V : Type) where
+  /-- The terminal the file holds, to render: the saved session's, or its final screen's. -/
+  | screen (vt : V)
+  /-- None: the name has neither a checkpoint nor a final screen, so no session holds it. -/
+  | missing
+  /-- None: the file does not decode, and stays as it is for a kill to discard. -/
+  | damaged (file : File)
 
 end Linger.App.Capture
 
@@ -3273,14 +3292,18 @@ namespace Linger.App
 decides what to do with the bytes at a name's checkpoint path (`decide`), how a checkpoint is
 written (`saveBytes`) and read (`loadBytes`), the terminal's operations and the states its
 decoder's door admits (`decodable`), how a session boots, the terminal a resume boots from of what
-loads (`bootVt`), the terminal and the record fields a session holds, and the checkpoint an import
-makes of a tmux pane: a checkpoint saved of a terminal a session can hold resumes, through the
-terminal `bootVt` chooses of what loads, to that terminal with its parser state forgotten and to
-the record fields it may keep, whatever metadata the resume gives it; a command resumes the
-checkpoint at the name's path whenever one loads there, refuses bytes that do not load as not
-done, and with no file starts a new session when it may and answers that there is none when it
-may not; and an adopted tmux pane resumes in its directory, its record naming its command, its
-saved command and whether its screen was saved. -/
+loads (`bootVt`), the terminal and the record fields a session holds, the checkpoint an import
+makes of a tmux pane, and what a capture shows of the files it read (`shows`): a checkpoint saved
+of a terminal a session can hold resumes, through the terminal `bootVt` chooses of what loads, to
+that terminal with its parser state forgotten and to the record fields it may keep, whatever
+metadata the resume gives it; a command resumes the checkpoint at the name's path whenever one
+loads there, refuses bytes that do not load as not done, and with no file starts a new session
+when it may and answers that there is none when it may not; an adopted tmux pane resumes in its
+directory, its record naming its command, its saved command and whether its screen was saved; and
+a capture of a name no live session holds shows the terminal of its checkpoint whenever one loads,
+and with no checkpoint the terminal of the final screen its program left, a file there that does
+not load showing that it is damaged, never passed over for the other, and a name with neither
+showing that no session holds it. -/
 @[expose, reducible]
 def ResumeRestores {V S : Type}
     (decide : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V))
@@ -3289,7 +3312,8 @@ def ResumeRestores {V S : Type}
     (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (quiesce : V → V)
     (decodable : V → Prop) (boot : V → List (String × String) → List (String × String) → S)
     (bootVt : Option V → V) (terminal : S → V) (fieldList : S → List (String × String))
-    (checkpoint : Import.Resurrect.Pane → Option String → Session.Checkpoint.Ckpt V) : Prop :=
+    (checkpoint : Import.Resurrect.Pane → Option String → Session.Checkpoint.Ckpt V)
+    (shows : Option ByteArray → Option ByteArray → Capture.Shown V) : Prop :=
   (∀ (c : Session.Checkpoint.Ckpt V),
       Terminal.Vt.Live init feed resize quiesce decodable c.vt →
         ∀ (metaKv : List (String × String)),
@@ -3305,13 +3329,22 @@ def ResumeRestores {V S : Type}
       decide create file =
         (file.map fun bytes => ((loadBytes bytes).map Recovery.resume).getD (.refuse .notDone)).getD
           (if create then .fresh else .refuse .notFound)) ∧
-    ∀ (pane : Import.Resurrect.Pane) (contents : Option String),
+    (∀ (pane : Import.Resurrect.Pane) (contents : Option String),
       (checkpoint pane contents).cwd = pane.dir ∧
         (checkpoint pane contents).fields.lookup "tmux.command" = some pane.details.command ∧
         (checkpoint pane contents).fields.lookup "tmux.saved-command" =
           some pane.details.savedCommand ∧
         (checkpoint pane contents).fields.lookup "tmux.capture" =
-          some (if contents.isSome then "saved" else "none")
+          some (if contents.isSome then "saved" else "none")) ∧
+    ∀ (saved final : Option ByteArray),
+      shows saved final =
+        (saved.map fun bytes =>
+              ((loadBytes bytes).map fun c => Capture.Shown.screen c.vt).getD
+                (.damaged .checkpoint)).getD
+          ((final.map fun bytes =>
+                ((loadBytes bytes).map fun c => Capture.Shown.screen c.vt).getD
+                  (.damaged .finalScreen)).getD
+            .missing)
 
 /-! ## Faults and what they may cost -/
 

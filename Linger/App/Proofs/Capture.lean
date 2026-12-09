@@ -7,7 +7,8 @@ import all Linger.App.CoreCode.Capture
 
 The shell runs each step holding the name's locks exactly when `work` says it does, whatever the
 plan; and the plan loads, renders and writes, in that order, loads holding the locks, and takes
-no step holding them that waits on a party outside linger (`locks_to_read_holds`). -/
+no step holding them that waits on a party outside linger (`locks_to_read_holds`). What it shows
+is the checkpoint when one loads, and otherwise the final screen (`shows_exact`). -/
 
 namespace Linger.App.Capture
 
@@ -39,5 +40,19 @@ theorem waits_unlocked :
 /-- **A capture holds the name's locks only to read** (`LocksToRead`): the shell holds them where
 `work` says, and the plan lets them go before it writes. -/
 theorem locks_to_read_holds : LocksToRead phases plan := ⟨phases_work, waits_unlocked⟩
+
+/-- **A capture shows the checkpoint when one loads, and otherwise the final screen** its program
+left: what it shows of the bytes it read of the name's checkpoint and of its final screen, `none`
+for no file, a file that does not load showing that it is damaged. -/
+theorem shows_exact (saved final : Option ByteArray) :
+    shows saved final =
+      (saved.map fun bytes =>
+            ((Linger.Session.Checkpoint.loadBytes bytes).map fun c => Shown.screen c.vt).getD
+              (.damaged .checkpoint)).getD
+        ((final.map fun bytes =>
+              ((Linger.Session.Checkpoint.loadBytes bytes).map fun c => Shown.screen c.vt).getD
+                (.damaged .finalScreen)).getD
+          .missing) := by
+  cases saved <;> cases final <;> rfl
 
 end Linger.App.Capture

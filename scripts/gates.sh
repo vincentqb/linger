@@ -1831,20 +1831,21 @@ printf '%s\n' "$os_shell_code" | CG_RE='(^|[[:space:]])def replaceFile [(]path :
   || fail "Os.Shell.replaceFile no longer makes its temporary file private and flushes it before its rename and the directory after it"
 [ "$(code_count 'IO[.]FS[.]rename' 'Linger/Session/WorldCode/*')" -eq 0 ] \
   || fail "a session file is renamed into place outside Os.Shell.replaceFile, which flushes it"
-# `capture` of a saved session takes the steps of `Capture.plan` (`fault_contained`) in
-# the phases `Capture.phases` cuts them into, each locked one inside one `withSessionLock`, which
-# hold the locks where `Capture.work` reads them held: it loads and renders holding both locks
-# and writes once it has let them go. It reads the checkpoint, or else the final screen a program
-# that ended by itself left (`step_final_screen`). A daemon that went before it answered, or a
-# name held, as an ending daemon holds it, is looked at again for `Wait.heldNameMs`, and then the
-# capture could not find out, as `wait` could not; a daemon that lost the conversation and still
-# answers `info` is asked once more, and a second loss is its answer, so no live daemon renders a
-# reply it cuts for every look. The robust suite resumes a session while a capture of it waits on
-# a pipe nobody reads, and the attach suite captures sessions as their programs end and a daemon
-# that cuts every capture.
+# `capture` of a saved session takes the steps of `Capture.plan` (`fault_contained`) in the phases
+# `Capture.phases` cuts them into, each locked one inside one `withSessionLock`, which hold the
+# locks where `Capture.work` reads them held: it loads and renders holding both locks and writes
+# once it has let them go. It reads the checkpoint, or else the final screen a program that ended by
+# itself left (`step_final_screen`), and renders what `Capture.shows` decides of what it read
+# (`resume_restores`), deciding nothing itself. A daemon that went before it answered, or a name
+# held, as an ending daemon holds it, is looked at again for `Wait.heldNameMs`, and then the capture
+# could not find out, as `wait` could not; a daemon that lost the conversation and still answers
+# `info` is asked once more, and a second loss is its answer, so no live daemon renders a reply it
+# cuts for every look. The robust suite resumes a session while a capture of it waits on a pipe
+# nobody reads, and the attach suite captures sessions as their programs end and a daemon that cuts
+# every capture.
 for tie in \
   'private def runHolding [(]s : Names[.]Ref[)] [(]plan : List Linger[.]App[.]Capture[.]Step[)] [(]run : Linger[.]App[.]Capture[.]Step → IO Unit[)] : IO Unit := do for phase in Linger[.]App[.]Capture[.]phases plan do match phase with [|] [.]locked inside => Paths[.]withSessionLock s[.]id [(]inside[.]forM run[)] [|] [.]unlocked step => run step' \
-  'try runHolding s Linger[.]App[.]Capture[.]plan fun step => do entered[.]set true match step with [|] [.]load => match ← Resume[.]readCkpt s[.]id with [|] some bytes => file[.]set [(]some [(]bytes, false[)][)] [|] none => file[.]set [(][(]← Resume[.]readFinal s[.]id[)][.]map [(]·, true[)][)] [|] [.]render => match Linger[.]App[.]Recovery[.]decide false [(][(]← file[.]get[)][.]map [(]·[.]1[)][)] with [|] [.]resume ck => shown[.]set [(][.]session [(]render ck[.]vt[)][)]' \
+  'try runHolding s Linger[.]App[.]Capture[.]plan fun step => do entered[.]set true match step with [|] [.]load => match ← Resume[.]readCkpt s[.]id with [|] some bytes => files[.]set [(]some bytes, none[)] [|] none => files[.]set [(]none, ← Resume[.]readFinal s[.]id[)] [|] [.]render =>' \
   '[|] [.]write => match ← shown[.]get with [|] [.]session bytes => sink [(]ByteArray[.]mk bytes[.]toArray[)] found[.]set [.]done [|] [.]refusal said why => say env why found[.]set said [|] [.]acquire [|] [.]release => pure [(][)] catch err => if ← entered[.]get then throw err return [.]held err[.]toString return [.]read [(]← found[.]get[)]' \
   'private def answers [(]id : String[)] : IO Bool := do match ← queryInfo id [(]some [(][(]← monotonicMs[)] [+] Client[.]replySilenceMs[.]toNatClampNeg[)][)] [(]retainUnavailable := false[)] with [|] some [(][.]ok _[)] => return true [|] _ => return false' \
   'match ← Client[.]oneShot s[.]id m sink with [|] some [(][.]lost why[)] => if ← answers s[.]id then if cut then say env' \
@@ -1861,6 +1862,12 @@ done
 tie='let record ← try listed[.]withSessionLock [(]some <[$]> [(]Record[.]loadListed listed[)][.]toBaseIO[)] catch _ => pure none'
 printf '%s\n' "$inventory_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
   || fail "offline reading or listing bypassed ownership: $tie"
+# What a capture of a saved session shows is `Capture.shows`'s to decide (`resume_restores`): the
+# render step hands it the bytes the load step read, renders the terminal it names and says why
+# there is none as it says, and the attach and agent suites capture ended sessions.
+tie='[|] [.]render => let [(]saved, final[)] ← files[.]get match Linger[.]App[.]Capture[.]shows saved final with [|] [.]screen vt => shown[.]set [(][.]session [(]render vt[)][)] [|] [.]missing => shown[.]set [(][.]refusal [.]missing [(]← refusalText s [.]notFound[)][)] [|] [.]damaged [.]checkpoint => shown[.]set [(][.]refusal [.]refused [(]← refusalText s [.]notDone[)][)] [|] [.]damaged [.]finalScreen => shown[.]set [(][.]refusal [.]refused s!"session'
+printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  || fail "an offline capture shows other than what Capture.shows decides of what it read: $tie"
 # Saved viewing consumes the bounded, faithful replay cursor. The original
 # snapshot survives every resize, and the immutable load precedes terminal IO.
 # Linger.Session.Suites.Watch observes input discard, lock release, exact replay and handback.

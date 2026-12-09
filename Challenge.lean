@@ -63,6 +63,9 @@ def Linger.App.Capture.plan : List App.Capture.Step := sorry
 
 def Linger.App.Capture.phases : List App.Capture.Step → List App.Capture.Phase := sorry
 
+def Linger.App.Capture.shows : Option ByteArray → Option ByteArray → App.Capture.Shown Vt.Vt :=
+  sorry
+
 def Linger.App.Handover.plan : Session.Mode → Nat → List (String × String) → App.Handover.Plan :=
   sorry
 
@@ -3319,7 +3322,7 @@ theorem formats_round_trip_rejects_current :
 theorem resume_restores :
     App.ResumeRestores Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
       Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
-      State.fieldList Import.Resurrect.checkpoint := by
+      State.fieldList Import.Resurrect.checkpoint Capture.shows := by
   sorry
 
 @[kills resume_restores]
@@ -3327,7 +3330,7 @@ theorem resume_restores_rejects_fresh :
     ¬App.ResumeRestores Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
         Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot
         (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1) State.terminal State.fieldList
-        Import.Resurrect.checkpoint := by
+        Import.Resurrect.checkpoint Capture.shows := by
   sorry
 
 @[kills resume_restores]
@@ -3338,7 +3341,7 @@ theorem resume_restores_rejects_missing :
             (if create then App.Recovery.fresh else .refuse .notFound))
         Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
         Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-        Import.Resurrect.checkpoint := by
+        Import.Resurrect.checkpoint Capture.shows := by
   sorry
 
 @[kills resume_restores]
@@ -3347,7 +3350,24 @@ theorem resume_restores_rejects_blank :
         Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
         State.terminal State.fieldList
         (fun (_ : Import.Resurrect.Pane) (_ : Option String) =>
-          (⟨Vt.Vt.init 1 1, "", []⟩ : Checkpoint.Ckpt Vt.Vt)) := by
+          (⟨Vt.Vt.init 1 1, "", []⟩ : Checkpoint.Ckpt Vt.Vt))
+        Capture.shows := by
+  sorry
+
+@[kills resume_restores]
+theorem resume_restores_rejects_final_first :
+    ¬App.ResumeRestores Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
+        State.terminal State.fieldList Import.Resurrect.checkpoint
+        (fun (saved final : Option ByteArray) => Capture.shows (final.or saved) none) := by
+  sorry
+
+@[kills resume_restores]
+theorem resume_restores_rejects_checkpoint_only :
+    ¬App.ResumeRestores Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
+        State.terminal State.fieldList Import.Resurrect.checkpoint
+        (fun (saved _ : Option ByteArray) => Capture.shows saved none) := by
   sorry
 
 theorem writes_clean :

@@ -66,9 +66,10 @@ theorem ResumeRestores.resumes_decoded {V S : Type}
     {decodable : V → Prop} {boot : V → List (String × String) → List (String × String) → S}
     {bootVt : Option V → V} {terminal : S → V} {fieldList : S → List (String × String)}
     {checkpoint : Import.Resurrect.Pane → Option String → Session.Checkpoint.Ckpt V}
+    {shows : Option ByteArray → Option ByteArray → Capture.Shown V}
     (h :
       ResumeRestores decide saveBytes loadBytes init feed resize quiesce decodable boot bootVt
-        terminal fieldList checkpoint)
+        terminal fieldList checkpoint shows)
     (loads :
       ∀ {b : ByteArray} {c : Session.Checkpoint.Ckpt V}, loadBytes b = some c → decodable c.vt)
     (c : Session.Checkpoint.Ckpt V)

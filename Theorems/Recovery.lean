@@ -1,5 +1,6 @@
 module
 
+public import Linger.App.CoreCode.Capture
 public import Linger.App.CoreCode.Handover
 public import Linger.App.CoreCode.Recovery
 public import Linger.Import.CoreCode.Resurrect
@@ -490,9 +491,10 @@ theorem formats_round_trip_rejects_current :
 theorem resume_restores :
     App.ResumeRestores App.Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
       Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
-      State.fieldList Import.Resurrect.checkpoint := by
+      State.fieldList Import.Resurrect.checkpoint App.Capture.shows := by
   refine
-    ⟨fun c live metaKv => ?_, App.Recovery.recovery_exact, Import.Resurrect.checkpoint_metadata⟩
+    ⟨fun c live metaKv => ?_, App.Recovery.recovery_exact, Import.Resurrect.checkpoint_metadata,
+      App.Capture.shows_exact⟩
   have loaded :
     Checkpoint.loadBytes (Checkpoint.saveBytes c) = some { c with vt := c.vt.quiesce } :=
     Checkpoint.loadBytes_saveBytes_live c live
@@ -504,7 +506,7 @@ theorem resume_restores_rejects_fresh :
     ¬App.ResumeRestores App.Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
         Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot
         (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1) State.terminal State.fieldList
-        Import.Resurrect.checkpoint := by
+        Import.Resurrect.checkpoint App.Capture.shows := by
   intro h
   -- a resume that boots a fresh screen whatever loads
   have fresh := (h.1 ⟨Vt.Vt.init 2 1, "", []⟩ (.init 2 1) []).1
@@ -523,7 +525,7 @@ theorem resume_restores_rejects_missing :
             (if create then App.Recovery.fresh else .refuse .notFound))
         Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
         Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-        Import.Resurrect.checkpoint := by
+        Import.Resurrect.checkpoint App.Capture.shows := by
   intro h
   -- a command that takes bytes that do not load for no checkpoint
   have empty : Checkpoint.loadBytes ByteArray.empty = none := rfl
@@ -535,9 +537,34 @@ theorem resume_restores_rejects_blank :
         Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
         State.terminal State.fieldList
         (fun (_ : Import.Resurrect.Pane) (_ : Option String) =>
-          (⟨Vt.Vt.init 1 1, "", []⟩ : Checkpoint.Ckpt Vt.Vt)) := by
+          (⟨Vt.Vt.init 1 1, "", []⟩ : Checkpoint.Ckpt Vt.Vt))
+        App.Capture.shows := by
   intro h
   -- an import that adopts every pane as a blank checkpoint, in no directory
-  exact absurd (h.2.2 { name := "a", dir := "x", line := 0 } none).1 (by decide)
+  exact absurd (h.2.2.1 { name := "a", dir := "x", line := 0 } none).1 (by decide)
+
+theorem resume_restores_rejects_final_first :
+    ¬App.ResumeRestores App.Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
+        State.terminal State.fieldList Import.Resurrect.checkpoint
+        (fun (saved final : Option ByteArray) => App.Capture.shows (final.or saved) none) := by
+  intro h
+  -- a capture that shows the final screen before the checkpoint, passing over a damaged one
+  have empty : Checkpoint.loadBytes ByteArray.empty = none := rfl
+  have loaded := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
+  have shown :=
+    h.2.2.2 (some ByteArray.empty) (some (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
+  simp [App.Capture.shows_exact, empty, loaded] at shown
+
+theorem resume_restores_rejects_checkpoint_only :
+    ¬App.ResumeRestores App.Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
+        State.terminal State.fieldList Import.Resurrect.checkpoint
+        (fun (saved _ : Option ByteArray) => App.Capture.shows saved none) := by
+  intro h
+  -- a capture that never shows the final screen a program left
+  have loaded := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
+  have shown := h.2.2.2 none (some (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
+  simp [App.Capture.shows_exact, loaded] at shown
 
 end Linger
