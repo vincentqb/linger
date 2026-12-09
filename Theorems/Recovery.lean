@@ -3,6 +3,7 @@ module
 public import Linger.App.CoreCode.Client
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Session.CoreCode
+public import Linger.Session.CoreCode.Process
 public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Handoff
 public import Os.WorldSpec
@@ -79,8 +80,7 @@ theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List 
     (keeps : Os.Exec.Keeps exec) :
     App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
       Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal State.fieldList
-      Session.infoFields State.seen State.roster State.nextTick State.scanner Upgrade.takes
-      Upgrade.proceeds Handoff.kept App.client exec := App.upgrade_continues_holds keeps
+      Session.infoFields State.seen State.roster State.nextTick State.scanner Session.process App.client exec := App.upgrade_continues_holds keeps
 
 /-- A world a daemon could hand over, for the kills. -/
 private def someWorld : Handoff.World :=
@@ -97,7 +97,7 @@ theorem upgrade_continues_rejects_rebuilt :
             (fun (s : State) (w : Handoff.World) =>
               Handoff.save (State.boot s.terminal s.fieldList []) w)
             State.terminal State.fieldList Session.infoFields State.seen State.roster State.nextTick
-            State.scanner Upgrade.takes Upgrade.proceeds Handoff.kept App.client exec := by
+            State.scanner Session.process App.client exec := by
   intro h
   -- a rebuilt session saves the handoff of a session a signal ended, and would lose its ending
   have saves :=
@@ -112,7 +112,7 @@ theorem upgrade_continues_rejects_unconnected :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes Upgrade.proceeds (fun (w : Handoff.World) => [w.listenFd, w.ptyFd])
+            (Process.dropsConns Session.process)
             App.client exec := by
   intro h
   -- an exec that keeps the socket and the pty, and closes a lock
@@ -129,7 +129,7 @@ theorem upgrade_continues_rejects_unprobed :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes (fun (_ : Option (List Nat)) (_ : Option Bool) => true) Handoff.kept
+            (Process.unprobed Session.process)
             App.client exec := by
   intro h
   obtain ⟨⟨_, none_some, _⟩, _⟩ :=
@@ -143,7 +143,7 @@ theorem upgrade_continues_rejects_unasked :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes (Upgrade.skipsTake Upgrade.proceeds) Handoff.kept App.client exec := by
+            (Process.skipsTake Session.process) App.client exec := by
   intro h
   have formatsAlone : Upgrade.skipsTake Upgrade.proceeds (some [Handoff.version]) none = true :=
     (Upgrade.proceeds_iff (some [Handoff.version]) (some true)).2 ⟨⟨_, rfl, by simp⟩, rfl⟩
@@ -159,10 +159,10 @@ theorem upgrade_continues_rejects_credulous :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takesAll Upgrade.proceeds Handoff.kept App.client exec := by
+            (Process.takesAll Session.process) App.client exec := by
   intro h
   have empty := (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.1 []
-  simp [Upgrade.takesAll, Handoff.load_nil] at empty
+  simp [Process.takesAll, Upgrade.takesAll, Handoff.load_nil] at empty
 
 /-- What a daemon of this version answers of its handoff and its build, when it reports build `n`:
 the format it writes, which this version reads. -/
@@ -178,7 +178,7 @@ theorem upgrade_continues_rejects_kept :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes Upgrade.proceeds Handoff.kept (App.Client.keeps App.client) exec := by
+            Session.process (App.Client.keeps App.client) exec := by
   intro h
   -- a daemon of build 0 that hands its session over to this version is left running
   have kept :=
@@ -195,7 +195,7 @@ theorem upgrade_continues_rejects_equal :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes Upgrade.proceeds Handoff.kept (App.Client.anyBuild App.client) exec := by
+            Session.process (App.Client.anyBuild App.client) exec := by
   intro h
   -- a daemon of the attaching binary's own build would be handed over to it
   have equal :=
@@ -213,7 +213,7 @@ theorem upgrade_continues_rejects_watcher :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes Upgrade.proceeds Handoff.kept (App.Client.anyMode App.client) exec := by
+            Session.process (App.Client.anyMode App.client) exec := by
   intro h
   -- a read-only attach would hand an older daemon over
   have watched :=

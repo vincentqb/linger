@@ -567,6 +567,14 @@ flat_has "$cli_bundle_code" 'def cli : Cli where route := Entry[.]route table :=
 names_dir_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Names.lean)"
 flat_has "$names_dir_code" 'def names : Names[.]Directory where resolve := Names[.]resolve nameOf := Names[.]nameOf claim := Names[.]claim rename := Names[.]rename renamePlan := Names[.]Rename[.]plan call := Names[.]call entryFile := Names[.]entryFile entryName := Names[.]entryName enters := Claim[.]enters release := Locks[.]release[[:space:]]+end Linger[.]Session' \
   || fail "a field of Linger.Session.names, the names directory the headlines state, is not the function of its name"
+# How a session's daemon runs its program and itself is one bundle, `Linger.Session.process`, the
+# process `user_alone`, `one_owner`, `runs_what_was_asked`, `stops_exactly`, `answers_true`,
+# `bounded`, `upgrade_continues` and `signals_standard` state: each field is the function of its
+# name, `runs` the daemon's decision `Start.proceeds`, so that the pure code that calls one by its
+# name runs the field they state, as the runtime, which the ties below pin to the bundle, does.
+process_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Process.lean)"
+flat_has "$process_code" 'def process : Process where ending := ending drainTimeoutMs := drainTimeoutMs pollTimeout := pollTimeout ask := Offloop[.]ask done := Offloop[.]done plan := Start[.]plan result := Start[.]result programOf := Start[.]programOf runs := Start[.]proceeds answer := Start[.]answer environment := Start[.]environment reset := Start[.]reset failureStatus := Start[.]failureStatus metadata := Start[.]metadata started := Start[.]started kept := Handoff[.]kept takes := Upgrade[.]takes proceeds := Upgrade[.]proceeds listens := listens[[:space:]]+end Linger[.]Session' \
+  || fail "a field of Linger.Session.process, the process the headlines state, is not the function of its name"
 # What linger's commands decide as a daemon answers them, how long `wait` and `kill` look at a held
 # name and what each does after a look, what a command does with a name no live session holds and
 # an attach with a saved session, the steps of a capture of a saved session, the phases it runs them
@@ -1461,10 +1469,10 @@ code_grep '^[[:space:]]+Session[.]queue[.]enqueue [(]outbufCap - Session[.]queue
 # A logically closed peer still owns its transport until it drains or expires.
 # It therefore counts towards admission, and ordinary polls must retire it
 # before taking the fd snapshot. Deadlines use Nat and the same grace constant
-# as shutdown. A repeated close cannot buy another grace period.
+# as shutdown, the process's `drainTimeoutMs`. A repeated close cannot buy another grace period.
 code_grep '^[[:space:]]+closeBy : Option Nat := none$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "transport close deadlines no longer use Nat"
-[ "$(code_count '^[[:space:]]+let deadline := [(]← monotonicMs[)] [+] drainTimeoutMs$' 'Linger/Session/WorldCode/Daemon.lean')" -eq 2 ] \
+[ "$(code_count '^[[:space:]]+let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]drainTimeoutMs$' 'Linger/Session/WorldCode/Daemon.lean')" -eq 2 ] \
   || fail "ordinary close and shutdown must share the Nat drain deadline"
 code_grep '^[[:space:]]+if c[.]closeBy[.]any [(]now ≥ ·[)] then$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "retired transport expiry no longer checks its fixed deadline"
@@ -1486,10 +1494,10 @@ code_grep '^[[:space:]]+deadlines := deadline :: deadlines$' 'Linger/Session/Wor
   || fail "ordinary polling ignores close deadlines"
 # A daemon sleeps until its earliest deadline, or for an event however long that takes when it
 # holds none (`poll_wakes`, over the world claim `Poll.Sleeps`, which its check and the quiet suite test):
-# the round's one poll waits `Session.pollTimeout` of the deadlines it gathered.
+# the round's one poll waits the process's `pollTimeout` of the deadlines it gathered.
 printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon.lean)" \
-  | CG_RE='(^|[[:space:]])let timeout := Linger[.]Session[.]pollTimeout now deadlines let accepting := .* let revs ← poll fds evts timeout([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
-  || fail "a daemon's poll waits other than Session.pollTimeout of its deadlines"
+  | CG_RE='(^|[[:space:]])let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines let accepting := .* let revs ← poll fds evts timeout([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a daemon's poll waits other than Session.process.pollTimeout of its deadlines"
 code_grep '^[[:space:]]+let accepting := rt[.]conns[.]length < maxClients && rt[.]acceptAfter[.]all [(]now ≥ ·[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "listener admission must count every transport and honor its retry deadline"
 code_grep '^[[:space:]]+#[[][(]if accepting then POLLIN else 0[)],' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
@@ -1525,11 +1533,11 @@ flat_has "$daemon_code" 'for _ in List[.]range Linger[.]Session[.]Notify[.]perRo
   || fail "a round reads more notifications than Notify.perRound, or more of one than Notify.cap"
 [ "$(code_count '[.]notified([^[:alnum:]_]|$)' 'Linger/*/WorldCode/*.lean')" -eq 1 ] \
   || fail "a notified event comes from outside a round's bounded notification reads"
-# A session runs exactly the program and words it was given (`Start.programOf`, the
+# A session runs exactly the program and words it was given (the process's `programOf`, the
 # `runs_what_was_asked` headline), and without a command Env.shellOf's program, which an unset or
 # empty SHELL makes sh (shellOf_absent). Linger.Session.Suites.Agent creates sessions with both.
-flat_has "$daemon_code" 'let [(]prog, args[)] := Start[.]programOf [(]Linger[.]Os[.]Env[.]shellOf [(]← IO[.]getEnv "SHELL"[)][)] argv' \
-  || fail "a session's program bypasses Start.programOf or Env.shellOf"
+flat_has "$daemon_code" 'let [(]prog, args[)] := Linger[.]Session[.]process[.]programOf [(]Linger[.]Os[.]Env[.]shellOf [(]← IO[.]getEnv "SHELL"[)][)] argv' \
+  || fail "a session's program bypasses Session.process.programOf or Env.shellOf"
 # The program reads the session's variables as `Start.environment` sets them, its notification
 # socket's path among them, of the daemon's own environment's names, which it reads once for the start (`start_runs`, over
 # the world claim `Spawn.Runs`, which its check and the agent and resume suites test), and starts
@@ -1538,33 +1546,34 @@ flat_has "$daemon_code" 'let [(]prog, args[)] := Start[.]programOf [(]Linger[.]O
 # (`failureStatus_exact`); `info` reports the start as `Start.metadata` says
 # (`metadata_dirs`); and a session started new holds its starter's name as `Start.started` gives
 # it, a resumed one the fields it saved (`started_by_kept`). The daemon asks the operating system
-# with exactly these.
+# with exactly these, each through the process, `Linger.Session.process`.
 for tie in \
-  'trySpawnPty [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]colCount[)][)] [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]rowCount[)][)] cwd prog args [(][(]Start[.]environment id notifyPath [(]← environNames[)][.]toList[)][.]toArray[.]map fun [|] [(]key, some value[)] => s!"[{]key[}]=[{]value[}]" [|] [(]key, none[)] => key[)] [(]resetOf Start[.]reset[)]' \
+  'trySpawnPty [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]colCount[)][)] [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]rowCount[)][)] cwd prog args [(][(]Linger[.]Session[.]process[.]environment id notifyPath [(]← environNames[)][.]toList[)][.]toArray[.]map fun [|] [(]key, some value[)] => s!"[{]key[}]=[{]value[}]" [|] [(]key, none[)] => key[)] [(]resetOf Linger[.]Session[.]process[.]reset[)]' \
   'private def resetOf [(]reset : Linger[.]Session[.]Spawn[.]Reset[)] : SpawnReset := [{] dispositions := reset[.]dispositions, mask := reset[.]mask, descriptors := reset[.]descriptors [}]' \
-  'req[.]tell [(][.]failed [(]Start[.]failureStatus failure[)] why[.]toUTF8[.]toList[)]' \
+  'req[.]tell [(][.]failed [(]Linger[.]Session[.]process[.]failureStatus failure[)] why[.]toUTF8[.]toList[)]' \
   'private def failureOf : SpawnFailure → Linger[.]Session[.]Spawn[.]Failure [|] [.]directory why => [.]directory why [|] [.]notFound why => [.]notFound why [|] [.]notRunnable why => [.]notRunnable why' \
   'if let [.]error reported := spawned then putBack let failure := failureOf reported' \
-  'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Start[.]started client let st := State[.]boot vt0 fields [(]Start[.]metadata name [(]toString pid[)] [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)][)]'; do
+  'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Linger[.]Session[.]process[.]started client let st := State[.]boot vt0 fields [(]Linger[.]Session[.]process[.]metadata name [(]toString pid[)] [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)][)]'; do
   flat_has "$daemon_code" "$tie" \
-    || fail "a session starts outside Start.environment, Start.reset, Start.failureStatus, Start.metadata or Start.started: $tie"
+    || fail "a session starts outside the process's environment, reset, failureStatus, metadata or started: $tie"
 done
 # A session's end sends its program's process group, at once, and the rest of its terminal
-# session the signals of `Session.ending`, SIGHUP and then SIGKILL at the grace (`stops_exactly`,
-# over the world claims `Os.Signal.Group` and `Signal.Ends`, which their checks and the attach
-# suite test), while the program is unreaped, by every ending alike, a kill's, a stop signal's and
-# the program's own (`stopProgram`: `stopChild` unless the program has ended, then `endSession`),
-# and only then tells anyone how the session ended (`step_ending_order`) or writes the end
-# record. A stop that cannot send a signal reports it and sends the next all the same.
+# session the signals of the process's `ending`, SIGHUP and then SIGKILL at the grace
+# (`stops_exactly`, over the world claims `Os.Signal.Group` and `Signal.Ends`, which their checks
+# and the attach suite test), while the program is unreaped, by every ending alike, a kill's, a
+# stop signal's and the program's own (`stopProgram`: `stopChild` unless the program has ended,
+# then `endSession`), and only then tells anyone how the session ended (`step_ending_order`) or
+# writes the end record. A stop that cannot send a signal reports it and sends the next all the
+# same.
 for tie in \
   'match send[.]target with [|] [.]program => try kill pid send[.]signal catch err => report s!"[^"]*" [|] [.]group => try discard <[|] signalGroup pid send[.]signal catch err => report s!"[^"]*" try discard <[|] signalSession pid send[.]signal catch err => report s!"[^"]*"' \
-  'for send in Linger[.]Session[.]ending do if ← gone then return deliver pid send if ← within send[.]wait 50 gone then return' \
+  'for send in Linger[.]Session[.]process[.]ending do if ← gone then return deliver pid send if ← within send[.]wait 50 gone then return' \
   'try endAll pid ended catch err => report s!"[^"]*"' \
   'private def endSession [(]pid : UInt32[)] : IO Unit := endAll pid [(]pure true[)]' \
   'private def stopProgram [(]rt : Rt[)] : IO Outcome := do let outcome ← match rt[.]ending with [|] some outcome => pure outcome [|] none => stopChild rt[.]childPid try endSession rt[.]childPid catch err => report s!"[^"]*" return outcome' \
   'try endSession pid catch err => report s!"[^"]*" try record[.]save [(][.]ended outcome[)]'; do
   flat_has "$daemon_code" "$tie" \
-    || fail "a session's processes end other than by Session.ending: $tie"
+    || fail "a session's processes end other than by Session.process.ending: $tie"
 done
 # A kill reaches the same ending as a program's own end (`stops_exactly`,
 # `ending_protocol`): the stop runs `Session.ending` and answers how the program ended, which
@@ -1589,10 +1598,10 @@ for tie in \
     || fail "a stop signal ends a daemon other than as the session's event, or its end record is not the session's: $tie"
 done
 # A daemon's checkpoint saves and record writes start on a thread of their own, as
-# `Session.Offloop.ask` decides (`bounded`): while one runs, a later one waits in place
+# the process's `ask` decides (`bounded`): while one runs, a later one waits in place
 # of any that waited, so a slow disk holds up no answer and writes never queue.
-flat_has "$daemon_code" 'def Offloop[.]ask [(]w : Offloop[)] [(]write : IO Unit[)] : IO Offloop := do match Linger[.]Session[.]Offloop[.]ask w write with [|] [(]w, none[)] => return w [|] [(]w, some write[)] => return [{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}]' \
-  || fail "an off-loop write starts other than as Session.Offloop.ask decides, on a thread of its own"
+flat_has "$daemon_code" 'def Offloop[.]ask [(]w : Offloop[)] [(]write : IO Unit[)] : IO Offloop := do match Linger[.]Session[.]process[.]ask w write with [|] [(]w, none[)] => return w [|] [(]w, some write[)] => return [{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}]' \
+  || fail "an off-loop write starts other than as Session.process.ask decides, on a thread of its own"
 # Every wait sleeps through `Os.Shell.nap`, as `Os.Wait.next` decides (`wait_ends`, over the world
 # claim `Wait.Lasts`, which its check tests): at least 1 ms and at most its step, never past its
 # deadline, and `false` once that has passed, when the wait reports what it missed. The one wait
@@ -1652,7 +1661,7 @@ flat_has "$daemon_code" 'private def executeEffect [(]st : State[)] [(]rt : Rt[)
   || fail "the driver's effect executor must answer every effect with its reply and raise nothing"
 for tie in \
   '[|] [.]checkpoint => do return [(][{] rt with saves := ← rt[.]saves[.]ask [(]rt[.]saveCkpt st[)] [}], false[)]' \
-  'match Linger[.]Session[.]Offloop[.]done w with [|] [(]w, some write[)] => return [(][{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}], some ended[)]' \
+  'match Linger[.]Session[.]process[.]done w with [|] [(]w, some write[)] => return [(][{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}], some ended[)]' \
   'let seen := rt[.]st[.]seen if rt[.]published == some seen then return rt let records ← rt[.]records[.]ask [(]rt[.]saveRecord [(][.]running [(]some seen[)][)][)]' \
   'rt ← flushPty rt if !rt[.]exiting then rt ← publish rt latest[.]set rt'; do
   flat_has "$daemon_code" "$tie" \
@@ -1894,24 +1903,25 @@ flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld 
 # (`Linger.Session.Shell.Names`), which reads the directory on disk.
 ! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.]Names[.](resolve|nameOf|claim|rename|call|entryFile|entryName|Rename[.]plan)|((Linger[.])?Session[.])?(Claim[.]enters|Locks[.]release))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of the names directory by its name: call it through Linger.Session.names, the directory the headlines state"
-# A start takes a name only by Start.result (`start_one_owner`), as Start.plan says, decided before
-# the program's start, by the command and again by the daemon holding the name, and never loads a
-# checkpoint; a resume runs only a saved session's program, by Start.resumePlan, or nothing. Every other
-# daemon starts from what the name's checkpoint holds as `Recovery.decide` says (`resume_restores`),
-# holding the name: a refusal starts nothing over a checkpoint that does not decode, and the
-# command's daemon, the offline readers and an attach whose daemon refused all ask it of the
-# file's bytes. Linger.Session.Suites.Resume writes damaged checkpoints at a saved session's path.
+# A start takes a name only by the process's `result` (`start_one_owner`), as its `plan` says,
+# decided before the program's start, by the command and again by the daemon holding the name, and
+# never loads a checkpoint; a resume runs only a saved session's program, by Start.resumePlan, or
+# nothing. Every other daemon starts from what the name's checkpoint holds as `Recovery.decide`
+# says (`resume_restores`), holding the name: a refusal starts nothing over a checkpoint that does
+# not decode, and the command's daemon, the offline readers and an attach whose daemon refused all
+# ask it of the file's bytes. Linger.Session.Suites.Resume writes damaged checkpoints at a saved
+# session's path.
 for tie in \
   'if let some req := start then let saved ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath id[)] if resume then match Start[.]resumePlan live saved with' \
-  '[|] [.]resume => pure [(][)] else if let [.]held plan := Start[.]result live saved none then req[.]tell [(]if plan == [.]saved then [.]saved else [.]running[)] return if live then throw' \
+  '[|] [.]resume => pure [(][)] else if let [.]held plan := Linger[.]Session[.]process[.]result live saved none then req[.]tell [(]if plan == [.]saved then [.]saved else [.]running[)] return if live then throw' \
   'let recovered ← if start[.]isSome && !resume then pure [(][.]ok none[)] else recover !resume if let [.]error [(]status, why[)] := recovered then match start with [|] some req => req[.]tell [(][.]failed status why[.]toUTF8[.]toList[)] [|] none => report s!"linger: session .[{]name[}]. did not start: [{]why[}]" return let saved := recovered[.]toOption[.]join'; do
   flat_has "$daemon_code" "$tie" \
-    || fail "a start took a name outside Start.result, or a resume started anything but a saved session: $tie"
+    || fail "a start took a name outside Session.process.result, or a resume started anything but a saved session: $tie"
 done
-flat_has "$cli_code" 'let saved ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath s[.]id[)] if let [.]held plan := Linger[.]Session[.]Start[.]result live saved none then startRefused env s [(]plan == [.]saved[)] else let report ← Paths[.]startReportPath s[.]id' \
-  || fail "start began a daemon for a name other than as Start.result decides"
-[ "$(code_count 'Start[.](plan|result)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' ':!Linger/*/CoreSpec.lean' ':!Linger/Session/CoreCode/Start.lean')" -eq 2 ] \
-  || fail "a start is decided outside the command's and the daemon's Start.result"
+flat_has "$cli_code" 'let saved ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath s[.]id[)] if let [.]held plan := Linger[.]Session[.]process[.]result live saved none then startRefused env s [(]plan == [.]saved[)] else let report ← Paths[.]startReportPath s[.]id' \
+  || fail "start began a daemon for a name other than as Session.process.result decides"
+[ "$(code_count '(process|Start)[.](plan|result)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' ':!Linger/*/CoreSpec.lean' ':!Linger/Session/CoreCode/Start.lean' ':!Linger/Session/CoreCode/Process.lean')" -eq 2 ] \
+  || fail "a start is decided outside the command's and the daemon's Session.process.result"
 for tie in \
   'private def recoverFor [(]s : Names[.]Ref[)] [(]create : Bool[)] : IO Daemon[.]Recovered := do match Linger[.]App[.]client[.]recover create [(]← Resume[.]readCkpt s[.]id[)] with [|] [.]fresh => return [.]ok none [|] [.]resume ck => return [.]ok [(]some [(]ck[.]vt, ck[.]cwd, ck[.]fields[)][)] [|] [.]refuse answer =>' \
   'match Linger[.]App[.]client[.]recover true file with [|] [.]refuse answer => return some answer'; do
@@ -1937,42 +1947,42 @@ code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]Linger[.]Session
 # A daemon writes only the handoff `Handoff.save` gives, which refuses a session it would lose
 # part of, and replaces its image only with a binary that takes the handoff written for it
 # (`upgrade_continues`): `upgradeTo` writes the handoff, runs the binary as `__handoff-takes PATH`,
-# decides by `Upgrade.proceeds` on both probes' answers and, on any answer but yes, removes the
-# handoff and keeps its image, all before its one exec; the route answers by the binary's own load
-# (`Upgrade.takes`). Linger.Session.Suites.Upgrade refuses a target that declines and one that
-# does not know the question.
+# decides by the process's `proceeds` on both probes' answers and, on any answer but yes, removes
+# the handoff and keeps its image, all before its one exec, which keeps the process's `kept`; the
+# route answers by the binary's own load (the process's `takes`). Linger.Session.Suites.Upgrade
+# refuses a target that declines and one that does not know the question.
 for tie in \
-  'let handoff ← match Linger[.]Session[.]Handoff[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)] try Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk handoff[.]toArray[)] catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]Upgrade[.]readTakes unless Linger[.]Session[.]Upgrade[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]Handoff[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
+  'let handoff ← match Linger[.]Session[.]Handoff[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)] try Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk handoff[.]toArray[)] catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]Upgrade[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a daemon execs a new image before that binary takes the handoff written for it: $tie"
 done
 [ "$(code_count '(^|[^[:alnum:]_])execImage([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*')" -eq 1 ] \
   || fail "a program module execs an image other than where an upgrade asks the binary first"
 for tie in \
-  '[|] [[]"__handoff-takes", path[]] => let bytes := [(]← IO[.]FS[.]readBinFile path[)][.]toList IO[.]print [(]Linger[.]Session[.]Upgrade[.]takesLine [(]Linger[.]Session[.]Upgrade[.]takes bytes[)][)] return [.]done'; do
+  '[|] [[]"__handoff-takes", path[]] => let bytes := [(]← IO[.]FS[.]readBinFile path[)][.]toList IO[.]print [(]Linger[.]Session[.]Upgrade[.]takesLine [(]Linger[.]Session[.]process[.]takes bytes[)][)] return [.]done'; do
   flat_has "$cli_code" "$tie" \
     || fail "a binary answers whether it takes a handoff other than by its own load: $tie"
 done
 # A request's answer is true (`start_answer_true`). The command makes the request's ticket before
 # it begins the daemon. The daemon takes it once, before its first report and at the commit point
-# just before its socket listens, and starts nothing when the command took it (`Start.proceeds`);
-# it reports only holding it. The command takes it once its bounded wait has run out, and then
-# answers that nothing starts; otherwise it waits for the daemon's report, and says the program
-# runs only by `Start.answer`. Linger.Session.Suites.Resume checks both sides.
+# just before its socket listens, and starts nothing when the command took it (the process's
+# `runs`); it reports only holding it. The command takes it once its bounded wait has run out, and
+# then answers that nothing starts; otherwise it waits for the daemon's report, and says the
+# program runs only by the process's `answer`. Linger.Session.Suites.Resume checks both sides.
 for tie in \
-  'if let some req := start then unless Start[.]proceeds [(]← req[.]take[)] do return let listenFd ← unixListen sockPath'; do
+  'if let some req := start then unless Linger[.]Session[.]process[.]runs [(]← req[.]take[)] do return let listenFd ← unixListen sockPath'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a daemon reached its commit point without taking its request's ticket: $tie"
 done
-[ "$(code_count 'req[.]take|Start[.]proceeds|unixListen' Linger/Session/WorldCode/Daemon.lean)" -eq 2 ] \
+[ "$(code_count 'req[.]take|process[.]runs|unixListen' Linger/Session/WorldCode/Daemon.lean)" -eq 2 ] \
   || fail "a daemon takes its request's ticket and listens only at its one commit point"
 for tie in \
   'private def takeTicket [(]report : String[)] : IO Bool := do try IO[.]FS[.]removeFile [(]ticketPath report[)] return true catch _ => return false' \
   'let take : IO Bool := do if let some held← took[.]get then return held let held ← takeTicket report took[.]set [(]some held[)] return held let tell [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do if ← take then writeReport report r return [{] take, tell [}]' \
   'Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode [(]ticketPath report[)] ByteArray[.]empty [(]fresh := true[)] try spawnDetached Linger[.]Os[.]Env[.]fileMode env[.]exe [(][(]← Paths[.]childArgs[)] [+][+] args[)][.]toArray log catch err => discard <[|] takeTicket report throw err' \
   'if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else pause 10' \
-  'match Linger[.]Session[.]Start[.]answer [(]waited matches [.]took _[)] [(]waited matches [.]told [(]some [.]started[)][)], waited with [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
-  'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] match Linger[.]Session[.]Start[.]answer [(]waited matches [.]took _[)] runs, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
+  'match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] [(]waited matches [.]told [(]some [.]started[)][)], waited with [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
+  'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] runs, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
   'let pid ← beginRequest env report log [(][[]"__start", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] argv[)] startStatus env s log [(]← awaitReport pid report[)]' \
   'let pid ← beginRequest env report log [[]"__resume", report, s[.]id, s[.]name, cwd, env[.]client[]] resumeStatus env s log [(]← awaitReport pid report[)]'; do
   flat_has "$cli_code" "$tie" \
@@ -1980,6 +1990,12 @@ for tie in \
 done
 [ "$(code_count 'takeTicket report' Linger/App/WorldCode/Api.lean)" -eq 4 ] \
   || fail "only the daemon's take-once, a failed begin and the command's wait take a request's ticket"
+# The runtime calls each part of the session's process through the bundle the headlines state,
+# `Linger.Session.process`, as the ties above pin, and none by the name the bundle is built of: the
+# `Offloop.ask` the daemon defines is its own, which runs on a thread the write the process's `ask`
+# lets start.
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|pollTimeout|Start[.](plan|result|programOf|proceeds|answer|environment|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  || fail "a runtime shell calls a part of the session's process by its name: call it through Linger.Session.process, the process the headlines state"
 # An offline reader holds both locks briefly, while it loads and renders, so the daemon's
 # startup claim retries a held lock for a bounded, positive time, and stops at once when a live
 # daemon answers on the socket. A retry is asked only after a failed attempt. Every other

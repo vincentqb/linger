@@ -113,15 +113,7 @@ def Linger.Session.State : Type := sorry
 def Linger.Session.State.boot : Vt.Vt → List (String × String) → List (String × String) → State :=
   sorry
 
-def Linger.Session.ending : List Linger.Session.Stop.Send := sorry
-
-def Linger.Session.drainTimeoutMs : Nat := sorry
-
-def Linger.Session.pollTimeout : Nat → List Nat → Int32 := sorry
-
-def Linger.Session.Offloop.ask {R W : Type} : Offloop R W → W → Offloop R W × Option W := sorry
-
-def Linger.Session.Offloop.done {R W : Type} : Offloop R W → Offloop R W × Option W := sorry
+def Linger.Session.process : Session.Process := sorry
 
 def Linger.Session.step : State → Event → State × List (Effect Replay.Plan) := sorry
 
@@ -149,8 +141,6 @@ def Linger.Session.outcomeFields : Outcome → List (String × String) := sorry
 
 def Linger.Session.endingFields : Ending → List (String × String) := sorry
 
-def Linger.Session.listens : String → String → List Os.Listen.Endpoint := sorry
-
 def Linger.Session.wire : Wire.Codec := sorry
 
 def Linger.Session.bootVt : Option Vt.Vt → Vt.Vt := sorry
@@ -165,35 +155,7 @@ def Linger.Session.Handoff.decode : List UInt8 → Option (State × Handoff.Worl
 
 def Linger.Session.Handoff.load : List UInt8 → Option (State × Handoff.World) := sorry
 
-def Linger.Session.Handoff.kept : Handoff.World → List Nat := sorry
-
 def Linger.Session.Handoff.save : State → Handoff.World → Option (List UInt8) := sorry
-
-def Linger.Session.Upgrade.takes : List UInt8 → Bool := sorry
-
-def Linger.Session.Upgrade.proceeds : Option (List Nat) → Option Bool → Bool := sorry
-
-def Linger.Session.Start.plan : (live saved : Bool) → Start.Plan := sorry
-
-def Linger.Session.Start.result : Bool → Bool → Option Spawn.Failure → Start.Result := sorry
-
-def Linger.Session.Start.programOf : String → List String → String × Array String := sorry
-
-def Linger.Session.Start.proceeds : Bool → Bool := sorry
-
-def Linger.Session.Start.answer : Bool → Bool → Start.Answer := sorry
-
-def Linger.Session.Start.environment :
-    String → String → List String → List (String × Option String) := sorry
-
-def Linger.Session.Start.reset : Spawn.Reset := sorry
-
-def Linger.Session.Start.failureStatus : Spawn.Failure → UInt8 := sorry
-
-def Linger.Session.Start.metadata :
-    (name pid created cmd dir : String) → Option String → List (String × String) := sorry
-
-def Linger.Session.Start.started : String → List (String × String) := sorry
 
 def Linger.Session.names : Names.Directory := sorry
 
@@ -386,7 +348,8 @@ theorem fields_from_owners_rejects_rewritten :
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.cli State.boot Handoff.load
                     (Session.rewritten
-                      (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
+                      (fun (s : State) =>
+                        State.boot s.terminal (Session.process.started "attach") [])
                       Session.step)
                     State.fieldList Session.infoFields State.owned State.seen State.terminal
                     State.scanner State.roster State.client? Session.wire.feed Mediation.feed
@@ -866,21 +829,21 @@ theorem chooser_explicit_rejects_short :
 theorem user_alone :
     Os.env.dirMode = 0o700 ∧
       Os.env.fileMode = 0o600 ∧
-      ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true := by
+      ∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true := by
   sorry
 
 @[kills user_alone]
 theorem user_alone_rejects_shared_dirs :
     ¬((Os.Env.sharedDirs Os.env).dirMode = 0o700 ∧
         (Os.Env.sharedDirs Os.env).fileMode = 0o600 ∧
-        ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true) := by
+        ∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) := by
   sorry
 
 @[kills user_alone]
 theorem user_alone_rejects_shared_files :
     ¬((Os.Env.sharedFiles Os.env).dirMode = 0o700 ∧
         (Os.Env.sharedFiles Os.env).fileMode = 0o600 ∧
-        ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true) := by
+        ∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) := by
   sorry
 
 @[kills user_alone]
@@ -888,7 +851,7 @@ theorem user_alone_rejects_tcp :
     ¬(Os.env.dirMode = 0o700 ∧
         Os.env.fileMode = 0o600 ∧
         ∀ (dir id : String),
-          (Session.listensTcp Session.listens dir id).all (·.port.isNone) = true) := by
+          ((Process.listensTcp Session.process).listens dir id).all (·.port.isNone) = true) := by
   sorry
 
 theorem cli_one_meaning : App.CliOneMeaning App.cli Terminal.Mediation.versionNumber := by sorry
@@ -1478,56 +1441,49 @@ theorem names_one_to_one_rejects_any_hosts :
   sorry
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
-    App.OneOwner grant Session.names Start.plan Start.result Start.proceeds Start.answer
-      Import.impl := by
-  sorry
+    App.OneOwner grant Session.names Session.process Import.impl := by sorry
 
 @[kills one_owner]
 theorem one_owner_rejects_socket :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant (Names.Directory.socketOnly Session.names) Start.plan Start.result
-            Start.proceeds Start.answer Import.impl := by
+          App.OneOwner grant (Names.Directory.socketOnly Session.names) Session.process
+            Import.impl := by
   sorry
 
 @[kills one_owner]
 theorem one_owner_rejects_take :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Session.names (fun (_ _ : Bool) => Start.Plan.take) Start.result
-            Start.proceeds Start.answer Import.impl := by
+          App.OneOwner grant Session.names (Process.takesHeld Session.process) Import.impl := by
   sorry
 
 @[kills one_owner]
 theorem one_owner_rejects_saved :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Session.names Start.plan
-            (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
-            Start.proceeds Start.answer Import.impl := by
+          App.OneOwner grant Session.names (Process.ignoresSaved Session.process) Import.impl := by
   sorry
 
 @[kills one_owner]
 theorem one_owner_rejects_proceed :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Session.names Start.plan Start.result (fun (_ : Bool) => true)
-            Start.answer Import.impl := by
+          App.OneOwner grant Session.names (Process.alwaysRuns Session.process) Import.impl := by
   sorry
 
 @[kills one_owner]
 theorem one_owner_rejects_started :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Session.names Start.plan Start.result Start.proceeds
-            (fun (_ _ : Bool) => Start.Answer.started) Import.impl := by
+          App.OneOwner grant Session.names (Process.claimsStarted Session.process) Import.impl := by
   sorry
 
 @[kills one_owner]
 theorem one_owner_rejects_never :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Session.names Start.plan Start.result Start.proceeds Start.answer
+          App.OneOwner grant Session.names Session.process
             (Import.Importer.listsNothing Import.impl) := by
   sorry
 
@@ -1535,7 +1491,7 @@ theorem one_owner_rejects_never :
 theorem one_owner_rejects_overwrite :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Session.names Start.plan Start.result Start.proceeds Start.answer
+          App.OneOwner grant Session.names Session.process
             (Import.Importer.overwrites Import.impl) := by
   sorry
 
@@ -1543,34 +1499,25 @@ theorem one_owner_rejects_overwrite :
 theorem one_owner_rejects_kept :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant (Names.Directory.keepsLocks Session.names) Start.plan Start.result
-            Start.proceeds Start.answer Import.impl := by
+          App.OneOwner grant (Names.Directory.keepsLocks Session.names) Session.process
+            Import.impl := by
   sorry
 
-theorem runs_what_was_asked :
-    Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf Start.environment Start.reset
-      Start.metadata Start.started := by
+theorem runs_what_was_asked : Start.RunsWhatWasAsked Mediation.versionNumber Session.process := by
   sorry
 
 @[kills runs_what_was_asked]
 theorem runs_what_was_asked_rejects_passing :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf
-        (fun (id notify : String) (_ : List String) => Start.environment id notify []) Start.reset
-        Start.metadata Start.started := by
-  sorry
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.unsetsNone Session.process) := by sorry
 
 @[kills runs_what_was_asked]
 theorem runs_what_was_asked_rejects_inherited :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf Start.environment
-        ({ dispositions := false, mask := true, descriptors := true } : Spawn.Reset) Start.metadata
-        Start.started := by
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.inheritsIgnored Session.process) := by
   sorry
 
 @[kills runs_what_was_asked]
 theorem runs_what_was_asked_rejects_silent :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf Start.environment Start.reset
-        (fun (_ _ _ _ dir : String) (_ : Option String) => [("start_dir", dir)]) Start.started := by
-  sorry
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.dirOnly Session.process) := by sorry
 
 theorem ending_protocol (o : Origin Vt.Vt) (pre : List Event) (ev : Event) :
     ((ev.ends true).isSome = true →
@@ -1845,8 +1792,9 @@ theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : N
       (Session.reach State.boot Handoff.load Session.step o (pre ++ [.closed id])).map
           State.terminal =
         (Session.reach State.boot Handoff.load Session.step o pre).map State.terminal ∧
-      (Session.ending.head?.map (·.signal)) = some 1 ∧
-      Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] := by
+      (Session.process.ending.head?.map (·.signal)) = some 1 ∧
+      Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
+        [] := by
   sorry
 
 @[kills stops_exactly]
@@ -1898,8 +1846,9 @@ theorem stops_exactly_rejects_exits :
                       (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
                             pre).map
                         State.terminal ∧
-                    (Session.ending.head?.map (·.signal)) = some 1 ∧
-                    Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
+                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
+                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
+                        alive =
                       [] := by
   sorry
 
@@ -1954,8 +1903,9 @@ theorem stops_exactly_rejects_closed :
                       (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
                             pre).map
                         State.terminal ∧
-                    (Session.ending.head?.map (·.signal)) = some 1 ∧
-                    Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
+                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
+                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
+                        alive =
                       [] := by
   sorry
 
@@ -2010,8 +1960,9 @@ theorem stops_exactly_rejects_exits_on_close :
                       (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
                             pre).map
                         State.terminal ∧
-                    (Session.ending.head?.map (·.signal)) = some 1 ∧
-                    Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
+                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
+                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
+                        alive =
                       [] := by
   sorry
 
@@ -2056,14 +2007,15 @@ theorem stops_exactly_rejects_pid :
                         State.terminal =
                       (Session.reach State.boot Handoff.load Session.step o pre).map
                         State.terminal ∧
-                    (Stop.pidOnly.head?.map (·.signal)) = some 1 ∧
-                    Stop.pidOnly.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
+                    ((Process.pidOnly Session.process).ending.head?.map (·.signal)) = some 1 ∧
+                    (Process.pidOnly Session.process).ending.foldl
+                        (Stop.survivors (Stop.reach program reaches) gone) alive =
                       [] := by
   sorry
 
 theorem answers_true (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave) :
-    App.AnswersTrue Session.store Import.impl App.client Session.drainTimeoutMs Session.ending
-      Session.outcomeFields Session.endingFields afterSave := by
+    App.AnswersTrue Session.store Import.impl App.client Session.process Session.outcomeFields
+      Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
@@ -2071,8 +2023,7 @@ theorem answers_true_rejects_hangup :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue Session.store (Import.Importer.hangsUp Import.impl) App.client
-            Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields
-            afterSave := by
+            Session.process Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
@@ -2080,8 +2031,7 @@ theorem answers_true_rejects_resume :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.alwaysResumes App.client)
-            Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields
-            afterSave := by
+            Session.process Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
@@ -2089,8 +2039,7 @@ theorem answers_true_rejects_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue (Checkpoint.Store.unknowing Session.store) Import.impl App.client
-            Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields
-            afterSave := by
+            Session.process Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
@@ -2098,8 +2047,7 @@ theorem answers_true_rejects_running :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client
-            Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields
-            afterSave := by
+            Session.process Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
@@ -2107,8 +2055,7 @@ theorem answers_true_rejects_failed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.waitFails App.client)
-            Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields
-            afterSave := by
+            Session.process Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
@@ -2116,25 +2063,23 @@ theorem answers_true_rejects_drain :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl
-            (App.Client.drainOnly App.client Session.drainTimeoutMs) Session.drainTimeoutMs
-            Session.ending Session.outcomeFields Session.endingFields afterSave := by
+            (App.Client.drainOnly App.client Session.process.drainTimeoutMs) Session.process
+            Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_lock :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.byLock App.client)
-            Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields
-            afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.byLock App.client) Session.process
+            Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_saved_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl App.client Session.drainTimeoutMs Session.ending
-            Session.outcomeFields
+          App.AnswersTrue Session.store Import.impl App.client Session.process Session.outcomeFields
             (fun (e : Ending) =>
               Session.endingFields (if e = .saved 15 then .program .unknown else e))
             afterSave := by
@@ -2144,7 +2089,7 @@ theorem answers_true_rejects_saved_unknown :
 theorem answers_true_rejects_silence :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl App.client Session.drainTimeoutMs Session.ending
+          App.AnswersTrue Session.store Import.impl App.client Session.process
             (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields
             afterSave := by
   sorry
@@ -2177,14 +2122,14 @@ theorem daemon_performs_model_rejects_restless :
 
 theorem bounded :
     App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-      State.nextTick Session.pollTimeout Offloop.ask Offloop.done App.client Import.impl := by
+      State.nextTick Session.process App.client Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_crowded :
     ¬App.Bounded State.boot Handoff.load Session.step State.client?
         (fun (_ : State) => List.replicate (maxClients + 1) ({ id := 0 } : Client)) State.fieldList
-        State.nextTick Session.pollTimeout Offloop.ask Offloop.done App.client Import.impl := by
+        State.nextTick Session.process App.client Import.impl := by
   sorry
 
 @[kills bounded]
@@ -2192,7 +2137,7 @@ theorem bounded_rejects_overfull :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster
         (fun st =>
           if st.terminal.colCount = 80 then [] else List.replicate (maxFields + 1) ("", ""))
-        State.nextTick Session.pollTimeout Offloop.ask Offloop.done App.client Import.impl := by
+        State.nextTick Session.process App.client Import.impl := by
   sorry
 
 @[kills bounded]
@@ -2202,8 +2147,8 @@ theorem bounded_rejects_oversize :
           (s,
             ([.send 0 (.output (List.replicate (Wire.maxPayload + 1) 0))] :
               List (Effect Replay.Plan))))
-        State.client? State.roster State.fieldList State.nextTick Session.pollTimeout Offloop.ask
-        Offloop.done App.client Import.impl := by
+        State.client? State.roster State.fieldList State.nextTick Session.process App.client
+        Import.impl := by
   sorry
 
 @[kills bounded]
@@ -2211,57 +2156,52 @@ theorem bounded_rejects_twice :
     ¬App.Bounded State.boot Handoff.load
         (fun (s : State) (_ : Event) =>
           (s, ([.resizePty 1 1, .resizePty 1 1] : List (Effect Replay.Plan))))
-        State.client? State.roster State.fieldList State.nextTick Session.pollTimeout Offloop.ask
-        Offloop.done App.client Import.impl := by
+        State.client? State.roster State.fieldList State.nextTick Session.process App.client
+        Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_poll :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        (fun (_ : State) => (some 0 : Option Nat)) Session.pollTimeout Offloop.ask Offloop.done
-        App.client Import.impl := by
+        (fun (_ : State) => (some 0 : Option Nat)) Session.process App.client Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_polling :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        State.nextTick (fun (_ : Nat) (_ : List Nat) => (100 : Int32)) Offloop.ask Offloop.done
-        App.client Import.impl := by
+        State.nextTick (Process.polling Session.process) App.client Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_eager :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        State.nextTick Session.pollTimeout Offloop.eager Offloop.done App.client Import.impl := by
+        State.nextTick (Process.eager Session.process) App.client Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_held :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        State.nextTick Session.pollTimeout Offloop.ask Offloop.done
-        (App.Client.heldThrough App.client) Import.impl := by
+        State.nextTick Session.process (App.Client.heldThrough App.client) Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_inside :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        State.nextTick Session.pollTimeout Offloop.ask Offloop.done
-        (App.Client.writesInside App.client) Import.impl := by
+        State.nextTick Session.process (App.Client.writesInside App.client) Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_unbounded :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        State.nextTick Session.pollTimeout Offloop.ask Offloop.done App.client
-        (Import.Importer.uncapped Import.impl) := by
+        State.nextTick Session.process App.client (Import.Importer.uncapped Import.impl) := by
   sorry
 
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
     (keeps : Os.Exec.Keeps exec) :
     App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
       Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal State.fieldList
-      Session.infoFields State.seen State.roster State.nextTick State.scanner Upgrade.takes
-      Upgrade.proceeds Handoff.kept App.client exec := by
+      Session.infoFields State.seen State.roster State.nextTick State.scanner Session.process
+      App.client exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2273,7 +2213,7 @@ theorem upgrade_continues_rejects_rebuilt :
             (fun (s : State) (w : Handoff.World) =>
               Handoff.save (State.boot s.terminal s.fieldList []) w)
             State.terminal State.fieldList Session.infoFields State.seen State.roster State.nextTick
-            State.scanner Upgrade.takes Upgrade.proceeds Handoff.kept App.client exec := by
+            State.scanner Session.process App.client exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2283,8 +2223,7 @@ theorem upgrade_continues_rejects_unconnected :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes Upgrade.proceeds (fun (w : Handoff.World) => [w.listenFd, w.ptyFd])
-            App.client exec := by
+            (Process.dropsConns Session.process) App.client exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2294,8 +2233,7 @@ theorem upgrade_continues_rejects_unprobed :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes (fun (_ : Option (List Nat)) (_ : Option Bool) => true) Handoff.kept
-            App.client exec := by
+            (Process.unprobed Session.process) App.client exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2305,7 +2243,7 @@ theorem upgrade_continues_rejects_unasked :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes (Upgrade.skipsTake Upgrade.proceeds) Handoff.kept App.client exec := by
+            (Process.skipsTake Session.process) App.client exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2315,7 +2253,7 @@ theorem upgrade_continues_rejects_credulous :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takesAll Upgrade.proceeds Handoff.kept App.client exec := by
+            (Process.takesAll Session.process) App.client exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2325,7 +2263,7 @@ theorem upgrade_continues_rejects_kept :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes Upgrade.proceeds Handoff.kept (App.Client.keeps App.client) exec := by
+            Session.process (App.Client.keeps App.client) exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2335,7 +2273,7 @@ theorem upgrade_continues_rejects_equal :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes Upgrade.proceeds Handoff.kept (App.Client.anyBuild App.client) exec := by
+            Session.process (App.Client.anyBuild App.client) exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2345,7 +2283,7 @@ theorem upgrade_continues_rejects_watcher :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes Upgrade.proceeds Handoff.kept (App.Client.anyMode App.client) exec := by
+            Session.process (App.Client.anyMode App.client) exec := by
   sorry
 
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
@@ -2541,39 +2479,39 @@ theorem writes_clean_rejects_escaped_info :
         Terminal.Render.leaveAnsi := by
   sorry
 
-theorem signals_standard : App.Signals.Standard App.cli Start.failureStatus Os.env := by sorry
+theorem signals_standard : App.Signals.Standard App.cli Session.process Os.env := by sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_zero :
-    ¬App.Signals.Standard (App.Cli.zero App.cli) Start.failureStatus Os.env := by sorry
+    ¬App.Signals.Standard (App.Cli.zero App.cli) Session.process Os.env := by sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_lumped :
-    ¬App.Signals.Standard (App.Cli.lumped App.cli) Start.failureStatus Os.env := by sorry
+    ¬App.Signals.Standard (App.Cli.lumped App.cli) Session.process Os.env := by sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_alike :
-    ¬App.Signals.Standard App.cli (fun (_ : Spawn.Failure) => (1 : UInt8)) Os.env := by sorry
+    ¬App.Signals.Standard App.cli (Process.alike Session.process) Os.env := by sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_presence :
-    ¬App.Signals.Standard App.cli Start.failureStatus (Os.Env.colorByPresence Os.env) := by sorry
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.colorByPresence Os.env) := by sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_fixed :
-    ¬App.Signals.Standard App.cli Start.failureStatus (Os.Env.fixedShell Os.env) := by sorry
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.fixedShell Os.env) := by sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_never :
-    ¬App.Signals.Standard App.cli Start.failureStatus (Os.Env.neverDetaches Os.env) := by sorry
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.neverDetaches Os.env) := by sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_shared :
-    ¬App.Signals.Standard App.cli Start.failureStatus (Os.Env.sharedRemotes Os.env) := by sorry
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.sharedRemotes Os.env) := by sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_gone :
-    ¬App.Signals.Standard App.cli Start.failureStatus (Os.Env.goneResume Os.env) := by sorry
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.goneResume Os.env) := by sorry
 
 theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :

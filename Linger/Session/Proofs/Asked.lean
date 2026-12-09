@@ -2,6 +2,7 @@ module
 
 public import Linger.Session.CoreSpec
 public import Linger.Session.WorldSpec
+import Linger.Session.CoreCode.Process
 import all Linger.Session.CoreCode.Start
 import all Linger.Session.Proofs.Start
 
@@ -17,18 +18,13 @@ public section
 
 namespace Linger.Session.Start
 
-variable {version : String} {programOf : String → List String → String × Array String}
-  {environment : String → String → List String → List (String × Option String)}
-  {reset : Spawn.Reset}
-  {metadata : String → String → String → String → String → Option String → List (String × String)}
-  {started : String → List (String × String)}
+variable {version : String} {P : Process}
 
 /-- **`start_runs`, which `runs_what_was_asked` replaced**: of any parts that run what was asked, a
 program the operating system starts as linger asks (`Spawn.Runs`) sees the command's words, or
 the shell alone, runs in the directory asked, reads the session's variables as the start sets
 them, none of linger's own, and every other as the command that asked had it. -/
-theorem RunsWhatWasAsked.start_runs
-    (h : RunsWhatWasAsked version programOf environment reset metadata started)
+theorem RunsWhatWasAsked.start_runs (h : RunsWhatWasAsked version P)
     (inherited : String → Option String)
     (start :
       String →
@@ -37,8 +33,8 @@ theorem RunsWhatWasAsked.start_runs
     (named : ∀ key, (inherited key).isSome → key ∈ names) (id notify dir shell : String)
     (argv : List String) {program : Spawn.Started}
     (ok :
-      start dir (programOf shell argv).1 (programOf shell argv).2 (environment id notify names)
-          reset =
+      start dir (P.programOf shell argv).1 (P.programOf shell argv).2
+          (P.environment id notify names) P.reset =
         some program) :
     program.argv = argv.headD shell :: argv.drop 1 ∧
       program.dir = dir ∧
@@ -79,16 +75,15 @@ theorem RunsWhatWasAsked.start_runs
 /-- **`start_clean`, which `runs_what_was_asked` replaced**: of any parts that run what was asked,
 a program the operating system starts as clean as linger asks (`Spawn.Clean`) ignores no signal,
 blocks none, and has only its terminal open, on descriptors 0, 1 and 2. -/
-theorem RunsWhatWasAsked.start_clean
-    (h : RunsWhatWasAsked version programOf environment reset metadata started)
+theorem RunsWhatWasAsked.start_clean (h : RunsWhatWasAsked version P)
     (start :
       String →
         String → Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started)
     (clean : Spawn.Clean start) (name notify dir shell : String) (names argv : List String)
     {program : Spawn.Started}
     (ok :
-      start dir (programOf shell argv).1 (programOf shell argv).2 (environment name notify names)
-          reset =
+      start dir (P.programOf shell argv).1 (P.programOf shell argv).2
+          (P.environment name notify names) P.reset =
         some program) :
     (∀ sig, program.ignored sig = false) ∧
       (∀ sig, program.blocked sig = false) ∧
@@ -127,12 +122,12 @@ theorem metadataOf_dirs (name pid created cmd dir : String) (saved : Option Stri
 /-- **`metadata_dirs`, which `runs_what_was_asked` replaced**: of any parts that run what was
 asked, a start's `info` names the directory its program runs in, and a saved directory exactly
 when a resume runs it elsewhere. -/
-theorem RunsWhatWasAsked.metadata_dirs
-    (h : RunsWhatWasAsked version programOf environment reset metadata started)
+theorem RunsWhatWasAsked.metadata_dirs (h : RunsWhatWasAsked version P)
     (name pid created cmd dir : String) (saved : Option String) :
-    ("start_dir", dir) ∈ metadata name pid created cmd dir saved ∧
+    ("start_dir", dir) ∈ P.metadata name pid created cmd dir saved ∧
       ∀ d,
-        ("saved_dir", d) ∈ metadata name pid created cmd dir saved ↔ saved = some d ∧ d ≠ dir := by
+        ("saved_dir", d) ∈ P.metadata name pid created cmd dir saved ↔
+          saved = some d ∧ d ≠ dir := by
   rw [h.2.2.2.1]
   exact metadataOf_dirs name pid created cmd dir saved
 
@@ -202,8 +197,7 @@ theorem metadata_metadataOf (name pid created cmd dir : String) (saved : Option 
     · simp [same, Option.filter]
 
 /-- linger's start runs what was asked. -/
-theorem runs_what_was_asked_holds :
-    RunsWhatWasAsked Terminal.Mediation.versionNumber programOf environment reset metadata
-      started := ⟨programOf_exact, environment_envOf, rfl, metadata_metadataOf, fun _ => rfl⟩
+theorem runs_what_was_asked_holds : RunsWhatWasAsked Terminal.Mediation.versionNumber process :=
+  ⟨programOf_exact, environment_envOf, rfl, metadata_metadataOf, fun _ => rfl⟩
 
 end Linger.Session.Start

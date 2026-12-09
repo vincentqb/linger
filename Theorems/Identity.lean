@@ -4,6 +4,7 @@ public import Linger.Session.CoreSpec
 public import Linger.App.CoreSpec
 public import Os.WorldSpec
 public import Linger.Session.CoreCode.Names
+public import Linger.Session.CoreCode.Process
 public import Linger.Target.CoreCode.Remote
 public import Linger.Session.WorldSpec
 public import Linger.Import.CoreCode.Resurrect
@@ -42,6 +43,7 @@ import all Linger.Session.Proofs.Checkpoint
 import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
+import Linger.Session.Proofs.Process
 import all Linger.Session.Proofs.Driver
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
@@ -196,13 +198,14 @@ theorem names_one_to_one_rejects_any_hosts :
   simp at twice
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
-    App.OneOwner grant Session.names Start.plan Start.result Start.proceeds Start.answer Import.impl := App.one_owner_holds grant exclusive
+    App.OneOwner grant Session.names Session.process Import.impl :=
+  App.one_owner_holds grant exclusive
 
 theorem one_owner_rejects_socket :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant (Names.Directory.socketOnly Session.names) Start.plan Start.result
-            Start.proceeds Start.answer Import.impl := by
+          App.OneOwner grant (Names.Directory.socketOnly Session.names) Session.process
+            Import.impl := by
   intro h
   -- process 1 takes socket 1 and acts on lease (1, 3); process 2 takes socket 2 and checkpoint 3
   let s1 : Claim.State := { Claim.initial with locks := Claim.put Claim.initial.locks 1 (some 1) }
@@ -222,29 +225,25 @@ theorem one_owner_rejects_socket :
 theorem one_owner_rejects_take :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Session.names (fun (_ _ : Bool) => Start.Plan.take) Start.result
-            Start.proceeds Start.answer Import.impl := by
+          App.OneOwner grant Session.names (Process.takesHeld Session.process) Import.impl := by
   intro h
   -- a plan that takes a name a live session holds
   have taken := (h _ App.freeGrant_exclusive).2.1 true false
-  simp [Start.planOf] at taken
+  simp [Process.takesHeld, Start.planOf] at taken
 
 theorem one_owner_rejects_saved :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Session.names Start.plan
-            (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
-            Start.proceeds Start.answer Import.impl := by
+          App.OneOwner grant Session.names (Process.ignoresSaved Session.process) Import.impl := by
   intro h
   -- the wrong start takes the name a saved session holds
   have taken := (h _ App.freeGrant_exclusive).2.2.1 false true none
-  simp [App.result_expected, Start.expected, Start.planOf] at taken
+  simp [Process.ignoresSaved, App.result_expected, Start.expected, Start.planOf] at taken
 
 theorem one_owner_rejects_proceed :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Session.names Start.plan Start.result (fun (_ : Bool) => true)
-            Start.answer Import.impl := by
+          App.OneOwner grant Session.names (Process.alwaysRuns Session.process) Import.impl := by
   intro h
   have taken :=
     Start.Reachable.step (proceeds := fun (_ : Bool) => true) (answer := Start.answer) .init
@@ -257,8 +256,7 @@ theorem one_owner_rejects_proceed :
 theorem one_owner_rejects_started :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Session.names Start.plan Start.result Start.proceeds
-            (fun (_ _ : Bool) => Start.Answer.started) Import.impl := by
+          App.OneOwner grant Session.names (Process.claimsStarted Session.process) Import.impl := by
   intro h
   have taken :=
     Start.Reachable.step (proceeds := Start.proceeds) (answer := fun (_ _ : Bool) =>
@@ -268,7 +266,7 @@ theorem one_owner_rejects_started :
 theorem one_owner_rejects_never :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Session.names Start.plan Start.result Start.proceeds Start.answer
+          App.OneOwner grant Session.names Session.process
             (Import.Importer.listsNothing Import.impl) := by
   intro h
   -- a pane no record holds, which a listing of nothing leaves out
@@ -280,7 +278,7 @@ theorem one_owner_rejects_never :
 theorem one_owner_rejects_overwrite :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Session.names Start.plan Start.result Start.proceeds Start.answer
+          App.OneOwner grant Session.names Session.process
             (Import.Importer.overwrites Import.impl) := by
   intro h
   -- a record that holds the pane's name, which the wrong adoption overwrites
@@ -292,7 +290,7 @@ theorem one_owner_rejects_overwrite :
 theorem one_owner_rejects_kept :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant (Names.Directory.keepsLocks Session.names) Start.plan Start.result Start.proceeds Start.answer
+          App.OneOwner grant (Names.Directory.keepsLocks Session.names) Session.process
             Import.impl := by
   intro h
   -- the lock of a name no record holds, which a release that keeps everything keeps
@@ -302,34 +300,29 @@ theorem one_owner_rejects_kept :
         { sockets := [], checkpoints := [], endings := [], locks := ["a"] } "a")
   simp [Names.Directory.keepsLocks, Session.Locks.releaseOf, Session.Records.holds] at kept
 
-theorem runs_what_was_asked :
-    Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf Start.environment Start.reset
-      Start.metadata Start.started := Start.runs_what_was_asked_holds
+theorem runs_what_was_asked : Start.RunsWhatWasAsked Mediation.versionNumber Session.process :=
+  Start.runs_what_was_asked_holds
 
 theorem runs_what_was_asked_rejects_passing :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf
-        (fun (id notify : String) (_ : List String) => Start.environment id notify []) Start.reset
-        Start.metadata Start.started := by
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.unsetsNone Session.process) := by
   -- the command's `LINGER_DIR`, which an environment that unsets nothing leaves set
   intro h
   have passed := h.2.1 "x" "n" ["LINGER_DIR"] "LINGER_DIR"
-  simp [Start.envOf, Start.lingers, Start.environment, Start.session, List.lookup] at passed
+  simp [Process.unsetsNone, Start.envOf, Start.lingers, Start.environment, Start.session,
+    List.lookup] at passed
 
 theorem runs_what_was_asked_rejects_inherited :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf Start.environment
-        ({ dispositions := false, mask := true, descriptors := true } : Spawn.Reset) Start.metadata
-        Start.started := by
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.inheritsIgnored Session.process) := by
   -- a start that leaves ignored the signals the command ignored
   intro h
   have reset := congrArg Spawn.Reset.dispositions h.2.2.1
-  simp [Start.cleanReset] at reset
+  simp [Process.inheritsIgnored, Start.cleanReset] at reset
 
 theorem runs_what_was_asked_rejects_silent :
-    ¬Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf Start.environment Start.reset
-        (fun (_ _ _ _ dir : String) (_ : Option String) => [("start_dir", dir)]) Start.started := by
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.dirOnly Session.process) := by
   -- metadata that names the directory alone
   intro h
   have said := congrArg List.length (h.2.2.2.1 "a" "1" "0" "sh" "/" none)
-  simp [Start.metadataOf] at said
+  simp [Process.dirOnly, Start.metadataOf] at said
 
 end Linger

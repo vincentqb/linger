@@ -9,6 +9,7 @@ public import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreCode.Status
 public import Linger.Selector.CoreCode.Picker
 public import Linger.Session.CoreCode
+public import Linger.Session.CoreCode.Process
 public import Os.WorldSpec
 public import Linger.Session.CoreSpec
 public import Linger.Session.WorldSpec
@@ -56,6 +57,7 @@ import all Linger.Session.Proofs.Checkpoint
 import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
+import Linger.Session.Proofs.Process
 import all Linger.Session.Proofs.Driver
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Authority
@@ -227,7 +229,7 @@ theorem fields_from_owners_rejects_rewritten :
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.cli State.boot Handoff.load
                     (Session.rewritten
-                      (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
+                      (fun (s : State) => State.boot s.terminal (Session.process.started "attach") [])
                       Session.step)
                     State.fieldList Session.infoFields State.owned State.seen State.terminal
                     State.scanner State.roster State.client? Session.wire.feed Mediation.feed
@@ -844,26 +846,26 @@ theorem chooser_explicit_rejects_short :
 
 theorem user_alone :
     Os.env.dirMode = 0o700 ∧ Os.env.fileMode = 0o600 ∧
-      ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true :=
+      ∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true :=
   ⟨Os.Env.dirMode_eq, Os.Env.fileMode_eq, Session.listens_unix⟩
 
 theorem user_alone_rejects_shared_dirs :
     ¬((Os.Env.sharedDirs Os.env).dirMode = 0o700 ∧ (Os.Env.sharedDirs Os.env).fileMode = 0o600 ∧
-        ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true) :=
+        ∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) :=
   fun h => absurd h.1 (by decide)
 
 theorem user_alone_rejects_shared_files :
     ¬((Os.Env.sharedFiles Os.env).dirMode = 0o700 ∧ (Os.Env.sharedFiles Os.env).fileMode = 0o600 ∧
-        ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true) :=
+        ∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) :=
   fun h => absurd h.2.1 (by decide)
 
 theorem user_alone_rejects_tcp :
     ¬(Os.env.dirMode = 0o700 ∧ Os.env.fileMode = 0o600 ∧
         ∀ (dir id : String),
-          (Session.listensTcp Session.listens dir id).all (·.port.isNone) = true) := by
+          ((Process.listensTcp Session.process).listens dir id).all (·.port.isNone) = true) := by
   -- a daemon that listened on TCP port 8080 besides would listen on an IP port
   intro h
   have tcp := h.2.2 "" ""
-  simp [Session.listensTcp, Os.Listen.Endpoint.port] at tcp
+  simp [Process.listensTcp, Session.listensTcp, Os.Listen.Endpoint.port] at tcp
 
 end Linger

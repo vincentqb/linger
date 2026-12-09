@@ -3906,10 +3906,10 @@ def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Che
 and reads the file at its path (`store`), linger's import (`I`), whose dismissal of a saved pane
 leaves its name an end record (`I.dismissal`), linger's client (`K`): how `wait` decides after a
 look and how long it lets a name stay held with no daemon answering (`K.heldNameMs`), how `kill`
-decides after a look and what a visit does with the bytes at a name's record path; how long a daemon
-drains its connections as its session ends (`drainMs`) and the signals its ending sends (`ending`),
-and the fields `info` and `ls` show of a program's outcome (`outcomeFields`) and of an ending
-(`endingFields`), where `afterSave` is what a reader finds once linger saved a record, as
+decides after a look and what a visit does with the bytes at a name's record path; the session's
+process (`P`), which tells how long a daemon drains its connections as its session ends and the
+signals its ending sends; and the fields `info` and `ls` show of a program's outcome
+(`outcomeFields`) and of an ending (`endingFields`), where `afterSave` is what a reader finds once linger saved a record, as
 `Session.Record.Kept` speaks of it: a dismissal's record reads back as one, and a wait that reads it
 answers that no session has the name; a wait answers an ending it hears or reads as that ending,
 fails exactly on an ending linger did not see or on a name held with no daemon answering for
@@ -3922,7 +3922,7 @@ session, or a name with no record; and the fields of a program's ending are its 
 endings showing distinct fields. -/
 @[expose, reducible]
 def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Importer W)
-    (K : Client.Policy V) (drainMs : Nat) (ending : List Session.Stop.Send)
+    (K : Client.Policy V) (P : Session.Process)
     (outcomeFields : Session.Outcome → List (String × String))
     (endingFields : Session.Ending → List (String × String))
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
@@ -3954,7 +3954,7 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
         (heard = .held →
           ∀ since,
             heldSince = some since →
-              now < since + (drainMs + (ending.map (·.wait)).sum) →
+              now < since + (P.drainTimeoutMs + (P.ending.map (·.wait)).sum) →
               Wait.Next.told (K.wait deadline heldSince now heard) ≠ some .failed)) ∧
     (∀ (taken now : Nat) (heard : Kill.Heard),
       (Kill.Next.told (K.kill taken now heard) = some .done ↔ heard = .free ∨ heard = .newer) ∧
@@ -3964,7 +3964,7 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
           heard = .held ∧ taken + K.heldNameMs ≤ now) ∧
         (Kill.Next.told (K.kill taken now heard) = none ↔
           (heard = .asked ∨ heard = .held) ∧ now < taken + K.heldNameMs) ∧
-        (now < taken + (drainMs + (ending.map (·.wait)).sum) →
+        (now < taken + (P.drainTimeoutMs + (P.ending.map (·.wait)).sum) →
           Kill.Next.told (K.kill taken now heard) = some .done ∨
             Kill.Next.told (K.kill taken now heard) = none)) ∧
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
@@ -4044,8 +4044,9 @@ def NamesOneToOne
 /-- **A session has at most one owner** (`one_owner`), given which lock attempts the operating
 system grants, a names directory (`Session.Names.Directory`), which tells how a process decides to
 enter a session's lease from the locks it holds and what it leaves of the lock files as it lets a
-name's locks go, how `start` plans a name and what its start comes to, how a daemon decides to run a
-request's program and what the command that asked answers, and linger's import (`I`), which tells
+name's locks go, the session's process (`P`), which tells how `start` plans a name and what its
+start comes to, how a daemon decides to run a request's program and what the command that asked
+answers, and linger's import (`I`), which tells
 which panes of a tmux-resurrect save it offers, what an attach or a resume of a saved pane writes
 and the checkpoint it gives a pane: at every state the leases reach no two processes have entered
 leases that share a resource; `start` plans as `Session.Start.planOf` says and comes to what
@@ -4056,19 +4057,16 @@ record holds its name; and a release keeps every other name's locks and each of 
 record still holds (`Session.Locks.releaseOf`). -/
 @[expose, reducible]
 def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
-    (N : Session.Names.Directory) (plan : Bool → Bool → Session.Start.Plan)
-    (result : Bool → Bool → Option Session.Spawn.Failure → Session.Start.Result)
-    (proceeds : Bool → Bool) (answer : Bool → Bool → Session.Start.Answer) (I : Import.Importer V) :
-    Prop :=
+    (N : Session.Names.Directory) (P : Session.Process) (I : Import.Importer V) : Prop :=
   (∀ s,
       Session.Claim.Reachable grant N.enters s →
         ∀ (a b resource : Nat) (left right : Session.Claim.Lease),
           s.active a = some left →
             s.active b = some right → left.Uses resource → right.Uses resource → a = b) ∧
-    (∀ live saved, plan live saved = Session.Start.planOf live saved) ∧
-    (∀ live saved fails, result live saved fails = Session.Start.expected live saved fails) ∧
+    (∀ live saved, P.plan live saved = Session.Start.planOf live saved) ∧
+    (∀ live saved fails, P.result live saved fails = Session.Start.expected live saved fails) ∧
     (∀ r,
-      Session.Start.Reachable proceeds answer r →
+      Session.Start.Reachable P.runs P.answer r →
         (r.answer = some .started → r.runs = true) ∧
           (r.answer = some .notStarted → r.runs = false)) ∧
     (∀ records panes, I.listed records panes = panes.filter fun pane => !records.holds pane.name) ∧
@@ -4080,9 +4078,9 @@ def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
 /-! ## What linger bounds -/
 
 /-- **What linger bounds**, given how a session boots, loads a handoff and steps, its observations,
-how its daemon polls and decides its off-loop writes, linger's client (`K`), whose `capture` and
-`phases` say how a capture of a saved session runs, and linger's import (`I`), which captures a tmux
-pane: every state a daemon runs keeps the session's
+the session's process (`Q`), which tells how its daemon polls and decides its off-loop writes,
+linger's client (`K`), whose `capture` and `phases` say how a capture of a saved session runs, and
+linger's import (`I`), which captures a tmux pane: every state a daemon runs keeps the session's
 bounds (`Session.Bounds`); the daemon's off-loop writes coalesce (`Session.Offloop.Coalesces`); a
 capture holds the name's locks only to read (`Capture.LocksToRead`); the daemon's poll waits until
 its earliest deadline (`Session.Poll.timeoutOf`); and a pane's capture is at most
@@ -4091,15 +4089,12 @@ its earliest deadline (`Session.Poll.timeoutOf`); and a pane's capture is at mos
 def Bounded {V S H P : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
     (client? : S → Nat → Option Session.Client) (roster : S → List Session.Client)
-    (fields : S → List (String × String)) (nextTick : S → Option Nat)
-    (pollTimeout : Nat → List Nat → Int32)
-    (ask : {R W : Type} → Session.Offloop R W → W → Session.Offloop R W × Option W)
-    (done : {R W : Type} → Session.Offloop R W → Session.Offloop R W × Option W)
+    (fields : S → List (String × String)) (nextTick : S → Option Nat) (Q : Session.Process)
     (K : Client.Policy V) (I : Import.Importer V) : Prop :=
   Session.Bounds boot load step client? roster fields nextTick ∧
-    Session.Offloop.Coalesces ask done ∧
+    Session.Offloop.Coalesces Q.ask Q.done ∧
     Capture.LocksToRead K.phases K.capture ∧
-    (∀ now deadlines, pollTimeout now deadlines = Session.Poll.timeoutOf now deadlines) ∧
+    (∀ now deadlines, Q.pollTimeout now deadlines = Session.Poll.timeoutOf now deadlines) ∧
     ∀ contents, (I.captureBytes contents).length ≤ 2 * I.captureLimit
 
 /-! ## Where a session's fields come from -/
@@ -4389,14 +4384,14 @@ def startStatus : Session.Spawn.Failure → UInt8
 
 /-- Every exit status and every environment variable linger reads means what its standard says:
 each answer's code on the command line `C` (`Os.Answer.standard`), the status of a program that
-could not start (`startStatus`), and in the environment policy `E`, NO_COLOR and TERM
+could not start in the session's process `P` (`startStatus`), and in the environment policy `E`, NO_COLOR and TERM
 (`Os.Env.colorOf`), SHELL (`Os.Env.shellPolicy`), LINGER_NO_DETACH_KEY (`Os.Env.detachPolicy`),
 and HOME, for the remote hosts file (`Os.Env.remotesOf`) and for where a resume runs
 (`Os.Env.resumeOf`). -/
 @[expose, reducible]
-def Standard (C : Cli) (failureStatus : Session.Spawn.Failure → UInt8) (E : Os.Env.Policy) : Prop :=
+def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
   C.code = Os.Answer.standard ∧
-    failureStatus = startStatus ∧
+    P.failureStatus = startStatus ∧
     E.withColor = Os.Env.colorOf ∧
     E.shellOf = Os.Env.shellPolicy ∧
     E.detachEnabled = Os.Env.detachPolicy ∧
@@ -4485,10 +4480,10 @@ def Handover.Exact (plan : Session.Mode → Nat → List (String × String) → 
 given the terminal's operations, the states its decoder's door admits (`decodable`) and whether
 its parser holds no partial sequence (`quiet`), how a session boots, loads a handoff, steps and
 saves a handoff, what a session shows (its terminal, its record fields, its `info` answer, the
-status it has seen, its connections, when it asks to be woken and its scanner), whether a binary
-takes a handoff (`takes`), whether an upgrade proceeds (`proceeds`), the descriptors an upgrade's
-exec keeps (`kept`), linger's client (`K`), whose `handover` plans what an attach does with a
-daemon, and how an exec treats the descriptors it keeps (`exec`): a daemon saves a handoff exactly when the handoff loses nothing,
+status it has seen, its connections, when it asks to be woken and its scanner), the session's
+process (`P`), which tells whether a binary takes a handoff, whether an upgrade proceeds and the
+descriptors an upgrade's exec keeps, linger's client (`K`), whose `handover` plans what an attach
+does with a daemon, and how an exec treats the descriptors it keeps (`exec`): a daemon saves a handoff exactly when the handoff loses nothing,
 the session unended, its terminal quiet, every connection holding whole frames and no input owed
 to its program; from a boot whose terminal a live session can hold, or from a handoff, the bytes
 it saves load back to the world it saved, and the new image then asks for the effects the old one
@@ -4505,9 +4500,8 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
     (save : S → Session.Handoff.World → Option (List UInt8)) (terminal : S → V)
     (fieldList infoFields : S → List (String × String)) (seen : S → Session.Seen)
     (roster : S → List Session.Client) (nextTick : S → Option Nat)
-    (scanner : S → Terminal.Mediation.Scan) (takes : List UInt8 → Bool)
-    (proceeds : Option (List Nat) → Option Bool → Bool) (kept : Session.Handoff.World → List Nat)
-    (K : Client.Policy V) (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
+    (scanner : S → Terminal.Mediation.Scan) (P : Session.Process) (K : Client.Policy V)
+    (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
   (∀ (o : Session.Origin V) (pre : List Session.Event) (w : Session.Handoff.World),
       (Session.saveAt boot load step save o pre w).isSome =
         ((Session.reach boot load step o pre).any
@@ -4532,13 +4526,13 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
                   (Session.reach boot load step o (pre ++ rest)).map fun s =>
                     (terminal s, fieldList s, infoFields s, seen s, roster s, nextTick s,
                       scanner s))) ∧
-    (∀ (bytes : List UInt8), takes bytes = (load bytes).isSome) ∧
+    (∀ (bytes : List UInt8), P.takes bytes = (load bytes).isSome) ∧
     (∀ (reported : Option (List Nat)) (taken : Option Bool),
-      proceeds reported taken = true ↔
+      P.proceeds reported taken = true ↔
         (∃ formats, reported = some formats ∧ Session.Handoff.version ∈ formats) ∧
           taken = some true) ∧
     (∀ (pid : Nat) (w : Session.Handoff.World),
-      w.fds.all (exec pid [w.childPid] (kept w)).2.2.contains = true) ∧
+      w.fds.all (exec pid [w.childPid] (P.kept w)).2.2.contains = true) ∧
     Handover.Exact K.handover
 
 /-! ## What each listing shows -/

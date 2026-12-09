@@ -131,16 +131,11 @@ theorem started_by_kept
     (h :
       FieldsFromOwners C boot load step fieldList infoFields owned seen terminal scanner roster
         client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
-    {version : String} {programOf : String → List String → String × Array String}
-    {environment : String → String → List String → List (String × Option String)}
-    {reset : Spawn.Reset}
-    {metadata : String → String → String → String → String → Option String → List (String × String)}
-    {started : String → List (String × String)}
-    (asked : Start.RunsWhatWasAsked version programOf environment reset metadata started)
-    (vt vt' : V) (starter name pid created cmd dir pid' created' : String)
-    (saved saved' : Option String) (evs evs' : List Event) :
+    {version : String} {Q : Session.Process} (asked : Start.RunsWhatWasAsked version Q) (vt vt' : V)
+    (starter name pid created cmd dir pid' created' : String) (saved saved' : Option String)
+    (evs evs' : List Event) :
     (infoFields
-              (trace step (boot vt (started starter) (metadata name pid created cmd dir saved))
+              (trace step (boot vt (Q.started starter) (Q.metadata name pid created cmd dir saved))
                   evs).1).lookup
           "started_by" =
         some starter ∧
@@ -149,9 +144,9 @@ theorem started_by_kept
                   (boot vt'
                     (fieldList
                       (trace step
-                          (boot vt (started starter) (metadata name pid created cmd dir saved))
+                          (boot vt (Q.started starter) (Q.metadata name pid created cmd dir saved))
                           evs).1)
-                    (metadata name pid' created' cmd dir saved'))
+                    (Q.metadata name pid' created' cmd dir saved'))
                   evs').1).lookup
           "started_by" =
         some starter := by
@@ -180,7 +175,7 @@ theorem started_by_kept
       Fields.lookup_filter_recordField rest own, records, Fields.lookup_filter_recordField _ own,
       kept]
   have unstarted (pid created : String) (saved : Option String) :
-    (metadata name pid created cmd dir saved).lookup "started_by" = none := by
+    (Q.metadata name pid created cmd dir saved).lookup "started_by" = none := by
     rw [asked.2.2.2.1]
     cases saved with
     | none => simp [Start.metadataOf]

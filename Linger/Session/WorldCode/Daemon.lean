@@ -7,7 +7,7 @@ import Linger.Session.CoreCode.Driver
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Start
-import Linger.Session.CoreCode.Handoff
+import Linger.Session.CoreCode.Process
 import Linger.Os.CoreCode.Env
 import Linger.Os.CoreCode.Answer
 import Linger.Session.WorldCode.Paths
@@ -60,7 +60,7 @@ the output changes (`publish`), so a summary reads the record instead of waking 
 namespace Linger.Session.Shell.Daemon
 
 open Os.Shell
-open Linger.Session (State Event Effect Outcome maxClients drainTimeoutMs)
+open Linger.Session (State Event Effect Outcome maxClients)
 open Linger.Session.Buf (Buf followingCap)
 open Terminal
 open Terminal.Replay (Plan)
@@ -112,7 +112,7 @@ abbrev Offloop : Type := Linger.Session.Offloop (Task (Except IO.Error Unit)) (I
 
 /-- Run `write` on its own thread now, or after the running write in place of any that waits. -/
 def Offloop.ask (w : Offloop) (write : IO Unit) : IO Offloop := do
-  match Linger.Session.Offloop.ask w write with
+  match Linger.Session.process.ask w write with
   | (w, none) =>
     return w
   | (w, some write) =>
@@ -126,7 +126,7 @@ def Offloop.collect (w : Offloop) (block : Bool := false) :
   unless block || (← IO.hasFinished task) do
     return (w, none)
   let ended ← IO.wait task
-  match Linger.Session.Offloop.done w with
+  match Linger.Session.process.done w with
   | (w, some write) =>
     return ({ w with running := some (← IO.asTask write Task.Priority.dedicated) }, some ended)
   | (w, none) =>
@@ -511,7 +511,7 @@ the host, so it looks every 50 ms. -/
 private def endAll (pid : UInt32) (programEnded : IO Bool) : IO Unit := do
   let gone : IO Bool := do
     return (← programEnded) && (← signalSession pid 0) == 0
-  for send in Linger.Session.ending do
+  for send in Linger.Session.process.ending do
     if ← gone then
       return
     deliver pid send
@@ -611,7 +611,7 @@ private def perform (st : State) (rt : Rt) : (eff : Effect Plan) → IO (Rt × D
       if c.closing then
         return (rt, false)
       if c.pending then
-        let deadline := (← monotonicMs) + drainTimeoutMs
+        let deadline := (← monotonicMs) + Linger.Session.process.drainTimeoutMs
         return (rt.setConn { c with closeBy := some deadline }, true)
       return (← rt.closeConn fd, true)
   | .writePty bytes => do
@@ -763,7 +763,7 @@ def pollRound (rt : Rt) (limitMs : Option Nat := none) : IO (Rt × List Event) :
   if let some retryAt := rt.acceptAfter then
     if now < retryAt then
       deadlines := retryAt :: deadlines
-  let timeout := Linger.Session.pollTimeout now deadlines
+  let timeout := Linger.Session.process.pollTimeout now deadlines
   let accepting := rt.conns.length < maxClients && rt.acceptAfter.all (now ≥ ·)
   -- snapshot: only these conns are in the poll set; accepts during
   -- this round join the NEXT one (revs stays index-aligned)
@@ -921,7 +921,7 @@ def pollRound (rt : Rt) (limitMs : Option Nat := none) : IO (Rt × List Event) :
 Every poll freezes its fd list; no session events execute after `.exit`. -/
 def drainConns (rt : Rt) : IO Rt := do
   let mut rt := rt
-  let deadline := (← monotonicMs) + drainTimeoutMs
+  let deadline := (← monotonicMs) + Linger.Session.process.drainTimeoutMs
   while !rt.conns.isEmpty do
     let now ← monotonicMs
     rt ← expireConns rt now
@@ -1156,14 +1156,14 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt) (asker : Nat) (exe 
     return (rt, s!"writing the handoff failed: {err}, so the session keeps running")
   let asked ← probe exe #["__handoff-takes", path]
   let taken := asked.toOption.bind Linger.Session.Upgrade.readTakes
-  unless Linger.Session.Upgrade.proceeds (some formats) taken do
+  unless Linger.Session.process.proceeds (some formats) taken do
     try
       IO.FS.removeFile path
     catch _ =>
       pure ()
     return (rt, s!"{exe} {untaken asked taken}, so the session keeps running")
   -- the exec keeps every descriptor the handoff names (`upgrade_continues`)
-  let keep := ((Linger.Session.Handoff.kept world).map UInt32.ofNat).toArray
+  let keep := ((Linger.Session.process.kept world).map UInt32.ofNat).toArray
   try
     execImage exe ((← Paths.childArgs) ++ ["__upgraded", id, path, toString rt.childPid]).toArray
         keep
@@ -1447,7 +1447,7 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
           | .resume =>
             pure ()
         else
-          if let .held plan := Start.result live saved none then
+          if let .held plan := Linger.Session.process.result live saved none then
             req.tell (if plan == .saved then .saved else .running)
             return
       if live then
@@ -1493,14 +1493,15 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
       -- and when the command that asked took it first, having stopped waiting, this daemon starts
       -- nothing and tells nothing, as that command answered.
       if let some req := start then
-        unless Start.proceeds (← req.take) do
+        unless Linger.Session.process.runs (← req.take) do
           return
       let listenFd ← unixListen sockPath
       let notifyPath ← Paths.notifyPath id
       let notifyFd ← bindNotify notifyPath
       try
         setNonblock listenFd
-        let (prog, args) := Start.programOf (Linger.Os.Env.shellOf (← IO.getEnv "SHELL")) argv
+        let (prog, args) :=
+          Linger.Session.process.programOf (Linger.Os.Env.shellOf (← IO.getEnv "SHELL")) argv
         -- Preserve the checkpoint's terminal state and dimensions. Clamp only at
         -- the syscall boundary; resizing the restored VT would reset its margins.
         let vt0 := Linger.Session.bootVt (restore.map (·.1))
@@ -1553,10 +1554,12 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
           try
             trySpawnPty (UInt32.ofNat (Terminal.Vt.clampDim vt0.colCount))
                 (UInt32.ofNat (Terminal.Vt.clampDim vt0.rowCount)) cwd prog args
-                ((Start.environment id notifyPath (← environNames).toList).toArray.map fun
+                ((Linger.Session.process.environment id notifyPath
+                      (← environNames).toList).toArray.map
+                  fun
                   | (key, some value) => s!"{key}={value}"
                   | (key, none) => key)
-                (resetOf Start.reset)
+                (resetOf Linger.Session.process.reset)
           catch err =>
             putBack
             throw err
@@ -1566,7 +1569,7 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
           let why := failureText failure prog cwd
           match start with
           | some req =>
-            req.tell (.failed (Start.failureStatus failure) why.toUTF8.toList)
+            req.tell (.failed (Linger.Session.process.failureStatus failure) why.toUTF8.toList)
           | none =>
             throw (IO.userError s!"linger: session '{name}' did not start: {why}")
           return
@@ -1577,10 +1580,10 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
         let fields :=
           match restore with
           | some (_, saved) => saved
-          | none => Start.started client
+          | none => Linger.Session.process.started client
         let st :=
           State.boot vt0 fields
-            (Start.metadata name (toString pid) (toString created)
+            (Linger.Session.process.metadata name (toString pid) (toString created)
               (String.intercalate " " (prog :: args.toList)) cwd (saved.map fun (_, dir, _) => dir))
         -- The cleanup reads the runtime as each round left it, the program's ending included,
         -- whatever fails after that round.

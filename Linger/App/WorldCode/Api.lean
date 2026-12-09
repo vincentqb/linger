@@ -29,6 +29,7 @@ import Linger.Session.CoreCode.Checkpoint
 import Std.Async.Signal
 import Linger.Display.CoreCode.Status
 import Linger.Session.CoreCode.Names
+import Linger.Session.CoreCode.Process
 public import Linger.Target.CoreSpec
 
 public section
@@ -402,7 +403,8 @@ answer in time, so it starts nothing. A report that is no report, or a daemon th
 one, is linger's own failure. -/
 private def startStatus (env : Env) (s : Names.Ref) (log : String) (waited : Waited) : IO Found :=
   do
-  match Linger.Session.Start.answer (waited matches .took _) (waited matches .told (some .started)),
+  match
+    Linger.Session.process.answer (waited matches .took _) (waited matches .told (some .started)),
     waited with
   | .started, _ =>
     return .done
@@ -451,7 +453,7 @@ private def cmdStart (env : Env) (s : Names.Ref) (argv : List String) : IO Found
       pure false
   -- decided before the program's start, as the daemon decides again holding the name
   let saved ← System.FilePath.pathExists (← Paths.ckptPath s.id)
-  if let .held plan := Linger.Session.Start.result live saved none then
+  if let .held plan := Linger.Session.process.result live saved none then
     startRefused env s (plan == .saved)
   else
     let report ← Paths.startReportPath s.id s!"{← getpid}-{← IO.rand 0 0xFFFFFFFF}"
@@ -504,7 +506,7 @@ that is no report, or a daemon that ended without one, is linger's own failure. 
 private def resumeStatus (env : Env) (s : Names.Ref) (log : String) (waited : Waited) : IO Found :=
   do
   let runs := waited matches .told (some .started) || waited matches .told (some .running)
-  match Linger.Session.Start.answer (waited matches .took _) runs, waited with
+  match Linger.Session.process.answer (waited matches .took _) runs, waited with
   | .started, .told (some .started) =>
     do
       sayMoved env s

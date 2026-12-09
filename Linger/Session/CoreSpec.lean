@@ -2100,27 +2100,6 @@ def metadataOf (name pid created cmd dir : String) (saved : Option String) :
   [("name", name), ("pid", pid), ("created", created), ("cmd", cmd), ("start_dir", dir)] ++
     ((saved.filter (· != dir)).map fun d => ("saved_dir", d)).toList
 
-/-- **A start runs what was asked** (`runs_what_was_asked`), given, of a linger of version
-`version`, the program and words a start asks the operating system for, the variables it sets and
-unsets, what it resets, the metadata its `info` reports and the fields its record holds from its
-start: the program is the command's first word and its words the rest, verbatim and with no shell
-between, or without a command the shell, alone; the variables are `envOf`'s, the last pair of a
-name counting; the start resets as `cleanReset` does; the metadata is `metadataOf`'s; and the
-record's fields name who started the session, and nothing else. -/
-@[expose, reducible]
-def RunsWhatWasAsked (version : String) (programOf : String → List String → String × Array String)
-    (environment : String → String → List String → List (String × Option String))
-    (reset : Spawn.Reset)
-    (metadata : String → String → String → String → String → Option String → List (String × String))
-    (started : String → List (String × String)) : Prop :=
-  (∀ shell argv, programOf shell argv = (argv.headD shell, (argv.drop 1).toArray)) ∧
-    (∀ id notify names key,
-      (environment id notify names).reverse.lookup key = envOf version id notify names key) ∧
-    reset = cleanReset ∧
-    (∀ name pid created cmd dir saved,
-      metadata name pid created cmd dir saved = metadataOf name pid created cmd dir saved) ∧
-    ∀ who, started who = [("started_by", who)]
-
 /-! ### Who a start leaves owning a name -/
 
 /-- What `start` does with a name, from whether a live session and a saved one hold it: a live
@@ -3043,3 +3022,184 @@ def listensTcp (listens : String → String → List Os.Listen.Endpoint) (dir id
     List Os.Listen.Endpoint := listens dir id ++ [.tcp 8080]
 
 end Linger.Session
+
+namespace Linger.Session
+
+/-- How a session's daemon runs its program and itself, apart from its state machine: the signals
+its ending sends and how long it drains its connections, how long its poll waits and how it
+decides its off-loop writes; how `start` plans a name and what a start comes to, how a request's
+ticket decides whether its program runs and what the command that asked answers; the program,
+variables, reset, metadata and record fields a start gives and the status of a program that could
+not start; the descriptors an upgrade's exec keeps, whether a binary takes a handoff and whether
+an upgrade proceeds; and what a session's daemon listens on. -/
+structure Process where
+  /-- The signals a session's ending sends its processes, in order, each to the program alone or
+  to its whole group and with the time it then waits for them to end. -/
+  ending : List Stop.Send
+  /-- How long, in milliseconds, a daemon lets a connection finish the bytes it owes once it
+  closes it, and every connection once the session has ended. -/
+  drainTimeoutMs : Nat
+  /-- How long a daemon's poll waits, in milliseconds, from the time now and the deadlines the
+  daemon holds, `-1` for an event however long that takes. -/
+  pollTimeout : Nat → List Nat → Int32
+  /-- What a daemon does with a write of one kind it asks for off its loop: whether the write
+  waits, or which write starts now. -/
+  ask : {R W : Type} → Offloop R W → W → Offloop R W × Option W
+  /-- What a daemon does once its running off-loop write ends: which write starts now, if any. -/
+  done : {R W : Type} → Offloop R W → Offloop R W × Option W
+  /-- What `start` does with a name, from whether a live session and a saved one hold it. -/
+  plan : (live saved : Bool) → Start.Plan
+  /-- What a start of a name comes to, from whether a live session and a saved one hold it and how
+  its program's start went, `none` when it started. -/
+  result : Bool → Bool → Option Spawn.Failure → Start.Result
+  /-- The program a daemon starts, and its arguments, from the session's shell and the words the
+  start was given. -/
+  programOf : String → List String → String × Array String
+  /-- The daemon's decision at its commit point, whether it runs a request's program, from whether
+  it took the request's ticket. -/
+  runs : Bool → Bool
+  /-- What the command that asked for a program answers once its request is decided, from whether
+  the command took the ticket and whether the program runs. -/
+  answer : Bool → Bool → Start.Answer
+  /-- The variables a start sets and unsets for its program, of the session's ID, the socket its
+  daemon reads the program's notifications at and the names of the variables of the command that
+  asked for the session: each name with its value, `none` for one it unsets. -/
+  environment : String → String → List String → List (String × Option String)
+  /-- What a program's start resets of the process state it would otherwise inherit. -/
+  reset : Spawn.Reset
+  /-- The status `start` returns for a program that could not start, from why. -/
+  failureStatus : Spawn.Failure → UInt8
+  /-- What a session's `info` reports of its start, of its name, its program's pid, when it
+  started, its command, the directory its program runs in and a resume's saved directory. -/
+  metadata : String → String → String → String → String → Option String → List (String × String)
+  /-- The fields of its record a session started new holds from its start, of the name of the
+  client whose request started it. -/
+  started : String → List (String × String)
+  /-- The descriptors an upgrade's exec keeps open for the new image, of what the daemon hands
+  it. -/
+  kept : Handoff.World → List Nat
+  /-- Whether this binary takes a handoff's bytes over, as it answers a daemon that asks it before
+  the exec. -/
+  takes : List UInt8 → Bool
+  /-- Whether a daemon hands its session to a binary whose probes answered the formats it reads
+  and whether it takes the handoff written for it, each `none` when it gave no such answer. -/
+  proceeds : Option (List Nat) → Option Bool → Bool
+  /-- What the daemon of the session of an ID listens on or is bound to in a directory. -/
+  listens : String → String → List Os.Listen.Endpoint
+
+namespace Process
+
+/-- A wrong process: its daemon listens on what `P`'s lists, and TCP port 8080 besides
+(`Session.listensTcp`). The headline that linger listens on no IP port rejects it. -/
+@[expose]
+def listensTcp (P : Process) : Process := { P with listens := Session.listensTcp P.listens }
+
+/-- A wrong process: `start` takes every name, one a live or a saved session holds included. The
+headline that a session has at most one owner rejects it. -/
+@[expose]
+def takesHeld (P : Process) : Process := { P with plan := fun _ _ => .take }
+
+/-- A wrong process: a start comes to what `P`'s comes to as though no saved session held the
+name, so that it takes a saved session's name. The headline that a session has at most one owner
+rejects it. -/
+@[expose]
+def ignoresSaved (P : Process) : Process :=
+  { P with result := fun live _ fails => P.result live false fails }
+
+/-- A wrong process: its daemon runs a request's program whether it took the request's ticket or
+not. The headline that a session has at most one owner rejects it. -/
+@[expose]
+def alwaysRuns (P : Process) : Process := { P with runs := fun _ => true }
+
+/-- A wrong process: the command that asked for a program answers that it runs, whatever
+happened. The headline that a session has at most one owner rejects it. -/
+@[expose]
+def claimsStarted (P : Process) : Process := { P with answer := fun _ _ => .started }
+
+/-- A wrong process: a start sets its program's variables as `P`'s does for a command with no
+variables, so that it unsets none of the command's own. The headline that a start runs what was
+asked rejects it. -/
+@[expose]
+def unsetsNone (P : Process) : Process :=
+  { P with environment := fun id notify _ => P.environment id notify [] }
+
+/-- A wrong process: a start leaves its program ignoring the signals the command ignored. The
+headline that a start runs what was asked rejects it. -/
+@[expose]
+def inheritsIgnored (P : Process) : Process :=
+  { P with reset := { dispositions := false, mask := true, descriptors := true } }
+
+/-- A wrong process: what `info` reports of a start names its directory alone. The headline that a
+start runs what was asked rejects it. -/
+@[expose]
+def dirOnly (P : Process) : Process :=
+  { P with metadata := fun _ _ _ _ dir _ => [("start_dir", dir)] }
+
+/-- A wrong process: its ending signals the program alone (`Stop.pidOnly`), so that the rest of
+its group outlives the session. The headline that a session stops exactly as asked rejects it. -/
+@[expose]
+def pidOnly (P : Process) : Process := { P with ending := Stop.pidOnly }
+
+/-- A wrong process: its daemon's poll wakes every 100 ms, though it holds no deadline. The
+headline about what linger bounds rejects it. -/
+@[expose]
+def polling (P : Process) : Process := { P with pollTimeout := fun _ _ => 100 }
+
+/-- A wrong process: its daemon starts every off-loop write it asks for at once
+(`Offloop.eager`), so that none waits and none is coalesced. The headline about what linger bounds
+rejects it. -/
+@[expose]
+def eager (P : Process) : Process := { P with ask := Offloop.eager }
+
+/-- A wrong process: an upgrade's exec keeps the listening socket and the pty alone, and drops the
+connections, the signal pipe and the locks. The headline that an upgrade carries the session over
+rejects it. -/
+@[expose]
+def dropsConns (P : Process) : Process := { P with kept := fun w => [w.listenFd, w.ptyFd] }
+
+/-- A wrong process: an upgrade proceeds whatever the binary's probes answered. The headline that
+an upgrade carries the session over rejects it. -/
+@[expose]
+def unprobed (P : Process) : Process := { P with proceeds := fun _ _ => true }
+
+/-- A wrong process: an upgrade proceeds as `P`'s does as though the binary had answered that it
+takes the handoff, on the formats alone (`Upgrade.skipsTake`). The headline that an upgrade
+carries the session over rejects it. -/
+@[expose]
+def skipsTake (P : Process) : Process := { P with proceeds := Upgrade.skipsTake P.proceeds }
+
+/-- A wrong process: this binary takes any bytes over, those no image loads included
+(`Upgrade.takesAll`). The headline that an upgrade carries the session over rejects it. -/
+@[expose]
+def takesAll (P : Process) : Process := { P with takes := Upgrade.takesAll }
+
+/-- A wrong process: a program that could not start gives 1, whatever kept it from starting. The
+headline that every signal means what its standard says rejects it. -/
+@[expose]
+def alike (P : Process) : Process := { P with failureStatus := fun _ => 1 }
+
+end Process
+
+end Linger.Session
+
+namespace Linger.Session.Start
+
+/-- **A start runs what was asked** (`runs_what_was_asked`), given, of a linger of version
+`version`, the session's process (`Process`), which tells the program and words a start asks the
+operating system for, the variables it sets and unsets, what it resets, the metadata its `info`
+reports and the fields its record holds from its start: the program is the command's first word
+and its words the rest, verbatim and with no shell between, or without a command the shell, alone;
+the variables are `envOf`'s, the last pair of a name counting; the start resets as `cleanReset`
+does; the metadata is `metadataOf`'s; and the record's fields name who started the session, and
+nothing else. -/
+@[expose, reducible]
+def RunsWhatWasAsked (version : String) (P : Process) : Prop :=
+  (∀ shell argv, P.programOf shell argv = (argv.headD shell, (argv.drop 1).toArray)) ∧
+    (∀ id notify names key,
+      (P.environment id notify names).reverse.lookup key = envOf version id notify names key) ∧
+    P.reset = cleanReset ∧
+    (∀ name pid created cmd dir saved,
+      P.metadata name pid created cmd dir saved = metadataOf name pid created cmd dir saved) ∧
+    ∀ who, P.started who = [("started_by", who)]
+
+end Linger.Session.Start

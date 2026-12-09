@@ -10,7 +10,7 @@ public import Linger.App.WorldCode.Api
 import Linger.App.CoreCode.Api
 import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Commands
-import Linger.Session.CoreCode.Handoff
+import Linger.Session.CoreCode.Process
 import Linger.Display.CoreCode.Status
 
 public section
@@ -184,7 +184,7 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
     return .done
   | ["__handoff-takes", path] =>
     let bytes := (← IO.FS.readBinFile path).toList
-    IO.print (Linger.Session.Upgrade.takesLine (Linger.Session.Upgrade.takes bytes))
+    IO.print (Linger.Session.Upgrade.takesLine (Linger.Session.process.takes bytes))
     return .done
   | args =>
     if args.isEmpty || args == [Linger.App.Commands.helpOption] then

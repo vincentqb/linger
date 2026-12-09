@@ -3,6 +3,7 @@ module
 public import Linger.Session.WorldSpec
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode
+import Linger.Session.CoreCode.Process
 import Linger.Session.WorldCode.Daemon
 import Os.WorldCode
 import Os.WorldCode.Checks.Guard
@@ -625,7 +626,7 @@ and each of the three notes it. -/
 @[tests Os.Signal.Group]
 public def checkSignalGroup : IO Unit := do
   IO.FS.withTempDir fun dir => do
-      let first := Linger.Session.ending.head?.map (·.signal) |>.getD 1
+      let first := Linger.Session.process.ending.head?.map (·.signal) |>.getD 1
       let note (who : String) := s!"trap ': > {dir}/{who}' HUP"
       let member (who : String) :=
         s!"({note who}; : > {dir}/{who}.ready; while :; do sleep 0.05; done) &"

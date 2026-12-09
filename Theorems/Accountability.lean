@@ -3,6 +3,7 @@ module
 public import Linger.App.CoreCode.Client
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Session.CoreCode
+public import Linger.Session.CoreCode.Process
 public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Driver
 public import Linger.Session.CoreCode.Handoff
@@ -435,8 +436,8 @@ theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : N
       (Session.reach State.boot Handoff.load Session.step o (pre ++ [.closed id])).map
           State.terminal =
         (Session.reach State.boot Handoff.load Session.step o pre).map State.terminal ∧
-      (Session.ending.head?.map (·.signal)) = some 1 ∧
-      Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] :=
+      (Session.process.ending.head?.map (·.signal)) = some 1 ∧
+      Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] :=
   Session.stops_exactly_holds Handoff.load (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.2.1)
     o pre ev id chunk gone ends member reaches group program alive members
 
@@ -488,8 +489,9 @@ theorem stops_exactly_rejects_exits :
                       (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
                             pre).map
                         State.terminal ∧
-                    (Session.ending.head?.map (·.signal)) = some 1 ∧
-                    Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
+                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
+                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
+                        alive =
                       [] := by
   intro h
   -- the wrong daemon takes a client's kill for its own end: it exits, leaving the program running
@@ -558,8 +560,9 @@ theorem stops_exactly_rejects_closed :
                       (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
                             pre).map
                         State.terminal ∧
-                    (Session.ending.head?.map (·.signal)) = some 1 ∧
-                    Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
+                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
+                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
+                        alive =
                       [] := by
   intro h
   -- the wrong daemon stops the program when a connection closes, which no ending or kill asked
@@ -619,8 +622,9 @@ theorem stops_exactly_rejects_exits_on_close :
                       (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
                             pre).map
                         State.terminal ∧
-                    (Session.ending.head?.map (·.signal)) = some 1 ∧
-                    Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
+                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
+                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
+                        alive =
                       [] := by
   intro h
   -- the wrong daemon exits as a connection closes, which asks no more than a save and the report
@@ -670,8 +674,9 @@ theorem stops_exactly_rejects_pid :
                         State.terminal =
                       (Session.reach State.boot Handoff.load Session.step o pre).map
                         State.terminal ∧
-                    (Stop.pidOnly.head?.map (·.signal)) = some 1 ∧
-                    Stop.pidOnly.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
+                    ((Process.pidOnly Session.process).ending.head?.map (·.signal)) = some 1 ∧
+                    (Process.pidOnly Session.process).ending.foldl
+                        (Stop.survivors (Stop.reach program reaches) gone) alive =
                       [] := by
   intro h
   -- a group of two, the program 0 and its job 1, where every signal ends what it reaches: the
@@ -684,13 +689,13 @@ theorem stops_exactly_rejects_pid :
 
 theorem answers_true (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) :
-    App.AnswersTrue Session.store Import.impl App.client Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields afterSave :=
+    App.AnswersTrue Session.store Import.impl App.client Session.process Session.outcomeFields Session.endingFields afterSave :=
   App.answers_true_holds afterSave kept
 
 theorem answers_true_rejects_hangup :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store (Import.Importer.hangsUp Import.impl) App.client Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store (Import.Importer.hangsUp Import.impl) App.client Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a dismissal that leaves the record of a program a hangup killed
   have read := ((h some (fun _ => rfl)).1 none none 0).1
@@ -701,7 +706,7 @@ theorem answers_true_rejects_hangup :
 theorem answers_true_rejects_resume :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.alwaysResumes App.client) Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.alwaysResumes App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a visit that resumes an ended session, whose record says how it ended
   have shown := ((h some (fun _ => rfl)).2.1 false .unknown 0 none).1
@@ -710,7 +715,7 @@ theorem answers_true_rejects_resume :
 theorem answers_true_rejects_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue (Checkpoint.Store.unknowing Session.store) Import.impl App.client Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue (Checkpoint.Store.unknowing Session.store) Import.impl App.client Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a reader that reads every record as an ending linger did not see, a dismissal's too
   exact absurd ((h some (fun _ => rfl)).1 none none 0).1 (by simp [Checkpoint.Store.unknowing])
@@ -718,7 +723,7 @@ theorem answers_true_rejects_unknown :
 theorem answers_true_rejects_running :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a daemon whose end records all say its program still runs, a dismissal's too
   have read := ((h some (fun _ => rfl)).1 none none 0).1
@@ -727,7 +732,7 @@ theorem answers_true_rejects_running :
 theorem answers_true_rejects_failed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.waitFails App.client) Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.waitFails App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a wait that answers every look as an ending it did not see
   have told := ((h some (fun _ => rfl)).2.2.1 none none 0 (.program (.exited 0))).1
@@ -736,16 +741,16 @@ theorem answers_true_rejects_failed :
 theorem answers_true_rejects_drain :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.drainOnly App.client Session.drainTimeoutMs) Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.drainOnly App.client Session.process.drainTimeoutMs) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a wait that fails once a drain has passed, while the ending's signals still wait
-  have k := (h some (fun _ => rfl)).2.2.2.1 none (some 0) Session.drainTimeoutMs .held
+  have k := (h some (fun _ => rfl)).2.2.2.1 none (some 0) Session.process.drainTimeoutMs .held
   exact k.2.2 rfl 0 rfl (by decide) (k.1.mpr (.inr (.inr ⟨rfl, 0, rfl, by simp [App.Client.drainOnly]⟩)))
 
 theorem answers_true_rejects_lock :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.byLock App.client) Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.byLock App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a name a newer session took, which the rule before this one never reads as an ending
   have done := (((h some (fun _ => rfl)).2.2.2.2.1 0 0 .newer).1).mpr (.inr rfl)
@@ -755,7 +760,7 @@ theorem answers_true_rejects_lock :
 theorem answers_true_rejects_saved_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl App.client Session.drainTimeoutMs Session.ending Session.outcomeFields (fun (e : Ending) => Session.endingFields (if e = .saved 15 then .program .unknown else e)) afterSave := by
+          App.AnswersTrue Session.store Import.impl App.client Session.process Session.outcomeFields (fun (e : Ending) => Session.endingFields (if e = .saved 15 then .program .unknown else e)) afterSave := by
   intro h
   -- a reader that hears a saved session as one whose program's ending is unknown
   have same := (h some (fun _ => rfl)).2.2.2.2.2.2 (.saved 15) (.program .unknown) (by simp)
@@ -764,7 +769,7 @@ theorem answers_true_rejects_saved_unknown :
 theorem answers_true_rejects_silence :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl App.client Session.drainTimeoutMs Session.ending (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl App.client Session.process (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields afterSave := by
   intro h
   -- a listing of end records that reports no ending at all
   exact

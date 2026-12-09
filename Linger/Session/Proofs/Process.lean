@@ -1,0 +1,94 @@
+module
+
+public import Linger.Session.CoreCode.Process
+
+/-! # linger's session process, field by field
+
+`Linger.Session.process` bundles the session's process parts: each of its fields is the part the
+session's modules prove things of, so that a statement over `process` reads, once simplified, as
+one over the parts. -/
+
+public section
+
+namespace Linger.Session
+
+/-- linger's session process ends a session with the signals of `ending`. -/
+@[simp]
+theorem process_ending : process.ending = ending := rfl
+
+/-- linger's session process drains its connections for `drainTimeoutMs`. -/
+@[simp]
+theorem process_drainTimeoutMs : process.drainTimeoutMs = drainTimeoutMs := rfl
+
+/-- linger's session process polls for `pollTimeout`. -/
+@[simp]
+theorem process_pollTimeout : process.pollTimeout = pollTimeout := rfl
+
+/-- linger's session process decides a write asked for off its loop as `Offloop.ask` does. -/
+@[simp]
+theorem process_ask {R W : Type} (o : Offloop R W) (w : W) : process.ask o w = Offloop.ask o w :=
+  rfl
+
+/-- linger's session process decides once its running off-loop write ends as `Offloop.done`
+does. -/
+@[simp]
+theorem process_done {R W : Type} (o : Offloop R W) : process.done o = Offloop.done o := rfl
+
+/-- linger's session process plans a start as `Start.plan` does. -/
+@[simp]
+theorem process_plan : process.plan = Start.plan := rfl
+
+/-- linger's session process comes to what `Start.result` says of a start. -/
+@[simp]
+theorem process_result : process.result = Start.result := rfl
+
+/-- linger's session process starts the program `Start.programOf` gives. -/
+@[simp]
+theorem process_programOf : process.programOf = Start.programOf := rfl
+
+/-- linger's session process runs a request's program as `Start.proceeds` decides. -/
+@[simp]
+theorem process_runs : process.runs = Start.proceeds := rfl
+
+/-- linger's session process answers a request as `Start.answer` does. -/
+@[simp]
+theorem process_answer : process.answer = Start.answer := rfl
+
+/-- linger's session process sets and unsets its program's variables as `Start.environment`
+does. -/
+@[simp]
+theorem process_environment : process.environment = Start.environment := rfl
+
+/-- linger's session process resets what `Start.reset` resets. -/
+@[simp]
+theorem process_reset : process.reset = Start.reset := rfl
+
+/-- linger's session process gives a program that could not start `Start.failureStatus`. -/
+@[simp]
+theorem process_failureStatus : process.failureStatus = Start.failureStatus := rfl
+
+/-- linger's session process reports a start's metadata as `Start.metadata` does. -/
+@[simp]
+theorem process_metadata : process.metadata = Start.metadata := rfl
+
+/-- linger's session process holds the record fields `Start.started` gives. -/
+@[simp]
+theorem process_started : process.started = Start.started := rfl
+
+/-- linger's session process keeps across an upgrade's exec the descriptors of `Handoff.kept`. -/
+@[simp]
+theorem process_kept : process.kept = Handoff.kept := rfl
+
+/-- linger's session process takes a handoff as `Upgrade.takes` does. -/
+@[simp]
+theorem process_takes : process.takes = Upgrade.takes := rfl
+
+/-- linger's session process proceeds with an upgrade as `Upgrade.proceeds` decides. -/
+@[simp]
+theorem process_proceeds : process.proceeds = Upgrade.proceeds := rfl
+
+/-- linger's session process listens on what `listens` lists. -/
+@[simp]
+theorem process_listens : process.listens = listens := rfl
+
+end Linger.Session

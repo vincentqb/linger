@@ -8,6 +8,7 @@ public import Linger.Selector.CoreCode.Picker
 public import Linger.Os.CoreCode.Env
 public import Linger.Session.CoreCode.Start
 public import Linger.Session.CoreCode
+public import Linger.Session.CoreCode.Process
 public import Linger.Session.CoreCode.Handoff
 public import Linger.Session.CoreSpec
 public import Terminal.CoreCode.Render
@@ -144,48 +145,48 @@ theorem writes_clean_rejects_escaped_info :
   · rw [← Render.utf8_eq_utf8EncodeChar] at byte
     exact absurd (Render.utf8_no_ctl c printable notDel _ byte).1 (by decide)
 
-theorem signals_standard : App.Signals.Standard App.cli Start.failureStatus Os.env :=
+theorem signals_standard : App.Signals.Standard App.cli Session.process Os.env :=
   App.Signals.standard_holds
 
 theorem signals_standard_rejects_zero :
-    ¬App.Signals.Standard (App.Cli.zero App.cli) Start.failureStatus Os.env := fun h =>
+    ¬App.Signals.Standard (App.Cli.zero App.cli) Session.process Os.env := fun h =>
   absurd (congrFun h.1 .notDone) (by decide)
 
 theorem signals_standard_rejects_lumped :
-    ¬App.Signals.Standard (App.Cli.lumped App.cli) Start.failureStatus Os.env :=
+    ¬App.Signals.Standard (App.Cli.lumped App.cli) Session.process Os.env :=
   -- SIGTERM's status is 143, which the rule that answered 130 for every signal does not give
   fun h => absurd (congrFun h.1 (.stopped 15)) (by decide)
 
 theorem signals_standard_rejects_alike :
-    ¬App.Signals.Standard App.cli (fun (_ : Spawn.Failure) => (1 : UInt8)) Os.env := fun h =>
+    ¬App.Signals.Standard App.cli (Process.alike Session.process) Os.env := fun h =>
   absurd (congrFun h.2.1 (.directory "")) (by decide)
 
 theorem signals_standard_rejects_presence :
-    ¬App.Signals.Standard App.cli Start.failureStatus (Os.Env.colorByPresence Os.env) := by
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.colorByPresence Os.env) := by
   intro h
   have colors := congrFun (congrFun (congrFun h.2.2.1 true) (some "")) (some "xterm")
   simp [Os.Env.colorByPresence, Os.Env.colorOf] at colors
 
 theorem signals_standard_rejects_fixed :
-    ¬App.Signals.Standard App.cli Start.failureStatus (Os.Env.fixedShell Os.env) := by
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.fixedShell Os.env) := by
   intro h
   have shell := congrFun h.2.2.2.1 (some "bash")
   simp [Os.Env.fixedShell, Os.Env.shellPolicy, Option.filter] at shell
 
 theorem signals_standard_rejects_never :
-    ¬App.Signals.Standard App.cli Start.failureStatus (Os.Env.neverDetaches Os.env) := by
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.neverDetaches Os.env) := by
   intro h
   have never := congrFun (congrFun h.2.2.2.2.1 true) none
   simp [Os.Env.neverDetaches, Os.Env.detachPolicy] at never
 
 theorem signals_standard_rejects_shared :
-    ¬App.Signals.Standard App.cli Start.failureStatus (Os.Env.sharedRemotes Os.env) := by
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.sharedRemotes Os.env) := by
   intro h
   have shared := congrFun h.2.2.2.2.2.1 none
   simp [Os.Env.sharedRemotes, Os.Env.remotesOf] at shared
 
 theorem signals_standard_rejects_gone :
-    ¬App.Signals.Standard App.cli Start.failureStatus (Os.Env.goneResume Os.env) := by
+    ¬App.Signals.Standard App.cli Session.process (Os.Env.goneResume Os.env) := by
   intro h
   have gone := congrFun (congrFun (congrFun h.2.2.2.2.2.2 none) "") false
   simp [Os.Env.goneResume, Os.Env.resumeOf] at gone
