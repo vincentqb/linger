@@ -8,8 +8,10 @@ The answers a command gives, as its exit status gives them: an answer of linger'
 signal that stopped it or the session it attached to or waited for, or the status of the program
 the command waited for. An exit status is the operating system's, and the selector answers as
 the session commands do, so the answers sit in the bottom layer, where
-every component that answers can name them; and the codes linger gave before a status said which
-signal it stood for, which the kills put in place of the program's. -/
+every component that answers can name them; the codes linger gave before a status said which
+signal it stood for, which the kills put in place of the program's; and the statuses and the
+environment variables' meanings their standards give, which `signals_standard` holds linger's
+parts to. -/
 
 namespace Linger.Os
 
@@ -69,5 +71,54 @@ def Answer.lumped : Answer → UInt32
   | .notFound => 127
   | .cancelled | .stopped _ | .saved _ => 130
   | .program status => status
+
+/-- The exit status each answer gives, as its standard means it: 0, 1 and 2 for done, refused or
+failed, and usage; 124 for a time limit, 125 for a failure of linger's own, 126 for a program
+that cannot be run and 127 for one, or a session, that does not exist, as `timeout` and `env` use
+them; 130 for a cancelled chooser, as fzf answers one; 128 + N for signal N, as a shell reports a
+job the signal stopped; and a program's own status as it gave it. -/
+@[expose]
+def Answer.standard : Answer → UInt32
+  | .done => 0
+  | .notDone => 1
+  | .usage => 2
+  | .timedOut => 124
+  | .failed => 125
+  | .cannotRun => 126
+  | .notFound => 127
+  | .cancelled => 130
+  | .stopped signal => 128 + signal.toUInt32
+  | .saved signal => 128 + signal.toUInt32
+  | .program status => status
+
+/-- The program a session starts without a command, as SHELL names it: its value, when it is set
+and not empty, and `sh` otherwise, since an empty word names no program. -/
+@[expose]
+def Env.shellPolicy (shell : Option String) : String := (shell.filter (· != "")).getD "sh"
+
+/-- Whether the detach key detaches: always in a read-only view, which forwards no input, so the
+key is its only exit, and in a writable one exactly when LINGER_NO_DETACH_KEY is unset. -/
+@[expose]
+def Env.detachPolicy (readOnly : Bool) (flag : Option String) : Bool := readOnly || flag.isNone
+
+/-- The remote hosts file HOME names: `.config/linger/remotes` under a set and nonempty HOME, and
+none under an unset or empty one, which names no directory. -/
+@[expose]
+def Env.remotesOf (home : Option String) : Option String :=
+  (home.filter (· != "")).map (· ++ "/.config/linger/remotes")
+
+/-- Where a resume runs: its saved directory while that is a directory, and otherwise a set and
+nonempty HOME, or nowhere. -/
+@[expose]
+def Env.resumeOf (home : Option String) (saved : String) (savedIsDir : Bool) : Option String :=
+  if savedIsDir then some saved else home.filter (· != "")
+
+/-- Whether linger colors what it writes: when it writes to a terminal, NO_COLOR is unset or empty,
+since a NO_COLOR of any other value turns color off (no-color.org), and TERM names a terminal
+other than `dumb`, which takes no escape sequences; an unset or empty TERM names none. -/
+@[expose]
+def Env.colorOf (terminal : Bool) (noColor term : Option String) : Bool :=
+  terminal && (noColor == none || noColor == some "") &&
+    term.any fun name => name != "" && name != "dumb"
 
 end Linger.Os

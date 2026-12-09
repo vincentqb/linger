@@ -2390,89 +2390,6 @@ theorem check_eq_some_iff_rejects_any :
     ¬∀ (s result : String), (fun s => some s) s = some result ↔ result = s ∧ Name.Valid s := by
   sorry
 
-theorem env_defaults (home flag : Option String) (shell dir saved : String) (named : shell ≠ "")
-    (set : dir ≠ "") :
-    (Os.Env.shellOf (some shell) = shell ∧
-        Os.Env.shellOf none = "sh" ∧ Os.Env.shellOf (some "") = "sh") ∧
-      (Os.Env.remotesFile home = none ↔ home = none ∨ home = some "") ∧
-      (Os.Env.detachEnabled true flag = true ∧ Os.Env.detachEnabled false flag = flag.isNone) ∧
-      Os.Env.resumeDir home saved true = some saved ∧
-      Os.Env.resumeDir (some dir) saved false = some dir ∧
-      Os.Env.resumeDir none saved false = none ∧ Os.Env.resumeDir (some "") saved false = none := by
-  sorry
-
-@[kills env_defaults]
-theorem env_defaults_rejects_fixed :
-    ¬∀ (home flag : Option String) (shell dir saved : String),
-        shell ≠ "" →
-          dir ≠ "" →
-          ((fun (_ : Option String) => "sh") (some shell) = shell ∧
-              (fun (_ : Option String) => "sh") none = "sh" ∧
-              (fun (_ : Option String) => "sh") (some "") = "sh") ∧
-            (Os.Env.remotesFile home = none ↔ home = none ∨ home = some "") ∧
-            (Os.Env.detachEnabled true flag = true ∧
-              Os.Env.detachEnabled false flag = flag.isNone) ∧
-            Os.Env.resumeDir home saved true = some saved ∧
-            Os.Env.resumeDir (some dir) saved false = some dir ∧
-            Os.Env.resumeDir none saved false = none ∧
-            Os.Env.resumeDir (some "") saved false = none := by
-  sorry
-
-@[kills env_defaults]
-theorem env_defaults_rejects_shared :
-    ¬∀ (home flag : Option String) (shell dir saved : String),
-        shell ≠ "" →
-          dir ≠ "" →
-          (Os.Env.shellOf (some shell) = shell ∧
-              Os.Env.shellOf none = "sh" ∧ Os.Env.shellOf (some "") = "sh") ∧
-            ((fun (_ : Option String) => some "remotes") home = none ↔
-              home = none ∨ home = some "") ∧
-            (Os.Env.detachEnabled true flag = true ∧
-              Os.Env.detachEnabled false flag = flag.isNone) ∧
-            Os.Env.resumeDir home saved true = some saved ∧
-            Os.Env.resumeDir (some dir) saved false = some dir ∧
-            Os.Env.resumeDir none saved false = none ∧
-            Os.Env.resumeDir (some "") saved false = none := by
-  sorry
-
-@[kills env_defaults]
-theorem env_defaults_rejects_never :
-    ¬∀ (home flag : Option String) (shell dir saved : String),
-        shell ≠ "" →
-          dir ≠ "" →
-          (Os.Env.shellOf (some shell) = shell ∧
-              Os.Env.shellOf none = "sh" ∧ Os.Env.shellOf (some "") = "sh") ∧
-            (Os.Env.remotesFile home = none ↔ home = none ∨ home = some "") ∧
-            ((fun (_ : Bool) (_ : Option String) => false) true flag = true ∧
-              (fun (_ : Bool) (_ : Option String) => false) false flag = flag.isNone) ∧
-            Os.Env.resumeDir home saved true = some saved ∧
-            Os.Env.resumeDir (some dir) saved false = some dir ∧
-            Os.Env.resumeDir none saved false = none ∧
-            Os.Env.resumeDir (some "") saved false = none := by
-  sorry
-
-@[kills env_defaults]
-theorem env_defaults_rejects_gone :
-    ¬∀ (home flag : Option String) (shell dir saved : String),
-        shell ≠ "" →
-          dir ≠ "" →
-          (Os.Env.shellOf (some shell) = shell ∧
-              Os.Env.shellOf none = "sh" ∧ Os.Env.shellOf (some "") = "sh") ∧
-            (Os.Env.remotesFile home = none ↔ home = none ∨ home = some "") ∧
-            (Os.Env.detachEnabled true flag = true ∧
-              Os.Env.detachEnabled false flag = flag.isNone) ∧
-            (fun (_ : Option String) (saved : String) (_ : Bool) => some saved) home saved true =
-              some saved ∧
-            (fun (_ : Option String) (saved : String) (_ : Bool) => some saved) (some dir) saved
-                false =
-              some dir ∧
-            (fun (_ : Option String) (saved : String) (_ : Bool) => some saved) none saved false =
-              none ∧
-            (fun (_ : Option String) (saved : String) (_ : Bool) => some saved) (some "") saved
-                false =
-              none := by
-  sorry
-
 theorem checkHosts_ok_iff (hosts result : List String) :
     Remote.checkHosts hosts = .ok result ↔
       result = hosts ∧ hosts.Nodup ∧ ∀ x ∈ hosts, Remote.hostClean x = true := by
@@ -2484,19 +2401,6 @@ theorem checkHosts_ok_iff_rejects_any :
         (fun (hosts : List String) => (.ok hosts : Except String (List String))) hosts =
             .ok result ↔
           result = hosts ∧ hosts.Nodup ∧ ∀ x ∈ hosts, Remote.hostClean x = true := by
-  sorry
-
-theorem failureStatus_exact (why : String) :
-    Start.failureStatus (.directory why) = 125 ∧
-      Start.failureStatus (.notFound why) = 127 ∧ Start.failureStatus (.notRunnable why) = 126 := by
-  sorry
-
-@[kills failureStatus_exact]
-theorem failureStatus_exact_rejects_alike :
-    ¬∀ (why : String),
-        (fun (_ : Spawn.Failure) => (1 : UInt8)) (.directory why) = 125 ∧
-          (fun (_ : Spawn.Failure) => (1 : UInt8)) (.notFound why) = 127 ∧
-          (fun (_ : Spawn.Failure) => (1 : UInt8)) (.notRunnable why) = 126 := by
   sorry
 
 theorem metadata_dirs (name pid created cmd dir : String) (saved : Option String) :
@@ -3233,52 +3137,6 @@ theorem kill_answers_rejects_lock :
               Kill.Next.told (Kill.byLock Wait.heldNameMs taken now heard) = none) := by
   sorry
 
-theorem code_documented (status : UInt32) (signal : UInt8) :
-    Os.Answer.code .done = 0 ∧
-      Os.Answer.code .notDone = 1 ∧
-      Os.Answer.code .usage = 2 ∧
-      Os.Answer.code .timedOut = 124 ∧
-      Os.Answer.code .failed = 125 ∧
-      Os.Answer.code .cannotRun = 126 ∧
-      Os.Answer.code .notFound = 127 ∧
-      Os.Answer.code .cancelled = 130 ∧
-      Os.Answer.code (.stopped signal) = 128 + signal.toUInt32 ∧
-      Os.Answer.code (.saved signal) = 128 + signal.toUInt32 ∧
-      Os.Answer.code (.program status) = status := by
-  sorry
-
-@[kills code_documented]
-theorem code_documented_rejects_zero :
-    ¬∀ (status : UInt32) (signal : UInt8),
-        (fun (_ : Os.Answer) => (0 : UInt32)) .done = 0 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) .notDone = 1 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) .usage = 2 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) .timedOut = 124 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) .failed = 125 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) .cannotRun = 126 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) .notFound = 127 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) .cancelled = 130 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) (.stopped signal) = 128 + signal.toUInt32 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) (.saved signal) = 128 + signal.toUInt32 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) (.program status) = status := by
-  sorry
-
-@[kills code_documented]
-theorem code_documented_rejects_lumped :
-    ¬∀ (status : UInt32) (signal : UInt8),
-        Os.Answer.lumped .done = 0 ∧
-          Os.Answer.lumped .notDone = 1 ∧
-          Os.Answer.lumped .usage = 2 ∧
-          Os.Answer.lumped .timedOut = 124 ∧
-          Os.Answer.lumped .failed = 125 ∧
-          Os.Answer.lumped .cannotRun = 126 ∧
-          Os.Answer.lumped .notFound = 127 ∧
-          Os.Answer.lumped .cancelled = 130 ∧
-          Os.Answer.lumped (.stopped signal) = 128 + signal.toUInt32 ∧
-          Os.Answer.lumped (.saved signal) = 128 + signal.toUInt32 ∧
-          Os.Answer.lumped (.program status) = status := by
-  sorry
-
 theorem endingFields_injective :
     (∀ o, Session.endingFields (.program o) = Session.outcomeFields o) ∧
       ∀ e₁ e₂, Session.endingFields e₁ = Session.endingFields e₂ → e₁ = e₂ := by
@@ -3867,23 +3725,61 @@ theorem writes_clean_rejects_reset :
         Display.Clean Terminal.Render.leaveAnsi) := by
   sorry
 
-theorem withColor_iff (terminal : Bool) (noColor term : Option String) :
-    Os.Env.withColor terminal noColor term = true ↔
-      terminal = true ∧
-        (noColor = none ∨ noColor = some "") ∧
-        ∃ name, term = some name ∧ name ≠ "" ∧ name ≠ "dumb" := by
+theorem signals_standard :
+    App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor Os.Env.shellOf
+      Os.Env.detachEnabled Os.Env.remotesFile Os.Env.resumeDir := by
   sorry
 
-@[kills withColor_iff]
-theorem withColor_iff_rejects_presence :
-    ¬∀ (terminal : Bool) (noColor term : Option String),
+@[kills signals_standard]
+theorem signals_standard_rejects_zero :
+    ¬App.Signals.Standard (fun (_ : Os.Answer) => (0 : UInt32)) Start.failureStatus Os.Env.withColor
+        Os.Env.shellOf Os.Env.detachEnabled Os.Env.remotesFile Os.Env.resumeDir := by
+  sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_lumped :
+    ¬App.Signals.Standard Os.Answer.lumped Start.failureStatus Os.Env.withColor Os.Env.shellOf
+        Os.Env.detachEnabled Os.Env.remotesFile Os.Env.resumeDir := by
+  sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_alike :
+    ¬App.Signals.Standard Os.Answer.code (fun (_ : Spawn.Failure) => (1 : UInt8)) Os.Env.withColor
+        Os.Env.shellOf Os.Env.detachEnabled Os.Env.remotesFile Os.Env.resumeDir := by
+  sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_presence :
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus
         (fun (terminal : Bool) (noColor : Option String) (_ : Option String) =>
-                terminal && noColor.isNone)
-              terminal noColor term =
-            true ↔
-          terminal = true ∧
-            (noColor = none ∨ noColor = some "") ∧
-            ∃ name, term = some name ∧ name ≠ "" ∧ name ≠ "dumb" := by
+          terminal && noColor.isNone)
+        Os.Env.shellOf Os.Env.detachEnabled Os.Env.remotesFile Os.Env.resumeDir := by
+  sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_fixed :
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor
+        (fun (_ : Option String) => "sh") Os.Env.detachEnabled Os.Env.remotesFile
+        Os.Env.resumeDir := by
+  sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_never :
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor Os.Env.shellOf
+        (fun (_ : Bool) (_ : Option String) => false) Os.Env.remotesFile Os.Env.resumeDir := by
+  sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_shared :
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor Os.Env.shellOf
+        Os.Env.detachEnabled (fun (_ : Option String) => some "remotes") Os.Env.resumeDir := by
+  sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_gone :
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor Os.Env.shellOf
+        Os.Env.detachEnabled Os.Env.remotesFile
+        (fun (_ : Option String) (saved : String) (_ : Bool) => some saved) := by
   sorry
 
 theorem changed_exactly (s : App.Serve.State) (version : String) (id : Serve.Id)

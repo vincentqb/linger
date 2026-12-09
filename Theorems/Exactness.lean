@@ -11,7 +11,6 @@ public import Linger.Display.CoreCode.Listing
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Selector.CoreCode.Picker
 public import Linger.Os.CoreCode.Answer
-public import Linger.Os.CoreCode.Env
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Names
 public import Linger.Session.CoreSpec
@@ -1138,93 +1137,6 @@ theorem check_eq_some_iff_rejects_any :
   intro h
   exact absurd ((h "" "").mp rfl).2.1 (by simp)
 
-theorem env_defaults (home flag : Option String) (shell dir saved : String) (named : shell ≠ "")
-    (set : dir ≠ "") :
-    (Os.Env.shellOf (some shell) = shell ∧
-        Os.Env.shellOf none = "sh" ∧ Os.Env.shellOf (some "") = "sh") ∧
-      (Os.Env.remotesFile home = none ↔ home = none ∨ home = some "") ∧
-      (Os.Env.detachEnabled true flag = true ∧ Os.Env.detachEnabled false flag = flag.isNone) ∧
-      Os.Env.resumeDir home saved true = some saved ∧
-      Os.Env.resumeDir (some dir) saved false = some dir ∧
-      Os.Env.resumeDir none saved false = none ∧ Os.Env.resumeDir (some "") saved false = none :=
-  ⟨⟨Os.Env.shellOf_set named, Os.Env.shellOf_absent.1, Os.Env.shellOf_absent.2⟩,
-    Os.Env.remotesFile_eq_none_iff home,
-    ⟨Os.Env.detachEnabled_readOnly flag, Os.Env.detachEnabled_writable flag⟩,
-    Os.Env.resumeDir_saved home saved, Os.Env.resumeDir_home set saved,
-    (Os.Env.resumeDir_absent saved).1, (Os.Env.resumeDir_absent saved).2⟩
-
-theorem env_defaults_rejects_fixed :
-    ¬∀ (home flag : Option String) (shell dir saved : String),
-        shell ≠ "" →
-          dir ≠ "" →
-          ((fun (_ : Option String) => "sh") (some shell) = shell ∧
-              (fun (_ : Option String) => "sh") none = "sh" ∧
-              (fun (_ : Option String) => "sh") (some "") = "sh") ∧
-            (Os.Env.remotesFile home = none ↔ home = none ∨ home = some "") ∧
-            (Os.Env.detachEnabled true flag = true ∧
-              Os.Env.detachEnabled false flag = flag.isNone) ∧
-            Os.Env.resumeDir home saved true = some saved ∧
-            Os.Env.resumeDir (some dir) saved false = some dir ∧
-            Os.Env.resumeDir none saved false = none ∧
-            Os.Env.resumeDir (some "") saved false = none := by
-  intro h
-  exact absurd (h none none "fish" "b" "a" (by decide) (by decide)).1.1 (by decide)
-
-theorem env_defaults_rejects_shared :
-    ¬∀ (home flag : Option String) (shell dir saved : String),
-        shell ≠ "" →
-          dir ≠ "" →
-          (Os.Env.shellOf (some shell) = shell ∧
-              Os.Env.shellOf none = "sh" ∧ Os.Env.shellOf (some "") = "sh") ∧
-            ((fun (_ : Option String) => some "remotes") home = none ↔
-              home = none ∨ home = some "") ∧
-            (Os.Env.detachEnabled true flag = true ∧
-              Os.Env.detachEnabled false flag = flag.isNone) ∧
-            Os.Env.resumeDir home saved true = some saved ∧
-            Os.Env.resumeDir (some dir) saved false = some dir ∧
-            Os.Env.resumeDir none saved false = none ∧
-            Os.Env.resumeDir (some "") saved false = none := by
-  intro h
-  exact absurd ((h none none "fish" "b" "a" (by decide) (by decide)).2.1.mpr (.inl rfl)) (by simp)
-
-theorem env_defaults_rejects_never :
-    ¬∀ (home flag : Option String) (shell dir saved : String),
-        shell ≠ "" →
-          dir ≠ "" →
-          (Os.Env.shellOf (some shell) = shell ∧
-              Os.Env.shellOf none = "sh" ∧ Os.Env.shellOf (some "") = "sh") ∧
-            (Os.Env.remotesFile home = none ↔ home = none ∨ home = some "") ∧
-            ((fun (_ : Bool) (_ : Option String) => false) true flag = true ∧
-              (fun (_ : Bool) (_ : Option String) => false) false flag = flag.isNone) ∧
-            Os.Env.resumeDir home saved true = some saved ∧
-            Os.Env.resumeDir (some dir) saved false = some dir ∧
-            Os.Env.resumeDir none saved false = none ∧
-            Os.Env.resumeDir (some "") saved false = none := by
-  intro h
-  exact absurd (h none none "fish" "b" "a" (by decide) (by decide)).2.2.1.1 (by decide)
-
-theorem env_defaults_rejects_gone :
-    ¬∀ (home flag : Option String) (shell dir saved : String),
-        shell ≠ "" →
-          dir ≠ "" →
-          (Os.Env.shellOf (some shell) = shell ∧
-              Os.Env.shellOf none = "sh" ∧ Os.Env.shellOf (some "") = "sh") ∧
-            (Os.Env.remotesFile home = none ↔ home = none ∨ home = some "") ∧
-            (Os.Env.detachEnabled true flag = true ∧
-              Os.Env.detachEnabled false flag = flag.isNone) ∧
-            (fun (_ : Option String) (saved : String) (_ : Bool) => some saved) home saved true =
-              some saved ∧
-            (fun (_ : Option String) (saved : String) (_ : Bool) => some saved) (some dir) saved
-                false =
-              some dir ∧
-            (fun (_ : Option String) (saved : String) (_ : Bool) => some saved) none saved false =
-              none ∧
-            (fun (_ : Option String) (saved : String) (_ : Bool) => some saved) (some "") saved
-                false =
-              none := by
-  intro h
-  exact absurd (h none none "fish" "b" "a" (by decide) (by decide)).2.2.2.2.2.1 (by decide)
-
 theorem checkHosts_ok_iff (hosts result : List String) :
     Remote.checkHosts hosts = .ok result ↔
       result = hosts ∧ hosts.Nodup ∧ ∀ x ∈ hosts, Remote.hostClean x = true :=
@@ -1238,19 +1150,6 @@ theorem checkHosts_ok_iff_rejects_any :
   intro h
   have twice := ((h ["a", "a"] ["a", "a"]).mp rfl).2.1
   simp at twice
-
-theorem failureStatus_exact (why : String) :
-    Start.failureStatus (.directory why) = 125 ∧
-      Start.failureStatus (.notFound why) = 127 ∧
-      Start.failureStatus (.notRunnable why) = 126 := Start.failureStatus_exact why
-
-theorem failureStatus_exact_rejects_alike :
-    ¬∀ (why : String),
-        (fun (_ : Spawn.Failure) => (1 : UInt8)) (.directory why) = 125 ∧
-          (fun (_ : Spawn.Failure) => (1 : UInt8)) (.notFound why) = 127 ∧
-          (fun (_ : Spawn.Failure) => (1 : UInt8)) (.notRunnable why) = 126 := by
-  intro h
-  exact absurd (h "").1 (by decide)
 
 theorem metadata_dirs (name pid created cmd dir : String) (saved : Option String) :
     ("start_dir", dir) ∈ Start.metadata name pid created cmd dir saved ∧

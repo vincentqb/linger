@@ -3586,3 +3586,33 @@ def anyMode (_ : Session.Mode) (b : Nat) (fields : List (String × String)) : Pl
   else .keep
 
 end Linger.App.Handover
+
+namespace Linger.App.Signals
+
+/-- The status a program that could not start gives, as a shell or `env -C` reports it: 125 when
+its directory cannot be entered, 127 when no program of its name is found, and 126 when the
+program cannot be run. -/
+@[expose]
+def startStatus : Session.Spawn.Failure → UInt8
+  | .directory _ => 125
+  | .notFound _ => 127
+  | .notRunnable _ => 126
+
+/-- Every exit status and every environment variable linger reads means what its standard says:
+each answer's code (`Os.Answer.standard`), the status of a program that could not start
+(`startStatus`), NO_COLOR and TERM (`Os.Env.colorOf`), SHELL (`Os.Env.shellPolicy`),
+LINGER_NO_DETACH_KEY (`Os.Env.detachPolicy`), and HOME, for the remote hosts file
+(`Os.Env.remotesOf`) and for where a resume runs (`Os.Env.resumeOf`). -/
+@[expose, reducible]
+def Standard (code : Os.Answer → UInt32) (failureStatus : Session.Spawn.Failure → UInt8)
+    (withColor : Bool → Option String → Option String → Bool) (shellOf : Option String → String)
+    (detachEnabled : Bool → Option String → Bool) (remotesFile : Option String → Option String)
+    (resumeDir : Option String → String → Bool → Option String) : Prop :=
+  code = Os.Answer.standard ∧
+    failureStatus = startStatus ∧
+    withColor = Os.Env.colorOf ∧
+    shellOf = Os.Env.shellPolicy ∧
+    detachEnabled = Os.Env.detachPolicy ∧
+    remotesFile = Os.Env.remotesOf ∧ resumeDir = Os.Env.resumeOf
+
+end Linger.App.Signals

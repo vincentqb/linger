@@ -3,7 +3,6 @@ module
 public import Linger.App.CoreCode.Kill
 public import Linger.App.CoreCode.Recovery
 public import Linger.App.CoreCode.Wait
-public import Linger.Os.CoreCode.Answer
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Driver
@@ -811,52 +810,6 @@ theorem kill_answers_rejects_lock :
   intro h
   -- a name a newer session took, which the rule before this one never reads as an ending
   exact App.Kill.byLock_newer 0 0 (((h 0 0 .newer).1).mpr (.inr rfl))
-
-theorem code_documented (status : UInt32) (signal : UInt8) :
-    Os.Answer.code .done = 0 ∧
-      Os.Answer.code .notDone = 1 ∧
-      Os.Answer.code .usage = 2 ∧
-      Os.Answer.code .timedOut = 124 ∧
-      Os.Answer.code .failed = 125 ∧
-      Os.Answer.code .cannotRun = 126 ∧
-      Os.Answer.code .notFound = 127 ∧
-      Os.Answer.code .cancelled = 130 ∧
-      Os.Answer.code (.stopped signal) = 128 + signal.toUInt32 ∧
-      Os.Answer.code (.saved signal) = 128 + signal.toUInt32 ∧
-      Os.Answer.code (.program status) = status := Os.Answer.code_documented status signal
-
-theorem code_documented_rejects_zero :
-    ¬∀ (status : UInt32) (signal : UInt8),
-        (fun (_ : Os.Answer) => (0 : UInt32)) .done = 0 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) .notDone = 1 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) .usage = 2 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) .timedOut = 124 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) .failed = 125 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) .cannotRun = 126 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) .notFound = 127 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) .cancelled = 130 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) (.stopped signal) = 128 + signal.toUInt32 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) (.saved signal) = 128 + signal.toUInt32 ∧
-          (fun (_ : Os.Answer) => (0 : UInt32)) (.program status) = status := by
-  intro h
-  exact absurd (h 0 0).2.1 (by decide)
-
-theorem code_documented_rejects_lumped :
-    ¬∀ (status : UInt32) (signal : UInt8),
-        Os.Answer.lumped .done = 0 ∧
-          Os.Answer.lumped .notDone = 1 ∧
-          Os.Answer.lumped .usage = 2 ∧
-          Os.Answer.lumped .timedOut = 124 ∧
-          Os.Answer.lumped .failed = 125 ∧
-          Os.Answer.lumped .cannotRun = 126 ∧
-          Os.Answer.lumped .notFound = 127 ∧
-          Os.Answer.lumped .cancelled = 130 ∧
-          Os.Answer.lumped (.stopped signal) = 128 + signal.toUInt32 ∧
-          Os.Answer.lumped (.saved signal) = 128 + signal.toUInt32 ∧
-          Os.Answer.lumped (.program status) = status := by
-  intro h
-  -- SIGTERM's status is 143, which the rule that answered 130 for every signal does not give
-  exact absurd (h 0 15).2.2.2.2.2.2.2.2.1 (by decide)
 
 theorem endingFields_injective :
     (∀ o, Session.endingFields (.program o) = Session.outcomeFields o) ∧

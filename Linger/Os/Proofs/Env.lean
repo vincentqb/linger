@@ -69,4 +69,18 @@ theorem inSession_set {name : String} (set : name ≠ "") : inSession (some name
 /-- An unset or empty LINGER_SESSION names no session. -/
 theorem inSession_absent : inSession none = none ∧ inSession (some "") = none := by simp [inSession]
 
+/-- SHELL, HOME and LINGER_NO_DETACH_KEY mean what they say, unset and empty included, as
+`env_defaults` stated it of these policies before `signals_standard` took its place. -/
+theorem env_defaults (home flag : Option String) (shell dir saved : String) (named : shell ≠ "")
+    (set : dir ≠ "") :
+    (shellOf (some shell) = shell ∧ shellOf none = "sh" ∧ shellOf (some "") = "sh") ∧
+      (remotesFile home = none ↔ home = none ∨ home = some "") ∧
+      (detachEnabled true flag = true ∧ detachEnabled false flag = flag.isNone) ∧
+      resumeDir home saved true = some saved ∧
+      resumeDir (some dir) saved false = some dir ∧
+      resumeDir none saved false = none ∧ resumeDir (some "") saved false = none :=
+  ⟨⟨shellOf_set named, shellOf_absent.1, shellOf_absent.2⟩, remotesFile_eq_none_iff home,
+    ⟨detachEnabled_readOnly flag, detachEnabled_writable flag⟩, resumeDir_saved home saved,
+    resumeDir_home set saved, (resumeDir_absent saved).1, (resumeDir_absent saved).2⟩
+
 end Linger.Os.Env
