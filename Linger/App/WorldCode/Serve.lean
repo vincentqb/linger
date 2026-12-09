@@ -4,8 +4,7 @@ public import Linger.App.WorldCode.Api
 import Linger.App.CoreCode.Serve
 import Linger.App.CoreCode.Json
 import Linger.App.CoreCode.Base64
-import Linger.App.CoreCode.Codec
-import Linger.App.CoreCode.Peer
+public import Linger.App.CoreCode.Peer -- shake: keep (the compiler unfolds `peer.State` publicly)
 import Linger.Session.CoreCode
 import Linger.Session.CoreCode.Wire
 import Terminal.CoreCode.Vt
@@ -68,8 +67,8 @@ is its host's `session/table`, whose grids the bridge hands on (`Remote.tableBri
 
 `serve-table` is serve-table 1's peer (`table`): it runs a connection's machine of its own, as
 `serve` does, and speaks to the pane on standard input and output through the peer's state machine
-(`Table.Peer.step`), which opens the session's table on the machine and writes each of its updates
-as a frame. -/
+(`Linger.App.Serve.peer`), which opens the session's table on the machine and writes each of its
+updates as a frame. -/
 
 namespace Linger.App.Serve.Shell
 
@@ -918,19 +917,19 @@ def run (env : Api.Env) : IO Api.Found := do
 
 /-- **serve-table 1's peer**, `serve-table`, for the session `target`, read-only on request: write
 the hello, then run a connection's machine of its own, as `serve` does, and speak between the pane,
-on standard input and output, and the machine through the peer's state machine (`Table.Peer.step`),
-under one lock, which also writes the pane's lines: the peer opens the session's table on the
-machine, writes each of its updates as a frame, and answers each control of the pane's once the
-machine answered the table's `session/input` or `session/resize` it handed it. The pane's lines are
-read once the table is open, so that a control the pane sends at once reaches the session, and no
-more once the table ended, the peer writing nothing after its last frame, or the pane's output was
-lost, which the poll of standard output notices, as the failure of a write does. Once the table
-ends, it ends with the answer an attach gives of how the session ended, saying on standard error
-what the table's request said; when the pane's input ends first, or its output is lost, the table
-lets the session go, which runs on, and it ends as `serve` does, `done`, or `refused` when its
-output was lost. -/
+on standard input and output, and the machine through the peer's state machine
+(`Linger.App.Serve.peer`), under one lock, which also writes the pane's lines: the peer opens the
+session's table on the machine, writes each of its updates as a frame, and answers each control of
+the pane's once the machine answered the table's `session/input` or `session/resize` it handed it.
+The pane's lines are read once the table is open, so that a control the pane sends at once reaches
+the session, and no more once the table ended, the peer writing nothing after its last frame, or the
+pane's output was lost, which the poll of standard output notices, as the failure of a write does.
+Once the table ends, it ends with the answer an attach gives of how the session ended, saying on
+standard error what the table's request said; when the pane's input ends first, or its output is
+lost, the table lets the session go, which runs on, and it ends as `serve` does, `done`, or
+`refused` when its output was lost. -/
 def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := do
-  let (state, started) := Table.Peer.start target readOnly
+  let (state, started) := Linger.App.Serve.peer.start target readOnly
   let peer ← Std.Mutex.new state
   let lost ← IO.mkRef false
   -- the table's opening and its end, and a lost output, wake the pane's loop
@@ -955,10 +954,11 @@ def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := 
           let wakes ←
             peer.atomically do
                 let before ← get
-                let (next, effects) := Table.Peer.step before (.serve out)
+                let (next, effects) := Linger.App.Serve.peer.step before (.serve out)
                 set next
                 tell effects
-                return next.opened != before.opened || next.ended != before.ended
+                return next.opened != before.opened ||
+                    Linger.App.Serve.peer.ended next != Linger.App.Serve.peer.ended before
           if wakes then
             wakeLoop
     for line in Table.Peer.asks started do
@@ -966,7 +966,7 @@ def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := 
     let mut lines : Lines := {}
     repeat
       let now ← peer.atomically get
-      if now.ended || (← lost.get) || (← m.broken) then
+      if Linger.App.Serve.peer.ended now || (← lost.get) || (← m.broken) then
         break
       -- the pane's output, polled for no event, reports its reader gone
       let fds := if now.opened then #[woken, stdoutFd, stdinFd] else #[woken, stdoutFd]
@@ -986,14 +986,14 @@ def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := 
           for line in ended do
             let asks ←
               peer.atomically do
-                  let (next, effects) := Table.Peer.step (← get) (.pane line.read)
+                  let (next, effects) := Linger.App.Serve.peer.step (← get) (.pane line.read)
                   set next
                   tell effects
                   return Table.Peer.asks effects
             for ask in asks do
               m.hear env (.ok ask)
     let last ← peer.atomically get
-    if !last.ended then
+    if !Linger.App.Serve.peer.ended last then
       -- the pane went, its input or its output: the table lets the session go, which runs on
       m.hear env
           (.ok

@@ -51,24 +51,7 @@ def Linger.App.Serve.State.watching : App.Serve.State → Serve.Id → Option Se
 
 def Linger.App.Serve.State.client : App.Serve.State → String := sorry
 
-def Linger.App.Serve.Table.Peer.State : Type := sorry
-
-def Linger.App.Serve.Table.Peer.start :
-    String → Bool → App.Serve.Table.Peer.State × List Serve.Table.Peer.Effect := sorry
-
-def Linger.App.Serve.Table.Peer.State.readOnly : App.Serve.Table.Peer.State → Bool := sorry
-
-def Linger.App.Serve.Table.Peer.State.version : App.Serve.Table.Peer.State → Nat := sorry
-
-def Linger.App.Serve.Table.Peer.State.ended : App.Serve.Table.Peer.State → Bool := sorry
-
-@[instance_reducible]
-def Linger.App.Serve.Table.Peer.Control.reader : ExactJSON.FromValue Serve.Table.Peer.Control :=
-  sorry
-
-def Linger.App.Serve.Table.Peer.step :
-    App.Serve.Table.Peer.State →
-      Serve.Table.Peer.Event → App.Serve.Table.Peer.State × List Serve.Table.Peer.Effect := sorry
+def Linger.App.Serve.peer : Serve.Table.Peer.Machine := sorry
 
 def Linger.App.Serve.remote : Serve.RemoteClient := sorry
 
@@ -948,10 +931,7 @@ theorem subscriptions_exact :
       Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
       App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
       App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount
-      Render.utf8s Render.dropTrailingBlanks App.Serve.Table.Peer.start
-      App.Serve.Table.Peer.State.readOnly App.Serve.Table.Peer.State.version
-      App.Serve.Table.Peer.State.ended App.Serve.Table.Peer.Control.reader
-      App.Serve.Table.Peer.step := by
+      Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -965,9 +945,7 @@ theorem subscriptions_exact_rejects_untrimmed :
         (App.Serve.Screener.untrimmed App.Serve.screen
           (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow))
         Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -978,10 +956,7 @@ theorem subscriptions_exact_rejects_uncounted :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching
         (Serve.uncounted App.Serve.step) App.Serve.json App.cli App.Serve.screen Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -993,9 +968,7 @@ theorem subscriptions_exact_rejects_unpainted :
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching
         (Serve.unpainted App.Serve.State.watching App.Serve.step) App.Serve.json App.cli
         App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-        Render.dropTrailingBlanks App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1006,10 +979,7 @@ theorem subscriptions_exact_rejects_unframed :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json App.cli (App.Serve.Screener.unframed App.Serve.screen) Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1020,10 +990,7 @@ theorem subscriptions_exact_rejects_done_anyway :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json (App.Cli.doneAnyway App.cli) App.Serve.screen Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1034,10 +1001,7 @@ theorem subscriptions_exact_rejects_every_line :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json App.cli (App.Serve.Screener.everyLine App.Serve.screen) Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1048,10 +1012,7 @@ theorem subscriptions_exact_rejects_first_change :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json App.cli (App.Serve.Screener.firstChange App.Serve.screen) Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1062,10 +1023,7 @@ theorem subscriptions_exact_rejects_chatty :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching
         (Serve.chatty App.Serve.step) App.Serve.json App.cli App.Serve.screen Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1076,10 +1034,7 @@ theorem subscriptions_exact_rejects_queued :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching
         (Serve.queued App.Serve.step) App.Serve.json App.cli App.Serve.screen Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1090,10 +1045,7 @@ theorem subscriptions_exact_rejects_keep_all :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json App.cli (App.Serve.Screener.keepAll App.Serve.screen) Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1105,9 +1057,7 @@ theorem subscriptions_exact_rejects_undecoded :
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json App.cli App.Serve.screen Session.wire.feed
         (App.Serve.RemoteClient.undecoded App.Serve.remote) Vt.Vt.colCount Render.utf8s
-        Render.dropTrailingBlanks App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1118,10 +1068,7 @@ theorem subscriptions_exact_rejects_unmarked :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json App.cli (App.Serve.Screener.unmarked App.Serve.screen) Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1132,10 +1079,7 @@ theorem subscriptions_exact_rejects_spelled_shadow :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json App.cli (App.Serve.Screener.spelledShadow App.Serve.screen) Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1146,10 +1090,7 @@ theorem subscriptions_exact_rejects_every_row :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json App.cli (App.Serve.Screener.everyRow App.Serve.screen) Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1160,10 +1101,7 @@ theorem subscriptions_exact_rejects_first_row :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json App.cli (App.Serve.Screener.firstRow App.Serve.screen) Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1174,10 +1112,7 @@ theorem subscriptions_exact_rejects_kept_rows :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json App.cli (App.Serve.Screener.keepsRows App.Serve.screen) Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1189,9 +1124,7 @@ theorem subscriptions_exact_rejects_gridless :
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching
         (Serve.Table.gridless App.Serve.step) App.Serve.json App.cli App.Serve.screen
         Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1202,10 +1135,7 @@ theorem subscriptions_exact_rejects_unrelayed :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching
         (Serve.unrelayed App.Serve.step) App.Serve.json App.cli App.Serve.screen Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1216,10 +1146,7 @@ theorem subscriptions_exact_rejects_types_always :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching
         (Serve.typesAlways App.Serve.step) App.Serve.json App.cli App.Serve.screen Session.wire.feed
-        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
-        App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-        App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-        App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1231,10 +1158,7 @@ theorem subscriptions_exact_rejects_frames_first :
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount
         Render.utf8s Render.dropTrailingBlanks
-        (Serve.Table.Peer.framesFirst App.Serve.Table.Peer.start)
-        App.Serve.Table.Peer.State.readOnly App.Serve.Table.Peer.State.version
-        App.Serve.Table.Peer.State.ended App.Serve.Table.Peer.Control.reader
-        App.Serve.Table.Peer.step := by
+        (Serve.Table.Peer.Machine.framesFirst App.Serve.peer) := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1245,10 +1169,8 @@ theorem subscriptions_exact_rejects_typist :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount
-        Render.utf8s Render.dropTrailingBlanks App.Serve.Table.Peer.start
-        App.Serve.Table.Peer.State.readOnly App.Serve.Table.Peer.State.version
-        App.Serve.Table.Peer.State.ended App.Serve.Table.Peer.Control.reader
-        (Serve.Table.Peer.typist App.Serve.Table.Peer.step) := by
+        Render.utf8s Render.dropTrailingBlanks
+        (Serve.Table.Peer.Machine.typist App.Serve.peer) := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1259,10 +1181,7 @@ theorem subscriptions_exact_rejects_eager :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount
-        Render.utf8s Render.dropTrailingBlanks App.Serve.Table.Peer.start
-        App.Serve.Table.Peer.State.readOnly App.Serve.Table.Peer.State.version
-        App.Serve.Table.Peer.State.ended App.Serve.Table.Peer.Control.reader
-        (Serve.Table.Peer.eager App.Serve.Table.Peer.step) := by
+        Render.utf8s Render.dropTrailingBlanks (Serve.Table.Peer.Machine.eager App.Serve.peer) := by
   sorry
 
 @[kills subscriptions_exact]
@@ -1273,10 +1192,8 @@ theorem subscriptions_exact_rejects_late_parser :
         Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
         App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount
-        Render.utf8s Render.dropTrailingBlanks App.Serve.Table.Peer.start
-        App.Serve.Table.Peer.State.readOnly App.Serve.Table.Peer.State.version
-        App.Serve.Table.Peer.State.ended App.Serve.Table.Peer.Control.reader
-        (Serve.Table.Peer.lateParser App.Serve.Table.Peer.step) := by
+        Render.utf8s Render.dropTrailingBlanks
+        (Serve.Table.Peer.Machine.lateParser App.Serve.peer) := by
   sorry
 
 theorem names_one_to_one

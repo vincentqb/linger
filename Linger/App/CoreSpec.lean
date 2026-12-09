@@ -3718,6 +3718,51 @@ def Peer.lateParser {σ : Type} (step : σ → Peer.Event → σ × List Peer.Ef
       [.write (ExactJSON.RPC.response .null (.error (ExactJSON.RPC.parseError why)))])
   | ev => step s ev
 
+/-! ## serve-table 1's peer -/
+
+/-- serve-table 1's peer, a table's projection: its states, the state it starts in and what it
+does first for a session's name and whether it is read-only, whether a state is read-only, the
+number of the last frame it wrote and whether its table ended, how it reads the pane's controls,
+and its transition. linger's is `Linger.App.Serve.peer`. -/
+structure Peer.Machine where
+  /-- The peer's states (`Peer.State`). -/
+  State : Type
+  /-- The state a peer starts in and what it does first, for a session's name and whether it is
+  read-only (`Peer.start`). -/
+  start : String → Bool → State × List Peer.Effect
+  /-- Whether a peer is read-only (`Peer.State.readOnly`). -/
+  readOnly : State → Bool
+  /-- The number of the last frame a peer wrote, 0 before the first (`Peer.State.version`). -/
+  version : State → Nat
+  /-- Whether a peer's table ended (`Peer.State.ended`). -/
+  ended : State → Bool
+  /-- How a peer reads the pane's controls (`Peer.Control.reader`). -/
+  reader : FromValue Peer.Control
+  /-- How a peer steps on a message of `serve`'s or a line of the pane's (`Peer.step`). -/
+  step : State → Peer.Event → State × List Peer.Effect
+
+/-- A wrong peer: one that writes a frame, of an empty grid, before the hello
+(`Peer.framesFirst`). -/
+@[expose]
+def Peer.Machine.framesFirst (P : Peer.Machine) : Peer.Machine :=
+  { P with start := Peer.framesFirst P.start }
+
+/-- A wrong peer: one that hands `serve` each `ui/input` request's params as a `session/input`,
+read-only or not (`Peer.typist`). -/
+@[expose]
+def Peer.Machine.typist (P : Peer.Machine) : Peer.Machine := { P with step := Peer.typist P.step }
+
+/-- A wrong peer: one that answers each `ui/input` request at once, as frame 0, before `serve`
+answers what it hands it (`Peer.eager`). -/
+@[expose]
+def Peer.Machine.eager (P : Peer.Machine) : Peer.Machine := { P with step := Peer.eager P.step }
+
+/-- A wrong peer: one that answers each line of the pane's that is no JSON text with JSON-RPC's
+parse error, whether or not its table ended (`Peer.lateParser`). -/
+@[expose]
+def Peer.Machine.lateParser (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.lateParser P.step }
+
 end Table
 
 /-! ## What serve shows of a screen -/
@@ -3815,11 +3860,11 @@ screen's updates; of the logs `Sc.push` keeps; of what linger, as a remote host'
 (`RemoteClient`), relays of a host's attach (`R.relay`) and the params it writes for keys
 (`R.keys`); of a table's grids, which `Sc.grid` gives of terminals whose columns `colCount` counts,
 of the runs `Sc.runs` draws of a row, where `utf8s` writes scalars in UTF-8 and `trim` drops
-trailing blanks, and of the frames `Sc.frames` gives; and of serve-table 1's peer,
-whose start for a session's name is `peerStart`, whose states read as `peerReadOnly`,
-`peerVersion` and `peerEnded`, which reads the pane's controls as `reader` reads them and whose
-transition is `peerStep`. A live terminal's screen is a line per row, each with the row's text as
-`capture` prints it and compact spans that expand to its pens, then its cursor and its clean
+trailing blanks, and of the frames `Sc.frames` gives; and of serve-table 1's peer, `P`
+(`Table.Peer.Machine`), whose start for a session's name is `P.start`, whose states read as
+`P.readOnly`, `P.version` and `P.ended`, which reads the pane's controls as `P.reader` reads them
+and whose transition is `P.step`. A live terminal's screen is a line per row, each with the row's
+text as `capture` prints it and compact spans that expand to its pens, then its cursor and its clean
 title, so that its lines' text is what `capture` prints, and one renderer draws its table's grids
 (`Table.OneRenderer`). At every state a connection holds (`Reached`) once its handshake made it
 ready, a history's log counts what it drops (`HistoryLog`), an attach's stream is exact
@@ -3834,7 +3879,7 @@ costs no queue. A remote attach is relayed exactly (`Remote.Relays`); a table's 
 serve-table 1's peer (`Table.Peer.Projects`); and a log keeps its last entries, at most its cap,
 and counts the ones before them that it dropped. -/
 @[expose]
-def SubscriptionsExact {V σ π : Type} (live : V → Prop) (screenText : V → List UInt8)
+def SubscriptionsExact {V σ : Type} (live : V → Prop) (screenText : V → List UInt8)
     (rowCount : V → Nat) (getRow : V → Nat → Terminal.Vt.Row) (cursorPos : V → Nat × Nat)
     (getModes : V → Terminal.Vt.Modes) (windowTitle : V → String) (textChar : Char → Char)
     (rowText : Terminal.Vt.Row → List UInt8) (init : σ) (phase : σ → Phase)
@@ -3843,10 +3888,7 @@ def SubscriptionsExact {V σ π : Type} (live : V → Prop) (screenText : V → 
     (Sc : Screener V)
     (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
     (R : RemoteClient) (colCount : V → Nat) (utf8s : List Char → List UInt8)
-    (trim : List Char → List Char) (peerStart : String → Bool → π × List Table.Peer.Effect)
-    (peerReadOnly : π → Bool) (peerVersion : π → Nat) (peerEnded : π → Bool)
-    (reader : FromValue Table.Peer.Control)
-    (peerStep : π → Table.Peer.Event → π × List Table.Peer.Effect) : Prop :=
+    (trim : List Char → List Char) (P : Table.Peer.Machine) : Prop :=
   (∀ (v : V) (row : Terminal.Vt.Row),
       live v →
         ((Sc.render v).lines.map fun line => line.text ++ [0x0A]).flatten = screenText v ∧
@@ -3900,7 +3942,7 @@ def SubscriptionsExact {V σ π : Type} (live : V → Prop) (screenText : V → 
                         told (step s (.sampled rows)).1 = some was ∧
                         latest (step s (.sampled rows)).1 = some rows) ∧
     (∀ id stream typed, Remote.Relays R.relay R.keys id stream typed) ∧
-    Table.Peer.Projects peerStart peerReadOnly peerVersion peerEnded reader peerStep ∧
+    Table.Peer.Projects P.start P.readOnly P.version P.ended P.reader P.step ∧
     ∀ {α : Type} (cap : Nat) (entries : List α),
       (entries.foldl (Sc.push cap) {}).tail = entries.drop (entries.length - cap) ∧
         (entries.foldl (Sc.push cap) {}).dropped = entries.length - cap ∧

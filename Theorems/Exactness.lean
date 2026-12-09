@@ -345,9 +345,7 @@ theorem subscriptions_exact :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step :=
+      App.Serve.peer :=
   App.Serve.subscriptions_exact_holds
 
 theorem subscriptions_exact_rejects_untrimmed :
@@ -356,10 +354,7 @@ theorem subscriptions_exact_rejects_untrimmed :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
       App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
-      App.Serve.json App.cli (App.Serve.Screener.untrimmed App.Serve.screen (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow)) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.Table.Peer.start
-      App.Serve.Table.Peer.State.readOnly App.Serve.Table.Peer.State.version
-      App.Serve.Table.Peer.State.ended App.Serve.Table.Peer.Control.reader
-      App.Serve.Table.Peer.step := by
+      App.Serve.json App.cli (App.Serve.Screener.untrimmed App.Serve.screen (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow)) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a renderer that keeps a fresh cell's trailing blank prints it, where `capture` prints nothing
   have := (h.1 (Vt.Vt.init 1 1) #[] (.init 1 1)).1
@@ -375,9 +370,7 @@ theorem subscriptions_exact_rejects_uncounted :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching (App.Serve.uncounted App.Serve.step) App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   -- a connection that forgets how many lines a history's first look dropped reads no gap there
   have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.historyLine])
@@ -400,10 +393,7 @@ theorem subscriptions_exact_rejects_unpainted :
       Render.rowText App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching (App.Serve.unpainted App.Serve.State.watching App.Serve.step)
-      App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.Table.Peer.start
-      App.Serve.Table.Peer.State.readOnly App.Serve.Table.Peer.State.version
-      App.Serve.Table.Peer.State.ended App.Serve.Table.Peer.Control.reader
-      App.Serve.Table.Peer.step := by
+      App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a stream that drops its first read's bytes, which open the repaint, leaves its subscriber
   -- waiting for none of them
@@ -437,9 +427,7 @@ theorem subscriptions_exact_rejects_unframed :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.unframed App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   -- a screen read as its bytes, unframed, is read as frames: the bytes of an input frame leave
   -- nothing waiting for the subscriber, where the screen should
@@ -469,9 +457,7 @@ theorem subscriptions_exact_rejects_done_anyway :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json (App.Cli.doneAnyway App.cli) App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   -- the last update of an attach that found no session says `notFound`, not `done`
   have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) []])
@@ -495,9 +481,7 @@ theorem subscriptions_exact_rejects_every_line :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.everyLine App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   -- an update of every line sends a line the subscriber holds already
   have held := h.2.2.1 App.Serve.cleanHandshake
@@ -517,9 +501,7 @@ theorem subscriptions_exact_rejects_first_change :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.firstChange App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   -- an update of the first changed line alone leaves the second as the subscriber held it
   have held := h.2.2.1 App.Serve.cleanHandshake
@@ -543,9 +525,7 @@ theorem subscriptions_exact_rejects_chatty :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching (App.Serve.chatty App.Serve.step) App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   -- with nothing changed, a free writer would still send an update
   have held :=
@@ -564,9 +544,7 @@ theorem subscriptions_exact_rejects_queued :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching (App.Serve.queued App.Serve.step) App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   -- a listing would be queued as an update as it comes
   have held :=
@@ -586,9 +564,7 @@ theorem subscriptions_exact_rejects_keep_all :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.keepAll App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   -- a log that keeps every entry keeps one past a cap of none
   have := (h.2.2.2.2.2 (α := Unit) 0 [()]).1
@@ -602,9 +578,7 @@ theorem subscriptions_exact_rejects_undecoded :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli App.Serve.screen Session.wire.feed (App.Serve.RemoteClient.undecoded App.Serve.remote) Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   exact App.Serve.Remote.relays_rejects_undecoded h.2.2.2.1
 
@@ -615,9 +589,7 @@ theorem subscriptions_exact_rejects_unmarked :
       Render.rowText App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.unmarked App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a marked cell's runs drop its mark
   exact App.Serve.Table.rejects_unmarked h.2.1
@@ -629,9 +601,7 @@ theorem subscriptions_exact_rejects_spelled_shadow :
       Render.rowText App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.spelledShadow App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a wide character's right half is spelled with the blank it holds
   exact App.Serve.Table.rejects_spelledShadow h.2.1
@@ -644,9 +614,7 @@ theorem subscriptions_exact_rejects_every_row :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.everyRow App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   -- a frame of every row carries one the subscriber holds already
   have held := h.2.2.1 App.Serve.cleanHandshake
@@ -661,9 +629,7 @@ theorem subscriptions_exact_rejects_first_row :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.firstRow App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   -- a frame of the first changed row alone leaves the second as the subscriber held it
   have held := h.2.2.1 App.Serve.cleanHandshake
@@ -678,9 +644,7 @@ theorem subscriptions_exact_rejects_kept_rows :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.keepsRows App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   -- a frame of another size that keeps the grid's rows leaves a row of the new size blank
   have held := h.2.2.1 App.Serve.cleanHandshake
@@ -696,9 +660,7 @@ theorem subscriptions_exact_rejects_gridless :
       App.Serve.State.watching (App.Serve.Table.gridless App.Serve.step) App.Serve.json
       App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   -- a table its session left answers its request with no frame of the grid the program left
   have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.tableLine])
@@ -716,9 +678,7 @@ theorem subscriptions_exact_rejects_unrelayed :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching (App.Serve.unrelayed App.Serve.step) App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   -- a writable attach's keys are answered `done` and never reach its session
   have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) []])
@@ -738,9 +698,7 @@ theorem subscriptions_exact_rejects_types_always :
       App.Serve.State.watching (App.Serve.typesAlways App.Serve.step) App.Serve.json
       App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader App.Serve.Table.Peer.step := by
+      App.Serve.peer := by
   intro h
   -- a read-only attach's keys reach its session though they are refused
   have held :=
@@ -760,10 +718,7 @@ theorem subscriptions_exact_rejects_frames_first :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      (App.Serve.Table.Peer.framesFirst App.Serve.Table.Peer.start)
-      App.Serve.Table.Peer.State.readOnly App.Serve.Table.Peer.State.version
-      App.Serve.Table.Peer.State.ended App.Serve.Table.Peer.Control.reader
-      App.Serve.Table.Peer.step := by
+      (App.Serve.Table.Peer.Machine.framesFirst App.Serve.peer) := by
   intro h
   -- its first line is a frame, not the hello
   exact App.Serve.Table.Peer.rejects_framesFirst h.2.2.2.2.1
@@ -776,10 +731,7 @@ theorem subscriptions_exact_rejects_typist :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader
-      (App.Serve.Table.Peer.typist App.Serve.Table.Peer.step) := by
+      (App.Serve.Table.Peer.Machine.typist App.Serve.peer) := by
   intro h
   -- a read-only peer hands `serve` the keys of a `ui/input` it refuses
   exact App.Serve.Table.Peer.rejects_typist h.2.2.2.2.1
@@ -792,10 +744,7 @@ theorem subscriptions_exact_rejects_eager :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader
-      (App.Serve.Table.Peer.eager App.Serve.Table.Peer.step) := by
+      (App.Serve.Table.Peer.Machine.eager App.Serve.peer) := by
   intro h
   -- a writable peer answers `ui/input` before `serve` took its keys
   exact App.Serve.Table.Peer.rejects_eager h.2.2.2.2.1
@@ -808,10 +757,7 @@ theorem subscriptions_exact_rejects_late_parser :
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks
-      App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
-      App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
-      App.Serve.Table.Peer.Control.reader
-      (App.Serve.Table.Peer.lateParser App.Serve.Table.Peer.step) := by
+      (App.Serve.Table.Peer.Machine.lateParser App.Serve.peer) := by
   intro h
   -- a peer whose table ended answers a line of the pane's
   exact App.Serve.Table.Peer.rejects_lateParser h.2.2.2.2.1

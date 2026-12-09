@@ -35,7 +35,7 @@ public section
 namespace Linger.App.Serve
 
 open ExactJSON (Value)
-variable {V σ π : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCount : V → Nat}
+variable {V σ : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCount : V → Nat}
   {getRow : V → Nat → Terminal.Vt.Row} {cursorPos : V → Nat × Nat}
   {getModes : V → Terminal.Vt.Modes} {windowTitle : V → String} {textChar : Char → Char}
   {rowText : Terminal.Vt.Row → List UInt8} {init : σ} {phase : σ → Phase}
@@ -44,10 +44,7 @@ variable {V σ π : Type} {live : V → Prop} {screenText : V → List UInt8} {r
   {Sc : Screener V}
   {feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg}
   {R : RemoteClient} {colCount : V → Nat} {utf8s : List Char → List UInt8}
-  {trim : List Char → List Char} {peerStart : String → Bool → π × List Table.Peer.Effect}
-  {peerReadOnly : π → Bool} {peerVersion : π → Nat} {peerEnded : π → Bool}
-  {reader : ExactJSON.FromValue Table.Peer.Control}
-  {peerStep : π → Table.Peer.Event → π × List Table.Peer.Effect}
+  {trim : List Char → List Char} {P : Table.Peer.Machine}
 
 /-- **`one_renderer`, which `subscriptions_exact` replaced**: of any parts whose subscriptions are
 exact, a live terminal's screen is a line per row, each with the row's text as `capture` prints it
@@ -57,7 +54,7 @@ theorem SubscriptionsExact.one_renderer
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText init phase subscription told latest watching step J C Sc feed R colCount utf8s trim
-        peerStart peerReadOnly peerVersion peerEnded reader peerStep)
+        P)
     (v : V) (row : Terminal.Vt.Row) (hv : live v) :
     ((Sc.render v).lines.map fun line => line.text ++ [0x0A]).flatten = screenText v ∧
       (Sc.render v).lines = (List.range (rowCount v)).map (fun y => Sc.line (getRow v y)) ∧
@@ -74,7 +71,7 @@ theorem SubscriptionsExact.history_log_exact
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText init phase subscription told latest watching step J C Sc feed R colCount utf8s trim
-        peerStart peerReadOnly peerVersion peerEnded reader peerStep)
+        P)
     (evs : List Event) (version : String) (id : Id) (pending left : Log Line) (screen : Screen)
     (ready : phase (reach init step evs) = .ready version) :
     HistoryLog watching step J.result (reach init step evs) id pending screen left :=
@@ -87,7 +84,7 @@ theorem SubscriptionsExact.serve_attach_exact
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText init phase subscription told latest watching step J C Sc feed R colCount utf8s trim
-        peerStart peerReadOnly peerVersion peerEnded reader peerStep)
+        P)
     (evs : List Event) (version : String) (id : Id) (dec : Session.Wire.Decoder)
     (pending bytes screen : List UInt8) (found : Api.Found) (said : Log String)
     (ready : phase (reach init step evs) = .ready version) :
@@ -102,7 +99,7 @@ theorem SubscriptionsExact.screen_table_exact
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText init phase subscription told latest watching step J C Sc feed R colCount utf8s trim
-        peerStart peerReadOnly peerVersion peerEnded reader peerStep)
+        P)
     (evs : List Event) (version : String) (id : Id) (was now screen : Screen) (left : Log Line)
     (ready : phase (reach init step evs) = .ready version) :
     ScreenTable watching step J.result Sc.changes (reach init step evs) id was now screen left :=
@@ -116,7 +113,7 @@ theorem SubscriptionsExact.changed_exactly
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText init phase subscription told latest watching step J C Sc feed R colCount utf8s trim
-        peerStart peerReadOnly peerVersion peerEnded reader peerStep)
+        P)
     (evs : List Event) (version : String) (id : Id) (was now : List Record)
     (ready : phase (reach init step evs) = .ready version)
     (subscribed : subscription (reach init step evs) = some id)
@@ -138,7 +135,7 @@ theorem SubscriptionsExact.remote_attach_exact
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText init phase subscription told latest watching step J C Sc feed R colCount utf8s trim
-        peerStart peerReadOnly peerVersion peerEnded reader peerStep)
+        P)
     (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8) :
     Remote.Relays R.relay R.keys id stream typed := h.2.2.2.1 id stream typed
 
@@ -149,8 +146,8 @@ every frame of a live terminal's grid is one serve-table 1 admits. -/
 theorem SubscriptionsExact.table_one_renderer
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText init phase subscription told latest watching step J C Sc feed R colCount utf8s trim peerStart peerReadOnly
-        peerVersion peerEnded reader peerStep) :
+        rowText init phase subscription told latest watching step J C Sc feed R colCount utf8s
+        trim P) :
     Table.OneRenderer live rowCount colCount getRow utf8s trim rowText Sc.render Sc.runs Sc.grid Sc.frames :=
   h.2.1
 
@@ -160,8 +157,8 @@ numbered frames. -/
 theorem SubscriptionsExact.table_follows
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText init phase subscription told latest watching step J C Sc feed R colCount utf8s trim peerStart peerReadOnly
-        peerVersion peerEnded reader peerStep)
+        rowText init phase subscription told latest watching step J C Sc feed R colCount utf8s
+        trim P)
     (evs : List Event) (version : String) (ready : phase (reach init step evs) = .ready version) :
     TableFollows watching step J.result C.answer C.code Sc.frames (reach init step evs) :=
   (h.2.2.1 evs version ready).2.2.2.1
@@ -172,8 +169,8 @@ happened. -/
 theorem SubscriptionsExact.controls_reach
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText init phase subscription told latest watching step J C Sc feed R colCount utf8s trim peerStart peerReadOnly
-        peerVersion peerEnded reader peerStep)
+        rowText init phase subscription told latest watching step J C Sc feed R colCount utf8s
+        trim P)
     (evs : List Event) (version : String) (ready : phase (reach init step evs) = .ready version) :
     ControlsReach watching step J.result (reach init step evs) :=
   (h.2.2.1 evs version ready).2.2.2.2.1
@@ -183,9 +180,9 @@ are exact, a table's projection is serve-table 1's peer. -/
 theorem SubscriptionsExact.table_controls
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText init phase subscription told latest watching step J C Sc feed R colCount utf8s trim peerStart peerReadOnly
-        peerVersion peerEnded reader peerStep) :
-    Table.Peer.Projects peerStart peerReadOnly peerVersion peerEnded reader peerStep := h.2.2.2.2.1
+        rowText init phase subscription told latest watching step J C Sc feed R colCount utf8s
+        trim P) :
+    Table.Peer.Projects P.start P.readOnly P.version P.ended P.reader P.step := h.2.2.2.2.1
 
 end Linger.App.Serve
 
@@ -280,9 +277,7 @@ theorem subscriptions_exact_holds :
       Terminal.Vt.Vt.cursorPos Terminal.Vt.Vt.getModes Terminal.Vt.Vt.windowTitle
       Terminal.Render.textChar Terminal.Render.rowText State.init State.phase State.subscription
       State.told State.latest State.watching step json cli screen Session.Wire.Decoder.feed remote
-      Terminal.Vt.Vt.colCount Terminal.Render.utf8s Terminal.Render.dropTrailingBlanks
-      Table.Peer.start Table.Peer.State.readOnly Table.Peer.State.version Table.Peer.State.ended
-      Table.Peer.Control.reader Table.Peer.step := by
+      Terminal.Vt.Vt.colCount Terminal.Render.utf8s Terminal.Render.dropTrailingBlanks peer := by
   rw [SubscriptionsExact, cli_answer, cli_code, json_result, screen_render, screen_line,
     screen_paint, screen_changes, screen_runs, screen_grid, screen_frames, remote_relay, remote_keys]
   exact

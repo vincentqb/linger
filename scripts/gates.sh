@@ -932,8 +932,8 @@ flat_has "$cli_code" "$tie" \
 # conversing as an attach does and, once the session ended, waiting for its mirror's last look and
 # then parting with the screen the program left (`Watched.final`), so that output that came with
 # the ending is in the last frame and a table that ends as it opens still ends after a frame; and
-# `serve-table` writes only the lines its peer's step gives (`Table.Peer.step`, `table_controls`),
-# the hello first, and hands its machine only the asks the step gives.
+# `serve-table` writes only the lines its peer's step gives (`Serve.peer`, `table_controls`), the
+# hello first, and hands its machine only the asks the step gives, until the peer's table ended.
 tie='private def finalScreen [(]s : Names[.]Ref[)] : IO [(]Option Terminal[.]Vt[.]Vt[)] := do let file ← try Resume[.]readFinal s[.]id catch _ => pure none match Linger[.]App[.]client[.]recover false file with [|] [.]resume ck => return some ck[.]vt [|] _ => return none'
 flat_has "$cli_code" "$tie" \
   || fail "a table parts with a screen other than the name's final screen, which an ending daemon writes before it tells anyone, such as a checkpoint it deletes after: $tie"
@@ -946,15 +946,16 @@ for tie in \
   'discard <[|] stepShared [(][.]parted id last[)]' \
   'if method = "session/table" then followTable env conn wake id request return' \
   '[{] attach := fun _ fd mode mirror => tableOn conn wake id opened gate fd mode mirror view := fun _ vt hold => tableShow conn wake id opened vt hold grids := some fun grid => gate[.]atomically do if [(]← get[)][.]1 then tableLook conn wake id opened grid else set [(]false, some grid[)] [}]' \
-  'let [(]state, started[)] := Table[.]Peer[.]start target readOnly' \
+  'let [(]state, started[)] := Linger[.]App[.]Serve[.]peer[.]start target readOnly' \
   'let tell [(]effects : List Table[.]Peer[.]Effect[)] : Std[.]AtomicT Table[.]Peer[.]State IO Unit := do for line in Table[.]Peer[.]writes effects do if ![(]← lost[.]get[)] then try emit line catch _ => lost[.]set true wakeLoop' \
   'peer[.]atomically [(]tell started[)] let m ← Machine[.]start fun out => do' \
-  'let before ← get let [(]next, effects[)] := Table[.]Peer[.]step before [(][.]serve out[)] set next tell effects return next[.]opened != before[.]opened [|][|] next[.]ended != before[.]ended if wakes then wakeLoop' \
+  'let before ← get let [(]next, effects[)] := Linger[.]App[.]Serve[.]peer[.]step before [(][.]serve out[)] set next tell effects return next[.]opened != before[.]opened [|][|] Linger[.]App[.]Serve[.]peer[.]ended next != Linger[.]App[.]Serve[.]peer[.]ended before if wakes then wakeLoop' \
   'for line in Table[.]Peer[.]asks started do m[.]hear env [(][.]ok line[)]' \
-  'let now ← peer[.]atomically get if now[.]ended [|][|] [(]← lost[.]get[)] [|][|] [(]← m[.]broken[)] then break' \
+  'let now ← peer[.]atomically get if Linger[.]App[.]Serve[.]peer[.]ended now [|][|] [(]← lost[.]get[)] [|][|] [(]← m[.]broken[)] then break' \
   'let fds := if now[.]opened then #[[]woken, stdoutFd, stdinFd[]] else #[[]woken, stdoutFd[]] let revents ← poll fds [(]if now[.]opened then #[[]POLLIN, 0, POLLIN[]] else #[[]POLLIN, 0[]][)] [(]-1[)]' \
   'if [(]revents[[]1[]][?][.]getD 0[)] &&& [(]POLLERR [|][|][|] POLLHUP[)] != 0 then lost[.]set true break if now[.]opened && [(]revents[[]2[]][?][.]getD 0[)] != 0 then match ← read stdinFd 65536 with' \
-  'let [(]next, effects[)] := Table[.]Peer[.]step [(]← get[)] [(][.]pane line[.]read[)] set next tell effects return Table[.]Peer[.]asks effects'; do
+  'let [(]next, effects[)] := Linger[.]App[.]Serve[.]peer[.]step [(]← get[)] [(][.]pane line[.]read[)] set next tell effects return Table[.]Peer[.]asks effects' \
+  'let last ← peer[.]atomically get if !Linger[.]App[.]Serve[.]peer[.]ended last then'; do
   flat_has "$serve_code" "$tie" \
     || fail "a table looks other than through the one renderer, or serve-table writes other than its peer's step gives: $tie"
 done
@@ -1377,11 +1378,12 @@ ip_imports="$(module_imports '*.lean' ':!*/WorldCode/Checks.lean' | awk -F: "$IM
 { ! code_grep '(^|[^[:alnum:]_])(Serve[.](readLine|result|records)|Method[.]reader|Call[.]request[?])([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   && ! code_grep '([(]|:=|<[|]|[|]>|←)[[:space:]]*(readLine|result|records)[[:space:]]+[[:alnum:]_(]' 'Linger/App/WorldCode/Serve.lean'; } \
   || fail "a runtime shell calls a part of serve's JSON by its name: call it through Linger.App.Serve.json"
-# The runtime calls the remote client's parts through `Serve.remote` and the screens' through
-# `Serve.screen`, by no part's name, nor `paint` bare, which two shells' namespaces reach.
-{ ! code_grep '(^|[^[:alnum:]_])(Remote[.](call|heard|found|said|rows|relay|keys)|Screen[.](render|changes)|Line[.]of|Log[.]push|Table[.](row|render|changes)|Serve[.]paint)([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+# The runtime calls the remote client's parts through `Serve.remote`, the screens' through
+# `Serve.screen` and the peer's through `Serve.peer`, by no part's name, nor `paint` bare, which two
+# shells' namespaces reach.
+{ ! code_grep '(^|[^[:alnum:]_])(Remote[.](call|heard|found|said|rows|relay|keys)|Screen[.](render|changes)|Line[.]of|Log[.]push|Table[.](row|render|changes)|Serve[.]paint|Peer[.](start|step|State[.](readOnly|version|ended)|Control[.]reader))([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   && ! code_grep '([(]|:=|<[|]|[|]>|←)[[:space:]]*paint[[:space:]]+[[:alnum:]_(]' 'Linger/App/WorldCode/Serve.lean' 'Linger/App/WorldCode/Remote.lean'; } \
-  || fail "a runtime shell calls a part of the remote client or of serve's screens by its name: call it through Linger.App.Serve.remote or Linger.App.Serve.screen"
+  || fail "a runtime shell calls a part of the remote client, of serve's screens or of serve-table's peer by its name: call it through Linger.App.Serve.remote, Linger.App.Serve.screen or Linger.App.Serve.peer"
 
 # The cursor proofs describe pure values. These ties keep the runtime on the
 # captured snapshot, bounded advances and shared byte allowance. The delivery

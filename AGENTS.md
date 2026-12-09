@@ -99,9 +99,10 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   line, renders their replies; `WorldCode/Main.lean` holds `main`; `CoreCode/Serve.lean` and
   `CoreCode/Codec.lean` hold `linger serve`'s JSON-RPC connection and its messages' codecs, with
   what it reads and writes as JSON, one bundle, `Linger.App.Serve.json`, of the spec's
-  `Serve.Json` (`CoreCode/Json.lean`), and what it shows of a screen, one bundle,
+  `Serve.Json` (`CoreCode/Json.lean`), what it shows of a screen, one bundle,
   `Linger.App.Serve.screen`, of the spec's `Serve.Screener` (`CoreCode/Screener.lean`), and
-  `WorldCode/Serve.lean` its executor.
+  serve-table 1's peer, one bundle, `Linger.App.Serve.peer`, of the spec's
+  `Serve.Table.Peer.Machine` (`CoreCode/Peer.lean`), and `WorldCode/Serve.lean` its executor.
 - `Challenge.lean`: the program parts headline theorems name, declared as holes, and the
   headline theorems and their kills, stated with `sorry`. It imports only `CoreSpec` and
   `WorldSpec` modules and the packages' modules, and the build writes `comparator.json` from it

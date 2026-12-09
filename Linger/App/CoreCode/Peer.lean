@@ -1,8 +1,8 @@
 module
 
 public import Linger.App.CoreSpec
+public import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Base64
-import Linger.App.CoreCode.Codec
 import Linger.Os.CoreCode.Answer
 
 public section
@@ -233,3 +233,21 @@ def Peer.step (s : Peer.State) (ev : Peer.Event) : Peer.State × List Peer.Effec
     | .serve message => Peer.told s message
 
 end Linger.App.Serve.Table
+
+namespace Linger.App.Serve
+
+/-- serve-table 1's peer, the bundle `subscriptions_exact` states: its states are `Peer.State`,
+and each other field is the function of its name, which the pure code calls by that name and the
+`WorldCode` modules through the bundle; exposed, as the queue is, so that a `WorldCode` module
+reads a state the bundle gives as a `Peer.State`. -/
+@[expose]
+def peer : Table.Peer.Machine where
+  State := Table.Peer.State
+  start := Table.Peer.start
+  readOnly := Table.Peer.State.readOnly
+  version := Table.Peer.State.version
+  ended := Table.Peer.State.ended
+  reader := Table.Peer.Control.reader
+  step := Table.Peer.step
+
+end Linger.App.Serve
