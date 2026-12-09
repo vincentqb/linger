@@ -468,7 +468,7 @@ import_closure Linger/Selector/CoreCode/Fetch.lean 'public import Linger.Selecto
 import_closure Linger/Selector/CoreSpec.lean 'public import Linger.Display.CoreSpec;public import Linger.Target.CoreSpec;'
 import_closure packages/fuzzy/Fuzzy/CoreCode.lean 'public import Fuzzy.CoreSpec;'
 import_closure packages/fuzzy/Fuzzy/CoreSpec.lean ''
-import_closure Linger/Selector/CoreCode/Picker.lean 'import Input.CoreCode;public import Linger.Selector.CoreSpec;import Fuzzy.CoreCode;import Linger.Target.CoreCode.Name;import Linger.Display.CoreCode.Listing;public import Linger.Display.CoreSpec;import Linger.Target.CoreCode.Remote;import Terminal.CoreCode.Vt;import Terminal.CoreCode.Render;import Linger.Display.CoreCode.View;import ExactJSON.Codec;'
+import_closure Linger/Selector/CoreCode/Picker.lean 'import Input.CoreCode;public import Linger.Selector.CoreSpec;import Fuzzy.CoreCode;import Linger.Target.CoreCode.Name;import Linger.Display.CoreCode.Listing;public import Linger.Display.CoreSpec;import Linger.Target.CoreCode.Remote;import Terminal.CoreCode.Vt;import Terminal.CoreCode.Render;import Linger.Display.CoreCode.View;import ExactJSON.Codec;public import Linger.Selector.CoreCode.Fetch;'
 import_closure Linger/Display/CoreCode/View.lean 'public import Linger.Display.CoreSpec;import Linger.Display.CoreCode.Status;'
 import_closure Linger/Display/CoreSpec.lean 'public import Terminal.CoreSpec;public import ExactJSON.Value;'
 import_closure Linger/Display/CoreCode/Status.lean 'public import Linger.Display.CoreSpec;'
@@ -539,6 +539,13 @@ printf '%s\n' "$listing_code" | CG_RE='(^|[[:space:]])def listing : Listings whe
 importer_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Import/CoreCode/Resurrect.lean)"
 printf '%s\n' "$importer_code" | CG_RE='(^|[[:space:]])def impl : Importer Terminal[.]Vt[.]Vt where listed := Resurrect[.]listed adopt := Resurrect[.]adopt dismiss := Resurrect[.]dismiss dismissal := Resurrect[.]dismissal captureLimit := Resurrect[.]captureLimit captureBytes := Resurrect[.]captureBytes checkpoint := Resurrect[.]checkpoint[[:space:]]+end Linger[.]Import([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "a field of Linger.Import.impl, the import the headlines state, is not the import module's function of its name"
+# The chooser is one bundle, `Linger.Selector.impl`, the chooser `chooser_explicit`,
+# `writes_clean`, `views_stable` and `listing_exact` state: each field is the picker's function of
+# its name, so that the pure code that calls one by its name runs the field they state, as the
+# chooser's runtime, which the ties below pin to the bundle, does.
+selector_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Selector/CoreCode/Picker.lean)"
+printf '%s\n' "$selector_code" | CG_RE='(^|[[:space:]])def impl : Machine where step := Picker[.]step enter := Picker[.]enter relist := Picker[.]relist matchCount := Picker[.]matchCount frame := Picker[.]frame frameRows := Picker[.]frameRows update := Picker[.]update fetch := Picker[.]fetch enterAnsi := Picker[.]enterAnsi exitAnsi := Picker[.]exitAnsi parseSnapshot := Picker[.]parseSnapshot row := Picker[.]Snapshot[.]row[[:space:]]+end Linger[.]Selector([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a field of Linger.Selector.impl, the chooser the headlines state, is not the picker's function of its name"
 # What a session's daemon listens on is spelled in the os package's endpoints alone.
 import_closure Linger/Session/CoreCode/Sockets.lean 'public import Os.CoreSpec;'
 # The answers every command gives sit in the bottom layer and depend on nothing above it.
@@ -561,7 +568,7 @@ shell_all="$(module_imports '*.lean' | awk -F: "$IMPORT_AWK"'
 import_closure packages/os/Os/WorldCode/Command.lean 'import Os.WorldCode;'
 import_closure Linger/Import/WorldCode.lean 'public import Linger.Os.CoreSpec;public import Linger.Session.CoreSpec;import Linger.Import.CoreCode.Resurrect;import Linger.Os.CoreCode.Env;import Linger.Session.CoreCode.Checkpoint;import Os.WorldCode;import Linger.Display.CoreCode.View;import Linger.Session.WorldCode.Paths;import Linger.Session.WorldCode.Names;import Linger.Session.WorldCode.Resume;import Linger.Session.WorldCode.Record;import Linger.Session.WorldCode.Inventory;import Os.WorldCode.Command;import Std.Async.System;'
 import_closure Linger/Selector/WorldCode.lean \
-  'public import Linger.Selector.CoreSpec;public import Linger.Os.CoreSpec;import Linger.Os.CoreCode.Answer;import Linger.Selector.CoreCode.Picker;import Os.WorldCode;import Terminal.CoreCode.Title;import Os.WorldCode.Command;import Linger.Display.CoreCode.Listing;import Std.Data.HashMap.Basic;import Linger.Display.CoreCode.Status;import Linger.Selector.CoreCode.Key;import Linger.Selector.CoreCode.Fetch;import Input.CoreCode;import Linger.Os.CoreCode.Env;'
+  'public import Linger.Selector.CoreSpec;public import Linger.Os.CoreSpec;import Linger.Os.CoreCode.Answer;import Linger.Selector.CoreCode.Picker;import Os.WorldCode;import Terminal.CoreCode.Title;import Os.WorldCode.Command;import Linger.Display.CoreCode.Listing;import Std.Data.HashMap.Basic;import Linger.Display.CoreCode.Status;import Linger.Selector.CoreCode.Key;import Input.CoreCode;import Linger.Os.CoreCode.Env;'
 import_closure Linger/App/WorldCode/Main.lean \
   'import Linger.Os.CoreCode.Answer;import Linger.App.WorldCode;import Linger.App.WorldCode.Serve;import Linger.App.CoreCode.Entry;import Linger.Selector.WorldCode;import Linger.Import.WorldCode;import Linger.Session.WorldCode.Names;import Os.WorldCode;'
 # `lean_lib Linger` builds the umbrella's closure, so this list is what `./lake build`
@@ -801,7 +808,8 @@ done
 
 # Selector and decoder proofs concern pure values. Tie each IO consumer to the
 # proved function, build attach argv with `--` before its target (names_round_trip) and retain an
-# immutable poll snapshot. A native visit queries remote hosts only when Picker.fetch, fed every
+# immutable poll snapshot. A native visit queries remote hosts only when the chooser's fetch
+# (`Linger.Selector.impl`), fed every
 # key and every listing it starts, says remote rows are due (views_stable): when it opens,
 # and at once after the refresh key, which also clears and redraws the screen: the next paint is a
 # whole frame, as after a resize. Its other listings list local rows alone and keep the last full
@@ -810,20 +818,20 @@ done
 # no timer of its own repaints it.
 # Linger.App.Suites.Manager drives the terminal lifetime, failure paths, cadence and handoff itself.
 for tie in \
-  'let listed ← IO[.]ofExcept [(]Linger[.]Selector[.]Picker[.]parseSnapshot result[.]stdout[)]' \
+  'let listed ← IO[.]ofExcept [(]Linger[.]Selector[.]impl[.]parseSnapshot result[.]stdout[)]' \
   'let incoming := if full then listed else listed[.]withRemote lastFull' \
   'let mut state := Linger[.]Selector[.]Picker[.]init [[]] !readOnly' \
   'let mut decoder := Input[.]init' \
   'let mut remoteDue := true' \
-  'remoteDue := Linger[.]Selector[.]Picker[.]fetch remoteDue [(][.]key key[)]' \
+  'remoteDue := Linger[.]Selector[.]impl[.]fetch remoteDue [(][.]key key[)]' \
   'full := remoteDue' \
-  'remoteDue := Linger[.]Selector[.]Picker[.]fetch remoteDue [.]list' \
+  'remoteDue := Linger[.]Selector[.]impl[.]fetch remoteDue [.]list' \
   'let fds := #[[]stdinFd[]]' \
   'let events := #[[]POLLIN[]]' \
   'let ready ← poll fds events 50' \
-  'writeAll stdoutFd [(]ByteArray[.]mk Linger[.]Selector[.]Picker[.]enterAnsi[.]toArray[)]' \
+  'writeAll stdoutFd [(]ByteArray[.]mk Linger[.]Selector[.]impl[.]enterAnsi[.]toArray[)]' \
   'writeAll stdoutFd [(]ByteArray[.]mk [(]Terminal[.]Title[.]ansi "linger"[)][.]toArray[)]' \
-  'writeAll stdoutFd [(]ByteArray[.]mk Linger[.]Selector[.]Picker[.]exitAnsi[.]toArray[)]' \
+  'writeAll stdoutFd [(]ByteArray[.]mk Linger[.]Selector[.]impl[.]exitAnsi[.]toArray[)]' \
   'writeAll stdoutFd [(]ByteArray[.]mk [(]Terminal[.]Title[.]ansi ""[)][.]toArray[)]' \
   'discard child[.]wait' \
   'let child ← IO[.]Process[.]spawn [{] cmd := executable, args := attachArgs target readOnly [}]'; do
@@ -839,11 +847,11 @@ picker_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Selector/WorldCode.lea
 # application binding before dispatch.
 for tie in \
   'for byte in bytes do let [(]next, emitted[)] := Input[.]feed decoder byte decoder := next keys := keys [+][+] [(]emitted[.]filterMap Linger[.]Selector[.]Key[.]ofInput[)][.]toArray else if Input[.]pending decoder && [(]← monotonicMs[)] - lastInput ≥ 150 then let [(]next, emitted[)] := Input[.]flush decoder decoder := next keys := [(]emitted[.]filterMap Linger[.]Selector[.]Key[.]ofInput[)][.]toArray for key in keys do' \
-  'let incomingStatuses := statusesOf incoming let ordered := Linger[.]Display[.]listing[.]sort [(]incomingStatuses[.]getD · default[)] incoming[.]candidates let next := if loaded then Linger[.]Selector[.]Picker[.]relist state sorting ordered incoming[.]descriptions else Linger[.]Selector[.]Picker[.]enter state left focus ordered incoming[.]descriptions let atHome := [(]incoming[.]atHome home[)][.]keepColumns [(]if loaded && !sorting then snapshot[.]layout else none[)] let now ← monotonicMs let age := fetched[.]map fun start => [(]now - start[)] / 1000 dirty := dirty [|][|] !loaded [|][|] next != state [|][|] atHome != snapshot [|][|] age != remoteAge state := next snapshot := atHome statuses := incomingStatuses remoteAge := age loaded := true nextListing := [(]← monotonicMs[)] [+] 1000' \
-  'while true do let current ← winsizeGet stdoutFd if dirty [|][|] current != size then let rows := Linger[.]Selector[.]Picker[.]frameRows state snapshot [(]statuses[.]getD · default[)] loaded withColor false remoteAge current[.]1[.]toNat current[.]2[.]toNat let frame := match shown with [|] some before => if current == size then Linger[.]Selector[.]Picker[.]update before rows else Linger[.]Selector[.]Picker[.]frame state snapshot [(]statuses[.]getD · default[)] loaded withColor false remoteAge current[.]1[.]toNat current[.]2[.]toNat [|] none => Linger[.]Selector[.]Picker[.]frame state snapshot [(]statuses[.]getD · default[)] loaded withColor false remoteAge current[.]1[.]toNat current[.]2[.]toNat if !frame[.]isEmpty then writeAll stdoutFd [(]ByteArray[.]mk frame[.]toArray[)] shown := some rows size := current dirty := false let ready ← poll fds events 50' \
-  'for key in keys do remoteDue := Linger[.]Selector[.]Picker[.]fetch remoteDue [(][.]key key[)] if key == [.]refresh then shown := none dirty := true state := Linger[.]Selector[.]Picker[.]relist state true [(]Linger[.]Display[.]listing[.]sort [(]statuses[.]getD · default[)] state[.]candidates[)] state[.]descriptions snapshot := snapshot[.]keepColumns none sortNext := true if !loaded && key == [.]accept then continue match Linger[.]Selector[.]Picker[.]step state key with [|] [.]stay next => dirty := dirty [|][|] next != state state := next [|] [.]attach target [|] [.]create target => return [.]attach target [{] snapshot with candidates := state[.]candidates [}] [|] [.]cancel => return [.]cancel if let some result[[:space:]]*← Os[.]Shell[.]Command[.]poll pending then' \
+  'let incomingStatuses := statusesOf incoming let ordered := Linger[.]Display[.]listing[.]sort [(]incomingStatuses[.]getD · default[)] incoming[.]candidates let next := if loaded then Linger[.]Selector[.]impl[.]relist state sorting ordered incoming[.]descriptions else Linger[.]Selector[.]impl[.]enter state left focus ordered incoming[.]descriptions let atHome := [(]incoming[.]atHome home[)][.]keepColumns [(]if loaded && !sorting then snapshot[.]layout else none[)] let now ← monotonicMs let age := fetched[.]map fun start => [(]now - start[)] / 1000 dirty := dirty [|][|] !loaded [|][|] next != state [|][|] atHome != snapshot [|][|] age != remoteAge state := next snapshot := atHome statuses := incomingStatuses remoteAge := age loaded := true nextListing := [(]← monotonicMs[)] [+] 1000' \
+  'while true do let current ← winsizeGet stdoutFd if dirty [|][|] current != size then let rows := Linger[.]Selector[.]impl[.]frameRows state snapshot [(]statuses[.]getD · default[)] loaded withColor false remoteAge current[.]1[.]toNat current[.]2[.]toNat let frame := match shown with [|] some before => if current == size then Linger[.]Selector[.]impl[.]update before rows else Linger[.]Selector[.]impl[.]frame state snapshot [(]statuses[.]getD · default[)] loaded withColor false remoteAge current[.]1[.]toNat current[.]2[.]toNat [|] none => Linger[.]Selector[.]impl[.]frame state snapshot [(]statuses[.]getD · default[)] loaded withColor false remoteAge current[.]1[.]toNat current[.]2[.]toNat if !frame[.]isEmpty then writeAll stdoutFd [(]ByteArray[.]mk frame[.]toArray[)] shown := some rows size := current dirty := false let ready ← poll fds events 50' \
+  'for key in keys do remoteDue := Linger[.]Selector[.]impl[.]fetch remoteDue [(][.]key key[)] if key == [.]refresh then shown := none dirty := true state := Linger[.]Selector[.]impl[.]relist state true [(]Linger[.]Display[.]listing[.]sort [(]statuses[.]getD · default[)] state[.]candidates[)] state[.]descriptions snapshot := snapshot[.]keepColumns none sortNext := true if !loaded && key == [.]accept then continue match Linger[.]Selector[.]impl[.]step state key with [|] [.]stay next => dirty := dirty [|][|] next != state state := next [|] [.]attach target [|] [.]create target => return [.]attach target [{] snapshot with candidates := state[.]candidates [}] [|] [.]cancel => return [.]cancel if let some result[[:space:]]*← Os[.]Shell[.]Command[.]poll pending then' \
   'if full then lastFull := listed fetched := some started let incoming := if full then listed else listed[.]withRemote lastFull' \
-  'nextListing := [(]← monotonicMs[)] [+] 1000 if [(]← pending[.]get[)][.]isNone && [(]remoteDue [|][|] [(]← monotonicMs[)] ≥ nextListing[)] then full := remoteDue remoteDue := Linger[.]Selector[.]Picker[.]fetch remoteDue [.]list let args := if full then fullArgs else #[[]"ls", "--porcelain"[]] started ← monotonicMs sorting := sortNext sortNext := false pending[.]set [(]some [(]← Os[.]Shell[.]Command[.]start executable args[)][)] return [.]cancel finally' \
+  'nextListing := [(]← monotonicMs[)] [+] 1000 if [(]← pending[.]get[)][.]isNone && [(]remoteDue [|][|] [(]← monotonicMs[)] ≥ nextListing[)] then full := remoteDue remoteDue := Linger[.]Selector[.]impl[.]fetch remoteDue [.]list let args := if full then fullArgs else #[[]"ls", "--porcelain"[]] started ← monotonicMs sorting := sortNext sortNext := false pending[.]set [(]some [(]← Os[.]Shell[.]Command[.]start executable args[)][)] return [.]cancel finally' \
   'finally Os[.]Shell[.]Command[.]stop pending 1000' \
   'let fullArgs := #[[]"ls", "-r", "--porcelain"[]]' \
   'let mut focus ← [(]Linger[.]Os[.]Env[.]inSession [(]← IO[.]getEnv "LINGER_SESSION"[)][)][.]bindM nameOf' \
@@ -857,12 +865,12 @@ for tie in \
     || fail "manager lost its selection, refresh, process ownership or attach contract: $tie"
 done
 # Work follows events (views_stable): no clock decides a remote query. Whether a listing
-# queries remote hosts is set only where it starts and only from what Picker.fetch says of the
-# events since the chooser opened.
+# queries remote hosts is set only where it starts and only from what the chooser's fetch says of
+# the events since the chooser opened.
 [ -z "$(code_grep '(^|[^[:alnum:]_.])(full|remoteDue)[[:space:]]*:=' Linger/Selector/WorldCode.lean \
     | grep -v -F -e 'let mut full := true' -e 'full := remoteDue' \
-      -e 'let mut remoteDue := true' -e 'remoteDue := Linger.Selector.Picker.fetch remoteDue ')" ] \
-  || fail "the chooser decides a remote query outside Picker.fetch, which only its opening and the refresh key make due"
+      -e 'let mut remoteDue := true' -e 'remoteDue := Linger.Selector.impl.fetch remoteDue ')" ] \
+  || fail "the chooser decides a remote query outside Linger.Selector.impl.fetch, which only its opening and the refresh key make due"
 # Terminal loops and remote discovery own helpers through this one executor. Reap only
 # after both pipes close; clear ownership before a reader error can throw.
 # Cancellation can first request cooperative cleanup. It always force-retires
@@ -1380,6 +1388,10 @@ ip_imports="$(module_imports '*.lean' ':!*/WorldCode/Checks.lean' | awk -F: "$IM
 # and calls none of its operations by the name the bundle is built of.
 ! code_grep '(^|[^[:alnum:]_])(Buf[.]Buf[.]empty|Buf[.]empty|bufOffer|bufEnqueue|bufAdvance|owedLen|writeFrom)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a queue operation by its name: call it through Linger.Session.queue, the queue queue_exact states"
+# The chooser's runtime calls its parts through the bundle the chooser's headlines state,
+# `Linger.Selector.impl`, and none by the name the bundle is built of.
+! code_grep '(^|[^[:alnum:]_])Picker[.](step|enter|relist|matchCount|frame|frameRows|update|fetch|enterAnsi|exitAnsi|parseSnapshot|Snapshot[.]row)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  || fail "a runtime shell calls a part of the chooser by its name: call it through Linger.Selector.impl, the chooser the headlines state"
 
 # The cursor proofs describe pure values. These ties keep the runtime on the
 # captured snapshot, bounded advances and shared byte allowance. The delivery
@@ -2627,11 +2639,11 @@ Linger/App/WorldCode.lean: writeAll stdoutFd
 Linger/App/WorldCode.lean: | .bytes bytes => writeAll stdoutFd bytes
 Linger/App/WorldCode/Serve.lean: private def emit (out : ExactJSON.Value) : IO Unit := writeAll stdoutFd (Serve.line out).toUTF8
 Linger/App/WorldCode/Serve.lean: let fds := if now.opened then #[woken, stdoutFd, stdinFd] else #[woken, stdoutFd]
-Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk Linger.Selector.Picker.enterAnsi.toArray)
+Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk Linger.Selector.impl.enterAnsi.toArray)
 Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk (Terminal.Title.ansi "linger").toArray)
 Linger/Selector/WorldCode.lean: let current ← winsizeGet stdoutFd
 Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk frame.toArray)
-Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk Linger.Selector.Picker.exitAnsi.toArray)
+Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk Linger.Selector.impl.exitAnsi.toArray)
 Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk (Terminal.Title.ansi "").toArray)
 Linger/Session/WorldCode/Client.lean: writeAll stdoutFd (ByteArray.mk bytes.toArray)
 Linger/Session/WorldCode/Client.lean: writeAll stdoutFd (ByteArray.mk (Terminal.Title.update view title).toArray)

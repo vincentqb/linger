@@ -82,18 +82,14 @@ open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem writes_clean :
     App.WritesClean Display.listing App.Serve.records State.boot Handoff.load Session.step
-      Session.infoText Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-      Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
-      Selector.Picker.enterAnsi Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
+      Session.infoText Selector.impl Terminal.Title.ansi Terminal.Title.update
       Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
   App.writes_clean_holds
 
 theorem writes_clean_rejects_escaped_row :
     ¬App.WritesClean (Display.Listings.escapedRow Display.listing) App.Serve.records State.boot
-        Handoff.load Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
-        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
-        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
-        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
+        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
         Terminal.Render.leaveAnsi := by
   intro h
   have := h.1 none {} [] '\x1b' (by simp [Display.Listings.escapedRow])
@@ -101,20 +97,16 @@ theorem writes_clean_rejects_escaped_row :
 
 theorem writes_clean_rejects_reset :
     ¬App.WritesClean (Display.Listings.resetting Display.listing) App.Serve.records State.boot
-        Handoff.load Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
-        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
-        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
-        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
+        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
         Terminal.Render.leaveAnsi := fun h =>
   Display.not_clean_reset (h.2.1 true none [])
 
 theorem writes_clean_rejects_raw :
     ¬App.WritesClean Display.listing
         (fun (rows : List (List (String × String))) => rows.map Listing.Record.ofRow) State.boot
-        Handoff.load Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
-        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
-        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
-        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
+        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
         Terminal.Render.leaveAnsi := by
   intro h
   -- a name with an escape character would reach the encoder as the escape it is
@@ -131,10 +123,8 @@ theorem writes_clean_rejects_raw :
 
 theorem writes_clean_rejects_escaped_info :
     ¬App.WritesClean Display.listing App.Serve.records State.boot Handoff.load Session.step
-        (fun (_ : State) => ([0x1B] : List UInt8)) Selector.Picker.step Selector.Picker.enter
-        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
-        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
-        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        (fun (_ : State) => ([0x1B] : List UInt8)) Selector.impl Terminal.Title.ansi
+        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
         Terminal.Render.leaveAnsi := by
   intro h
   -- the state a session boots in, before any event, is one a daemon runs

@@ -270,43 +270,7 @@ def Linger.Session.Names.Rename.plan : Bool → Bool → Bool → Bool → Names
 
 def Linger.Session.queue : Buf.Queue := sorry
 
-def Linger.Selector.Picker.matchCount : Selector.Picker.State → Nat := sorry
-
-def Linger.Selector.Picker.step : Selector.Picker.State → Selector.Key → Selector.Picker.Outcome :=
-  sorry
-
-def Linger.Selector.Picker.frame :
-    Selector.Picker.State →
-      Selector.Picker.Snapshot →
-      (String → Status.Status) → Bool → Bool → Bool → Option Nat → Nat → Nat → List UInt8 := sorry
-
-def Linger.Selector.Picker.frameRows :
-    Selector.Picker.State →
-      Selector.Picker.Snapshot →
-      (String → Status.Status) → Bool → Bool → Bool → Option Nat → Nat → Nat → List (List UInt8) :=
-  sorry
-
-def Linger.Selector.Picker.enter :
-    Selector.Picker.State →
-      List String → Option String → List String → List (String × String) → Selector.Picker.State :=
-  sorry
-
-def Linger.Selector.Picker.relist :
-    Selector.Picker.State → Bool → List String → List (String × String) → Selector.Picker.State :=
-  sorry
-
-def Linger.Selector.Picker.update : List (List UInt8) → List (List UInt8) → List UInt8 := sorry
-
-def Linger.Selector.Picker.fetch : Bool → Selector.Picker.Event → Bool := sorry
-
-def Linger.Selector.Picker.enterAnsi : List UInt8 := sorry
-
-def Linger.Selector.Picker.exitAnsi : List UInt8 := sorry
-
-def Linger.Selector.Picker.parseSnapshot : String → Except String Selector.Picker.Snapshot := sorry
-
-def Linger.Selector.Picker.Snapshot.row :
-    Selector.Picker.Snapshot → String → List (String × String) := sorry
+def Linger.Selector.impl : Selector.Machine := sorry
 
 def Linger.Import.impl : Import.Importer Vt.Vt := sorry
 
@@ -857,29 +821,28 @@ theorem input_unrecorded_applies :
 
 theorem listing_exact :
     App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-      App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
-      Selector.Picker.Snapshot.row Target.impl Import.impl := by
+      App.Serve.records ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_reply :
     ¬App.ListingExact (Display.Listings.asReplied Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl Import.impl := by
+        Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_every_field :
     ¬App.ListingExact (Display.Listings.everyField Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl Import.impl := by
+        Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_described :
     ¬App.ListingExact (Display.Listings.described Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl Import.impl := by
+        Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
@@ -887,112 +850,89 @@ theorem listing_exact_rejects_overflow :
     ¬App.ListingExact
         (Display.Listings.overflowing Display.status Terminal.Render.textChar Display.listing)
         Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records
-        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.impl := by
+        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_join :
     ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl Import.impl := by
+        Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_all :
     ¬App.ListingExact (Display.Listings.oneCell Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl Import.impl := by
+        Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_tsv :
     ¬App.ListingExact (Display.Listings.tsv Display.listing) Display.status Terminal.Render.textChar
-        Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl Import.impl := by
+        Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_own :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.records ExactJSON.encodeLines Selector.Picker.ownList Selector.Picker.Snapshot.row
-        Target.impl Import.impl := by
+        App.Serve.records ExactJSON.encodeLines (Selector.Machine.ownList Selector.impl) Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_memory :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl (Import.Importer.recordsNothing Import.impl) := by
+        App.Serve.records ExactJSON.encodeLines Selector.impl Target.impl
+        (Import.Importer.recordsNothing Import.impl) := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_single :
     ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl Import.impl := by
+        Selector.impl Target.impl Import.impl := by
   sorry
 
-theorem chooser_explicit :
-    Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-      Selector.Picker.matchCount Display.listing := by
-  sorry
+theorem chooser_explicit : Selector.Picker.Explicit Selector.impl Display.listing := by sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_fixed :
-    ¬Selector.Picker.Explicit
-        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.attach "s")
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
-        Display.listing := by
-  sorry
+    ¬Selector.Picker.Explicit (Selector.Machine.fixed Selector.impl) Display.listing := by sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_empty :
-    ¬Selector.Picker.Explicit
-        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.create "")
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
-        Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.createsEmpty Selector.impl) Display.listing := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_any :
-    ¬Selector.Picker.Explicit
-        (Selector.Picker.createsAny Selector.Picker.step Selector.Picker.matchCount)
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
-        Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.createsAny Selector.impl) Display.listing := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_eof :
-    ¬Selector.Picker.Explicit (Selector.Picker.eofCancels Selector.Picker.step)
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
-        Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.eofCancels Selector.impl) Display.listing := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_cancel :
-    ¬Selector.Picker.Explicit
-        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.cancel)
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
-        Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.cancelling Selector.impl) Display.listing := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_clamped :
-    ¬Selector.Picker.Explicit (Selector.Picker.clamped Selector.Picker.step) Selector.Picker.enter
-        Selector.Picker.relist Selector.Picker.matchCount Display.listing := by
-  sorry
+    ¬Selector.Picker.Explicit (Selector.Machine.clamped Selector.impl) Display.listing := by sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_length :
-    ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        (fun (s : Selector.Picker.State) => s.query.length) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.queryLength Selector.impl) Display.listing := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_short :
-    ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.matchCount (Display.Listings.shortHidden Display.listing) := by
+    ¬Selector.Picker.Explicit Selector.impl (Display.Listings.shortHidden Display.listing) := by
   sorry
 
 theorem user_alone :
@@ -2724,29 +2664,23 @@ theorem resume_restores_rejects_checkpoint_only :
 
 theorem writes_clean :
     App.WritesClean Display.listing App.Serve.records State.boot Handoff.load Session.step
-      Session.infoText Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-      Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
-      Selector.Picker.enterAnsi Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
+      Session.infoText Selector.impl Terminal.Title.ansi Terminal.Title.update
       Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_escaped_row :
     ¬App.WritesClean (Display.Listings.escapedRow Display.listing) App.Serve.records State.boot
-        Handoff.load Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
-        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
-        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
-        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
+        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
         Terminal.Render.leaveAnsi := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_reset :
     ¬App.WritesClean (Display.Listings.resetting Display.listing) App.Serve.records State.boot
-        Handoff.load Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
-        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
-        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
-        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
+        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
         Terminal.Render.leaveAnsi := by
   sorry
 
@@ -2754,20 +2688,16 @@ theorem writes_clean_rejects_reset :
 theorem writes_clean_rejects_raw :
     ¬App.WritesClean Display.listing
         (fun (rows : List (List (String × String))) => rows.map Listing.Record.ofRow) State.boot
-        Handoff.load Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
-        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
-        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
-        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
+        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
         Terminal.Render.leaveAnsi := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_escaped_info :
     ¬App.WritesClean Display.listing App.Serve.records State.boot Handoff.load Session.step
-        (fun (_ : State) => ([0x1B] : List UInt8)) Selector.Picker.step Selector.Picker.enter
-        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
-        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
-        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        (fun (_ : State) => ([0x1B] : List UInt8)) Selector.impl Terminal.Title.ansi
+        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
         Terminal.Render.leaveAnsi := by
   sorry
 
@@ -2875,8 +2805,7 @@ theorem status_declared_rejects_idle_rows :
     ¬App.StatusDeclared Display.status (Display.Listings.idleRows Display.listing) := by sorry
 
 theorem views_stable :
-    App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-      Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    App.ViewsStable Selector.impl
       (fun v : Vt.Vt =>
         Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
           v.atBoundary = true ∧
@@ -2885,18 +2814,13 @@ theorem views_stable :
           v.getModes.origin = false ∧
           (Vt.stick v).top = 0 ∧
           (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-      Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-      State.seen Display.listing := by
+      Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+      Display.listing := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_resort :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter
-        (fun (s : Selector.Picker.State) (_ : Bool) (ordered : List String)
-            (descriptions : List (String × String)) =>
-          { s with
-            candidates := ordered, descriptions := descriptions })
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable (Selector.Machine.resorting Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2905,19 +2829,13 @@ theorem views_stable_rejects_resort :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Display.listing := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_top :
-    ¬App.ViewsStable Selector.Picker.step
-        (fun (s : Selector.Picker.State) (_ : List String) (_ : Option String)
-            (ordered : List String) (descriptions : List (String × String)) =>
-          { s with
-            candidates := ordered, descriptions := descriptions, cursor := 0 })
-        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
-        Selector.Picker.update
+    ¬App.ViewsStable (Selector.Machine.toTop Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2926,17 +2844,13 @@ theorem views_stable_rejects_top :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Display.listing := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_full :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows
-        (fun (_ after : List (List UInt8)) =>
-          ([0x1B, 0x5B, 0x48, 0x1B, 0x5B, 0x32, 0x4A] : List UInt8) ++
-            (after.intersperse [0x0D, 0x0A]).flatten)
+    ¬App.ViewsStable (Selector.Machine.repaintsAll Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2945,14 +2859,13 @@ theorem views_stable_rejects_full :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Display.listing := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_polling :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable (Selector.Machine.polling Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2961,15 +2874,13 @@ theorem views_stable_rejects_polling :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount
-        (fun (_ : Bool) (_ : Selector.Picker.Event) => true) Session.step State.seen
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_window :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2978,14 +2889,13 @@ theorem views_stable_rejects_window :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step
         (Seen.windowed Session.infoFields State.seen) Display.listing := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_first :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2994,14 +2904,13 @@ theorem views_stable_rejects_first :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.summaryFirst Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.summaryFirst Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_every_sample :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -3010,14 +2919,13 @@ theorem views_stable_rejects_every_sample :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.everySample Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.everySample Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_self :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -3026,14 +2934,13 @@ theorem views_stable_rejects_self :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.withSelf Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.withSelf Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_arrival :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -3042,14 +2949,13 @@ theorem views_stable_rejects_arrival :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.arrival Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.arrival Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_activity :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -3058,14 +2964,13 @@ theorem views_stable_rejects_activity :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.byActivity Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.byActivity Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_done_above :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -3074,14 +2979,13 @@ theorem views_stable_rejects_done_above :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.doneAboveLive Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.doneAboveLive Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_ended_above_saved :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -3090,14 +2994,13 @@ theorem views_stable_rejects_ended_above_saved :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.endedAboveSaved Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.endedAboveSaved Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_none :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -3106,14 +3009,13 @@ theorem views_stable_rejects_none :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.unordered Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.unordered Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_lexicographic :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -3122,8 +3024,8 @@ theorem views_stable_rejects_lexicographic :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.lexicographic Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.lexicographic Display.listing) := by
   sorry
 
 end Linger

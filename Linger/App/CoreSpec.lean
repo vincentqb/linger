@@ -4172,40 +4172,24 @@ namespace Linger.App
 /-- **Everything linger writes to a terminal is clean text** (`Display.Clean`), given listings
 (`Display.Listings`), which lay out a row, print rows and write a notification, and the records
 `serve` and `ls --porcelain` give; how a session boots, loads a handoff and steps, and what its
-`info` replies say; how the chooser steps on a key, enters with its first listing, lists its rows
-again and paints them, and the sequences with which it takes the terminal and gives it back; and how
-the terminal toolkit writes a title, a title's update, a screen's text, its history and the sequence
-that leaves it: a row's text is printable (`Display.Printable`), and a listing and a notification
-are clean; each key and field of a record is printable, so of the characters JSON escapes it holds
-only the line and paragraph separators; at every state a daemon runs, its `info` reply is the UTF-8
-of tabs, newlines and printable characters; at every state a chooser holds
-(`Selector.Picker.Reached`), each frame and each of its rows is clean, and so is an update to clean
-rows; and so are the chooser's two sequences, titles and their updates, a screen's text, its history
-and the leave sequence. -/
+`info` replies say; a chooser (`Selector.Machine`), which steps on a key, enters with its first
+listing, lists its rows again, paints them and takes the terminal and gives it back with its two
+sequences; and how the terminal toolkit writes a title, a title's update, a screen's text, its
+history and the sequence that leaves it: a row's text is printable (`Display.Printable`), and a
+listing and a notification are clean; each key and field of a record is printable, so of the
+characters JSON escapes it holds only the line and paragraph separators; at every state a daemon
+runs, its `info` reply is the UTF-8 of tabs, newlines and printable characters; at every state a
+chooser holds (`Selector.Picker.Reached`), each frame and each of its rows is clean, and so is an
+update to clean rows; and so are the chooser's two sequences, titles and their updates, a screen's
+text, its history and the leave sequence. -/
 @[expose, reducible]
 def WritesClean {V S W F : Type} (L : Display.Listings)
     (records : List (List (String × String)) → List Serve.Record)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Session.Event → S × List F)
-    (infoText : S → List UInt8)
-    (pick : Selector.Picker.State → Selector.Key → Selector.Picker.Outcome)
-    (enter :
-      Selector.Picker.State →
-        List String → Option String → List String → List (String × String) → Selector.Picker.State)
-    (relist :
-      Selector.Picker.State → Bool → List String → List (String × String) → Selector.Picker.State)
-    (frame :
-      Selector.Picker.State →
-        Selector.Picker.Snapshot →
-        (String → Display.Status.Status) → Bool → Bool → Bool → Option Nat → Nat → Nat → List UInt8)
-    (frameRows :
-      Selector.Picker.State →
-        Selector.Picker.Snapshot →
-        (String → Display.Status.Status) →
-        Bool → Bool → Bool → Option Nat → Nat → Nat → List (List UInt8))
-    (update : List (List UInt8) → List (List UInt8) → List UInt8) (enterAnsi exitAnsi : List UInt8)
-    (titleAnsi : String → List UInt8) (titleUpdate : V → String → List UInt8)
-    (screenText history : V → List UInt8) (leaveAnsi : List UInt8) : Prop :=
+    (infoText : S → List UInt8) (Sel : Selector.Machine) (titleAnsi : String → List UInt8)
+    (titleUpdate : V → String → List UInt8) (screenText history : V → List UInt8)
+    (leaveAnsi : List UInt8) : Prop :=
   (∀ width layout info, ∀ c ∈ L.rowText width layout info, Display.Printable c) ∧
     (∀ withColor width rows, Display.Clean (L.terminalListing withColor width rows)) ∧
     (∀ rows record (key : String) (field : Display.Listing.Field),
@@ -4217,15 +4201,18 @@ def WritesClean {V S W F : Type} (L : Display.Listings)
         ∃ cs : List Char,
           infoText s = cs.flatMap String.utf8EncodeChar ∧
             ∀ c ∈ cs, c = '\t' ∨ c = '\n' ∨ Display.Printable c) ∧
-    Selector.Picker.Reached pick enter relist
+    Selector.Picker.Reached Sel.step Sel.enter Sel.relist
       (fun s =>
         ∀ snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
-          Display.Clean (frame s snapshot statusOf loaded withColor savedTmux remoteAge cols rows) ∧
-            ∀ row ∈ frameRows s snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
+          Display.Clean
+              (Sel.frame s snapshot statusOf loaded withColor savedTmux remoteAge cols rows) ∧
+            ∀
+              row ∈
+                Sel.frameRows s snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
               Display.Clean row) ∧
-    (∀ before after, (∀ row ∈ after, Display.Clean row) → Display.Clean (update before after)) ∧
-    Display.Clean enterAnsi ∧
-    Display.Clean exitAnsi ∧
+    (∀ before after, (∀ row ∈ after, Display.Clean row) → Display.Clean (Sel.update before after)) ∧
+    Display.Clean Sel.enterAnsi ∧
+    Display.Clean Sel.exitAnsi ∧
     (∀ title, Display.Clean (titleAnsi title)) ∧
     (∀ v title, Display.Clean (titleUpdate v title)) ∧
     (∀ v, Display.Clean (screenText v)) ∧ (∀ v, Display.Clean (history v)) ∧ Display.Clean leaveAnsi
@@ -4323,10 +4310,10 @@ give a row's fields of a session's `info` answer and its socket's name, a row's 
 its program, its columns and its cells, and `ls --porcelain`'s text; statuses (`Display.Statuses`),
 which hold the attention marks, the status icons and the names they read back from, and classify an
 observation; the character a listing shows for one it may not print and each character's width; the
-records `serve` gives, the JSON lines that hold them, the chooser's reading of that text and the
-fields it shows for a target; linger's targets, whose `targetValid` says which words are targets;
-and linger's import (`I`), which tells what a pane's dismissal leaves and the panes a listing shows:
-a row's fields name its socket; a row's text reads only the keys a listing shows
+records `serve` gives and the JSON lines that hold them; a chooser (`Selector.Machine`), which reads
+that text and shows the fields of a target; linger's targets, whose `targetValid` says which words
+are targets; and linger's import (`I`), which tells what a pane's dismissal leaves and the panes a
+listing shows: a row's fields name its socket; a row's text reads only the keys a listing shows
 (`Display.Listing.sources`), begins with its attention mark, its status icon and its name, and is no
 wider than its width, or the four columns before its name and the name; its columns lay out its
 text, padded with blanks, each as wide as the layout's span when the name fits its column, the first
@@ -4341,9 +4328,7 @@ the pane; and each attention and state is the status of some observation. -/
 @[expose, reducible]
 def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textChar : Char → Char)
     (charWidth : Char → Nat) (records : List (List (String × String)) → List Serve.Record)
-    (encodeLines : Array Serve.Record → String)
-    (parseSnapshot : String → Except String Selector.Picker.Snapshot)
-    (rowOf : Selector.Picker.Snapshot → String → List (String × String)) (T : Target.Targets)
+    (encodeLines : Array Serve.Record → String) (Sel : Selector.Machine) (T : Target.Targets)
     (I : Import.Importer V) : Prop :=
   (∀ socketName info, (L.rowFields socketName info).lookup "name" = some socketName) ∧
     (∀ width layout info info',
@@ -4389,10 +4374,10 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
       (∀ record ∈ records rows, T.targetValid (Serve.Record.key record) = true) →
         ((records rows).map Serve.Record.key).Nodup →
         ∃ snapshot,
-          parseSnapshot (L.porcelain rows) = .ok snapshot ∧
+          Sel.parseSnapshot (L.porcelain rows) = .ok snapshot ∧
             snapshot.candidates = (records rows).map Serve.Record.key ∧
             ∀ record ∈ records rows,
-              rowOf snapshot (Serve.Record.key record) = Display.Listing.Record.fields record) ∧
+              Sel.row snapshot (Serve.Record.key record) = Display.Listing.Record.fields record) ∧
     (∀ (saved later : Session.Records) (pane : Import.Resurrect.Pane)
       (panes : List Import.Resurrect.Pane),
       (∀ name ∈ (I.dismiss saved pane.name).endings, name ∈ later.endings) →
@@ -4411,112 +4396,95 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
 
 /-! ## Views that change only when their meaning does -/
 
-/-- **Each view changes only when its meaning does**, given the chooser's step, its entry with a
-first listing and its relisting, its frames, their rows and the update between two of them, the
-terminals it draws on (`ready`), how such a terminal takes bytes and shows a row and its size, when
-the chooser's listings query remote hosts, a session's step and the status it has seen, and
-listings (`Display.Listings`), which compose a title, give the alerts of a listing, sort its rows
-and order names: at
-every state a chooser holds, a relisting keeps the order of the rows still listed and adds the new
-ones after them, unless it resorts, and keeps the query, taking the descriptions it is given, and
-entering keeps the order shown, adds the new rows after it and keeps the query, with the cursor on
-the focus when the query is empty and the focus is listed, and on the first row otherwise; at every
-two states a chooser holds, the update between their frames brings a ready terminal from the first
-frame to the second, leaves each row the two frames share as it was, and costs no more than a
-cursor move and the row for each row that changed; a listing queries remote hosts exactly when
-every event before it was a key, so before the first listing, or a refresh key came since the last
-one; ticks leave the status a session has seen alone, at every state; a title keeps its end for the
-attention summary; an alert names none before there is an earlier listing to compare with, and
-then each session that came to ask since it, other than one's own, once when the listing names
-each session once; a sort keeps the rows, puts those that need attention
-first, keeps each row's place when no row's attention changed and every live row stays live, puts
-no ended row above a live one of its attention, and orders the rows by attention, then lifecycle,
-then as they were listed; and names compare as a strict total order that reads numbers by value. -/
+/-- **Each view changes only when its meaning does**, given a chooser (`Selector.Machine`), which
+steps, enters with a first listing and lists again, paints frames, their rows and the update between
+two of them and says when its listings query remote hosts, the terminals it draws on (`ready`), how
+such a terminal takes bytes and shows a row and its size, a session's step and the status it has
+seen, and listings (`Display.Listings`), which compose a title, give the alerts of a listing, sort
+its rows and order names: at every state a chooser holds, a relisting keeps the order of the rows
+still listed and adds the new ones after them, unless it resorts, and keeps the query, taking the
+descriptions it is given, and entering keeps the order shown, adds the new rows after it and keeps
+the query, with the cursor on the focus when the query is empty and the focus is listed, and on the
+first row otherwise; at every two states a chooser holds, the update between their frames brings a
+ready terminal from the first frame to the second, leaves each row the two frames share as it was,
+and costs no more than a cursor move and the row for each row that changed; a listing queries remote
+hosts exactly when every event before it was a key, so before the first listing, or a refresh key
+came since the last one; ticks leave the status a session has seen alone, at every state; a title
+keeps its end for the attention summary; an alert names none before there is an earlier listing to
+compare with, and then each session that came to ask since it, other than one's own, once when the
+listing names each session once; a sort keeps the rows, puts those that need attention first, keeps
+each row's place when no row's attention changed and every live row stays live, puts no ended row
+above a live one of its attention, and orders the rows by attention, then lifecycle, then as they
+were listed; and names compare as a strict total order that reads numbers by value. -/
 @[expose, reducible]
-def ViewsStable {T Row S F : Type}
-    (step : Selector.Picker.State → Selector.Key → Selector.Picker.Outcome)
-    (enter :
-      Selector.Picker.State →
-        List String → Option String → List String → List (String × String) → Selector.Picker.State)
-    (relist :
-      Selector.Picker.State → Bool → List String → List (String × String) → Selector.Picker.State)
-    (frame :
-      Selector.Picker.State →
-        Selector.Picker.Snapshot →
-        (String → Display.Status.Status) → Bool → Bool → Bool → Option Nat → Nat → Nat → List UInt8)
-    (frameRows :
-      Selector.Picker.State →
-        Selector.Picker.Snapshot →
-        (String → Display.Status.Status) →
-        Bool → Bool → Bool → Option Nat → Nat → Nat → List (List UInt8))
-    (update : List (List UInt8) → List (List UInt8) → List UInt8) (ready : T → Prop)
+def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
     (feed : T → List UInt8 → T) (getRow : T → Nat → Row) (colCount rowCount : T → Nat)
-    (fetch : Bool → Selector.Picker.Event → Bool) (sessionStep : S → Session.Event → S × List F)
-    (seen : S → Session.Seen) (L : Display.Listings) : Prop :=
-  Selector.Picker.Reached step enter relist
+    (sessionStep : S → Session.Event → S × List F) (seen : S → Session.Seen)
+    (L : Display.Listings) : Prop :=
+  Selector.Picker.Reached Sel.step Sel.enter Sel.relist
       (fun s =>
         ∀ resort ordered descriptions,
-          (relist s resort ordered descriptions).candidates =
+          (Sel.relist s resort ordered descriptions).candidates =
               (if resort then ordered
               else
                 s.candidates.filter (fun t => ordered.contains t) ++
                   ordered.filter fun t => !s.candidates.contains t) ∧
-            (relist s resort ordered descriptions).query = s.query ∧
-            (relist s resort ordered descriptions).descriptions = descriptions) ∧
-    Selector.Picker.Reached step enter relist
+            (Sel.relist s resort ordered descriptions).query = s.query ∧
+            (Sel.relist s resort ordered descriptions).descriptions = descriptions) ∧
+    Selector.Picker.Reached Sel.step Sel.enter Sel.relist
       (fun s =>
         ∀ shown focus ordered descriptions,
-          (enter s shown focus ordered descriptions).candidates =
+          (Sel.enter s shown focus ordered descriptions).candidates =
               shown.filter (fun t => ordered.contains t) ++
                 ordered.filter (fun t => !shown.contains t) ∧
-            (enter s shown focus ordered descriptions).query = s.query ∧
+            (Sel.enter s shown focus ordered descriptions).query = s.query ∧
             (∀ t,
               focus = some t →
                 s.query = "" →
                 t ∈ ordered →
-                (enter s shown focus ordered
-                        descriptions).candidates[(enter s shown focus ordered
+                (Sel.enter s shown focus ordered
+                        descriptions).candidates[(Sel.enter s shown focus ordered
                         descriptions).cursor]? =
                   some t) ∧
             ((∀ t, focus = some t → s.query = "" → t ∉ ordered) →
-              (enter s shown focus ordered descriptions).cursor = 0)) ∧
-    Selector.Picker.Reached step enter relist
+              (Sel.enter s shown focus ordered descriptions).cursor = 0)) ∧
+    Selector.Picker.Reached Sel.step Sel.enter Sel.relist
       (fun sa =>
-        Selector.Picker.Reached step enter relist fun sb =>
+        Selector.Picker.Reached Sel.step Sel.enter Sel.relist fun sb =>
           ∀ (na nb : Selector.Picker.Snapshot) (fa fb : String → Display.Status.Status)
             (la ca ta lb cb tb : Bool) (aa ab : Option Nat) (v : T),
             ready v →
               (∀ y < rowCount v,
                   getRow
-                      (feed (feed v (frame sa na fa la ca ta aa (colCount v) (rowCount v)))
-                        (update (frameRows sa na fa la ca ta aa (colCount v) (rowCount v))
-                          (frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))))
+                      (feed (feed v (Sel.frame sa na fa la ca ta aa (colCount v) (rowCount v)))
+                        (Sel.update (Sel.frameRows sa na fa la ca ta aa (colCount v) (rowCount v))
+                          (Sel.frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))))
                       y =
-                    getRow (feed v (frame sb nb fb lb cb tb ab (colCount v) (rowCount v))) y) ∧
+                    getRow (feed v (Sel.frame sb nb fb lb cb tb ab (colCount v) (rowCount v))) y) ∧
                 (∀ y < rowCount v,
-                  (frameRows sa na fa la ca ta aa (colCount v) (rowCount v))[y]? =
-                      (frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))[y]? →
+                  (Sel.frameRows sa na fa la ca ta aa (colCount v) (rowCount v))[y]? =
+                      (Sel.frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))[y]? →
                     getRow
                         (feed v
-                          (update (frameRows sa na fa la ca ta aa (colCount v) (rowCount v))
-                            (frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))))
+                          (Sel.update (Sel.frameRows sa na fa la ca ta aa (colCount v) (rowCount v))
+                            (Sel.frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))))
                         y =
                       getRow v y) ∧
-                (update (frameRows sa na fa la ca ta aa (colCount v) (rowCount v))
-                      (frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))).length ≤
+                (Sel.update (Sel.frameRows sa na fa la ca ta aa (colCount v) (rowCount v))
+                      (Sel.frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))).length ≤
                   ((List.range
-                          (frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v)).length).map
+                          (Sel.frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v)).length).map
                       fun y =>
                       if
-                          (frameRows sa na fa la ca ta aa (colCount v) (rowCount v))[y]? =
-                            (frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))[y]? then
+                          (Sel.frameRows sa na fa la ca ta aa (colCount v) (rowCount v))[y]? =
+                            (Sel.frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))[y]? then
                         0
                       else
                         (Display.digits (y + 1)).length + 5 +
-                          ((frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))[y]?.getD
+                          ((Sel.frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))[y]?.getD
                               []).length).sum) ∧
     (∀ events : List Selector.Picker.Event,
-      Selector.Picker.due fetch events = true ↔
+      Selector.Picker.due Sel.fetch events = true ↔
         (∀ e ∈ events, e.isKey = true) ∨
           Selector.Picker.Event.key .refresh ∈
             events.reverse.takeWhile Selector.Picker.Event.isKey) ∧

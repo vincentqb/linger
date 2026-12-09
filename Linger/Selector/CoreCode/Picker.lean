@@ -11,6 +11,7 @@ import Terminal.CoreCode.Vt
 import Terminal.CoreCode.Render
 import Linger.Display.CoreCode.View
 import ExactJSON.Codec
+public import Linger.Selector.CoreCode.Fetch
 
 public section
 
@@ -522,3 +523,26 @@ def exitAnsi : List UInt8 :=
     Terminal.Render.modeSet 1049 false
 
 end Linger.Selector.Picker
+
+namespace Linger.Selector
+
+/-- **linger's chooser**, the bundle `chooser_explicit`, `writes_clean`, `views_stable` and
+`listing_exact` state: each field is the picker's function of its name, `fetch` the one of
+`Linger/Selector/CoreCode/Fetch.lean` and `row` the snapshot's `Snapshot.row`, which the pure code
+calls by that name and the chooser's runtime through the bundle. -/
+@[expose]
+def impl : Machine where
+  step := Picker.step
+  enter := Picker.enter
+  relist := Picker.relist
+  matchCount := Picker.matchCount
+  frame := Picker.frame
+  frameRows := Picker.frameRows
+  update := Picker.update
+  fetch := Picker.fetch
+  enterAnsi := Picker.enterAnsi
+  exitAnsi := Picker.exitAnsi
+  parseSnapshot := Picker.parseSnapshot
+  row := Picker.Snapshot.row
+
+end Linger.Selector

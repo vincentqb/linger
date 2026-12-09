@@ -33,32 +33,16 @@ variable {V S W F : Type} {L : Display.Listings}
   {records : List (List (String × String)) → List Serve.Record}
   {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Session.Event → S × List F}
-  {infoText : S → List UInt8}
-  {pick : Selector.Picker.State → Selector.Key → Selector.Picker.Outcome}
-  {enter :
-    Selector.Picker.State →
-      List String → Option String → List String → List (String × String) → Selector.Picker.State}
-  {relist :
-    Selector.Picker.State → Bool → List String → List (String × String) → Selector.Picker.State}
-  {frame :
-    Selector.Picker.State →
-      Selector.Picker.Snapshot →
-      (String → Display.Status.Status) → Bool → Bool → Bool → Option Nat → Nat → Nat → List UInt8}
-  {frameRows :
-    Selector.Picker.State →
-      Selector.Picker.Snapshot →
-      (String → Display.Status.Status) →
-      Bool → Bool → Bool → Option Nat → Nat → Nat → List (List UInt8)}
-  {update : List (List UInt8) → List (List UInt8) → List UInt8} {enterAnsi exitAnsi : List UInt8}
-  {titleAnsi : String → List UInt8} {titleUpdate : V → String → List UInt8}
-  {screenText history : V → List UInt8} {leaveAnsi : List UInt8}
+  {infoText : S → List UInt8} {Sel : Selector.Machine} {titleAnsi : String → List UInt8}
+  {titleUpdate : V → String → List UInt8} {screenText history : V → List UInt8}
+  {leaveAnsi : List UInt8}
 
 /-- **`rowText_clean`, which `writes_clean` replaced**: of any parts that write clean text, a
 listing row's text is printable. -/
 theorem WritesClean.rowText_clean
     (h :
-      WritesClean L records boot load step infoText pick enter relist frame frameRows update
-        enterAnsi exitAnsi titleAnsi titleUpdate screenText history leaveAnsi)
+      WritesClean L records boot load step infoText Sel titleAnsi titleUpdate screenText history
+        leaveAnsi)
     (width : Option Nat) (layout : Display.Listing.Layout) (info : List (String × String)) :
     ∀ c ∈ L.rowText width layout info, Display.Printable c := h.1 width layout info
 
@@ -67,8 +51,8 @@ key and field of the records `serve` and `ls --porcelain` give is printable, so 
 ExactJSON escapes (`ExactJSON.mustEscape`) it holds only the line and paragraph separators. -/
 theorem WritesClean.records_clean
     (h :
-      WritesClean L records boot load step infoText pick enter relist frame frameRows update
-        enterAnsi exitAnsi titleAnsi titleUpdate screenText history leaveAnsi)
+      WritesClean L records boot load step infoText Sel titleAnsi titleUpdate screenText history
+        leaveAnsi)
     (rows : List (List (String × String))) (record : Serve.Record) (key : String)
     (field : Display.Listing.Field) (listed : record ∈ records rows)
     (held : record[key]? = some field) :
@@ -83,8 +67,8 @@ every state a daemon runs, its `info` reply is the UTF-8 of tabs, newlines and p
 characters. -/
 theorem WritesClean.infoText_text
     (h :
-      WritesClean L records boot load step infoText pick enter relist frame frameRows update
-        enterAnsi exitAnsi titleAnsi titleUpdate screenText history leaveAnsi)
+      WritesClean L records boot load step infoText Sel titleAnsi titleUpdate screenText history
+        leaveAnsi)
     {o : Session.Origin V} {pre : List Session.Event} {s : S}
     (reached : Session.reach boot load step o pre = some s) :
     ∃ cs : List Char,
@@ -157,9 +141,7 @@ theorem writes_clean :
 and the daemon's among them. -/
 theorem writes_clean_holds :
     WritesClean Display.listing Serve.records Session.State.boot Session.Handoff.load Session.step
-      Session.infoText Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-      Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
-      Selector.Picker.enterAnsi Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
+      Session.infoText Selector.impl Terminal.Title.ansi Terminal.Title.update
       Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
   obtain
     ⟨listing, frames, rows, update, enterAnsi, exitAnsi, titles, titleUpdates, screens, histories,

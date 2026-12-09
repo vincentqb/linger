@@ -18,24 +18,22 @@ public section
 
 namespace Linger.Selector.Picker
 
-variable {step : State → Key → Outcome}
-  {enter : State → List String → Option String → List String → List (String × String) → State}
-  {relist : State → Bool → List String → List (String × String) → State} {matchCount : State → Nat}
-  {L : Linger.Display.Listings} {allowCreate : Bool} {ops : List Op} {s : State}
+variable {Sel : Linger.Selector.Machine} {L : Linger.Display.Listings} {allowCreate : Bool}
+  {ops : List Op} {s : State}
 
 /-- **`picker_attach_listed`, which `chooser_explicit` replaced**: of any chooser that does only
 what one asks of it, at every state a visit reaches, it attaches only to a listed target. -/
-theorem Explicit.picker_attach_listed (h : Explicit step enter relist matchCount L)
-    (reached : visit step enter relist (opening allowCreate) ops = .stay s) (key : Key)
-    (target : String) (attached : step s key = .attach target) : target ∈ s.candidates :=
+theorem Explicit.picker_attach_listed (h : Explicit Sel L)
+    (reached : visit Sel.step Sel.enter Sel.relist (opening allowCreate) ops = .stay s) (key : Key)
+    (target : String) (attached : Sel.step s key = .attach target) : target ∈ s.candidates :=
   (h.1 allowCreate ops s reached).1 key target attached
 
 /-- **`picker_create_new`, which `chooser_explicit` replaced**: of any chooser that does only what
 one asks of it, at every state a visit reaches, it creates only a target that is not listed, not
 empty, and a name a command takes before any `@`. -/
-theorem Explicit.picker_create_new (h : Explicit step enter relist matchCount L)
-    (reached : visit step enter relist (opening allowCreate) ops = .stay s) (key : Key)
-    (target : String) (created : step s key = .create target) :
+theorem Explicit.picker_create_new (h : Explicit Sel L)
+    (reached : visit Sel.step Sel.enter Sel.relist (opening allowCreate) ops = .stay s) (key : Key)
+    (target : String) (created : Sel.step s key = .create target) :
     target ∉ s.candidates ∧
       target ≠ "" ∧ Linger.Target.Name.Accepted ((target.splitOn "@").headD "") :=
   ((h.1 allowCreate ops s reached).2.1 key target created).2.2
@@ -43,37 +41,36 @@ theorem Explicit.picker_create_new (h : Explicit step enter relist matchCount L)
 /-- **`picker_eof_empty`, which `chooser_explicit` replaced**: of any chooser that does only what
 one asks of it, at every state a visit reaches, Ctrl-D ends the visit on an empty query and
 otherwise leaves the state as it is. -/
-theorem Explicit.picker_eof_empty (h : Explicit step enter relist matchCount L)
-    (reached : visit step enter relist (opening allowCreate) ops = .stay s) :
-    step s .deleteCharEof = if s.query = "" then .cancel else .stay s :=
+theorem Explicit.picker_eof_empty (h : Explicit Sel L)
+    (reached : visit Sel.step Sel.enter Sel.relist (opening allowCreate) ops = .stay s) :
+    Sel.step s .deleteCharEof = if s.query = "" then .cancel else .stay s :=
   (h.1 allowCreate ops s reached).2.2.1
 
 /-- **`picker_moves_cycle`, which `chooser_explicit` replaced**: of any chooser that does only what
 one asks of it, at every state a visit reaches, `k` downs and `k` ups move the cursor around the
 `n` rows Enter acts on as a cycle, and change nothing when there are none. -/
-theorem Explicit.picker_moves_cycle (h : Explicit step enter relist matchCount L)
-    (reached : visit step enter relist (opening allowCreate) ops = .stay s) (n k : Nat)
-    (rows : ∀ i, (∃ next, step { s with cursor := i } .accept = .stay next) ↔ n ≤ i)
+theorem Explicit.picker_moves_cycle (h : Explicit Sel L)
+    (reached : visit Sel.step Sel.enter Sel.relist (opening allowCreate) ops = .stay s) (n k : Nat)
+    (rows : ∀ i, (∃ next, Sel.step { s with cursor := i } .accept = .stay next) ↔ n ≤ i)
     (row : s.cursor < n ∨ n = 0) :
-    press step s (List.replicate k .down) =
+    press Sel.step s (List.replicate k .down) =
         .stay (if n = 0 then s else { s with cursor := (s.cursor + k) % n }) ∧
-      press step s (List.replicate k .up) =
+      press Sel.step s (List.replicate k .up) =
         .stay (if n = 0 then s else { s with cursor := ((s.cursor - k : Int) % n).toNat }) :=
   (h.1 allowCreate ops s reached).2.2.2.2.1 n k rows row
 
 /-- **`matchCount_push`, which `chooser_explicit` replaced**: of any chooser that does only what
 one asks of it, at every state a visit reaches, typing a character never makes the query match
 more rows. -/
-theorem Explicit.matchCount_push (h : Explicit step enter relist matchCount L)
-    (reached : visit step enter relist (opening allowCreate) ops = .stay s) (typed : State)
-    (c : Char) (push : typed = { s with query := s.query.push c }) :
-    matchCount typed ≤ matchCount s := push ▸ (h.1 allowCreate ops s reached).2.2.2.2.2 c
+theorem Explicit.matchCount_push (h : Explicit Sel L)
+    (reached : visit Sel.step Sel.enter Sel.relist (opening allowCreate) ops = .stay s)
+    (typed : State) (c : Char) (push : typed = { s with query := s.query.push c }) :
+    Sel.matchCount typed ≤ Sel.matchCount s := push ▸ (h.1 allowCreate ops s reached).2.2.2.2.2 c
 
 /-- **`hidden_adds_up`, which `chooser_explicit` replaced**: of any chooser that does only what
 one asks of it, the count of the rows it leaves out is the sum of the counts it names, when it
 names any. -/
-theorem Explicit.hidden_adds_up (h : Explicit step enter relist matchCount L)
-    (targets : List String) :
+theorem Explicit.hidden_adds_up (h : Explicit Sel L) (targets : List String) :
     (L.hidden targets).2 = [] ∨ ((L.hidden targets).2.map (·.2)).sum = (L.hidden targets).1 :=
   h.2 targets
 
@@ -121,9 +118,9 @@ theorem step_keeps_visit (s : State) (key : Key) :
   | deleteCharEof => exact .inr (.inr (.inr rfl))
   | _ => exact .inl ⟨_, rfl⟩
 
-/-- **The chooser does only what one asks of it**: linger's chooser meets `Explicit`, each part at
-every state, so at every state a visit reaches. -/
-theorem explicit_holds : Explicit step enter relist matchCount Linger.Display.listing :=
+/-- **The chooser does only what one asks of it**: linger's chooser, `Linger.Selector.impl`, meets
+`Explicit`, each part at every state, so at every state a visit reaches. -/
+theorem explicit_holds : Explicit Linger.Selector.impl Linger.Display.listing :=
   ⟨fun _ _ s _ =>
     ⟨fun key target attached => (step_attach_mem s key target attached).1, fun key target created =>
       by
@@ -183,7 +180,7 @@ theorem clamped_not_cycle_at :
 that enters with the rows `a` and `b`, returning to `b`, holds the state where a clamped down
 stays on `b`. -/
 theorem clamped_not_explicit (L : Linger.Display.Listings) :
-    ¬Explicit (clamped step) enter relist matchCount L := fun h =>
+    ¬Explicit (Linger.Selector.Machine.clamped Linger.Selector.impl) L := fun h =>
   clamped_not_cycle_at
     (h.1 false [.enter [] (some "b") ["a", "b"] []]
         { candidates := ["a", "b"], cursor := 1, allowCreate := false } rfl).2.2.2.2.1
@@ -191,7 +188,7 @@ theorem clamped_not_explicit (L : Linger.Display.Listings) :
 /-- A chooser whose Ctrl-D ends the visit whatever the query holds does not do only what one asks
 of it: it ends a visit once a character is typed. -/
 theorem eofCancels_not_explicit (L : Linger.Display.Listings) :
-    ¬Explicit (eofCancels step) enter relist matchCount L := by
+    ¬Explicit (Linger.Selector.Machine.eofCancels Linger.Selector.impl) L := by
   intro h
   have printable : Input.printable 'a' = true := (Input.printable_iff 'a').mpr (by decide)
   have stepped :
@@ -201,13 +198,13 @@ theorem eofCancels_not_explicit (L : Linger.Display.Listings) :
           query := "".push 'a', cursor := 0 } := by
     simp [visit, eofCancels, step, printable, opening, maxQueryLength]
   have typed := (h.1 true [.key (.text 'a')] _ stepped).2.2.1
-  simp [eofCancels] at typed
+  simp [Linger.Selector.Machine.eofCancels, Linger.Selector.impl, eofCancels] at typed
 
 /-- A chooser whose Enter creates whichever row the cursor is on does not do only what one asks of
 it: entered with the one row `a`, its cursor on `a`, it creates `main`, the name its create row
 holds. -/
 theorem createsAny_not_explicit (L : Linger.Display.Listings) :
-    ¬Explicit (createsAny step matchCount) enter relist matchCount L := by
+    ¬Explicit (Linger.Selector.Machine.createsAny Linger.Selector.impl) L := by
   intro h
   have entered :
     visit (createsAny step matchCount) enter relist (opening true) [.enter [] none ["a"] []] =
@@ -219,7 +216,6 @@ theorem createsAny_not_explicit (L : Linger.Display.Listings) :
     cbv
   have one : matchCount { candidates := ["a"], allowCreate := true } = 1 := by cbv
   have row := ((h.1 true _ _ entered).2.1 .accept "main" created).2.1
-  rw [one] at row
-  exact absurd row (by decide)
+  exact absurd (row.trans one) (by decide)
 
 end Linger.Selector.Picker

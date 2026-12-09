@@ -11,7 +11,6 @@ import Linger.Display.CoreCode.Listing
 import Std.Data.HashMap.Basic
 import Linger.Display.CoreCode.Status
 import Linger.Selector.CoreCode.Key
-import Linger.Selector.CoreCode.Fetch
 import Input.CoreCode
 import Linger.Os.CoreCode.Env
 
@@ -83,7 +82,7 @@ def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option 
   let home ← accountHome
   let saved ← termRaw stdinFd
   try
-    writeAll stdoutFd (ByteArray.mk Linger.Selector.Picker.enterAnsi.toArray)
+    writeAll stdoutFd (ByteArray.mk Linger.Selector.impl.enterAnsi.toArray)
     writeAll stdoutFd (ByteArray.mk (Terminal.Title.ansi "linger").toArray)
     let fds := #[stdinFd]
     let events := #[POLLIN]
@@ -112,17 +111,17 @@ def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option 
       let current ← winsizeGet stdoutFd
       if dirty || current != size then
         let rows :=
-          Linger.Selector.Picker.frameRows state snapshot (statuses.getD · default) loaded withColor
+          Linger.Selector.impl.frameRows state snapshot (statuses.getD · default) loaded withColor
             false remoteAge current.1.toNat current.2.toNat
         let frame :=
           match shown with
           | some before =>
-            if current == size then Linger.Selector.Picker.update before rows
+            if current == size then Linger.Selector.impl.update before rows
             else
-              Linger.Selector.Picker.frame state snapshot (statuses.getD · default) loaded withColor
+              Linger.Selector.impl.frame state snapshot (statuses.getD · default) loaded withColor
                 false remoteAge current.1.toNat current.2.toNat
           | none =>
-            Linger.Selector.Picker.frame state snapshot (statuses.getD · default) loaded withColor
+            Linger.Selector.impl.frame state snapshot (statuses.getD · default) loaded withColor
               false remoteAge current.1.toNat current.2.toNat
         if !frame.isEmpty then
           writeAll stdoutFd (ByteArray.mk frame.toArray)
@@ -152,19 +151,19 @@ def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option 
         decoder := next
         keys := (emitted.filterMap Linger.Selector.Key.ofInput).toArray
       for key in keys do
-        remoteDue := Linger.Selector.Picker.fetch remoteDue (.key key)
+        remoteDue := Linger.Selector.impl.fetch remoteDue (.key key)
         if key == .refresh then
           shown := none
           dirty := true
           state :=
-            Linger.Selector.Picker.relist state true
+            Linger.Selector.impl.relist state true
               (Linger.Display.listing.sort (statuses.getD · default) state.candidates)
               state.descriptions
           snapshot := snapshot.keepColumns none
           sortNext := true
         if !loaded && key == .accept then
           continue
-        match Linger.Selector.Picker.step state key with
+        match Linger.Selector.impl.step state key with
         | .stay next =>
           dirty := dirty || next != state
           state := next
@@ -175,7 +174,7 @@ def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option 
       if let some result← Os.Shell.Command.poll pending then
         if result.exitCode != 0 then
           return .failed result.exitCode result.stderr
-        let listed ← IO.ofExcept (Linger.Selector.Picker.parseSnapshot result.stdout)
+        let listed ← IO.ofExcept (Linger.Selector.impl.parseSnapshot result.stdout)
         if full then
           lastFull := listed
           fetched := some started
@@ -190,8 +189,8 @@ def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option 
         let ordered :=
           Linger.Display.listing.sort (incomingStatuses.getD · default) incoming.candidates
         let next :=
-          if loaded then Linger.Selector.Picker.relist state sorting ordered incoming.descriptions
-          else Linger.Selector.Picker.enter state left focus ordered incoming.descriptions
+          if loaded then Linger.Selector.impl.relist state sorting ordered incoming.descriptions
+          else Linger.Selector.impl.enter state left focus ordered incoming.descriptions
         let atHome :=
           (incoming.atHome home).keepColumns (if loaded && !sorting then snapshot.layout else none)
         let now ← monotonicMs
@@ -205,7 +204,7 @@ def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option 
         nextListing := (← monotonicMs) + 1000
       if (← pending.get).isNone && (remoteDue || (← monotonicMs) ≥ nextListing) then
         full := remoteDue
-        remoteDue := Linger.Selector.Picker.fetch remoteDue .list
+        remoteDue := Linger.Selector.impl.fetch remoteDue .list
         let args := if full then fullArgs else #["ls", "--porcelain"]
         started ← monotonicMs
         sorting := sortNext
@@ -215,7 +214,7 @@ def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option 
   finally
     try
       try
-        writeAll stdoutFd (ByteArray.mk Linger.Selector.Picker.exitAnsi.toArray)
+        writeAll stdoutFd (ByteArray.mk Linger.Selector.impl.exitAnsi.toArray)
         writeAll stdoutFd (ByteArray.mk (Terminal.Title.ansi "").toArray)
       finally
         termRestore stdinFd saved

@@ -199,43 +199,169 @@ def createsAny (step : State → Key → Outcome) (matchCount : State → Nat) (
     | _ => step s .accept
   | key => step s key
 
-/-- **The chooser does only what one asks of it**, given how it steps on a key, enters with its
-first listing, lists its rows again and counts the rows its query matches, and listings
-(`Linger.Display.Listings`), whose `hidden` counts the rows it leaves out: at every state a visit
-reaches (`Reached`), it attaches only to a listed target; it creates only on Enter with the cursor
-on its create row, the row past those its query matches, and only a target that is not listed, not
-empty, and a name a command takes (`Target.Name.Accepted`) before any `@`; Ctrl-D ends the visit on
-an empty query and otherwise leaves the state as it is; every other key but Enter and the cancel key
-keeps the visit going, as fzf's keys do; up and down move around the rows as a cycle; and typing a
-character never makes the query match more rows; and the count of the rows left out is the sum of
-the counts it names, when it names any. -/
+end Linger.Selector.Picker
+
+namespace Linger.Selector
+
+/-- **What a chooser is made of**: how it steps on a key, enters with its first listing and lists
+its rows again, counts the rows its query matches, paints a frame and each of its rows and updates
+the rows one frame paints to another's, decides when a listing queries remote hosts, takes the
+terminal and gives it back, and reads a listing and the fields of a listed target's row. -/
+structure Machine where
+  /-- What one action does to a visit's state: a next state, or a decision for the executor. -/
+  step : Picker.State → Key → Picker.Outcome
+  /-- The state a visit's first listing leaves, of the targets a view showed, the one to return
+  to, if any, the listed targets as a view sorts them and their descriptions. -/
+  enter :
+    Picker.State → List String → Option String → List String → List (String × String) → Picker.State
+  /-- The state a later listing leaves, of whether it sorts again, the listed targets as a view
+  sorts them and their descriptions. -/
+  relist : Picker.State → Bool → List String → List (String × String) → Picker.State
+  /-- How many listed rows a state's query matches. -/
+  matchCount : Picker.State → Nat
+  /-- A frame's bytes, of a state, the snapshot shown, each target's status, whether a listing has
+  loaded, whether the frame colors, whether it shows a saved tmux session, the age of the remote
+  rows, if any, and the terminal's columns and rows. -/
+  frame :
+    Picker.State →
+      Picker.Snapshot →
+      (String → Display.Status.Status) → Bool → Bool → Bool → Option Nat → Nat → Nat → List UInt8
+  /-- Each row of a frame as its own paint, of the same. -/
+  frameRows :
+    Picker.State →
+      Picker.Snapshot →
+      (String → Display.Status.Status) →
+      Bool → Bool → Bool → Option Nat → Nat → Nat → List (List UInt8)
+  /-- What turns a terminal that shows the rows one frame paints into one that shows another's. -/
+  update : List (List UInt8) → List (List UInt8) → List UInt8
+  /-- Whether remote rows are due after an event, of whether they were due before it. -/
+  fetch : Bool → Picker.Event → Bool
+  /-- What a chooser writes when it takes the terminal. -/
+  enterAnsi : List UInt8
+  /-- What a chooser writes when it gives the terminal back. -/
+  exitAnsi : List UInt8
+  /-- The snapshot a listing's text gives, or why it gives none. -/
+  parseSnapshot : String → Except String Picker.Snapshot
+  /-- The fields of a listed target's row in a snapshot. -/
+  row : Picker.Snapshot → String → List (String × String)
+
+namespace Machine
+
+/-- A wrong chooser: `Sel`, but every key attaches to `s`. The headline that the chooser attaches
+only to a listed target is shown to reject it. -/
+@[expose]
+def fixed (Sel : Machine) : Machine := { Sel with step := fun _ _ => .attach "s" }
+
+/-- A wrong chooser: `Sel`, but every key creates the empty target. The headline that the chooser
+creates only a target that is not empty is shown to reject it. -/
+@[expose]
+def createsEmpty (Sel : Machine) : Machine := { Sel with step := fun _ _ => .create "" }
+
+/-- A wrong chooser: `Sel`, but Enter creates from any row (`Picker.createsAny`). The headline
+that the chooser creates only from its create row is shown to reject it. -/
+@[expose]
+def createsAny (Sel : Machine) : Machine :=
+  { Sel with step := Picker.createsAny Sel.step Sel.matchCount }
+
+/-- A wrong chooser: `Sel`, but Ctrl-D ends the visit whatever the query holds
+(`Picker.eofCancels`). The headline that Ctrl-D ends a visit only on an empty query is shown to
+reject it. -/
+@[expose]
+def eofCancels (Sel : Machine) : Machine := { Sel with step := Picker.eofCancels Sel.step }
+
+/-- A wrong chooser: `Sel`, but every key ends the visit without a choice. The headline that every
+other key but Enter and the cancel key keeps the visit going is shown to reject it. -/
+@[expose]
+def cancelling (Sel : Machine) : Machine := { Sel with step := fun _ _ => .cancel }
+
+/-- A wrong chooser: `Sel`, with its moves clamped (`Picker.clamped`). The headline that the moves
+cycle is shown to reject it. -/
+@[expose]
+def clamped (Sel : Machine) : Machine := { Sel with step := Picker.clamped Sel.step }
+
+/-- A wrong chooser: `Sel`, but the count of the rows a query matches is the query's length. The
+headline that typing a character never makes the query match more rows is shown to reject it. -/
+@[expose]
+def queryLength (Sel : Machine) : Machine := { Sel with matchCount := fun s => s.query.length }
+
+/-- A wrong chooser: `Sel`, but a later listing takes the order it is given, whether it sorts again
+or not. The headline that a relisting keeps the order of the rows still listed is shown to reject
+it. -/
+@[expose]
+def resorting (Sel : Machine) : Machine :=
+  { Sel with
+    relist := fun s _ ordered descriptions =>
+      { s with
+        candidates := ordered, descriptions } }
+
+/-- A wrong chooser: `Sel`, but its first listing puts the cursor on the first row, whatever it
+returns to. The headline that entering puts the cursor on the focus is shown to reject it. -/
+@[expose]
+def toTop (Sel : Machine) : Machine :=
+  { Sel with
+    enter := fun s _ _ ordered descriptions =>
+      { s with
+        candidates := ordered, descriptions, cursor := 0 } }
+
+/-- A wrong chooser: `Sel`, but an update that clears the screen and paints every row. The
+headline that an update costs no more than the rows that changed is shown to reject it. -/
+@[expose]
+def repaintsAll (Sel : Machine) : Machine :=
+  { Sel with
+    update := fun _ after =>
+      [0x1B, 0x5B, 0x48, 0x1B, 0x5B, 0x32, 0x4A] ++ (after.intersperse [0x0D, 0x0A]).flatten }
+
+/-- A wrong chooser: `Sel`, but remote rows due after every event. The headline that a listing
+queries remote hosts only when they are due is shown to reject it. -/
+@[expose]
+def polling (Sel : Machine) : Machine := { Sel with fetch := fun _ _ => true }
+
+/-- A wrong chooser: `Sel`, but one that reads a list of its own (`Picker.ownList`), whatever the
+listing it runs prints. The headline that the chooser reads the targets and fields `ls --porcelain`
+prints is shown to reject it. -/
+@[expose]
+def ownList (Sel : Machine) : Machine := { Sel with parseSnapshot := Picker.ownList }
+
+end Machine
+
+end Linger.Selector
+
+namespace Linger.Selector.Picker
+
+/-- **The chooser does only what one asks of it**, given its parts (`Selector.Machine`), how it
+steps on a key, enters with its first listing, lists its rows again and counts the rows its query
+matches, and listings (`Linger.Display.Listings`), whose `hidden` counts the rows it leaves out: at
+every state a visit reaches (`Reached`), it attaches only to a listed target; it creates only on
+Enter with the cursor on its create row, the row past those its query matches, and only a target
+that is not listed, not empty, and a name a command takes (`Target.Name.Accepted`) before any `@`;
+Ctrl-D ends the visit on an empty query and otherwise leaves the state as it is; every other key but
+Enter and the cancel key keeps the visit going, as fzf's keys do; up and down move around the rows
+as a cycle; and typing a character never makes the query match more rows; and the count of the rows
+left out is the sum of the counts it names, when it names any. -/
 @[expose, reducible]
-def Explicit (step : State → Key → Outcome)
-    (enter : State → List String → Option String → List String → List (String × String) → State)
-    (relist : State → Bool → List String → List (String × String) → State)
-    (matchCount : State → Nat) (L : Linger.Display.Listings) : Prop :=
-  Reached step enter relist
+def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
+  Reached Sel.step Sel.enter Sel.relist
       (fun s =>
-        (∀ key target, step s key = .attach target → target ∈ s.candidates) ∧
+        (∀ key target, Sel.step s key = .attach target → target ∈ s.candidates) ∧
           (∀ key target,
-            step s key = .create target →
+            Sel.step s key = .create target →
               key = .accept ∧
-                s.cursor = matchCount s ∧
+                s.cursor = Sel.matchCount s ∧
                 target ∉ s.candidates ∧
                 target ≠ "" ∧ Linger.Target.Name.Accepted ((target.splitOn "@").headD "")) ∧
-          step s .deleteCharEof = (if s.query = "" then .cancel else .stay s) ∧
+          Sel.step s .deleteCharEof = (if s.query = "" then .cancel else .stay s) ∧
           (∀ key,
-            (∃ next, step s key = .stay next) ∨
+            (∃ next, Sel.step s key = .stay next) ∨
               key = .accept ∨ key = .cancel ∨ key = .deleteCharEof) ∧
           (∀ n k,
-            (∀ i, (∃ next, step { s with cursor := i } .accept = .stay next) ↔ n ≤ i) →
+            (∀ i, (∃ next, Sel.step { s with cursor := i } .accept = .stay next) ↔ n ≤ i) →
               s.cursor < n ∨ n = 0 →
-              press step s (List.replicate k .down) =
+              press Sel.step s (List.replicate k .down) =
                   .stay (if n = 0 then s else { s with cursor := (s.cursor + k) % n }) ∧
-                press step s (List.replicate k .up) =
+                press Sel.step s (List.replicate k .up) =
                   .stay
                     (if n = 0 then s else { s with cursor := ((s.cursor - k : Int) % n).toNat })) ∧
-          ∀ c, matchCount { s with query := s.query.push c } ≤ matchCount s) ∧
+          ∀ c, Sel.matchCount { s with query := s.query.push c } ≤ Sel.matchCount s) ∧
     ∀ targets,
       (L.hidden targets).2 = [] ∨ ((L.hidden targets).2.map (·.2)).sum = (L.hidden targets).1
 

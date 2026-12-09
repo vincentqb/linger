@@ -661,20 +661,19 @@ theorem render_table_head (members : List (String × ExactJSON.Value)) :
 
 theorem listing_exact :
     App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-      App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
-      Selector.Picker.Snapshot.row Target.impl Import.impl := App.listing_exact_holds
+      App.Serve.records ExactJSON.encodeLines Selector.impl Target.impl Import.impl := App.listing_exact_holds
 
 theorem listing_exact_rejects_reply :
     ¬App.ListingExact (Display.Listings.asReplied Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Selector.impl Target.impl
         Import.impl := fun h =>
   absurd (h.1 "s" []) (by simp [Display.Listings.asReplied])
 
 theorem listing_exact_rejects_every_field :
     ¬App.ListingExact (Display.Listings.everyField Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Selector.impl Target.impl
         Import.impl := by
   intro h
   have :=
@@ -684,7 +683,7 @@ theorem listing_exact_rejects_every_field :
 theorem listing_exact_rejects_described :
     ¬App.ListingExact (Display.Listings.described Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Selector.impl Target.impl
         Import.impl := by
   intro h
   have := (h.2.2.1 [("description", "d"), ("title", "t")]).1 (by simp [List.lookup])
@@ -694,7 +693,7 @@ theorem listing_exact_rejects_overflow :
     ¬App.ListingExact
         (Display.Listings.overflowing Display.status Terminal.Render.textChar Display.listing)
         Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records
-        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        ExactJSON.encodeLines Selector.impl Target.impl
         Import.impl := by
   intro h
   have := (h.2.2.2.1 (some 0) {} []).2 0 rfl
@@ -703,7 +702,7 @@ theorem listing_exact_rejects_overflow :
 theorem listing_exact_rejects_join :
     ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Selector.impl Target.impl
         Import.impl := by
   intro h
   have := (h.2.2.2.2.1 {} []).2 (by decide)
@@ -712,7 +711,7 @@ theorem listing_exact_rejects_join :
 theorem listing_exact_rejects_all :
     ¬App.ListingExact (Display.Listings.oneCell Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Selector.impl Target.impl
         Import.impl := by
   intro h
   have := h.2.2.2.2.2.1 0 [("x", "a")] [] (by decide)
@@ -720,8 +719,7 @@ theorem listing_exact_rejects_all :
 
 theorem listing_exact_rejects_tsv :
     ¬App.ListingExact (Display.Listings.tsv Display.listing) Display.status Terminal.Render.textChar
-        Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl Import.impl := by
+        Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   intro h
   -- a session `a`'s porcelain opens with `{`, where the tab-separated block opens with `name`
   have same :=
@@ -749,21 +747,20 @@ theorem listing_exact_rejects_tsv :
 
 theorem listing_exact_rejects_own :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.records ExactJSON.encodeLines Selector.Picker.ownList Selector.Picker.Snapshot.row
+        App.Serve.records ExactJSON.encodeLines (Selector.Machine.ownList Selector.impl)
         Target.impl Import.impl := by
   intro h
   -- a chooser that read a list of its own would show a session `mine` where the listing shows none
   obtain ⟨snapshot, read, names, -⟩ :=
     h.2.2.2.2.2.2.2.1 [] (by simp [App.Serve.records, Linger.Display.Listing.records])
       (by simp [App.Serve.records, Linger.Display.Listing.records])
-  simp only [Selector.Picker.ownList, Except.ok.injEq] at read
+  simp only [Selector.Machine.ownList, Selector.Picker.ownList, Except.ok.injEq] at read
   subst read
   simp [App.Serve.records, Linger.Display.Listing.records] at names
 
 theorem listing_exact_rejects_memory :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl
+        App.Serve.records ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.recordsNothing Import.impl) := by
   intro h
   have :=
@@ -777,7 +774,7 @@ theorem listing_exact_rejects_memory :
 theorem listing_exact_rejects_single :
     ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Selector.impl Target.impl
         Import.impl := by
   intro h
   obtain ⟨o, ho⟩ := h.2.2.2.2.2.2.2.2.2.1 .asked .working
@@ -791,65 +788,54 @@ theorem listing_exact_rejects_single :
   · simp at ho
 
 theorem chooser_explicit :
-    Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-      Selector.Picker.matchCount Display.listing := Selector.Picker.explicit_holds
+    Selector.Picker.Explicit Selector.impl Display.listing := Selector.Picker.explicit_holds
 
 theorem chooser_explicit_rejects_fixed :
-    ¬Selector.Picker.Explicit
-        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.attach "s")
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+    ¬Selector.Picker.Explicit (Selector.Machine.fixed Selector.impl)
         Display.listing := by
   intro h
   -- the state a visit opens in lists nothing, so an attach is to no listed target
   exact absurd ((h.1 true [] _ rfl).1 .accept "s" rfl) (by simp [Selector.Picker.opening])
 
 theorem chooser_explicit_rejects_empty :
-    ¬Selector.Picker.Explicit
-        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.create "")
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+    ¬Selector.Picker.Explicit (Selector.Machine.createsEmpty Selector.impl)
         Display.listing :=
   fun h => ((h.1 true [] _ rfl).2.1 .accept "" rfl).2.2.2.1 rfl
 
 theorem chooser_explicit_rejects_any :
-    ¬Selector.Picker.Explicit
-        (Selector.Picker.createsAny Selector.Picker.step Selector.Picker.matchCount)
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+    ¬Selector.Picker.Explicit (Selector.Machine.createsAny Selector.impl)
         Display.listing :=
   -- entered with one row, the cursor on it, an Enter that creates from any row creates `main`
   Selector.Picker.createsAny_not_explicit Display.listing
 
 theorem chooser_explicit_rejects_eof :
-    ¬Selector.Picker.Explicit (Selector.Picker.eofCancels Selector.Picker.step)
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+    ¬Selector.Picker.Explicit (Selector.Machine.eofCancels Selector.impl)
         Display.listing :=
   -- a Ctrl-D that ended the visit whatever the query held would end one with a query typed
   Selector.Picker.eofCancels_not_explicit Display.listing
 
 theorem chooser_explicit_rejects_cancel :
-    ¬Selector.Picker.Explicit
-        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.cancel)
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+    ¬Selector.Picker.Explicit (Selector.Machine.cancelling Selector.impl)
         Display.listing := by
   -- a chooser that cancels on every key would end the visit it opens on an up
   intro h
   have up := (h.1 true [] _ rfl).2.2.2.1 .up
-  simp at up
+  simp [Selector.Machine.cancelling] at up
 
 theorem chooser_explicit_rejects_clamped :
-    ¬Selector.Picker.Explicit (Selector.Picker.clamped Selector.Picker.step) Selector.Picker.enter
-        Selector.Picker.relist Selector.Picker.matchCount Display.listing :=
+    ¬Selector.Picker.Explicit (Selector.Machine.clamped Selector.impl) Display.listing :=
   -- of two rows, the second selected, a clamped down stays there, where the cycle selects the first
   Selector.Picker.clamped_not_explicit Display.listing
 
 theorem chooser_explicit_rejects_length :
-    ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        (fun (s : Selector.Picker.State) => s.query.length) Display.listing := by
+    ¬Selector.Picker.Explicit (Selector.Machine.queryLength Selector.impl) Display.listing := by
   intro h
-  exact absurd ((h.1 true [] _ rfl).2.2.2.2.2 'a') (by simp [Selector.Picker.opening])
+  exact
+    absurd ((h.1 true [] _ rfl).2.2.2.2.2 'a')
+      (by simp [Selector.Machine.queryLength, Selector.Picker.opening])
 
 theorem chooser_explicit_rejects_short :
-    ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.matchCount (Display.Listings.shortHidden Display.listing) := by
+    ¬Selector.Picker.Explicit Selector.impl (Display.Listings.shortHidden Display.listing) := by
   intro h
   exact absurd (h.2 []) (by simp [Display.Listings.shortHidden])
 

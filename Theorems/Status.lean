@@ -127,8 +127,7 @@ theorem status_declared_rejects_idle_rows :
   exact absurd h.2.2.2.2.2.2.2.2.2.2 (by simp [Display.Listings.idleRows])
 
 theorem views_stable :
-    App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-      Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    App.ViewsStable Selector.impl
       (fun v : Vt.Vt =>
         Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
           v.atBoundary = true ∧
@@ -137,16 +136,11 @@ theorem views_stable :
           v.getModes.origin = false ∧
           (Vt.stick v).top = 0 ∧
           (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-      Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-      State.seen Display.listing := App.views_stable_holds
+      Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+      Display.listing := App.views_stable_holds
 
 theorem views_stable_rejects_resort :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter
-        (fun (s : Selector.Picker.State) (_ : Bool) (ordered : List String)
-            (descriptions : List (String × String)) =>
-          { s with
-            candidates := ordered, descriptions := descriptions })
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable (Selector.Machine.resorting Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -155,21 +149,15 @@ theorem views_stable_rejects_resort :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Display.listing := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
   -- a visit lists `a` and `b`, then lists them again as `b` and `a`, unsorted
   intro h
   have kept := (h.1 false [.relist false ["a", "b"] []] _ rfl false ["b", "a"] []).1
   exact absurd kept (by decide)
 
 theorem views_stable_rejects_top :
-    ¬App.ViewsStable Selector.Picker.step
-        (fun (s : Selector.Picker.State) (_ : List String) (_ : Option String)
-            (ordered : List String) (descriptions : List (String × String)) =>
-          { s with
-            candidates := ordered, descriptions := descriptions, cursor := 0 })
-        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
-        Selector.Picker.update
+    ¬App.ViewsStable (Selector.Machine.toTop Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -178,19 +166,15 @@ theorem views_stable_rejects_top :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Display.listing := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
   -- a visit that returns to `b` among `a` and `b` would land on `a`
   intro h
   have chosen := (h.2.1 false [] _ rfl [] (some "b") ["a", "b"] []).2.2.1 "b" rfl rfl (by simp)
   exact absurd chosen (by decide)
 
 theorem views_stable_rejects_full :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows
-        (fun (_ after : List (List UInt8)) =>
-          ([0x1B, 0x5B, 0x48, 0x1B, 0x5B, 0x32, 0x4A] : List UInt8) ++
-            (after.intersperse [0x0D, 0x0A]).flatten)
+    ¬App.ViewsStable (Selector.Machine.repaintsAll Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -199,8 +183,8 @@ theorem views_stable_rejects_full :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Display.listing := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
   -- two equal frames would cost the full repaint's clear, where the update writes nothing
   intro h
   have init :=
@@ -216,13 +200,12 @@ theorem views_stable_rejects_full :
     induction n with
     | zero => rfl
     | succ n ih => rw [List.replicate_succ, List.sum_cons, ih]
-  simp only [↓reduceIte, List.map_const', zero, List.length_append, List.length_cons,
-    List.length_nil] at bound
+  simp only [Selector.Machine.repaintsAll, ↓reduceIte, List.map_const', zero, List.length_append,
+    List.length_cons, List.length_nil] at bound
   omega
 
 theorem views_stable_rejects_polling :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable (Selector.Machine.polling Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -231,8 +214,7 @@ theorem views_stable_rejects_polling :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount
-        (fun (_ : Bool) (_ : Selector.Picker.Event) => true) Session.step State.seen
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
   -- a chooser that fetched remote rows for every listing would fetch them for its second
   intro h
@@ -240,8 +222,7 @@ theorem views_stable_rejects_polling :
   simp at second
 
 theorem views_stable_rejects_window :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -250,7 +231,7 @@ theorem views_stable_rejects_window :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step
         (Seen.windowed Session.infoFields State.seen) Display.listing := by
   -- by the window, a program that wrote reads working once a tick records when
   intro h
@@ -260,8 +241,7 @@ theorem views_stable_rejects_window :
   cases this
 
 theorem views_stable_rejects_first :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -270,14 +250,13 @@ theorem views_stable_rejects_first :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.summaryFirst Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.summaryFirst Display.listing) := by
   intro h
   exact absurd (h.2.2.2.2.2.1 "" "" "x" 0) (by decide)
 
 theorem views_stable_rejects_every_sample :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -286,15 +265,14 @@ theorem views_stable_rejects_every_sample :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.everySample Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.everySample Display.listing) := by
   intro h
   have := (h.2.2.2.2.2.2.1 [] [("b", .asked)] "a" "b").1
   simp [Display.Listings.everySample, Alert.everySample] at this
 
 theorem views_stable_rejects_self :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -303,8 +281,8 @@ theorem views_stable_rejects_self :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.withSelf Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.withSelf Display.listing) := by
   intro h
   have :=
     ((h.2.2.2.2.2.2.1 [] [("a", .asked)] "a" "a").2.1).mp
@@ -312,8 +290,7 @@ theorem views_stable_rejects_self :
   exact this.1 rfl
 
 theorem views_stable_rejects_arrival :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -322,8 +299,8 @@ theorem views_stable_rejects_arrival :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.arrival Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.arrival Display.listing) := by
   intro h
   obtain ⟨-, first, rest, split, front, back⟩ :=
     h.2.2.2.2.2.2.2.1 id
@@ -339,8 +316,7 @@ theorem views_stable_rejects_arrival :
     exact absurd (front a (by simp)) (by simp [head])
 
 theorem views_stable_rejects_activity :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -349,8 +325,8 @@ theorem views_stable_rejects_activity :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.byActivity Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.byActivity Display.listing) := by
   intro h
   have kept :=
     h.2.2.2.2.2.2.2.2.1 (α := Bool) (fun b => ⟨.none, if b then .working else .idle⟩)
@@ -358,8 +334,7 @@ theorem views_stable_rejects_activity :
   exact absurd kept (by decide)
 
 theorem views_stable_rejects_done_above :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -368,8 +343,8 @@ theorem views_stable_rejects_done_above :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.doneAboveLive Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.doneAboveLive Display.listing) := by
   intro h
   exact
     h.2.2.2.2.2.2.2.2.2.1
@@ -377,8 +352,7 @@ theorem views_stable_rejects_done_above :
       [true] [false] (by decide) true (by simp) (by simp) false (by simp) rfl (by simp)
 
 theorem views_stable_rejects_ended_above_saved :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -387,8 +361,8 @@ theorem views_stable_rejects_ended_above_saved :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.endedAboveSaved Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.endedAboveSaved Display.listing) := by
   intro h
   have :=
     (h.2.2.2.2.2.2.2.2.2.2.1 (α := Status.Status) id (fun _ _ => True)
@@ -397,8 +371,7 @@ theorem views_stable_rejects_ended_above_saved :
   decide
 
 theorem views_stable_rejects_none :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -407,16 +380,15 @@ theorem views_stable_rejects_none :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.unordered Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.unordered Display.listing) := by
   intro h
   exact
     absurd ((h.2.2.2.2.2.2.2.2.2.2.2.1 "a" "b" "a").2.2 (by decide))
       (by simp [Display.Listings.unordered])
 
 theorem views_stable_rejects_lexicographic :
-    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+    ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -425,8 +397,8 @@ theorem views_stable_rejects_lexicographic :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen (Display.Listings.lexicographic Display.listing) := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.lexicographic Display.listing) := by
   intro h
   have wrong := h.2.2.2.2.2.2.2.2.2.2.2.2 "p" "" 2 10 (by decide) (by decide) (by decide)
   exact
