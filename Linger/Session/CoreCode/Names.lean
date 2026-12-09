@@ -1,7 +1,7 @@
 module
 
 public import Linger.Session.CoreSpec
-import Linger.Target.CoreCode.Name
+import Linger.Target.CoreCode.Remote
 
 public section
 

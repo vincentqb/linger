@@ -3,7 +3,7 @@ module
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Names
 import Linger.Session.WorldCode.Paths
-import Linger.Target.CoreCode.Name
+import Linger.Target.CoreCode.Remote
 import Os.WorldCode
 public import Linger.Session.CoreSpec
 

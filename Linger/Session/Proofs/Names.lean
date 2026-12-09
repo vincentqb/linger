@@ -2,7 +2,7 @@ module
 
 public import Linger.Session.CoreCode.Names
 public import Os.WorldSpec
-public import Linger.Target.CoreCode.Name
+public import Linger.Target.CoreCode.Remote
 import all Linger.Session.CoreCode.Names
 import Linger.Target.Proofs.Name
 public import Linger.Target.CoreSpec

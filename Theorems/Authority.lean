@@ -665,7 +665,7 @@ theorem listing_exact :
       Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
       Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
       ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-      Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed
+      Target.impl Import.Resurrect.dismiss Import.Resurrect.listed
       Status.classify := App.listing_exact_holds
 
 theorem listing_exact_rejects_reply :
@@ -673,7 +673,7 @@ theorem listing_exact_rejects_reply :
         Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
         Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
         App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Remote.targetValid Import.Resurrect.dismiss
+        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
         Import.Resurrect.listed Status.classify := fun h =>
   absurd (h.1 "s" []) (by simp)
 
@@ -684,7 +684,7 @@ theorem listing_exact_rejects_every_field :
         Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
         Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
         App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Remote.targetValid Import.Resurrect.dismiss
+        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
         Import.Resurrect.listed Status.classify := by
   intro h
   have :=
@@ -697,7 +697,7 @@ theorem listing_exact_rejects_described :
         Status.mark Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
         Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
         ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-        Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+        Target.impl Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
   intro h
   have := (h.2.2.1 [("description", "d"), ("title", "t")]).1 (by simp [List.lookup])
   simp [List.lookup] at this
@@ -713,7 +713,7 @@ theorem listing_exact_rejects_overflow :
         Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
         Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
         App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Remote.targetValid Import.Resurrect.dismiss
+        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
         Import.Resurrect.listed Status.classify := by
   intro h
   have := (h.2.2.2.1 (some 0) {} []).2 0 rfl
@@ -726,7 +726,7 @@ theorem listing_exact_rejects_join :
         (fun (_ : Listing.Layout) (info : List (String × String)) =>
           [(String.intercalate " " (info.map (·.2))).toList])
         Listing.cells App.Serve.records Listing.porcelain ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Remote.targetValid
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
         Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
   intro h
   have := (h.2.2.2.2.1 {} []).2 (by decide)
@@ -738,7 +738,7 @@ theorem listing_exact_rejects_all :
         Terminal.Vt.charWidth Listing.columns
         (fun (info : List (String × String)) => [String.join (info.map (·.2))]) App.Serve.records
         Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Remote.targetValid Import.Resurrect.dismiss
+        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
         Import.Resurrect.listed Status.classify := by
   intro h
   have := h.2.2.2.2.2.1 0 [("x", "a")] [] (by decide)
@@ -749,7 +749,7 @@ theorem listing_exact_rejects_tsv :
         Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
         Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.tsv
         ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-        Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+        Target.impl Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
   intro h
   -- a session `a`'s porcelain opens with `{`, where the tab-separated block opens with `name`
   have same :=
@@ -780,7 +780,7 @@ theorem listing_exact_rejects_own :
         Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
         Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
         ExactJSON.encodeLines Selector.Picker.ownList Selector.Picker.Snapshot.row
-        Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+        Target.impl Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
   intro h
   -- a chooser that read a list of its own would show a session `mine` where the listing shows none
   obtain ⟨snapshot, read, names, -⟩ :=
@@ -795,7 +795,7 @@ theorem listing_exact_rejects_memory :
         Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
         Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
         ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-        Remote.targetValid (fun (records : Session.Records) (_ : String) => records)
+        Target.impl (fun (records : Session.Records) (_ : String) => records)
         Import.Resurrect.listed Status.classify := by
   intro h
   have :=
@@ -810,7 +810,7 @@ theorem listing_exact_rejects_single :
         Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
         Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
         ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-        Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed
+        Target.impl Import.Resurrect.dismiss Import.Resurrect.listed
         (Status.single Status.classify) := by
   intro h
   obtain ⟨o, ho⟩ := h.2.2.2.2.2.2.2.2.2.1 .asked .working

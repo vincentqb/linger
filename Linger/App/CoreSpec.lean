@@ -3062,9 +3062,10 @@ finds, `answer`, the answers' codes, `code`, the result `serve` gives of what a 
 what it shows, `result`, the reader of methods, `reader`, a connection's start, `init`, phase,
 `phase`, client, `client`, and step, `step`, how a remote call is written, `call`, how linger reads
 what a host's `serve` wrote and its command's exit status, `heard`, what a command finds of a host's
-answer, `found`, the lines a command says of what a host said, `said`, how a name or a line is made
-clean text, `clean`, how a host's rows are made of the records it listed, `rows`, which names
-`accept` takes, and the words a transport runs, `argv`: a call reads as the request its words parse
+answer, `found`, the lines a command says of what a host said, `said`, how a host's rows are made of
+the records it listed, `rows`, and linger's targets, `T`, whose `scrub` makes a name or a line clean
+text, whose `accept` says which names a command takes and whose `argv` gives the words a transport
+runs: a call reads as the request its words parse
 as, with its input, exactly when it carries that input, and its method names the request's
 operation; a result says the answer's name and code and what the request shows (`Result.json`); at
 every state a connection holds (`Reached`), it performs each request as its client, whose name
@@ -3079,9 +3080,8 @@ def OneRequest {σ : Type} (perform : Call → Except String (Api.Request × Lis
     (init : σ) (phase : σ → Phase) (client : σ → String) (step : σ → Event → σ × List Effect)
     (call : Api.Request → String → List UInt8 → Option (String × Value))
     (heard : List Value → UInt32 → Remote.Heard) (found : Os.Answer → Shows → Api.Found)
-    (said : String → Shows → List String) (clean : String → String)
-    (rows : String → List Record → List Record) (accept : String → Option String)
-    (argv : Linger.Target.Remote.Transport → List String) : Prop :=
+    (said : String → Shows → List String) (rows : String → List Record → List Record)
+    (T : Linger.Target.Targets) : Prop :=
   (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
       perform c = .ok (request, bytes) ↔ parse c.words = some request ∧ c.input = some bytes) ∧
     (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
@@ -3120,11 +3120,11 @@ def OneRequest {σ : Type} (perform : Call → Except String (Api.Request × Lis
                           (.error (ExactJSON.RPC.invalidParams unclean)))])) ∧
     (∀ (request : Api.Request) (name : String) (input : List UInt8) (messages : List Value)
       (status : UInt32) (replied : Os.Answer) (shows : Shows) (host : String),
-      Remote.Exact call reader perform heard code found answer said clean request name input
+      Remote.Exact call reader perform heard code found answer said T.scrub request name input
         messages status replied shows host) ∧
     (∀ (host : String) (messages : List Value) (status : UInt32) (records : List Record),
-      Remote.Rows heard rows accept code host messages status records) ∧
-    ∀ t : Linger.Target.Remote.Transport, argv t = t.command ++ ["linger", "serve"]
+      Remote.Rows heard rows T.accept code host messages status records) ∧
+    ∀ t : Linger.Target.Remote.Transport, T.argv t = t.command ++ ["linger", "serve"]
 
 /-- The notification that carries an update of an attach's stream, `session/output`, with these
 params. -/
@@ -3719,8 +3719,9 @@ def AnswersTrue (encode : Session.Record → List UInt8)
 places a name (`placed`, which the world claim `Os.Place.NoReplace` constrains), of how a name
 leads to an ID through the names table (`resolve`) and an ID to its name (`nameOf`), how a start
 claims a name and a rename moves one, `rename`'s plan, the call that places an entry, a name's
-entry file and the name it holds, how a name is checked and accepted, the one target grammar, how
-a command's target is read from its words and how a list of hosts is checked: in a table linger
+entry file and the name it holds, and linger's targets (`Target.Targets`): how a name is checked
+and accepted, the one target grammar, how a command's target is read from its words and how a list
+of hosts is checked: in a table linger
 keeps (`Session.Names.Wf`), two names that lead to one ID are one, and a name leads to an ID
 exactly when the ID shows as that name; with no entries every name leads to its check; a rename of
 a name to a free one keeps the table one linger keeps, leads the new name to the session's ID and
@@ -3741,15 +3742,13 @@ def NamesOneToOne
     (rename : Session.Names.Table → String → String → String → Session.Names.Table)
     (plan : Bool → Bool → Bool → Bool → Session.Names.Rename.Plan)
     (call : Session.Names.Op → Session.Names.Call) (entryFile : String → String)
-    (entryName check accept : String → Option String) (targetValid : String → Bool)
-    (targetArgs : List String → Option (String × List String))
-    (checkHosts : List String → Except String (List String)) : Prop :=
+    (entryName : String → Option String) (T : Target.Targets) : Prop :=
   (∀ t,
       Session.Names.Wf t →
         ∀ a b id,
           (resolve t a = some id → resolve t b = some id → a = b) ∧
             (resolve t a = some id ↔ nameOf t id = some a)) ∧
-    (∀ a, resolve [] a = check a) ∧
+    (∀ a, resolve [] a = T.check a) ∧
     (∀ t,
       Session.Names.Wf t →
         ∀ old new id,
@@ -3769,7 +3768,7 @@ def NamesOneToOne
             Session.Names.Wf (claim t name id) ∧
               resolve (claim t name id) name = some id ∧
               ∀ n, n ≠ name → resolve (claim t name id) n = resolve t n) ∧
-    (∀ t id name, nameOf t id = some name → (name, id) ∈ t ∨ check id = some name) ∧
+    (∀ t id name, nameOf t id = some name → (name, id) ∈ t ∨ T.check id = some name) ∧
     (∀ valid oldHeld older newHeld,
       plan valid oldHeld older newHeld = Session.Names.Rename.planOf valid oldHeld older newHeld) ∧
     (∀ first second names src src' dst file after,
@@ -3777,15 +3776,15 @@ def NamesOneToOne
         (call first).run placed names src dst = some after →
         after dst = some file ∧ (call second).run placed after src' dst = none) ∧
     (∀ s name,
-      (accept s = some name ↔ name = s ∧ Target.Name.Accepted s) ∧
+      (T.accept s = some name ↔ name = s ∧ Target.Name.Accepted s) ∧
         (Target.Name.Usable name →
-          targetArgs ["--", name] = some (name, []) ∧ entryName (entryFile name) = some name)) ∧
-    accept "build · ✓ tests" = some "build · ✓ tests" ∧
-    (∀ s result, check s = some result ↔ result = s ∧ Target.Name.Valid s) ∧
+          T.targetArgs ["--", name] = some (name, []) ∧ entryName (entryFile name) = some name)) ∧
+    T.accept "build · ✓ tests" = some "build · ✓ tests" ∧
+    (∀ s result, T.check s = some result ↔ result = s ∧ Target.Name.Valid s) ∧
     (∀ hosts result,
-      checkHosts hosts = .ok result ↔
+      T.checkHosts hosts = .ok result ↔
         result = hosts ∧ hosts.Nodup ∧ ∀ x ∈ hosts, Target.Remote.hostClean x = true) ∧
-    ∀ target, targetValid target = Target.Remote.validOf accept target
+    ∀ target, T.targetValid target = Target.Remote.validOf T.accept target
 
 /-! ## Who owns a session -/
 
@@ -4335,8 +4334,8 @@ answer and its socket's name, a row's text, its caption and its program, the att
 status icons and the names they read back from, the character a listing shows for one it may not
 print and each character's width, a row's columns and cells, the records `serve` gives and `ls
 --porcelain`'s text, the JSON lines that hold them, the chooser's reading of that text and the
-fields it shows for a target, which targets a command takes, a pane's dismissal and the panes a
-listing shows, and the status of an observation: a row's fields name its socket; a row's text reads
+fields it shows for a target, linger's targets, whose `targetValid` says which words are targets, a
+pane's dismissal and the panes a listing shows, and the status of an observation: a row's fields name its socket; a row's text reads
 only the keys a listing shows (`Display.Listing.sources`), begins with its attention mark, its
 status icon and its name, and is no wider than its width, or the four columns before its name and
 the name; its columns lay out its text, padded with blanks, each as wide as the layout's span when
@@ -4359,8 +4358,8 @@ def ListingExact (rowFields : String → List (String × String) → List (Strin
     (records : List (List (String × String)) → List Serve.Record)
     (porcelain : List (List (String × String)) → String) (encodeLines : Array Serve.Record → String)
     (parseSnapshot : String → Except String Selector.Picker.Snapshot)
-    (rowOf : Selector.Picker.Snapshot → String → List (String × String))
-    (targetValid : String → Bool) (dismiss : Session.Records → String → Session.Records)
+    (rowOf : Selector.Picker.Snapshot → String → List (String × String)) (T : Target.Targets)
+    (dismiss : Session.Records → String → Session.Records)
     (listed : Session.Records → List Import.Resurrect.Pane → List Import.Resurrect.Pane)
     (classify : Display.Status.Obs → Display.Status.Status) : Prop :=
   (∀ socketName info, (rowFields socketName info).lookup "name" = some socketName) ∧
@@ -4404,7 +4403,7 @@ def ListingExact (rowFields : String → List (String × String) → List (Strin
                 (row.map fun field => (field.1.map textChar, field.2.map textChar))) ∧
         porcelain rows = encodeLines (records rows).toArray) ∧
     (∀ rows,
-      (∀ record ∈ records rows, targetValid (Serve.Record.key record) = true) →
+      (∀ record ∈ records rows, T.targetValid (Serve.Record.key record) = true) →
         ((records rows).map Serve.Record.key).Nodup →
         ∃ snapshot,
           parseSnapshot (porcelain rows) = .ok snapshot ∧

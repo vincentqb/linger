@@ -151,19 +151,7 @@ def Linger.App.Serve.Remote.found : Os.Answer → Serve.Shows → App.Api.Found 
 
 def Linger.App.Serve.Remote.said : String → Serve.Shows → List String := sorry
 
-def Linger.Target.Name.check : String → Option String := sorry
-
-def Linger.Target.Name.accept : String → Option String := sorry
-
-def Linger.Target.Remote.targetArgs : List String → Option (String × List String) := sorry
-
-def Linger.Target.Remote.argv : Remote.Transport → List String := sorry
-
-def Linger.Target.Remote.scrub : String → String := sorry
-
-def Linger.Target.Remote.checkHosts : List String → Except String (List String) := sorry
-
-def Linger.Target.Remote.targetValid : String → Bool := sorry
+def Linger.Target.impl : Target.Targets := sorry
 
 def Linger.Os.env : Os.Env.Policy := sorry
 
@@ -963,8 +951,8 @@ theorem listing_exact :
     App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
       Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
       Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-      ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-      Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+      ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+      Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
   sorry
 
 @[kills listing_exact]
@@ -973,8 +961,8 @@ theorem listing_exact_rejects_reply :
         Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
         Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
         App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Remote.targetValid Import.Resurrect.dismiss
-        Import.Resurrect.listed Status.classify := by
+        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss Import.Resurrect.listed
+        Status.classify := by
   sorry
 
 @[kills listing_exact]
@@ -985,8 +973,8 @@ theorem listing_exact_rejects_every_field :
         Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
         Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
         App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Remote.targetValid Import.Resurrect.dismiss
-        Import.Resurrect.listed Status.classify := by
+        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss Import.Resurrect.listed
+        Status.classify := by
   sorry
 
 @[kills listing_exact]
@@ -995,8 +983,8 @@ theorem listing_exact_rejects_described :
         (fun (info : List (String × String)) => (info.lookup "description").getD "") Listing.program
         Status.mark Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
         Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-        Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
   sorry
 
 @[kills listing_exact]
@@ -1011,8 +999,8 @@ theorem listing_exact_rejects_overflow :
         Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
         Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
         App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Remote.targetValid Import.Resurrect.dismiss
-        Import.Resurrect.listed Status.classify := by
+        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss Import.Resurrect.listed
+        Status.classify := by
   sorry
 
 @[kills listing_exact]
@@ -1023,7 +1011,7 @@ theorem listing_exact_rejects_join :
         (fun (_ : Listing.Layout) (info : List (String × String)) =>
           [(String.intercalate " " (info.map (·.2))).toList])
         Listing.cells App.Serve.records Listing.porcelain ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Remote.targetValid
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
         Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
   sorry
 
@@ -1034,8 +1022,8 @@ theorem listing_exact_rejects_all :
         Terminal.Vt.charWidth Listing.columns
         (fun (info : List (String × String)) => [String.join (info.map (·.2))]) App.Serve.records
         Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Remote.targetValid Import.Resurrect.dismiss
-        Import.Resurrect.listed Status.classify := by
+        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss Import.Resurrect.listed
+        Status.classify := by
   sorry
 
 @[kills listing_exact]
@@ -1043,8 +1031,8 @@ theorem listing_exact_rejects_tsv :
     ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
         Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
         Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.tsv
-        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-        Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
   sorry
 
 @[kills listing_exact]
@@ -1052,8 +1040,8 @@ theorem listing_exact_rejects_own :
     ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
         Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
         Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-        ExactJSON.encodeLines Selector.Picker.ownList Selector.Picker.Snapshot.row
-        Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+        ExactJSON.encodeLines Selector.Picker.ownList Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
   sorry
 
 @[kills listing_exact]
@@ -1061,9 +1049,9 @@ theorem listing_exact_rejects_memory :
     ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
         Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
         Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-        Remote.targetValid (fun (records : Session.Records) (_ : String) => records)
-        Import.Resurrect.listed Status.classify := by
+        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        (fun (records : Session.Records) (_ : String) => records) Import.Resurrect.listed
+        Status.classify := by
   sorry
 
 @[kills listing_exact]
@@ -1071,9 +1059,8 @@ theorem listing_exact_rejects_single :
     ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
         Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
         Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-        Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed
-        (Status.single Status.classify) := by
+        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed (Status.single Status.classify) := by
   sorry
 
 theorem chooser_explicit :
@@ -1223,8 +1210,7 @@ theorem one_request :
     App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
       App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
       App.Serve.State.client App.Serve.step App.Serve.Remote.call App.Serve.Remote.heard
-      App.Serve.Remote.found App.Serve.Remote.said Remote.scrub App.Serve.Remote.rows Name.accept
-      Remote.argv := by
+      App.Serve.Remote.found App.Serve.Remote.said App.Serve.Remote.rows Target.impl := by
   sorry
 
 @[kills one_request]
@@ -1233,7 +1219,7 @@ theorem one_request_rejects_crossed :
         App.Api.parse App.Api.answer Os.Answer.code App.Serve.result App.Serve.Method.reader
         App.Serve.State.init App.Serve.State.phase App.Serve.State.client App.Serve.step
         App.Serve.Remote.call App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said
-        Remote.scrub App.Serve.Remote.rows Name.accept Remote.argv := by
+        App.Serve.Remote.rows Target.impl := by
   sorry
 
 @[kills one_request]
@@ -1243,7 +1229,7 @@ theorem one_request_rejects_outside :
           Serve.Result.json { toShows := shows, answer := "done", code := 0 })
         App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase App.Serve.State.client
         App.Serve.step App.Serve.Remote.call App.Serve.Remote.heard App.Serve.Remote.found
-        App.Serve.Remote.said Remote.scrub App.Serve.Remote.rows Name.accept Remote.argv := by
+        App.Serve.Remote.said App.Serve.Remote.rows Target.impl := by
   sorry
 
 @[kills one_request]
@@ -1251,8 +1237,8 @@ theorem one_request_rejects_cli :
     ¬App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
         App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
         App.Serve.State.client (Serve.asCli App.Serve.step) App.Serve.Remote.call
-        App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said Remote.scrub
-        App.Serve.Remote.rows Name.accept Remote.argv := by
+        App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said App.Serve.Remote.rows
+        Target.impl := by
   sorry
 
 @[kills one_request]
@@ -1260,8 +1246,7 @@ theorem one_request_rejects_unshaken :
     ¬App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
         App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
         App.Serve.State.client App.Serve.step App.Serve.Remote.call Serve.Remote.unshaken
-        App.Serve.Remote.found App.Serve.Remote.said Remote.scrub App.Serve.Remote.rows Name.accept
-        Remote.argv := by
+        App.Serve.Remote.found App.Serve.Remote.said App.Serve.Remote.rows Target.impl := by
   sorry
 
 @[kills one_request]
@@ -1271,8 +1256,8 @@ theorem one_request_rejects_remote_crossed :
         App.Serve.State.client App.Serve.step
         (fun (request : Api.Request) (name : String) (input : List UInt8) =>
           App.Serve.Remote.call (if request.op = .detach then .kill name else request) name input)
-        App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said Remote.scrub
-        App.Serve.Remote.rows Name.accept Remote.argv := by
+        App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said App.Serve.Remote.rows
+        Target.impl := by
   sorry
 
 theorem serve_is_jsonrpc :
@@ -1730,8 +1715,7 @@ theorem names_one_to_one
     (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
     (noReplace : Os.Place.NoReplace placed) :
     App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename Names.Rename.plan
-      Names.call Names.entryFile Names.entryName Name.check Name.accept Remote.targetValid
-      Remote.targetArgs Remote.checkHosts := by
+      Names.call Names.entryFile Names.entryName Target.impl := by
   sorry
 
 @[kills names_one_to_one]
@@ -1739,8 +1723,7 @@ theorem names_one_to_one_rejects_stale :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Names.resolveStale Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
-            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Target.impl := by
   sorry
 
 @[kills names_one_to_one]
@@ -1748,8 +1731,7 @@ theorem names_one_to_one_rejects_reid :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.renameReid
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
-            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Target.impl := by
   sorry
 
 @[kills names_one_to_one]
@@ -1757,8 +1739,7 @@ theorem names_one_to_one_rejects_self :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Names.resolve Names.nameOf Names.claimSelf Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
-            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Target.impl := by
   sorry
 
 @[kills names_one_to_one]
@@ -1766,8 +1747,7 @@ theorem names_one_to_one_rejects_bare :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Names.resolve Names.nameOfBare Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
-            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Target.impl := by
   sorry
 
 @[kills names_one_to_one]
@@ -1776,8 +1756,7 @@ theorem names_one_to_one_rejects_move :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
             (fun (_ _ _ _ : Bool) => Names.Rename.Plan.move) Names.call Names.entryFile
-            Names.entryName Name.check Name.accept Remote.targetValid Remote.targetArgs
-            Remote.checkHosts := by
+            Names.entryName Target.impl := by
   sorry
 
 @[kills names_one_to_one]
@@ -1786,8 +1765,7 @@ theorem names_one_to_one_rejects_replace :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
             Names.Rename.plan (fun (_ : Names.Op) => Names.Call.replace) Names.entryFile
-            Names.entryName Name.check Name.accept Remote.targetValid Remote.targetArgs
-            Remote.checkHosts := by
+            Names.entryName Target.impl := by
   sorry
 
 @[kills names_one_to_one]
@@ -1795,8 +1773,8 @@ theorem names_one_to_one_rejects_keyed :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.keyed
-            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+            Names.Rename.plan Names.call Names.entryFile Names.entryName
+            (Target.keysOnly Target.impl) := by
   sorry
 
 @[kills names_one_to_one]
@@ -1804,8 +1782,8 @@ theorem names_one_to_one_rejects_any_name :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName (fun s => some s)
-            Name.accept Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+            Names.Rename.plan Names.call Names.entryFile Names.entryName
+            (Target.anyKey Target.impl) := by
   sorry
 
 @[kills names_one_to_one]
@@ -1813,8 +1791,8 @@ theorem names_one_to_one_rejects_any_target :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
-            (fun (_ : String) => true) Remote.targetArgs Remote.checkHosts := by
+            Names.Rename.plan Names.call Names.entryFile Names.entryName
+            (Target.anyTarget Target.impl) := by
   sorry
 
 @[kills names_one_to_one]
@@ -1822,9 +1800,8 @@ theorem names_one_to_one_rejects_any_hosts :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
-            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
-            Remote.targetValid Remote.targetArgs
-            (fun (hosts : List String) => (.ok hosts : Except String (List String))) := by
+            Names.Rename.plan Names.call Names.entryFile Names.entryName
+            (Target.anyHosts Target.impl) := by
   sorry
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :

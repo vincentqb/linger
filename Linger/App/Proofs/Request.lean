@@ -29,9 +29,8 @@ variable {σ : Type} {perform : Call → Except String (Api.Request × List UInt
   {init : σ} {phase : σ → Phase} {client : σ → String} {step : σ → Event → σ × List Effect}
   {call : Api.Request → String → List UInt8 → Option (String × Value)}
   {heard : List Value → UInt32 → Remote.Heard} {found : Os.Answer → Shows → Api.Found}
-  {said : String → Shows → List String} {clean : String → String}
-  {rows : String → List Record → List Record} {accept : String → Option String}
-  {argv : Linger.Target.Remote.Transport → List String}
+  {said : String → Shows → List String} {rows : String → List Record → List Record}
+  {T : Linger.Target.Targets}
 
 /-- **`serve_renders_api`, which `one_request` replaced**: of any parts that name one request, a
 call reads as the request its words parse as, with its input, exactly when it carries that input,
@@ -40,7 +39,7 @@ the request shows. -/
 theorem OneRequest.serve_renders_api
     (h :
       OneRequest perform parse answer code result reader init phase client step call heard found
-        said clean rows accept argv)
+        said rows T)
     (c : Call) (request : Api.Request) (bytes : List UInt8) (f : Api.Found) (shows : Shows) :
     (perform c = .ok (request, bytes) ↔ parse c.words = some request ∧ c.input = some bytes) ∧
       (perform c = .ok (request, bytes) → (methods.lookup c.method).map (·.1) = some request.op) ∧
@@ -56,7 +55,7 @@ with a name that is not clean is refused with invalid params and changes nothing
 theorem OneRequest.serve_performs_as_client
     (h :
       OneRequest perform parse answer code result reader init phase client step call heard found
-        said clean rows accept argv)
+        said rows T)
     (evs : List Event) (ev : Event) :
     (∀ (asker : Asker) (method : String) (request : Api.Request) (input : List UInt8)
         (who : String),
@@ -91,9 +90,9 @@ host's rows are what its `sessions/list` returns. -/
 theorem OneRequest.remote_rows_exact
     (h :
       OneRequest perform parse answer code result reader init phase client step call heard found
-        said clean rows accept argv)
+        said rows T)
     (host : String) (messages : List Value) (status : UInt32) (records : List Record) :
-    Remote.Rows heard rows accept code host messages status records :=
+    Remote.Rows heard rows T.accept code host messages status records :=
   h.2.2.2.2.2.1 host messages status records
 
 /-- **`remote_exact`, which `one_request` replaced**: of any parts that name one request, a remote
@@ -103,15 +102,15 @@ or not at all. -/
 theorem OneRequest.remote_exact
     (h :
       OneRequest perform parse answer code result reader init phase client step call heard found
-        said clean rows accept argv)
+        said rows T)
     (request : Api.Request) (name : String) (input : List UInt8) (messages : List Value)
     (status : UInt32) (replied : Os.Answer) (shows : Shows) (host : String)
     (t : Linger.Target.Remote.Transport) (carry : List String → List UInt8 → Option (List UInt8))
     (delivers : Linger.Target.Remote.Transport.Delivers carry t) (bytes : List UInt8) :
-    Remote.Exact call reader perform heard code found answer said clean request name input messages
-        status replied shows host ∧
-      argv t = t.command ++ ["linger", "serve"] ∧
-      (carry (argv t) bytes = none ∨ carry (argv t) bytes = some bytes) := by
+    Remote.Exact call reader perform heard code found answer said T.scrub request name input
+        messages status replied shows host ∧
+      T.argv t = t.command ++ ["linger", "serve"] ∧
+      (carry (T.argv t) bytes = none ∨ carry (T.argv t) bytes = some bytes) := by
   refine ⟨h.2.2.2.2.1 request name input messages status replied shows host, h.2.2.2.2.2.2 t, ?_⟩
   rw [h.2.2.2.2.2.2 t]
   exact delivers bytes
@@ -174,8 +173,8 @@ theorem reach_cleanHandshake :
 /-- linger's calls name one request and get one answer. -/
 theorem one_request_holds :
     OneRequest Call.request? Api.parse Api.answer Os.Answer.code result Method.reader State.init
-      State.phase State.client step Remote.call Remote.heard Remote.found Remote.said
-      Linger.Target.Remote.scrub Remote.rows Linger.Target.Name.accept Linger.Target.Remote.argv :=
+      State.phase State.client step Remote.call Remote.heard Remote.found Remote.said Remote.rows
+      Linger.Target.impl :=
   ⟨Call.request?_iff, fun _ _ _ => Call.request?_op, result_eq, fun _ ev =>
     ⟨performs_client _ ev, client_after _ ev,
       fun v id params capabilities clientInfo version fresh happened asked read dirty => by

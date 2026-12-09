@@ -33,7 +33,7 @@ variable {rowFields : String → List (String × String) → List (String × Str
   {records : List (List (String × String)) → List Serve.Record}
   {porcelain : List (List (String × String)) → String} {encodeLines : Array Serve.Record → String}
   {parseSnapshot : String → Except String Selector.Picker.Snapshot}
-  {rowOf : Selector.Picker.Snapshot → String → List (String × String)} {targetValid : String → Bool}
+  {rowOf : Selector.Picker.Snapshot → String → List (String × String)} {T : Target.Targets}
   {dismiss : Session.Records → String → Session.Records}
   {listed : Session.Records → List Import.Resurrect.Pane → List Import.Resurrect.Pane}
   {classify : Display.Status.Obs → Display.Status.Status}
@@ -43,8 +43,8 @@ row's fields name its socket. -/
 theorem ListingExact.rowFields_name
     (h :
       ListingExact rowFields rowText caption program mark icon ofAttentionName ofName textChar
-        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf targetValid
-        dismiss listed classify)
+        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf T dismiss listed
+        classify)
     (socketName : String) (info : List (String × String)) :
     (rowFields socketName info).lookup "name" = some socketName := h.1 socketName info
 
@@ -53,8 +53,8 @@ row's text reads only the keys a listing shows. -/
 theorem ListingExact.rowText_sources
     (h :
       ListingExact rowFields rowText caption program mark icon ofAttentionName ofName textChar
-        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf targetValid
-        dismiss listed classify)
+        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf T dismiss listed
+        classify)
     (width : Option Nat) (layout : Display.Listing.Layout) (info info' : List (String × String))
     (same : ∀ key ∈ Display.Listing.sources, info.lookup key = info'.lookup key) :
     rowText width layout info = rowText width layout info' := h.2.1 width layout info info' same
@@ -65,8 +65,8 @@ program's command. -/
 theorem ListingExact.caption_precedence
     (h :
       ListingExact rowFields rowText caption program mark icon ofAttentionName ofName textChar
-        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf targetValid
-        dismiss listed classify)
+        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf T dismiss listed
+        classify)
     (info : List (String × String)) :
     ((info.lookup "title").getD "" ≠ "" → caption info = (info.lookup "title").getD "") ∧
       ((info.lookup "title").getD "" = "" →
@@ -84,8 +84,8 @@ columns before its name and the name. -/
 theorem ListingExact.rowText_fits
     (h :
       ListingExact rowFields rowText caption program mark icon ofAttentionName ofName textChar
-        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf targetValid
-        dismiss listed classify)
+        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf T dismiss listed
+        classify)
     (width : Option Nat) (layout : Display.Listing.Layout) (info : List (String × String)) :
     (mark (ofAttentionName ((info.lookup "attention").getD "")) ::
           ' ' ::
@@ -104,8 +104,8 @@ column. -/
 theorem ListingExact.columns_aligned
     (h :
       ListingExact rowFields rowText caption program mark icon ofAttentionName ofName textChar
-        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf targetValid
-        dismiss listed classify)
+        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf T dismiss listed
+        classify)
     (layout : Display.Listing.Layout) (info : List (String × String)) :
     (∃ blanks : List Char,
         (∀ c ∈ blanks, c = ' ') ∧
@@ -119,8 +119,8 @@ reads only its sources. -/
 theorem ListingExact.cells_sources
     (h :
       ListingExact rowFields rowText caption program mark icon ofAttentionName ofName textChar
-        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf targetValid
-        dismiss listed classify)
+        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf T dismiss listed
+        classify)
     (i : Nat) (info info' : List (String × String))
     (same : ∀ key ∈ Display.Listing.cellSources.getD i [], info.lookup key = info'.lookup key) :
     (cells info)[i]? = (cells info')[i]? := h.2.2.2.2.2.1 i info info' same
@@ -131,8 +131,8 @@ those records, one JSON line each. -/
 theorem ListingExact.porcelain_records
     (h :
       ListingExact rowFields rowText caption program mark icon ofAttentionName ofName textChar
-        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf targetValid
-        dismiss listed classify)
+        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf T dismiss listed
+        classify)
     (rows : List (List (String × String))) :
     records rows =
         rows.map
@@ -147,10 +147,10 @@ record's key is a target and no two are the same. -/
 theorem ListingExact.chooser_same_list
     (h :
       ListingExact rowFields rowText caption program mark icon ofAttentionName ofName textChar
-        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf targetValid
-        dismiss listed classify)
+        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf T dismiss listed
+        classify)
     (rows : List (List (String × String)))
-    (named : ∀ record ∈ records rows, targetValid (Serve.Record.key record) = true)
+    (named : ∀ record ∈ records rows, T.targetValid (Serve.Record.key record) = true)
     (distinct : ((records rows).map Serve.Record.key).Nodup) :
     ∃ snapshot,
       parseSnapshot (porcelain rows) = .ok snapshot ∧
@@ -165,8 +165,8 @@ that keeps that end does not show the pane. -/
 theorem ListingExact.dismiss_hides
     (h :
       ListingExact rowFields rowText caption program mark icon ofAttentionName ofName textChar
-        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf targetValid
-        dismiss listed classify)
+        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf T dismiss listed
+        classify)
     (saved later : Session.Records) (pane : Import.Resurrect.Pane)
     (panes : List Import.Resurrect.Pane)
     (kept : ∀ name ∈ (dismiss saved pane.name).endings, name ∈ later.endings) :
@@ -184,8 +184,8 @@ and its icon, each with a blank. -/
 theorem ListingExact.row_pair
     (h :
       ListingExact rowFields rowText caption program mark icon ofAttentionName ofName textChar
-        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf targetValid
-        dismiss listed classify)
+        charWidth columns cells records porcelain encodeLines parseSnapshot rowOf T dismiss listed
+        classify)
     (layout : Display.Listing.Layout) (info : List (String × String)) :
     (∀ a s, ∃ o, classify o = { attention := a, state := s }) ∧
       (columns layout info).take 2 =
@@ -205,7 +205,7 @@ theorem listing_exact_holds :
       Display.Listing.program Display.Status.mark Display.Status.icon Display.Status.ofAttentionName
       Display.Status.ofName Terminal.Render.textChar Terminal.Vt.charWidth Display.Listing.columns
       Display.Listing.cells Serve.records Display.Listing.porcelain ExactJSON.encodeLines
-      Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.Remote.targetValid
+      Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
       Import.Resurrect.dismiss Import.Resurrect.listed Display.Status.classify :=
   ⟨Display.Listing.rowFields_name, Display.Listing.rowText_sources,
     Display.Listing.caption_precedence, fun width layout info =>

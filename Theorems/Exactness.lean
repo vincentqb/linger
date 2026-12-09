@@ -8,7 +8,6 @@ public import Linger.App.CoreCode.Codec
 public import Linger.App.CoreCode.Peer
 public import Linger.Os.CoreCode.Answer
 public import Linger.Session.CoreSpec
-public import Linger.Target.CoreCode.Name
 public import Linger.Target.CoreCode.Remote
 public import Linger.Target.CoreSpec
 public import Terminal.CoreCode.Render
@@ -159,15 +158,15 @@ theorem one_request :
     App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
       App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
       App.Serve.State.client App.Serve.step App.Serve.Remote.call App.Serve.Remote.heard
-      App.Serve.Remote.found App.Serve.Remote.said Remote.scrub App.Serve.Remote.rows Name.accept
-      Remote.argv := App.Serve.one_request_holds
+      App.Serve.Remote.found App.Serve.Remote.said App.Serve.Remote.rows Target.impl :=
+  App.Serve.one_request_holds
 
 theorem one_request_rejects_crossed :
     ¬App.Serve.OneRequest (fun (call : App.Serve.Call) => App.Serve.Call.request? call.crossed)
         App.Api.parse App.Api.answer Os.Answer.code App.Serve.result App.Serve.Method.reader
         App.Serve.State.init App.Serve.State.phase App.Serve.State.client App.Serve.step
         App.Serve.Remote.call App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said
-        Remote.scrub App.Serve.Remote.rows Name.accept Remote.argv := by
+        App.Serve.Remote.rows Target.impl := by
   intro h
   -- `session/detach x` would take `kill x`'s request
   have killed : App.Serve.Call.request? (.kill ⟨"x"⟩) = .ok (.kill "x", []) :=
@@ -182,7 +181,7 @@ theorem one_request_rejects_outside :
           App.Serve.Result.json { toShows := shows, answer := "done", code := 0 })
         App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase App.Serve.State.client
         App.Serve.step App.Serve.Remote.call App.Serve.Remote.heard App.Serve.Remote.found
-        App.Serve.Remote.said Remote.scrub App.Serve.Remote.rows Name.accept Remote.argv := by
+        App.Serve.Remote.said App.Serve.Remote.rows Target.impl := by
   intro h
   -- a request that found no session would answer that it did what was asked
   have := h.2.2.1 .missing {}
@@ -192,8 +191,8 @@ theorem one_request_rejects_cli :
     ¬App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
         App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
         App.Serve.State.client (App.Serve.asCli App.Serve.step) App.Serve.Remote.call
-        App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said Remote.scrub
-        App.Serve.Remote.rows Name.accept Remote.argv := by
+        App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said App.Serve.Remote.rows
+        Target.impl := by
   intro h
   -- a connection whose client, leanvim, shook hands would subscribe as the command line
   have k :=
@@ -211,8 +210,7 @@ theorem one_request_rejects_unshaken :
     ¬App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
         App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
         App.Serve.State.client App.Serve.step App.Serve.Remote.call App.Serve.Remote.unshaken
-        App.Serve.Remote.found App.Serve.Remote.said Remote.scrub App.Serve.Remote.rows Name.accept
-        Remote.argv := by
+        App.Serve.Remote.found App.Serve.Remote.said App.Serve.Remote.rows Target.impl := by
   intro h
   -- a reading that takes request 2's answer whatever request 1 got lists a host that never
   -- shook hands
@@ -238,8 +236,8 @@ theorem one_request_rejects_remote_crossed :
         App.Serve.State.client App.Serve.step
         (fun (request : App.Api.Request) (name : String) (input : List UInt8) =>
           App.Serve.Remote.call (if request.op = .detach then .kill name else request) name input)
-        App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said Remote.scrub
-        App.Serve.Remote.rows Name.accept Remote.argv := by
+        App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said App.Serve.Remote.rows
+        Target.impl := by
   intro h
   -- a call that crosses `detach` to `kill` has the host kill the session it was to detach
   have crossed := (h.2.2.2.2.1 (.detach "x") "x" [] [] 0 .done {} "far").1

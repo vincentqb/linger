@@ -482,6 +482,14 @@ import_closure Linger/App/CoreCode/Entry.lean 'public import Linger.App.CoreSpec
 import_closure Linger/App/CoreSpec.lean 'public import Linger.Os.CoreSpec;public import Linger.Session.CoreSpec;public import Linger.Display.CoreSpec;public import Linger.Import.CoreSpec;public import Linger.Selector.CoreSpec;public import ExactJSON.Value;public import ExactJSONRPC.Spec;'
 import_closure Linger/Target/CoreCode/Name.lean 'import Linger.Target.CoreSpec;'
 import_closure Linger/Target/CoreCode/Remote.lean 'import Linger.Target.CoreCode.Name;public import Linger.Target.CoreSpec;'
+# The program reads names, targets and hosts through `Linger.Target.impl`, the bundle
+# `names_one_to_one`, `one_request` and `listing_exact` state: each name of `Linger.Target.Name`
+# and `Linger.Target.Remote` the gates below tie a call site to is that bundle's field, so that what
+# runs is what the headlines state.
+for target_field in check accept targetArgs argv scrub checkHosts targetValid; do
+  code_grep "^def $target_field : [^:]+ := impl[.]$target_field\$" Linger/Target/CoreCode/Remote.lean >/dev/null \
+    || fail "linger's $target_field is not its field of Linger.Target.impl, the bundle names_one_to_one, one_request and listing_exact state"
+done
 import_closure Linger/Display/CoreCode/Title.lean 'import Linger.Target.CoreCode.Name;'
 import_closure Linger/Os/CoreCode/Env.lean 'public import Linger.Os.CoreSpec;'
 # The program reads its environment policy through `Linger.Os.env`, the bundle `signals_standard`

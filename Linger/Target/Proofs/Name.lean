@@ -1,8 +1,10 @@
 module
 
 public import Linger.Target.CoreCode.Name
+public import Linger.Target.CoreCode.Remote
 public import Linger.Target.CoreSpec
 import all Linger.Target.CoreCode.Name
+import all Linger.Target.CoreCode.Remote
 
 public section
 
@@ -73,7 +75,7 @@ theorem sanitize_eq_self_iff (s : String) : sanitize s = s ↔ Valid s := by
 
 /-- Command validation accepts exactly valid names and preserves their spelling. -/
 theorem check_eq_some_iff (s result : String) : check s = some result ↔ result = s ∧ Valid s := by
-  simp only [check]
+  simp only [check, impl, exactKey]
   split
   · rename_i h
     have valid : Valid s := (sanitize_eq_self_iff s).mp (by simpa using h)
@@ -138,7 +140,9 @@ theorem check_isSome_iff (s : String) : (check s).isSome = true ↔ Valid s := b
 /-- **A name is accepted exactly as it is, when it is clean text or an older key.** -/
 theorem accept_eq_some_iff (s result : String) :
     accept s = some result ↔ result = s ∧ Accepted s := by
-  unfold accept Accepted
+  have exact : accept s = if usable s || (check s).isSome then some s else none := rfl
+  rw [exact]
+  unfold Accepted
   rw [← usable_iff, ← check_isSome_iff]
   constructor
   · intro h

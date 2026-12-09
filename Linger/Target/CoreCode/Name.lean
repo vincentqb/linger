@@ -7,10 +7,11 @@ public section
 /-! # Linger.Target.Name — session names as clean text, and the keys among them
 
 A session name is clean text (`Usable`, in `Linger/Target/CoreSpec.lean`), which commands and
-remote listings accept as it is (`accept`). A key, a name that is also its session's ID and so
+remote listings accept as it is (`exactName`). A key, a name that is also its session's ID and so
 becomes a socket path (`<dir>/<name>.sock`) and a checkpoint path, is in canonical form
-(`Valid`, `check`), so it cannot escape its directory. Validation never rewrites the requested
-identity.
+(`Valid`, `exactKey`), so it cannot escape its directory. Validation never rewrites the requested
+identity. The two are the `check` and `accept` of linger's targets, `Linger.Target.impl`
+(`Linger/Target/CoreCode/Remote.lean`), which the program calls by those names.
 -/
 
 namespace Linger.Target.Name
@@ -28,18 +29,20 @@ def sanitize (s : String) : String :=
     | [] => ['_']
     | c :: rest => (if c == '.' then '_' else c) :: rest
 
-/-- Accept an exact key, a name that can be its session's own ID. Validation must never select a
-different name. -/
-def check (s : String) : Option String := if sanitize s == s then some s else none
+/-- A key exactly as it is, a name `sanitize` leaves as it is, and none for any other word: the
+`check` of linger's targets (`Linger.Target.impl`). -/
+def exactKey (s : String) : Option String := if sanitize s == s then some s else none
 
 /-- Whether `s` is a name a session can have (`Usable`). -/
 def usable (s : String) : Bool :=
   s.toList.any (· != ' ') && decide (s.utf8ByteSize ≤ maxBytes) && s.toList.all textChar &&
     s.toList.head? != some '-'
 
-/-- Accept an exact session name: clean text (`Usable`), or a key an older linger kept
-(`Accepted`). Validation must never select a different name. -/
-def accept (s : String) : Option String := if usable s || (check s).isSome then some s else none
+/-- A name exactly as it is when a command takes it, clean text (`usable`) or a key
+(`exactKey`), and none for any other word: the `accept` of linger's targets
+(`Linger.Target.impl`). -/
+def exactName (s : String) : Option String :=
+  if usable s || (exactKey s).isSome then some s else none
 
 /-- A name as a title shows it: each character a name may not hold, but `@`, as `_`. -/
 def shown (s : String) : String :=

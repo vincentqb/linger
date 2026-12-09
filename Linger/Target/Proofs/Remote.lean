@@ -24,7 +24,7 @@ open Linger.Target.Name
 theorem scrub_no_ctl (s : String) :
     ∀ c ∈ (scrub s).toList, c.toNat ≥ 32 ∧ (c.toNat < 127 ∨ c.toNat ≥ 160) := by
   intro c hc
-  unfold scrub at hc
+  simp only [scrub, impl, dropControls] at hc
   rw [String.toList_ofList] at hc
   simpa only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] using (List.mem_filter.mp hc).2
 
@@ -47,7 +47,9 @@ theorem targetValid_iff (target : String) :
     | some r =>
       simp only [Option.isSome_some, true_iff]
       exact ((accept_eq_some_iff name r).mp h).2
-  simp [targetValid, hostClean, accepted, and_assoc]
+  have grammar : targetValid target = validOf accept target := rfl
+  rw [grammar]
+  simp [validOf, hostClean, accepted, and_assoc]
 
 /-- Parsing preserves the exact name and complete host suffix; no fuzzy lookup
 or name repair occurs at this boundary. -/
@@ -79,16 +81,16 @@ name, and a name that starts with `-` only after it. -/
 
 /-- **A name after `--` reads back as itself**, and everything after it stays the command's. -/
 theorem targetArgs_separated (name : String) (rest : List String) :
-    targetArgs ("--" :: name :: rest) = some (name, rest) := by simp [targetArgs]
+    targetArgs ("--" :: name :: rest) = some (name, rest) := by simp [targetArgs, impl, operand]
 
 /-- No arguments name no target. -/
-theorem targetArgs_nil : targetArgs [] = none := by simp [targetArgs]
+theorem targetArgs_nil : targetArgs [] = none := by simp [targetArgs, impl, operand]
 
 /-- **A bare option-like name is no operand.** Without `--`, a name starting with `-`
 is refused, so the round trip needs the separator; `--` itself reads the next word. -/
 theorem targetArgs_option (name : String) (rest : List String) (option : name.startsWith "-" = true)
     (separator : name ≠ "--") : targetArgs (name :: rest) = none := by
-  simp [targetArgs, option, separator]
+  simp [targetArgs, impl, operand, option, separator]
 
 /-- **No bare name starting with `-` reads back as itself**, `--` included: such a
 target follows `--`. -/
@@ -97,8 +99,8 @@ theorem targetArgs_option_ne (name : String) (rest : List String)
   by_cases separator : name = "--"
   · subst separator
     rcases rest with _ | ⟨word, words⟩
-    · simp [targetArgs]
-    · simp only [targetArgs, ne_eq, Option.some.injEq, Prod.mk.injEq, not_and]
+    · simp [targetArgs, impl, operand]
+    · simp only [targetArgs, impl, operand, ne_eq, Option.some.injEq, Prod.mk.injEq, not_and]
       exact fun _ same => List.cons_ne_self word words same.symm
   · rw [targetArgs_option name rest option separator]
     exact nofun
@@ -110,7 +112,8 @@ that names only a host reaches it with ssh. -/
 
 /-- **A host's `serve` runs with exactly its transport's command and `linger serve`.** -/
 theorem argv_eq (transport : Transport) :
-    argv transport = transport.command ++ ["linger", "serve"] := by simp only [argv]
+    argv transport = transport.command ++ ["linger", "serve"] := by
+  simp only [argv, impl, serveArgv]
 
 /-- A line's words after its host name no command: ssh reaches it. -/
 theorem transportOf_nil (host : String) : transportOf host [] = ssh host := by simp [transportOf]
@@ -154,6 +157,6 @@ theorem checkHosts_ok_iff (hosts result : List String) :
     simp [List.find?_eq_none]
   rw [← firstDupHost_none_iff, ← hclean]
   cases hd : firstDupHost hosts <;> cases hc : hosts.find? (!hostClean ·) <;>
-    simp [checkHosts, hd, hc, eq_comm]
+    simp [checkHosts, impl, exactHosts, hd, hc, eq_comm]
 
 end Linger.Target.Remote

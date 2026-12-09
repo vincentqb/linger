@@ -17,8 +17,10 @@ A remote command runs through a transport, a command that runs linger elsewhere:
 command such as `docker exec`. Every remote command runs `linger serve` there, through the host's
 `Transport`, and speaks JSON-RPC to it on the command's standard input and output, so no word of
 the command reaches a shell: the world claim `Transport.Delivers` (`Linger.Target.WorldSpec`) says
-that a transport carries the bytes either way exactly, or runs nothing. Bodies are exposed: each
-definition here is its own specification. -/
+that a transport carries the bytes either way exactly, or runs nothing. What linger reads and
+checks of names, targets and hosts is one bundle (`Targets`), which `names_one_to_one`,
+`one_request` and `listing_exact` state, with the wrong bundles the kills put in place of linger's.
+Bodies are exposed: each definition here is its own specification. -/
 
 namespace Linger.Target.Name
 
@@ -92,3 +94,47 @@ structure Transport where
   deriving DecidableEq, Repr, Inhabited
 
 end Linger.Target.Remote
+
+namespace Linger.Target
+
+/-- How linger reads and checks what names a session, a target and a host: which names are keys
+and which a command takes, a command's target among its words, the words that run a host's
+`serve`, untrusted text made clean, a list of hosts checked and which words are targets.
+`names_one_to_one` and `one_request` state each field. -/
+structure Targets where
+  /-- A name as a key, a name that can be its session's own ID, exactly when it is one. -/
+  check : String → Option String
+  /-- A name as a command takes it, exactly when it takes it. -/
+  accept : String → Option String
+  /-- A command's target, read from its words after its options, and the words after it. -/
+  targetArgs : List String → Option (String × List String)
+  /-- The words that run a host's `serve` through its transport. -/
+  argv : Remote.Transport → List String
+  /-- Untrusted text, its control characters dropped. -/
+  scrub : String → String
+  /-- A list of hosts, as it is when no host repeats and each is clean, or why it is refused. -/
+  checkHosts : List String → Except String (List String)
+  /-- Whether a word is a target. -/
+  targetValid : String → Bool
+
+/-- Targets that accept only keys, as linger did before names were clean text (`Name.keyed`), so
+that a name with a space or a letter beyond ASCII is refused: `names_one_to_one` rejects them. -/
+@[expose]
+def keysOnly (T : Targets) : Targets := { T with accept := Name.keyed }
+
+/-- Targets whose check takes every word as a key, the empty one and `..` included:
+`names_one_to_one` rejects them. -/
+@[expose]
+def anyKey (T : Targets) : Targets := { T with check := fun s => some s }
+
+/-- Targets that take every word as a target, the empty one included: `names_one_to_one` rejects
+them. -/
+@[expose]
+def anyTarget (T : Targets) : Targets := { T with targetValid := fun _ => true }
+
+/-- Targets that take every list of hosts, one that repeats a host included: `names_one_to_one`
+rejects them. -/
+@[expose]
+def anyHosts (T : Targets) : Targets := { T with checkHosts := fun hosts => .ok hosts }
+
+end Linger.Target

@@ -9,7 +9,6 @@ import Linger.Session.CoreCode
 import Linger.Session.CoreCode.Wire
 import Linger.Display.CoreCode.Listing
 import Linger.Target.CoreCode.Remote
-import Linger.Target.CoreCode.Name
 import Terminal.CoreCode.Mediation
 import Linger.Session.CoreCode.Build
 public import Terminal.CoreCode.Vt
