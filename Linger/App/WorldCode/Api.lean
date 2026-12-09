@@ -18,6 +18,7 @@ public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec
 public import Linger.App.CoreSpec
 import Linger.App.CoreCode.Api
+import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Serve
 import Linger.App.CoreCode.Handover
@@ -29,7 +30,6 @@ import Os.WorldCode.Command
 import Linger.Session.WorldCode.Resume
 import Linger.Session.WorldCode.Record
 import Linger.Session.CoreCode.Checkpoint
-import Linger.Session.CoreCode.Build
 import Std.Async.Signal
 import Linger.Display.CoreCode.Status
 import Linger.Session.CoreCode.Names
@@ -259,7 +259,7 @@ private def recoverFor (s : Names.Ref) (create : Bool) : IO Daemon.Recovered := 
         pure s!"no session '{s.name}'"
       else
         undecodedText s
-    return .error (answer.code.toUInt8, why)
+    return .error ((Linger.App.cli.code answer).toUInt8, why)
 
 /-- Write what the daemon did to the report `start` named, whole, through a temporary sibling. -/
 private def writeReport (path : String) (report : Linger.Session.Start.Report) : IO Unit := do
@@ -321,7 +321,7 @@ def serveStart (report id name cwd client : String) (argv : List String) : IO Un
         close fd
         tell .running
       | none =>
-        tell (.failed Answer.failed.code.toUInt8 err.toString.toUTF8.toList)
+        tell (.failed (Linger.App.cli.code .failed).toUInt8 err.toString.toUTF8.toList)
     throw err
 
 /-- How long `start` waits for its daemon's report. -/
@@ -483,7 +483,7 @@ def serveResume (report id name cwd client : String) : IO Unit := do
         close fd
         tell .running
       | none =>
-        tell (.failed Answer.failed.code.toUInt8 err.toString.toUTF8.toList)
+        tell (.failed (Linger.App.cli.code .failed).toUInt8 err.toString.toUTF8.toList)
     throw err
 
 /-- The daemon that takes over the session the image this one replaced handed over at `path`, as
@@ -947,7 +947,7 @@ private def attachSpoken (env : Env) (s : Names.Ref) (fd : UInt32) (mode : Linge
   let (heard, silent) ← hearInfo fd
   match heard with
   | .ok fields =>
-    if Linger.App.Handover.plan mode Linger.Session.Build.number fields == .handOver then
+    if Linger.App.Handover.plan mode Linger.App.cli.build fields == .handOver then
       close fd
       if let some why← handOver env s then
         say env s!"kept the older daemon: {why}"
@@ -2150,7 +2150,7 @@ operation throws is said, and found `refused`. -/
 def perform (env : Env) (request : Request) (deadline : Option Nat := none) : IO Reply :=
   Paths.withDirs env.dirs do
     try
-      match request, plan request with
+      match request, Linger.App.cli.plan request with
       | .attach _ target _, .attach mode command =>
         if mode == .readOnly then
           withSession env request target fun s => reply (cmdAttach env s mode command)

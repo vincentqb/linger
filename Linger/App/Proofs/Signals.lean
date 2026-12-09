@@ -1,6 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
+import all Linger.App.Proofs.Cli
 import all Linger.Os.CoreCode.Answer
 import all Linger.Os.CoreCode.Env
 import all Linger.Os.Proofs.Env
@@ -29,30 +30,30 @@ end Linger.Os.Env
 
 namespace Linger.App.Signals
 
-variable {code : Os.Answer → UInt32} {failureStatus : Session.Spawn.Failure → UInt8}
-  {E : Os.Env.Policy}
+variable {C : Cli} {failureStatus : Session.Spawn.Failure → UInt8} {E : Os.Env.Policy}
 
 /-- **`code_documented`, which `signals_standard` replaced**: of any parts that meet the standard,
 each answer has its documented code, a signal's status says which signal, and a program's status
 passes through. -/
-theorem Standard.code_documented (h : Standard code failureStatus E) (status : UInt32)
+theorem Standard.code_documented (h : Standard C failureStatus E) (status : UInt32)
     (signal : UInt8) :
-    code .done = 0 ∧
-      code .notDone = 1 ∧
-      code .usage = 2 ∧
-      code .timedOut = 124 ∧
-      code .failed = 125 ∧
-      code .cannotRun = 126 ∧
-      code .notFound = 127 ∧
-      code .cancelled = 130 ∧
-      code (.stopped signal) = 128 + signal.toUInt32 ∧
-      code (.saved signal) = 128 + signal.toUInt32 ∧ code (.program status) = status := by
-  obtain ⟨rfl, -⟩ := h
+    C.code .done = 0 ∧
+      C.code .notDone = 1 ∧
+      C.code .usage = 2 ∧
+      C.code .timedOut = 124 ∧
+      C.code .failed = 125 ∧
+      C.code .cannotRun = 126 ∧
+      C.code .notFound = 127 ∧
+      C.code .cancelled = 130 ∧
+      C.code (.stopped signal) = 128 + signal.toUInt32 ∧
+      C.code (.saved signal) = 128 + signal.toUInt32 ∧ C.code (.program status) = status := by
+  obtain ⟨codes, -⟩ := h
+  rw [codes]
   exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- **`failureStatus_exact`, which `signals_standard` replaced**: of any parts that meet the
 standard, a program that could not start gives the status a shell or `env -C` gives. -/
-theorem Standard.failureStatus_exact (h : Standard code failureStatus E) (why : String) :
+theorem Standard.failureStatus_exact (h : Standard C failureStatus E) (why : String) :
     failureStatus (.directory why) = 125 ∧
       failureStatus (.notFound why) = 127 ∧ failureStatus (.notRunnable why) = 126 := by
   obtain ⟨-, rfl, -⟩ := h
@@ -60,7 +61,7 @@ theorem Standard.failureStatus_exact (h : Standard code failureStatus E) (why : 
 
 /-- **`env_defaults`, which `signals_standard` replaced**: of any parts that meet the standard,
 SHELL, HOME and LINGER_NO_DETACH_KEY mean what they say, unset and empty included. -/
-theorem Standard.env_defaults (h : Standard code failureStatus E) (home flag : Option String)
+theorem Standard.env_defaults (h : Standard C failureStatus E) (home flag : Option String)
     (shell dir saved : String) (named : shell ≠ "") (set : dir ≠ "") :
     (E.shellOf (some shell) = shell ∧ E.shellOf none = "sh" ∧ E.shellOf (some "") = "sh") ∧
       (E.remotesFile home = none ↔ home = none ∨ home = some "") ∧
@@ -82,7 +83,7 @@ theorem Standard.env_defaults (h : Standard code failureStatus E) (home flag : O
 /-- **`withColor_iff`, which `signals_standard` replaced**: of any parts that meet the standard,
 linger colors its output exactly when it goes to a terminal, NO_COLOR is unset or empty and TERM
 names a terminal other than `dumb`. -/
-theorem Standard.withColor_iff (h : Standard code failureStatus E) (terminal : Bool)
+theorem Standard.withColor_iff (h : Standard C failureStatus E) (terminal : Bool)
     (noColor term : Option String) :
     E.withColor terminal noColor term = true ↔
       terminal = true ∧
@@ -99,9 +100,10 @@ end
 namespace Linger.App.Signals
 
 /-- linger's exit statuses and environment policy are the standard's. -/
-theorem standard_holds : Standard Os.Answer.code Session.Start.failureStatus Os.env := by
+theorem standard_holds : Standard cli Session.Start.failureStatus Os.env := by
   refine ⟨?_, ?_, ?_, ?_, rfl, ?_, ?_⟩
-  · funext answer
+  · rw [cli_code]
+    funext answer
     cases answer <;> rfl
   · funext failure
     cases failure <;> rfl

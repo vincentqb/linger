@@ -8,8 +8,8 @@ import Linger.Os.CoreCode.Answer
 public import Linger.Os.CoreSpec
 public import Linger.App.WorldCode.Api
 import Linger.App.CoreCode.Api
+import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Commands
-import Linger.App.CoreCode.Fields
 import Linger.Session.CoreCode.Handoff
 import Linger.Display.CoreCode.Status
 
@@ -108,7 +108,7 @@ private def printRows (porcelain : Bool) (rows : List (List (String × String)))
         (match info.lookup "name", info.lookup "host" with
             | none, some host => ("name", "@" ++ host) :: info
             | _, _ => info).filter
-          fun kv => (Linger.App.Fields.table.map Linger.App.Fields.Field.key).contains kv.1
+          fun kv => (Linger.App.cli.fields.map Linger.App.Fields.Field.key).contains kv.1
     let ordered := Linger.Display.listing.sort Linger.Display.Listing.statusOf named
     let width ← humanWidth
     let home ← accountHome
@@ -141,7 +141,7 @@ private def render (request : Linger.App.Api.Request) : Linger.App.Api.Shown →
 as `TERM_PROGRAM_VERSION`, its build and the protocol version `serve` speaks, then the socket and
 state directories this environment resolves. -/
 private def cmdVersion : IO Answer := do
-  IO.println Linger.App.Commands.versionLine
+  IO.println Linger.App.cli.versionLine
   IO.println s!"sockets: {← Paths.socketDir}"
   IO.println s!"state:   {← Paths.stateDir}"
   return .done
@@ -192,12 +192,12 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
       return .done
     if args == [Linger.App.Commands.versionOption] then
       return ← cmdVersion
-    match Linger.App.Api.parse args with
+    match Linger.App.cli.parse args with
     | some request =>
       let env : Linger.App.Api.Env :=
         { dirs := ← Paths.dirs, client := "cli", exe := (← IO.appPath).toString, source,
           remote := some { config := remoteConfig, terminal := true },
-          say := fun said => IO.eprint said.render }
+          say := fun said => IO.eprint (Linger.App.cli.render said) }
       -- `serve` and `serve-table` perform requests in this namespace and reach the remote hosts,
       -- as this command line would, but no transport of theirs shares their terminal, which is
       -- their client's
@@ -207,9 +207,9 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
           serve := some (server served), table := some (peer served) }
       let reply ← Linger.App.Api.perform env request
       render request reply.shown
-      return Linger.App.Api.answer reply.found
+      return Linger.App.cli.answer reply.found
     | none =>
-      match Linger.App.Commands.lookup (args.headD "") with
+      match Linger.App.cli.lookup (args.headD "") with
       | some command =>
         if let some why := Linger.App.Api.complaint command.op args.tail then
           IO.eprintln s!"linger: {why}"

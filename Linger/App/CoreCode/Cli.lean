@@ -1,0 +1,42 @@
+module
+
+public import Linger.App.CoreSpec
+import Linger.App.CoreCode.Api
+import Linger.App.CoreCode.Commands
+import Linger.App.CoreCode.Entry
+import Linger.App.CoreCode.Fields
+import Linger.Os.CoreCode.Answer
+import Linger.Session.CoreCode.Build
+
+public section
+
+/-! # Linger.App.cli — the command line, one bundle
+
+What the command line is, as the headlines state it: where a command line goes (`Entry.route`),
+the command table and its help (`Commands`), the requests a session command line makes, the
+transitions they take, what a command answers and what it says (`Api`), the fields a session's
+record holds (`Fields.table`), each answer's exit status (`Linger.Os.Answer.code`) and this
+binary's build (`Linger.Session.Build.number`). -/
+
+namespace Linger.App
+
+/-- linger's command line, the bundle `cli_one_meaning`, `one_request`, `serve_is_jsonrpc`,
+`subscriptions_exact`, `fields_from_owners` and `signals_standard` state: each field is the
+function of its name, which the pure code calls by that name and the `WorldCode` modules through
+the bundle. -/
+def cli : Cli where
+  route := Entry.route
+  table := Commands.table
+  lookup := Commands.lookup
+  helpLine := Commands.helpLine
+  helpLines := Commands.helpLines
+  versionLine := Commands.versionLine
+  parse := Api.parse
+  plan := Api.plan
+  answer := Api.answer
+  render := Api.Said.render
+  fields := Fields.table
+  code := Linger.Os.Answer.code
+  build := Linger.Session.Build.number
+
+end Linger.App

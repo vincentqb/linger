@@ -7,6 +7,7 @@ import Linger.Os.CoreCode.Answer
 import Linger.Target.CoreCode.Name
 import Linger.Target.CoreCode.Remote
 import Linger.Target.Proofs.Remote
+import all Linger.App.Proofs.Cli
 import all Linger.App.Proofs.Hosts
 import all Linger.App.Proofs.Serve
 
@@ -23,10 +24,9 @@ public section
 namespace Linger.App.Serve
 
 open ExactJSON (Value FromValue)
-variable {σ : Type} {perform : Call → Except String (Api.Request × List UInt8)}
-  {parse : List String → Option Api.Request} {answer : Api.Found → Os.Answer}
-  {code : Os.Answer → UInt32} {result : Api.Found → Shows → Value} {reader : FromValue Method}
-  {init : σ} {phase : σ → Phase} {client : σ → String} {step : σ → Event → σ × List Effect}
+variable {σ : Type} {perform : Call → Except String (Api.Request × List UInt8)} {C : Cli}
+  {result : Api.Found → Shows → Value} {reader : FromValue Method} {init : σ} {phase : σ → Phase}
+  {client : σ → String} {step : σ → Event → σ × List Effect}
   {call : Api.Request → String → List UInt8 → Option (String × Value)}
   {heard : List Value → UInt32 → Remote.Heard} {found : Os.Answer → Shows → Api.Found}
   {said : String → Shows → List String} {rows : String → List Record → List Record}
@@ -37,15 +37,14 @@ call reads as the request its words parse as, with its input, exactly when it ca
 its method names the request's operation, and a result says the answer's name and code and what
 the request shows. -/
 theorem OneRequest.serve_renders_api
-    (h :
-      OneRequest perform parse answer code result reader init phase client step call heard found
-        said rows T)
+    (h : OneRequest perform C result reader init phase client step call heard found said rows T)
     (c : Call) (request : Api.Request) (bytes : List UInt8) (f : Api.Found) (shows : Shows) :
-    (perform c = .ok (request, bytes) ↔ parse c.words = some request ∧ c.input = some bytes) ∧
+    (perform c = .ok (request, bytes) ↔ C.parse c.words = some request ∧ c.input = some bytes) ∧
       (perform c = .ok (request, bytes) → (methods.lookup c.method).map (·.1) = some request.op) ∧
       result f shows =
         Result.json
-          { toShows := shows, answer := answerName (answer f), code := (code (answer f)).toNat } :=
+          { toShows := shows, answer := answerName (C.answer f),
+            code := (C.code (C.answer f)).toNat } :=
   ⟨h.1 c request bytes, h.2.1 c request bytes, h.2.2.1 f shows⟩
 
 /-- **`serve_performs_as_client`, which `one_request` replaced**: of any parts that name one
@@ -53,9 +52,7 @@ request, at every state a connection holds, it performs each request as its clie
 only an `initialize` in a fresh connection that takes its clean name changes, and an `initialize`
 with a name that is not clean is refused with invalid params and changes nothing. -/
 theorem OneRequest.serve_performs_as_client
-    (h :
-      OneRequest perform parse answer code result reader init phase client step call heard found
-        said rows T)
+    (h : OneRequest perform C result reader init phase client step call heard found said rows T)
     (evs : List Event) (ev : Event) :
     (∀ (asker : Asker) (method : String) (request : Api.Request) (input : List UInt8)
         (who : String),
@@ -88,11 +85,9 @@ theorem OneRequest.serve_performs_as_client
 /-- **`remote_rows_exact`, which `one_request` replaced**: of any parts that name one request, a
 host's rows are what its `sessions/list` returns. -/
 theorem OneRequest.remote_rows_exact
-    (h :
-      OneRequest perform parse answer code result reader init phase client step call heard found
-        said rows T)
+    (h : OneRequest perform C result reader init phase client step call heard found said rows T)
     (host : String) (messages : List Value) (status : UInt32) (records : List Record) :
-    Remote.Rows heard rows T.accept code host messages status records :=
+    Remote.Rows heard rows T.accept C.code host messages status records :=
   h.2.2.2.2.2.1 host messages status records
 
 /-- **`remote_exact`, which `one_request` replaced**: of any parts that name one request, a remote
@@ -100,14 +95,12 @@ call is exact and runs `linger serve` after its transport's command, and so, und
 that the transport delivers bytes exactly or runs nothing, the bytes it writes arrive as they are
 or not at all. -/
 theorem OneRequest.remote_exact
-    (h :
-      OneRequest perform parse answer code result reader init phase client step call heard found
-        said rows T)
+    (h : OneRequest perform C result reader init phase client step call heard found said rows T)
     (request : Api.Request) (name : String) (input : List UInt8) (messages : List Value)
     (status : UInt32) (replied : Os.Answer) (shows : Shows) (host : String)
     (t : Linger.Target.Remote.Transport) (carry : List String → List UInt8 → Option (List UInt8))
     (delivers : Linger.Target.Remote.Transport.Delivers carry t) (bytes : List UInt8) :
-    Remote.Exact call reader perform heard code found answer said T.scrub request name input
+    Remote.Exact call reader perform heard C.code found C.answer said T.scrub request name input
         messages status replied shows host ∧
       T.argv t = t.command ++ ["linger", "serve"] ∧
       (carry (T.argv t) bytes = none ∨ carry (T.argv t) bytes = some bytes) := by
@@ -172,18 +165,19 @@ theorem reach_cleanHandshake :
 
 /-- linger's calls name one request and get one answer. -/
 theorem one_request_holds :
-    OneRequest Call.request? Api.parse Api.answer Os.Answer.code result Method.reader State.init
-      State.phase State.client step Remote.call Remote.heard Remote.found Remote.said Remote.rows
-      Linger.Target.impl :=
-  ⟨Call.request?_iff, fun _ _ _ => Call.request?_op, result_eq, fun _ ev =>
-    ⟨performs_client _ ev, client_after _ ev,
-      fun v id params capabilities clientInfo version fresh happened asked read dirty => by
-      subst happened
-      exact step_unclean _ v id params capabilities clientInfo version fresh asked read dirty⟩,
-    fun request name input messages status replied shows host =>
-    ⟨Remote.call_performed request name input, Remote.heard_answered messages status replied shows,
-      Remote.heard_refused messages status, Remote.found_answer replied shows,
-      Remote.said_eq host shows⟩,
-    Remote.rows_exact, Linger.Target.Remote.argv_eq⟩
+    OneRequest Call.request? cli result Method.reader State.init State.phase State.client step
+      Remote.call Remote.heard Remote.found Remote.said Remote.rows Linger.Target.impl := by
+  rw [OneRequest, cli_parse, cli_answer, cli_code]
+  exact
+    ⟨Call.request?_iff, fun _ _ _ => Call.request?_op, result_eq, fun _ ev =>
+      ⟨performs_client _ ev, client_after _ ev,
+        fun v id params capabilities clientInfo version fresh happened asked read dirty => by
+        subst happened
+        exact step_unclean _ v id params capabilities clientInfo version fresh asked read dirty⟩,
+      fun request name input messages status replied shows host =>
+      ⟨Remote.call_performed request name input,
+        Remote.heard_answered messages status replied shows, Remote.heard_refused messages status,
+        Remote.found_answer replied shows, Remote.said_eq host shows⟩,
+      Remote.rows_exact, Linger.Target.Remote.argv_eq⟩
 
 end Linger.App.Serve

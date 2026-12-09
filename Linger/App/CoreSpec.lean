@@ -424,6 +424,43 @@ def Op.finds : Op → Api.Found → Bool
 
 end Linger.App.Commands
 
+namespace Linger.App
+
+/-- **linger's command line**: where a command line goes, the command table, the command a word
+names, a command's line in help, help's lines, the version line, the request a session command
+line makes, the transition a request takes, the answer to what a command found, what the command
+line writes for what a command says, the fields a session's record holds, each answer's exit
+status and this binary's build. -/
+structure Cli where
+  /-- Where a command line goes: interactive selection or the session CLI. -/
+  route : List String → Entry.Route
+  /-- The command table, in the order help lists it. -/
+  table : List Commands.Command
+  /-- The command a word names, if any. -/
+  lookup : String → Option Commands.Command
+  /-- A command's line in help. -/
+  helpLine : Commands.Command → String
+  /-- What help lists first: a line for each command. -/
+  helpLines : List String
+  /-- What `--version` says linger is, its first line. -/
+  versionLine : String
+  /-- The request a session command line makes, if its words make one. -/
+  parse : List String → Option Api.Request
+  /-- The transition a request takes. -/
+  plan : Api.Request → Api.Act
+  /-- The answer to what a command found. -/
+  answer : Api.Found → Os.Answer
+  /-- What the command line writes to standard error for what a command says. -/
+  render : Api.Said → String
+  /-- The fields a session's record holds: each key, its kind and its owner. -/
+  fields : List Fields.Field
+  /-- The exit status of each answer. -/
+  code : Os.Answer → UInt32
+  /-- This binary's build. -/
+  build : Nat
+
+end Linger.App
+
 namespace Linger.App.Wait
 
 /-- What one look at a name tells `wait`: its daemon's reply, or, with no daemon to answer, the
@@ -2443,8 +2480,8 @@ def Negotiated {σ : Type} (reader : FromValue Method) (init : σ) (phase : σ �
 
 /-- **`serve` speaks JSON-RPC 2.0**, given how it reads a method's call and a line, JSON's reader
 of any spelling, nested at most a depth deep, its first state, how its states read as a phase, a
-subscription and watches, its transition, its results, linger's version and this binary's build:
-it reads methods lawfully (`ExactJSON.LawfulValue`); it reads a line's JSON text in any spelling,
+subscription and watches, its transition, its results, linger's version and the command line
+`C`, whose build is this binary's: it reads methods lawfully (`ExactJSON.LawfulValue`); it reads a line's JSON text in any spelling,
 nested at most `Listing.depth` deep; and at every state it holds (`Reached`), a line that holds no
 call it reads gets the response JSON-RPC gives it (`respondIn`) and changes nothing; a line that
 opens no subscription gets, once the requests it performs answered, one at a time in any order, the
@@ -2459,7 +2496,7 @@ def IsJsonRpc {σ : Type} (reader : FromValue Method)
     (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value) (init : σ) (phase : σ → Phase)
     (subscription : σ → Option Id) (watching : σ → Id → Option Watch)
     (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value)
-    (versionNumber : String) (build : Nat) : Prop :=
+    (versionNumber : String) (C : Cli) : Prop :=
   @ExactJSON.LawfulValue Method ⟨Method.json⟩ reader ∧
     readLine = valueRead Linger.Display.Listing.depth ∧
     Reached init step
@@ -2492,7 +2529,7 @@ def IsJsonRpc {σ : Type} (reader : FromValue Method)
             (step s (.received (.ok (request id "initialize" asked.json)))).2 =
               [.respond
                   (ExactJSON.RPC.response id
-                    (.ok (welcome asked.protocolVersion versionNumber build)))])
+                    (.ok (welcome asked.protocolVersion versionNumber C.build)))])
 
 /-- **A screen's table is exact**, of the connection whose states read as `watching`, whose
 transition is `step`, whose results are `result` and whose updates are `changes`, at `s` for the
@@ -3057,9 +3094,9 @@ def Remote.unshaken (messages : List Value) (_ : UInt32) : Remote.Heard :=
   | _ => .silent
 
 /-- **A call names one request and gets one answer**, of how `serve` reads a call's request and
-input, `perform`, how the command line parses its words, `parse`, the answer of what a request
-finds, `answer`, the answers' codes, `code`, the result `serve` gives of what a request found and
-what it shows, `result`, the reader of methods, `reader`, a connection's start, `init`, phase,
+input, `perform`, the command line `C`, whose `parse` reads its words, whose `answer` gives the
+answer of what a request finds and whose `code` gives the answers' codes, the result `serve` gives
+of what a request found and what it shows, `result`, the reader of methods, `reader`, a connection's start, `init`, phase,
 `phase`, client, `client`, and step, `step`, how a remote call is written, `call`, how linger reads
 what a host's `serve` wrote and its command's exit status, `heard`, what a command finds of a host's
 answer, `found`, the lines a command says of what a host said, `said`, how a host's rows are made of
@@ -3074,22 +3111,22 @@ with a name that is not clean is refused with invalid params and changes nothing
 exact (`Remote.Exact`) and a host's rows are what its `sessions/list` returns (`Remote.Rows`); and a
 transport runs `linger serve` after its command. -/
 @[expose, reducible]
-def OneRequest {σ : Type} (perform : Call → Except String (Api.Request × List UInt8))
-    (parse : List String → Option Api.Request) (answer : Api.Found → Os.Answer)
-    (code : Os.Answer → UInt32) (result : Api.Found → Shows → Value) (reader : FromValue Method)
-    (init : σ) (phase : σ → Phase) (client : σ → String) (step : σ → Event → σ × List Effect)
+def OneRequest {σ : Type} (perform : Call → Except String (Api.Request × List UInt8)) (C : Cli)
+    (result : Api.Found → Shows → Value) (reader : FromValue Method) (init : σ) (phase : σ → Phase)
+    (client : σ → String) (step : σ → Event → σ × List Effect)
     (call : Api.Request → String → List UInt8 → Option (String × Value))
     (heard : List Value → UInt32 → Remote.Heard) (found : Os.Answer → Shows → Api.Found)
     (said : String → Shows → List String) (rows : String → List Record → List Record)
     (T : Linger.Target.Targets) : Prop :=
   (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
-      perform c = .ok (request, bytes) ↔ parse c.words = some request ∧ c.input = some bytes) ∧
+      perform c = .ok (request, bytes) ↔ C.parse c.words = some request ∧ c.input = some bytes) ∧
     (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
       perform c = .ok (request, bytes) → (methods.lookup c.method).map (·.1) = some request.op) ∧
     (∀ (f : Api.Found) (shows : Shows),
       result f shows =
         Result.json
-          { toShows := shows, answer := answerName (answer f), code := (code (answer f)).toNat }) ∧
+          { toShows := shows, answer := answerName (C.answer f),
+            code := (C.code (C.answer f)).toNat }) ∧
     Reached init step
       (fun s =>
         ∀ ev,
@@ -3120,10 +3157,10 @@ def OneRequest {σ : Type} (perform : Call → Except String (Api.Request × Lis
                           (.error (ExactJSON.RPC.invalidParams unclean)))])) ∧
     (∀ (request : Api.Request) (name : String) (input : List UInt8) (messages : List Value)
       (status : UInt32) (replied : Os.Answer) (shows : Shows) (host : String),
-      Remote.Exact call reader perform heard code found answer said T.scrub request name input
+      Remote.Exact call reader perform heard C.code found C.answer said T.scrub request name input
         messages status replied shows host) ∧
     (∀ (host : String) (messages : List Value) (status : UInt32) (records : List Record),
-      Remote.Rows heard rows T.accept code host messages status records) ∧
+      Remote.Rows heard rows T.accept C.code host messages status records) ∧
     ∀ t : Linger.Target.Remote.Transport, T.argv t = t.command ++ ["linger", "serve"]
 
 /-- The notification that carries an update of an attach's stream, `session/output`, with these
@@ -3425,8 +3462,8 @@ cursor `cursorPos` places and their modes (`getModes`) show or hide, and whose t
 `windowTitle`, which `textChar` makes clean, with the lines `lineOf` gives of rows as `capture`
 prints them (`rowText`); of the connection that starts in `init`, whose states read as `phase`,
 `subscription`, the records it last `told` its subscriber, the `latest` records and `watching`,
-whose transition is `step` and whose results are `result`, where `answerOf` gives the answer of
-what an attach found and `code` an answer's code, `paint` frames a screen an attach shows, `feed`
+whose transition is `step` and whose results are `result`, where the command line `C` gives the
+answer of what an attach found and an answer's code, `paint` frames a screen an attach shows, `feed`
 decodes what a daemon sends as an attach client decodes it and `screenChanges` gives a screen's
 updates; of the logs `push` keeps; of what linger relays of a host's attach (`relay`) and the
 params it writes for keys (`keys`); of a table's grids, which `grid` gives of terminals whose
@@ -3456,8 +3493,8 @@ def SubscriptionsExact {V σ π : Type} (live : V → Prop) (screenText : V → 
     (rowText : Terminal.Vt.Row → List UInt8) (render : V → Screen) (lineOf : Terminal.Vt.Row → Line)
     (init : σ) (phase : σ → Phase) (subscription : σ → Option Id)
     (told latest : σ → Option (List Record)) (watching : σ → Id → Option Watch)
-    (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value)
-    (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32) (paint : List UInt8 → List UInt8)
+    (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value) (C : Cli)
+    (paint : List UInt8 → List UInt8)
     (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
     (screenChanges : Screen → Screen → Screen.Update) (push : {α : Type} → Nat → Log α → α → Log α)
     (relay : Id → Value → List Session.Wire.Msg) (keys : Id → List UInt8 → Value)
@@ -3484,11 +3521,11 @@ def SubscriptionsExact {V σ π : Type} (live : V → Prop) (screenText : V → 
           phase s = .ready version →
             (∀ id pending screen left, HistoryLog watching step result s id pending screen left) ∧
               (∀ id dec pending bytes screen found said,
-                AttachStream watching step result answerOf code paint feed s id dec pending bytes
+                AttachStream watching step result C.answer C.code paint feed s id dec pending bytes
                   screen found said) ∧
               (∀ id was now screen left,
                 ScreenTable watching step result screenChanges s id was now screen left) ∧
-              TableFollows watching step result answerOf code frames s ∧
+              TableFollows watching step result C.answer C.code frames s ∧
               ControlsReach watching step result s ∧
               ∀ id was now,
                 subscription s = some id →
@@ -3851,8 +3888,8 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
 
 /-! ## Where a session's fields come from -/
 
-/-- **A session's fields come from their owners** (`fields_from_owners`), given the field table,
-how a session boots, loads a handoff and steps, the fields it holds of its own and those `info`
+/-- **A session's fields come from their owners** (`fields_from_owners`), given the fields of
+the command line `C`, how a session boots, loads a handoff and steps, the fields it holds of its own and those `info`
 reports, what it keeps of what its program owns and what it sees of its program, its terminal,
 scanner, roster and connections by id, the wire's decoder, the terminal's mediation and window
 title, what the operating system reports of a terminal's foreground and echo, with what the
@@ -3874,7 +3911,7 @@ and as the program set it. The readiness and status every state a boot's trace r
 those its program sent, read whole; and two boots with the same metadata, which names no field of
 the program's, whose programs own the same, report the same program fields. -/
 @[expose, reducible]
-def FieldsFromOwners {V S H P : Type} (table : List Fields.Field)
+def FieldsFromOwners {V S H P : Type} (C : Cli)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
     (fieldList infoFields : S → List (String × String)) (owned : S → Session.Owned)
@@ -3885,11 +3922,12 @@ def FieldsFromOwners {V S H P : Type} (table : List Fields.Field)
     (windowTitle : V → String) (reportedFg seenFg : UInt32 → Option Session.Foreground)
     (reportedEcho setEcho : UInt32 → Option Bool)
     (received : Nat → List (List UInt8) → List (List UInt8)) : Prop :=
-  (table.map (·.key)).Nodup ∧
-    (∀ key ∈ Display.Listing.sources, key ∈ table.map (·.key)) ∧
-    (∀ f ∈ table, (f.kind = .human ↔ f.key ∈ Display.Listing.shown)) ∧
-    (∀ f ∈ table,
-      ∀ op, f.owner = .user op → op ∈ Commands.Op.all ∧ ∀ g ∈ table, g.owner = .user op → g = f) ∧
+  (C.fields.map (·.key)).Nodup ∧
+    (∀ key ∈ Display.Listing.sources, key ∈ C.fields.map (·.key)) ∧
+    (∀ f ∈ C.fields, (f.kind = .human ↔ f.key ∈ Display.Listing.shown)) ∧
+    (∀ f ∈ C.fields,
+      ∀ op,
+        f.owner = .user op → op ∈ Commands.Op.all ∧ ∀ g ∈ C.fields, g.owner = .user op → g = f) ∧
     (∀ (vt : V) (fields metadata : List (String × String)),
       fieldList (boot vt fields metadata) =
         (fields.filter (Session.recordField ·.1)).take Session.maxFields) ∧
@@ -3970,13 +4008,13 @@ def FieldsFromOwners {V S H P : Type} (table : List Fields.Field)
             Session.Notify.status sent) ∧
     ∀ (vt vt' : V) (fields fields' metadata : List (String × String))
       (evs evs' : List Session.Event),
-      (∀ kv ∈ metadata, Fields.owns table .program kv.1 = false) →
+      (∀ kv ∈ metadata, Fields.owns C.fields .program kv.1 = false) →
         owned (Session.trace step (boot vt fields metadata) evs).1 =
           owned (Session.trace step (boot vt' fields' metadata) evs').1 →
         (infoFields (Session.trace step (boot vt fields metadata) evs).1).filter
-            (fun kv => Fields.owns table .program kv.1) =
+            (fun kv => Fields.owns C.fields .program kv.1) =
           (infoFields (Session.trace step (boot vt' fields' metadata) evs').1).filter fun kv =>
-            Fields.owns table .program kv.1
+            Fields.owns C.fields .program kv.1
 
 /-! ## What a status declares -/
 
@@ -4097,12 +4135,62 @@ namespace Linger.App
 
 /-! ## What the command line means -/
 
-/-- **The command line means one thing**, given where a command line goes, the command table, the
-command a word names, a command's line in help, help's lines, the version line, the request a
-session command line makes, the transition a request takes, the answer to what a command found,
-what the command line writes for what a command says, linger's version and this binary's build:
-every command line goes where `Entry.Route.of` says; the request of a command line that reaches
-the session CLI is its first word's operation; a request takes its operation's transition
+/-- A wrong command line: one that sends every command line to the session CLI, `attach` alone
+too, so that no command line opens the selector. -/
+@[expose]
+def Cli.noSelector (C : Cli) : Cli := { C with route := fun args => .session args }
+
+/-- A wrong command line: one on which `detach` takes `kill`'s transition
+(`Api.Request.crossed`). -/
+@[expose]
+def Cli.crossed (C : Cli) : Cli := { C with plan := Api.Request.crossed }
+
+/-- A wrong command line: one that answers that its time ran out, whatever a command found. -/
+@[expose]
+def Cli.timesOut (C : Cli) : Cli := { C with answer := fun _ => .timedOut }
+
+/-- A wrong command line: one that writes what a command says bare, with no `linger: ` and no
+line of its own. -/
+@[expose]
+def Cli.bare (C : Cli) : Cli := { C with render := fun said => said.text ++ "\n" }
+
+/-- A wrong command line: one whose words name the commands of `Commands.aliased`, a command's
+spellings each its own row. -/
+@[expose]
+def Cli.aliased (C : Cli) : Cli :=
+  { C with lookup := fun word => Commands.aliased.find? fun command => command.word == word }
+
+/-- A wrong command line: one whose version line, for linger's version `versionNumber`, writes its
+build by hand, 241. -/
+@[expose]
+def Cli.hardcoded (C : Cli) (versionNumber : String) : Cli :=
+  { C with
+    versionLine :=
+      "linger " ++ versionNumber ++ " build " ++ toString (241 : Nat) ++ " serve " ++
+        Serve.protocolVersion }
+
+/-- A wrong command line: one that answers `done`, whatever a command found
+(`Serve.doneAnyway`). -/
+@[expose]
+def Cli.doneAnyway (C : Cli) : Cli := { C with answer := Serve.doneAnyway }
+
+/-- A wrong command line: one whose record's fields are `Fields.namedTwice`, the name and the
+description both the user's and both what the user calls the session. -/
+@[expose]
+def Cli.namedTwice (C : Cli) : Cli := { C with fields := Fields.namedTwice }
+
+/-- A wrong command line: one whose every answer exits 0. -/
+@[expose]
+def Cli.zero (C : Cli) : Cli := { C with code := fun _ => 0 }
+
+/-- A wrong command line: one whose answers' codes are those linger gave before a status said
+which signal it stood for (`Os.Answer.lumped`). -/
+@[expose]
+def Cli.lumped (C : Cli) : Cli := { C with code := Os.Answer.lumped }
+
+/-- **The command line means one thing**, of the command line `C` and linger's version: every
+command line goes where `Entry.Route.of` says; the request of a command line that reaches the
+session CLI is its first word's operation; a request takes its operation's transition
 (`Api.Request.act`); a command answers what is true of what it found (`Api.Found.answer`); what a
 command says is `linger: ` and the text on a line of its own, which starts a line on a terminal it
 has just handed back; each operation has one word, and no other word names it; the table lists
@@ -4110,29 +4198,26 @@ each operation once, in order; help lists each command's line, in table order; e
 table names its own command, and its line begins with it and a space; and the version line names
 linger's version, this build and the protocol version `serve` speaks. -/
 @[expose, reducible]
-def CliOneMeaning (route : List String → Entry.Route) (table : List Commands.Command)
-    (lookup : String → Option Commands.Command) (helpLine : Commands.Command → String)
-    (helpLines : List String) (versionLine : String) (parse : List String → Option Api.Request)
-    (plan : Api.Request → Api.Act) (answer : Api.Found → Os.Answer) (render : Api.Said → String)
-    (versionNumber : String) (build : Nat) : Prop :=
-  route = Entry.Route.of ∧
+def CliOneMeaning (C : Cli) (versionNumber : String) : Prop :=
+  C.route = Entry.Route.of ∧
     (∀ args argv request,
       Entry.Route.of args = .session argv →
-        parse argv = some request → (lookup (argv.headD "")).map (·.op) = some request.op) ∧
-    plan = Api.Request.act ∧
-    answer = Api.Found.answer ∧
+        C.parse argv = some request → (C.lookup (argv.headD "")).map (·.op) = some request.op) ∧
+    C.plan = Api.Request.act ∧
+    C.answer = Api.Found.answer ∧
     (∀ said : Api.Said,
-      render said = (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text ++ "\n") ∧
+      C.render said = (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text ++ "\n") ∧
     (∀ op : Commands.Op,
       ∃ word,
-        (lookup word).map (·.op) = some op ∧
-          ∀ other, (lookup other).map (·.op) = some op → other = word) ∧
-    table.map (·.op) = Commands.Op.all ∧
-    helpLines = table.map helpLine ∧
-    (∀ command ∈ table,
-      lookup command.word = some command ∧ ∃ rest, helpLine command = command.word ++ " " ++ rest) ∧
-    versionLine =
-      "linger " ++ versionNumber ++ " build " ++ toString build ++ " serve " ++
+        (C.lookup word).map (·.op) = some op ∧
+          ∀ other, (C.lookup other).map (·.op) = some op → other = word) ∧
+    C.table.map (·.op) = Commands.Op.all ∧
+    C.helpLines = C.table.map C.helpLine ∧
+    (∀ command ∈ C.table,
+      C.lookup command.word = some command ∧
+        ∃ rest, C.helpLine command = command.word ++ " " ++ rest) ∧
+    C.versionLine =
+      "linger " ++ versionNumber ++ " build " ++ toString C.build ++ " serve " ++
         Serve.protocolVersion
 
 end Linger.App
@@ -4149,14 +4234,14 @@ def startStatus : Session.Spawn.Failure → UInt8
   | .notRunnable _ => 126
 
 /-- Every exit status and every environment variable linger reads means what its standard says:
-each answer's code (`Os.Answer.standard`), the status of a program that could not start
-(`startStatus`), and in the environment policy `E`, NO_COLOR and TERM (`Os.Env.colorOf`), SHELL
-(`Os.Env.shellPolicy`), LINGER_NO_DETACH_KEY (`Os.Env.detachPolicy`), and HOME, for the remote
-hosts file (`Os.Env.remotesOf`) and for where a resume runs (`Os.Env.resumeOf`). -/
+each answer's code on the command line `C` (`Os.Answer.standard`), the status of a program that
+could not start (`startStatus`), and in the environment policy `E`, NO_COLOR and TERM
+(`Os.Env.colorOf`), SHELL (`Os.Env.shellPolicy`), LINGER_NO_DETACH_KEY (`Os.Env.detachPolicy`),
+and HOME, for the remote hosts file (`Os.Env.remotesOf`) and for where a resume runs
+(`Os.Env.resumeOf`). -/
 @[expose, reducible]
-def Standard (code : Os.Answer → UInt32) (failureStatus : Session.Spawn.Failure → UInt8)
-    (E : Os.Env.Policy) : Prop :=
-  code = Os.Answer.standard ∧
+def Standard (C : Cli) (failureStatus : Session.Spawn.Failure → UInt8) (E : Os.Env.Policy) : Prop :=
+  C.code = Os.Answer.standard ∧
     failureStatus = startStatus ∧
     E.withColor = Os.Env.colorOf ∧
     E.shellOf = Os.Env.shellPolicy ∧
