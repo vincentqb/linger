@@ -1489,3 +1489,28 @@ theorem live_decoded_iff {v : Vt.Vt} :
   ⟨live_of_decoded, Session.live_mono fun _ h => .ofDecoded (decoded_of_decodable h)⟩
 
 end Linger.Session.Checkpoint
+
+namespace Linger.Session
+
+/-! ## linger's store
+
+`store` bundles what linger keeps on disk: each of its fields is the part these modules prove
+things of, so that a statement over `store` reads, once simplified, as one over the parts. -/
+
+/-- linger's store saves a checkpoint as `Checkpoint.saveBytes` does. -/
+@[simp]
+theorem store_save : store.save = Checkpoint.saveBytes := rfl
+
+/-- linger's store loads a checkpoint as `Checkpoint.loadBytes` does. -/
+@[simp]
+theorem store_load : store.load = Checkpoint.loadBytes := rfl
+
+/-- linger's store writes an end record as `Record.encode` does. -/
+@[simp]
+theorem store_writeRecord : store.writeRecord = Record.encode := rfl
+
+/-- linger's store reads an end record's file as `Record.answer` does. -/
+@[simp]
+theorem store_readRecord : store.readRecord = Record.answer := rfl
+
+end Linger.Session

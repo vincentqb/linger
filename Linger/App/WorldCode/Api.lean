@@ -28,6 +28,7 @@ import Linger.App.WorldCode.Remote
 import Os.WorldCode.Command
 import Linger.Session.WorldCode.Resume
 import Linger.Session.WorldCode.Record
+import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Build
 import Std.Async.Signal
 import Linger.Display.CoreCode.Status
@@ -1698,7 +1699,7 @@ private def unanswered (name : String) : IO Unanswered := do
           return ← (Record.load name).toBaseIO
     catch err =>
       return .held err.toString
-  return .recorded (Linger.Session.Record.answer (← IO.ofExcept loaded))
+  return .recorded (Linger.Session.store.readRecord (← IO.ofExcept loaded))
 
 /-- One look at `name` for `wait` (`Wait.Heard`): its daemon's reply to `m`, given up after
 `silenceMs` of silence, or, with no daemon to answer, its end record or that another process holds

@@ -1,7 +1,7 @@
 module
 
 import Linger.Os.CoreCode.Env
-import Linger.Session.CoreCode.Record
+import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.WorldCode.Paths
 public import Linger.Session.CoreSpec
 import Os.WorldCode
@@ -21,7 +21,7 @@ namespace Linger.Session.Shell.Record
 /-- Replace the name's end record with `record`, whole and durably. -/
 def save (name : String) (record : Linger.Session.Record) : IO Unit := do
   Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.recordPath name)
-      (ByteArray.mk (Linger.Session.Record.encode record).toArray)
+      (ByteArray.mk (Linger.Session.store.writeRecord record).toArray)
 
 /-- The bytes of the end record at `path`, or `none` when there is none. -/
 private def loadAt (path : String) : IO (Option (List UInt8)) := do

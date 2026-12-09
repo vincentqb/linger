@@ -3533,8 +3533,8 @@ namespace Linger.App
 /-! ## What a resume restores -/
 
 /-- **A saved checkpoint resumes to its screen and the fields it may keep**, given how a command
-decides what to do with the bytes at a name's checkpoint path (`decide`), how a checkpoint is
-written (`saveBytes`) and read (`loadBytes`), the terminal's operations and the states its
+decides what to do with the bytes at a name's checkpoint path (`decide`), how linger writes a
+checkpoint and reads it (`store`), the terminal's operations and the states its
 decoder's door admits (`decodable`), how a session boots, the terminal a resume boots from of what
 loads (`bootVt`), the terminal and the record fields a session holds, the checkpoint an import
 makes of a tmux pane, and what a capture shows of the files it read (`shows`): a checkpoint saved
@@ -3551,27 +3551,27 @@ showing that no session holds it. -/
 @[expose, reducible]
 def ResumeRestores {V S : Type}
     (decide : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V))
-    (saveBytes : Session.Checkpoint.Ckpt V → ByteArray)
-    (loadBytes : ByteArray → Option (Session.Checkpoint.Ckpt V)) (init : Nat → Nat → V)
-    (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (quiesce : V → V)
-    (decodable : V → Prop) (boot : V → List (String × String) → List (String × String) → S)
-    (bootVt : Option V → V) (terminal : S → V) (fieldList : S → List (String × String))
+    (store : Session.Checkpoint.Store V) (init : Nat → Nat → V) (feed : V → List UInt8 → V)
+    (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
+    (boot : V → List (String × String) → List (String × String) → S) (bootVt : Option V → V)
+    (terminal : S → V) (fieldList : S → List (String × String))
     (checkpoint : Import.Resurrect.Pane → Option String → Session.Checkpoint.Ckpt V)
     (shows : Option ByteArray → Option ByteArray → Capture.Shown V) : Prop :=
   (∀ (c : Session.Checkpoint.Ckpt V),
       Terminal.Vt.Live init feed resize quiesce decodable c.vt →
         ∀ (metaKv : List (String × String)),
           terminal
-                (boot (bootVt ((loadBytes (saveBytes c)).map (·.vt)))
-                  (((loadBytes (saveBytes c)).map (·.fields)).getD []) metaKv) =
+                (boot (bootVt ((store.load (store.save c)).map (·.vt)))
+                  (((store.load (store.save c)).map (·.fields)).getD []) metaKv) =
               quiesce c.vt ∧
             fieldList
-                (boot (bootVt ((loadBytes (saveBytes c)).map (·.vt)))
-                  (((loadBytes (saveBytes c)).map (·.fields)).getD []) metaKv) =
+                (boot (bootVt ((store.load (store.save c)).map (·.vt)))
+                  (((store.load (store.save c)).map (·.fields)).getD []) metaKv) =
               (c.fields.filter (Session.recordField ·.1)).take Session.maxFields) ∧
     (∀ (create : Bool) (file : Option ByteArray),
       decide create file =
-        (file.map fun bytes => ((loadBytes bytes).map Recovery.resume).getD (.refuse .notDone)).getD
+        (file.map fun bytes =>
+              ((store.load bytes).map Recovery.resume).getD (.refuse .notDone)).getD
           (if create then .fresh else .refuse .notFound)) ∧
     (∀ (pane : Import.Resurrect.Pane) (contents : Option String),
       (checkpoint pane contents).cwd = pane.dir ∧
@@ -3583,17 +3583,17 @@ def ResumeRestores {V S : Type}
     ∀ (saved final : Option ByteArray),
       shows saved final =
         (saved.map fun bytes =>
-              ((loadBytes bytes).map fun c => Capture.Shown.screen c.vt).getD
+              ((store.load bytes).map fun c => Capture.Shown.screen c.vt).getD
                 (.damaged .checkpoint)).getD
           ((final.map fun bytes =>
-                ((loadBytes bytes).map fun c => Capture.Shown.screen c.vt).getD
+                ((store.load bytes).map fun c => Capture.Shown.screen c.vt).getD
                   (.damaged .finalScreen)).getD
             .missing)
 
 /-! ## What a crash costs -/
 
 /-- **A crash costs its session back to its last save**, given how a command decides what to do
-with the bytes at a name's checkpoint path (`decide`), how a checkpoint is written, the
+with the bytes at a name's checkpoint path (`decide`), how linger writes a checkpoint (`store`), the
 terminal's operations and the states its decoder's door admits (`decodable`), how a session steps
 and boots, the terminal and the record fields it holds and when it asks to be woken
 (`nextTick`), where `afterCrash` is what a crash leaves at a checkpoint's path, as
@@ -3606,9 +3606,9 @@ change tell (`Session.clock`), and the session asks to be woken by then. -/
 @[expose, reducible]
 def CrashCostsLastSave {V S P : Type}
     (decide : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V))
-    (saveBytes : Session.Checkpoint.Ckpt V → ByteArray) (init : Nat → Nat → V)
-    (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (quiesce : V → V)
-    (decodable : V → Prop) (step : S → Session.Event → S × List (Session.Effect P))
+    (store : Session.Checkpoint.Store V) (init : Nat → Nat → V) (feed : V → List UInt8 → V)
+    (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
+    (step : S → Session.Event → S × List (Session.Effect P))
     (boot : V → List (String × String) → List (String × String) → S) (terminal : S → V)
     (fieldList : S → List (String × String)) (nextTick : S → Option Nat)
     (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray) : Prop :=
@@ -3616,7 +3616,7 @@ def CrashCostsLastSave {V S P : Type}
       Terminal.Vt.Live init feed resize quiesce decodable old.vt →
         Terminal.Vt.Live init feed resize quiesce decodable new.vt →
         ∃ c,
-          decide create (afterCrash (some (saveBytes old)) (saveBytes new) synced) = .resume c ∧
+          decide create (afterCrash (some (store.save old)) (store.save new) synced) = .resume c ∧
             (c = { new with vt := quiesce new.vt } ∨
               synced = false ∧ c = { old with vt := quiesce old.vt })) ∧
     ∀ (vt : V) (fields metaKv : List (String × String)) (pre post : List Session.Event)
@@ -3646,7 +3646,7 @@ def CrashCostsLastSave {V S P : Type}
 /-! ## What linger says of an ending -/
 
 /-- **What linger says of an ending is what happened**, given how linger writes a name's end
-record (`encode`) and reads the file at its path (`answer`), the record a dismissal leaves
+record and reads the file at its path (`store`), the record a dismissal leaves
 (`dismissal`), how `wait` decides after a look (`wait`) and how long it lets a name stay held with
 no daemon answering (`patience`), how long a daemon drains its connections as its session ends
 (`drainMs`) and the signals its ending sends (`ending`), how `kill` decides after a look (`kill`),
@@ -3663,8 +3663,7 @@ stop sequence could still be ending; a visit shows, tells and discards an ended 
 and resumes, or shows when read-only, a saved or running session, or a name with no record; and
 the fields of a program's ending are its outcome's, distinct endings showing distinct fields. -/
 @[expose, reducible]
-def AnswersTrue (encode : Session.Record → List UInt8)
-    (answer : Option (List UInt8) → Option Session.Ending) (dismissal : Session.Record)
+def AnswersTrue {V : Type} (store : Session.Checkpoint.Store V) (dismissal : Session.Record)
     (wait : Option Nat → Option Nat → Nat → Wait.Heard → Wait.Next) (patience drainMs : Nat)
     (ending : List Session.Stop.Send) (kill : Nat → Nat → Kill.Heard → Kill.Next)
     (visit : Bool → Option (List UInt8) → List Visit.Step)
@@ -3672,14 +3671,16 @@ def AnswersTrue (encode : Session.Record → List UInt8)
     (endingFields : Session.Ending → List (String × String))
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
   (∀ (deadline heldSince : Option Nat) (now : Nat),
-      answer (afterSave (encode dismissal)) = some .dismissed ∧
+      store.readRecord (afterSave (store.writeRecord dismissal)) = some .dismissed ∧
         Wait.Next.told
-            (wait deadline heldSince now (.recorded (answer (afterSave (encode dismissal))))) =
+            (wait deadline heldSince now
+              (.recorded (store.readRecord (afterSave (store.writeRecord dismissal))))) =
           some .notFound) ∧
     (∀ (readOnly : Bool) (o : Session.Outcome) (n : UInt8) (seen : Option Session.Seen),
-      visit readOnly (afterSave (encode (.ended o))) = [.show, .tell o, .discard] ∧
-        visit readOnly (afterSave (encode (.saved n))) = (if readOnly then [.show] else [.resume]) ∧
-        visit readOnly (afterSave (encode (.running seen))) =
+      visit readOnly (afterSave (store.writeRecord (.ended o))) = [.show, .tell o, .discard] ∧
+        visit readOnly (afterSave (store.writeRecord (.saved n))) =
+          (if readOnly then [.show] else [.resume]) ∧
+        visit readOnly (afterSave (store.writeRecord (.running seen))) =
           (if readOnly then [.show] else [.resume]) ∧
         visit readOnly none = (if readOnly then [.show] else [.resume])) ∧
     (∀ (deadline heldSince : Option Nat) (now : Nat) (e : Session.Ending),

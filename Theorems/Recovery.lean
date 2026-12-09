@@ -230,8 +230,8 @@ theorem upgrade_continues_rejects_watcher :
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) :
     Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step Session.infoFields
-      Handoff.encode Handoff.decode Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed
-      Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave :=
+      Handoff.encode Handoff.decode Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+      Vt.Vt.Decodable afterSave :=
   ⟨fun ms fits chunks cut => by
     rw [wire_feed, Wire.feedAll_feed]
     exact Wire.decode_encode_chunked ms (fun m hm => Wire.fits_wf m (fits m hm)) chunks cut,
@@ -240,19 +240,18 @@ theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
     Checkpoint.loadBytes_saveBytes_live, fun _ _ loaded =>
     ⟨Checkpoint.loadBytes_decodable loaded, Checkpoint.loadBytes_resave loaded⟩,
     fun c live undescribed old format3 => by
-    rw [Checkpoint.loadBytes_format3 c live old format3,
+    rw [store_load, Checkpoint.loadBytes_format3 c live old format3,
       Checkpoint.readFields_three c.fields undescribed],
     fun c live old format4 => by
-    rw [Checkpoint.loadBytes_format4 c live old format4, Checkpoint.readFields_four],
+    rw [store_load, Checkpoint.loadBytes_format4 c live old format4, Checkpoint.readFields_four],
     Record.reads_back kept⟩
 
 theorem formats_round_trip_rejects_silence :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.silent Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Record.encode Record.answer afterSave := by
+            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a file system that keeps every record whole, as the claim says, and a message sent as nothing
   have read :=
@@ -263,9 +262,8 @@ theorem formats_round_trip_rejects_one :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.uncut Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Record.encode Record.answer afterSave := by
+            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- typed bytes one frame over the cap, sent as one frame
   obtain ⟨_, _, _, fits⟩ := (h some (fun _ => rfl)).2.1 (List.replicate (Wire.maxPayload + 1) 0)
@@ -277,9 +275,8 @@ theorem formats_round_trip_rejects_any :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.anyLevel Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Record.encode Record.answer afterSave := by
+            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- an attach that names no protocol level
   cases ((h some (fun _ => rfl)).2.2.1 none).1 rfl
@@ -288,9 +285,8 @@ theorem formats_round_trip_rejects_unread :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.asSent Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Record.encode Record.answer afterSave := by
+            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a reader that leaves an older daemon's field as it was still reads `protocol`
   have k := ((h some (fun _ => rfl)).2.2.2.1 [("protocol", "4")]).1
@@ -300,9 +296,8 @@ theorem formats_round_trip_rejects_dropped :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.dropsProtocol Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Record.encode Record.answer afterSave := by
+            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a reader that drops an older daemon's `protocol` reads no `wire` from it
   have k := ((h some (fun _ => rfl)).2.2.2.1 [("protocol", "4")]).2.1
@@ -313,8 +308,8 @@ theorem formats_round_trip_rejects_empty :
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
             (fun (_ : State) => ([] : List (String × String))) Handoff.encode Handoff.decode
-            Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            afterSave := by
   intro h
   -- a daemon just booted, whose `info` answer lists nothing
   exact
@@ -332,8 +327,8 @@ theorem formats_round_trip_rejects_unversioned :
               Handoff.decode
                 (Handoff.header Handoff.version ++
                   bytes.drop (Handoff.header Handoff.version).length))
-            Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            afterSave := by
   intro h
   -- a reader that ignores the version a handoff names reads one of format 200
   let s := State.boot (Vt.Vt.init 1 1) [] []
@@ -352,9 +347,9 @@ theorem formats_round_trip_rejects_refusal :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            (fun (_ : ByteArray) => (none : Option (Checkpoint.Ckpt Vt.Vt))) Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+            Session.infoFields Handoff.encode Handoff.decode
+            (Checkpoint.Store.refusing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a reader that refuses every checkpoint, a fresh screen's among them
   cases (h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
@@ -364,9 +359,8 @@ theorem formats_round_trip_rejects_fixed :
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
             Session.infoFields Handoff.encode Handoff.decode
-            (fun (_ : Checkpoint.Ckpt Vt.Vt) => Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "x", []⟩)
-            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Record.encode Record.answer afterSave := by
+            (Checkpoint.Store.savesOnly Session.store ⟨Vt.Vt.init 1 1, "x", []⟩) Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a writer that saves one checkpoint whatever it is given, so another saved one reads as it
   have empty := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
@@ -378,12 +372,9 @@ theorem formats_round_trip_rejects_stored :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            (fun (b : ByteArray) =>
-              (Checkpoint.loadBytes b).map fun (c : Checkpoint.Ckpt Vt.Vt) =>
-                (⟨c.vt, c.cwd, c.fields.filter (·.1 != "description")⟩ : Checkpoint.Ckpt Vt.Vt))
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Record.encode
-            Record.answer afterSave := by
+            Session.infoFields Handoff.encode Handoff.decode
+            (Checkpoint.Store.forgetsDescription Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a reader that drops the description an older record reads with
   have k :=
@@ -393,8 +384,8 @@ theorem formats_round_trip_rejects_stored :
             (Checkpoint.saveBytes
                   ⟨Vt.Vt.init 1 1, "", [("tmux.window-title", "w")]⟩).data.toList.drop
               5).toArray⟩
-      (by simp)
-  simp only [] at k
+      (by simp [Checkpoint.Store.forgetsDescription])
+  simp only [Checkpoint.Store.forgetsDescription] at k
   rw [(formats_round_trip some (fun _ => rfl)).2.2.2.2.2.2.2.2.1
       ⟨Vt.Vt.init 1 1, "", [("tmux.window-title", "w")]⟩ (.init 1 1) (by simp) _ (by simp)] at k
   simp [Checkpoint.importDescription] at k
@@ -403,23 +394,23 @@ theorem formats_round_trip_rejects_current :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            (fun (b : ByteArray) => Checkpoint.loadBytes (b.set! 4 5)) Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+            Session.infoFields Handoff.encode Handoff.decode
+            (Checkpoint.Store.versionBlind Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a reader that takes a format 4 record for today's keeps its `started_by` label as a starter
   have k :=
     (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [("started_by", "x")]⟩
       (.init 1 1) ⟨(Checkpoint.saveV4 ⟨Vt.Vt.init 1 1, "", [("started_by", "x")]⟩).toArray⟩
-      (by simp [Checkpoint.saveV4_bytes])
-  simp only [] at k
+      (by simp [Checkpoint.saveV4_bytes, Checkpoint.Store.versionBlind])
+  simp only [Checkpoint.Store.versionBlind, store_load] at k
   rw [Checkpoint.saveV4_retag, Checkpoint.loadBytes_saveBytes_live _ (.init 1 1)] at k
   simp at k
 
 theorem resume_restores :
-    App.ResumeRestores App.Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-      Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
-      State.fieldList Import.Resurrect.checkpoint App.Capture.shows := by
+    App.ResumeRestores App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+      Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+      Import.Resurrect.checkpoint App.Capture.shows := by
   refine
     ⟨fun c live metaKv => ?_, App.Recovery.recovery_exact, Import.Resurrect.checkpoint_metadata,
       App.Capture.shows_exact⟩
@@ -427,14 +418,13 @@ theorem resume_restores :
     Checkpoint.loadBytes (Checkpoint.saveBytes c) = some { c with vt := c.vt.quiesce } :=
     Checkpoint.loadBytes_saveBytes_live c live
   obtain ⟨_, restored, terminal, -, labels, -⟩ := Session.boot_observed c.vt.quiesce c.fields metaKv
-  simp only [loaded, Option.map_some, Option.getD_some, restored]
+  simp only [store_load, store_save, loaded, Option.map_some, Option.getD_some, restored]
   exact ⟨terminal, labels⟩
 
 theorem resume_restores_rejects_fresh :
-    ¬App.ResumeRestores App.Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot
-        (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1) State.terminal State.fieldList
-        Import.Resurrect.checkpoint App.Capture.shows := by
+    ¬App.ResumeRestores App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+        Vt.Vt.quiesce Vt.Vt.Decodable State.boot (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1)
+        State.terminal State.fieldList Import.Resurrect.checkpoint App.Capture.shows := by
   intro h
   -- a resume that boots a fresh screen whatever loads
   have fresh := (h.1 ⟨Vt.Vt.init 2 1, "", []⟩ (.init 2 1) []).1
@@ -443,17 +433,18 @@ theorem resume_restores_rejects_fresh :
       (((Checkpoint.loadBytes (Checkpoint.saveBytes ⟨Vt.Vt.init 2 1, "", []⟩)).map (·.fields)).getD
         [])
       []
+  simp only [store_load, store_save] at fresh
   rw [terminal] at fresh
   exact absurd (congrArg Vt.Vt.colCount fresh) (by decide +kernel)
 
 theorem resume_restores_rejects_missing :
     ¬App.ResumeRestores
         (fun (create : Bool) (file : Option ByteArray) =>
-          ((file.bind Checkpoint.loadBytes).map App.Recovery.resume).getD
+          ((file.bind Session.store.load).map App.Recovery.resume).getD
             (if create then App.Recovery.fresh else .refuse .notFound))
-        Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-        Import.Resurrect.checkpoint App.Capture.shows := by
+        Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot
+        Session.bootVt State.terminal State.fieldList Import.Resurrect.checkpoint
+        App.Capture.shows := by
   intro h
   -- a command that takes bytes that do not load for no checkpoint
   have empty : Checkpoint.loadBytes ByteArray.empty = none := rfl
@@ -461,9 +452,8 @@ theorem resume_restores_rejects_missing :
   simp [empty] at taken
 
 theorem resume_restores_rejects_blank :
-    ¬App.ResumeRestores App.Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
-        State.terminal State.fieldList
+    ¬App.ResumeRestores App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+        Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
         (fun (_ : Import.Resurrect.Pane) (_ : Option String) =>
           (⟨Vt.Vt.init 1 1, "", []⟩ : Checkpoint.Ckpt Vt.Vt))
         App.Capture.shows := by
@@ -472,9 +462,9 @@ theorem resume_restores_rejects_blank :
   exact absurd (h.2.2.1 { name := "a", dir := "x", line := 0 } none).1 (by decide)
 
 theorem resume_restores_rejects_final_first :
-    ¬App.ResumeRestores App.Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
-        State.terminal State.fieldList Import.Resurrect.checkpoint
+    ¬App.ResumeRestores App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+        Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+        Import.Resurrect.checkpoint
         (fun (saved final : Option ByteArray) => App.Capture.shows (final.or saved) none) := by
   intro h
   -- a capture that shows the final screen before the checkpoint, passing over a damaged one
@@ -485,9 +475,9 @@ theorem resume_restores_rejects_final_first :
   simp [App.Capture.shows_exact, empty, loaded] at shown
 
 theorem resume_restores_rejects_checkpoint_only :
-    ¬App.ResumeRestores App.Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
-        State.terminal State.fieldList Import.Resurrect.checkpoint
+    ¬App.ResumeRestores App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+        Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+        Import.Resurrect.checkpoint
         (fun (saved _ : Option ByteArray) => App.Capture.shows saved none) := by
   intro h
   -- a capture that never shows the final screen a program left

@@ -132,14 +132,14 @@ private theorem keeps_new :
 
 theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :
-    App.CrashCostsLastSave App.Recovery.decide Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed
-      Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal
-      State.fieldList State.nextTick afterCrash := ⟨crash_resumes afterCrash durable, unsaved_due⟩
+    App.CrashCostsLastSave App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+      Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList
+      State.nextTick afterCrash := ⟨crash_resumes afterCrash durable, unsaved_due⟩
 
 theorem crash_costs_last_save_rejects_fresh :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave (fun _ _ => .fresh) Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed
+          App.CrashCostsLastSave (fun _ _ => .fresh) Session.store Vt.Vt.init Vt.Vt.feed
             Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal
             State.fieldList State.nextTick afterCrash := by
   intro h
@@ -170,7 +170,7 @@ private theorem printed_moves :
 theorem crash_costs_last_save_rejects_unsaved :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave App.Recovery.decide Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed
+          App.CrashCostsLastSave App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed
             Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.without Effect.saves Session.step)
             State.boot State.terminal State.fieldList State.nextTick afterCrash := by
   intro h
@@ -184,7 +184,7 @@ theorem crash_costs_last_save_rejects_unsaved :
 theorem crash_costs_last_save_rejects_never :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave App.Recovery.decide Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed
+          App.CrashCostsLastSave App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed
             Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal
             State.fieldList (fun _ => none) afterCrash := by
   intro h

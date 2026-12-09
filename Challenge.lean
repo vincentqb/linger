@@ -264,17 +264,11 @@ def Linger.Session.listens : String → String → List Os.Listen.Endpoint := so
 
 def Linger.Session.wire : Wire.Codec := sorry
 
-def Linger.Session.Record.encode : Record → List UInt8 := sorry
-
-def Linger.Session.Record.answer : Option (List UInt8) → Option Ending := sorry
-
 def Linger.Session.bootVt : Option Vt.Vt → Vt.Vt := sorry
 
 def Linger.Session.drive : Session.Driver := sorry
 
-def Linger.Session.Checkpoint.saveBytes : Checkpoint.Ckpt Vt.Vt → ByteArray := sorry
-
-def Linger.Session.Checkpoint.loadBytes : ByteArray → Option (Checkpoint.Ckpt Vt.Vt) := sorry
+def Linger.Session.store : Checkpoint.Store Vt.Vt := sorry
 
 def Linger.Session.Handoff.encode : State → Handoff.World → List UInt8 := sorry
 
@@ -2401,17 +2395,17 @@ theorem stops_exactly_rejects_pid :
   sorry
 
 theorem answers_true (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave) :
-    App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal Wait.decide
-      Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
-      Session.outcomeFields Session.endingFields afterSave := by
+    App.AnswersTrue Session.store Import.Resurrect.dismissal Wait.decide Wait.heldNameMs
+      Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit Session.outcomeFields
+      Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_hangup :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Record.encode Record.answer (Record.ended (.signaled 1)) Wait.decide
-            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
+          App.AnswersTrue Session.store (Record.ended (.signaled 1)) Wait.decide Wait.heldNameMs
+            Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
             Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
@@ -2419,8 +2413,8 @@ theorem answers_true_rejects_hangup :
 theorem answers_true_rejects_resume :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal Wait.decide
-            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide
+          App.AnswersTrue Session.store Import.Resurrect.dismissal Wait.decide Wait.heldNameMs
+            Session.drainTimeoutMs Session.ending Kill.decide
             (fun (readOnly : Bool) (_ : Option (List UInt8)) =>
               if readOnly then [App.Visit.Step.show] else [App.Visit.Step.resume])
             Session.outcomeFields Session.endingFields afterSave := by
@@ -2430,28 +2424,25 @@ theorem answers_true_rejects_resume :
 theorem answers_true_rejects_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Record.encode
-            (fun (_ : Option (List UInt8)) => some (Ending.program .unknown))
-            Import.Resurrect.dismissal Wait.decide Wait.heldNameMs Session.drainTimeoutMs
-            Session.ending Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields
-            afterSave := by
+          App.AnswersTrue (Checkpoint.Store.unknowing Session.store) Import.Resurrect.dismissal
+            Wait.decide Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide
+            App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_running :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue (fun (_ : Record) => Record.encode (.running none)) Record.answer
-            Import.Resurrect.dismissal Wait.decide Wait.heldNameMs Session.drainTimeoutMs
-            Session.ending Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields
-            afterSave := by
+          App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.Resurrect.dismissal
+            Wait.decide Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide
+            App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_failed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal
+          App.AnswersTrue Session.store Import.Resurrect.dismissal
             (fun (_ _ : Option Nat) (_ : Nat) (_ : Wait.Heard) => Wait.Next.answer .unknown)
             Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
             Session.outcomeFields Session.endingFields afterSave := by
@@ -2461,7 +2452,7 @@ theorem answers_true_rejects_failed :
 theorem answers_true_rejects_drain :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal Wait.decide
+          App.AnswersTrue Session.store Import.Resurrect.dismissal Wait.decide
             Session.drainTimeoutMs Session.drainTimeoutMs Session.ending Kill.decide
             App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   sorry
@@ -2470,17 +2461,17 @@ theorem answers_true_rejects_drain :
 theorem answers_true_rejects_lock :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal Wait.decide
-            Wait.heldNameMs Session.drainTimeoutMs Session.ending (Kill.byLock Wait.heldNameMs)
-            App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.Resurrect.dismissal Wait.decide Wait.heldNameMs
+            Session.drainTimeoutMs Session.ending (Kill.byLock Wait.heldNameMs) App.Recovery.visit
+            Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_saved_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal Wait.decide
-            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
+          App.AnswersTrue Session.store Import.Resurrect.dismissal Wait.decide Wait.heldNameMs
+            Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
             Session.outcomeFields
             (fun (e : Ending) =>
               Session.endingFields (if e = .saved 15 then .program .unknown else e))
@@ -2491,8 +2482,8 @@ theorem answers_true_rejects_saved_unknown :
 theorem answers_true_rejects_silence :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal Wait.decide
-            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
+          App.AnswersTrue Session.store Import.Resurrect.dismissal Wait.decide Wait.heldNameMs
+            Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
             (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields
             afterSave := by
   sorry
@@ -2710,8 +2701,8 @@ theorem upgrade_continues_rejects_watcher :
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) :
     Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step Session.infoFields
-      Handoff.encode Handoff.decode Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed
-      Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+      Handoff.encode Handoff.decode Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+      Vt.Vt.Decodable afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -2719,9 +2710,8 @@ theorem formats_round_trip_rejects_silence :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.silent Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Record.encode Record.answer afterSave := by
+            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -2729,9 +2719,8 @@ theorem formats_round_trip_rejects_one :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.uncut Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Record.encode Record.answer afterSave := by
+            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -2739,9 +2728,8 @@ theorem formats_round_trip_rejects_any :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.anyLevel Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Record.encode Record.answer afterSave := by
+            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -2749,9 +2737,8 @@ theorem formats_round_trip_rejects_unread :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.asSent Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Record.encode Record.answer afterSave := by
+            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -2759,9 +2746,8 @@ theorem formats_round_trip_rejects_dropped :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.dropsProtocol Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Record.encode Record.answer afterSave := by
+            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -2770,8 +2756,8 @@ theorem formats_round_trip_rejects_empty :
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
             (fun (_ : State) => ([] : List (String × String))) Handoff.encode Handoff.decode
-            Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -2784,8 +2770,8 @@ theorem formats_round_trip_rejects_unversioned :
               Handoff.decode
                 (Handoff.header Handoff.version ++
                   bytes.drop (Handoff.header Handoff.version).length))
-            Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -2793,9 +2779,9 @@ theorem formats_round_trip_rejects_refusal :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            (fun (_ : ByteArray) => (none : Option (Checkpoint.Ckpt Vt.Vt))) Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+            Session.infoFields Handoff.encode Handoff.decode
+            (Checkpoint.Store.refusing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -2804,9 +2790,8 @@ theorem formats_round_trip_rejects_fixed :
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
             Session.infoFields Handoff.encode Handoff.decode
-            (fun (_ : Checkpoint.Ckpt Vt.Vt) => Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "x", []⟩)
-            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Record.encode Record.answer afterSave := by
+            (Checkpoint.Store.savesOnly Session.store ⟨Vt.Vt.init 1 1, "x", []⟩) Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -2814,12 +2799,9 @@ theorem formats_round_trip_rejects_stored :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            (fun (b : ByteArray) =>
-              (Checkpoint.loadBytes b).map fun (c : Checkpoint.Ckpt Vt.Vt) =>
-                (⟨c.vt, c.cwd, c.fields.filter (·.1 != "description")⟩ : Checkpoint.Ckpt Vt.Vt))
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Record.encode
-            Record.answer afterSave := by
+            Session.infoFields Handoff.encode Handoff.decode
+            (Checkpoint.Store.forgetsDescription Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -2827,41 +2809,39 @@ theorem formats_round_trip_rejects_current :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
-            (fun (b : ByteArray) => Checkpoint.loadBytes (b.set! 4 5)) Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+            Session.infoFields Handoff.encode Handoff.decode
+            (Checkpoint.Store.versionBlind Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 theorem resume_restores :
-    App.ResumeRestores Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-      Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
-      State.fieldList Import.Resurrect.checkpoint Capture.shows := by
+    App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+      Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+      Import.Resurrect.checkpoint Capture.shows := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_fresh :
-    ¬App.ResumeRestores Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot
-        (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1) State.terminal State.fieldList
-        Import.Resurrect.checkpoint Capture.shows := by
+    ¬App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+        Vt.Vt.quiesce Vt.Vt.Decodable State.boot (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1)
+        State.terminal State.fieldList Import.Resurrect.checkpoint Capture.shows := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_missing :
     ¬App.ResumeRestores
         (fun (create : Bool) (file : Option ByteArray) =>
-          ((file.bind Checkpoint.loadBytes).map App.Recovery.resume).getD
+          ((file.bind Session.store.load).map App.Recovery.resume).getD
             (if create then App.Recovery.fresh else .refuse .notFound))
-        Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-        Import.Resurrect.checkpoint Capture.shows := by
+        Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot
+        Session.bootVt State.terminal State.fieldList Import.Resurrect.checkpoint
+        Capture.shows := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_blank :
-    ¬App.ResumeRestores Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
-        State.terminal State.fieldList
+    ¬App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+        Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
         (fun (_ : Import.Resurrect.Pane) (_ : Option String) =>
           (⟨Vt.Vt.init 1 1, "", []⟩ : Checkpoint.Ckpt Vt.Vt))
         Capture.shows := by
@@ -2869,17 +2849,17 @@ theorem resume_restores_rejects_blank :
 
 @[kills resume_restores]
 theorem resume_restores_rejects_final_first :
-    ¬App.ResumeRestores Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
-        State.terminal State.fieldList Import.Resurrect.checkpoint
+    ¬App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+        Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+        Import.Resurrect.checkpoint
         (fun (saved final : Option ByteArray) => Capture.shows (final.or saved) none) := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_checkpoint_only :
-    ¬App.ResumeRestores Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
-        State.terminal State.fieldList Import.Resurrect.checkpoint
+    ¬App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+        Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+        Import.Resurrect.checkpoint
         (fun (saved _ : Option ByteArray) => Capture.shows saved none) := by
   sorry
 
@@ -2978,7 +2958,7 @@ theorem signals_standard_rejects_gone :
 
 theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :
-    App.CrashCostsLastSave Recovery.decide Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+    App.CrashCostsLastSave Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
       Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList
       State.nextTick afterCrash := by
   sorry
@@ -2987,7 +2967,7 @@ theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → B
 theorem crash_costs_last_save_rejects_fresh :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave (fun _ _ => .fresh) Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed
+          App.CrashCostsLastSave (fun _ _ => .fresh) Session.store Vt.Vt.init Vt.Vt.feed
             Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal
             State.fieldList State.nextTick afterCrash := by
   sorry
@@ -2996,18 +2976,18 @@ theorem crash_costs_last_save_rejects_fresh :
 theorem crash_costs_last_save_rejects_unsaved :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave Recovery.decide Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.without Effect.saves Session.step)
-            State.boot State.terminal State.fieldList State.nextTick afterCrash := by
+          App.CrashCostsLastSave Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable (Session.without Effect.saves Session.step) State.boot
+            State.terminal State.fieldList State.nextTick afterCrash := by
   sorry
 
 @[kills crash_costs_last_save]
 theorem crash_costs_last_save_rejects_never :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave Recovery.decide Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal
-            State.fieldList (fun _ => none) afterCrash := by
+          App.CrashCostsLastSave Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList
+            (fun _ => none) afterCrash := by
   sorry
 
 theorem status_declared :

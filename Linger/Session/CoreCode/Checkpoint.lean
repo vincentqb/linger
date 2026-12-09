@@ -2,6 +2,7 @@ module
 
 public import Linger.Session.CoreSpec
 public import Terminal.CoreCode.Vt
+public import Linger.Session.CoreCode.Record
 -- A **permanent** friend import, and the one in the tree that needs its reason
 -- written down. `rVt` forges no `Vt`: it goes through `Vt.ofDecoded`, which validates.
 -- Two things the import buys, and the difference between them is the
@@ -885,3 +886,17 @@ public def loadBytes (b : ByteArray) : Option (Ckpt Vt.Vt) := do
     none
 
 end Linger.Session.Checkpoint
+
+namespace Linger.Session
+
+/-- **linger's store**, what it keeps of a session on disk: a checkpoint saved by
+`Checkpoint.saveBytes` and loaded by `Checkpoint.loadBytes`, and a name's end record written by
+`Record.encode` and read by `Record.answer`. -/
+@[expose]
+public def store : Checkpoint.Store Terminal.Vt.Vt where
+  save := Checkpoint.saveBytes
+  load := Checkpoint.loadBytes
+  writeRecord := Record.encode
+  readRecord := Record.answer
+
+end Linger.Session

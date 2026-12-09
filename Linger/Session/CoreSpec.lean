@@ -2362,6 +2362,62 @@ def importDescription (labels : List (String × String)) : List (String × Strin
   | some title => if title.isEmpty then [] else [("description", title)]
   | none => []
 
+/-- **What linger keeps of a session on disk**, given the terminal type: how a checkpoint is
+written (`save`) and read (`load`), and how a name's end record is written (`writeRecord`) and the
+file at its path read (`readRecord`). -/
+structure Store (V : Type) where
+  /-- The bytes a checkpoint is saved as. -/
+  save : Ckpt V → ByteArray
+  /-- The checkpoint these bytes hold, or `none` for bytes that hold none. -/
+  load : ByteArray → Option (Ckpt V)
+  /-- The bytes a name's end record is written as. -/
+  writeRecord : Record → List UInt8
+  /-- What a reader holding the name learns from the file at its end record's path: with no file,
+  `none`. -/
+  readRecord : Option (List UInt8) → Option Ending
+
+namespace Store
+
+/-- A wrong store: `S`, loading no checkpoint from any bytes, as a reader that refused every file
+would. The headline that every format reads back is shown to reject it. -/
+@[expose]
+def refusing {V : Type} (S : Store V) : Store V := { S with load := fun _ => none }
+
+/-- A wrong store: `S`, saving every checkpoint as it saves `c`, as a writer that kept one screen
+would. The headline that every format reads back is shown to reject it. -/
+@[expose]
+def savesOnly {V : Type} (S : Store V) (c : Ckpt V) : Store V :=
+  { S with save := fun _ => S.save c }
+
+/-- A wrong store: `S`, whose loads drop a checkpoint's description, as a reader that forgot the
+field would. The headline that every format reads back is shown to reject it. -/
+@[expose]
+def forgetsDescription {V : Type} (S : Store V) : Store V :=
+  { S with
+    load := fun b => (S.load b).map fun c => ⟨c.vt, c.cwd, c.fields.filter (·.1 != "description")⟩ }
+
+/-- A wrong store: `S`, reading every checkpoint as of its newest format, whatever version its
+bytes name, as a reader that never looked at the version would. The headline that every format
+reads back is shown to reject it. -/
+@[expose]
+def versionBlind {V : Type} (S : Store V) : Store V :=
+  { S with load := fun b => S.load (b.set! 4 5) }
+
+/-- A wrong store: `S`, reading every record file as an ending linger did not see. The headline
+that what linger says of an ending is what happened is shown to reject it. -/
+@[expose]
+def unknowing {V : Type} (S : Store V) : Store V :=
+  { S with readRecord := fun _ => some (.program .unknown) }
+
+/-- A wrong store: `S`, writing every end record as a running session's, as a session that never
+said how it ended would. The headline that what linger says of an ending is what happened is
+shown to reject it. -/
+@[expose]
+def alwaysRunning {V : Type} (S : Store V) : Store V :=
+  { S with writeRecord := fun _ => S.writeRecord (.running none) }
+
+end Store
+
 end Linger.Session.Checkpoint
 
 namespace Linger.Session.Handoff
@@ -2447,36 +2503,34 @@ def Record.ReadsBack (encode : Record → List UInt8) (answer : Option (List UIn
       answer (afterSave (encode (.running seen))) = some (.program .unknown) ∧
       (answer file).isSome = file.isSome
 
-/-- **Every format linger writes reads back to what it wrote, and names its version**, given a
-codec (`codec`): how a session's messages are framed (`encode`) and read from a stream (`feed`), how
-typed bytes are framed (`inputFrames`), which protocol levels an attach admits (`admits`) and how
-the fields of an older daemon's `info` answer read (`named`); how a session boots, loads a handoff and steps,
-and the fields its `info` answer lists (`infoFields`); how a handoff is written
-(`handoffEncode`) and read (`handoffDecode`); how a checkpoint is written (`saveBytes`) and read
-(`loadBytes`), given the terminal's operations and the states its decoder's door admits
-(`decodable`); and how a name's end record is written and read, where `afterSave` is what a
-reader finds once linger saved one. Messages that fit their frames read back exactly, however
-the stream is cut into chunks; typed bytes go as `input` messages that fit, carrying them
-exactly and in order; an attach admits exactly this version's protocol; an older daemon's
-fields read under this version's names, its `protocol` as `wire` and every other field as it
-was; at every state a daemon runs, its `info` answer lists the wire's protocol and a handoff it
-writes begins with this version's header, and a handoff of a format this version does not read
-decodes to nothing; a checkpoint of a terminal a session can hold reads back with its parser
-state forgotten; every checkpoint that loads holds a terminal the door admits, and saves and
-loads again exactly; a record of format 3 or 4, the older layouts, reads as it meant then: its
-labels with no starter, and, for format 3 with no description, the description a tmux import
-gives; and a name's end record reads back as its answer (`Record.ReadsBack`). -/
+/-- **Every format linger writes reads back to what it wrote, and names its version**, given a codec
+(`codec`): how a session's messages are framed (`encode`) and read from a stream (`feed`), how typed
+bytes are framed (`inputFrames`), which protocol levels an attach admits (`admits`) and how the
+fields of an older daemon's `info` answer read (`named`); how a session boots, loads a handoff and
+steps, and the fields its `info` answer lists (`infoFields`); how a handoff is written
+(`handoffEncode`) and read (`handoffDecode`); what linger keeps on disk (`store`): how a checkpoint
+is written (`save`) and read (`load`), given the terminal's operations and the states its decoder's
+door admits (`decodable`), and how a name's end record is written and read, where `afterSave` is
+what a reader finds once linger saved one. Messages that fit their frames read back exactly, however
+the stream is cut into chunks; typed bytes go as `input` messages that fit, carrying them exactly
+and in order; an attach admits exactly this version's protocol; an older daemon's fields read under
+this version's names, its `protocol` as `wire` and every other field as it was; at every state a
+daemon runs, its `info` answer lists the wire's protocol and a handoff it writes begins with this
+version's header, and a handoff of a format this version does not read decodes to nothing; a
+checkpoint of a terminal a session can hold reads back with its parser state forgotten; every
+checkpoint that loads holds a terminal the door admits, and saves and loads again exactly; a record
+of format 3 or 4, the older layouts, reads as it meant then: its labels with no starter, and, for
+format 3 with no description, the description a tmux import gives; and a name's end record reads
+back as its answer (`Record.ReadsBack`). -/
 @[expose, reducible]
 def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
     (infoFields : S → List (String × String)) (handoffEncode : S → W → List UInt8)
-    (handoffDecode : List UInt8 → Option (S × W)) (saveBytes : Checkpoint.Ckpt V → ByteArray)
-    (loadBytes : ByteArray → Option (Checkpoint.Ckpt V)) (init : Nat → Nat → V)
-    (vtFeed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (quiesce : V → V)
-    (decodable : V → Prop) (recordEncode : Record → List UInt8)
-    (recordAnswer : Option (List UInt8) → Option Ending)
-    (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
+    (handoffDecode : List UInt8 → Option (S × W)) (store : Checkpoint.Store V)
+    (init : Nat → Nat → V) (vtFeed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
+    (quiesce : V → V) (decodable : V → Prop) (afterSave : List UInt8 → Option (List UInt8)) :
+    Prop :=
   (∀ (ms : List Wire.Msg),
       (∀ m ∈ ms, m.Fits) →
         ∀ (chunks : List (List UInt8)),
@@ -2502,15 +2556,15 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
       v ∉ Handoff.formats → v < 256 → handoffDecode (Handoff.header v ++ rest) = none) ∧
     (∀ (c : Checkpoint.Ckpt V),
       Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
-        loadBytes (saveBytes c) = some { c with vt := quiesce c.vt }) ∧
+        store.load (store.save c) = some { c with vt := quiesce c.vt }) ∧
     (∀ (b : ByteArray) (c : Checkpoint.Ckpt V),
-      loadBytes b = some c → decodable c.vt ∧ loadBytes (saveBytes c) = some c) ∧
+      store.load b = some c → decodable c.vt ∧ store.load (store.save c) = some c) ∧
     (∀ (c : Checkpoint.Ckpt V),
       Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
         c.fields.lookup "description" = none →
         ∀ (old : ByteArray),
-          old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 3] ++ (saveBytes c).data.toList.drop 5 →
-            loadBytes old =
+          old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 3] ++ (store.save c).data.toList.drop 5 →
+            store.load old =
               some
                 { c with
                   vt := quiesce c.vt,
@@ -2520,12 +2574,12 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (∀ (c : Checkpoint.Ckpt V),
       Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
         ∀ (old : ByteArray),
-          old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 4] ++ (saveBytes c).data.toList.drop 5 →
-            loadBytes old =
+          old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 4] ++ (store.save c).data.toList.drop 5 →
+            store.load old =
               some
                 { c with
                   vt := quiesce c.vt, fields := c.fields.filter (·.1 != "started_by") }) ∧
-    Record.ReadsBack recordEncode recordAnswer afterSave
+    Record.ReadsBack store.writeRecord store.readRecord afterSave
 
 end Linger.Session
 

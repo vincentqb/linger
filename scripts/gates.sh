@@ -506,6 +506,13 @@ done
 wire_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Wire.lean)"
 printf '%s\n' "$wire_code" | CG_RE='(^|[[:space:]])def wire : Wire[.]Codec where encode := Wire[.]encode feed := Wire[.]Decoder[.]feed inputFrames := Wire[.]inputFrames admits := Wire[.]admits named := Wire[.]named[[:space:]]+end Linger[.]Session([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "a field of Linger.Session.wire, the codec the headlines state, is not the wire module's function of its name"
+# What linger keeps on disk is one bundle, `Linger.Session.store`, the store `formats_round_trip`,
+# `answers_true`, `resume_restores` and `crash_costs_last_save` state: each of its fields is the
+# checkpoint or record module's function of that name, so that the pure code that calls one by
+# its name runs the field they state, as the call sites the ties below pin to the bundle do.
+store_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Checkpoint.lean)"
+printf '%s\n' "$store_code" | CG_RE='(^|[[:space:]])public def store : Checkpoint[.]Store Terminal[.]Vt[.]Vt where save := Checkpoint[.]saveBytes load := Checkpoint[.]loadBytes writeRecord := Record[.]encode readRecord := Record[.]answer[[:space:]]+end Linger[.]Session([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a field of Linger.Session.store, the store the headlines state, is not the checkpoint or record module's function of its name"
 # What a session's daemon listens on is spelled in the os package's endpoints alone.
 import_closure Linger/Session/CoreCode/Sockets.lean 'public import Os.CoreSpec;'
 # The answers every command gives sit in the bottom layer and depend on nothing above it.
@@ -731,7 +738,7 @@ import_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Import/WorldCode.lean)
 for tie in \
   'def exportSave : IO String := do IO[.]ofExcept [(]renderSave [(]← snapshot[)][)]' \
   'let some [(]_, panes[)] ← latest [|] return [[][]] return [(]Linger[.]Display[.]View[.]byName [(]·[.]name[)] [(]listed records panes[)][)][.]map sourceRow' \
-  'let contents ← capturedPane [(]← readArchive save[)] pane Paths[.]withSessionLock name do match Linger[.]Import[.]Resurrect[.]adopt [(]← recordsOf name[)] pane contents with [|] none => return [.]recorded [|] some ck => if ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]ckptPath name[)] [(]Linger[.]Session[.]Checkpoint[.]saveBytes ck[)] then return [.]written return [.]recorded' \
+  'let contents ← capturedPane [(]← readArchive save[)] pane Paths[.]withSessionLock name do match Linger[.]Import[.]Resurrect[.]adopt [(]← recordsOf name[)] pane contents with [|] none => return [.]recorded [|] some ck => if ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]ckptPath name[)] [(]Linger[.]Session[.]store[.]save ck[)] then return [.]written return [.]recorded' \
   'Paths[.]withSessionLock name do let records ← recordsOf name if records[.]holds name then return false' \
   'for ended in [(]Linger[.]Import[.]Resurrect[.]dismiss records name[)][.]endings do unless records[.]endings[.]contains ended do Record[.]save ended dismissal return true' \
   'let panes := panes[.]map fun pane => if pane[.]dir[.]isEmpty [|][|] [(]System[.]FilePath[.]mk pane[.]dir[)][.]isAbsolute then pane else [{] pane with dir := [(]origin / pane[.]dir[)][.]toString [}] return some [{] path, panes := named [(]panes[.]map [(]preparePane content panes[)][)] [}]'; do
@@ -1822,7 +1829,7 @@ for tie in \
 done
 [ "$(code_count '[(]recoverFor [{] name, id [}][)]' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
   || fail "every daemon a command begins, for attach, start and resume, recovers through recoverFor"
-! code_grep '(^|[^[:alnum:]_])loadBytes([^[:alnum:]_]|$)' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/Session/WorldCode/Resume.lean \
+! code_grep '(^|[^[:alnum:]_])(loadBytes|store[.]load)([^[:alnum:]_]|$)' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/Session/WorldCode/Resume.lean \
   || fail "a command decodes a checkpoint itself: ask Recovery.decide, which never takes bytes that do not decode for no checkpoint"
 # An upgraded image resumes only from a session a daemon hands over (`Handoff.load`, `load_valid`),
 # which the `ending_protocol` headline reaches every handed origin through: `adopt` takes the
@@ -1946,11 +1953,15 @@ done
 # after a daemon killed while it saves, and the interop suite reads an imported checkpoint.
 record_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Record.lean)"
 for tie in \
-  'def save [(]name : String[)] [(]record : Linger[.]Session[.]Record[)] : IO Unit := do Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]recordPath name[)] [(]ByteArray[.]mk [(]Linger[.]Session[.]Record[.]encode record[)][.]toArray[)]' \
+  'def save [(]name : String[)] [(]record : Linger[.]Session[.]Record[)] : IO Unit := do Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]recordPath name[)] [(]ByteArray[.]mk [(]Linger[.]Session[.]store[.]writeRecord record[)][.]toArray[)]' \
   '[|] some bytes => Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk bytes[.]toArray[)]'; do
   printf '%s\n' "$record_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "an end record is written other than whole and durably, through Os.Shell.replaceFile: $tie"
 done
+# A command reads a name's end record as `answers_true` states it, through the store's
+# `readRecord`.
+printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])return [.]recorded [(]Linger[.]Session[.]store[.]readRecord [(]← IO[.]ofExcept loaded[)][)]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a command reads a name's end record otherwise than through the store's readRecord (answers_true)"
 os_shell_code="$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode.lean)"
 printf '%s\n' "$os_shell_code" | CG_RE='(^|[[:space:]])def replaceFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] : IO Unit := do let tmp := path [+][+] "[.]tmp" writeFile mode tmp bytes let _ ← fsyncPath tmp IO[.]FS[.]rename tmp path let dir := [(][(]System[.]FilePath[.]mk path[)][.]parent[.]map [(]·[.]toString[)][)][.]getD "" let _ ← fsyncPath [(]if dir[.]isEmpty then "[.]" else dir[)] [(]directory := true[)]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "Os.Shell.replaceFile no longer gives its temporary file its mode before a byte goes in and flushes it before its rename and the directory after it"
@@ -2018,7 +2029,7 @@ for tie in \
   printf '%s\n' "$client_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "saved viewer bypassed bounded replay, snapshot preservation or terminal ownership: $tie"
 done
-printf '%s\n' "$import_code" | CG_RE='(^|[[:space:]])if row[.]lookup "state" == some "resumable" then let some id[[:space:]]*← Names[.]resolve name [|] throw [(]IO[.]userError s!"could not read checkpoint for session: [{]name[}]"[)] Paths[.]withSessionLock id do let some saved := [(]← Resume[.]readCkpt id[)][.]bind Linger[.]Session[.]Checkpoint[.]loadBytes [|] throw' awk "$CODE_AWK" >/dev/null \
+printf '%s\n' "$import_code" | CG_RE='(^|[[:space:]])if row[.]lookup "state" == some "resumable" then let some id[[:space:]]*← Names[.]resolve name [|] throw [(]IO[.]userError s!"could not read checkpoint for session: [{]name[}]"[)] Paths[.]withSessionLock id do let some saved := [(]← Resume[.]readCkpt id[)][.]bind Linger[.]Session[.]store[.]load [|] throw' awk "$CODE_AWK" >/dev/null \
   || fail "exporter must establish offline ownership before reading saved state"
 
 # `onMsg_resizePty_agrees` connects every emitted pty size to the resulting
@@ -2147,13 +2158,13 @@ for bound in \
 done
 # The checkpoint hooks are `IO`, so no theorem sees them use the proved codec: write the
 # session's terminal and record fields, read through the observers the headline theorems name,
-# through `saveBytes` (`saveBytes_eq`), replacing the file whole and durably, and hand the file's
-# bytes to `Recovery.decide`, which decodes them with `loadBytes` (`resume_restores`).
+# through the store's `save` (`saveBytes_eq`), replacing the file whole and durably, and hand the
+# file's bytes to `Recovery.decide`, which decodes them with `loadBytes` (`resume_restores`).
 resume_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Resume.lean)"
 for tie in \
-  'let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] let bytes := saveBytes ck Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path bytes' \
+  'let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] let bytes := Linger[.]Session[.]store[.]save ck Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path bytes' \
   'if ![(]← System[.]FilePath[.]pathExists path[)] then return none try return some [(]← IO[.]FS[.]readBinFile path[)]' \
-  'def saveFinal [(]name : String[)] [(]st : State[)] : IO Unit := do let cwd := [(]st[.]metaKv[.]lookup "start_dir"[)][.]getD "" let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]finalPath name[)] [(]saveBytes ck[)]'; do
+  'def saveFinal [(]name : String[)] [(]st : State[)] : IO Unit := do let cwd := [(]st[.]metaKv[.]lookup "start_dir"[)][.]getD "" let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]finalPath name[)] [(]Linger[.]Session[.]store[.]save ck[)]'; do
   printf '%s\n' "$resume_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "checkpoint hooks bypassed the proved codec: $tie"
 done

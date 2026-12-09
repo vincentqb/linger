@@ -292,7 +292,7 @@ def adopt (name : String) : IO Adopted := do
         if
             ←
               Os.Shell.createFile Linger.Os.Env.fileMode (← Paths.ckptPath name)
-                  (Linger.Session.Checkpoint.saveBytes ck) then
+                  (Linger.Session.store.save ck) then
           return .written
         return .recorded
 
@@ -326,7 +326,7 @@ private def snapshot : IO (List (String × String)) := do
             Names.resolve
                 name | throw (IO.userError s!"could not read checkpoint for session: {name}")
           Paths.withSessionLock id do
-              let some saved := (← Resume.readCkpt id).bind Linger.Session.Checkpoint.loadBytes
+              let some saved := (← Resume.readCkpt id).bind Linger.Session.store.load
                 | throw (IO.userError s!"could not read checkpoint for session: {name}")
               pure saved.cwd
         else

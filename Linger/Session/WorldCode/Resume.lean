@@ -18,7 +18,7 @@ the daemon to log without exiting.
 
 namespace Linger.Session.Shell.Resume
 
-open Linger.Session.Checkpoint (Ckpt saveBytes)
+open Linger.Session.Checkpoint (Ckpt)
 open Linger.Session (State)
 
 /-- The checkpoint hook of one daemon: write the session's terminal state, record fields and working
@@ -44,7 +44,7 @@ def saver (name : String) : IO (State → IO Unit) := do
     let known ← lastDir.get
     let cwd := if known.isEmpty then (st.metaKv.lookup "start_dir").getD "" else known
     let ck : Ckpt Terminal.Vt.Vt := { vt := st.terminal, cwd, fields := st.fieldList }
-    let bytes := saveBytes ck
+    let bytes := Linger.Session.store.save ck
     Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes
 
 /-- Delete the session's checkpoint if it exists; a missing file is not an error. -/
@@ -80,7 +80,8 @@ remains to read. -/
 def saveFinal (name : String) (st : State) : IO Unit := do
   let cwd := (st.metaKv.lookup "start_dir").getD ""
   let ck : Ckpt Terminal.Vt.Vt := { vt := st.terminal, cwd, fields := st.fieldList }
-  Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.finalPath name) (saveBytes ck)
+  Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.finalPath name)
+      (Linger.Session.store.save ck)
 
 /-- The bytes of the name's final screen, `none` when there is none; one that exists and cannot be
 read throws. -/

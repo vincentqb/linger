@@ -55,33 +55,32 @@ end Linger.App.Recovery
 namespace Linger.App
 
 /-- **A checkpoint resumes to its screen and the fields it may keep where the door admits what
-`loadBytes` returns**, of a program whose resume restores (`resume_restores`), when every
+its store loads**, of a program whose resume restores (`resume_restores`), when every
 checkpoint that loads holds a terminal the door admits, as the formats' round trip states it
 (`Session.FormatsRoundTrip.decodable_of_loaded`). -/
 theorem ResumeRestores.resumes_decoded {V S : Type}
     {decide : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V)}
-    {saveBytes : Session.Checkpoint.Ckpt V → ByteArray}
-    {loadBytes : ByteArray → Option (Session.Checkpoint.Ckpt V)} {init : Nat → Nat → V}
+    {store : Session.Checkpoint.Store V} {init : Nat → Nat → V}
     {feed : V → List UInt8 → V} {resize : V → Nat → Nat → V} {quiesce : V → V}
     {decodable : V → Prop} {boot : V → List (String × String) → List (String × String) → S}
     {bootVt : Option V → V} {terminal : S → V} {fieldList : S → List (String × String)}
     {checkpoint : Import.Resurrect.Pane → Option String → Session.Checkpoint.Ckpt V}
     {shows : Option ByteArray → Option ByteArray → Capture.Shown V}
     (h :
-      ResumeRestores decide saveBytes loadBytes init feed resize quiesce decodable boot bootVt
-        terminal fieldList checkpoint shows)
+      ResumeRestores decide store init feed resize quiesce decodable boot bootVt terminal
+        fieldList checkpoint shows)
     (loads :
-      ∀ {b : ByteArray} {c : Session.Checkpoint.Ckpt V}, loadBytes b = some c → decodable c.vt)
+      ∀ {b : ByteArray} {c : Session.Checkpoint.Ckpt V}, store.load b = some c → decodable c.vt)
     (c : Session.Checkpoint.Ckpt V)
-    (live : Terminal.Vt.Live init feed resize quiesce (Session.Checkpoint.Decoded loadBytes) c.vt)
+    (live : Terminal.Vt.Live init feed resize quiesce (Session.Checkpoint.Decoded store.load) c.vt)
     (metaKv : List (String × String)) :
     terminal
-          (boot (bootVt ((loadBytes (saveBytes c)).map (·.vt)))
-            (((loadBytes (saveBytes c)).map (·.fields)).getD []) metaKv) =
+          (boot (bootVt ((store.load (store.save c)).map (·.vt)))
+            (((store.load (store.save c)).map (·.fields)).getD []) metaKv) =
         quiesce c.vt ∧
       fieldList
-          (boot (bootVt ((loadBytes (saveBytes c)).map (·.vt)))
-            (((loadBytes (saveBytes c)).map (·.fields)).getD []) metaKv) =
+          (boot (bootVt ((store.load (store.save c)).map (·.vt)))
+            (((store.load (store.save c)).map (·.fields)).getD []) metaKv) =
         (c.fields.filter (Session.recordField ·.1)).take Session.maxFields :=
   h.1 c (Session.live_mono (fun _ ⟨_, _, loaded, same⟩ => .ofDecoded (same ▸ loads loaded)) live)
     metaKv
@@ -90,20 +89,20 @@ theorem ResumeRestores.resumes_decoded {V S : Type}
 crash costs its session its last save of the terminals a session can hold under one door does of
 those it can hold under another, when every state the other admits is one a session can hold
 under the first, so that `crash_costs_last_save` gives a crash's cost under the door that admits
-what `loadBytes` returns. -/
+what the store's `load` returns. -/
 theorem CrashCostsLastSave.mono {V S P : Type}
     {decide : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V)}
-    {saveBytes : Session.Checkpoint.Ckpt V → ByteArray} {init : Nat → Nat → V}
-    {feed : V → List UInt8 → V} {resize : V → Nat → Nat → V} {quiesce : V → V}
-    {p q : V → Prop} {step : S → Session.Event → S × List (Session.Effect P)}
+    {store : Session.Checkpoint.Store V} {init : Nat → Nat → V} {feed : V → List UInt8 → V}
+    {resize : V → Nat → Nat → V} {quiesce : V → V} {p q : V → Prop}
+    {step : S → Session.Event → S × List (Session.Effect P)}
     {boot : V → List (String × String) → List (String × String) → S} {terminal : S → V}
     {fieldList : S → List (String × String)} {nextTick : S → Option Nat}
     {afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray}
     (admitted : ∀ v, p v → Terminal.Vt.Live init feed resize quiesce q v)
     (h :
-      CrashCostsLastSave decide saveBytes init feed resize quiesce q step boot terminal fieldList
+      CrashCostsLastSave decide store init feed resize quiesce q step boot terminal fieldList
         nextTick afterCrash) :
-    CrashCostsLastSave decide saveBytes init feed resize quiesce p step boot terminal fieldList
+    CrashCostsLastSave decide store init feed resize quiesce p step boot terminal fieldList
       nextTick afterCrash :=
   ⟨fun create synced old new hold hnew =>
       h.1 create synced old new (Session.live_mono admitted hold) (Session.live_mono admitted hnew),
