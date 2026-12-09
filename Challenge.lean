@@ -26,26 +26,7 @@ open Linger.App Linger.Display Linger.Session Linger.Target Terminal
 
 def Linger.App.cli : App.Cli := sorry
 
-def Linger.App.Wait.heldNameMs : Nat := sorry
-
-def Linger.App.Wait.decide : Option Nat → Option Nat → Nat → App.Wait.Heard → App.Wait.Next := sorry
-
-def Linger.App.Kill.decide : Nat → Nat → App.Kill.Heard → App.Kill.Next := sorry
-
-def Linger.App.Recovery.decide : Bool → Option ByteArray → App.Recovery (Checkpoint.Ckpt Vt.Vt) :=
-  sorry
-
-def Linger.App.Recovery.visit : Bool → Option (List UInt8) → List App.Visit.Step := sorry
-
-def Linger.App.Capture.plan : List App.Capture.Step := sorry
-
-def Linger.App.Capture.phases : List App.Capture.Step → List App.Capture.Phase := sorry
-
-def Linger.App.Capture.shows : Option ByteArray → Option ByteArray → App.Capture.Shown Vt.Vt :=
-  sorry
-
-def Linger.App.Handover.plan : Session.Mode → Nat → List (String × String) → App.Handover.Plan :=
-  sorry
+def Linger.App.client : App.Client.Policy Vt.Vt := sorry
 
 @[instance_reducible]
 def Linger.App.Serve.Method.reader : ExactJSON.FromValue Serve.Method := sorry
@@ -2103,83 +2084,78 @@ theorem stops_exactly_rejects_pid :
   sorry
 
 theorem answers_true (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave) :
-    App.AnswersTrue Session.store Import.impl Wait.decide Wait.heldNameMs Session.drainTimeoutMs
-      Session.ending Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields
-      afterSave := by
+    App.AnswersTrue Session.store Import.impl App.client Session.drainTimeoutMs Session.ending
+      Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_hangup :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store (Import.Importer.hangsUp Import.impl) Wait.decide
-            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
-            Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store (Import.Importer.hangsUp Import.impl) App.client
+            Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields
+            afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_resume :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl Wait.decide Wait.heldNameMs
-            Session.drainTimeoutMs Session.ending Kill.decide
-            (fun (readOnly : Bool) (_ : Option (List UInt8)) =>
-              if readOnly then [App.Visit.Step.show] else [App.Visit.Step.resume])
-            Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.alwaysResumes App.client)
+            Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields
+            afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue (Checkpoint.Store.unknowing Session.store) Import.impl Wait.decide
-            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
-            Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue (Checkpoint.Store.unknowing Session.store) Import.impl App.client
+            Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields
+            afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_running :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.impl Wait.decide
-            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
-            Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client
+            Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields
+            afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_failed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl
-            (fun (_ _ : Option Nat) (_ : Nat) (_ : Wait.Heard) => Wait.Next.answer .unknown)
-            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
-            Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.waitFails App.client)
+            Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields
+            afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_drain :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl Wait.decide Session.drainTimeoutMs
-            Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
-            Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl
+            (App.Client.drainOnly App.client Session.drainTimeoutMs) Session.drainTimeoutMs
+            Session.ending Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_lock :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl Wait.decide Wait.heldNameMs
-            Session.drainTimeoutMs Session.ending (Kill.byLock Wait.heldNameMs) App.Recovery.visit
-            Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.byLock App.client)
+            Session.drainTimeoutMs Session.ending Session.outcomeFields Session.endingFields
+            afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_saved_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl Wait.decide Wait.heldNameMs
-            Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
+          App.AnswersTrue Session.store Import.impl App.client Session.drainTimeoutMs Session.ending
             Session.outcomeFields
             (fun (e : Ending) =>
               Session.endingFields (if e = .saved 15 then .program .unknown else e))
@@ -2190,8 +2166,7 @@ theorem answers_true_rejects_saved_unknown :
 theorem answers_true_rejects_silence :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl Wait.decide Wait.heldNameMs
-            Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
+          App.AnswersTrue Session.store Import.impl App.client Session.drainTimeoutMs Session.ending
             (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields
             afterSave := by
   sorry
@@ -2224,16 +2199,14 @@ theorem daemon_performs_model_rejects_restless :
 
 theorem bounded :
     App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-      State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases Capture.plan
-      Import.impl := by
+      State.nextTick Session.pollTimeout Offloop.ask Offloop.done App.client Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_crowded :
     ¬App.Bounded State.boot Handoff.load Session.step State.client?
         (fun (_ : State) => List.replicate (maxClients + 1) ({ id := 0 } : Client)) State.fieldList
-        State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases Capture.plan
-        Import.impl := by
+        State.nextTick Session.pollTimeout Offloop.ask Offloop.done App.client Import.impl := by
   sorry
 
 @[kills bounded]
@@ -2241,8 +2214,7 @@ theorem bounded_rejects_overfull :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster
         (fun st =>
           if st.terminal.colCount = 80 then [] else List.replicate (maxFields + 1) ("", ""))
-        State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases Capture.plan
-        Import.impl := by
+        State.nextTick Session.pollTimeout Offloop.ask Offloop.done App.client Import.impl := by
   sorry
 
 @[kills bounded]
@@ -2253,7 +2225,7 @@ theorem bounded_rejects_oversize :
             ([.send 0 (.output (List.replicate (Wire.maxPayload + 1) 0))] :
               List (Effect Replay.Plan))))
         State.client? State.roster State.fieldList State.nextTick Session.pollTimeout Offloop.ask
-        Offloop.done Capture.phases Capture.plan Import.impl := by
+        Offloop.done App.client Import.impl := by
   sorry
 
 @[kills bounded]
@@ -2262,48 +2234,47 @@ theorem bounded_rejects_twice :
         (fun (s : State) (_ : Event) =>
           (s, ([.resizePty 1 1, .resizePty 1 1] : List (Effect Replay.Plan))))
         State.client? State.roster State.fieldList State.nextTick Session.pollTimeout Offloop.ask
-        Offloop.done Capture.phases Capture.plan Import.impl := by
+        Offloop.done App.client Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_poll :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
         (fun (_ : State) => (some 0 : Option Nat)) Session.pollTimeout Offloop.ask Offloop.done
-        Capture.phases Capture.plan Import.impl := by
+        App.client Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_polling :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
         State.nextTick (fun (_ : Nat) (_ : List Nat) => (100 : Int32)) Offloop.ask Offloop.done
-        Capture.phases Capture.plan Import.impl := by
+        App.client Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_eager :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        State.nextTick Session.pollTimeout Offloop.eager Offloop.done Capture.phases Capture.plan
-        Import.impl := by
+        State.nextTick Session.pollTimeout Offloop.eager Offloop.done App.client Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_held :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        State.nextTick Session.pollTimeout Offloop.ask Offloop.done (fun steps => [.locked steps])
-        Capture.plan Import.impl := by
+        State.nextTick Session.pollTimeout Offloop.ask Offloop.done
+        (App.Client.heldThrough App.client) Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_inside :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases
-        [.acquire, .load, .render, .write, .release] Import.impl := by
+        State.nextTick Session.pollTimeout Offloop.ask Offloop.done
+        (App.Client.writesInside App.client) Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_unbounded :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases Capture.plan
+        State.nextTick Session.pollTimeout Offloop.ask Offloop.done App.client
         (Import.Importer.uncapped Import.impl) := by
   sorry
 
@@ -2312,7 +2283,7 @@ theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List 
     App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
       Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal State.fieldList
       Session.infoFields State.seen State.roster State.nextTick State.scanner Upgrade.takes
-      Upgrade.proceeds Handoff.kept Handover.plan exec := by
+      Upgrade.proceeds Handoff.kept App.client exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2324,7 +2295,7 @@ theorem upgrade_continues_rejects_rebuilt :
             (fun (s : State) (w : Handoff.World) =>
               Handoff.save (State.boot s.terminal s.fieldList []) w)
             State.terminal State.fieldList Session.infoFields State.seen State.roster State.nextTick
-            State.scanner Upgrade.takes Upgrade.proceeds Handoff.kept Handover.plan exec := by
+            State.scanner Upgrade.takes Upgrade.proceeds Handoff.kept App.client exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2335,7 +2306,7 @@ theorem upgrade_continues_rejects_unconnected :
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
             Upgrade.takes Upgrade.proceeds (fun (w : Handoff.World) => [w.listenFd, w.ptyFd])
-            Handover.plan exec := by
+            App.client exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2346,7 +2317,7 @@ theorem upgrade_continues_rejects_unprobed :
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
             Upgrade.takes (fun (_ : Option (List Nat)) (_ : Option Bool) => true) Handoff.kept
-            Handover.plan exec := by
+            App.client exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2356,7 +2327,7 @@ theorem upgrade_continues_rejects_unasked :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes (Upgrade.skipsTake Upgrade.proceeds) Handoff.kept Handover.plan exec := by
+            Upgrade.takes (Upgrade.skipsTake Upgrade.proceeds) Handoff.kept App.client exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2366,7 +2337,7 @@ theorem upgrade_continues_rejects_credulous :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takesAll Upgrade.proceeds Handoff.kept Handover.plan exec := by
+            Upgrade.takesAll Upgrade.proceeds Handoff.kept App.client exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2376,8 +2347,7 @@ theorem upgrade_continues_rejects_kept :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes Upgrade.proceeds Handoff.kept
-            (fun (_ : Mode) (_ : Nat) (_ : List (String × String)) => Handover.Plan.keep) exec := by
+            Upgrade.takes Upgrade.proceeds Handoff.kept (App.Client.keeps App.client) exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2387,7 +2357,7 @@ theorem upgrade_continues_rejects_equal :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes Upgrade.proceeds Handoff.kept Handover.anyBuild exec := by
+            Upgrade.takes Upgrade.proceeds Handoff.kept (App.Client.anyBuild App.client) exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -2397,7 +2367,7 @@ theorem upgrade_continues_rejects_watcher :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes Upgrade.proceeds Handoff.kept Handover.anyMode exec := by
+            Upgrade.takes Upgrade.proceeds Handoff.kept (App.Client.anyMode App.client) exec := by
   sorry
 
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
@@ -2517,48 +2487,43 @@ theorem formats_round_trip_rejects_current :
   sorry
 
 theorem resume_restores :
-    App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-      Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-      Import.impl Capture.shows := by
+    App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+      Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_fresh :
-    ¬App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable State.boot (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1)
-        State.terminal State.fieldList Import.impl Capture.shows := by
+    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable State.boot (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1) State.terminal
+        State.fieldList Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_missing :
-    ¬App.ResumeRestores
-        (fun (create : Bool) (file : Option ByteArray) =>
-          ((file.bind Session.store.load).map App.Recovery.resume).getD
-            (if create then App.Recovery.fresh else .refuse .notFound))
-        Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot
-        Session.bootVt State.terminal State.fieldList Import.impl Capture.shows := by
+    ¬App.ResumeRestores (App.Client.damagedAsMissing App.client Session.store) Session.store
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
+        State.terminal State.fieldList Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_blank :
-    ¬App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-        (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) Capture.shows := by
+    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+        (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_final_first :
-    ¬App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-        Import.impl
-        (fun (saved final : Option ByteArray) => Capture.shows (final.or saved) none) := by
+    ¬App.ResumeRestores (App.Client.finalFirst App.client) Session.store Vt.Vt.init Vt.Vt.feed
+        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
+        State.fieldList Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_checkpoint_only :
-    ¬App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-        Import.impl (fun (saved _ : Option ByteArray) => Capture.shows saved none) := by
+    ¬App.ResumeRestores (App.Client.checkpointOnly App.client) Session.store Vt.Vt.init Vt.Vt.feed
+        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
+        State.fieldList Import.impl := by
   sorry
 
 theorem writes_clean :
@@ -2636,25 +2601,25 @@ theorem signals_standard_rejects_gone :
 
 theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :
-    App.CrashCostsLastSave Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-      Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList
-      State.nextTick afterCrash := by
+    App.CrashCostsLastSave App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+      Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList State.nextTick
+      afterCrash := by
   sorry
 
 @[kills crash_costs_last_save]
 theorem crash_costs_last_save_rejects_fresh :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave (fun _ _ => .fresh) Session.store Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal
-            State.fieldList State.nextTick afterCrash := by
+          App.CrashCostsLastSave (App.Client.alwaysFresh App.client) Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot
+            State.terminal State.fieldList State.nextTick afterCrash := by
   sorry
 
 @[kills crash_costs_last_save]
 theorem crash_costs_last_save_rejects_unsaved :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+          App.CrashCostsLastSave App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable (Session.without Effect.saves Session.step) State.boot
             State.terminal State.fieldList State.nextTick afterCrash := by
   sorry
@@ -2663,7 +2628,7 @@ theorem crash_costs_last_save_rejects_unsaved :
 theorem crash_costs_last_save_rejects_never :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+          App.CrashCostsLastSave App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList
             (fun _ => none) afterCrash := by
   sorry

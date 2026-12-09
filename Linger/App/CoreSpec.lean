@@ -631,6 +631,182 @@ inductive Shown (V : Type) where
 
 end Linger.App.Capture
 
+namespace Linger.App.Handover
+
+/-! ## Whether an attach hands the session's daemon over to the attaching binary -/
+
+/-- What a daemon's `info` answer says that decides whether an attach hands the daemon over: the
+handoff format it writes and its build number, each when it reports it as a number. -/
+structure Daemon where
+  /-- The handoff format the daemon writes, which it reports as `handoff`. -/
+  handoff : Option Nat
+  /-- The daemon's build number, which it reports as `build`: the step of linger's history its
+  binary was built at. A daemon an older linger started reports none. -/
+  build : Option Nat
+  deriving Repr, DecidableEq
+
+/-- A daemon as the fields of its `info` answer describe it. -/
+@[expose]
+def Daemon.ofInfo (fields : List (String × String)) : Daemon :=
+  { handoff := (fields.lookup "handoff").bind String.toNat?
+    build := (fields.lookup "build").bind String.toNat? }
+
+/-- Whether the daemon can hand its session to this version's binary: it writes a handoff format
+this version reads. -/
+@[expose]
+def Daemon.hands (d : Daemon) : Bool := d.handoff.any (Session.Handoff.formats.contains ·)
+
+/-- Whether the daemon's binary is older than build `b`: it reports a lower build number, or
+none, as a daemon an older linger started does. -/
+@[expose]
+def Daemon.older (d : Daemon) (b : Nat) : Bool := d.build.all (· < b)
+
+/-- What an attach does with the session's daemon before it attaches. -/
+inductive Plan where
+  /-- Hand the daemon over to the attaching binary, by the handoff `linger upgrade` asks for. -/
+  | handOver
+  /-- Leave the daemon as it is. -/
+  | keep
+  deriving Repr, DecidableEq
+
+/-- The build of the session's daemon after an attach by build `b` that planned `p` for the
+daemon `d`, which `took` the handoff or not: `b` when the attach handed the daemon over and the
+daemon took it, the new image being the attaching binary, and `d`'s own otherwise, since a
+daemon that refuses a handoff serves on as it was (`upgrade_continues`). -/
+@[expose]
+def after (p : Plan) (took : Bool) (d : Daemon) (b : Nat) : Option Nat :=
+  match p, took with
+  | .handOver, true => some b
+  | _, _ => d.build
+
+/-- A wrong plan, which a kill names: hand over every daemon that can hand its session to this
+binary, whatever its build, so an attach would hand a daemon over to an equal or a lower build. -/
+@[expose]
+def anyBuild (mode : Session.Mode) (_ : Nat) (fields : List (String × String)) : Plan :=
+  if mode = .writable ∧ (Daemon.ofInfo fields).hands = true then .handOver else .keep
+
+/-- A wrong plan, which a kill names: hand an older daemon over on a read-only attach too. -/
+@[expose]
+def anyMode (_ : Session.Mode) (b : Nat) (fields : List (String × String)) : Plan :=
+  if (Daemon.ofInfo fields).hands = true ∧ (Daemon.ofInfo fields).older b = true then .handOver
+  else .keep
+
+end Linger.App.Handover
+
+namespace Linger.App
+
+/-! ## What linger's commands decide as a daemon answers them -/
+
+/-- What linger's commands decide as the daemon of a name answers them, or as no daemon does, of
+the terminals `V`: how long a held name is looked at, what `wait` and `kill` do after a look, what
+a command does with a name no live session holds and an attach with a saved session, the steps of
+a capture of a saved session, the phases it runs them in and what it shows, and what an attach
+does with the session's daemon. linger's is `Linger.App.client`. -/
+structure Client.Policy (V : Type) where
+  /-- How long `wait` and `kill` look at a name another process holds while no daemon answers on
+  it (`Wait.heldNameMs`). -/
+  heldNameMs : Nat
+  /-- What `wait` does after a look, given its deadline, when the looks before it first found the
+  name held, the time and what the look heard (`Wait.decide`). -/
+  wait : Option Nat → Option Nat → Nat → Wait.Heard → Wait.Next
+  /-- What `kill` does after a look, given when the daemon it asked took the request, the time and
+  what the look heard (`Kill.decide`). -/
+  kill : Nat → Nat → Kill.Heard → Kill.Next
+  /-- What a command does with a name no live session holds, given whether it may start a new
+  session and the bytes of the name's checkpoint, `none` for no file (`Recovery.decide`). -/
+  recover : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V)
+  /-- What an attach does with a saved session, given whether it is read-only and the bytes of the
+  name's end record, `none` for no record (`Recovery.visit`). -/
+  visit : Bool → Option (List UInt8) → List Visit.Step
+  /-- The steps of `capture` of a saved session (`Capture.plan`). -/
+  capture : List Capture.Step
+  /-- The phases the shell runs a plan's steps in (`Capture.phases`). -/
+  phases : List Capture.Step → List Capture.Phase
+  /-- What a capture of a name no live session holds shows, given the bytes it read of the name's
+  checkpoint and of its final screen (`Capture.shows`). -/
+  shows : Option ByteArray → Option ByteArray → Capture.Shown V
+  /-- What an attach in a mode, by the binary of a build, does with the daemon whose `info`
+  answer gave these fields (`Handover.plan`). -/
+  handover : Session.Mode → Nat → List (String × String) → Handover.Plan
+
+/-- A wrong client: one whose `wait` answers that it could not find out, whatever a look heard. -/
+@[expose]
+def Client.waitFails {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with wait := fun _ _ _ _ => .answer .unknown }
+
+/-- A wrong client: one that looks at a held name only for `drainMs`, an ending daemon's drain,
+and not for its program's stop too. -/
+@[expose]
+def Client.drainOnly {V : Type} (K : Client.Policy V) (drainMs : Nat) : Client.Policy V :=
+  { K with heldNameMs := drainMs }
+
+/-- A wrong client: one whose `kill` follows the rule before linger's (`Kill.byLock`), with its own
+patience. -/
+@[expose]
+def Client.byLock {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with kill := Kill.byLock K.heldNameMs }
+
+/-- A wrong client: one whose attach resumes a saved session, or shows it when read-only, whatever
+its end record says, so that an ended session's record is never told or discarded. -/
+@[expose]
+def Client.alwaysResumes {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with visit := fun readOnly _ => if readOnly then [.show] else [.resume] }
+
+/-- A wrong client: one that runs every step of a plan in one hold of the name's locks. -/
+@[expose]
+def Client.heldThrough {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with phases := fun steps => [.locked steps] }
+
+/-- A wrong client: one whose capture writes what it rendered before it lets the locks go. -/
+@[expose]
+def Client.writesInside {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with capture := [.acquire, .load, .render, .write, .release] }
+
+/-- A wrong client: one whose attach keeps every daemon as it is. -/
+@[expose]
+def Client.keeps {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with handover := fun _ _ _ => .keep }
+
+/-- A wrong client: one whose attach hands a daemon over whatever its build
+(`Handover.anyBuild`). -/
+@[expose]
+def Client.anyBuild {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with handover := Handover.anyBuild }
+
+/-- A wrong client: one whose read-only attach hands an older daemon over too
+(`Handover.anyMode`). -/
+@[expose]
+def Client.anyMode {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with handover := Handover.anyMode }
+
+/-- A wrong client: one that takes a checkpoint that does not load, as `store` reads it, for no
+checkpoint, and so starts a new session over it when it may. -/
+@[expose]
+def Client.damagedAsMissing {V : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V) :
+    Client.Policy V :=
+  { K with
+    recover := fun create file =>
+      ((file.bind store.load).map Recovery.resume).getD
+        (if create then .fresh else .refuse .notFound) }
+
+/-- A wrong client: one whose capture shows a final screen before the checkpoint it read. -/
+@[expose]
+def Client.finalFirst {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with shows := fun saved final => K.shows (final.or saved) none }
+
+/-- A wrong client: one whose capture reads only a checkpoint, never a final screen. -/
+@[expose]
+def Client.checkpointOnly {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with shows := fun saved _ => K.shows saved none }
+
+/-- A wrong client: one that starts a new session over every name no live session holds, whatever
+its checkpoint holds. -/
+@[expose]
+def Client.alwaysFresh {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with recover := fun _ _ => .fresh }
+
+end Linger.App
+
 namespace Linger.App.Serve
 
 open ExactJSON (Value ToValue FromValue toValue)
@@ -3569,13 +3745,13 @@ namespace Linger.App
 
 /-! ## What a resume restores -/
 
-/-- **A saved checkpoint resumes to its screen and the fields it may keep**, given how a command
-decides what to do with the bytes at a name's checkpoint path (`decide`), how linger writes a
-checkpoint and reads it (`store`), the terminal's operations and the states its decoder's door
-admits (`decodable`), how a session boots, the terminal a resume boots from of what loads
-(`bootVt`), the terminal and the record fields a session holds, linger's import (`I`), whose
-checkpoint of a tmux pane an adopted pane resumes, and what a capture shows of the files it read
-(`shows`): a checkpoint saved of a terminal a session can hold resumes, through the terminal
+/-- **A saved checkpoint resumes to its screen and the fields it may keep**, given linger's client
+(`K`), whose `recover` decides what a command does with the bytes at a name's checkpoint path and
+whose `shows` what a capture shows of the files it read, how linger writes a checkpoint and reads it
+(`store`), the terminal's operations and the states its decoder's door admits (`decodable`), how a
+session boots, the terminal a resume boots from of what loads (`bootVt`), the terminal and the
+record fields a session holds, and linger's import (`I`), whose checkpoint of a tmux pane an adopted
+pane resumes: a checkpoint saved of a terminal a session can hold resumes, through the terminal
 `bootVt` chooses of what loads, to that terminal with its parser state forgotten and to the record
 fields it may keep, whatever metadata the resume gives it; a command resumes the checkpoint at the
 name's path whenever one loads there, refuses bytes that do not load as not done, and with no file
@@ -3586,13 +3762,11 @@ whenever one loads, and with no checkpoint the terminal of the final screen its 
 there that does not load showing that it is damaged, never passed over for the other, and a name
 with neither showing that no session holds it. -/
 @[expose, reducible]
-def ResumeRestores {V S : Type}
-    (decide : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V))
-    (store : Session.Checkpoint.Store V) (init : Nat → Nat → V) (feed : V → List UInt8 → V)
-    (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
+def ResumeRestores {V S : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
+    (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
+    (quiesce : V → V) (decodable : V → Prop)
     (boot : V → List (String × String) → List (String × String) → S) (bootVt : Option V → V)
-    (terminal : S → V) (fieldList : S → List (String × String)) (I : Import.Importer V)
-    (shows : Option ByteArray → Option ByteArray → Capture.Shown V) : Prop :=
+    (terminal : S → V) (fieldList : S → List (String × String)) (I : Import.Importer V) : Prop :=
   (∀ (c : Session.Checkpoint.Ckpt V),
       Terminal.Vt.Live init feed resize quiesce decodable c.vt →
         ∀ (metaKv : List (String × String)),
@@ -3605,7 +3779,7 @@ def ResumeRestores {V S : Type}
                   (((store.load (store.save c)).map (·.fields)).getD []) metaKv) =
               (c.fields.filter (Session.recordField ·.1)).take Session.maxFields) ∧
     (∀ (create : Bool) (file : Option ByteArray),
-      decide create file =
+      K.recover create file =
         (file.map fun bytes =>
               ((store.load bytes).map Recovery.resume).getD (.refuse .notDone)).getD
           (if create then .fresh else .refuse .notFound)) ∧
@@ -3617,7 +3791,7 @@ def ResumeRestores {V S : Type}
         (I.checkpoint pane contents).fields.lookup "tmux.capture" =
           some (if contents.isSome then "saved" else "none")) ∧
     ∀ (saved final : Option ByteArray),
-      shows saved final =
+      K.shows saved final =
         (saved.map fun bytes =>
               ((store.load bytes).map fun c => Capture.Shown.screen c.vt).getD
                 (.damaged .checkpoint)).getD
@@ -3628,8 +3802,9 @@ def ResumeRestores {V S : Type}
 
 /-! ## What a crash costs -/
 
-/-- **A crash costs its session back to its last save**, given how a command decides what to do
-with the bytes at a name's checkpoint path (`decide`), how linger writes a checkpoint (`store`), the
+/-- **A crash costs its session back to its last save**, given linger's client (`K`), whose
+`recover` decides what a command does with the bytes at a name's checkpoint path, how linger writes
+a checkpoint (`store`), the
 terminal's operations and the states its decoder's door admits (`decodable`), how a session steps
 and boots, the terminal and the record fields it holds and when it asks to be woken
 (`nextTick`), where `afterCrash` is what a crash leaves at a checkpoint's path, as
@@ -3640,10 +3815,9 @@ and a booted session's change to its terminal or its record that no save after i
 by every tick from a due time on, at most `ckptIntervalMs` after the time the events before the
 change tell (`Session.clock`), and the session asks to be woken by then. -/
 @[expose, reducible]
-def CrashCostsLastSave {V S P : Type}
-    (decide : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V))
-    (store : Session.Checkpoint.Store V) (init : Nat → Nat → V) (feed : V → List UInt8 → V)
-    (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
+def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
+    (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
+    (quiesce : V → V) (decodable : V → Prop)
     (step : S → Session.Event → S × List (Session.Effect P))
     (boot : V → List (String × String) → List (String × String) → S) (terminal : S → V)
     (fieldList : S → List (String × String)) (nextTick : S → Option Nat)
@@ -3652,7 +3826,8 @@ def CrashCostsLastSave {V S P : Type}
       Terminal.Vt.Live init feed resize quiesce decodable old.vt →
         Terminal.Vt.Live init feed resize quiesce decodable new.vt →
         ∃ c,
-          decide create (afterCrash (some (store.save old)) (store.save new) synced) = .resume c ∧
+          K.recover create (afterCrash (some (store.save old)) (store.save new) synced) =
+              .resume c ∧
             (c = { new with vt := quiesce new.vt } ∨
               synced = false ∧ c = { old with vt := quiesce old.vt })) ∧
     ∀ (vt : V) (fields metaKv : List (String × String)) (pre post : List Session.Event)
@@ -3683,71 +3858,69 @@ def CrashCostsLastSave {V S P : Type}
 
 /-- **What linger says of an ending is what happened**, given how linger writes a name's end record
 and reads the file at its path (`store`), linger's import (`I`), whose dismissal of a saved pane
-leaves its name an end record (`I.dismissal`), how `wait` decides after a look (`wait`) and how long
-it lets a name stay held with no daemon answering (`patience`), how long a daemon drains its
-connections as its session ends (`drainMs`) and the signals its ending sends (`ending`), how `kill`
-decides after a look (`kill`), what a visit does with the bytes at a name's record path (`visit`),
+leaves its name an end record (`I.dismissal`), linger's client (`K`): how `wait` decides after a
+look and how long it lets a name stay held with no daemon answering (`K.heldNameMs`), how `kill`
+decides after a look and what a visit does with the bytes at a name's record path; how long a daemon
+drains its connections as its session ends (`drainMs`) and the signals its ending sends (`ending`),
 and the fields `info` and `ls` show of a program's outcome (`outcomeFields`) and of an ending
 (`endingFields`), where `afterSave` is what a reader finds once linger saved a record, as
 `Session.Record.Kept` speaks of it: a dismissal's record reads back as one, and a wait that reads it
 answers that no session has the name; a wait answers an ending it hears or reads as that ending,
 fails exactly on an ending linger did not see or on a name held with no daemon answering for
-`patience`, looks again on a held name while it may, and never fails while the whole stop sequence
-could still be ending; a kill answers done exactly when the session it asked gave the name up, not
-done or failed only once `patience` passed since its request was taken, looks again until then, and
+`K.heldNameMs`, looks again on a held name while it may, and never fails while the whole stop
+sequence could still be ending; a kill answers done exactly when the session it asked gave the name
+up, not done or failed only once `K.heldNameMs` passed since its request was taken, looks again until then, and
 answers nothing else while the stop sequence could still be ending; a visit shows, tells and
 discards an ended session's record, and resumes, or shows when read-only, a saved or running
 session, or a name with no record; and the fields of a program's ending are its outcome's, distinct
 endings showing distinct fields. -/
 @[expose, reducible]
 def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Importer W)
-    (wait : Option Nat → Option Nat → Nat → Wait.Heard → Wait.Next) (patience drainMs : Nat)
-    (ending : List Session.Stop.Send) (kill : Nat → Nat → Kill.Heard → Kill.Next)
-    (visit : Bool → Option (List UInt8) → List Visit.Step)
+    (K : Client.Policy V) (drainMs : Nat) (ending : List Session.Stop.Send)
     (outcomeFields : Session.Outcome → List (String × String))
     (endingFields : Session.Ending → List (String × String))
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
   (∀ (deadline heldSince : Option Nat) (now : Nat),
       store.readRecord (afterSave (store.writeRecord I.dismissal)) = some .dismissed ∧
         Wait.Next.told
-            (wait deadline heldSince now
+            (K.wait deadline heldSince now
               (.recorded (store.readRecord (afterSave (store.writeRecord I.dismissal))))) =
           some .notFound) ∧
     (∀ (readOnly : Bool) (o : Session.Outcome) (n : UInt8) (seen : Option Session.Seen),
-      visit readOnly (afterSave (store.writeRecord (.ended o))) = [.show, .tell o, .discard] ∧
-        visit readOnly (afterSave (store.writeRecord (.saved n))) =
+      K.visit readOnly (afterSave (store.writeRecord (.ended o))) = [.show, .tell o, .discard] ∧
+        K.visit readOnly (afterSave (store.writeRecord (.saved n))) =
           (if readOnly then [.show] else [.resume]) ∧
-        visit readOnly (afterSave (store.writeRecord (.running seen))) =
+        K.visit readOnly (afterSave (store.writeRecord (.running seen))) =
           (if readOnly then [.show] else [.resume]) ∧
-        visit readOnly none = (if readOnly then [.show] else [.resume])) ∧
+        K.visit readOnly none = (if readOnly then [.show] else [.resume])) ∧
     (∀ (deadline heldSince : Option Nat) (now : Nat) (e : Session.Ending),
-      wait deadline heldSince now (.ended e) = .answer (.ended e) ∧
-        wait deadline heldSince now (.recorded (some e)) = .answer (.ended e)) ∧
+      K.wait deadline heldSince now (.ended e) = .answer (.ended e) ∧
+        K.wait deadline heldSince now (.recorded (some e)) = .answer (.ended e)) ∧
     (∀ (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard),
-      (Wait.Next.told (wait deadline heldSince now heard) = some .failed ↔
+      (Wait.Next.told (K.wait deadline heldSince now heard) = some .failed ↔
           heard = .ended (.program .unknown) ∨
             heard = .recorded (some (.program .unknown)) ∨
-            heard = .held ∧ ∃ since, heldSince = some since ∧ since + patience ≤ now) ∧
+            heard = .held ∧ ∃ since, heldSince = some since ∧ since + K.heldNameMs ≤ now) ∧
         (heard = .held →
           (∀ due, deadline = some due → now < due) →
-          (∀ since, heldSince = some since → now < since + patience) →
-          wait deadline heldSince now heard = .again (some (heldSince.getD now))) ∧
+          (∀ since, heldSince = some since → now < since + K.heldNameMs) →
+          K.wait deadline heldSince now heard = .again (some (heldSince.getD now))) ∧
         (heard = .held →
           ∀ since,
             heldSince = some since →
               now < since + (drainMs + (ending.map (·.wait)).sum) →
-              Wait.Next.told (wait deadline heldSince now heard) ≠ some .failed)) ∧
+              Wait.Next.told (K.wait deadline heldSince now heard) ≠ some .failed)) ∧
     (∀ (taken now : Nat) (heard : Kill.Heard),
-      (Kill.Next.told (kill taken now heard) = some .done ↔ heard = .free ∨ heard = .newer) ∧
-        (Kill.Next.told (kill taken now heard) = some .notDone ↔
-          heard = .asked ∧ taken + patience ≤ now) ∧
-        (Kill.Next.told (kill taken now heard) = some .failed ↔
-          heard = .held ∧ taken + patience ≤ now) ∧
-        (Kill.Next.told (kill taken now heard) = none ↔
-          (heard = .asked ∨ heard = .held) ∧ now < taken + patience) ∧
+      (Kill.Next.told (K.kill taken now heard) = some .done ↔ heard = .free ∨ heard = .newer) ∧
+        (Kill.Next.told (K.kill taken now heard) = some .notDone ↔
+          heard = .asked ∧ taken + K.heldNameMs ≤ now) ∧
+        (Kill.Next.told (K.kill taken now heard) = some .failed ↔
+          heard = .held ∧ taken + K.heldNameMs ≤ now) ∧
+        (Kill.Next.told (K.kill taken now heard) = none ↔
+          (heard = .asked ∨ heard = .held) ∧ now < taken + K.heldNameMs) ∧
         (now < taken + (drainMs + (ending.map (·.wait)).sum) →
-          Kill.Next.told (kill taken now heard) = some .done ∨
-            Kill.Next.told (kill taken now heard) = none)) ∧
+          Kill.Next.told (K.kill taken now heard) = some .done ∨
+            Kill.Next.told (K.kill taken now heard) = none)) ∧
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
     ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂
 
@@ -3861,8 +4034,9 @@ def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
 /-! ## What linger bounds -/
 
 /-- **What linger bounds**, given how a session boots, loads a handoff and steps, its observations,
-how its daemon polls and decides its off-loop writes, how a capture of a saved session runs, and
-linger's import (`I`), which captures a tmux pane: every state a daemon runs keeps the session's
+how its daemon polls and decides its off-loop writes, linger's client (`K`), whose `capture` and
+`phases` say how a capture of a saved session runs, and linger's import (`I`), which captures a tmux
+pane: every state a daemon runs keeps the session's
 bounds (`Session.Bounds`); the daemon's off-loop writes coalesce (`Session.Offloop.Coalesces`); a
 capture holds the name's locks only to read (`Capture.LocksToRead`); the daemon's poll waits until
 its earliest deadline (`Session.Poll.timeoutOf`); and a pane's capture is at most
@@ -3875,11 +4049,10 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
     (pollTimeout : Nat → List Nat → Int32)
     (ask : {R W : Type} → Session.Offloop R W → W → Session.Offloop R W × Option W)
     (done : {R W : Type} → Session.Offloop R W → Session.Offloop R W × Option W)
-    (phases : List Capture.Step → List Capture.Phase) (plan : List Capture.Step)
-    (I : Import.Importer V) : Prop :=
+    (K : Client.Policy V) (I : Import.Importer V) : Prop :=
   Session.Bounds boot load step client? roster fields nextTick ∧
     Session.Offloop.Coalesces ask done ∧
-    Capture.LocksToRead phases plan ∧
+    Capture.LocksToRead K.phases K.capture ∧
     (∀ now deadlines, pollTimeout now deadlines = Session.Poll.timeoutOf now deadlines) ∧
     ∀ contents, (I.captureBytes contents).length ≤ 2 * I.captureLimit
 
@@ -4065,68 +4238,6 @@ def StatusDeclared (S : Display.Statuses) (L : Display.Listings) : Prop :=
     L.rowStatus (.live []) = ⟨.none, .unknown⟩
 
 end Linger.App
-
-namespace Linger.App.Handover
-
-/-! ## Whether an attach hands the session's daemon over to the attaching binary -/
-
-/-- What a daemon's `info` answer says that decides whether an attach hands the daemon over: the
-handoff format it writes and its build number, each when it reports it as a number. -/
-structure Daemon where
-  /-- The handoff format the daemon writes, which it reports as `handoff`. -/
-  handoff : Option Nat
-  /-- The daemon's build number, which it reports as `build`: the step of linger's history its
-  binary was built at. A daemon an older linger started reports none. -/
-  build : Option Nat
-  deriving Repr, DecidableEq
-
-/-- A daemon as the fields of its `info` answer describe it. -/
-@[expose]
-def Daemon.ofInfo (fields : List (String × String)) : Daemon :=
-  { handoff := (fields.lookup "handoff").bind String.toNat?
-    build := (fields.lookup "build").bind String.toNat? }
-
-/-- Whether the daemon can hand its session to this version's binary: it writes a handoff format
-this version reads. -/
-@[expose]
-def Daemon.hands (d : Daemon) : Bool := d.handoff.any (Session.Handoff.formats.contains ·)
-
-/-- Whether the daemon's binary is older than build `b`: it reports a lower build number, or
-none, as a daemon an older linger started does. -/
-@[expose]
-def Daemon.older (d : Daemon) (b : Nat) : Bool := d.build.all (· < b)
-
-/-- What an attach does with the session's daemon before it attaches. -/
-inductive Plan where
-  /-- Hand the daemon over to the attaching binary, by the handoff `linger upgrade` asks for. -/
-  | handOver
-  /-- Leave the daemon as it is. -/
-  | keep
-  deriving Repr, DecidableEq
-
-/-- The build of the session's daemon after an attach by build `b` that planned `p` for the
-daemon `d`, which `took` the handoff or not: `b` when the attach handed the daemon over and the
-daemon took it, the new image being the attaching binary, and `d`'s own otherwise, since a
-daemon that refuses a handoff serves on as it was (`upgrade_continues`). -/
-@[expose]
-def after (p : Plan) (took : Bool) (d : Daemon) (b : Nat) : Option Nat :=
-  match p, took with
-  | .handOver, true => some b
-  | _, _ => d.build
-
-/-- A wrong plan, which a kill names: hand over every daemon that can hand its session to this
-binary, whatever its build, so an attach would hand a daemon over to an equal or a lower build. -/
-@[expose]
-def anyBuild (mode : Session.Mode) (_ : Nat) (fields : List (String × String)) : Plan :=
-  if mode = .writable ∧ (Daemon.ofInfo fields).hands = true then .handOver else .keep
-
-/-- A wrong plan, which a kill names: hand an older daemon over on a read-only attach too. -/
-@[expose]
-def anyMode (_ : Session.Mode) (b : Nat) (fields : List (String × String)) : Plan :=
-  if (Daemon.ofInfo fields).hands = true ∧ (Daemon.ofInfo fields).older b = true then .handOver
-  else .keep
-
-end Linger.App.Handover
 
 namespace Linger.App
 
@@ -4330,8 +4441,8 @@ its parser holds no partial sequence (`quiet`), how a session boots, loads a han
 saves a handoff, what a session shows (its terminal, its record fields, its `info` answer, the
 status it has seen, its connections, when it asks to be woken and its scanner), whether a binary
 takes a handoff (`takes`), whether an upgrade proceeds (`proceeds`), the descriptors an upgrade's
-exec keeps (`kept`), what an attach plans for a daemon (`plan`) and how an exec treats the
-descriptors it keeps (`exec`): a daemon saves a handoff exactly when the handoff loses nothing,
+exec keeps (`kept`), linger's client (`K`), whose `handover` plans what an attach does with a
+daemon, and how an exec treats the descriptors it keeps (`exec`): a daemon saves a handoff exactly when the handoff loses nothing,
 the session unended, its terminal quiet, every connection holding whole frames and no input owed
 to its program; from a boot whose terminal a live session can hold, or from a handoff, the bytes
 it saves load back to the world it saved, and the new image then asks for the effects the old one
@@ -4350,8 +4461,7 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
     (roster : S → List Session.Client) (nextTick : S → Option Nat)
     (scanner : S → Terminal.Mediation.Scan) (takes : List UInt8 → Bool)
     (proceeds : Option (List Nat) → Option Bool → Bool) (kept : Session.Handoff.World → List Nat)
-    (plan : Session.Mode → Nat → List (String × String) → Handover.Plan)
-    (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
+    (K : Client.Policy V) (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
   (∀ (o : Session.Origin V) (pre : List Session.Event) (w : Session.Handoff.World),
       (Session.saveAt boot load step save o pre w).isSome =
         ((Session.reach boot load step o pre).any
@@ -4383,7 +4493,7 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
           taken = some true) ∧
     (∀ (pid : Nat) (w : Session.Handoff.World),
       w.fds.all (exec pid [w.childPid] (kept w)).2.2.contains = true) ∧
-    Handover.Exact plan
+    Handover.Exact K.handover
 
 /-! ## What each listing shows -/
 

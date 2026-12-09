@@ -1,9 +1,10 @@
 module
 
 public import Linger.App.CoreSpec
-public import Linger.App.CoreCode.Handover
+public import Linger.App.CoreCode.Client
 public import Linger.Session.CoreCode.Handoff
 public import Os.WorldSpec
+import all Linger.App.Proofs.Client
 import Linger.App.Proofs.Handover
 import all Linger.Session.Proofs.Handoff
 
@@ -30,8 +31,8 @@ theorem upgrade_continues_holds {exec : Nat → List Nat → List Nat → Nat ×
     UpgradeContinues Terminal.Vt.Vt.init Terminal.Vt.Vt.feed Terminal.Vt.Vt.resize
       Terminal.Vt.Vt.quiesce Terminal.Vt.Vt.Decodable Terminal.Vt.Vt.quiet State.boot Handoff.load
       step Handoff.save State.terminal State.fieldList infoFields State.seen State.roster
-      State.nextTick State.scanner Upgrade.takes Upgrade.proceeds Handoff.kept Handover.plan
-      exec := by
+      State.nextTick State.scanner Upgrade.takes Upgrade.proceeds Handoff.kept client exec := by
+  rw [UpgradeContinues, client_handover]
   refine
     ⟨fun o pre w => Handoff.saveAt_isSome o pre w, fun o live pre rest w => ?_, Upgrade.takes_eq,
       Upgrade.proceeds_iff, fun pid w => ?_, fun mode b info took =>
@@ -58,8 +59,7 @@ variable {V S F : Type} {init : Nat → Nat → V} {feed : V → List UInt8 → 
   {fieldList infoFields : S → List (String × String)} {seen : S → Seen} {roster : S → List Client}
   {nextTick : S → Option Nat} {scanner : S → Terminal.Mediation.Scan} {takes : List UInt8 → Bool}
   {proceeds : Option (List Nat) → Option Bool → Bool} {kept : Handoff.World → List Nat}
-  {plan : Mode → Nat → List (String × String) → Handover.Plan}
-  {exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat}
+  {K : Client.Policy V} {exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat}
 
 /-- **An upgrade's exec keeps the daemon's process, its program and every descriptor its handoff
 names**, of any parts that meet `upgrade_continues`, by any exec that keeps what it is asked to
@@ -67,7 +67,7 @@ keep: the headline `upgrade_keeps` it took the place of. -/
 theorem UpgradeContinues.upgrade_keeps
     (h :
       UpgradeContinues init feed resize quiesce decodable quiet boot load step save terminal
-        fieldList infoFields seen roster nextTick scanner takes proceeds kept plan exec)
+        fieldList infoFields seen roster nextTick scanner takes proceeds kept K exec)
     (keeps : Os.Exec.Keeps exec) (pid : Nat) (w : Handoff.World) :
     (exec pid [w.childPid] (kept w)).1 = pid ∧
       (exec pid [w.childPid] (kept w)).2.1 = [w.childPid] ∧
@@ -82,7 +82,7 @@ proceeds exactly on both probes' yes**, of any parts that meet `upgrade_continue
 theorem UpgradeContinues.upgrade_probes
     (h :
       UpgradeContinues init feed resize quiesce decodable quiet boot load step save terminal
-        fieldList infoFields seen roster nextTick scanner takes proceeds kept plan exec)
+        fieldList infoFields seen roster nextTick scanner takes proceeds kept K exec)
     (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool) :
     takes bytes = (load bytes).isSome ∧
       (proceeds reported taken = true ↔
@@ -94,20 +94,20 @@ theorem UpgradeContinues.upgrade_probes
 theorem UpgradeContinues.attach_upgrades
     (h :
       UpgradeContinues init feed resize quiesce decodable quiet boot load step save terminal
-        fieldList infoFields seen roster nextTick scanner takes proceeds kept plan exec)
+        fieldList infoFields seen roster nextTick scanner takes proceeds kept K exec)
     (mode : Mode) (b : Nat) (info : List (String × String)) (took : Bool) :
-    (plan mode b info = .handOver ↔
+    (K.handover mode b info = .handOver ↔
         mode = .writable ∧
           (Handover.Daemon.ofInfo info).hands = true ∧
           (Handover.Daemon.ofInfo info).older b = true) ∧
       (mode = .writable →
         (Handover.Daemon.ofInfo info).hands = true →
         (∃ n,
-            Handover.after (plan mode b info) took (Handover.Daemon.ofInfo info) b = some n ∧
+            Handover.after (K.handover mode b info) took (Handover.Daemon.ofInfo info) b = some n ∧
               b ≤ n) ∨
-          plan mode b info = .handOver ∧
+          K.handover mode b info = .handOver ∧
             took = false ∧
-            Handover.after (plan mode b info) took (Handover.Daemon.ofInfo info) b =
+            Handover.after (K.handover mode b info) took (Handover.Daemon.ofInfo info) b =
               (Handover.Daemon.ofInfo info).build) := h.2.2.2.2.2 mode b info took
 
 end Linger.App

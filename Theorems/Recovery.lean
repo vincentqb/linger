@@ -1,8 +1,6 @@
 module
 
-public import Linger.App.CoreCode.Capture
-public import Linger.App.CoreCode.Handover
-public import Linger.App.CoreCode.Recovery
+public import Linger.App.CoreCode.Client
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Checkpoint
@@ -14,6 +12,7 @@ public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Capture
+import all Linger.App.Proofs.Client
 import all Linger.App.Proofs.Commands
 import all Linger.App.Proofs.Entry
 import all Linger.App.Proofs.Kill
@@ -81,7 +80,7 @@ theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List 
     App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
       Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal State.fieldList
       Session.infoFields State.seen State.roster State.nextTick State.scanner Upgrade.takes
-      Upgrade.proceeds Handoff.kept App.Handover.plan exec := App.upgrade_continues_holds keeps
+      Upgrade.proceeds Handoff.kept App.client exec := App.upgrade_continues_holds keeps
 
 /-- A world a daemon could hand over, for the kills. -/
 private def someWorld : Handoff.World :=
@@ -98,7 +97,7 @@ theorem upgrade_continues_rejects_rebuilt :
             (fun (s : State) (w : Handoff.World) =>
               Handoff.save (State.boot s.terminal s.fieldList []) w)
             State.terminal State.fieldList Session.infoFields State.seen State.roster State.nextTick
-            State.scanner Upgrade.takes Upgrade.proceeds Handoff.kept App.Handover.plan exec := by
+            State.scanner Upgrade.takes Upgrade.proceeds Handoff.kept App.client exec := by
   intro h
   -- a rebuilt session saves the handoff of a session a signal ended, and would lose its ending
   have saves :=
@@ -114,7 +113,7 @@ theorem upgrade_continues_rejects_unconnected :
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
             Upgrade.takes Upgrade.proceeds (fun (w : Handoff.World) => [w.listenFd, w.ptyFd])
-            App.Handover.plan exec := by
+            App.client exec := by
   intro h
   -- an exec that keeps the socket and the pty, and closes a lock
   have kept :=
@@ -131,7 +130,7 @@ theorem upgrade_continues_rejects_unprobed :
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
             Upgrade.takes (fun (_ : Option (List Nat)) (_ : Option Bool) => true) Handoff.kept
-            App.Handover.plan exec := by
+            App.client exec := by
   intro h
   obtain ⟨⟨_, none_some, _⟩, _⟩ :=
     ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.1 none none).1
@@ -144,8 +143,7 @@ theorem upgrade_continues_rejects_unasked :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes (Upgrade.skipsTake Upgrade.proceeds) Handoff.kept App.Handover.plan
-            exec := by
+            Upgrade.takes (Upgrade.skipsTake Upgrade.proceeds) Handoff.kept App.client exec := by
   intro h
   have formatsAlone : Upgrade.skipsTake Upgrade.proceeds (some [Handoff.version]) none = true :=
     (Upgrade.proceeds_iff (some [Handoff.version]) (some true)).2 ⟨⟨_, rfl, by simp⟩, rfl⟩
@@ -161,7 +159,7 @@ theorem upgrade_continues_rejects_credulous :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takesAll Upgrade.proceeds Handoff.kept App.Handover.plan exec := by
+            Upgrade.takesAll Upgrade.proceeds Handoff.kept App.client exec := by
   intro h
   have empty := (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.1 []
   simp [Upgrade.takesAll, Handoff.load_nil] at empty
@@ -180,9 +178,7 @@ theorem upgrade_continues_rejects_kept :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes Upgrade.proceeds Handoff.kept
-            (fun (_ : Mode) (_ : Nat) (_ : List (String × String)) => App.Handover.Plan.keep)
-            exec := by
+            Upgrade.takes Upgrade.proceeds Handoff.kept (App.Client.keeps App.client) exec := by
   intro h
   -- a daemon of build 0 that hands its session over to this version is left running
   have kept :=
@@ -199,14 +195,14 @@ theorem upgrade_continues_rejects_equal :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes Upgrade.proceeds Handoff.kept App.Handover.anyBuild exec := by
+            Upgrade.takes Upgrade.proceeds Handoff.kept (App.Client.anyBuild App.client) exec := by
   intro h
   -- a daemon of the attaching binary's own build would be handed over to it
   have equal :=
     ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2 .writable 1
           [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 1)] true).1.mp
       (by
-        simp only [App.Handover.anyBuild, reported]; decide)
+        simp only [App.Client.anyBuild, App.Handover.anyBuild, reported]; decide)
   have older := equal.2.2
   rw [reported] at older
   exact absurd older (by decide)
@@ -217,14 +213,14 @@ theorem upgrade_continues_rejects_watcher :
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Upgrade.takes Upgrade.proceeds Handoff.kept App.Handover.anyMode exec := by
+            Upgrade.takes Upgrade.proceeds Handoff.kept (App.Client.anyMode App.client) exec := by
   intro h
   -- a read-only attach would hand an older daemon over
   have watched :=
     ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2 .readOnly 1
           [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 0)] true).1.mp
       (by
-        simp only [App.Handover.anyMode, reported]; decide)
+        simp only [App.Client.anyMode, App.Handover.anyMode, reported]; decide)
   exact absurd watched.1 (by decide)
 
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
@@ -408,9 +404,9 @@ theorem formats_round_trip_rejects_current :
   simp at k
 
 theorem resume_restores :
-    App.ResumeRestores App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-      Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-      Import.impl App.Capture.shows := by
+    App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+      Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList Import.impl := by
+  rw [App.ResumeRestores, App.client_recover, App.client_shows]
   refine
     ⟨fun c live metaKv => ?_, App.Recovery.recovery_exact, Import.Resurrect.checkpoint_metadata,
       App.Capture.shows_exact⟩
@@ -422,9 +418,9 @@ theorem resume_restores :
   exact ⟨terminal, labels⟩
 
 theorem resume_restores_rejects_fresh :
-    ¬App.ResumeRestores App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable State.boot (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1)
-        State.terminal State.fieldList Import.impl App.Capture.shows := by
+    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable State.boot (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1) State.terminal
+        State.fieldList Import.impl := by
   intro h
   -- a resume that boots a fresh screen whatever loads
   have fresh := (h.1 ⟨Vt.Vt.init 2 1, "", []⟩ (.init 2 1) []).1
@@ -438,47 +434,43 @@ theorem resume_restores_rejects_fresh :
   exact absurd (congrArg Vt.Vt.colCount fresh) (by decide +kernel)
 
 theorem resume_restores_rejects_missing :
-    ¬App.ResumeRestores
-        (fun (create : Bool) (file : Option ByteArray) =>
-          ((file.bind Session.store.load).map App.Recovery.resume).getD
-            (if create then App.Recovery.fresh else .refuse .notFound))
-        Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot
-        Session.bootVt State.terminal State.fieldList Import.impl App.Capture.shows := by
+    ¬App.ResumeRestores (App.Client.damagedAsMissing App.client Session.store) Session.store
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
+        State.terminal State.fieldList Import.impl := by
   intro h
   -- a command that takes bytes that do not load for no checkpoint
   have empty : Checkpoint.loadBytes ByteArray.empty = none := rfl
   have taken := h.2.1 true (some ByteArray.empty)
-  simp [empty] at taken
+  simp [App.Client.damagedAsMissing, empty] at taken
 
 theorem resume_restores_rejects_blank :
-    ¬App.ResumeRestores App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-        (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) App.Capture.shows := by
+    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+        (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) := by
   intro h
   -- an import that adopts every pane as a blank checkpoint, in no directory
   exact absurd (h.2.2.1 { name := "a", dir := "x", line := 0 } none).1 (by decide)
 
 theorem resume_restores_rejects_final_first :
-    ¬App.ResumeRestores App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-        Import.impl
-        (fun (saved final : Option ByteArray) => App.Capture.shows (final.or saved) none) := by
+    ¬App.ResumeRestores (App.Client.finalFirst App.client) Session.store Vt.Vt.init Vt.Vt.feed
+        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
+        State.fieldList Import.impl := by
   intro h
   -- a capture that shows the final screen before the checkpoint, passing over a damaged one
   have empty : Checkpoint.loadBytes ByteArray.empty = none := rfl
   have loaded := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
   have shown :=
     h.2.2.2 (some ByteArray.empty) (some (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
-  simp [App.Capture.shows_exact, empty, loaded] at shown
+  simp [App.Client.finalFirst, App.client_shows, App.Capture.shows_exact, empty, loaded] at shown
 
 theorem resume_restores_rejects_checkpoint_only :
-    ¬App.ResumeRestores App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-        Import.impl (fun (saved _ : Option ByteArray) => App.Capture.shows saved none) := by
+    ¬App.ResumeRestores (App.Client.checkpointOnly App.client) Session.store Vt.Vt.init Vt.Vt.feed
+        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
+        State.fieldList Import.impl := by
   intro h
   -- a capture that never shows the final screen a program left
   have loaded := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
   have shown := h.2.2.2 none (some (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
-  simp [App.Capture.shows_exact, loaded] at shown
+  simp [App.Client.checkpointOnly, App.client_shows, App.Capture.shows_exact, loaded] at shown
 
 end Linger

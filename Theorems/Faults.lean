@@ -1,5 +1,6 @@
 module
 
+public import Linger.App.CoreCode.Client
 public import Linger.App.CoreCode.Recovery
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Checkpoint
@@ -9,6 +10,7 @@ public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Capture
+import all Linger.App.Proofs.Client
 import all Linger.App.Proofs.Commands
 import all Linger.App.Proofs.Entry
 import all Linger.App.Proofs.Kill
@@ -132,16 +134,18 @@ private theorem keeps_new :
 
 theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :
-    App.CrashCostsLastSave App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-      Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList
-      State.nextTick afterCrash := ⟨crash_resumes afterCrash durable, unsaved_due⟩
+    App.CrashCostsLastSave App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+      Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList State.nextTick
+      afterCrash := by
+  rw [App.CrashCostsLastSave, App.client_recover]
+  exact ⟨crash_resumes afterCrash durable, unsaved_due⟩
 
 theorem crash_costs_last_save_rejects_fresh :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave (fun _ _ => .fresh) Session.store Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal
-            State.fieldList State.nextTick afterCrash := by
+          App.CrashCostsLastSave (App.Client.alwaysFresh App.client) Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot
+            State.terminal State.fieldList State.nextTick afterCrash := by
   intro h
   -- a command that starts a new session whatever the checkpoint's path holds
   obtain ⟨_, fresh, -⟩ :=
@@ -170,9 +174,9 @@ private theorem printed_moves :
 theorem crash_costs_last_save_rejects_unsaved :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.without Effect.saves Session.step)
-            State.boot State.terminal State.fieldList State.nextTick afterCrash := by
+          App.CrashCostsLastSave App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable (Session.without Effect.saves Session.step) State.boot
+            State.terminal State.fieldList State.nextTick afterCrash := by
   intro h
   -- a daemon that saves no checkpoint, so a printed screen is never saved
   obtain ⟨due, -, -, saved⟩ :=
@@ -184,9 +188,9 @@ theorem crash_costs_last_save_rejects_unsaved :
 theorem crash_costs_last_save_rejects_never :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave App.Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal
-            State.fieldList (fun _ => none) afterCrash := by
+          App.CrashCostsLastSave App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList
+            (fun _ => none) afterCrash := by
   intro h
   -- a session that never asks to be woken, so the tick that saves a printed screen never comes
   have quiet :

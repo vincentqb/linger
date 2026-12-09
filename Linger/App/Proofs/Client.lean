@@ -1,0 +1,54 @@
+module
+
+import all Linger.App.CoreCode.Client
+import Linger.App.CoreCode.Capture
+import Linger.App.CoreCode.Handover
+import Linger.App.CoreCode.Kill
+import Linger.App.CoreCode.Recovery
+import Linger.App.CoreCode.Wait
+
+/-! # linger's client
+
+Each field of what linger's commands decide as a daemon answers them, `Linger.App.client`, is the
+function of its name, by which simp reads the bundle in the proofs of the headlines that state it.
+-/
+
+namespace Linger.App
+
+/-- linger's commands look at a held name for `Wait.heldNameMs`. -/
+@[simp]
+theorem client_heldNameMs : client.heldNameMs = Wait.heldNameMs := rfl
+
+/-- linger's `wait` does after a look what `Wait.decide` does. -/
+@[simp]
+theorem client_wait : client.wait = Wait.decide := rfl
+
+/-- linger's `kill` does after a look what `Kill.decide` does. -/
+@[simp]
+theorem client_kill : client.kill = Kill.decide := rfl
+
+/-- linger's commands do with a name no live session holds what `Recovery.decide` does. -/
+@[simp]
+theorem client_recover : client.recover = Recovery.decide := rfl
+
+/-- linger's attach does with a saved session what `Recovery.visit` does. -/
+@[simp]
+theorem client_visit : client.visit = Recovery.visit := rfl
+
+/-- linger's capture of a saved session takes the steps of `Capture.plan`. -/
+@[simp]
+theorem client_capture : client.capture = Capture.plan := rfl
+
+/-- linger's shell runs a plan's steps in the phases of `Capture.phases`. -/
+@[simp]
+theorem client_phases : client.phases = Capture.phases := rfl
+
+/-- linger's capture of a name no live session holds shows what `Capture.shows` decides. -/
+@[simp]
+theorem client_shows : client.shows = Capture.shows := rfl
+
+/-- linger's attach does with the session's daemon what `Handover.plan` does. -/
+@[simp]
+theorem client_handover : client.handover = Handover.plan := rfl
+
+end Linger.App

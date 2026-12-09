@@ -89,9 +89,10 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
 - `Linger/App/`: the command line and the Lean API: the `Entry` route, and the typed requests
   `CoreCode/Api.lean` parses and plans, with the command table, a record's fields, each answer's
   code and the build, one bundle, `Linger.App.cli`, of the spec's `Cli` (`CoreCode/Cli.lean`);
-  `WorldCode/Api.lean`, the Lean API, performs them and writes to no standard stream, a remote
-  session's through its host's `serve` (`WorldCode/Remote.lean`), and `WorldCode.lean`, the
-  command line, renders their replies; `WorldCode/Main.lean` holds `main`; `CoreCode/Serve.lean`
+  what the commands decide as a daemon answers them, one bundle, `Linger.App.client`, of the
+  spec's `Client.Policy` (`CoreCode/Client.lean`); `WorldCode/Api.lean`, the Lean API, performs
+  the requests and writes to no standard stream, a remote session's through its host's `serve`
+  (`WorldCode/Remote.lean`), and `WorldCode.lean`, the command line, renders their replies; `WorldCode/Main.lean` holds `main`; `CoreCode/Serve.lean`
   and `CoreCode/Codec.lean` hold `linger serve`'s JSON-RPC connection and its messages' codecs,
   and `WorldCode/Serve.lean` its executor.
 - `Challenge.lean`: the program parts headline theorems name, declared as holes, and the

@@ -13,18 +13,14 @@ import Terminal.CoreCode.Render
 import Linger.Display.CoreCode.Listing
 import Linger.Os.CoreCode.Answer
 import Linger.Os.CoreCode.Env
-import Linger.App.CoreCode.Capture
 public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec
 public import Linger.App.CoreSpec
 import Linger.App.CoreCode.Api
 import Linger.App.CoreCode.Cli
+import Linger.App.CoreCode.Client
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Serve
-import Linger.App.CoreCode.Handover
-import Linger.App.CoreCode.Recovery
-import Linger.App.CoreCode.Kill
-import Linger.App.CoreCode.Wait
 import Linger.App.WorldCode.Remote
 import Os.WorldCode.Command
 import Linger.Session.WorldCode.Resume
@@ -248,7 +244,7 @@ private def refused (env : Env) (s : Names.Ref) (answer : Answer) : IO Found := 
 file, `create` when a new session may start: a refusal is the status its command answers, and
 why. -/
 private def recoverFor (s : Names.Ref) (create : Bool) : IO Daemon.Recovered := do
-  match Linger.App.Recovery.decide create (← Resume.readCkpt s.id) with
+  match Linger.App.client.recover create (← Resume.readCkpt s.id) with
   | .fresh =>
     return .ok none
   | .resume ck =>
@@ -387,7 +383,7 @@ private def startRefused (env : Env) (s : Names.Ref) (saved : Bool) : IO Found :
   unless saved do
     say env s!"session '{s.name}' is running"
     return .refused
-  if let .refuse .notDone := Linger.App.Recovery.decide false (← Resume.readCkpt s.id) then
+  if let .refuse .notDone := Linger.App.client.recover false (← Resume.readCkpt s.id) then
     return ← refused env s .notDone
   let record := (← (Record.load s.id).toBaseIO).toOption.join
   match record.bind Linger.Session.Record.decode with
@@ -587,7 +583,7 @@ private def undecoded (name : String) : IO (Option Answer) := do
       Resume.readCkpt name
     catch _ =>
       pure none
-  match Linger.App.Recovery.decide true file with
+  match Linger.App.client.recover true file with
   | .refuse answer =>
     return some answer
   | _ =>
@@ -860,7 +856,7 @@ private def finalScreen (s : Names.Ref) : IO (Option Terminal.Vt.Vt) := do
       Resume.readFinal s.id
     catch _ =>
       pure none
-  match Linger.App.Recovery.decide false file with
+  match Linger.App.client.recover false file with
   | .resume ck =>
     return some ck.vt
   | _ =>
@@ -947,7 +943,7 @@ private def attachSpoken (env : Env) (s : Names.Ref) (fd : UInt32) (mode : Linge
   let (heard, silent) ← hearInfo fd
   match heard with
   | .ok fields =>
-    if Linger.App.Handover.plan mode Linger.App.cli.build fields == .handOver then
+    if Linger.App.client.handover mode Linger.App.cli.build fields == .handOver then
       close fd
       if let some why← handOver env s then
         say env s!"kept the older daemon: {why}"
@@ -1042,14 +1038,14 @@ private def visitOffline (env : Env) (s : Names.Ref) (readOnly : Bool) :
   let (steps, record, file) ←
     Paths.withSessionLock s.id do
         let record ← (Record.load s.id).toBaseIO
-        let steps := Linger.App.Recovery.visit readOnly record.toOption.join
+        let steps := Linger.App.client.visit readOnly record.toOption.join
         if steps == [.resume] then
           return (steps, record, none)
         return (steps, record, ← Resume.readCkpt s.id)
   if steps == [.resume] then
     return .ok none
   let status := Linger.Display.listing.rowStatus (savedRow record).1
-  match Linger.App.Recovery.decide false file, file with
+  match Linger.App.client.recover false file, file with
   | .resume ck, some shown =>
     return .ok (← runVisit env s shown ck.vt status steps)
   | .refuse answer, _ =>
@@ -1169,7 +1165,7 @@ private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (
       heldSince := some first
       let mut looking := true
       while looking do
-        if first + Wait.heldNameMs ≤ (← monotonicMs) then
+        if first + Linger.App.client.heldNameMs ≤ (← monotonicMs) then
           say env why
           return ← attachEnded env s.name (.error .refused)
         if ← nameFree s then
@@ -1180,7 +1176,7 @@ private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (
             close fd
             looking := false
           | none =>
-            discard <| nap (first + Wait.heldNameMs) 20
+            discard <| nap (first + Linger.App.client.heldNameMs) 20
   return .refused
 
 /-- What linger says of a host whose `serve` refused with a usage answer, as a linger without it
@@ -1463,7 +1459,7 @@ phase inside one `Paths.withSessionLock` of `name`, which takes both of the name
 lets them go however its steps end, and the other steps outside it. -/
 private def runHolding (s : Names.Ref) (plan : List Linger.App.Capture.Step)
     (run : Linger.App.Capture.Step → IO Unit) : IO Unit := do
-  for phase in Linger.App.Capture.phases plan do
+  for phase in Linger.App.client.phases plan do
     match phase with
     | .locked inside =>
       Paths.withSessionLock s.id (inside.forM run)
@@ -1494,7 +1490,7 @@ private def readOffline (env : Env) (s : Names.Ref) (render : Terminal.Vt.Vt →
   -- whether a step ran: none does when the locks cannot be taken
   let entered ← IO.mkRef false
   try
-    runHolding s Linger.App.Capture.plan fun step => do
+    runHolding s Linger.App.client.capture fun step => do
         entered.set true
         match step with
         | .load =>
@@ -1505,7 +1501,7 @@ private def readOffline (env : Env) (s : Names.Ref) (render : Terminal.Vt.Vt →
             files.set (none, ← Resume.readFinal s.id)
         | .render =>
           let (saved, final) ← files.get
-          match Linger.App.Capture.shows saved final with
+          match Linger.App.client.shows saved final with
           | .screen vt =>
             shown.set (.session (render vt))
           | .missing =>
@@ -1598,11 +1594,11 @@ private def cmdRead (env : Env) (s : Names.Ref) (m : Msg) (render : Terminal.Vt.
           return { found := .refused, shown := .bytes ByteArray.empty }
         let now ← monotonicMs
         let first := heldSince.getD now
-        if first + Wait.heldNameMs ≤ now then
+        if first + Linger.App.client.heldNameMs ≤ now then
           say env s!"no answer for '{s.name}': {why}"
           return { found := .unknown, shown := .bytes ByteArray.empty }
         heldSince := some first
-        discard <| nap (first + Wait.heldNameMs) 20
+        discard <| nap (first + Linger.App.client.heldNameMs) 20
 
 /-- `send <name> -`: stdin to the session's pty, byte-exact, each read (≤ 64 KiB) in the
 frames `Wire.inputFrames` cuts, each within the decoder's cap (`inputFrames_exact`). The agent's
@@ -1745,7 +1741,7 @@ private def cmdWait (env : Env) (m : Msg) (deadline : Option Nat) (s : Names.Ref
       | some limit => Int32.ofNat (min (limit - now) 2147483647)
       | none => -1
     let (heard, why) ← hear s m silenceMs
-    match Wait.decide deadline heldSince (← monotonicMs) heard with
+    match Linger.App.client.wait deadline heldSince (← monotonicMs) heard with
     | .answer found =>
       match found, heard with
       | .late, _ =>
@@ -1764,7 +1760,7 @@ private def cmdWait (env : Env) (m : Msg) (deadline : Option Nat) (s : Names.Ref
     | .again since =>
       heldSince := since
       if let some first := since then
-        discard <| nap (first + Wait.heldNameMs) 20
+        discard <| nap (first + Linger.App.client.heldNameMs) 20
 
 /-- `cmdWait` of the session `name` leads to now (`Names.find`), which it waits for whatever
 renames follow; a name that leads to none is no session. -/
@@ -1897,7 +1893,7 @@ private def cmdKill (env : Env) (m : Msg) (s : Names.Ref) : IO Found := do
     let taken ← monotonicMs
     repeat
       let (heard, why) ← look s.id asked
-      match Kill.decide taken (← monotonicMs) heard with
+      match Linger.App.client.kill taken (← monotonicMs) heard with
       | .answer found =>
         match heard with
         | .newer =>
@@ -1913,7 +1909,7 @@ private def cmdKill (env : Env) (m : Msg) (s : Names.Ref) : IO Found := do
           discard <| discardSaved s.id
         return found
       | .again =>
-        discard <| nap (taken + Wait.heldNameMs) 20
+        discard <| nap (taken + Linger.App.client.heldNameMs) 20
   | none =>
     match ← discardSaved s.id with
     | .ok true =>

@@ -1,6 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
+import Linger.App.CoreCode.Client
 import Linger.App.CoreCode.Kill
 import Linger.App.CoreCode.Recovery
 import Linger.App.CoreCode.Wait
@@ -8,6 +9,7 @@ import Linger.Import.CoreCode.Resurrect
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Record
 import Linger.Session.WorldSpec
+import all Linger.App.Proofs.Client
 import all Linger.App.Proofs.Kill
 import all Linger.App.Proofs.Recovery
 import all Linger.App.Proofs.Wait
@@ -28,9 +30,7 @@ public section
 namespace Linger.App
 
 variable {V W : Type} {store : Session.Checkpoint.Store V} {I : Import.Importer W}
-  {wait : Option Nat → Option Nat → Nat → Wait.Heard → Wait.Next} {patience drainMs : Nat}
-  {ending : List Session.Stop.Send} {kill : Nat → Nat → Kill.Heard → Kill.Next}
-  {visit : Bool → Option (List UInt8) → List Visit.Step}
+  {K : Client.Policy V} {drainMs : Nat} {ending : List Session.Stop.Send}
   {outcomeFields : Session.Outcome → List (String × String)}
   {endingFields : Session.Ending → List (String × String)}
   {afterSave : List UInt8 → Option (List UInt8)}
@@ -39,13 +39,11 @@ variable {V W : Type} {store : Session.Checkpoint.Store V} {I : Import.Importer 
 dismissal's record reads back as one, and a wait that reads it answers that no session has the
 name. -/
 theorem AnswersTrue.dismissal_happened
-    (h :
-      AnswersTrue store I wait patience drainMs ending kill visit outcomeFields endingFields
-        afterSave)
+    (h : AnswersTrue store I K drainMs ending outcomeFields endingFields afterSave)
     (deadline heldSince : Option Nat) (now : Nat) :
     store.readRecord (afterSave (store.writeRecord I.dismissal)) = some .dismissed ∧
       Wait.Next.told
-          (wait deadline heldSince now
+          (K.wait deadline heldSince now
             (.recorded (store.readRecord (afterSave (store.writeRecord I.dismissal))))) =
         some .notFound := h.1 deadline heldSince now
 
@@ -53,79 +51,69 @@ theorem AnswersTrue.dismissal_happened
 shows, tells and discards an ended session's record, and resumes, or shows when read-only, a saved
 or running session, or a name with no record. -/
 theorem AnswersTrue.visit_result
-    (h :
-      AnswersTrue store I wait patience drainMs ending kill visit outcomeFields endingFields
-        afterSave)
+    (h : AnswersTrue store I K drainMs ending outcomeFields endingFields afterSave)
     (readOnly : Bool) (o : Session.Outcome) (n : UInt8) (seen : Option Session.Seen) :
-    visit readOnly (afterSave (store.writeRecord (.ended o))) = [.show, .tell o, .discard] ∧
-      visit readOnly (afterSave (store.writeRecord (.saved n))) =
+    K.visit readOnly (afterSave (store.writeRecord (.ended o))) = [.show, .tell o, .discard] ∧
+      K.visit readOnly (afterSave (store.writeRecord (.saved n))) =
         (if readOnly then [.show] else [.resume]) ∧
-      visit readOnly (afterSave (store.writeRecord (.running seen))) =
+      K.visit readOnly (afterSave (store.writeRecord (.running seen))) =
         (if readOnly then [.show] else [.resume]) ∧
-      visit readOnly none = (if readOnly then [.show] else [.resume]) := h.2.1 readOnly o n seen
+      K.visit readOnly none = (if readOnly then [.show] else [.resume]) := h.2.1 readOnly o n seen
 
 /-- **`wait_ending`, which `answers_true` replaced**: of any parts whose answers are true, a wait
 answers an ending it hears or reads as that ending. -/
 theorem AnswersTrue.wait_ending
-    (h :
-      AnswersTrue store I wait patience drainMs ending kill visit outcomeFields endingFields
-        afterSave)
+    (h : AnswersTrue store I K drainMs ending outcomeFields endingFields afterSave)
     (deadline heldSince : Option Nat) (now : Nat) (e : Session.Ending) :
-    wait deadline heldSince now (.ended e) = .answer (.ended e) ∧
-      wait deadline heldSince now (.recorded (some e)) = .answer (.ended e) :=
+    K.wait deadline heldSince now (.ended e) = .answer (.ended e) ∧
+      K.wait deadline heldSince now (.recorded (some e)) = .answer (.ended e) :=
   h.2.2.1 deadline heldSince now e
 
 /-- **`wait_held`, which `answers_true` replaced**: of any parts whose answers are true, a wait
 fails exactly on an ending linger did not see or on a name held with no daemon answering for
-`patience`, looks again on a held name while it may, and never fails while the whole stop sequence
+`K.heldNameMs`, looks again on a held name while it may, and never fails while the whole stop sequence
 could still be ending. -/
 theorem AnswersTrue.wait_held
-    (h :
-      AnswersTrue store I wait patience drainMs ending kill visit outcomeFields endingFields
-        afterSave)
+    (h : AnswersTrue store I K drainMs ending outcomeFields endingFields afterSave)
     (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard) :
-    (Wait.Next.told (wait deadline heldSince now heard) = some .failed ↔
+    (Wait.Next.told (K.wait deadline heldSince now heard) = some .failed ↔
         heard = .ended (.program .unknown) ∨
           heard = .recorded (some (.program .unknown)) ∨
-          heard = .held ∧ ∃ since, heldSince = some since ∧ since + patience ≤ now) ∧
+          heard = .held ∧ ∃ since, heldSince = some since ∧ since + K.heldNameMs ≤ now) ∧
       (heard = .held →
         (∀ due, deadline = some due → now < due) →
-        (∀ since, heldSince = some since → now < since + patience) →
-        wait deadline heldSince now heard = .again (some (heldSince.getD now))) ∧
+        (∀ since, heldSince = some since → now < since + K.heldNameMs) →
+        K.wait deadline heldSince now heard = .again (some (heldSince.getD now))) ∧
       (heard = .held →
         ∀ since,
           heldSince = some since →
             now < since + (drainMs + (ending.map (·.wait)).sum) →
-            Wait.Next.told (wait deadline heldSince now heard) ≠ some .failed) :=
+            Wait.Next.told (K.wait deadline heldSince now heard) ≠ some .failed) :=
   h.2.2.2.1 deadline heldSince now heard
 
 /-- **`kill_answers`, which `answers_true` replaced**: of any parts whose answers are true, a kill
 answers done exactly when the session it asked gave the name up, not done or failed only once
-`patience` passed since its request was taken, looks again until then, and answers nothing else
+`K.heldNameMs` passed since its request was taken, looks again until then, and answers nothing else
 while the stop sequence could still be ending. -/
 theorem AnswersTrue.kill_answers
-    (h :
-      AnswersTrue store I wait patience drainMs ending kill visit outcomeFields endingFields
-        afterSave)
+    (h : AnswersTrue store I K drainMs ending outcomeFields endingFields afterSave)
     (taken now : Nat) (heard : Kill.Heard) :
-    (Kill.Next.told (kill taken now heard) = some .done ↔ heard = .free ∨ heard = .newer) ∧
-      (Kill.Next.told (kill taken now heard) = some .notDone ↔
-        heard = .asked ∧ taken + patience ≤ now) ∧
-      (Kill.Next.told (kill taken now heard) = some .failed ↔
-        heard = .held ∧ taken + patience ≤ now) ∧
-      (Kill.Next.told (kill taken now heard) = none ↔
-        (heard = .asked ∨ heard = .held) ∧ now < taken + patience) ∧
+    (Kill.Next.told (K.kill taken now heard) = some .done ↔ heard = .free ∨ heard = .newer) ∧
+      (Kill.Next.told (K.kill taken now heard) = some .notDone ↔
+        heard = .asked ∧ taken + K.heldNameMs ≤ now) ∧
+      (Kill.Next.told (K.kill taken now heard) = some .failed ↔
+        heard = .held ∧ taken + K.heldNameMs ≤ now) ∧
+      (Kill.Next.told (K.kill taken now heard) = none ↔
+        (heard = .asked ∨ heard = .held) ∧ now < taken + K.heldNameMs) ∧
       (now < taken + (drainMs + (ending.map (·.wait)).sum) →
-        Kill.Next.told (kill taken now heard) = some .done ∨
-          Kill.Next.told (kill taken now heard) = none) := h.2.2.2.2.1 taken now heard
+        Kill.Next.told (K.kill taken now heard) = some .done ∨
+          Kill.Next.told (K.kill taken now heard) = none) := h.2.2.2.2.1 taken now heard
 
 /-- **`endingFields_injective`, which `answers_true` replaced**: of any parts whose answers are
 true, the fields of a program's ending are its outcome's, and distinct endings show distinct
 fields. -/
 theorem AnswersTrue.endingFields_injective
-    (h :
-      AnswersTrue store I wait patience drainMs ending kill visit outcomeFields endingFields
-        afterSave) :
+    (h : AnswersTrue store I K drainMs ending outcomeFields endingFields afterSave) :
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
       ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂ := ⟨h.2.2.2.2.2.1, h.2.2.2.2.2.2⟩
 
@@ -191,20 +179,21 @@ theorem wait_patient (deadline heldSince : Option Nat) (now : Nat) (heard : Wait
 /-- linger's answers are true, on a file system that keeps every record whole. -/
 theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
     (kept : Session.Record.Kept afterSave) :
-    AnswersTrue Session.store Import.impl Wait.decide Wait.heldNameMs Session.drainTimeoutMs
-      Session.ending Kill.decide Recovery.visit Session.outcomeFields Session.endingFields
-      afterSave :=
-  ⟨fun deadline heldSince now => by
-    rw [Import.impl_dismissal]
-    exact dismissal_answer afterSave kept deadline heldSince now, fun readOnly o n seen => by
-    rw [kept, kept, kept]
-    exact
-      ⟨Recovery.visit_ended readOnly o, Recovery.visit_saved readOnly n,
-        Recovery.visit_running readOnly seen, Recovery.visit_none readOnly⟩,
-    Wait.wait_ending, wait_patient, fun taken now heard =>
-    ⟨(Kill.kill_answers taken now heard).1, (Kill.kill_answers taken now heard).2.1,
-      (Kill.kill_answers taken now heard).2.2.1, (Kill.kill_answers taken now heard).2.2.2,
-      Kill.kill_patient taken now heard⟩,
-    Session.endingFields_program, fun _ _ h => Session.endingFields_injective h⟩
+    AnswersTrue Session.store Import.impl client Session.drainTimeoutMs Session.ending
+      Session.outcomeFields Session.endingFields afterSave := by
+  rw [AnswersTrue, client_wait, client_heldNameMs, client_kill, client_visit]
+  exact
+    ⟨fun deadline heldSince now => by
+      rw [Import.impl_dismissal]
+      exact dismissal_answer afterSave kept deadline heldSince now, fun readOnly o n seen => by
+      rw [kept, kept, kept]
+      exact
+        ⟨Recovery.visit_ended readOnly o, Recovery.visit_saved readOnly n,
+          Recovery.visit_running readOnly seen, Recovery.visit_none readOnly⟩,
+      Wait.wait_ending, wait_patient, fun taken now heard =>
+      ⟨(Kill.kill_answers taken now heard).1, (Kill.kill_answers taken now heard).2.1,
+        (Kill.kill_answers taken now heard).2.2.1, (Kill.kill_answers taken now heard).2.2.2,
+        Kill.kill_patient taken now heard⟩,
+      Session.endingFields_program, fun _ _ h => Session.endingFields_injective h⟩
 
 end Linger.App
