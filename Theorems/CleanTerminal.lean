@@ -2,7 +2,7 @@ module
 
 public import Linger.App.CoreSpec
 public import Linger.App.CoreCode.Cli
-public import Linger.App.CoreCode.Serve
+public import Linger.App.CoreCode.Json
 public import Linger.Display.CoreCode.Listing
 public import Linger.Selector.CoreCode.Picker
 public import Linger.Os.CoreCode.Env
@@ -69,6 +69,7 @@ import all Terminal.Proofs.Render.Scrollback
 import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
+import all Linger.App.Proofs.Json
 
 /-! # Part 8 of `Challenge.lean`, clean terminal: the proofs of its headline theorems and their kills
 
@@ -82,13 +83,13 @@ namespace Linger
 open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem writes_clean :
-    App.WritesClean Display.listing App.Serve.records State.boot Handoff.load Session.step
+    App.WritesClean Display.listing App.Serve.json State.boot Handoff.load Session.step
       Session.infoText Selector.impl Terminal.Title.ansi Terminal.Title.update
       Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
   App.writes_clean_holds
 
 theorem writes_clean_rejects_escaped_row :
-    ¬App.WritesClean (Display.Listings.escapedRow Display.listing) App.Serve.records State.boot
+    ¬App.WritesClean (Display.Listings.escapedRow Display.listing) App.Serve.json State.boot
         Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
         Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
         Terminal.Render.leaveAnsi := by
@@ -97,23 +98,21 @@ theorem writes_clean_rejects_escaped_row :
   simp [Display.Printable] at this
 
 theorem writes_clean_rejects_reset :
-    ¬App.WritesClean (Display.Listings.resetting Display.listing) App.Serve.records State.boot
+    ¬App.WritesClean (Display.Listings.resetting Display.listing) App.Serve.json State.boot
         Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
         Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
         Terminal.Render.leaveAnsi := fun h =>
   Display.not_clean_reset (h.2.1 true none [])
 
 theorem writes_clean_rejects_raw :
-    ¬App.WritesClean Display.listing
-        (fun (rows : List (List (String × String))) => rows.map Listing.Record.ofRow) State.boot
-        Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
-        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
-        Terminal.Render.leaveAnsi := by
+    ¬App.WritesClean Display.listing (App.Serve.Json.raw App.Serve.json) State.boot Handoff.load
+        Session.step Session.infoText Selector.impl Terminal.Title.ansi Terminal.Title.update
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
   intro h
   -- a name with an escape character would reach the encoder as the escape it is
   have :=
     h.2.2.1 [[("name", "\x1b")]] (Listing.Record.ofRow [("name", "\x1b")]) "name" (.text "\x1b")
-      (by simp)
+      (by simp [App.Serve.Json.raw])
       (Linger.Display.Listing.ofRow_head "name" "\x1b" (.text "\x1b") []
         (by simp [Listing.Field.of, Listing.flagKeys, Listing.countKeys]))
       '\x1b' (by simp [Listing.Field.render])
@@ -123,7 +122,7 @@ theorem writes_clean_rejects_raw :
         simp only [Display.Printable]; decide)
 
 theorem writes_clean_rejects_escaped_info :
-    ¬App.WritesClean Display.listing App.Serve.records State.boot Handoff.load Session.step
+    ¬App.WritesClean Display.listing App.Serve.json State.boot Handoff.load Session.step
         (fun (_ : State) => ([0x1B] : List UInt8)) Selector.impl Terminal.Title.ansi
         Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
         Terminal.Render.leaveAnsi := by

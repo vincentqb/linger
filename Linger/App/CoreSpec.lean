@@ -2192,6 +2192,54 @@ def Output.json (u : Output) : Value :=
     (optional "closed" Result.json u.closed? ++
         [("data", .string u.data), ("subscription", u.subscription.value)]).toArray
 
+/-! ## What `serve` reads and writes as JSON -/
+
+/-- What `serve` reads and writes as JSON: how it reads a method's call, a line and a call's
+request and input, the result it gives of what a request found and what it shows, and the records
+it gives of a listing's rows, which `ls --porcelain` prints. linger's is `Linger.App.Serve.json`. -/
+structure Json where
+  /-- How `serve` reads a method's call (`Method.reader`). -/
+  reader : FromValue Method
+  /-- How `serve` reads a line's JSON text (`readLine`). -/
+  readLine : ByteArray → Except ExactJSON.ReadError Value
+  /-- How `serve` reads a call's request and its standard input, or why it refuses the call
+  (`Call.request?`). -/
+  request? : Call → Except String (Api.Request × List UInt8)
+  /-- The result `serve` gives of what a request found and what it shows (`result`). -/
+  result : Api.Found → Shows → Value
+  /-- The records `serve` gives of a listing's rows, which `ls --porcelain` prints (`records`). -/
+  records : List (List (String × String)) → List Record
+
+/-- A wrong JSON: one that takes a call that is `session/detach` of a session by name for
+`session/kill` of that session (`Call.crossed`). -/
+@[expose]
+def Json.crossedCalls (J : Json) : Json :=
+  { J with request? := fun call => J.request? call.crossed }
+
+/-- A wrong JSON: one whose results say a request did what was asked, `done` with code 0, whatever
+it found. -/
+@[expose]
+def Json.outside (J : Json) : Json :=
+  { J with result := fun _ shows => Result.json { toShows := shows, answer := "done", code := 0 } }
+
+/-- A wrong JSON: one whose reader of calls reads `session/detach` of a session by name as
+`session/kill` of it (`Method.crossed`). -/
+@[expose]
+def Json.crossedMethods (J : Json) : Json := { J with reader := Method.crossed J.reader }
+
+/-- A wrong JSON: one that reads a line only in its canonical spelling, nested at most
+`Listing.depth` deep (`Value.readCanonical`). -/
+@[expose]
+def Json.strict (J : Json) : Json :=
+  { J with
+    readLine := fun bytes => ExactJSON.Value.readCanonical Linger.Display.Listing.depth bytes }
+
+/-- A wrong JSON: one whose records hold a listing's rows as they are, each key and value as the
+row holds it rather than as a listing shows it. -/
+@[expose]
+def Json.raw (J : Json) : Json :=
+  { J with records := fun rows => rows.map Linger.Display.Listing.Record.ofRow }
+
 /-! ## Lines as JSON-RPC 2.0
 
 `serve` answers each line as ExactJSON's JSON-RPC answers it (`RPC.respond`), so the envelope is
@@ -2654,10 +2702,11 @@ def Negotiated {σ : Type} (reader : FromValue Method) (init : σ) (phase : σ �
         ev = .received (.ok (request other "sessions/unsubscribe" (Subscription.json ⟨id⟩))) →
         watching (step s ev).1 id = none
 
-/-- **`serve` speaks JSON-RPC 2.0**, given how it reads a method's call and a line, JSON's reader
-of any spelling, nested at most a depth deep, its first state, how its states read as a phase, a
-subscription and watches, its transition, its results, linger's version and the command line
-`C`, whose build is this binary's: it reads methods lawfully (`ExactJSON.LawfulValue`); it reads a line's JSON text in any spelling,
+/-- **`serve` speaks JSON-RPC 2.0**, given what it reads and writes as JSON, `J`, whose `reader`
+reads a method's call, whose `readLine` reads a line and whose `result` gives its results, JSON's
+reader of any spelling, nested at most a depth deep, its first state, how its states read as a
+phase, a subscription and watches, its transition, linger's version and the command line `C`,
+whose build is this binary's: it reads methods lawfully (`ExactJSON.LawfulValue`); it reads a line's JSON text in any spelling,
 nested at most `Listing.depth` deep; and at every state it holds (`Reached`), a line that holds no
 call it reads gets the response JSON-RPC gives it (`respondIn`) and changes nothing; a line that
 opens no subscription gets, once the requests it performs answered, one at a time in any order, the
@@ -2667,19 +2716,16 @@ among them, in order; it negotiates before it acts and notifies only subscriptio
 speaks and a clean client name, gets the welcome that names that version, linger's version and
 this build. -/
 @[expose, reducible]
-def IsJsonRpc {σ : Type} (reader : FromValue Method)
-    (readLine : ByteArray → Except ExactJSON.ReadError Value)
-    (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value) (init : σ) (phase : σ → Phase)
-    (subscription : σ → Option Id) (watching : σ → Id → Option Watch)
-    (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value)
-    (versionNumber : String) (C : Cli) : Prop :=
-  @ExactJSON.LawfulValue Method ⟨Method.json⟩ reader ∧
-    readLine = valueRead Linger.Display.Listing.depth ∧
+def IsJsonRpc {σ : Type} (J : Json) (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value)
+    (init : σ) (phase : σ → Phase) (subscription : σ → Option Id) (watching : σ → Id → Option Watch)
+    (step : σ → Event → σ × List Effect) (versionNumber : String) (C : Cli) : Prop :=
+  @ExactJSON.LawfulValue Method ⟨Method.json⟩ J.reader ∧
+    J.readLine = valueRead Linger.Display.Listing.depth ∧
     Reached init step
       (fun s =>
         ∀ read,
-          Calls reader read = [] →
-            step s (.received read) = (s, (respondIn reader read []).toList.map Effect.respond)) ∧
+          Calls J.reader read = [] →
+            step s (.received read) = (s, (respondIn J.reader read []).toList.map Effect.respond)) ∧
     Reached init step
       (fun s =>
         ∀ read (results : Nat → Api.Found × Shows) (order : List Nat),
@@ -2688,14 +2734,14 @@ def IsJsonRpc {σ : Type} (reader : FromValue Method)
                 (step s (.received read)).2) →
             order.Perm (tickets (step s (.received read)).2) →
             ∃ answers : List (Except ExactJSON.RPC.Error Value),
-              answers.length = (Calls reader read).length ∧
+              answers.length = (Calls J.reader read).length ∧
                 ((tickets (step s (.received read)).2).map fun ticket =>
-                      (.ok (result (results ticket).1 (results ticket).2) :
+                      (.ok (J.result (results ticket).1 (results ticket).2) :
                         Except ExactJSON.RPC.Error Value)).Sublist
                   answers ∧
-                Responses step s read results order = (respondIn reader read answers).toList) ∧
+                Responses step s read results order = (respondIn J.reader read answers).toList) ∧
     Reached init step
-      (fun s => ∀ ev, Negotiated reader init phase subscription watching step s ev) ∧
+      (fun s => ∀ ev, Negotiated J.reader init phase subscription watching step s ev) ∧
     Reached init step
       (fun s =>
         ∀ id (asked : Initialize),
@@ -3269,11 +3315,12 @@ def Remote.unshaken (messages : List Value) (_ : UInt32) : Remote.Heard :=
   | some (.string "done") => .answered .done { records? := some [] }
   | _ => .silent
 
-/-- **A call names one request and gets one answer**, of how `serve` reads a call's request and
-input, `perform`, the command line `C`, whose `parse` reads its words, whose `answer` gives the
-answer of what a request finds and whose `code` gives the answers' codes, the result `serve` gives
-of what a request found and what it shows, `result`, the reader of methods, `reader`, a connection's start, `init`, phase,
-`phase`, client, `client`, and step, `step`, how a remote call is written, `call`, how linger reads
+/-- **A call names one request and gets one answer**, of what `serve` reads and writes as JSON,
+`J`, whose `request?` reads a call's request and input, whose `result` is the result `serve` gives
+of what a request found and what it shows and whose `reader` reads methods, the command line `C`,
+whose `parse` reads its words, whose `answer` gives the answer of what a request finds and whose
+`code` gives the answers' codes, a connection's start, `init`, phase, `phase`, client, `client`,
+and step, `step`, how a remote call is written, `call`, how linger reads
 what a host's `serve` wrote and its command's exit status, `heard`, what a command finds of a host's
 answer, `found`, the lines a command says of what a host said, `said`, how a host's rows are made of
 the records it listed, `rows`, and linger's targets, `T`, whose `scrub` makes a name or a line clean
@@ -3287,19 +3334,18 @@ with a name that is not clean is refused with invalid params and changes nothing
 exact (`Remote.Exact`) and a host's rows are what its `sessions/list` returns (`Remote.Rows`); and a
 transport runs `linger serve` after its command. -/
 @[expose, reducible]
-def OneRequest {σ : Type} (perform : Call → Except String (Api.Request × List UInt8)) (C : Cli)
-    (result : Api.Found → Shows → Value) (reader : FromValue Method) (init : σ) (phase : σ → Phase)
-    (client : σ → String) (step : σ → Event → σ × List Effect)
+def OneRequest {σ : Type} (J : Json) (C : Cli) (init : σ) (phase : σ → Phase) (client : σ → String)
+    (step : σ → Event → σ × List Effect)
     (call : Api.Request → String → List UInt8 → Option (String × Value))
     (heard : List Value → UInt32 → Remote.Heard) (found : Os.Answer → Shows → Api.Found)
     (said : String → Shows → List String) (rows : String → List Record → List Record)
     (T : Linger.Target.Targets) : Prop :=
   (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
-      perform c = .ok (request, bytes) ↔ C.parse c.words = some request ∧ c.input = some bytes) ∧
+      J.request? c = .ok (request, bytes) ↔ C.parse c.words = some request ∧ c.input = some bytes) ∧
     (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
-      perform c = .ok (request, bytes) → (methods.lookup c.method).map (·.1) = some request.op) ∧
+      J.request? c = .ok (request, bytes) → (methods.lookup c.method).map (·.1) = some request.op) ∧
     (∀ (f : Api.Found) (shows : Shows),
-      result f shows =
+      J.result f shows =
         Result.json
           { toShows := shows, answer := answerName (C.answer f),
             code := (C.code (C.answer f)).toNat }) ∧
@@ -3315,7 +3361,7 @@ def OneRequest {σ : Type} (perform : Call → Except String (Api.Request × Lis
                 phase s = .fresh ∧
                   ev = .received (.ok v) ∧
                   ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
-                  reader.fromValue? (.table #[("initialize", params)]) =
+                  J.reader.fromValue? (.table #[("initialize", params)]) =
                     .ok (.initialize capabilities clientInfo version) ∧
                   ClientName clientInfo.name ∧ client (step s ev).1 = clientInfo.name) ∧
             ∀ (v : Value) (id : Id) (params : Value) (capabilities : Option NoParams)
@@ -3323,7 +3369,7 @@ def OneRequest {σ : Type} (perform : Call → Except String (Api.Request × Lis
               phase s = .fresh →
                 ev = .received (.ok v) →
                 ExactJSON.RPC.request? v = some (some id, "initialize", params) →
-                reader.fromValue? (.table #[("initialize", params)]) =
+                J.reader.fromValue? (.table #[("initialize", params)]) =
                   .ok (.initialize capabilities clientInfo version) →
                 ¬ClientName clientInfo.name →
                 step s ev =
@@ -3333,8 +3379,8 @@ def OneRequest {σ : Type} (perform : Call → Except String (Api.Request × Lis
                           (.error (ExactJSON.RPC.invalidParams unclean)))])) ∧
     (∀ (request : Api.Request) (name : String) (input : List UInt8) (messages : List Value)
       (status : UInt32) (replied : Os.Answer) (shows : Shows) (host : String),
-      Remote.Exact call reader perform heard C.code found C.answer said T.scrub request name input
-        messages status replied shows host) ∧
+      Remote.Exact call J.reader J.request? heard C.code found C.answer said T.scrub request name
+        input messages status replied shows host) ∧
     (∀ (host : String) (messages : List Value) (status : UInt32) (records : List Record),
       Remote.Rows heard rows T.accept C.code host messages status records) ∧
     ∀ t : Linger.Target.Remote.Transport, T.argv t = t.command ++ ["linger", "serve"]
@@ -3638,7 +3684,8 @@ cursor `cursorPos` places and their modes (`getModes`) show or hide, and whose t
 `windowTitle`, which `textChar` makes clean, with the lines `lineOf` gives of rows as `capture`
 prints them (`rowText`); of the connection that starts in `init`, whose states read as `phase`,
 `subscription`, the records it last `told` its subscriber, the `latest` records and `watching`,
-whose transition is `step` and whose results are `result`, where the command line `C` gives the
+whose transition is `step` and whose results are what `serve` gives as JSON, `J.result`
+(`Serve.Json`), where the command line `C` gives the
 answer of what an attach found and an answer's code, `paint` frames a screen an attach shows, `feed`
 decodes what a daemon sends as an attach client decodes it and `screenChanges` gives a screen's
 updates; of the logs `push` keeps; of what linger relays of a host's attach (`relay`) and the
@@ -3669,8 +3716,7 @@ def SubscriptionsExact {V σ π : Type} (live : V → Prop) (screenText : V → 
     (rowText : Terminal.Vt.Row → List UInt8) (render : V → Screen) (lineOf : Terminal.Vt.Row → Line)
     (init : σ) (phase : σ → Phase) (subscription : σ → Option Id)
     (told latest : σ → Option (List Record)) (watching : σ → Id → Option Watch)
-    (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value) (C : Cli)
-    (paint : List UInt8 → List UInt8)
+    (step : σ → Event → σ × List Effect) (J : Json) (C : Cli) (paint : List UInt8 → List UInt8)
     (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
     (screenChanges : Screen → Screen → Screen.Update) (push : {α : Type} → Nat → Log α → α → Log α)
     (relay : Id → Value → List Session.Wire.Msg) (keys : Id → List UInt8 → Value)
@@ -3695,14 +3741,14 @@ def SubscriptionsExact {V σ π : Type} (live : V → Prop) (screenText : V → 
       (fun s =>
         ∀ version,
           phase s = .ready version →
-            (∀ id pending screen left, HistoryLog watching step result s id pending screen left) ∧
+            (∀ id pending screen left, HistoryLog watching step J.result s id pending screen left) ∧
               (∀ id dec pending bytes screen found said,
-                AttachStream watching step result C.answer C.code paint feed s id dec pending bytes
-                  screen found said) ∧
+                AttachStream watching step J.result C.answer C.code paint feed s id dec pending
+                  bytes screen found said) ∧
               (∀ id was now screen left,
-                ScreenTable watching step result screenChanges s id was now screen left) ∧
-              TableFollows watching step result C.answer C.code frames s ∧
-              ControlsReach watching step result s ∧
+                ScreenTable watching step J.result screenChanges s id was now screen left) ∧
+              TableFollows watching step J.result C.answer C.code frames s ∧
+              ControlsReach watching step J.result s ∧
               ∀ id was now,
                 subscription s = some id →
                   told s = some was →
@@ -4363,8 +4409,9 @@ namespace Linger.App
 /-! ## What linger writes to a terminal -/
 
 /-- **Everything linger writes to a terminal is clean text** (`Display.Clean`), given listings
-(`Display.Listings`), which lay out a row, print rows and write a notification, and the records
-`serve` and `ls --porcelain` give; how a session boots, loads a handoff and steps, and what its
+(`Display.Listings`), which lay out a row, print rows and write a notification, and what `serve`
+reads and writes as JSON (`Serve.Json`), whose records `serve` and `ls --porcelain` give; how a
+session boots, loads a handoff and steps, and what its
 `info` replies say; a chooser (`Selector.Machine`), which steps on a key, enters with its first
 listing, lists its rows again, paints them and takes the terminal and gives it back with its two
 sequences; and how the terminal toolkit writes a title, a title's update, a screen's text, its
@@ -4376,8 +4423,7 @@ chooser holds (`Selector.Picker.Reached`), each frame and each of its rows is cl
 update to clean rows; and so are the chooser's two sequences, titles and their updates, a screen's
 text, its history and the leave sequence. -/
 @[expose, reducible]
-def WritesClean {V S W F : Type} (L : Display.Listings)
-    (records : List (List (String × String)) → List Serve.Record)
+def WritesClean {V S W F : Type} (L : Display.Listings) (J : Serve.Json)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Session.Event → S × List F)
     (infoText : S → List UInt8) (Sel : Selector.Machine) (titleAnsi : String → List UInt8)
@@ -4386,7 +4432,7 @@ def WritesClean {V S W F : Type} (L : Display.Listings)
   (∀ width layout info, ∀ c ∈ L.rowText width layout info, Display.Printable c) ∧
     (∀ withColor width rows, Display.Clean (L.terminalListing withColor width rows)) ∧
     (∀ rows record (key : String) (field : Display.Listing.Field),
-      record ∈ records rows →
+      record ∈ J.records rows →
         record[key]? = some field → ∀ c ∈ key.toList ++ field.render.toList, Display.Printable c) ∧
     (∀ name notice, Display.Clean (L.notification name notice)) ∧
     (∀ (o : Session.Origin V) pre s,
@@ -4501,8 +4547,9 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
 give a row's fields of a session's `info` answer and its socket's name, a row's text, its caption,
 its program, its columns and its cells, and `ls --porcelain`'s text; statuses (`Display.Statuses`),
 which hold the attention marks, the status icons and the names they read back from, and classify an
-observation; the character a listing shows for one it may not print and each character's width; the
-records `serve` gives and the JSON lines that hold them; a chooser (`Selector.Machine`), which reads
+observation; the character a listing shows for one it may not print and each character's width; what
+`serve` reads and writes as JSON (`Serve.Json`), whose records it gives of a listing's rows, and the
+JSON lines that hold them; a chooser (`Selector.Machine`), which reads
 that text and shows the fields of a target; linger's targets, whose `targetValid` says which words
 are targets; and linger's import (`I`), which tells what a pane's dismissal leaves and the panes a
 listing shows: a row's fields name its socket; a row's text reads only the keys a listing shows
@@ -4519,9 +4566,8 @@ checkpoint, entry or notification socket, so that a later listing that keeps tha
 the pane; and each attention and state is the status of some observation. -/
 @[expose, reducible]
 def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textChar : Char → Char)
-    (charWidth : Char → Nat) (records : List (List (String × String)) → List Serve.Record)
-    (encodeLines : Array Serve.Record → String) (Sel : Selector.Machine) (T : Target.Targets)
-    (I : Import.Importer V) : Prop :=
+    (charWidth : Char → Nat) (J : Serve.Json) (encodeLines : Array Serve.Record → String)
+    (Sel : Selector.Machine) (T : Target.Targets) (I : Import.Importer V) : Prop :=
   (∀ socketName info, (L.rowFields socketName info).lookup "name" = some socketName) ∧
     (∀ width layout info info',
       (∀ key ∈ Display.Listing.sources, info.lookup key = info'.lookup key) →
@@ -4556,19 +4602,19 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
       (∀ key ∈ Display.Listing.cellSources.getD i [], info.lookup key = info'.lookup key) →
         (L.cells info)[i]? = (L.cells info')[i]?) ∧
     (∀ rows,
-      records rows =
+      J.records rows =
           rows.map
             (fun row =>
               Display.Listing.Record.ofRow
                 (row.map fun field => (field.1.map textChar, field.2.map textChar))) ∧
-        L.porcelain rows = encodeLines (records rows).toArray) ∧
+        L.porcelain rows = encodeLines (J.records rows).toArray) ∧
     (∀ rows,
-      (∀ record ∈ records rows, T.targetValid (Serve.Record.key record) = true) →
-        ((records rows).map Serve.Record.key).Nodup →
+      (∀ record ∈ J.records rows, T.targetValid (Serve.Record.key record) = true) →
+        ((J.records rows).map Serve.Record.key).Nodup →
         ∃ snapshot,
           Sel.parseSnapshot (L.porcelain rows) = .ok snapshot ∧
-            snapshot.candidates = (records rows).map Serve.Record.key ∧
-            ∀ record ∈ records rows,
+            snapshot.candidates = (J.records rows).map Serve.Record.key ∧
+            ∀ record ∈ J.records rows,
               Sel.row snapshot (Serve.Record.key record) = Display.Listing.Record.fields record) ∧
     (∀ (saved later : Session.Records) (pane : Import.Resurrect.Pane)
       (panes : List Import.Resurrect.Pane),

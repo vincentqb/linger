@@ -18,6 +18,8 @@ import all Linger.Display.Proofs.Listing
 import all Linger.Session.Proofs.Session
 -- The proof layer is module-private, so `utf8_eq_utf8EncodeChar` arrives through `import all`.
 import all Terminal.Proofs.Render
+import Linger.App.CoreCode.Json
+import all Linger.App.Proofs.Json
 
 /-! # Clean text: what linger writes to a terminal
 
@@ -29,8 +31,7 @@ public section
 
 namespace Linger.App
 
-variable {V S W F : Type} {L : Display.Listings}
-  {records : List (List (String × String)) → List Serve.Record}
+variable {V S W F : Type} {L : Display.Listings} {J : Serve.Json}
   {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Session.Event → S × List F}
   {infoText : S → List UInt8} {Sel : Selector.Machine} {titleAnsi : String → List UInt8}
@@ -41,7 +42,7 @@ variable {V S W F : Type} {L : Display.Listings}
 listing row's text is printable. -/
 theorem WritesClean.rowText_clean
     (h :
-      WritesClean L records boot load step infoText Sel titleAnsi titleUpdate screenText history
+      WritesClean L J boot load step infoText Sel titleAnsi titleUpdate screenText history
         leaveAnsi)
     (width : Option Nat) (layout : Display.Listing.Layout) (info : List (String × String)) :
     ∀ c ∈ L.rowText width layout info, Display.Printable c := h.1 width layout info
@@ -51,10 +52,10 @@ key and field of the records `serve` and `ls --porcelain` give is printable, so 
 ExactJSON escapes (`ExactJSON.mustEscape`) it holds only the line and paragraph separators. -/
 theorem WritesClean.records_clean
     (h :
-      WritesClean L records boot load step infoText Sel titleAnsi titleUpdate screenText history
+      WritesClean L J boot load step infoText Sel titleAnsi titleUpdate screenText history
         leaveAnsi)
     (rows : List (List (String × String))) (record : Serve.Record) (key : String)
-    (field : Display.Listing.Field) (listed : record ∈ records rows)
+    (field : Display.Listing.Field) (listed : record ∈ J.records rows)
     (held : record[key]? = some field) :
     ∀ c ∈ key.toList ++ field.render.toList,
       Display.Printable c ∧ (ExactJSON.mustEscape c = true → c = '\u2028' ∨ c = '\u2029') :=
@@ -67,7 +68,7 @@ every state a daemon runs, its `info` reply is the UTF-8 of tabs, newlines and p
 characters. -/
 theorem WritesClean.infoText_text
     (h :
-      WritesClean L records boot load step infoText Sel titleAnsi titleUpdate screenText history
+      WritesClean L J boot load step infoText Sel titleAnsi titleUpdate screenText history
         leaveAnsi)
     {o : Session.Origin V} {pre : List Session.Event} {s : S}
     (reached : Session.reach boot load step o pre = some s) :
@@ -140,7 +141,7 @@ theorem writes_clean :
 /-- **linger writes clean text**: its parts meet `WritesClean`, each at every state, the chooser's
 and the daemon's among them. -/
 theorem writes_clean_holds :
-    WritesClean Display.listing Serve.records Session.State.boot Session.Handoff.load Session.step
+    WritesClean Display.listing Serve.json Session.State.boot Session.Handoff.load Session.step
       Session.infoText Selector.impl Terminal.Title.ansi Terminal.Title.update
       Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
   obtain

@@ -2,6 +2,7 @@ module
 
 public import Linger.App.WorldCode.Api
 import Linger.App.CoreCode.Serve
+import Linger.App.CoreCode.Json
 import Linger.App.CoreCode.Base64
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Peer
@@ -192,7 +193,7 @@ private def shows (shown : Api.Shown) (found : Api.Found) (said : Log String) : 
   match shown with
   | .nothing => base
   | .bytes bytes => { base with data? := some (Base64.encode bytes.toList) }
-  | .rows _ rows => { base with records? := some (Serve.records rows) }
+  | .rows _ rows => { base with records? := some (Linger.App.Serve.json.records rows) }
   | .text text => { base with text? := some (Serve.clean text) }
   | .upgraded names => { base with upgraded? := some (names.map Serve.clean) }
 
@@ -261,7 +262,7 @@ private def sampler (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condva
     else
       let reply ← Api.perform env (.list (.every true none))
       if let .rows _ rows := reply.shown then
-        discard <| conn.atomically (stepShared (.sampled (Serve.records rows)))
+        discard <| conn.atomically (stepShared (.sampled (Linger.App.Serve.json.records rows)))
         wake.notifyAll
       next := (← monotonicMs) + sampleMs
 
@@ -780,7 +781,7 @@ private def answer (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar
         discard <| stepShared (.answered asker reply.found members)
         if let .stream id := asker then
           if let .rows _ rows := reply.shown then
-            discard <| stepShared (.opened id (Serve.records rows))
+            discard <| stepShared (.opened id (Linger.App.Serve.json.records rows))
           let s ← get
           if !s.sampling && s.state.subscription == some id then
             set { s with sampling := true }

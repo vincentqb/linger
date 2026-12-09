@@ -943,15 +943,15 @@ for tie in \
   printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "listing or prompt bypassed its shared policy: $tie"
 done
-# `serve` sends a listing's records as `Serve.records` gives them, the records `ls --porcelain`
+# `serve` sends a listing's records as `Serve.json` gives them, the records `ls --porcelain`
 # prints and the chooser reads back (`listing_exact`), in a result and in every sample.
 serve_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Serve.lean)"
 for tie in \
-  '[|] [.]rows _ rows => [{] base with records[?] := some [(]Serve[.]records rows[)] [}]' \
-  'discard <[|] stepShared [(][.]opened id [(]Serve[.]records rows[)][)]' \
-  'discard <[|] conn[.]atomically [(]stepShared [(][.]sampled [(]Serve[.]records rows[)][)][)]'; do
+  '[|] [.]rows _ rows => [{] base with records[?] := some [(]Linger[.]App[.]Serve[.]json[.]records rows[)] [}]' \
+  'discard <[|] stepShared [(][.]opened id [(]Linger[.]App[.]Serve[.]json[.]records rows[)][)]' \
+  'discard <[|] conn[.]atomically [(]stepShared [(][.]sampled [(]Linger[.]App[.]Serve[.]json[.]records rows[)][)][)]'; do
   printf '%s\n' "$serve_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
-    || fail "serve sends a listing's records other than as Serve.records gives them: $tie"
+    || fail "serve sends a listing's records other than as Serve.json gives them: $tie"
 done
 # A watch's look is the screen its mirror renders and the rows that left it, each through the one
 # renderer `capture` uses (`subscriptions_exact`), and a watch attaches, read-only, only over the
@@ -1424,6 +1424,11 @@ ip_imports="$(module_imports '*.lean' ':!*/WorldCode/Checks.lean' | awk -F: "$IM
 # headlines state, `Linger.App.client`, and none by the name the bundle is built of.
 ! code_grep '(^|[^[:alnum:]_])(Wait[.](heldNameMs|decide)|Kill[.]decide|Recovery[.](decide|visit)|Capture[.](plan|phases|shows)|Handover[.]plan)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of linger's client by its name: call it through Linger.App.client, the client the headlines state"
+# The runtime calls serve's JSON through `Serve.json`, by no part's name, nor, in serve's executor,
+# whose namespace reaches three parts bare, by a bare one.
+{ ! code_grep '(^|[^[:alnum:]_])(Serve[.](readLine|result|records)|Method[.]reader|Call[.]request[?])([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  && ! code_grep '([(]|:=|<[|]|[|]>|←)[[:space:]]*(readLine|result|records)[[:space:]]+[[:alnum:]_(]' 'Linger/App/WorldCode/Serve.lean'; } \
+  || fail "a runtime shell calls a part of serve's JSON by its name: call it through Linger.App.Serve.json"
 
 # The cursor proofs describe pure values. These ties keep the runtime on the
 # captured snapshot, bounded advances and shared byte allowance. The delivery

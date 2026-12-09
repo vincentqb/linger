@@ -59,7 +59,7 @@ namespace Linger.App.Suites.Serve
 
 open Verify.Harness
 open Os.Shell
-open Linger.App.Serve
+open Linger.App.Serve hiding Json
 
 /-- A `linger serve` child: its process, the handle of its standard input while the suite holds it
 open, the lines it wrote so far, and whether its output ended. -/

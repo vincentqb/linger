@@ -2,7 +2,7 @@ module
 
 public import Linger.App.CoreSpec
 public import Linger.App.CoreCode.Cli
-public import Linger.App.CoreCode.Serve
+public import Linger.App.CoreCode.Json
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Target.CoreCode.Remote
 public import Linger.Display.CoreCode.Listing
@@ -81,6 +81,7 @@ import all Terminal.Proofs.Render.Scrollback
 import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
+import all Linger.App.Proofs.Json
 
 /-! # Part 2 of `Challenge.lean`, authority and attribution: the proofs of its headline theorems and their kills
 
@@ -662,18 +663,18 @@ theorem render_table_head (members : List (String × ExactJSON.Value)) :
 
 theorem listing_exact :
     App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-      App.Serve.records ExactJSON.encodeLines Selector.impl Target.impl Import.impl := App.listing_exact_holds
+      App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := App.listing_exact_holds
 
 theorem listing_exact_rejects_reply :
     ¬App.ListingExact (Display.Listings.asReplied Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl
         Import.impl := fun h =>
   absurd (h.1 "s" []) (by simp [Display.Listings.asReplied])
 
 theorem listing_exact_rejects_every_field :
     ¬App.ListingExact (Display.Listings.everyField Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl
         Import.impl := by
   intro h
@@ -683,7 +684,7 @@ theorem listing_exact_rejects_every_field :
 
 theorem listing_exact_rejects_described :
     ¬App.ListingExact (Display.Listings.described Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl
         Import.impl := by
   intro h
@@ -693,7 +694,7 @@ theorem listing_exact_rejects_described :
 theorem listing_exact_rejects_overflow :
     ¬App.ListingExact
         (Display.Listings.overflowing Display.status Terminal.Render.textChar Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl
         Import.impl := by
   intro h
@@ -702,7 +703,7 @@ theorem listing_exact_rejects_overflow :
 
 theorem listing_exact_rejects_join :
     ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl
         Import.impl := by
   intro h
@@ -711,7 +712,7 @@ theorem listing_exact_rejects_join :
 
 theorem listing_exact_rejects_all :
     ¬App.ListingExact (Display.Listings.oneCell Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl
         Import.impl := by
   intro h
@@ -720,7 +721,7 @@ theorem listing_exact_rejects_all :
 
 theorem listing_exact_rejects_tsv :
     ¬App.ListingExact (Display.Listings.tsv Display.listing) Display.status Terminal.Render.textChar
-        Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+        Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   intro h
   -- a session `a`'s porcelain opens with `{`, where the tab-separated block opens with `name`
   have same :=
@@ -735,11 +736,11 @@ theorem listing_exact_rejects_tsv :
     rw [App.Serve.toValue_record, App.Serve.Record.json]
     exact render_table_head _
   have lines :
-    ((App.Serve.records [[("name", "a")]]).toArray.map ExactJSON.toValue).toList =
+    ((App.Serve.json.records [[("name", "a")]]).toArray.map ExactJSON.toValue).toList =
       [ExactJSON.toValue
           (Listing.Record.ofRow
             [("name".map Terminal.Render.textChar, "a".map Terminal.Render.textChar)])] := by
-    simp only [Array.toList_map]
+    simp only [Array.toList_map, App.Serve.json_records]
     rfl
   rw [ExactJSON.encodeLines_eq, ExactJSON.renderLines_eq, lines] at same
   simp only [List.map_cons, List.map_nil, String.join_cons, String.join_nil, String.append_empty,
@@ -748,20 +749,21 @@ theorem listing_exact_rejects_tsv :
 
 theorem listing_exact_rejects_own :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.records ExactJSON.encodeLines (Selector.Machine.ownList Selector.impl)
+        App.Serve.json ExactJSON.encodeLines (Selector.Machine.ownList Selector.impl)
         Target.impl Import.impl := by
   intro h
   -- a chooser that read a list of its own would show a session `mine` where the listing shows none
   obtain ⟨snapshot, read, names, -⟩ :=
-    h.2.2.2.2.2.2.2.1 [] (by simp [App.Serve.records, Linger.Display.Listing.records])
-      (by simp [App.Serve.records, Linger.Display.Listing.records])
+    h.2.2.2.2.2.2.2.1 []
+      (by simp [App.Serve.json_records, App.Serve.records, Linger.Display.Listing.records])
+      (by simp [App.Serve.json_records, App.Serve.records, Linger.Display.Listing.records])
   simp only [Selector.Machine.ownList, Selector.Picker.ownList, Except.ok.injEq] at read
   subst read
-  simp [App.Serve.records, Linger.Display.Listing.records] at names
+  simp [App.Serve.json_records, App.Serve.records, Linger.Display.Listing.records] at names
 
 theorem listing_exact_rejects_memory :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.records ExactJSON.encodeLines Selector.impl Target.impl
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.recordsNothing Import.impl) := by
   intro h
   have :=
@@ -774,7 +776,7 @@ theorem listing_exact_rejects_memory :
 
 theorem listing_exact_rejects_single :
     ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl
         Import.impl := by
   intro h

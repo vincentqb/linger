@@ -8,6 +8,8 @@ import Terminal.CoreCode.Mediation
 import all Linger.App.Proofs.Cli
 import all Linger.App.Proofs.Method
 import all Linger.App.Proofs.Serve
+import Linger.App.CoreCode.Json
+import all Linger.App.Proofs.Json
 
 /-! # `serve` speaks JSON-RPC 2.0
 
@@ -22,41 +24,32 @@ public section
 namespace Linger.App.Serve
 
 open ExactJSON (Value FromValue)
-variable {σ : Type} {reader : FromValue Method}
-  {readLine : ByteArray → Except ExactJSON.ReadError Value}
-  {valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value} {init : σ} {phase : σ → Phase}
-  {subscription : σ → Option Id} {watching : σ → Id → Option Watch}
-  {step : σ → Event → σ × List Effect} {result : Api.Found → Shows → Value} {versionNumber : String}
-  {C : Cli}
+variable {σ : Type} {J : Json} {valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value}
+  {init : σ} {phase : σ → Phase} {subscription : σ → Option Id} {watching : σ → Id → Option Watch}
+  {step : σ → Event → σ × List Effect} {versionNumber : String} {C : Cli}
 
 /-- **`methods_read`, which `serve_is_jsonrpc` replaced**: of any connection that speaks JSON-RPC,
 the reader of methods is lawful. -/
 theorem IsJsonRpc.methods_read
-    (h :
-      IsJsonRpc reader readLine valueRead init phase subscription watching step result versionNumber
-        C) :
-    @ExactJSON.LawfulValue Method ⟨Method.json⟩ reader := h.1
+    (h : IsJsonRpc J valueRead init phase subscription watching step versionNumber C) :
+    @ExactJSON.LawfulValue Method ⟨Method.json⟩ J.reader := h.1
 
 /-- **`serve_reads_any_spelling`, which `serve_is_jsonrpc` replaced**: of any connection that speaks
 JSON-RPC, a line reads as JSON's reader of any spelling reads it, nested at most `Listing.depth`
 deep. -/
 theorem IsJsonRpc.serve_reads_any_spelling
-    (h :
-      IsJsonRpc reader readLine valueRead init phase subscription watching step result versionNumber
-        C)
-    (bytes : ByteArray) : readLine bytes = valueRead Linger.Display.Listing.depth bytes :=
+    (h : IsJsonRpc J valueRead init phase subscription watching step versionNumber C)
+    (bytes : ByteArray) : J.readLine bytes = valueRead Linger.Display.Listing.depth bytes :=
   congrFun h.2.1 bytes
 
 /-- **`serve_refuses_unread`, which `serve_is_jsonrpc` replaced**: of any connection that speaks
 JSON-RPC, at every state it holds, a line that holds no call it reads gets the response JSON-RPC
 gives it and changes nothing. -/
 theorem IsJsonRpc.serve_refuses_unread
-    (h :
-      IsJsonRpc reader readLine valueRead init phase subscription watching step result versionNumber
-        C)
-    (evs : List Event) (read : Except ExactJSON.ReadError Value) (none : Calls reader read = []) :
+    (h : IsJsonRpc J valueRead init phase subscription watching step versionNumber C)
+    (evs : List Event) (read : Except ExactJSON.ReadError Value) (none : Calls J.reader read = []) :
     step (reach init step evs) (.received read) =
-      (reach init step evs, (respondIn reader read []).toList.map Effect.respond) :=
+      (reach init step evs, (respondIn J.reader read []).toList.map Effect.respond) :=
   h.2.2.1 evs read none
 
 /-- **`serve_responds`, which `serve_is_jsonrpc` replaced**: of any connection that speaks JSON-RPC,
@@ -64,9 +57,7 @@ at every state it holds, a line that opens no subscription gets, once the reques
 answered, the response JSON-RPC gives it with an answer for each of its calls, the results of those
 requests among them. -/
 theorem IsJsonRpc.serve_responds
-    (h :
-      IsJsonRpc reader readLine valueRead init phase subscription watching step result versionNumber
-        C)
+    (h : IsJsonRpc J valueRead init phase subscription watching step versionNumber C)
     (evs : List Event) (read : Except ExactJSON.ReadError Value) (results : Nat → Api.Found × Shows)
     (order : List Nat)
     (asks :
@@ -75,23 +66,22 @@ theorem IsJsonRpc.serve_responds
           (step (reach init step evs) (.received read)).2)
     (answering : order.Perm (tickets (step (reach init step evs) (.received read)).2)) :
     ∃ answers : List (Except ExactJSON.RPC.Error Value),
-      answers.length = (Calls reader read).length ∧
+      answers.length = (Calls J.reader read).length ∧
         ((tickets (step (reach init step evs) (.received read)).2).map fun ticket =>
-              (.ok (result (results ticket).1 (results ticket).2) :
+              (.ok (J.result (results ticket).1 (results ticket).2) :
                 Except ExactJSON.RPC.Error Value)).Sublist
           answers ∧
         Responses step (reach init step evs) read results order =
-          (respondIn reader read answers).toList := h.2.2.2.1 evs read results order asks answering
+          (respondIn J.reader read answers).toList :=
+  h.2.2.2.1 evs read results order asks answering
 
 /-- **`serve_negotiated`, which `serve_is_jsonrpc` replaced**: of any connection that speaks
 JSON-RPC, at every state it holds, it negotiates before it acts and notifies only subscriptions
 open. -/
 theorem IsJsonRpc.serve_negotiated
-    (h :
-      IsJsonRpc reader readLine valueRead init phase subscription watching step result versionNumber
-        C)
+    (h : IsJsonRpc J valueRead init phase subscription watching step versionNumber C)
     (evs : List Event) (ev : Event) :
-    Negotiated reader init phase subscription watching step (reach init step evs) ev :=
+    Negotiated J.reader init phase subscription watching step (reach init step evs) ev :=
   h.2.2.2.2.1 evs ev
 
 /-- **`version_one_source`, which `cli_one_meaning` and `serve_is_jsonrpc` replaced**: of any
@@ -100,9 +90,7 @@ the same command line's build, the version line names linger's version, this bui
 version `serve` speaks, and at every state the connection holds before its handshake, `initialize`,
 in a version it speaks and with a clean client name, gets the welcome that names them. -/
 theorem IsJsonRpc.version_one_source (meaning : CliOneMeaning C versionNumber)
-    (h :
-      IsJsonRpc reader readLine valueRead init phase subscription watching step result versionNumber
-        C)
+    (h : IsJsonRpc J valueRead init phase subscription watching step versionNumber C)
     (evs : List Event) (id : Id) (asked : Initialize) (fresh : phase (reach init step evs) = .fresh)
     (spoken : asked.protocolVersion ∈ versions) (named : ClientName asked.clientInfo.name) :
     C.versionLine =
@@ -122,9 +110,9 @@ namespace Linger.App.Serve
 
 /-- linger's `serve` speaks JSON-RPC 2.0. -/
 theorem is_jsonrpc_holds :
-    IsJsonRpc Method.reader readLine ExactJSON.Value.read State.init State.phase State.subscription
-      State.watching step result Terminal.Mediation.versionNumber cli := by
-  rw [IsJsonRpc, cli_build]
+    IsJsonRpc json ExactJSON.Value.read State.init State.phase State.subscription State.watching
+      step Terminal.Mediation.versionNumber cli := by
+  rw [IsJsonRpc, cli_build, json_reader, json_readLine, json_result]
   exact
     ⟨Method.reader_lawful, funext readLine_eq, fun _ => refuses_unread _, fun _ => responds _,
       fun _ => negotiated _, fun _ => step_initialize _⟩

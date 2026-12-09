@@ -2,6 +2,7 @@ module
 
 public import Linger.App.CoreCode.Cli
 public import Linger.App.CoreCode.Serve
+public import Linger.App.CoreCode.Json
 public import Linger.App.CoreCode.Codec
 public import Linger.App.CoreCode.Peer
 public import Linger.Session.CoreSpec
@@ -69,6 +70,7 @@ import all Terminal.Proofs.Render.Scrollback
 import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
+import all Linger.App.Proofs.Json
 
 /-! # Part 3 of `Challenge.lean`, exactness: the proofs of its headline theorems and their kills
 
@@ -127,18 +129,16 @@ theorem cli_one_meaning_rejects_hardcoded :
   exact App.Commands.hardcoded_ne h.2.2.2.2.2.2.2.2.2
 
 theorem one_request :
-    App.Serve.OneRequest App.Serve.Call.request? App.cli
-      App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+    App.Serve.OneRequest App.Serve.json App.cli App.Serve.State.init App.Serve.State.phase
       App.Serve.State.client App.Serve.step App.Serve.Remote.call App.Serve.Remote.heard
       App.Serve.Remote.found App.Serve.Remote.said App.Serve.Remote.rows Target.impl :=
   App.Serve.one_request_holds
 
 theorem one_request_rejects_crossed :
-    ¬App.Serve.OneRequest (fun (call : App.Serve.Call) => App.Serve.Call.request? call.crossed)
-        App.cli App.Serve.result App.Serve.Method.reader
-        App.Serve.State.init App.Serve.State.phase App.Serve.State.client App.Serve.step
-        App.Serve.Remote.call App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said
-        App.Serve.Remote.rows Target.impl := by
+    ¬App.Serve.OneRequest (App.Serve.Json.crossedCalls App.Serve.json) App.cli App.Serve.State.init
+        App.Serve.State.phase App.Serve.State.client App.Serve.step App.Serve.Remote.call
+        App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said App.Serve.Remote.rows
+        Target.impl := by
   intro h
   -- `session/detach x` would take `kill x`'s request
   have killed : App.Serve.Call.request? (.kill ⟨"x"⟩) = .ok (.kill "x", []) :=
@@ -148,20 +148,18 @@ theorem one_request_rejects_crossed :
   decide
 
 theorem one_request_rejects_outside :
-    ¬App.Serve.OneRequest App.Serve.Call.request? App.cli
-        (fun (_ : App.Api.Found) (shows : App.Serve.Shows) =>
-          App.Serve.Result.json { toShows := shows, answer := "done", code := 0 })
-        App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase App.Serve.State.client
-        App.Serve.step App.Serve.Remote.call App.Serve.Remote.heard App.Serve.Remote.found
-        App.Serve.Remote.said App.Serve.Remote.rows Target.impl := by
+    ¬App.Serve.OneRequest (App.Serve.Json.outside App.Serve.json) App.cli App.Serve.State.init
+        App.Serve.State.phase App.Serve.State.client App.Serve.step App.Serve.Remote.call
+        App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said App.Serve.Remote.rows
+        Target.impl := by
   intro h
   -- a request that found no session would answer that it did what was asked
   have := h.2.2.1 .missing {}
-  simp [App.Serve.Result.json, App.Serve.answerName, App.Api.answer, App.Api.Found.answer] at this
+  simp [App.Serve.Json.outside, App.Serve.Result.json, App.Serve.answerName, App.Api.answer,
+    App.Api.Found.answer] at this
 
 theorem one_request_rejects_cli :
-    ¬App.Serve.OneRequest App.Serve.Call.request? App.cli
-        App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.State.init App.Serve.State.phase
         App.Serve.State.client (App.Serve.asCli App.Serve.step) App.Serve.Remote.call
         App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said App.Serve.Remote.rows
         Target.impl := by
@@ -179,8 +177,7 @@ theorem one_request_rejects_cli :
   simp [App.Serve.State.client] at k
 
 theorem one_request_rejects_unshaken :
-    ¬App.Serve.OneRequest App.Serve.Call.request? App.cli
-        App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.State.init App.Serve.State.phase
         App.Serve.State.client App.Serve.step App.Serve.Remote.call App.Serve.Remote.unshaken
         App.Serve.Remote.found App.Serve.Remote.said App.Serve.Remote.rows Target.impl := by
   intro h
@@ -203,8 +200,7 @@ theorem one_request_rejects_unshaken :
     List.lookup] at found
 
 theorem one_request_rejects_remote_crossed :
-    ¬App.Serve.OneRequest App.Serve.Call.request? App.cli
-        App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.State.init App.Serve.State.phase
         App.Serve.State.client App.Serve.step
         (fun (request : App.Api.Request) (name : String) (input : List UInt8) =>
           App.Serve.Remote.call (if request.op = .detach then .kill name else request) name input)
@@ -214,15 +210,15 @@ theorem one_request_rejects_remote_crossed :
   -- a call that crosses `detach` to `kill` has the host kill the session it was to detach
   have crossed := (h.2.2.2.2.1 (.detach "x") "x" [] [] 0 .done {} "far").1
   simp only [App.Api.Request.op, ↓reduceIte] at crossed
-  rw [App.Serve.Remote.call_performed] at crossed
+  rw [App.Serve.json_request?, App.Serve.json_reader, App.Serve.Remote.call_performed] at crossed
   simp [App.Serve.Remote.asked] at crossed
 
 theorem serve_is_jsonrpc :
-    App.Serve.IsJsonRpc App.Serve.Method.reader App.Serve.readLine ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching App.Serve.step App.Serve.result Terminal.Mediation.versionNumber App.cli :=
+    App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching App.Serve.step Terminal.Mediation.versionNumber App.cli :=
   App.Serve.is_jsonrpc_holds
 
 theorem serve_is_jsonrpc_rejects_crossed :
-    ¬App.Serve.IsJsonRpc (App.Serve.Method.crossed App.Serve.Method.reader) App.Serve.readLine ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching App.Serve.step App.Serve.result Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.crossedMethods App.Serve.json) ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching App.Serve.step Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a reader that crosses `session/detach x` to `session/kill x` does not read detach's object as
   -- detach
@@ -252,16 +248,19 @@ theorem serve_is_jsonrpc_rejects_crossed :
   cases own
 
 theorem serve_is_jsonrpc_rejects_strict :
-    ¬App.Serve.IsJsonRpc App.Serve.Method.reader (fun (bytes : ByteArray) => ExactJSON.Value.readCanonical Listing.depth bytes) ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching App.Serve.step App.Serve.result Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.strict App.Serve.json) ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching App.Serve.step Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- ` 1`, a space before the integer 1, is JSON that is not canonical: a strict reader refuses it
-  have spelled := congrFun h.2.1 " 1".toUTF8
+  have spelled :
+      ExactJSON.Value.readCanonical Listing.depth " 1".toUTF8 =
+        ExactJSON.Value.read Listing.depth " 1".toUTF8 :=
+    congrFun h.2.1 " 1".toUTF8
   have strict := App.Serve.readCanonical_spaced_one
   rw [spelled, App.Serve.read_spaced_one] at strict
   cases strict
 
 theorem serve_is_jsonrpc_rejects_dataless :
-    ¬App.Serve.IsJsonRpc App.Serve.Method.reader App.Serve.readLine ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.dataless App.Serve.step) App.Serve.result Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.dataless App.Serve.step) Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a text that is no JSON gets the parse error with its data, where reading stopped and why
   have := h.2.2.1 [] (.error ⟨0, "x"⟩) (App.Serve.Calls_error _ _)
@@ -271,7 +270,7 @@ theorem serve_is_jsonrpc_rejects_dataless :
     ExactJSON.RPC.parseError] at this
 
 theorem serve_is_jsonrpc_rejects_one_by_one :
-    ¬App.Serve.IsJsonRpc App.Serve.Method.reader App.Serve.readLine ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.oneByOne App.Serve.step) App.Serve.result Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.oneByOne App.Serve.step) Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a batch of two values that are no requests gets one array of two errors, where answering
   -- each as a line of its own writes two responses
@@ -314,7 +313,7 @@ theorem serve_is_jsonrpc_rejects_one_by_one :
   omega
 
 theorem serve_is_jsonrpc_rejects_eager :
-    ¬App.Serve.IsJsonRpc App.Serve.Method.reader App.Serve.readLine ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.eager App.Serve.step) App.Serve.result Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.eager App.Serve.step) Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a fresh connection would answer `sessions/list` before its handshake
   have heard :=
@@ -329,7 +328,7 @@ theorem serve_is_jsonrpc_rejects_eager :
     App.Serve.Welcome.json] at this
 
 theorem serve_is_jsonrpc_rejects_chatty :
-    ¬App.Serve.IsJsonRpc App.Serve.Method.reader App.Serve.readLine ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.chatty App.Serve.step) App.Serve.result Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.chatty App.Serve.step) Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a connection with no subscription open would notify when its writer is free
   have heard := h.2.2.2.2.1 [] .writable
@@ -347,7 +346,7 @@ theorem subscriptions_exact :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
@@ -364,7 +363,7 @@ theorem subscriptions_exact_rejects_untrimmed :
       (App.Serve.Screen.untrimmed (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow))
       App.Serve.Line.of App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
       App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
-      App.Serve.result App.cli App.Serve.paint Session.wire.feed
+      App.Serve.json App.cli App.Serve.paint Session.wire.feed
       App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys
       Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.Table.row
       App.Serve.Table.render App.Serve.Table.changes App.Serve.Table.Peer.start
@@ -383,7 +382,7 @@ theorem subscriptions_exact_rejects_uncounted :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching (App.Serve.uncounted App.Serve.step) App.Serve.result App.cli App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.State.watching (App.Serve.uncounted App.Serve.step) App.Serve.json App.cli App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -411,7 +410,7 @@ theorem subscriptions_exact_rejects_unpainted :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching (App.Serve.unpainted App.Serve.State.watching App.Serve.step)
-      App.Serve.result App.cli App.Serve.paint Session.wire.feed
+      App.Serve.json App.cli App.Serve.paint Session.wire.feed
       App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys
       Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.Table.row
       App.Serve.Table.render App.Serve.Table.changes App.Serve.Table.Peer.start
@@ -449,7 +448,7 @@ theorem subscriptions_exact_rejects_unframed :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.unframed Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
@@ -482,7 +481,7 @@ theorem subscriptions_exact_rejects_done_anyway :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result (App.Cli.doneAnyway App.cli)
+      App.Serve.State.watching App.Serve.step App.Serve.json (App.Cli.doneAnyway App.cli)
       App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
@@ -510,7 +509,7 @@ theorem subscriptions_exact_rejects_every_line :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.paint Session.wire.feed App.Serve.Screen.everyLine App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
@@ -533,7 +532,7 @@ theorem subscriptions_exact_rejects_first_change :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.paint Session.wire.feed App.Serve.Screen.firstChange App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
@@ -560,7 +559,7 @@ theorem subscriptions_exact_rejects_chatty :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching (App.Serve.chatty App.Serve.step) App.Serve.result App.cli App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.State.watching (App.Serve.chatty App.Serve.step) App.Serve.json App.cli App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -582,7 +581,7 @@ theorem subscriptions_exact_rejects_queued :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching (App.Serve.queued App.Serve.step) App.Serve.result App.cli App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.State.watching (App.Serve.queued App.Serve.step) App.Serve.json App.cli App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -605,7 +604,7 @@ theorem subscriptions_exact_rejects_keep_all :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.keepAll
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
@@ -623,7 +622,7 @@ theorem subscriptions_exact_rejects_undecoded :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.undecoded App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
@@ -639,7 +638,7 @@ theorem subscriptions_exact_rejects_unmarked :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.unmarked App.Serve.Table.render
@@ -656,7 +655,7 @@ theorem subscriptions_exact_rejects_spelled_shadow :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.spelledShadow App.Serve.Table.render
@@ -673,7 +672,7 @@ theorem subscriptions_exact_rejects_every_row :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.everyRow
@@ -692,7 +691,7 @@ theorem subscriptions_exact_rejects_first_row :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.firstRow
@@ -711,7 +710,7 @@ theorem subscriptions_exact_rejects_kept_rows :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.keepsRows
@@ -730,7 +729,7 @@ theorem subscriptions_exact_rejects_gridless :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching (App.Serve.Table.gridless App.Serve.step) App.Serve.result
+      App.Serve.State.watching (App.Serve.Table.gridless App.Serve.step) App.Serve.json
       App.cli App.Serve.paint Session.wire.feed App.Serve.Screen.changes
       App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
@@ -752,7 +751,7 @@ theorem subscriptions_exact_rejects_unrelayed :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching (App.Serve.unrelayed App.Serve.step) App.Serve.result App.cli App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.State.watching (App.Serve.unrelayed App.Serve.step) App.Serve.json App.cli App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -774,7 +773,7 @@ theorem subscriptions_exact_rejects_types_always :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching (App.Serve.typesAlways App.Serve.step) App.Serve.result
+      App.Serve.State.watching (App.Serve.typesAlways App.Serve.step) App.Serve.json
       App.cli App.Serve.paint Session.wire.feed App.Serve.Screen.changes
       App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
@@ -798,7 +797,7 @@ theorem subscriptions_exact_rejects_frames_first :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
@@ -816,7 +815,7 @@ theorem subscriptions_exact_rejects_typist :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
@@ -834,7 +833,7 @@ theorem subscriptions_exact_rejects_eager :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
@@ -852,7 +851,7 @@ theorem subscriptions_exact_rejects_late_parser :
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.result App.cli
+      App.Serve.State.watching App.Serve.step App.Serve.json App.cli
       App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
