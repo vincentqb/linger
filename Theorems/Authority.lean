@@ -97,7 +97,7 @@ theorem fields_from_owners (reportedFg seenFg : UInt32 → Option Foreground)
     (foreground : Pty.Foreground reportedFg seenFg) (reportedEcho setEcho : UInt32 → Option Bool)
     (echo : Pty.Echo reportedEcho setEcho)
     (received : Nat → List (List UInt8) → List (List UInt8)) (whole : Os.Dgram.Whole received) :
-    App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   App.fields_from_owners_holds foreground echo whole
 
 theorem fields_from_owners_rejects_named_twice :
@@ -107,7 +107,7 @@ theorem fields_from_owners_rejects_named_twice :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.Fields.namedTwice State.boot Handoff.load Session.step State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.Fields.namedTwice State.boot Handoff.load Session.step State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a table that names `status` twice lists one of the keys a listing reads under no row
   intro h
   have := (App.FieldsFromOwners.quiet h).2.1 "status" (by decide)
@@ -121,7 +121,7 @@ theorem fields_from_owners_rejects_reset :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load (fun (s : State) (_ : Event) => (State.boot s.terminal [] [], ([] : List (Effect Replay.Plan)))) State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load (fun (s : State) (_ : Event) => (State.boot s.terminal [] [], ([] : List (Effect Replay.Plan)))) State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a transition that boots afresh at every event loses the fields the session started with
   intro h
   obtain ⟨-, -, -, -, labelled, -⟩ :=
@@ -142,7 +142,7 @@ theorem fields_from_owners_rejects_reboot :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load (fun (_ : State) (_ : Event) => (State.boot (Vt.Vt.init 1 1) [] [], ([] : List (Effect Replay.Plan)))) State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load (fun (_ : State) (_ : Event) => (State.boot (Vt.Vt.init 1 1) [] [], ([] : List (Effect Replay.Plan)))) State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a transition that boots afresh at every event loses the metadata the record began with
   intro h
   obtain ⟨rest, named⟩ := (App.FieldsFromOwners.quiet h).2.2.2.2.2.1 (Vt.Vt.init 1 1) [] [("name", "a")] [.tick 0]
@@ -164,7 +164,7 @@ theorem fields_from_owners_rejects_rung :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load (fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load (fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a session that rings the bell on a client's read asks, with no output and no look
   intro h
   rcases
@@ -184,7 +184,7 @@ theorem fields_from_owners_rejects_output :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load (Session.outputNotifies Session.step) State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load (Session.outputNotifies Session.step) State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a session that reads its program's output as notifications is ready once it prints `READY=1`
   intro h
   have :=
@@ -200,7 +200,7 @@ theorem fields_from_owners_rejects_forgotten :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load (Session.forgetsProgress Session.step) State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load (Session.forgetsProgress Session.step) State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- an error the program never removed is lost at its next output
   intro h
   have reached :
@@ -229,7 +229,7 @@ theorem fields_from_owners_rejects_rewritten :
                       (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
                       Session.step)
                     State.fieldList Session.infoFields State.owned State.seen State.terminal
-                    State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed
+                    State.scanner State.roster State.client? Session.wire.feed Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a client's bytes, as an attach sends, would make the session's starter `attach`
   intro h
@@ -247,7 +247,7 @@ theorem fields_from_owners_rejects_unreported :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList (fun (_ : State) => ([] : List (String × String))) State.owned State.seen State.terminal State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList (fun (_ : State) => ([] : List (String × String))) State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a report that leaves the foreground out
   intro h
   have shell : Foreground := ⟨1, ["sh"], "/"⟩
@@ -266,7 +266,7 @@ theorem fields_from_owners_rejects_counted :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList (fun (s : State) => [("title", toString s.roster.length)]) State.owned State.seen State.terminal State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList (fun (s : State) => [("title", toString s.roster.length)]) State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a title read from the clients changes with a connection, which no source of it is
   intro h
   have owned :
@@ -288,7 +288,7 @@ theorem fields_from_owners_rejects_window :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList Session.infoFields State.owned (Seen.windowed Session.infoFields State.seen) State.terminal State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList Session.infoFields State.owned (Seen.windowed Session.infoFields State.seen) State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a program that wrote a moment ago, and declared nothing, reads working by the window
   intro h
   have reached :
@@ -308,7 +308,7 @@ theorem fields_from_owners_rejects_error_working :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList Session.infoFields State.owned (Seen.errorWorks State.seen) State.terminal State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList Session.infoFields State.owned (Seen.errorWorks State.seen) State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- an error read as progress under way is not the error the program declared
   intro h
   exact Session.errorWorks_declaredError
@@ -322,7 +322,7 @@ theorem fields_from_owners_rejects_pause_working :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList Session.infoFields State.owned (Seen.pauseWorks State.seen) State.terminal State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList Session.infoFields State.owned (Seen.pauseWorks State.seen) State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a pause read as progress under way is not the pause the program declared
   intro h
   exact Session.pauseWorks_declaredPause
@@ -336,7 +336,7 @@ theorem fields_from_owners_rejects_any_output :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList Session.infoFields State.owned (Seen.anyOutput Session.infoFields State.seen) State.terminal State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList Session.infoFields State.owned (Seen.anyOutput Session.infoFields State.seen) State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- output that adds no line to the history, here none at all, is unseen by any output
   intro h
   have :=
@@ -353,17 +353,17 @@ theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Na
                 (Session.step s (.bytes id chunk)).2.all (Effect.only id)) &&
               (s.client? id).all
                 (fun c =>
-                  !Unknown.only Wire.Decoder.feed c chunk ||
+                  !Unknown.only Session.wire.feed c chunk ||
                     (Session.step s (.bytes id chunk)).2 ==
-                      Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                      Unknown.refusals Session.wire.feed c id chunk) &&
               ((Session.step s ev).1.client? id).map Rights.of ==
-                Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
+                Rights.after Session.wire.feed s.client? s.roster.length ev id &&
               (Session.step s ev).2.filterMap Effect.ptySize ==
-                Size.owed Wire.Decoder.feed s.client? s.roster
+                Size.owed Session.wire.feed s.client? s.roster
                   (s.terminal.colCount, s.terminal.rowCount) ev &&
               ((Session.step s (.bytes id chunk)).1.terminal.colCount,
                   (Session.step s (.bytes id chunk)).1.terminal.rowCount) ==
-                Size.after Wire.Decoder.feed s.client? s.roster
+                Size.after Session.wire.feed s.client? s.roster
                   (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
         true ∧
       (Session.reach State.boot Handoff.load Session.step o (pre ++ [.bytes id chunk])).map
@@ -372,7 +372,7 @@ theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Na
           (fun s =>
             bif
                 Rights.inert (s.client? id) ||
-                  (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+                  (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
               s.terminal
             else (Session.step s (.bytes id chunk)).1.terminal) :=
   Session.writers_only_holds Handoff.load (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.2.1)
@@ -387,18 +387,18 @@ theorem writers_only_rejects_kept :
                       (Effect.only id)) &&
                   (s.client? id).all
                     (fun c =>
-                      !Unknown.only Wire.Decoder.feed c chunk ||
+                      !Unknown.only Session.wire.feed c chunk ||
                         ((Session.keepsInput Session.step) s (.bytes id chunk)).2 ==
-                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                          Unknown.refusals Session.wire.feed c id chunk) &&
                   (((Session.keepsInput Session.step) s ev).1.client? id).map Rights.of ==
-                    Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
+                    Rights.after Session.wire.feed s.client? s.roster.length ev id &&
                   ((Session.keepsInput Session.step) s ev).2.filterMap Effect.ptySize ==
-                    Size.owed Wire.Decoder.feed s.client? s.roster
+                    Size.owed Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) ev &&
                   (((Session.keepsInput Session.step) s (.bytes id chunk)).1.terminal.colCount,
                       ((Session.keepsInput Session.step) s
                           (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Wire.Decoder.feed s.client? s.roster
+                    Size.after Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
             true ∧
           (Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o
@@ -408,7 +408,7 @@ theorem writers_only_rejects_kept :
               (fun s =>
                 bif
                     Rights.inert (s.client? id) ||
-                      (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+                      (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
                   s.terminal
                 else ((Session.keepsInput Session.step) s (.bytes id chunk)).1.terminal) := by
   -- a connection the session holds no record of sends `A`: the wrong step shows it
@@ -421,46 +421,46 @@ theorem writers_only_rejects_kept :
 
 theorem writers_only_rejects_watched :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
-        (Session.reach State.boot Handoff.load (Session.watcherSizes Wire.Decoder.feed Session.step)
+        (Session.reach State.boot Handoff.load (Session.watcherSizes Session.wire.feed Session.step)
                   o pre).all
               (fun s =>
                 (!Rights.inert (s.client? id) ||
-                    ((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                    ((Session.watcherSizes Session.wire.feed Session.step) s
                           (.bytes id chunk)).2.all
                       (Effect.only id)) &&
                   (s.client? id).all
                     (fun c =>
-                      !Unknown.only Wire.Decoder.feed c chunk ||
-                        ((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                      !Unknown.only Session.wire.feed c chunk ||
+                        ((Session.watcherSizes Session.wire.feed Session.step) s
                               (.bytes id chunk)).2 ==
-                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
-                  (((Session.watcherSizes Wire.Decoder.feed Session.step) s ev).1.client? id).map
+                          Unknown.refusals Session.wire.feed c id chunk) &&
+                  (((Session.watcherSizes Session.wire.feed Session.step) s ev).1.client? id).map
                       Rights.of ==
-                    Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
-                  ((Session.watcherSizes Wire.Decoder.feed Session.step) s ev).2.filterMap
+                    Rights.after Session.wire.feed s.client? s.roster.length ev id &&
+                  ((Session.watcherSizes Session.wire.feed Session.step) s ev).2.filterMap
                       Effect.ptySize ==
-                    Size.owed Wire.Decoder.feed s.client? s.roster
+                    Size.owed Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) ev &&
-                  (((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                  (((Session.watcherSizes Session.wire.feed Session.step) s
                           (.bytes id chunk)).1.terminal.colCount,
-                      ((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                      ((Session.watcherSizes Session.wire.feed Session.step) s
                           (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Wire.Decoder.feed s.client? s.roster
+                    Size.after Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
             true ∧
           (Session.reach State.boot Handoff.load
-                  (Session.watcherSizes Wire.Decoder.feed Session.step) o
+                  (Session.watcherSizes Session.wire.feed Session.step) o
                   (pre ++ [.bytes id chunk])).map
               State.terminal =
             (Session.reach State.boot Handoff.load
-                  (Session.watcherSizes Wire.Decoder.feed Session.step) o pre).map
+                  (Session.watcherSizes Session.wire.feed Session.step) o pre).map
               (fun s =>
                 bif
                     Rights.inert (s.client? id) ||
-                      (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+                      (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
                   s.terminal
                 else
-                  ((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                  ((Session.watcherSizes Session.wire.feed Session.step) s
                       (.bytes id chunk)).1.terminal) := by
   -- a connection the session holds no record of sends a resize: the wrong step applies it
   intro h
@@ -478,20 +478,20 @@ theorem writers_only_rejects_unsized :
                       (Effect.only id)) &&
                   (s.client? id).all
                     (fun c =>
-                      !Unknown.only Wire.Decoder.feed c chunk ||
+                      !Unknown.only Session.wire.feed c chunk ||
                         ((Session.without Effect.resizes Session.step) s (.bytes id chunk)).2 ==
-                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                          Unknown.refusals Session.wire.feed c id chunk) &&
                   (((Session.without Effect.resizes Session.step) s ev).1.client? id).map
                       Rights.of ==
-                    Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
+                    Rights.after Session.wire.feed s.client? s.roster.length ev id &&
                   ((Session.without Effect.resizes Session.step) s ev).2.filterMap Effect.ptySize ==
-                    Size.owed Wire.Decoder.feed s.client? s.roster
+                    Size.owed Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) ev &&
                   (((Session.without Effect.resizes Session.step) s
                           (.bytes id chunk)).1.terminal.colCount,
                       ((Session.without Effect.resizes Session.step) s
                           (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Wire.Decoder.feed s.client? s.roster
+                    Size.after Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
             true ∧
           (Session.reach State.boot Handoff.load (Session.without Effect.resizes Session.step) o
@@ -502,7 +502,7 @@ theorem writers_only_rejects_unsized :
               (fun s =>
                 bif
                     Rights.inert (s.client? id) ||
-                      (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+                      (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
                   s.terminal
                 else
                   ((Session.without Effect.resizes Session.step) s
@@ -523,18 +523,18 @@ theorem writers_only_rejects_moded :
                     (Session.step s (.bytes id chunk)).2.all (Effect.only id)) &&
                   (Session.watchesUnsized State.client? s id).all
                     (fun c =>
-                      !Unknown.only Wire.Decoder.feed c chunk ||
+                      !Unknown.only Session.wire.feed c chunk ||
                         (Session.step s (.bytes id chunk)).2 ==
-                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                          Unknown.refusals Session.wire.feed c id chunk) &&
                   (Session.watchesUnsized State.client? (Session.step s ev).1 id).map Rights.of ==
-                    Rights.after Wire.Decoder.feed (Session.watchesUnsized State.client? s)
+                    Rights.after Session.wire.feed (Session.watchesUnsized State.client? s)
                       s.roster.length ev id &&
                   (Session.step s ev).2.filterMap Effect.ptySize ==
-                    Size.owed Wire.Decoder.feed (Session.watchesUnsized State.client? s) s.roster
+                    Size.owed Session.wire.feed (Session.watchesUnsized State.client? s) s.roster
                       (s.terminal.colCount, s.terminal.rowCount) ev &&
                   ((Session.step s (.bytes id chunk)).1.terminal.colCount,
                       (Session.step s (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Wire.Decoder.feed (Session.watchesUnsized State.client? s) s.roster
+                    Size.after Session.wire.feed (Session.watchesUnsized State.client? s) s.roster
                       (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
             true ∧
           (Session.reach State.boot Handoff.load Session.step o (pre ++ [.bytes id chunk])).map
@@ -544,7 +544,7 @@ theorem writers_only_rejects_moded :
                 bif
                     Rights.inert (Session.watchesUnsized State.client? s id) ||
                       (Session.watchesUnsized State.client? s id).any
-                        (Unknown.only Wire.Decoder.feed · chunk) then
+                        (Unknown.only Session.wire.feed · chunk) then
                   s.terminal
                 else (Session.step s (.bytes id chunk)).1.terminal) := by
   -- a writer attached from a terminal with no size types: the wrong lookup reads it as a watcher,
@@ -567,20 +567,20 @@ theorem writers_only_rejects_silent :
                       (Effect.only id)) &&
                   (s.client? id).all
                     (fun c =>
-                      !Unknown.only Wire.Decoder.feed c chunk ||
+                      !Unknown.only Session.wire.feed c chunk ||
                         ((Session.without Effect.refuses Session.step) s (.bytes id chunk)).2 ==
-                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                          Unknown.refusals Session.wire.feed c id chunk) &&
                   (((Session.without Effect.refuses Session.step) s ev).1.client? id).map
                       Rights.of ==
-                    Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
+                    Rights.after Session.wire.feed s.client? s.roster.length ev id &&
                   ((Session.without Effect.refuses Session.step) s ev).2.filterMap Effect.ptySize ==
-                    Size.owed Wire.Decoder.feed s.client? s.roster
+                    Size.owed Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) ev &&
                   (((Session.without Effect.refuses Session.step) s
                           (.bytes id chunk)).1.terminal.colCount,
                       ((Session.without Effect.refuses Session.step) s
                           (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Wire.Decoder.feed s.client? s.roster
+                    Size.after Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
             true ∧
           (Session.reach State.boot Handoff.load (Session.without Effect.refuses Session.step) o
@@ -591,7 +591,7 @@ theorem writers_only_rejects_silent :
               (fun s =>
                 bif
                     Rights.inert (s.client? id) ||
-                      (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+                      (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
                   s.terminal
                 else
                   ((Session.without Effect.refuses Session.step) s
@@ -605,7 +605,7 @@ theorem writers_only_rejects_silent :
       (by decide +kernel)
 
 theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event)
-    (framed : ∀ ev ∈ evs, Framed Wire.encode ev) (typed : Typed Wire.encode evs evs') :
+    (framed : ∀ ev ∈ evs, Framed Session.wire.encode ev) (typed : Typed Session.wire.encode evs evs') :
     Session.reach State.boot Handoff.load Session.step o evs =
         Session.reach State.boot Handoff.load Session.step o evs' ∧
       (o.start State.boot Handoff.load).map
@@ -617,8 +617,8 @@ theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event)
 
 theorem input_unrecorded_rejects_kept :
     ¬∀ (o : Origin Vt.Vt) (evs evs' : List Event),
-        (∀ ev ∈ evs, Framed Wire.encode ev) →
-          Typed Wire.encode evs evs' →
+        (∀ ev ∈ evs, Framed Session.wire.encode ev) →
+          Typed Session.wire.encode evs evs' →
           Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o evs =
               Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o evs' ∧
             (o.start State.boot Handoff.load).map
@@ -641,7 +641,7 @@ theorem input_unrecorded_rejects_kept :
     .same _ (.input 0 _ _ (fits [0x41] (by decide)) (fits [0x41, 0x41] (by decide)) rfl .nil)
   have framed :
     ∀ ev ∈ [Event.connected 0, .bytes 0 ([Wire.Msg.input [0x41]].flatMap Wire.encode)],
-      Framed Wire.encode ev := by
+      Framed Session.wire.encode ev := by
     intro ev hev
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hev
     rcases hev with rfl | rfl

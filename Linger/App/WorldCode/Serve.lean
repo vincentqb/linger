@@ -291,7 +291,7 @@ private def infoFields (bytes : ByteArray) : Option (List (String × String)) :=
         match line.splitOn "\t" with
         | [key, value] => some (key, value)
         | _ => none
-  return Linger.Session.Wire.named fields
+  return Linger.Session.wire.named fields
 
 /-- How a watcher's connection ended: the session's terminal changed size, so it attaches again;
 the watch closed; or the watch is over, having found this. -/
@@ -361,7 +361,7 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (history : Bool)
             onLook mirror left
           return .over found
         return .over .refused
-    let (next, messages) := dec.feed bytes.toList
+    let (next, messages) := Linger.Session.wire.feed dec bytes.toList
     dec := next
     if dec.errored then
       return .over .refused
@@ -550,7 +550,7 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
             modify fun s => { s with inFlight := s.inFlight - 1 }
             opened.set true
       wake.notifyAll
-      let (next, messages) := dec.feed bytes.toList
+      let (next, messages) := Linger.Session.wire.feed dec bytes.toList
       dec := next
       if dec.errored then
         return .lost "invalid response from daemon"

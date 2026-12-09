@@ -274,16 +274,7 @@ def Linger.Session.endingFields : Ending → List (String × String) := sorry
 
 def Linger.Session.listens : String → String → List Os.Listen.Endpoint := sorry
 
-def Linger.Session.Wire.encode : Wire.Msg → List UInt8 := sorry
-
-def Linger.Session.Wire.Decoder.feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg :=
-  sorry
-
-def Linger.Session.Wire.inputFrames : List UInt8 → List Wire.Msg := sorry
-
-def Linger.Session.Wire.admits : Option Nat → Bool := sorry
-
-def Linger.Session.Wire.named : List (String × String) → List (String × String) := sorry
+def Linger.Session.wire : Wire.Codec := sorry
 
 def Linger.Session.Record.encode : Record → List UInt8 := sorry
 
@@ -420,21 +411,21 @@ namespace Linger
 theorem clients_see_screen :
     ClientsSeeScreen State.boot Handoff.load Session.step State.client? State.roster State.terminal
       State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
-      Replay.start Wire.Decoder.feed := by
+      Replay.start Session.wire.feed := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_blank :
     ¬ClientsSeeScreen State.boot Handoff.load (Session.without Effect.replays Session.step)
         State.client? State.roster State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Wire.Decoder.feed := by
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Session.wire.feed := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_drop :
     ¬ClientsSeeScreen State.boot Handoff.load (Session.without Effect.rendered Session.step)
         State.client? State.roster State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Wire.Decoder.feed := by
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Session.wire.feed := by
   sorry
 
 theorem screen_is_output :
@@ -450,19 +441,19 @@ theorem screen_is_output_rejects_muted :
 
 theorem program_hears_exactly :
     HearsExactly State.boot Handoff.load Session.step State.client? State.roster State.terminal
-      State.scanner Vt.Vt.getModes Mediation.feed Wire.Decoder.feed := by
+      State.scanner Vt.Vt.getModes Mediation.feed Session.wire.feed := by
   sorry
 
 @[kills program_hears_exactly]
 theorem program_hears_exactly_rejects_raw :
     ¬HearsExactly State.boot Handoff.load (forwardsRaw Session.step) State.client? State.roster
-        State.terminal State.scanner Vt.Vt.getModes Mediation.feed Wire.Decoder.feed := by
+        State.terminal State.scanner Vt.Vt.getModes Mediation.feed Session.wire.feed := by
   sorry
 
 @[kills program_hears_exactly]
 theorem program_hears_exactly_rejects_unanswered :
     ¬HearsExactly State.boot Handoff.load (unanswering Session.step) State.client? State.roster
-        State.terminal State.scanner Vt.Vt.getModes Mediation.feed Wire.Decoder.feed := by
+        State.terminal State.scanner Vt.Vt.getModes Mediation.feed Session.wire.feed := by
   sorry
 
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
@@ -500,7 +491,7 @@ theorem fields_from_owners (reportedFg seenFg : UInt32 → Option Foreground)
     (whole : Os.Dgram.Whole received) :
     App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList
       Session.infoFields State.owned State.seen State.terminal State.scanner State.roster
-      State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+      State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
       reportedEcho setEcho received := by
   sorry
 
@@ -514,7 +505,7 @@ theorem fields_from_owners_rejects_named_twice :
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.Fields.namedTwice State.boot Handoff.load Session.step
                     State.fieldList Session.infoFields State.owned State.seen State.terminal
-                    State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed
+                    State.scanner State.roster State.client? Session.wire.feed Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   sorry
 
@@ -530,7 +521,7 @@ theorem fields_from_owners_rejects_reset :
                     (fun (s : State) (_ : Event) =>
                       (State.boot s.terminal [] [], ([] : List (Effect Replay.Plan))))
                     State.fieldList Session.infoFields State.owned State.seen State.terminal
-                    State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed
+                    State.scanner State.roster State.client? Session.wire.feed Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   sorry
 
@@ -546,7 +537,7 @@ theorem fields_from_owners_rejects_reboot :
                     (fun (_ : State) (_ : Event) =>
                       (State.boot (Vt.Vt.init 1 1) [] [], ([] : List (Effect Replay.Plan))))
                     State.fieldList Session.infoFields State.owned State.seen State.terminal
-                    State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed
+                    State.scanner State.roster State.client? Session.wire.feed Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   sorry
 
@@ -561,7 +552,7 @@ theorem fields_from_owners_rejects_rung :
                   App.FieldsFromOwners App.Fields.table State.boot Handoff.load
                     (fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) State.fieldList
                     Session.infoFields State.owned State.seen State.terminal State.scanner
-                    State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle
+                    State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle
                     reportedFg seenFg reportedEcho setEcho received := by
   sorry
 
@@ -576,7 +567,7 @@ theorem fields_from_owners_rejects_output :
                   App.FieldsFromOwners App.Fields.table State.boot Handoff.load
                     (Session.outputNotifies Session.step) State.fieldList Session.infoFields
                     State.owned State.seen State.terminal State.scanner State.roster State.client?
-                    Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
                     reportedEcho setEcho received := by
   sorry
 
@@ -591,7 +582,7 @@ theorem fields_from_owners_rejects_forgotten :
                   App.FieldsFromOwners App.Fields.table State.boot Handoff.load
                     (Session.forgetsProgress Session.step) State.fieldList Session.infoFields
                     State.owned State.seen State.terminal State.scanner State.roster State.client?
-                    Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
                     reportedEcho setEcho received := by
   sorry
 
@@ -608,7 +599,7 @@ theorem fields_from_owners_rejects_rewritten :
                       (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
                       Session.step)
                     State.fieldList Session.infoFields State.owned State.seen State.terminal
-                    State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed
+                    State.scanner State.roster State.client? Session.wire.feed Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   sorry
 
@@ -623,7 +614,7 @@ theorem fields_from_owners_rejects_unreported :
                   App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step
                     State.fieldList (fun (_ : State) => ([] : List (String × String))) State.owned
                     State.seen State.terminal State.scanner State.roster State.client?
-                    Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
                     reportedEcho setEcho received := by
   sorry
 
@@ -638,7 +629,7 @@ theorem fields_from_owners_rejects_counted :
                   App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step
                     State.fieldList (fun (s : State) => [("title", toString s.roster.length)])
                     State.owned State.seen State.terminal State.scanner State.roster State.client?
-                    Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
                     reportedEcho setEcho received := by
   sorry
 
@@ -653,7 +644,7 @@ theorem fields_from_owners_rejects_window :
                   App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step
                     State.fieldList Session.infoFields State.owned
                     (Seen.windowed Session.infoFields State.seen) State.terminal State.scanner
-                    State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle
+                    State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle
                     reportedFg seenFg reportedEcho setEcho received := by
   sorry
 
@@ -667,7 +658,7 @@ theorem fields_from_owners_rejects_error_working :
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step
                     State.fieldList Session.infoFields State.owned (Seen.errorWorks State.seen)
-                    State.terminal State.scanner State.roster State.client? Wire.Decoder.feed
+                    State.terminal State.scanner State.roster State.client? Session.wire.feed
                     Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
                     received := by
   sorry
@@ -682,7 +673,7 @@ theorem fields_from_owners_rejects_pause_working :
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step
                     State.fieldList Session.infoFields State.owned (Seen.pauseWorks State.seen)
-                    State.terminal State.scanner State.roster State.client? Wire.Decoder.feed
+                    State.terminal State.scanner State.roster State.client? Session.wire.feed
                     Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
                     received := by
   sorry
@@ -698,7 +689,7 @@ theorem fields_from_owners_rejects_any_output :
                   App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step
                     State.fieldList Session.infoFields State.owned
                     (Seen.anyOutput Session.infoFields State.seen) State.terminal State.scanner
-                    State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle
+                    State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle
                     reportedFg seenFg reportedEcho setEcho received := by
   sorry
 
@@ -710,17 +701,17 @@ theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Na
                 (Session.step s (.bytes id chunk)).2.all (Effect.only id)) &&
               (s.client? id).all
                 (fun c =>
-                  !Unknown.only Wire.Decoder.feed c chunk ||
+                  !Unknown.only Session.wire.feed c chunk ||
                     (Session.step s (.bytes id chunk)).2 ==
-                      Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                      Unknown.refusals Session.wire.feed c id chunk) &&
               ((Session.step s ev).1.client? id).map Rights.of ==
-                Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
+                Rights.after Session.wire.feed s.client? s.roster.length ev id &&
               (Session.step s ev).2.filterMap Effect.ptySize ==
-                Size.owed Wire.Decoder.feed s.client? s.roster
+                Size.owed Session.wire.feed s.client? s.roster
                   (s.terminal.colCount, s.terminal.rowCount) ev &&
               ((Session.step s (.bytes id chunk)).1.terminal.colCount,
                   (Session.step s (.bytes id chunk)).1.terminal.rowCount) ==
-                Size.after Wire.Decoder.feed s.client? s.roster
+                Size.after Session.wire.feed s.client? s.roster
                   (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
         true ∧
       (Session.reach State.boot Handoff.load Session.step o (pre ++ [.bytes id chunk])).map
@@ -729,7 +720,7 @@ theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Na
           (fun s =>
             bif
                 Rights.inert (s.client? id) ||
-                  (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+                  (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
               s.terminal
             else (Session.step s (.bytes id chunk)).1.terminal) := by
   sorry
@@ -744,18 +735,18 @@ theorem writers_only_rejects_kept :
                       (Effect.only id)) &&
                   (s.client? id).all
                     (fun c =>
-                      !Unknown.only Wire.Decoder.feed c chunk ||
+                      !Unknown.only Session.wire.feed c chunk ||
                         ((Session.keepsInput Session.step) s (.bytes id chunk)).2 ==
-                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                          Unknown.refusals Session.wire.feed c id chunk) &&
                   (((Session.keepsInput Session.step) s ev).1.client? id).map Rights.of ==
-                    Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
+                    Rights.after Session.wire.feed s.client? s.roster.length ev id &&
                   ((Session.keepsInput Session.step) s ev).2.filterMap Effect.ptySize ==
-                    Size.owed Wire.Decoder.feed s.client? s.roster
+                    Size.owed Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) ev &&
                   (((Session.keepsInput Session.step) s (.bytes id chunk)).1.terminal.colCount,
                       ((Session.keepsInput Session.step) s
                           (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Wire.Decoder.feed s.client? s.roster
+                    Size.after Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
             true ∧
           (Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o
@@ -765,7 +756,7 @@ theorem writers_only_rejects_kept :
               (fun s =>
                 bif
                     Rights.inert (s.client? id) ||
-                      (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+                      (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
                   s.terminal
                 else ((Session.keepsInput Session.step) s (.bytes id chunk)).1.terminal) := by
   sorry
@@ -773,46 +764,46 @@ theorem writers_only_rejects_kept :
 @[kills writers_only]
 theorem writers_only_rejects_watched :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
-        (Session.reach State.boot Handoff.load (Session.watcherSizes Wire.Decoder.feed Session.step)
+        (Session.reach State.boot Handoff.load (Session.watcherSizes Session.wire.feed Session.step)
                   o pre).all
               (fun s =>
                 (!Rights.inert (s.client? id) ||
-                    ((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                    ((Session.watcherSizes Session.wire.feed Session.step) s
                           (.bytes id chunk)).2.all
                       (Effect.only id)) &&
                   (s.client? id).all
                     (fun c =>
-                      !Unknown.only Wire.Decoder.feed c chunk ||
-                        ((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                      !Unknown.only Session.wire.feed c chunk ||
+                        ((Session.watcherSizes Session.wire.feed Session.step) s
                               (.bytes id chunk)).2 ==
-                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
-                  (((Session.watcherSizes Wire.Decoder.feed Session.step) s ev).1.client? id).map
+                          Unknown.refusals Session.wire.feed c id chunk) &&
+                  (((Session.watcherSizes Session.wire.feed Session.step) s ev).1.client? id).map
                       Rights.of ==
-                    Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
-                  ((Session.watcherSizes Wire.Decoder.feed Session.step) s ev).2.filterMap
+                    Rights.after Session.wire.feed s.client? s.roster.length ev id &&
+                  ((Session.watcherSizes Session.wire.feed Session.step) s ev).2.filterMap
                       Effect.ptySize ==
-                    Size.owed Wire.Decoder.feed s.client? s.roster
+                    Size.owed Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) ev &&
-                  (((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                  (((Session.watcherSizes Session.wire.feed Session.step) s
                           (.bytes id chunk)).1.terminal.colCount,
-                      ((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                      ((Session.watcherSizes Session.wire.feed Session.step) s
                           (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Wire.Decoder.feed s.client? s.roster
+                    Size.after Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
             true ∧
           (Session.reach State.boot Handoff.load
-                  (Session.watcherSizes Wire.Decoder.feed Session.step) o
+                  (Session.watcherSizes Session.wire.feed Session.step) o
                   (pre ++ [.bytes id chunk])).map
               State.terminal =
             (Session.reach State.boot Handoff.load
-                  (Session.watcherSizes Wire.Decoder.feed Session.step) o pre).map
+                  (Session.watcherSizes Session.wire.feed Session.step) o pre).map
               (fun s =>
                 bif
                     Rights.inert (s.client? id) ||
-                      (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+                      (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
                   s.terminal
                 else
-                  ((Session.watcherSizes Wire.Decoder.feed Session.step) s
+                  ((Session.watcherSizes Session.wire.feed Session.step) s
                       (.bytes id chunk)).1.terminal) := by
   sorry
 
@@ -827,20 +818,20 @@ theorem writers_only_rejects_unsized :
                       (Effect.only id)) &&
                   (s.client? id).all
                     (fun c =>
-                      !Unknown.only Wire.Decoder.feed c chunk ||
+                      !Unknown.only Session.wire.feed c chunk ||
                         ((Session.without Effect.resizes Session.step) s (.bytes id chunk)).2 ==
-                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                          Unknown.refusals Session.wire.feed c id chunk) &&
                   (((Session.without Effect.resizes Session.step) s ev).1.client? id).map
                       Rights.of ==
-                    Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
+                    Rights.after Session.wire.feed s.client? s.roster.length ev id &&
                   ((Session.without Effect.resizes Session.step) s ev).2.filterMap Effect.ptySize ==
-                    Size.owed Wire.Decoder.feed s.client? s.roster
+                    Size.owed Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) ev &&
                   (((Session.without Effect.resizes Session.step) s
                           (.bytes id chunk)).1.terminal.colCount,
                       ((Session.without Effect.resizes Session.step) s
                           (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Wire.Decoder.feed s.client? s.roster
+                    Size.after Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
             true ∧
           (Session.reach State.boot Handoff.load (Session.without Effect.resizes Session.step) o
@@ -851,7 +842,7 @@ theorem writers_only_rejects_unsized :
               (fun s =>
                 bif
                     Rights.inert (s.client? id) ||
-                      (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+                      (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
                   s.terminal
                 else
                   ((Session.without Effect.resizes Session.step) s
@@ -867,18 +858,18 @@ theorem writers_only_rejects_moded :
                     (Session.step s (.bytes id chunk)).2.all (Effect.only id)) &&
                   (Session.watchesUnsized State.client? s id).all
                     (fun c =>
-                      !Unknown.only Wire.Decoder.feed c chunk ||
+                      !Unknown.only Session.wire.feed c chunk ||
                         (Session.step s (.bytes id chunk)).2 ==
-                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                          Unknown.refusals Session.wire.feed c id chunk) &&
                   (Session.watchesUnsized State.client? (Session.step s ev).1 id).map Rights.of ==
-                    Rights.after Wire.Decoder.feed (Session.watchesUnsized State.client? s)
+                    Rights.after Session.wire.feed (Session.watchesUnsized State.client? s)
                       s.roster.length ev id &&
                   (Session.step s ev).2.filterMap Effect.ptySize ==
-                    Size.owed Wire.Decoder.feed (Session.watchesUnsized State.client? s) s.roster
+                    Size.owed Session.wire.feed (Session.watchesUnsized State.client? s) s.roster
                       (s.terminal.colCount, s.terminal.rowCount) ev &&
                   ((Session.step s (.bytes id chunk)).1.terminal.colCount,
                       (Session.step s (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Wire.Decoder.feed (Session.watchesUnsized State.client? s) s.roster
+                    Size.after Session.wire.feed (Session.watchesUnsized State.client? s) s.roster
                       (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
             true ∧
           (Session.reach State.boot Handoff.load Session.step o (pre ++ [.bytes id chunk])).map
@@ -888,7 +879,7 @@ theorem writers_only_rejects_moded :
                 bif
                     Rights.inert (Session.watchesUnsized State.client? s id) ||
                       (Session.watchesUnsized State.client? s id).any
-                        (Unknown.only Wire.Decoder.feed · chunk) then
+                        (Unknown.only Session.wire.feed · chunk) then
                   s.terminal
                 else (Session.step s (.bytes id chunk)).1.terminal) := by
   sorry
@@ -904,20 +895,20 @@ theorem writers_only_rejects_silent :
                       (Effect.only id)) &&
                   (s.client? id).all
                     (fun c =>
-                      !Unknown.only Wire.Decoder.feed c chunk ||
+                      !Unknown.only Session.wire.feed c chunk ||
                         ((Session.without Effect.refuses Session.step) s (.bytes id chunk)).2 ==
-                          Unknown.refusals Wire.Decoder.feed c id chunk) &&
+                          Unknown.refusals Session.wire.feed c id chunk) &&
                   (((Session.without Effect.refuses Session.step) s ev).1.client? id).map
                       Rights.of ==
-                    Rights.after Wire.Decoder.feed s.client? s.roster.length ev id &&
+                    Rights.after Session.wire.feed s.client? s.roster.length ev id &&
                   ((Session.without Effect.refuses Session.step) s ev).2.filterMap Effect.ptySize ==
-                    Size.owed Wire.Decoder.feed s.client? s.roster
+                    Size.owed Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) ev &&
                   (((Session.without Effect.refuses Session.step) s
                           (.bytes id chunk)).1.terminal.colCount,
                       ((Session.without Effect.refuses Session.step) s
                           (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Wire.Decoder.feed s.client? s.roster
+                    Size.after Session.wire.feed s.client? s.roster
                       (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
             true ∧
           (Session.reach State.boot Handoff.load (Session.without Effect.refuses Session.step) o
@@ -928,7 +919,7 @@ theorem writers_only_rejects_silent :
               (fun s =>
                 bif
                     Rights.inert (s.client? id) ||
-                      (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk) then
+                      (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
                   s.terminal
                 else
                   ((Session.without Effect.refuses Session.step) s
@@ -936,7 +927,8 @@ theorem writers_only_rejects_silent :
   sorry
 
 theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event)
-    (framed : ∀ ev ∈ evs, Framed Wire.encode ev) (typed : Typed Wire.encode evs evs') :
+    (framed : ∀ ev ∈ evs, Framed Session.wire.encode ev)
+    (typed : Typed Session.wire.encode evs evs') :
     Session.reach State.boot Handoff.load Session.step o evs =
         Session.reach State.boot Handoff.load Session.step o evs' ∧
       (o.start State.boot Handoff.load).map
@@ -948,8 +940,8 @@ theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event)
 @[kills input_unrecorded]
 theorem input_unrecorded_rejects_kept :
     ¬∀ (o : Origin Vt.Vt) (evs evs' : List Event),
-        (∀ ev ∈ evs, Framed Wire.encode ev) →
-          Typed Wire.encode evs evs' →
+        (∀ ev ∈ evs, Framed Session.wire.encode ev) →
+          Typed Session.wire.encode evs evs' →
           Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o evs =
               Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o evs' ∧
             (o.start State.boot Handoff.load).map
@@ -963,8 +955,8 @@ theorem input_unrecorded_rejects_kept :
 @[witness input_unrecorded]
 theorem input_unrecorded_applies :
     ∃ (_ : Session.Origin Vt.Vt) (evs : List Session.Event) (evs' : List Session.Event) (_ :
-      ∀ (ev : Session.Event), ev ∈ evs → Session.Framed Session.Wire.encode ev),
-      Session.Typed Session.Wire.encode evs evs' := by
+      ∀ (ev : Session.Event), ev ∈ evs → Session.Framed Session.wire.encode ev),
+      Session.Typed Session.wire.encode evs evs' := by
   sorry
 
 theorem listing_exact :
@@ -1346,7 +1338,7 @@ theorem subscriptions_exact :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1363,7 +1355,7 @@ theorem subscriptions_exact_rejects_untrimmed :
         (Serve.Screen.untrimmed (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow))
         App.Serve.Line.of App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
-        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed
         App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys
         Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.Table.row
         App.Serve.Table.render App.Serve.Table.changes App.Serve.Table.Peer.start
@@ -1380,7 +1372,7 @@ theorem subscriptions_exact_rejects_uncounted :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching (Serve.uncounted App.Serve.step)
-        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed
         App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys
         Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.Table.row
         App.Serve.Table.render App.Serve.Table.changes App.Serve.Table.Peer.start
@@ -1398,7 +1390,7 @@ theorem subscriptions_exact_rejects_unpainted :
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching
         (Serve.unpainted App.Serve.State.watching App.Serve.step) App.Serve.result App.Api.answer
-        Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+        Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
         App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
         App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1414,7 +1406,7 @@ theorem subscriptions_exact_rejects_unframed :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        App.Api.answer Os.Answer.code Serve.unframed Wire.Decoder.feed App.Serve.Screen.changes
+        App.Api.answer Os.Answer.code Serve.unframed Session.wire.feed App.Serve.Screen.changes
         App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
         App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1430,7 +1422,7 @@ theorem subscriptions_exact_rejects_done_anyway :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        Serve.doneAnyway Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        Serve.doneAnyway Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes
         App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
         App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1446,7 +1438,7 @@ theorem subscriptions_exact_rejects_every_line :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed Serve.Screen.everyLine
+        App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed Serve.Screen.everyLine
         App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
         App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1462,7 +1454,7 @@ theorem subscriptions_exact_rejects_first_change :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed Serve.Screen.firstChange
+        App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed Serve.Screen.firstChange
         App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
         App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1478,7 +1470,7 @@ theorem subscriptions_exact_rejects_chatty :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching (Serve.chatty App.Serve.step)
-        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed
         App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys
         Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.Table.row
         App.Serve.Table.render App.Serve.Table.changes App.Serve.Table.Peer.start
@@ -1495,7 +1487,7 @@ theorem subscriptions_exact_rejects_queued :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching (Serve.queued App.Serve.step)
-        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed
         App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys
         Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.Table.row
         App.Serve.Table.render App.Serve.Table.changes App.Serve.Table.Peer.start
@@ -1512,7 +1504,7 @@ theorem subscriptions_exact_rejects_keep_all :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes
         Serve.Log.keepAll App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
         App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1528,7 +1520,7 @@ theorem subscriptions_exact_rejects_undecoded :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes
         App.Serve.Log.push Serve.Remote.undecoded App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
         App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1544,7 +1536,7 @@ theorem subscriptions_exact_rejects_unmarked :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes
         App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks Serve.Table.unmarked App.Serve.Table.render
         App.Serve.Table.changes App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1560,7 +1552,7 @@ theorem subscriptions_exact_rejects_spelled_shadow :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes
         App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks Serve.Table.spelledShadow App.Serve.Table.render
         App.Serve.Table.changes App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1576,7 +1568,7 @@ theorem subscriptions_exact_rejects_every_row :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes
         App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render Serve.Table.everyRow
         App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1592,7 +1584,7 @@ theorem subscriptions_exact_rejects_first_row :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes
         App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render Serve.Table.firstRow
         App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1608,7 +1600,7 @@ theorem subscriptions_exact_rejects_kept_rows :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes
         App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render Serve.Table.keepsRows
         App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1624,7 +1616,7 @@ theorem subscriptions_exact_rejects_gridless :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching (Serve.Table.gridless App.Serve.step)
-        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed
         App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys
         Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.Table.row
         App.Serve.Table.render App.Serve.Table.changes App.Serve.Table.Peer.start
@@ -1641,7 +1633,7 @@ theorem subscriptions_exact_rejects_unrelayed :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching (Serve.unrelayed App.Serve.step)
-        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed
         App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys
         Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.Table.row
         App.Serve.Table.render App.Serve.Table.changes App.Serve.Table.Peer.start
@@ -1658,7 +1650,7 @@ theorem subscriptions_exact_rejects_types_always :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching (Serve.typesAlways App.Serve.step)
-        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed
         App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys
         Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.Table.row
         App.Serve.Table.render App.Serve.Table.changes App.Serve.Table.Peer.start
@@ -1675,7 +1667,7 @@ theorem subscriptions_exact_rejects_frames_first :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes
         App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
         (Serve.Table.Peer.framesFirst App.Serve.Table.Peer.start)
@@ -1692,7 +1684,7 @@ theorem subscriptions_exact_rejects_typist :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes
         App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
         App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1709,7 +1701,7 @@ theorem subscriptions_exact_rejects_eager :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes
         App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
         App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -1725,7 +1717,7 @@ theorem subscriptions_exact_rejects_late_parser :
         Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
         App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
         App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
-        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes
         App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
         Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
         App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -2190,24 +2182,24 @@ theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : N
     (Session.reach State.boot Handoff.load Session.step o pre).all
           (fun s =>
             !((Session.step s ev).2.any Effect.stops) ||
-              ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+              ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
         true ∧
       (Session.reach State.boot Handoff.load Session.step o pre).all
           (fun s =>
             (!((Session.step s ev).2.any Effect.saves) ||
-                (ev.isTick || ev.leaves Wire.Decoder.feed s.client? || (ev.ends true).isSome)) &&
+                (ev.isTick || ev.leaves Session.wire.feed s.client? || (ev.ends true).isSome)) &&
               (!((Session.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
         true ∧
       (Session.reach State.boot Handoff.load Session.step o pre).all
           (fun s =>
-            Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+            Kill.heeded Session.wire.feed (s.client? id) id chunk
               (Session.step s (.bytes id chunk)).2) =
         true ∧
       (Session.reach State.boot Handoff.load Session.step o (pre ++ [.bytes id chunk])).map
           State.terminal =
         (Session.reach State.boot Handoff.load Session.step o pre).map
           (fun s =>
-            bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then s.terminal
+            bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then s.terminal
             else (Session.step s (.bytes id chunk)).1.terminal) ∧
       (Session.reach State.boot Handoff.load Session.step o pre).all
           (fun s => (Session.step s (.closed id)).2.all Effect.closeOnly) =
@@ -2231,13 +2223,13 @@ theorem stops_exactly_rejects_exits :
                   (Session.reach State.boot Handoff.load (Session.killExits Session.step) o pre).all
                         (fun s =>
                           !((Session.killExits Session.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+                            ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
                       true ∧
                     (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
                             pre).all
                         (fun s =>
                           (!((Session.killExits Session.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves Wire.Decoder.feed s.client? ||
+                              (ev.isTick || ev.leaves Session.wire.feed s.client? ||
                                 (ev.ends true).isSome)) &&
                             (!((Session.killExits Session.step s ev).2.any Effect.drops) ||
                               (ev.ends true).isSome)) =
@@ -2245,7 +2237,7 @@ theorem stops_exactly_rejects_exits :
                     (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
                             pre).all
                         (fun s =>
-                          Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+                          Kill.heeded Session.wire.feed (s.client? id) id chunk
                             (Session.killExits Session.step s (.bytes id chunk)).2) =
                       true ∧
                     (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
@@ -2254,7 +2246,7 @@ theorem stops_exactly_rejects_exits :
                       (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
                             pre).map
                         (fun s =>
-                          bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then
+                          bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then
                             s.terminal
                           else (Session.killExits Session.step s (.bytes id chunk)).1.terminal) ∧
                     (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
@@ -2286,13 +2278,13 @@ theorem stops_exactly_rejects_closed :
                             pre).all
                         (fun s =>
                           !((Session.stopsOnClose Session.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+                            ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
                       true ∧
                     (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
                             pre).all
                         (fun s =>
                           (!((Session.stopsOnClose Session.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves Wire.Decoder.feed s.client? ||
+                              (ev.isTick || ev.leaves Session.wire.feed s.client? ||
                                 (ev.ends true).isSome)) &&
                             (!((Session.stopsOnClose Session.step s ev).2.any Effect.drops) ||
                               (ev.ends true).isSome)) =
@@ -2300,7 +2292,7 @@ theorem stops_exactly_rejects_closed :
                     (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
                             pre).all
                         (fun s =>
-                          Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+                          Kill.heeded Session.wire.feed (s.client? id) id chunk
                             (Session.stopsOnClose Session.step s (.bytes id chunk)).2) =
                       true ∧
                     (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
@@ -2309,7 +2301,7 @@ theorem stops_exactly_rejects_closed :
                       (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
                             pre).map
                         (fun s =>
-                          bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then
+                          bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then
                             s.terminal
                           else (Session.stopsOnClose Session.step s (.bytes id chunk)).1.terminal) ∧
                     (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
@@ -2342,13 +2334,13 @@ theorem stops_exactly_rejects_exits_on_close :
                             pre).all
                         (fun s =>
                           !((Session.exitsOnClose Session.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+                            ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
                       true ∧
                     (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
                             pre).all
                         (fun s =>
                           (!((Session.exitsOnClose Session.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves Wire.Decoder.feed s.client? ||
+                              (ev.isTick || ev.leaves Session.wire.feed s.client? ||
                                 (ev.ends true).isSome)) &&
                             (!((Session.exitsOnClose Session.step s ev).2.any Effect.drops) ||
                               (ev.ends true).isSome)) =
@@ -2356,7 +2348,7 @@ theorem stops_exactly_rejects_exits_on_close :
                     (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
                             pre).all
                         (fun s =>
-                          Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+                          Kill.heeded Session.wire.feed (s.client? id) id chunk
                             (Session.exitsOnClose Session.step s (.bytes id chunk)).2) =
                       true ∧
                     (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
@@ -2365,7 +2357,7 @@ theorem stops_exactly_rejects_exits_on_close :
                       (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
                             pre).map
                         (fun s =>
-                          bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then
+                          bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then
                             s.terminal
                           else (Session.exitsOnClose Session.step s (.bytes id chunk)).1.terminal) ∧
                     (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
@@ -2397,18 +2389,18 @@ theorem stops_exactly_rejects_pid :
                   (Session.reach State.boot Handoff.load Session.step o pre).all
                         (fun s =>
                           !((Session.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+                            ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
                       true ∧
                     (Session.reach State.boot Handoff.load Session.step o pre).all
                         (fun s =>
                           (!((Session.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves Wire.Decoder.feed s.client? ||
+                              (ev.isTick || ev.leaves Session.wire.feed s.client? ||
                                 (ev.ends true).isSome)) &&
                             (!((Session.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
                       true ∧
                     (Session.reach State.boot Handoff.load Session.step o pre).all
                         (fun s =>
-                          Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+                          Kill.heeded Session.wire.feed (s.client? id) id chunk
                             (Session.step s (.bytes id chunk)).2) =
                       true ∧
                     (Session.reach State.boot Handoff.load Session.step o
@@ -2416,7 +2408,7 @@ theorem stops_exactly_rejects_pid :
                         State.terminal =
                       (Session.reach State.boot Handoff.load Session.step o pre).map
                         (fun s =>
-                          bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then
+                          bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then
                             s.terminal
                           else (Session.step s (.bytes id chunk)).1.terminal) ∧
                     (Session.reach State.boot Handoff.load Session.step o pre).all
@@ -2740,19 +2732,17 @@ theorem upgrade_continues_rejects_watcher :
 
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) :
-    Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits Wire.named
-      State.boot Handoff.load Session.step Session.infoFields Handoff.encode Handoff.decode
-      Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-      Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+    Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step Session.infoFields
+      Handoff.encode Handoff.decode Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed
+      Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
   sorry
 
 @[kills formats_round_trip]
 theorem formats_round_trip_rejects_silence :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip (fun (_ : Wire.Msg) => ([] : List UInt8)) Wire.Decoder.feed
-            Wire.inputFrames Wire.admits Wire.named State.boot Handoff.load Session.step
-            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
+          Session.FormatsRoundTrip (Wire.Codec.silent Session.wire) State.boot Handoff.load
+            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
             Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Record.encode Record.answer afterSave := by
   sorry
@@ -2761,20 +2751,18 @@ theorem formats_round_trip_rejects_silence :
 theorem formats_round_trip_rejects_one :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed
-            (fun (bytes : List UInt8) => [Wire.Msg.input bytes]) Wire.admits Wire.named State.boot
-            Handoff.load Session.step Session.infoFields Handoff.encode Handoff.decode
-            Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+          Session.FormatsRoundTrip (Wire.Codec.uncut Session.wire) State.boot Handoff.load
+            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
+            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Record.encode Record.answer afterSave := by
   sorry
 
 @[kills formats_round_trip]
 theorem formats_round_trip_rejects_any :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames
-            (fun (_ : Option Nat) => true) Wire.named State.boot Handoff.load Session.step
-            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
+          Session.FormatsRoundTrip (Wire.Codec.anyLevel Session.wire) State.boot Handoff.load
+            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
             Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Record.encode Record.answer afterSave := by
   sorry
@@ -2783,9 +2771,8 @@ theorem formats_round_trip_rejects_any :
 theorem formats_round_trip_rejects_unread :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
-            (fun (fields : List (String × String)) => fields) State.boot Handoff.load Session.step
-            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
+          Session.FormatsRoundTrip (Wire.Codec.asSent Session.wire) State.boot Handoff.load
+            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
             Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Record.encode Record.answer afterSave := by
   sorry
@@ -2794,19 +2781,17 @@ theorem formats_round_trip_rejects_unread :
 theorem formats_round_trip_rejects_dropped :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
-            (fun (fields : List (String × String)) => fields.filter (·.1 != "protocol")) State.boot
-            Handoff.load Session.step Session.infoFields Handoff.encode Handoff.decode
-            Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+          Session.FormatsRoundTrip (Wire.Codec.dropsProtocol Session.wire) State.boot Handoff.load
+            Session.step Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
+            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Record.encode Record.answer afterSave := by
   sorry
 
 @[kills formats_round_trip]
 theorem formats_round_trip_rejects_empty :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
-            Wire.named State.boot Handoff.load Session.step
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
             (fun (_ : State) => ([] : List (String × String))) Handoff.encode Handoff.decode
             Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
@@ -2816,8 +2801,8 @@ theorem formats_round_trip_rejects_empty :
 theorem formats_round_trip_rejects_unversioned :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
-            Wire.named State.boot Handoff.load Session.step Session.infoFields Handoff.encode
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.encode
             (fun (bytes : List UInt8) =>
               Handoff.decode
                 (Handoff.header Handoff.version ++
@@ -2830,9 +2815,8 @@ theorem formats_round_trip_rejects_unversioned :
 theorem formats_round_trip_rejects_refusal :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
-            Wire.named State.boot Handoff.load Session.step Session.infoFields Handoff.encode
-            Handoff.decode Checkpoint.saveBytes
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
             (fun (_ : ByteArray) => (none : Option (Checkpoint.Ckpt Vt.Vt))) Vt.Vt.init Vt.Vt.feed
             Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
   sorry
@@ -2841,9 +2825,8 @@ theorem formats_round_trip_rejects_refusal :
 theorem formats_round_trip_rejects_fixed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
-            Wire.named State.boot Handoff.load Session.step Session.infoFields Handoff.encode
-            Handoff.decode
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.encode Handoff.decode
             (fun (_ : Checkpoint.Ckpt Vt.Vt) => Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "x", []⟩)
             Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Record.encode Record.answer afterSave := by
@@ -2853,9 +2836,8 @@ theorem formats_round_trip_rejects_fixed :
 theorem formats_round_trip_rejects_stored :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
-            Wire.named State.boot Handoff.load Session.step Session.infoFields Handoff.encode
-            Handoff.decode Checkpoint.saveBytes
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
             (fun (b : ByteArray) =>
               (Checkpoint.loadBytes b).map fun (c : Checkpoint.Ckpt Vt.Vt) =>
                 (⟨c.vt, c.cwd, c.fields.filter (·.1 != "description")⟩ : Checkpoint.Ckpt Vt.Vt))
@@ -2867,9 +2849,8 @@ theorem formats_round_trip_rejects_stored :
 theorem formats_round_trip_rejects_current :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
-            Wire.named State.boot Handoff.load Session.step Session.infoFields Handoff.encode
-            Handoff.decode Checkpoint.saveBytes
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
             (fun (b : ByteArray) => Checkpoint.loadBytes (b.set! 4 5)) Vt.Vt.init Vt.Vt.feed
             Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
   sorry

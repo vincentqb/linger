@@ -256,3 +256,19 @@ def named (fields : List (String × String)) : List (String × String) :=
   | none => fields.map fun field => if field.1 == "protocol" then ("wire", field.2) else field
 
 end Linger.Session.Wire
+
+namespace Linger.Session
+
+/-- **linger's codec**, which every client and daemon frames and reads its messages with: a frame
+of `Wire.encode`, read back by `Wire.Decoder.feed`, typed bytes in `Wire.inputFrames`, an attach
+only to a daemon of this version's protocol level (`Wire.admits`), and an `info` answer read under
+this version's names (`Wire.named`). -/
+@[expose]
+def wire : Wire.Codec where
+  encode := Wire.encode
+  feed := Wire.Decoder.feed
+  inputFrames := Wire.inputFrames
+  admits := Wire.admits
+  named := Wire.named
+
+end Linger.Session

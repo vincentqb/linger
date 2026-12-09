@@ -74,20 +74,20 @@ open Linger.Display Linger.Session Linger.Target Terminal
 theorem clients_see_screen :
     ClientsSeeScreen State.boot Handoff.load Session.step State.client? State.roster State.terminal
       State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
-      Replay.start Wire.Decoder.feed :=
+      Replay.start Session.wire.feed :=
   Session.clients_see_screen_holds Handoff.load fun _ _ _ loaded =>
     (Handoff.load_valid loaded).2.2.2.1
 
 theorem clients_see_screen_rejects_blank :
     ¬ClientsSeeScreen State.boot Handoff.load (Session.without Effect.replays Session.step)
         State.client? State.roster State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Wire.Decoder.feed :=
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Session.wire.feed :=
   Session.clients_see_screen_rejects_blank_holds Handoff.load
 
 theorem clients_see_screen_rejects_drop :
     ¬ClientsSeeScreen State.boot Handoff.load (Session.without Effect.rendered Session.step)
         State.client? State.roster State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Wire.Decoder.feed :=
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Session.wire.feed :=
   Session.clients_see_screen_rejects_drop_holds Handoff.load
 
 theorem screen_is_output :
@@ -101,18 +101,18 @@ theorem screen_is_output_rejects_muted :
 
 theorem program_hears_exactly :
     HearsExactly State.boot Handoff.load Session.step State.client? State.roster State.terminal
-      State.scanner Vt.Vt.getModes Mediation.feed Wire.Decoder.feed :=
+      State.scanner Vt.Vt.getModes Mediation.feed Session.wire.feed :=
   Session.program_hears_exactly_holds Handoff.load fun _ _ _ loaded =>
     (Handoff.load_valid loaded).2.2.2.1
 
 theorem program_hears_exactly_rejects_raw :
     ¬HearsExactly State.boot Handoff.load (forwardsRaw Session.step) State.client? State.roster
-        State.terminal State.scanner Vt.Vt.getModes Mediation.feed Wire.Decoder.feed :=
+        State.terminal State.scanner Vt.Vt.getModes Mediation.feed Session.wire.feed :=
   Session.program_hears_exactly_rejects_raw_holds Handoff.load
 
 theorem program_hears_exactly_rejects_unanswered :
     ¬HearsExactly State.boot Handoff.load (unanswering Session.step) State.client? State.roster
-        State.terminal State.scanner Vt.Vt.getModes Mediation.feed Wire.Decoder.feed :=
+        State.terminal State.scanner Vt.Vt.getModes Mediation.feed Session.wire.feed :=
   Session.program_hears_exactly_rejects_unanswered_holds Handoff.load
 
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :

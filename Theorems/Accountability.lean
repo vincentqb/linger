@@ -411,24 +411,24 @@ theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : N
     (Session.reach State.boot Handoff.load Session.step o pre).all
           (fun s =>
             !((Session.step s ev).2.any Effect.stops) ||
-              ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+              ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
         true ∧
       (Session.reach State.boot Handoff.load Session.step o pre).all
           (fun s =>
             (!((Session.step s ev).2.any Effect.saves) ||
-                (ev.isTick || ev.leaves Wire.Decoder.feed s.client? || (ev.ends true).isSome)) &&
+                (ev.isTick || ev.leaves Session.wire.feed s.client? || (ev.ends true).isSome)) &&
               (!((Session.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
         true ∧
       (Session.reach State.boot Handoff.load Session.step o pre).all
           (fun s =>
-            Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+            Kill.heeded Session.wire.feed (s.client? id) id chunk
               (Session.step s (.bytes id chunk)).2) =
         true ∧
       (Session.reach State.boot Handoff.load Session.step o (pre ++ [.bytes id chunk])).map
           State.terminal =
         (Session.reach State.boot Handoff.load Session.step o pre).map
           (fun s =>
-            bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then s.terminal
+            bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then s.terminal
             else (Session.step s (.bytes id chunk)).1.terminal) ∧
       (Session.reach State.boot Handoff.load Session.step o pre).all
           (fun s => (Session.step s (.closed id)).2.all Effect.closeOnly) =
@@ -452,13 +452,13 @@ theorem stops_exactly_rejects_exits :
                   (Session.reach State.boot Handoff.load (Session.killExits Session.step) o pre).all
                         (fun s =>
                           !((Session.killExits Session.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+                            ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
                       true ∧
                     (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
                             pre).all
                         (fun s =>
                           (!((Session.killExits Session.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves Wire.Decoder.feed s.client? ||
+                              (ev.isTick || ev.leaves Session.wire.feed s.client? ||
                                 (ev.ends true).isSome)) &&
                             (!((Session.killExits Session.step s ev).2.any Effect.drops) ||
                               (ev.ends true).isSome)) =
@@ -466,7 +466,7 @@ theorem stops_exactly_rejects_exits :
                     (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
                             pre).all
                         (fun s =>
-                          Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+                          Kill.heeded Session.wire.feed (s.client? id) id chunk
                             (Session.killExits Session.step s (.bytes id chunk)).2) =
                       true ∧
                     (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
@@ -475,7 +475,7 @@ theorem stops_exactly_rejects_exits :
                       (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
                             pre).map
                         (fun s =>
-                          bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then
+                          bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then
                             s.terminal
                           else (Session.killExits Session.step s (.bytes id chunk)).1.terminal) ∧
                     (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
@@ -521,13 +521,13 @@ theorem stops_exactly_rejects_closed :
                             pre).all
                         (fun s =>
                           !((Session.stopsOnClose Session.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+                            ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
                       true ∧
                     (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
                             pre).all
                         (fun s =>
                           (!((Session.stopsOnClose Session.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves Wire.Decoder.feed s.client? ||
+                              (ev.isTick || ev.leaves Session.wire.feed s.client? ||
                                 (ev.ends true).isSome)) &&
                             (!((Session.stopsOnClose Session.step s ev).2.any Effect.drops) ||
                               (ev.ends true).isSome)) =
@@ -535,7 +535,7 @@ theorem stops_exactly_rejects_closed :
                     (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
                             pre).all
                         (fun s =>
-                          Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+                          Kill.heeded Session.wire.feed (s.client? id) id chunk
                             (Session.stopsOnClose Session.step s (.bytes id chunk)).2) =
                       true ∧
                     (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
@@ -544,7 +544,7 @@ theorem stops_exactly_rejects_closed :
                       (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
                             pre).map
                         (fun s =>
-                          bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then
+                          bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then
                             s.terminal
                           else (Session.stopsOnClose Session.step s (.bytes id chunk)).1.terminal) ∧
                     (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
@@ -582,13 +582,13 @@ theorem stops_exactly_rejects_exits_on_close :
                             pre).all
                         (fun s =>
                           !((Session.exitsOnClose Session.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+                            ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
                       true ∧
                     (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
                             pre).all
                         (fun s =>
                           (!((Session.exitsOnClose Session.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves Wire.Decoder.feed s.client? ||
+                              (ev.isTick || ev.leaves Session.wire.feed s.client? ||
                                 (ev.ends true).isSome)) &&
                             (!((Session.exitsOnClose Session.step s ev).2.any Effect.drops) ||
                               (ev.ends true).isSome)) =
@@ -596,7 +596,7 @@ theorem stops_exactly_rejects_exits_on_close :
                     (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
                             pre).all
                         (fun s =>
-                          Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+                          Kill.heeded Session.wire.feed (s.client? id) id chunk
                             (Session.exitsOnClose Session.step s (.bytes id chunk)).2) =
                       true ∧
                     (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
@@ -605,7 +605,7 @@ theorem stops_exactly_rejects_exits_on_close :
                       (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
                             pre).map
                         (fun s =>
-                          bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then
+                          bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then
                             s.terminal
                           else (Session.exitsOnClose Session.step s (.bytes id chunk)).1.terminal) ∧
                     (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
@@ -642,18 +642,18 @@ theorem stops_exactly_rejects_pid :
                   (Session.reach State.boot Handoff.load Session.step o pre).all
                         (fun s =>
                           !((Session.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+                            ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
                       true ∧
                     (Session.reach State.boot Handoff.load Session.step o pre).all
                         (fun s =>
                           (!((Session.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves Wire.Decoder.feed s.client? ||
+                              (ev.isTick || ev.leaves Session.wire.feed s.client? ||
                                 (ev.ends true).isSome)) &&
                             (!((Session.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
                       true ∧
                     (Session.reach State.boot Handoff.load Session.step o pre).all
                         (fun s =>
-                          Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+                          Kill.heeded Session.wire.feed (s.client? id) id chunk
                             (Session.step s (.bytes id chunk)).2) =
                       true ∧
                     (Session.reach State.boot Handoff.load Session.step o
@@ -661,7 +661,7 @@ theorem stops_exactly_rejects_pid :
                         State.terminal =
                       (Session.reach State.boot Handoff.load Session.step o pre).map
                         (fun s =>
-                          bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then
+                          bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then
                             s.terminal
                           else (Session.step s (.bytes id chunk)).1.terminal) ∧
                     (Session.reach State.boot Handoff.load Session.step o pre).all

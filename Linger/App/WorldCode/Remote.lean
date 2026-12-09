@@ -175,7 +175,7 @@ private def tell (lock : Std.Mutex Unit) (ours : UInt32) (messages : List Linger
     IO Unit :=
   lock.atomically do
     try
-      writeAll ours (ByteArray.mk (messages.flatMap Linger.Session.Wire.encode).toArray)
+      writeAll ours (ByteArray.mk (messages.flatMap Linger.Session.wire.encode).toArray)
     catch _ =>
       pure ()
 
@@ -228,7 +228,7 @@ private def relayUp (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32
           pure none) | break
     if bytes.isEmpty then
       continue
-    let (decoder, messages) := dec.feed bytes.toList
+    let (decoder, messages) := Linger.Session.wire.feed dec bytes.toList
     dec := decoder
     if dec.errored then
       break

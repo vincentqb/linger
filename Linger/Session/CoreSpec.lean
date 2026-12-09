@@ -493,6 +493,52 @@ def shown : List Msg → List UInt8
   | .output bytes :: rest => bytes ++ shown rest
   | m :: rest => if m.ends then [] else shown rest
 
+/-- **A codec**: how linger frames each message a client and its daemon exchange (`encode`) and
+reads messages back from the bytes a connection brings, one chunk after another (`feed`), how the
+bytes a person types travel to a session's program (`inputFrames`), which protocol levels an
+attach admits (`admits`), and how the fields of a daemon's `info` answer read under this
+version's names (`named`). -/
+structure Codec where
+  /-- The bytes of one message's frame. -/
+  encode : Msg → List UInt8
+  /-- Read one chunk with a decoder: the decoder after it, and the messages the chunk completed,
+  in order. -/
+  feed : Decoder → List UInt8 → Decoder × List Msg
+  /-- The `input` messages that carry typed bytes to a session's program, in order. -/
+  inputFrames : List UInt8 → List Msg
+  /-- Whether an attach goes to a daemon whose `info` answer reports the protocol level `level`,
+  `none` for an answer that reports no level. -/
+  admits : Option Nat → Bool
+  /-- A daemon's `info` answer, its fields read under this version's names. -/
+  named : List (String × String) → List (String × String)
+
+namespace Codec
+
+/-- A wrong codec: `W`, whose frames carry nothing, so that no message reads back. -/
+@[expose]
+def silent (W : Codec) : Codec := { W with encode := fun _ => [] }
+
+/-- A wrong codec: `W`, which sends typed bytes as one `input` message however many there are,
+whose frame the decoder refuses past its cap. -/
+@[expose]
+def uncut (W : Codec) : Codec := { W with inputFrames := fun bytes => [.input bytes] }
+
+/-- A wrong codec: `W`, whose attach goes to a daemon of any protocol level. -/
+@[expose]
+def anyLevel (W : Codec) : Codec := { W with admits := fun _ => true }
+
+/-- A wrong codec: `W`, which reads a daemon's `info` answer as it came, so that an older daemon's
+`protocol` is never read as `wire`. -/
+@[expose]
+def asSent (W : Codec) : Codec := { W with named := fun fields => fields }
+
+/-- A wrong codec: `W`, which drops an older daemon's `protocol` without reading it as `wire`. -/
+@[expose]
+def dropsProtocol (W : Codec) : Codec :=
+  { W with named := fun fields => fields.filter (·.1 != "protocol") }
+
+end Codec
+
 end Linger.Session.Wire
 
 namespace Linger.Session
@@ -2401,10 +2447,10 @@ def Record.ReadsBack (encode : Record → List UInt8) (answer : Option (List UIn
       answer (afterSave (encode (.running seen))) = some (.program .unknown) ∧
       (answer file).isSome = file.isSome
 
-/-- **Every format linger writes reads back to what it wrote, and names its version**, given how
-a session's messages are framed (`encode`) and read from a stream (`feed`), how typed bytes are
-framed (`inputFrames`), which protocol levels an attach admits (`admits`) and how the fields of
-an older daemon's `info` answer read (`named`); how a session boots, loads a handoff and steps,
+/-- **Every format linger writes reads back to what it wrote, and names its version**, given a
+codec (`codec`): how a session's messages are framed (`encode`) and read from a stream (`feed`), how
+typed bytes are framed (`inputFrames`), which protocol levels an attach admits (`admits`) and how
+the fields of an older daemon's `info` answer read (`named`); how a session boots, loads a handoff and steps,
 and the fields its `info` answer lists (`infoFields`); how a handoff is written
 (`handoffEncode`) and read (`handoffDecode`); how a checkpoint is written (`saveBytes`) and read
 (`loadBytes`), given the terminal's operations and the states its decoder's door admits
@@ -2421,10 +2467,7 @@ loads again exactly; a record of format 3 or 4, the older layouts, reads as it m
 labels with no starter, and, for format 3 with no description, the description a tmux import
 gives; and a name's end record reads back as its answer (`Record.ReadsBack`). -/
 @[expose, reducible]
-def FormatsRoundTrip {V S W Plan : Type} (encode : Wire.Msg → List UInt8)
-    (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
-    (inputFrames : List UInt8 → List Wire.Msg) (admits : Option Nat → Bool)
-    (named : List (String × String) → List (String × String))
+def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
     (infoFields : S → List (String × String)) (handoffEncode : S → W → List UInt8)
@@ -2437,17 +2480,18 @@ def FormatsRoundTrip {V S W Plan : Type} (encode : Wire.Msg → List UInt8)
   (∀ (ms : List Wire.Msg),
       (∀ m ∈ ms, m.Fits) →
         ∀ (chunks : List (List UInt8)),
-          chunks.flatten = ms.flatMap encode →
-            Wire.feedAll feed {} chunks = ({ buf := [], errored := false }, ms)) ∧
+          chunks.flatten = ms.flatMap codec.encode →
+            Wire.feedAll codec.feed {} chunks = ({ buf := [], errored := false }, ms)) ∧
     (∀ (bytes : List UInt8),
       ∃ chunks : List (List UInt8),
-        inputFrames bytes = chunks.map Wire.Msg.input ∧
-          chunks.flatten = bytes ∧ ∀ m ∈ inputFrames bytes, m.Fits) ∧
-    (∀ (level : Option Nat), admits level = true ↔ level = some Wire.protocol) ∧
+        codec.inputFrames bytes = chunks.map Wire.Msg.input ∧
+          chunks.flatten = bytes ∧ ∀ m ∈ codec.inputFrames bytes, m.Fits) ∧
+    (∀ (level : Option Nat), codec.admits level = true ↔ level = some Wire.protocol) ∧
     (∀ (fields : List (String × String)),
-      (named fields).lookup "protocol" = none ∧
-        (named fields).lookup "wire" = (fields.lookup "wire").or (fields.lookup "protocol") ∧
-        ∀ key, key ≠ "wire" → key ≠ "protocol" → (named fields).lookup key = fields.lookup key) ∧
+      (codec.named fields).lookup "protocol" = none ∧
+        (codec.named fields).lookup "wire" = (fields.lookup "wire").or (fields.lookup "protocol") ∧
+        ∀ key,
+          key ≠ "wire" → key ≠ "protocol" → (codec.named fields).lookup key = fields.lookup key) ∧
     (∀ (o : Origin V) (pre : List Event) (s : S),
       reach boot load step o pre = some s →
         ("wire", toString Wire.protocol) ∈ infoFields s ∧

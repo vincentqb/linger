@@ -838,7 +838,7 @@ private def watchConnect (env : Env) (s : Names.Ref) :
   let heard ←
     (Inventory.readInfo fd (some ((← monotonicMs) + Client.replySilenceMs.toNatClampNeg))).toBaseIO
   let level := (heard.toOption.bind (·.lookup "wire")).bind String.toNat?
-  if Linger.Session.Wire.admits level then
+  if Linger.Session.wire.admits level then
     if let .ok fields := heard then
       return some (fd, fields)
   close fd
@@ -884,7 +884,7 @@ private def attachHeard (env : Env) (name : String) (fd : UInt32) (mode : Linger
   -- an ending daemon closes the connections it has not answered, or not let attach: such a
   -- hang-up, unlike silence, is no refusal, and the name is looked at again
   let level := (heard.toOption.bind (·.lookup "wire")).bind String.toNat?
-  if Linger.Session.Wire.admits level then
+  if Linger.Session.wire.admits level then
     let outcome ←
       match env.tty with
       | some tty =>
@@ -1631,7 +1631,7 @@ private def cmdSendStdin (env : Env) (s : Names.Ref) : IO Found := do
             return .refused
           | some bs =>
             if !bs.isEmpty then
-              let (dec', msgs) := dec.feed bs.toList
+              let (dec', msgs) := Linger.Session.wire.feed dec bs.toList
               dec := dec'
               if dec.errored then
                 say env s!"invalid response from daemon for '{s.name}'"
@@ -1659,7 +1659,7 @@ private def cmdSendStdin (env : Env) (s : Names.Ref) : IO Found := do
           | none =>
             go := false
           | some bs =>
-            for m in Linger.Session.Wire.inputFrames bs.toList do
+            for m in Linger.Session.wire.inputFrames bs.toList do
               Client.sendMsg fd m
       return .done
     finally
@@ -2164,12 +2164,12 @@ def perform (env : Env) (request : Request) (deadline : Option Nat := none) : IO
         withSession env request target fun s => reply (cmdResume env s)
       | .send target (.text _), .deliver bytes =>
         withSession env request target fun s =>
-            reply (requireLiveSend env s (Linger.Session.Wire.inputFrames bytes))
+            reply (requireLiveSend env s (Linger.Session.wire.inputFrames bytes))
       | .send target .stdin, .pipe =>
         match env.input with
         | some bytes =>
           withSession env request target fun s =>
-              reply (requireLiveSend env s (Linger.Session.Wire.inputFrames bytes.toList))
+              reply (requireLiveSend env s (Linger.Session.wire.inputFrames bytes.toList))
         | none =>
           withSession env request target fun s => reply (cmdSendStdin env s)
       | .detach target, .ask m =>

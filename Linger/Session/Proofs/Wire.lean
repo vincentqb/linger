@@ -540,3 +540,32 @@ theorem toUTF8_length (s : String) : s.toUTF8.toList.length = s.utf8ByteSize := 
   simpa [ByteArray.toList] using loop s.toUTF8 0 []
 
 end Linger.Session.Wire
+
+namespace Linger.Session
+
+/-! ## linger's codec
+
+`wire` bundles the codec's parts: each of its fields is the part this module proves things of, so
+that a statement over `wire` reads, once simplified, as one over the parts. -/
+
+/-- linger's codec frames a message as `Wire.encode` does. -/
+@[simp]
+theorem wire_encode : wire.encode = Wire.encode := rfl
+
+/-- linger's codec reads a chunk as `Wire.Decoder.feed` does. -/
+@[simp]
+theorem wire_feed : wire.feed = Wire.Decoder.feed := rfl
+
+/-- linger's codec carries typed bytes as `Wire.inputFrames` does. -/
+@[simp]
+theorem wire_inputFrames : wire.inputFrames = Wire.inputFrames := rfl
+
+/-- linger's codec admits the protocol levels `Wire.admits` admits. -/
+@[simp]
+theorem wire_admits : wire.admits = Wire.admits := rfl
+
+/-- linger's codec reads an `info` answer's fields as `Wire.named` does. -/
+@[simp]
+theorem wire_named : wire.named = Wire.named := rfl
+
+end Linger.Session

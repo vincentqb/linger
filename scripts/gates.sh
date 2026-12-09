@@ -491,6 +491,13 @@ for env_field in shellOf remotesFile detachEnabled resumeDir withColor dirMode f
   code_grep "^def $env_field : [^:]+ := env[.]$env_field\$" Linger/Os/CoreCode/Env.lean >/dev/null \
     || fail "Linger.Os.Env.$env_field is not its field of Linger.Os.env, the policy signals_standard and user_alone state"
 done
+# The program's codec is one bundle, `Linger.Session.wire`, the codec `formats_round_trip`,
+# `input_unrecorded` and the headlines over frames state: each of its fields is the wire module's
+# function of that name, so that the pure code that calls one by its name runs the field they
+# state, as the call sites the ties below pin to the bundle do.
+wire_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Wire.lean)"
+printf '%s\n' "$wire_code" | CG_RE='(^|[[:space:]])def wire : Wire[.]Codec where encode := Wire[.]encode feed := Wire[.]Decoder[.]feed inputFrames := Wire[.]inputFrames admits := Wire[.]admits named := Wire[.]named[[:space:]]+end Linger[.]Session([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a field of Linger.Session.wire, the codec the headlines state, is not the wire module's function of its name"
 # What a session's daemon listens on is spelled in the os package's endpoints alone.
 import_closure Linger/Session/CoreCode/Sockets.lean 'public import Os.CoreSpec;'
 # The answers every command gives sit in the bottom layer and depend on nothing above it.
@@ -889,9 +896,9 @@ for tie in \
   printf '%s\n' "$serve_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "a watch looks or attaches otherwise than through its renderer and its checked connection: $tie"
 done
-tie='let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "wire"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]Wire[.]admits level then if let [.]ok fields := heard then return some [(]fd, fields[)] close fd'
+tie='let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "wire"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then if let [.]ok fields := heard then return some [(]fd, fields[)] close fd'
 printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
-  || fail "a watch's connection bypasses its daemon's protocol level (Wire.admits): $tie"
+  || fail "a watch's connection bypasses its daemon's protocol level (wire.admits): $tie"
 [ "$(code_count 'Client[.]sendMsg fd [(][.]attach' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
   || fail "a watch attaches outside followOn, whose connection Api.watch checked, or an attach outside converseOn, whose connection attachHeard admitted"
 # A table's look is the grid of the screen the one renderer gives (`table_one_renderer`): a local
@@ -966,10 +973,10 @@ done
 # ended tells how it ended, and past that it is refused, saying why.
 for tie in \
   'private def hearInfo [(]fd : UInt32[)] : IO [(]Except IO[.]Error [(]List [(]String × String[)][)] × Bool[)] := do let stopAt := [(]← monotonicMs[)] [+] Client[.]replySilenceMs[.]toNatClampNeg let heard ← [(]Inventory[.]readInfo fd [(]some stopAt[)][)][.]toBaseIO return [(]heard, stopAt ≤ [(]← monotonicMs[)][)]' \
-  'let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "wire"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]Wire[.]admits level then let outcome ← match env[.]tty with [|] some tty => tty[.]attach name fd mode [(]some mirror[)] [|] none => Client[.]attach name fd [(]attentionSample name[)] [(]mode == [.]readOnly[)] if let [.]unanswered := outcome then return [.]error s!"session .[{]name[}]. closed the attach before it let it in" return [.]ok [(][.]ok outcome[)] close fd match heard, level with [|] [.]error why, _ => let unsaid := s!"session .[{]name[}]. did not say which wire level it speaks [(][{]why[}][)]" if !silent then return [.]error unsaid say env unsaid' \
+  'let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "wire"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then let outcome ← match env[.]tty with [|] some tty => tty[.]attach name fd mode [(]some mirror[)] [|] none => Client[.]attach name fd [(]attentionSample name[)] [(]mode == [.]readOnly[)] if let [.]unanswered := outcome then return [.]error s!"session .[{]name[}]. closed the attach before it let it in" return [.]ok [(][.]ok outcome[)] close fd match heard, level with [|] [.]error why, _ => let unsaid := s!"session .[{]name[}]. did not say which wire level it speaks [(][{]why[}][)]" if !silent then return [.]error unsaid say env unsaid' \
   'match attached with [|] [.]ok result => return ← attachEnded env s[.]name result [|] [.]error why => let now ← monotonicMs let first := heldSince[.]getD now heldSince := some first let mut looking := true while looking do if first [+] Wait[.]heldNameMs ≤ [(]← monotonicMs[)] then say env why return ← attachEnded env s[.]name [(][.]error [.]refused[)] if ← nameFree s then looking := false else match ← Client[.]connect s[.]id with [|] some fd => close fd looking := false [|] none => discard <[|] nap [(]first [+] Wait[.]heldNameMs[)] 20'; do
   printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
-    || fail "an attach bypasses its daemon's protocol level (Wire.admits): $tie"
+    || fail "an attach bypasses its daemon's protocol level (wire.admits): $tie"
 done
 # An attach whose daemon closes the connection before it sent anything was never let in, for the
 # attach client and for `serve`'s attaches and tables alike (`Client.Outcome.unanswered`).
@@ -990,10 +997,10 @@ printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])Answer[.]legend[.]map [(]" +" 
 # it reads, an attach's, a watch's and a listing's, it reads as this linger names its fields
 # (`formats_round_trip`), as a watch's later answers are read.
 inventory_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)"
-printf '%s\n' "$serve_code" | CG_RE='(^|[[:space:]])[|] _ => none return Linger[.]Session[.]Wire[.]named fields([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
-  || fail "a watch reads an info answer's fields otherwise than as Wire.named names them"
+printf '%s\n' "$serve_code" | CG_RE='(^|[[:space:]])[|] _ => none return Linger[.]Session[.]wire[.]named fields([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a watch reads an info answer's fields otherwise than as wire.named names them"
 for tie in \
-  '[|] _ => throw [(]IO[.]userError "invalid info record"[)] return Linger[.]Session[.]Wire[.]named fields' \
+  '[|] _ => throw [(]IO[.]userError "invalid info record"[)] return Linger[.]Session[.]wire[.]named fields' \
   'if let some deadline := stopAt then if [(]← monotonicMs[)] ≥ deadline then return some [(][.]error [(]IO[.]userError "overview deadline reached"[)][)] match ← connect stopAt[.]isSome with [|] none => if stopAt[.]isSome && retainUnavailable then return some [(][.]error [(]IO[.]userError "overview connection unavailable"[)][)] return none [|] some fd => try let info ← [(]readInfo fd stopAt[)][.]toBaseIO return some info finally close fd' \
   'Client[.]sendMsg fd [.]info let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] 2000[)]' \
   'while go do let now ← monotonicMs let late := now ≥ deadline if late && lateBytes > infoReplyCap [+] Linger[.]Session[.]Wire[.]maxPayload then break let revs ← poll #[[]fd[]] #[[]POLLIN[]] [(]Int32[.]ofNat [(]min 100 [(]deadline - now[)][)][)] if revs[[]0[]]! == 0 then if late then break continue' \
@@ -1346,7 +1353,7 @@ code_grep '^[[:space:]]+match ← flushConn [{] c with replay := some plan [}] w
   || fail "the daemon must consume the captured cursor without constructing another repaint"
 code_grep '^[[:space:]]+match Replay[.]next Linger[.]Session[.]outputChunk plan with$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "replay advancement no longer uses the proved output chunk"
-code_grep '^def replayFrameCap : Nat := Linger[.]Session[.]outputChunk [+] [(]Wire[.]encode [(][.]output [[][]][)][)][.]length$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+code_grep '^def replayFrameCap : Nat := Linger[.]Session[.]outputChunk [+] [(]Session[.]wire[.]encode [(][.]output [[][]][)][)][.]length$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "replay reservation no longer includes the wire encoder's frame overhead"
 code_grep '^[[:space:]]+let cap := followingCap outbufCap replayFrameCap [(]owedLen c[.]out[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "following output no longer shares the front buffer allowance"
@@ -1580,7 +1587,7 @@ for tie in \
   '[|] [.]attach _ target _, [.]attach mode command => if mode == [.]readOnly then withSession env request target fun s => reply [(]cmdAttach env s mode command[)] else withNew env request target fun s => reply [(]cmdAttach env s mode command[)]' \
   '[|] [.]start target _ _, [.]start program args => withNew env request target fun s => reply [(]cmdStart env s [(]program :: args[)][)]' \
   '[|] [.]resume target, [.]resume => withSession env request target fun s => reply [(]cmdResume env s[)]' \
-  '[|] [.]send target [(][.]text _[)], [.]deliver bytes => withSession env request target fun s => reply [(]requireLiveSend env s [(]Linger[.]Session[.]Wire[.]inputFrames bytes[)][)]' \
+  '[|] [.]send target [(][.]text _[)], [.]deliver bytes => withSession env request target fun s => reply [(]requireLiveSend env s [(]Linger[.]Session[.]wire[.]inputFrames bytes[)][)]' \
   '[|] none => withSession env request target fun s => reply [(]cmdSendStdin env s[)]' \
   '[|] [.]detach target, [.]ask m => withSession env request target fun s => reply [(]requireLive env s m[)]' \
   '[|] [.]kill target, [.]ask m => withSession env request target fun s => reply [(]cmdKill env m s[)]' \
@@ -1646,7 +1653,7 @@ for tie in \
   'return [{] heard := Serve[.]Remote[.]heard [(]before [+][+] rest[)] status, errors := errorLines [(]← talk[.]errors[)], unwelcomed := Serve[.]Remote[.]unwelcomed [(]before [+][+] rest[)] [}]' \
   'let some answered ← answerTo talk 2 [|] return ← finish talk [[]hello[]]' \
   'let frames ← down message if !frames[.]isEmpty && !ended then tell lock ours frames' \
-  'lock[.]atomically do try writeAll ours [(]ByteArray[.]mk [(]messages[.]flatMap Linger[.]Session[.]Wire[.]encode[)][.]toArray[)]' \
+  'lock[.]atomically do try writeAll ours [(]ByteArray[.]mk [(]messages[.]flatMap Linger[.]Session[.]wire[.]encode[)][.]toArray[)]' \
   'for message in messages do if message == [.]info then tell lock ours [[][.]infoReply [[][]], [.]done[]] for line in up next message do discard <[|] talk[.]say line next := next [+] 1 discard <[|] talk[.]say [(]Serve[.]Remote[.]leave id next[)] talk[.]hangUp' \
   'for line in opening do discard <[|] talk[.]say line let [(]ours, theirs[)] ← socketPair' \
   'bridgeWith transport terminal client [[][]] "session/output" [(]fun message => pure [(]Serve[.]Remote[.]relay [(][.]integer 2[)] message[)][)] [(]Serve[.]Remote[.]up [(][.]integer 2[)] name command[)]' \

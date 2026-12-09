@@ -89,7 +89,7 @@ private def writeBuf (fd : UInt32) (b : Buf) (sent : Nat) : IO Os.Write.Result :
 def outbufCap : Nat := 4194304
 
 /-- Payload plus the wire encoder's own frame overhead. -/
-def replayFrameCap : Nat := Linger.Session.outputChunk + (Wire.encode (.output [])).length
+def replayFrameCap : Nat := Linger.Session.outputChunk + (Session.wire.encode (.output [])).length
 
 /-- Retry admission without spinning on a readable listener under resource pressure. -/
 def acceptRetryMs : Nat := 1000
@@ -375,7 +375,7 @@ def flushConn (c : Conn) : IO (Option Conn) := do
             continue
           let (q, cut) :=
             bufEnqueue (outbufCap - owedLen c.after) .empty
-              (ByteArray.mk (Wire.encode (.output bytes)).toArray)
+              (ByteArray.mk (Session.wire.encode (.output bytes)).toArray)
           if cut then
             return none
           c := { c with out := q }
@@ -570,7 +570,7 @@ private def perform (st : State) (rt : Rt) : (eff : Effect Plan) → IO (Rt × D
     | some c =>
       if c.closing then
         return (rt, false)
-      let bytes := ByteArray.mk (Linger.Session.Wire.encode m).toArray
+      let bytes := ByteArray.mk (Linger.Session.wire.encode m).toArray
       let (c, cut) :=
         if c.replay.isSome || owedLen c.after != 0 then
           let cap := followingCap outbufCap replayFrameCap (owedLen c.out)
@@ -1066,7 +1066,7 @@ private def owedOf (c : Conn) : IO (List UInt8) := do
     | some (bytes, plan) =>
       rest := some plan
       unless bytes.isEmpty do
-        chunks := chunks.push (Wire.encode (.output bytes))
+        chunks := chunks.push (Session.wire.encode (.output bytes))
   chunks := chunks.push (Linger.Session.Buf.writeFrom c.after).toList
   return chunks.toList.flatten
 

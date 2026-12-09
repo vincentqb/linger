@@ -40,8 +40,8 @@ open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem input_unrecorded_applies :
     ∃ (_ : Session.Origin Vt.Vt) (evs : List Session.Event) (evs' : List Session.Event) (_ :
-      ∀ (ev : Session.Event), ev ∈ evs → Session.Framed Session.Wire.encode ev),
-      Session.Typed Session.Wire.encode evs evs' :=
+      ∀ (ev : Session.Event), ev ∈ evs → Session.Framed Session.wire.encode ev),
+      Session.Typed Session.wire.encode evs evs' :=
   ⟨.boot (Vt.Vt.init 1 1) [] [], [], [], by simp, .nil⟩
 
 end Linger

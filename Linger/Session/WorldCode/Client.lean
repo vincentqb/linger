@@ -51,7 +51,7 @@ def connect (name : String) (nonblocking : Bool := false) : IO (Option UInt32) :
 /-- Write `m`'s complete frame to `fd` with `writeAll`, which waits while a nonblocking `fd` is
 full. Throws when the peer is gone or when the write fails. -/
 def sendMsg (fd : UInt32) (m : Msg) : IO Unit :=
-  writeAll fd (ByteArray.mk (Linger.Session.Wire.encode m).toArray)
+  writeAll fd (ByteArray.mk (Linger.Session.wire.encode m).toArray)
 
 /-- How a session ended, as its daemon reported it. -/
 inductive Ending where
@@ -125,7 +125,7 @@ private def drainReplies (fd : UInt32) (untilDone : Bool) (sink : ByteArray → 
     | some bs =>
       if bs.isEmpty then
         continue
-      let (dec', msgs) := dec.feed bs.toList
+      let (dec', msgs) := Linger.Session.wire.feed dec bs.toList
       dec := dec'
       if dec.errored then
         return .lost "invalid response from daemon"
@@ -365,7 +365,7 @@ private def converse (name : String) (fd : UInt32)
               | some bs =>
                 if !bs.isEmpty then
                   heard := true
-                  let (dec', msgs) := dec.feed bs.toList
+                  let (dec', msgs) := Linger.Session.wire.feed dec bs.toList
                   dec := dec'
                   if dec.errored then
                     result := .lost "invalid response from daemon"

@@ -378,7 +378,7 @@ theorem subscriptions_exact :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -394,7 +394,7 @@ theorem subscriptions_exact_rejects_untrimmed :
       (App.Serve.Screen.untrimmed (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow))
       App.Serve.Line.of App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
       App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
-      App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+      App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed
       App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys
       Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.Table.row
       App.Serve.Table.render App.Serve.Table.changes App.Serve.Table.Peer.start
@@ -414,7 +414,7 @@ theorem subscriptions_exact_rejects_uncounted :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching (App.Serve.uncounted App.Serve.step) App.Serve.result App.Api.answer
-      Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -442,7 +442,7 @@ theorem subscriptions_exact_rejects_unpainted :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching (App.Serve.unpainted App.Serve.State.watching App.Serve.step)
-      App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+      App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed
       App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys
       Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.Table.row
       App.Serve.Table.render App.Serve.Table.changes App.Serve.Table.Peer.start
@@ -481,7 +481,7 @@ theorem subscriptions_exact_rejects_unframed :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.unframed Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.unframed Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -514,7 +514,7 @@ theorem subscriptions_exact_rejects_done_anyway :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Serve.doneAnyway Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -542,7 +542,7 @@ theorem subscriptions_exact_rejects_every_line :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.everyLine App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.everyLine App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -565,7 +565,7 @@ theorem subscriptions_exact_rejects_first_change :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.firstChange App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.firstChange App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -592,7 +592,7 @@ theorem subscriptions_exact_rejects_chatty :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching (App.Serve.chatty App.Serve.step) App.Serve.result App.Api.answer
-      Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -615,7 +615,7 @@ theorem subscriptions_exact_rejects_queued :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching (App.Serve.queued App.Serve.step) App.Serve.result App.Api.answer
-      Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -639,7 +639,7 @@ theorem subscriptions_exact_rejects_keep_all :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.keepAll
+      App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.keepAll
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -657,7 +657,7 @@ theorem subscriptions_exact_rejects_undecoded :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.undecoded App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -673,7 +673,7 @@ theorem subscriptions_exact_rejects_unmarked :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.unmarked App.Serve.Table.render
       App.Serve.Table.changes App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -690,7 +690,7 @@ theorem subscriptions_exact_rejects_spelled_shadow :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.spelledShadow App.Serve.Table.render
       App.Serve.Table.changes App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -707,7 +707,7 @@ theorem subscriptions_exact_rejects_every_row :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.everyRow
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -726,7 +726,7 @@ theorem subscriptions_exact_rejects_first_row :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.firstRow
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -745,7 +745,7 @@ theorem subscriptions_exact_rejects_kept_rows :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.keepsRows
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -764,7 +764,7 @@ theorem subscriptions_exact_rejects_gridless :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching (App.Serve.Table.gridless App.Serve.step) App.Serve.result
-      App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+      App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes
       App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -786,7 +786,7 @@ theorem subscriptions_exact_rejects_unrelayed :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching (App.Serve.unrelayed App.Serve.step) App.Serve.result App.Api.answer
-      Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -809,7 +809,7 @@ theorem subscriptions_exact_rejects_types_always :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching (App.Serve.typesAlways App.Serve.step) App.Serve.result
-      App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+      App.Api.answer Os.Answer.code App.Serve.paint Session.wire.feed App.Serve.Screen.changes
       App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -833,7 +833,7 @@ theorem subscriptions_exact_rejects_frames_first :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       (App.Serve.Table.Peer.framesFirst App.Serve.Table.Peer.start)
@@ -851,7 +851,7 @@ theorem subscriptions_exact_rejects_typist :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -869,7 +869,7 @@ theorem subscriptions_exact_rejects_eager :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly
@@ -887,7 +887,7 @@ theorem subscriptions_exact_rejects_late_parser :
       Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
       App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
       App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
-      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.paint Session.wire.feed App.Serve.Screen.changes App.Serve.Log.push
       App.Serve.Remote.relay App.Serve.Remote.keys Vt.Vt.colCount Render.utf8s
       Render.dropTrailingBlanks App.Serve.Table.row App.Serve.Table.render App.Serve.Table.changes
       App.Serve.Table.Peer.start App.Serve.Table.Peer.State.readOnly

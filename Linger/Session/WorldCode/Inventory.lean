@@ -66,7 +66,7 @@ def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × S
         continue
       if late then
         lateBytes := lateBytes + bs.size
-      let (dec', msgs) := dec.feed bs.toList
+      let (dec', msgs) := Linger.Session.wire.feed dec bs.toList
       dec := dec'
       if dec.errored then
         throw (IO.userError "invalid response from daemon")
@@ -105,7 +105,7 @@ def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × S
         match line.splitOn "\t" with
         | [k, v] => pure (k, v)
         | _ => throw (IO.userError "invalid info record")
-  return Linger.Session.Wire.named fields
+  return Linger.Session.wire.named fields
 
 /-- One info conversation over a connection `connect` opens; `none` when it opens none. -/
 private def queryWith (connect : Bool → IO (Option UInt32)) (stopAt : Option Nat)
