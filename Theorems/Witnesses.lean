@@ -1,8 +1,8 @@
 module
 
-public import Linger.App.CoreCode.Serve
 public import Linger.Session.CoreCode.Wire
 public import Linger.Session.CoreSpec
+public import Terminal.CoreCode.Vt
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Serve
@@ -43,13 +43,5 @@ theorem input_unrecorded_applies :
       ∀ (ev : Session.Event), ev ∈ evs → Session.Framed Session.Wire.encode ev),
       Session.Typed Session.Wire.encode evs evs' :=
   ⟨.boot (Vt.Vt.init 1 1) [] [], [], [], by simp, .nil⟩
-
-theorem table_follows_applies :
-    ∃ (s : App.Serve.State) (version : String), s.phase = App.Serve.Phase.ready version :=
-  ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", rfl⟩
-
-theorem controls_reach_applies :
-    ∃ (s : App.Serve.State) (version : String), s.phase = App.Serve.Phase.ready version :=
-  ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", rfl⟩
 
 end Linger

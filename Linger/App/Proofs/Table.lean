@@ -451,43 +451,34 @@ theorem table_follows_spec (s : State) (version : String) (ready : s.phase = .re
     · simp [step, unwatched, ready, holds]
     · simp [step, unwatched, ready, holds, dropWatch_watching]
 
-/-- A frame that carries every row carries one the subscriber holds already. -/
-theorem table_follows_rejects_everyRow :
-    ¬∀ (s : State) (version : String),
-        s.phase = .ready version →
-          TableFollows State.watching step result Api.answer Os.Answer.code Table.everyRow s := by
+/-- A frame that carries every row carries one the subscriber holds already, at any state. -/
+theorem table_follows_rejects_everyRow (s : State) :
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code Table.everyRow s := by
   intro h
   let g : Table.Grid := { rows := 1, cols := 1, lines := [[]], cursor := ⟨0, 0, true⟩, title := "" }
   have exact :=
-    (h ({ stage := .ready "1" } : StateRec) "1" rfl (.integer 1) false 0 (some g) g g .done
-          {}).2.2.2
-      rfl
+    (h (.integer 1) false 0 (some g) g g .done {}).2.2.2 rfl
       (fun g' same => by
         cases same; rfl)
   have := (exact.2.1 0 []).mp (by simp [Table.everyRow, g, List.zipIdx])
   simp [g, Table.Grid.base] at this
 
 /-- A frame that carries only the first row that changed leaves the second as the subscriber held
-it. -/
-theorem table_follows_rejects_firstRow :
-    ¬∀ (s : State) (version : String),
-        s.phase = .ready version →
-          TableFollows State.watching step result Api.answer Os.Answer.code Table.firstRow s := by
+it, at any state. -/
+theorem table_follows_rejects_firstRow (s : State) :
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code Table.firstRow s := by
   intro h
   let span : Table.Span := { pen := ⟨.own, .own, 0⟩, cells := [⟨1, ['a']⟩] }
   let g : Table.Grid :=
     { rows := 2, cols := 1, lines := [[span], [span]], cursor := ⟨0, 0, true⟩, title := "" }
-  have exact :=
-    (h ({ stage := .ready "1" } : StateRec) "1" rfl (.integer 1) false 0 none g g .done {}).2.2.2
-      rfl (fun g' same => by cases same)
+  have exact := (h (.integer 1) false 0 none g g .done {}).2.2.2 rfl (fun g' same => by cases same)
   have := (exact.2.1 1 [span]).mpr ⟨by simp [g], by simp [Table.Grid.base, g]⟩
   simp [Table.firstRow, g, span, Table.Grid.base, List.zipIdx] at this
 
-/-- A frame of another size that keeps the grid's rows leaves a row of the new size blank. -/
-theorem table_follows_rejects_keepsRows :
-    ¬∀ (s : State) (version : String),
-        s.phase = .ready version →
-          TableFollows State.watching step result Api.answer Os.Answer.code Table.keepsRows s := by
+/-- A frame of another size that keeps the grid's rows leaves a row of the new size blank, at any
+state. -/
+theorem table_follows_rejects_keepsRows (s : State) :
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code Table.keepsRows s := by
   intro h
   let span : Table.Span := { pen := ⟨.own, .own, 0⟩, cells := [⟨1, ['a']⟩] }
   let t : Table.Grid :=
@@ -495,28 +486,27 @@ theorem table_follows_rejects_keepsRows :
   let g : Table.Grid :=
     { rows := 1, cols := 2, lines := [[span]], cursor := ⟨0, 0, true⟩, title := "" }
   have exact :=
-    (h ({ stage := .ready "1" } : StateRec) "1" rfl (.integer 1) false 0 (some t) g g .done
-          {}).2.2.2
-      rfl
+    (h (.integer 1) false 0 (some t) g g .done {}).2.2.2 rfl
       (fun g' same => by
         cases same; rfl)
   have := (exact.2.1 0 [span]).mpr ⟨by simp [g], by simp [Table.Grid.base, t, g, span]⟩
   simp [Table.keepsRows, t, g, span, List.zipIdx] at this
 
 /-- A table parted as if its session's program left no grid ends with no frame of the grid it
-left. -/
-theorem table_follows_rejects_gridless :
-    ¬∀ (s : State) (version : String),
-        s.phase = .ready version →
-          TableFollows State.watching (Table.gridless step) result Api.answer Os.Answer.code
-            Table.changes s := by
+left, at a ready connection that asked for a table. -/
+theorem table_follows_rejects_gridless (s : State) (version : String)
+    (ready : s.phase = .ready version) (id : Id) (readOnly : Bool)
+    (tabling : s.watching id = some (.tabling readOnly)) :
+    ¬TableFollows State.watching (Table.gridless step) result Api.answer Os.Answer.code
+        Table.changes s := by
   intro h
   let g : Table.Grid := { rows := 1, cols := 1, lines := [[]], cursor := ⟨0, 0, true⟩, title := "" }
-  have answered :=
-    ((h ({ stage := .ready "1", watches := [(.integer 1, .tabling false)] } : StateRec) "1" rfl
-            (.integer 1) false 0 none g g .done {}).1
-        (by simp [State.watching])).2.2.1
-  simp [Table.gridless, step, parted, State.phase, State.watching] at answered
+  have answered := ((h id readOnly 0 none g g .done {}).1 tabling).2.2.1
+  have quiet :=
+    ((table_follows_spec s version ready id readOnly 0 none g g .done {}).1 tabling).2.2.2.2.1
+  simp only [Table.gridless] at answered
+  rw [quiet] at answered
+  simp at answered
 
 /-! ## A control's answer means what happened -/
 
@@ -720,38 +710,29 @@ theorem controls_reach_spec (s : State) (version : String) (ready : s.phase = .r
           rw [sizeFrames_unsizable unsizable]; rfl)]
     rfl
 
-/-- A step that hands no connection anything answers a writable attach's keys `done` though they
-never reach its session. -/
-theorem controls_reach_rejects_unrelayed :
-    ¬∀ (s : State) (version : String),
-        s.phase = .ready version → ControlsReach State.watching (unrelayed step) result s := by
+/-- A step that hands no connection anything answers a writable attach's or table's keys `done`
+though they never reach its session, at any state that holds one. -/
+theorem controls_reach_rejects_unrelayed (s : State) (key : Id)
+    (writable : (s.watching key).bind Watch.converses = some false) :
+    ¬ControlsReach State.watching (unrelayed step) result s := by
   intro h
   obtain ⟨chunks, effects, -⟩ :=
-    ((h ({ stage := .ready "1", watches := [(.integer 1, .stream false {} [])] } : StateRec) "1" rfl
-              (.integer 1) (.integer 2) "" [] 1 1).1
-          (by simp [Base64.decode])).1
-      (by simp [State.watching, Watch.converses])
+    ((h key (.integer 3) "" [] 1 1).1 (by simp [Base64.decode])).1 writable
   have handed :
-    Effect.relay (.integer 1) (chunks.map Session.Wire.Msg.input) ∈
-      (unrelayed step
-          ({ stage := .ready "1", watches := [(.integer 1, .stream false {} [])] } : StateRec)
-          (typing (.integer 2) (.integer 1) "")).2 := by
+    Effect.relay key (chunks.map Session.Wire.Msg.input) ∈
+      (unrelayed step s (typing (.integer 3) key "")).2 := by
     rw [effects]
     exact List.mem_cons_self
   simp [unrelayed, List.mem_filter] at handed
 
-/-- A step that hands a read-only attach's keys to its connection types into its session though it
-refuses them. -/
-theorem controls_reach_rejects_typesAlways :
-    ¬∀ (s : State) (version : String),
-        s.phase = .ready version → ControlsReach State.watching (typesAlways step) result s := by
+/-- A step that hands a read-only attach's or table's keys to its connection types into its
+session though it refuses them, at any state that holds one under the key `2`. -/
+theorem controls_reach_rejects_typesAlways (s : State)
+    (readOnly : (s.watching (.integer 2)).bind Watch.converses = some true) :
+    ¬ControlsReach State.watching (typesAlways step) result s := by
   intro h
-  have refused :=
-    ((h ({ stage := .ready "1", watches := [(.integer 1, .stream true {} [])] } : StateRec) "1" rfl
-              (.integer 1) (.integer 2) "" [] 1 1).1
-          (by simp [Base64.decode])).2.1
-      (by simp [State.watching, Watch.converses])
-  have asked := (typing_line (.integer 2) (.integer 1) "").1
+  have refused := ((h (.integer 2) (.integer 3) "" [] 1 1).1 (by simp [Base64.decode])).2.1 readOnly
+  have asked := (typing_line (.integer 3) (.integer 2) "").1
   simp only [typing, typesAlways, asked] at refused
   simp [Keys.json, member?, List.lookup, ExactJSON.RPC.RequestId.of?, ExactJSON.RPC.RequestId.value,
     Base64.decode] at refused

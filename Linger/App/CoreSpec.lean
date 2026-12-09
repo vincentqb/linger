@@ -3163,95 +3163,6 @@ def Remote.undecoded (_ : Id) (message : Value) : List Session.Wire.Msg :=
       (if ((member? "params" message).bind (member? "closed")).isSome then [.err []] else [])
   | _ => []
 
-/-- **Subscriptions are exact**, of the screens `render` gives of the terminals `live` admits, as
-`capture` prints them (`screenText`), whose rows `rowCount` counts and `getRow` gives, whose
-cursor `cursorPos` places and their modes (`getModes`) show or hide, and whose title is
-`windowTitle`, which `textChar` makes clean, with the lines `lineOf` gives of rows as `capture`
-prints them (`rowText`); of the connection that starts in `init`, whose states read as `phase`,
-`subscription`, the records it last `told` its subscriber, the `latest` records and `watching`,
-whose transition is `step` and whose results are `result`, where `answerOf` gives the answer of
-what an attach found and `code` an answer's code, `paint` frames a screen an attach shows, `feed`
-decodes what a daemon sends as an attach client decodes it and `screenChanges` gives a screen's
-updates; of the logs `push` keeps; and of what linger relays of a host's attach (`relay`) and the
-params it writes for keys (`keys`). A live terminal's screen is a line per row, each with the
-row's text as `capture` prints it and compact spans that expand to its pens, then its cursor and
-its clean title, so that its lines' text is what `capture` prints. At every state a connection
-holds (`Reached`) once its handshake made it ready, a history's log counts what it drops
-(`HistoryLog`), an attach's stream is exact (`AttachStream`) and a screen's table is exact
-(`ScreenTable`); and of its subscription's sessions table, a free writer sends exactly the records
-that changed and the keys that went, when any did, after which it has told the latest records, so
-that what it sends brings what the subscriber reads to the latest records, their keys distinct,
-while the table's opening sends nothing, having told its records and holding them as the latest,
-and a listing sends nothing and holds its records as the latest: a subscriber that stops reading
-costs no queue. A remote attach is relayed exactly (`Remote.Relays`); and a log keeps its last
-entries, at most its cap, and counts the ones before them that it dropped. -/
-@[expose]
-def SubscriptionsExact {V σ : Type} (live : V → Prop) (screenText : V → List UInt8)
-    (rowCount : V → Nat) (getRow : V → Nat → Terminal.Vt.Row) (cursorPos : V → Nat × Nat)
-    (getModes : V → Terminal.Vt.Modes) (windowTitle : V → String) (textChar : Char → Char)
-    (rowText : Terminal.Vt.Row → List UInt8) (render : V → Screen) (lineOf : Terminal.Vt.Row → Line)
-    (init : σ) (phase : σ → Phase) (subscription : σ → Option Id)
-    (told latest : σ → Option (List Record)) (watching : σ → Id → Option Watch)
-    (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value)
-    (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32) (paint : List UInt8 → List UInt8)
-    (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
-    (screenChanges : Screen → Screen → Screen.Update) (push : {α : Type} → Nat → Log α → α → Log α)
-    (relay : Id → Value → List Session.Wire.Msg) (keys : Id → List UInt8 → Value) : Prop :=
-  (∀ (v : V) (row : Terminal.Vt.Row),
-      live v →
-        ((render v).lines.map fun line => line.text ++ [0x0A]).flatten = screenText v ∧
-          (render v).lines = (List.range (rowCount v)).map (fun y => lineOf (getRow v y)) ∧
-          (lineOf row).text = rowText row ∧
-          Span.expand (lineOf row).spans = Line.pens row ∧
-          Span.Compact (lineOf row).spans ∧
-          (render v).cursor =
-            { x := (cursorPos v).1, y := (cursorPos v).2, visible := (getModes v).cursorVisible } ∧
-          (render v).title = (windowTitle v).map textChar) ∧
-    Reached init step
-      (fun s =>
-        ∀ version,
-          phase s = .ready version →
-            (∀ id pending screen left, HistoryLog watching step result s id pending screen left) ∧
-              (∀ id dec pending bytes screen found said,
-                AttachStream watching step result answerOf code paint feed s id dec pending bytes
-                  screen found said) ∧
-              (∀ id was now screen left,
-                ScreenTable watching step result screenChanges s id was now screen left) ∧
-              ∀ id was now,
-                subscription s = some id →
-                  told s = some was →
-                  latest s = some now →
-                  (step s .writable).2 =
-                      (if changes was now = [] ∧ removed was now = [] then []
-                      else
-                        [.notify "sessions/changed"
-                            (update id (changes was now) (removed was now))]) ∧
-                    subscription (step s .writable).1 = some id ∧
-                    told (step s .writable).1 = some now ∧
-                    latest (step s .writable).1 = some now ∧
-                    ((now.map Record.key).Nodup →
-                      ∀ params,
-                        Effect.notify "sessions/changed" params ∈ (step s .writable).2 →
-                          ∃ records gone,
-                            params = update id records gone ∧
-                              ∀ key,
-                                (View.apply (View.of was) records gone key).map Record.reading =
-                                  (View.of now key).map Record.reading) ∧
-                    ∀ rows,
-                      (step s (.opened id rows)).2 = [] ∧
-                        told (step s (.opened id rows)).1 = some rows ∧
-                        latest (step s (.opened id rows)).1 = some rows ∧
-                        (step s (.sampled rows)).2 = [] ∧
-                        subscription (step s (.sampled rows)).1 = some id ∧
-                        told (step s (.sampled rows)).1 = some was ∧
-                        latest (step s (.sampled rows)).1 = some rows) ∧
-    (∀ id stream typed, Remote.Relays relay keys id stream typed) ∧
-    ∀ {α : Type} (cap : Nat) (entries : List α),
-      (entries.foldl (push cap) {}).tail = entries.drop (entries.length - cap) ∧
-        (entries.foldl (push cap) {}).dropped = entries.length - cap ∧
-        (entries.foldl (push cap) {}).tail.length + (entries.foldl (push cap) {}).dropped =
-          entries.length
-
 /-! ## serve-table 1 on standard input and output
 
 `linger serve-table NAME` is a table's projection on standard input and output, serve-table 1's
@@ -3507,6 +3418,113 @@ def Peer.lateParser {σ : Type} (step : σ → Peer.Event → σ × List Peer.Ef
   | ev => step s ev
 
 end Table
+
+/-- **Subscriptions are exact**, of the screens `render` gives of the terminals `live` admits, as
+`capture` prints them (`screenText`), whose rows `rowCount` counts and `getRow` gives, whose
+cursor `cursorPos` places and their modes (`getModes`) show or hide, and whose title is
+`windowTitle`, which `textChar` makes clean, with the lines `lineOf` gives of rows as `capture`
+prints them (`rowText`); of the connection that starts in `init`, whose states read as `phase`,
+`subscription`, the records it last `told` its subscriber, the `latest` records and `watching`,
+whose transition is `step` and whose results are `result`, where `answerOf` gives the answer of
+what an attach found and `code` an answer's code, `paint` frames a screen an attach shows, `feed`
+decodes what a daemon sends as an attach client decodes it and `screenChanges` gives a screen's
+updates; of the logs `push` keeps; of what linger relays of a host's attach (`relay`) and the
+params it writes for keys (`keys`); of a table's grids, which `grid` gives of terminals whose
+columns `colCount` counts, of the runs `runs` draws of a row, where `utf8s` writes scalars in UTF-8
+and `trim` drops trailing blanks, and of the frames `frames` gives; and of serve-table 1's peer,
+whose start for a session's name is `peerStart`, whose states read as `peerReadOnly`,
+`peerVersion` and `peerEnded`, which reads the pane's controls as `reader` reads them and whose
+transition is `peerStep`. A live terminal's screen is a line per row, each with the row's text as
+`capture` prints it and compact spans that expand to its pens, then its cursor and its clean
+title, so that its lines' text is what `capture` prints, and one renderer draws its table's grids
+(`Table.OneRenderer`). At every state a connection holds (`Reached`) once its handshake made it
+ready, a history's log counts what it drops (`HistoryLog`), an attach's stream is exact
+(`AttachStream`), a screen's table is exact (`ScreenTable`), a table follows its screen exactly,
+in numbered frames (`TableFollows`), and a control's answer means what happened
+(`ControlsReach`); and of its subscription's sessions table, a free writer sends exactly the records
+that changed and the keys that went, when any did, after which it has told the latest records, so
+that what it sends brings what the subscriber reads to the latest records, their keys distinct,
+while the table's opening sends nothing, having told its records and holding them as the latest,
+and a listing sends nothing and holds its records as the latest: a subscriber that stops reading
+costs no queue. A remote attach is relayed exactly (`Remote.Relays`); a table's projection is
+serve-table 1's peer (`Table.Peer.Projects`); and a log keeps its last entries, at most its cap,
+and counts the ones before them that it dropped. -/
+@[expose]
+def SubscriptionsExact {V σ π : Type} (live : V → Prop) (screenText : V → List UInt8)
+    (rowCount : V → Nat) (getRow : V → Nat → Terminal.Vt.Row) (cursorPos : V → Nat × Nat)
+    (getModes : V → Terminal.Vt.Modes) (windowTitle : V → String) (textChar : Char → Char)
+    (rowText : Terminal.Vt.Row → List UInt8) (render : V → Screen) (lineOf : Terminal.Vt.Row → Line)
+    (init : σ) (phase : σ → Phase) (subscription : σ → Option Id)
+    (told latest : σ → Option (List Record)) (watching : σ → Id → Option Watch)
+    (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value)
+    (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32) (paint : List UInt8 → List UInt8)
+    (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
+    (screenChanges : Screen → Screen → Screen.Update) (push : {α : Type} → Nat → Log α → α → Log α)
+    (relay : Id → Value → List Session.Wire.Msg) (keys : Id → List UInt8 → Value)
+    (colCount : V → Nat) (utf8s : List Char → List UInt8) (trim : List Char → List Char)
+    (runs : Terminal.Vt.Row → List Table.Span) (grid : V → Table.Grid)
+    (frames : Nat → Option Table.Grid → Table.Grid → Table.Frame)
+    (peerStart : String → Bool → π × List Table.Peer.Effect) (peerReadOnly : π → Bool)
+    (peerVersion : π → Nat) (peerEnded : π → Bool) (reader : FromValue Table.Peer.Control)
+    (peerStep : π → Table.Peer.Event → π × List Table.Peer.Effect) : Prop :=
+  (∀ (v : V) (row : Terminal.Vt.Row),
+      live v →
+        ((render v).lines.map fun line => line.text ++ [0x0A]).flatten = screenText v ∧
+          (render v).lines = (List.range (rowCount v)).map (fun y => lineOf (getRow v y)) ∧
+          (lineOf row).text = rowText row ∧
+          Span.expand (lineOf row).spans = Line.pens row ∧
+          Span.Compact (lineOf row).spans ∧
+          (render v).cursor =
+            { x := (cursorPos v).1, y := (cursorPos v).2, visible := (getModes v).cursorVisible } ∧
+          (render v).title = (windowTitle v).map textChar) ∧
+    Table.OneRenderer live rowCount colCount getRow utf8s trim rowText render runs grid frames ∧
+    Reached init step
+      (fun s =>
+        ∀ version,
+          phase s = .ready version →
+            (∀ id pending screen left, HistoryLog watching step result s id pending screen left) ∧
+              (∀ id dec pending bytes screen found said,
+                AttachStream watching step result answerOf code paint feed s id dec pending bytes
+                  screen found said) ∧
+              (∀ id was now screen left,
+                ScreenTable watching step result screenChanges s id was now screen left) ∧
+              TableFollows watching step result answerOf code frames s ∧
+              ControlsReach watching step result s ∧
+              ∀ id was now,
+                subscription s = some id →
+                  told s = some was →
+                  latest s = some now →
+                  (step s .writable).2 =
+                      (if changes was now = [] ∧ removed was now = [] then []
+                      else
+                        [.notify "sessions/changed"
+                            (update id (changes was now) (removed was now))]) ∧
+                    subscription (step s .writable).1 = some id ∧
+                    told (step s .writable).1 = some now ∧
+                    latest (step s .writable).1 = some now ∧
+                    ((now.map Record.key).Nodup →
+                      ∀ params,
+                        Effect.notify "sessions/changed" params ∈ (step s .writable).2 →
+                          ∃ records gone,
+                            params = update id records gone ∧
+                              ∀ key,
+                                (View.apply (View.of was) records gone key).map Record.reading =
+                                  (View.of now key).map Record.reading) ∧
+                    ∀ rows,
+                      (step s (.opened id rows)).2 = [] ∧
+                        told (step s (.opened id rows)).1 = some rows ∧
+                        latest (step s (.opened id rows)).1 = some rows ∧
+                        (step s (.sampled rows)).2 = [] ∧
+                        subscription (step s (.sampled rows)).1 = some id ∧
+                        told (step s (.sampled rows)).1 = some was ∧
+                        latest (step s (.sampled rows)).1 = some rows) ∧
+    (∀ id stream typed, Remote.Relays relay keys id stream typed) ∧
+    Table.Peer.Projects peerStart peerReadOnly peerVersion peerEnded reader peerStep ∧
+    ∀ {α : Type} (cap : Nat) (entries : List α),
+      (entries.foldl (push cap) {}).tail = entries.drop (entries.length - cap) ∧
+        (entries.foldl (push cap) {}).dropped = entries.length - cap ∧
+        (entries.foldl (push cap) {}).tail.length + (entries.foldl (push cap) {}).dropped =
+          entries.length
 
 end Linger.App.Serve
 
