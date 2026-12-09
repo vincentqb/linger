@@ -5485,6 +5485,49 @@ theorem declaredError_kept :
         declaredError.seen.progress =
       some .error := declaredError_progress
 
+/-- Read as progress under way, the error a session declared is not the progress it owns. -/
+theorem errorWorks_declaredError :
+    (Seen.errorWorks State.seen declaredError).progress ≠ declaredError.owned.progress := by
+  rw [show (Seen.errorWorks State.seen declaredError).progress = some .normal from
+      errorWorks_report.1,
+    ← seen_progress, declaredError_progress]
+  decide
+
+/-- A session that declared a pause, on a two-column terminal. -/
+def declaredPause : State := (step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut (report 0x34))).1
+
+/-- Read as progress under way, the pause a session declared is not the progress it owns. -/
+theorem pauseWorks_declaredPause :
+    (Seen.pauseWorks State.seen declaredPause).progress ≠ declaredPause.owned.progress := by
+  rw [show (Seen.pauseWorks State.seen declaredPause).progress = some .normal from
+      pauseWorks_report.1,
+    ← seen_progress, declaredPause, boot_report_progress _ (by decide)]
+  decide
+
+/-- A session that declared an error under a transition that loses a declared state at the next
+output, as `forgetsProgress` does. -/
+def forgotError : State :=
+  (forgetsProgress step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut (report 0x32))).1
+
+/-- It owns the error it declared… -/
+theorem forgotError_progress : forgotError.owned.progress = some .error := by decide +kernel
+
+/-- …and its scanner is back between sequences… -/
+theorem forgotError_scanner : forgotError.scanner = .ground := by decide +kernel
+
+/-- …and its next output, which declares nothing, loses the error, which output that declares
+nothing keeps. -/
+theorem forgets_forgotError :
+    (forgetsProgress step forgotError (.ptyOut [])).1.owned.progress ≠
+      ((Terminal.Mediation.feed forgotError.terminal forgotError.scanner []).progress).getD
+        forgotError.owned.progress := by
+  show (step forgotError (.ptyOut (clearProgress ++ []))).1.seen.progress ≠ _
+  rw [step_ptyOut_progress, forgotError_scanner, List.append_nil,
+    show clearProgress = report 0x30 from rfl, feed_report _ _ (by decide)]
+  show none ≠ forgotError.owned.progress
+  rw [forgotError_progress]
+  decide
+
 /-- Empty output adds no line to the history. -/
 theorem feed_nil_lines (v : Vt.Vt) (scan : Terminal.Mediation.Scan) :
     (Terminal.Mediation.feed v scan []).lines = false := rfl

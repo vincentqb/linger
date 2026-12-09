@@ -11,7 +11,7 @@ looked, its attention: `⚑` a bell or a notification, `∙` new lines or an end
 neither, an ask winning when both hold. Then it shows what the session is, its state: `!` an
 error its program declared, `⣷` working, `⣤` paused, `⣀` running with nothing declared, `~`
 saved, `✓` and `✗` its endings and `?` no answer. Each column reads its own signals alone
-(`attention_independent`, `state_independent`), so a session that rang while it works shows `⚑ ⣷`.
+(`status_declared`), so a session that rang while it works shows `⚑ ⣷`.
 Titles and `ls --summary` count attention alone (`summary`).
 
 The attentions, the states, the observation record and the legend live in

@@ -10,7 +10,6 @@ public import Linger.Session.CoreCode
 public import Linger.Selector.CoreCode.Fetch
 public import Linger.Selector.CoreCode.Picker
 public import Linger.Session.CoreSpec
-public import Terminal.CoreCode.Mediation
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
@@ -26,6 +25,7 @@ import Linger.Display.Proofs.Clean
 import all Linger.App.Proofs.Fields
 import all Linger.App.Proofs.Owned
 import all Linger.App.Proofs.Views
+import all Linger.App.Proofs.Status
 import all Linger.Display.Proofs.Alert
 import all Linger.Display.Proofs.Listing
 import all Linger.Display.Proofs.Status
@@ -76,234 +76,65 @@ namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
 
-theorem classify_iff (o : Status.Obs) (s : Status.Status) : Status.classify o = s ↔ Status.Is s o :=
-  Status.classify_iff o s
+theorem status_declared :
+    App.StatusDeclared Status.classify Status.mark Status.icon Status.legend Status.summary
+      Status.attentionName Status.ofAttentionName Status.name Status.ofName Listing.rowStatus :=
+  App.status_declared_holds
 
-theorem classify_iff_rejects_idle :
-    ¬∀ (o : Status.Obs) (s : Status.Status),
-        (fun (_ : Status.Obs) => ({ attention := .none, state := .idle } : Status.Status)) o = s ↔
-          Status.Is s o := by
+theorem status_declared_rejects_idle :
+    ¬App.StatusDeclared
+        (fun (_ : Status.Obs) => ({ attention := .none, state := .idle } : Status.Status))
+        Status.mark Status.icon Status.legend Status.summary Status.attentionName
+        Status.ofAttentionName Status.name Status.ofName Listing.rowStatus := by
+  -- a classifier that reads every row idle reads one whose daemon did not answer as idle
   intro h
-  exact absurd ((h { known := false } ⟨.none, .unknown⟩).mpr ⟨⟨rfl, rfl⟩, rfl⟩) (by decide)
+  exact absurd ((h.1 { known := false } ⟨.none, .unknown⟩).mpr ⟨⟨rfl, rfl⟩, rfl⟩) (by decide)
 
-theorem working_declared (s : State) :
-    s.seen.progress = s.owned.progress ∧
-      s.seen.running = s.owned.commands.running.isSome ∧
-      ((Status.classify
-              { progress := s.seen.progress, running := s.seen.running, unseen := s.seen.unseen,
-                asks := s.seen.asks }).state =
-          .working ↔
-        s.owned.progress = some .normal ∨
-          s.owned.progress = some .indeterminate ∨
-          s.owned.progress = none ∧ s.owned.commands.running.isSome = true) := by
-  refine ⟨Session.seen_progress s, Session.seen_running s, ?_⟩
-  rw [Session.seen_progress, Session.seen_running]
-  simp only [Status.classify, Status.stateOf]
-  cases s.owned.progress with
-  | none => cases s.owned.commands.running.isSome <;> simp
-  | some p => cases p <;> simp
-
-theorem working_declared_rejects_window :
-    ¬∀ (s : State),
-        (Seen.windowed Session.infoFields State.seen s).progress = s.owned.progress ∧
-          (Seen.windowed Session.infoFields State.seen s).running =
-            s.owned.commands.running.isSome ∧
-          ((Status.classify
-                  { progress := (Seen.windowed Session.infoFields State.seen s).progress,
-                    running := (Seen.windowed Session.infoFields State.seen s).running,
-                    unseen := (Seen.windowed Session.infoFields State.seen s).unseen,
-                    asks := (Seen.windowed Session.infoFields State.seen s).asks }).state =
-              .working ↔
-            s.owned.progress = some .normal ∨
-              s.owned.progress = some .indeterminate ∨
-              s.owned.progress = none ∧ s.owned.commands.running.isSome = true) := by
-  -- a program that wrote a moment ago, and declared nothing, reads working by the window
+theorem status_declared_rejects_lumped :
+    ¬App.StatusDeclared (Status.lumped Status.classify) Status.mark Status.icon Status.legend
+        Status.summary Status.attentionName Status.ofAttentionName Status.name Status.ofName
+        Listing.rowStatus := by
+  -- the rule before asks never reads a bell or a notification since the last look as asking
   intro h
-  have := (h (Session.step Session.wroteUnticked (.tick 0)).1).2.1
-  rw [Session.windowed_ticked, Session.ticked_declares_nothing] at this
-  cases this
+  have := (App.StatusDeclared.attention_iff h { asks := true } .asked).mpr rfl
+  revert this
+  decide
 
-theorem progress_status (s : State) (ev : Event) :
-    (∀ chunk,
-        ev = .ptyOut chunk →
-          (Session.step s ev).1.seen.progress =
-            ((Mediation.feed s.terminal s.scanner chunk).progress).getD s.seen.progress) ∧
-      ((∀ chunk, ev ≠ .ptyOut chunk) → (Session.step s ev).1.seen.progress = s.seen.progress) ∧
-      ((s.seen.progress = some .error →
-          (Status.classify
-                { progress := s.seen.progress, running := s.seen.running, unseen := s.seen.unseen,
-                  asks := s.seen.asks }).state =
-            .errored) ∧
-        (s.seen.progress = some .paused →
-          (Status.classify
-                { progress := s.seen.progress, running := s.seen.running, unseen := s.seen.unseen,
-                  asks := s.seen.asks }).state =
-            .paused) ∧
-        (s.seen.progress = some .normal ∨ s.seen.progress = some .indeterminate →
-          (Status.classify
-                { progress := s.seen.progress, running := s.seen.running, unseen := s.seen.unseen,
-                  asks := s.seen.asks }).state =
-            .working)) := by
-  refine
-    ⟨fun chunk hev => by
-      subst hev
-      exact Session.step_ptyOut_progress s chunk, fun out => Session.step_progress_kept s ev out,
-      ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩⟩
-  · simp [Status.classify, Status.stateOf, h]
-  · simp [Status.classify, Status.stateOf, h]
-  · rcases h with h | h <;> simp [Status.classify, Status.stateOf, h]
-
-theorem progress_status_rejects_error_working :
-    ¬∀ (s : State) (ev : Event),
-        (∀ chunk,
-            ev = .ptyOut chunk →
-              (Seen.errorWorks State.seen (Session.step s ev).1).progress =
-                ((Mediation.feed s.terminal s.scanner chunk).progress).getD
-                  (Seen.errorWorks State.seen s).progress) ∧
-          ((∀ chunk, ev ≠ .ptyOut chunk) →
-            (Seen.errorWorks State.seen (Session.step s ev).1).progress =
-              (Seen.errorWorks State.seen s).progress) ∧
-          (((Seen.errorWorks State.seen s).progress = some .error →
-              (Status.classify
-                    { progress := (Seen.errorWorks State.seen s).progress,
-                      running := (Seen.errorWorks State.seen s).running,
-                      unseen := (Seen.errorWorks State.seen s).unseen,
-                      asks := (Seen.errorWorks State.seen s).asks }).state =
-                .errored) ∧
-            ((Seen.errorWorks State.seen s).progress = some .paused →
-              (Status.classify
-                    { progress := (Seen.errorWorks State.seen s).progress,
-                      running := (Seen.errorWorks State.seen s).running,
-                      unseen := (Seen.errorWorks State.seen s).unseen,
-                      asks := (Seen.errorWorks State.seen s).asks }).state =
-                .paused) ∧
-            ((Seen.errorWorks State.seen s).progress = some .normal ∨
-                (Seen.errorWorks State.seen s).progress = some .indeterminate →
-              (Status.classify
-                    { progress := (Seen.errorWorks State.seen s).progress,
-                      running := (Seen.errorWorks State.seen s).running,
-                      unseen := (Seen.errorWorks State.seen s).unseen,
-                      asks := (Seen.errorWorks State.seen s).asks }).state =
-                .working)) := by
-  -- an error read as progress under way is not the error the program declared
+theorem status_declared_rejects_single :
+    ¬App.StatusDeclared (Status.single Status.classify) Status.mark Status.icon Status.legend
+        Status.summary Status.attentionName Status.ofAttentionName Status.name Status.ofName
+        Listing.rowStatus := by
+  -- one glyph hides a running program's work behind its ask
   intro h
-  have := (h (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut (Session.report 0x32))).1 _ rfl
-  rw [Session.errorWorks_report.1, Session.errorWorks_report.2] at this
-  cases this
+  exact
+    absurd
+      (App.StatusDeclared.state_independent h { running := true } { running := true, asks := true }
+        rfl rfl rfl rfl rfl)
+      (by decide)
 
-theorem progress_status_rejects_pause_working :
-    ¬∀ (s : State) (ev : Event),
-        (∀ chunk,
-            ev = .ptyOut chunk →
-              (Seen.pauseWorks State.seen (Session.step s ev).1).progress =
-                ((Mediation.feed s.terminal s.scanner chunk).progress).getD
-                  (Seen.pauseWorks State.seen s).progress) ∧
-          ((∀ chunk, ev ≠ .ptyOut chunk) →
-            (Seen.pauseWorks State.seen (Session.step s ev).1).progress =
-              (Seen.pauseWorks State.seen s).progress) ∧
-          (((Seen.pauseWorks State.seen s).progress = some .error →
-              (Status.classify
-                    { progress := (Seen.pauseWorks State.seen s).progress,
-                      running := (Seen.pauseWorks State.seen s).running,
-                      unseen := (Seen.pauseWorks State.seen s).unseen,
-                      asks := (Seen.pauseWorks State.seen s).asks }).state =
-                .errored) ∧
-            ((Seen.pauseWorks State.seen s).progress = some .paused →
-              (Status.classify
-                    { progress := (Seen.pauseWorks State.seen s).progress,
-                      running := (Seen.pauseWorks State.seen s).running,
-                      unseen := (Seen.pauseWorks State.seen s).unseen,
-                      asks := (Seen.pauseWorks State.seen s).asks }).state =
-                .paused) ∧
-            ((Seen.pauseWorks State.seen s).progress = some .normal ∨
-                (Seen.pauseWorks State.seen s).progress = some .indeterminate →
-              (Status.classify
-                    { progress := (Seen.pauseWorks State.seen s).progress,
-                      running := (Seen.pauseWorks State.seen s).running,
-                      unseen := (Seen.pauseWorks State.seen s).unseen,
-                      asks := (Seen.pauseWorks State.seen s).asks }).state =
-                .working)) := by
-  -- a pause read as progress under way is not the pause the program declared
+theorem status_declared_rejects_unknown_icon :
+    ¬App.StatusDeclared Status.classify Status.mark (fun (_ : Status.State) => '?') Status.legend
+        Status.summary Status.attentionName Status.ofAttentionName Status.name Status.ofName
+        Listing.rowStatus := by
+  -- one icon for every state
   intro h
-  have := (h (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut (Session.report 0x34))).1 _ rfl
-  rw [Session.pauseWorks_report.1, Session.pauseWorks_report.2] at this
-  cases this
+  cases (h.2.2.1 .unknown .idle).mp rfl
 
-theorem progress_status_rejects_forgotten :
-    ¬∀ (s : State) (ev : Event),
-        (∀ chunk,
-            ev = .ptyOut chunk →
-              (Session.forgetsProgress Session.step s ev).1.seen.progress =
-                ((Mediation.feed s.terminal s.scanner chunk).progress).getD s.seen.progress) ∧
-          ((∀ chunk, ev ≠ .ptyOut chunk) →
-            (Session.forgetsProgress Session.step s ev).1.seen.progress = s.seen.progress) ∧
-          ((s.seen.progress = some .error →
-              (Status.classify
-                    { progress := s.seen.progress, running := s.seen.running,
-                      unseen := s.seen.unseen, asks := s.seen.asks }).state =
-                .errored) ∧
-            (s.seen.progress = some .paused →
-              (Status.classify
-                    { progress := s.seen.progress, running := s.seen.running,
-                      unseen := s.seen.unseen, asks := s.seen.asks }).state =
-                .paused) ∧
-            (s.seen.progress = some .normal ∨ s.seen.progress = some .indeterminate →
-              (Status.classify
-                    { progress := s.seen.progress, running := s.seen.running,
-                      unseen := s.seen.unseen, asks := s.seen.asks }).state =
-                .working)) := by
-  -- an error the program never removed is lost at its next output
+theorem status_declared_rejects_count :
+    ¬App.StatusDeclared Status.classify Status.mark Status.icon Status.legend
+        (fun (all : List Status.Attention) => toString all.length) Status.attentionName
+        Status.ofAttentionName Status.name Status.ofName Listing.rowStatus := by
+  -- a count of every attention, the blank among them, is no summary of the asks and the unread
   intro h
-  have := (h Session.declaredError (.ptyOut [])).1 [] rfl
-  rw [Session.forgets_declaredError, Session.declaredError_kept] at this
-  cases this
+  exact absurd (h.2.2.2.2.2.2.2.2.1 []) (by simp)
 
-theorem unseen_lines (s : State) (ev : Event) :
-    (∀ chunk,
-        ev = .ptyOut chunk →
-          (Session.step s ev).1.seen.unseen =
-            (!seenBy s.roster &&
-              (s.seen.unseen || (Mediation.feed s.terminal s.scanner chunk).lines))) ∧
-      (∀ (id : Nat) (chunk : List UInt8) (c : Client) (dec : Wire.Decoder) (m : Wire.Msg),
-        ev = .bytes id chunk →
-          s.client? id = some c →
-          c.attached = false →
-          c.decoder.feed chunk = (dec, [m]) →
-          dec.errored = false → m.Looks → (Session.step s ev).1.seen.unseen = false) ∧
-      ((∀ chunk, ev ≠ .ptyOut chunk) →
-        (Session.step s ev).1.seen.unseen = true → s.seen.unseen = true) :=
-  ⟨fun chunk hev => by
-    subst hev
-    exact Session.step_ptyOut_unseen s chunk,
-    fun id chunk c dec m hev hc fresh read healthy looks => by
-    subst hev
-    exact Session.step_look_unseen s id chunk hc fresh read healthy looks, fun out raised =>
-    Session.step_unseen_raised s ev out raised⟩
-
-theorem unseen_lines_rejects_output :
-    ¬∀ (s : State) (ev : Event),
-        (∀ chunk,
-            ev = .ptyOut chunk →
-              (Seen.anyOutput Session.infoFields State.seen (Session.step s ev).1).unseen =
-                (!seenBy s.roster &&
-                  ((Seen.anyOutput Session.infoFields State.seen s).unseen ||
-                    (Mediation.feed s.terminal s.scanner chunk).lines))) ∧
-          (∀ (id : Nat) (chunk : List UInt8) (c : Client) (dec : Wire.Decoder) (m : Wire.Msg),
-            ev = .bytes id chunk →
-              s.client? id = some c →
-              c.attached = false →
-              c.decoder.feed chunk = (dec, [m]) →
-              dec.errored = false →
-              m.Looks →
-              (Seen.anyOutput Session.infoFields State.seen (Session.step s ev).1).unseen = false) ∧
-          ((∀ chunk, ev ≠ .ptyOut chunk) →
-            (Seen.anyOutput Session.infoFields State.seen (Session.step s ev).1).unseen = true →
-            (Seen.anyOutput Session.infoFields State.seen s).unseen = true) := by
-  -- output that adds no line to the history, here none at all, is unseen by any output
+theorem status_declared_rejects_unknown_rows :
+    ¬App.StatusDeclared Status.classify Status.mark Status.icon Status.legend Status.summary
+        Status.attentionName Status.ofAttentionName Status.name Status.ofName
+        (fun (_ : Listing.Row) => ({ attention := .none, state := .unknown } : Status.Status)) := by
+  -- a listing that reads every row unknown reads a saved session's ending as nothing
   intro h
-  have := (h (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut [])).1 [] rfl
-  rw [Session.anyOutput_output, Session.anyOutput_boot, Session.feed_nil_lines] at this
-  simp at this
+  exact absurd (h.2.2.2.2.2.2.2.2.2.1 0 default).1 (by simp [Status.Is, Status.Attention.Is])
 
 theorem views_stable :
     App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
@@ -612,143 +443,5 @@ theorem views_stable_rejects_lexicographic :
     absurd wrong
       (by
         simp only [decide_eq_true_eq, ← String.toList_lt_toList_iff]; decide)
-
-theorem icon_glyphs :
-    (∀ a b, Status.mark a = Status.mark b → a = b) ∧
-      (∀ a b, Status.icon a = Status.icon b → a = b) ∧
-      (∀ a s, Status.mark a ≠ Status.icon s) ∧
-      Status.mark .none = ' ' ∧
-      ∃ marks states,
-        Status.legend = "Attention" :: marks ++ "State" :: states ∧
-          (∀ a : Status.Attention,
-            a ≠ .none →
-              (marks.map fun line => line.toList.head?).count (some (Status.mark a)) = 1) ∧
-          (∀ line ∈ marks,
-            ∃ a : Status.Attention, a ≠ .none ∧ line.toList.head? = some (Status.mark a)) ∧
-          (∀ s, (states.map fun line => line.toList.head?).count (some (Status.icon s)) = 1) ∧
-          ∀ line ∈ states, ∃ s, line.toList.head? = some (Status.icon s) :=
-  ⟨Status.mark_injective, Status.icon_injective, Status.mark_ne_icon, rfl, Status.legend_blocks⟩
-
-theorem icon_glyphs_rejects_unknown :
-    ¬((∀ a b, Status.mark a = Status.mark b → a = b) ∧
-        (∀ a b, (fun (_ : Status.State) => '?') a = (fun (_ : Status.State) => '?') b → a = b) ∧
-        (∀ a s, Status.mark a ≠ (fun (_ : Status.State) => '?') s) ∧
-        Status.mark .none = ' ' ∧
-        ∃ marks states,
-          Status.legend = "Attention" :: marks ++ "State" :: states ∧
-            (∀ a : Status.Attention,
-              a ≠ .none →
-                (marks.map fun line => line.toList.head?).count (some (Status.mark a)) = 1) ∧
-            (∀ line ∈ marks,
-              ∃ a : Status.Attention, a ≠ .none ∧ line.toList.head? = some (Status.mark a)) ∧
-            (∀ s,
-              (states.map fun line => line.toList.head?).count
-                  (some ((fun (_ : Status.State) => '?') s)) =
-                1) ∧
-            ∀ line ∈ states,
-              ∃ s, line.toList.head? = some ((fun (_ : Status.State) => '?') s)) := by
-  intro h
-  cases h.2.1 .unknown .idle rfl
-
-theorem summary_exact (attentions : List Status.Attention) :
-    Status.summary attentions =
-      String.intercalate " "
-        ((if attentions.count .asked = 0 then []
-          else [(toString (attentions.count .asked)).push (Status.mark .asked)]) ++
-          (if attentions.count .unread = 0 then []
-          else [(toString (attentions.count .unread)).push (Status.mark .unread)])) :=
-  Status.summary_exact attentions
-
-theorem summary_exact_rejects_count :
-    ¬∀ (attentions : List Status.Attention),
-        (fun (all : List Status.Attention) => toString all.length) attentions =
-          String.intercalate " "
-            ((if attentions.count .asked = 0 then []
-              else [(toString (attentions.count .asked)).push (Status.mark .asked)]) ++
-              (if attentions.count .unread = 0 then []
-              else [(toString (attentions.count .unread)).push (Status.mark .unread)])) := by
-  intro h
-  exact absurd (h []) (by simp)
-
-theorem rowStatus_saved (status : Nat) (st : Status.Status) :
-    Status.Is (Listing.rowStatus (.ended status))
-        { daemonUp := false, exit := some status, unseen := true } ∧
-      (∃ o : Status.Obs,
-        o.known = true ∧
-          o.daemonUp = false ∧
-          Status.Is
-            (Listing.rowStatus
-              (.remote false (Status.attentionName st.attention) (Status.name st.state)))
-            o) ∧
-      (st.state = .exitedOk ∨ st.state = .exitedBad →
-        Listing.rowStatus
-            (.remote false (Status.attentionName st.attention) (Status.name st.state)) =
-          st) := by
-  refine
-    ⟨?_, ?_, fun h => by
-      rw [Listing.rowStatus_remote_saved]; simp [h]⟩
-  · rw [Listing.rowStatus_ended]
-    split <;> simp_all [Status.Is, Status.Attention.Is, Status.State.Is]
-  · rw [Listing.rowStatus_remote_saved]
-    obtain ⟨a, st⟩ := st
-    refine
-      ⟨{ daemonUp := false,
-         exit := if st = .exitedOk then some 0 else if st = .exitedBad then some 1 else none,
-         unseen := a == .unread, asks := a == .asked },
-        rfl, rfl, ?_⟩
-    cases a <;> cases st <;> simp [Status.Is, Status.Attention.Is, Status.State.Is]
-
-theorem rowStatus_saved_rejects_unknown :
-    ¬∀ (status : Nat) (st : Status.Status),
-        Status.Is
-            ((fun (_ : Listing.Row) => ({ attention := .none, state := .unknown } : Status.Status))
-              (.ended status))
-            { daemonUp := false, exit := some status, unseen := true } ∧
-          (∃ o : Status.Obs,
-            o.known = true ∧
-              o.daemonUp = false ∧
-              Status.Is
-                ((fun (_ : Listing.Row) =>
-                    ({ attention := .none, state := .unknown } : Status.Status))
-                  (.remote false (Status.attentionName st.attention) (Status.name st.state)))
-                o) ∧
-          (st.state = .exitedOk ∨ st.state = .exitedBad →
-            (fun (_ : Listing.Row) => ({ attention := .none, state := .unknown } : Status.Status))
-                (.remote false (Status.attentionName st.attention) (Status.name st.state)) =
-              st) := by
-  intro h
-  exact absurd (h 0 default).1 (by simp [Status.Is, Status.Attention.Is])
-
-theorem attention_independent (o o' : Status.Obs) (asks : o.asks = o'.asks)
-    (unseen : o.unseen = o'.unseen) :
-    (Status.classify o).attention = (Status.classify o').attention :=
-  Status.attention_independent o o' asks unseen
-
-theorem attention_independent_rejects_single :
-    ¬∀ (o o' : Status.Obs),
-        o.asks = o'.asks →
-          o.unseen = o'.unseen →
-          (Status.single Status.classify o).attention =
-            (Status.single Status.classify o').attention := by
-  intro h
-  exact absurd (h { unseen := true } { unseen := true, running := true } rfl rfl) (by decide)
-
-theorem state_independent (o o' : Status.Obs) (known : o.known = o'.known)
-    (daemonUp : o.daemonUp = o'.daemonUp) (exit : o.exit = o'.exit)
-    (progress : o.progress = o'.progress) (running : o.running = o'.running) :
-    (Status.classify o).state = (Status.classify o').state :=
-  Status.state_independent o o' known daemonUp exit progress running
-
-theorem state_independent_rejects_single :
-    ¬∀ (o o' : Status.Obs),
-        o.known = o'.known →
-          o.daemonUp = o'.daemonUp →
-          o.exit = o'.exit →
-          o.progress = o'.progress →
-          o.running = o'.running →
-          (Status.single Status.classify o).state = (Status.single Status.classify o').state := by
-  intro h
-  exact
-    absurd (h { running := true } { running := true, asks := true } rfl rfl rfl rfl rfl) (by decide)
 
 end Linger

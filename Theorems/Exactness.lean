@@ -3,13 +3,11 @@ module
 public import Linger.App.CoreCode.Api
 public import Linger.App.CoreCode.Commands
 public import Linger.App.CoreCode.Entry
-public import Linger.App.CoreCode.Fields
 public import Linger.App.CoreCode.Serve
 public import Linger.App.CoreCode.Codec
 public import Linger.App.CoreCode.Wait
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Os.CoreCode.Answer
-public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Names
 public import Linger.Session.CoreSpec
 public import Linger.Session.WorldSpec
@@ -18,7 +16,6 @@ public import Linger.Target.CoreCode.Remote
 public import Linger.Target.CoreSpec
 public import Linger.Target.WorldSpec
 public import Terminal.CoreCode.Render
-public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Capture
@@ -807,89 +804,6 @@ theorem remote_attach_exact_rejects_undecoded :
     ¬∀ (id : App.Serve.Id) (stream : List (ExactJSON.Value × List UInt8)) (typed : List UInt8),
         App.Serve.Remote.Relays App.Serve.Remote.undecoded App.Serve.Remote.keys id stream typed :=
   App.Serve.Remote.relays_rejects_undecoded
-
-theorem fields_owned :
-    (App.Fields.table.map (·.key)).Nodup ∧
-      (∀ key ∈ Listing.sources, key ∈ App.Fields.table.map (·.key)) ∧
-      (∀ f ∈ App.Fields.table, (f.kind = .human ↔ f.key ∈ Listing.shown)) ∧
-      (∀ f ∈ App.Fields.table,
-        ∀ op,
-          f.owner = .user op →
-            op ∈ App.Commands.Op.all ∧ ∀ g ∈ App.Fields.table, g.owner = .user op → g = f) ∧
-      ∀ (vt vt' : Vt.Vt) (fields fields' metadata : List (String × String)) (evs evs' : List Event),
-        (∀ kv ∈ metadata, App.Fields.owns App.Fields.table .program kv.1 = false) →
-          (Session.trace Session.step (State.boot vt fields metadata) evs).1.owned =
-            (Session.trace Session.step (State.boot vt' fields' metadata) evs').1.owned →
-          (Session.infoFields
-                  (Session.trace Session.step (State.boot vt fields metadata) evs).1).filter
-              (fun kv => App.Fields.owns App.Fields.table .program kv.1) =
-            (Session.infoFields
-                  (Session.trace Session.step (State.boot vt' fields' metadata) evs').1).filter
-              fun kv => App.Fields.owns App.Fields.table .program kv.1 :=
-  ⟨App.Fields.keys_nodup, App.Fields.sources_listed, App.Fields.kind_shown,
-    App.Fields.user_one_writer, fun vt vt' fields fields' metadata evs evs' kept owned => by
-    rw [App.Fields.infoFields_programs _
-        (by
-          rw [App.Fields.trace_metaKv]; exact kept),
-      App.Fields.infoFields_programs _
-        (by
-          rw [App.Fields.trace_metaKv]; exact kept),
-      owned]⟩
-
-theorem fields_owned_rejects_named_twice :
-    ¬((App.Fields.namedTwice.map (·.key)).Nodup ∧
-        (∀ key ∈ Listing.sources, key ∈ App.Fields.namedTwice.map (·.key)) ∧
-        (∀ f ∈ App.Fields.namedTwice, (f.kind = .human ↔ f.key ∈ Listing.shown)) ∧
-        (∀ f ∈ App.Fields.namedTwice,
-          ∀ op,
-            f.owner = .user op →
-              op ∈ App.Commands.Op.all ∧ ∀ g ∈ App.Fields.namedTwice, g.owner = .user op → g = f) ∧
-        ∀ (vt vt' : Vt.Vt) (fields fields' metadata : List (String × String))
-          (evs evs' : List Event),
-          (∀ kv ∈ metadata, App.Fields.owns App.Fields.namedTwice .program kv.1 = false) →
-            (Session.trace Session.step (State.boot vt fields metadata) evs).1.owned =
-              (Session.trace Session.step (State.boot vt' fields' metadata) evs').1.owned →
-            (Session.infoFields
-                    (Session.trace Session.step (State.boot vt fields metadata) evs).1).filter
-                (fun kv => App.Fields.owns App.Fields.namedTwice .program kv.1) =
-              (Session.infoFields
-                    (Session.trace Session.step (State.boot vt' fields' metadata) evs').1).filter
-                fun kv => App.Fields.owns App.Fields.namedTwice .program kv.1) := by
-  intro h
-  have := h.2.1 "status" (by decide)
-  revert this
-  decide
-
-theorem fields_owned_rejects_counted :
-    ¬((App.Fields.table.map (·.key)).Nodup ∧
-        (∀ key ∈ Listing.sources, key ∈ App.Fields.table.map (·.key)) ∧
-        (∀ f ∈ App.Fields.table, (f.kind = .human ↔ f.key ∈ Listing.shown)) ∧
-        (∀ f ∈ App.Fields.table,
-          ∀ op,
-            f.owner = .user op →
-              op ∈ App.Commands.Op.all ∧ ∀ g ∈ App.Fields.table, g.owner = .user op → g = f) ∧
-        ∀ (vt vt' : Vt.Vt) (fields fields' metadata : List (String × String))
-          (evs evs' : List Event),
-          (∀ kv ∈ metadata, App.Fields.owns App.Fields.table .program kv.1 = false) →
-            (Session.trace Session.step (State.boot vt fields metadata) evs).1.owned =
-              (Session.trace Session.step (State.boot vt' fields' metadata) evs').1.owned →
-            ((fun (s : State) => [("title", toString s.roster.length)])
-                    (Session.trace Session.step (State.boot vt fields metadata) evs).1).filter
-                (fun kv => App.Fields.owns App.Fields.table .program kv.1) =
-              ((fun (s : State) => [("title", toString s.roster.length)])
-                    (Session.trace Session.step (State.boot vt' fields' metadata) evs').1).filter
-                fun kv => App.Fields.owns App.Fields.table .program kv.1) := by
-  -- a title read from the clients changes with a connection, which no source of it is
-  intro h
-  have owned :
-    (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) []).1.owned =
-      (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 0]).1.owned :=
-    (Session.step_owned_kept _ _ (fun _ h => by cases h) (fun _ h => by cases h)
-        (fun _ _ h => by cases h) (fun _ h => by cases h)).symm
-  have := h.2.2.2.2 (Vt.Vt.init 1 1) (Vt.Vt.init 1 1) [] [] [] [] [.connected 0] (by simp) owned
-  revert this
-  simp [Session.trace, Session.step, State.roster, State.boot, App.Fields.owns, App.Fields.table,
-    Session.maxClients]
 
 theorem listed_unrecorded (records : Session.Records) (panes : List Import.Resurrect.Pane)
     (pane : Import.Resurrect.Pane) :

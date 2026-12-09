@@ -430,7 +430,7 @@ def infoFields (s : State) : List (String × String) :=
     (match s.ended with
     | some ending => endingFields ending
     | none => []) ++
-    -- what the program owns, each from its one source (`step_owned`)
+    -- what the program owns, each from its one source (`fields_from_owners`)
     titleFields s.owned.title ++
     noticeFields s.owned.notice ++
     finishedFields s.owned.commands.finished ++

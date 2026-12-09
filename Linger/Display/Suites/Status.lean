@@ -200,7 +200,7 @@ def notifyProbe (lines : List String) : IO UInt32 := do
   return if ← Os.Shell.dgramSend path ("\n".intercalate lines).toUTF8 then 0 else 1
 
 /-- A program says it is ready, and gives its status, through the socket its `NOTIFY_SOCKET`
-names, as systemd's services do (`notify_exact`): `systemd-notify --ready --status=hi`, or, on a
+names, as systemd's services do (`fields_from_owners`): `systemd-notify --ready --status=hi`, or, on a
 host without it, the suite's own sender, makes `ls NAME --porcelain` say `ready true` and
 `status_text hi`, and a row with no title show the status as its caption. The same words printed
 to the terminal say nothing. The socket is a file of the live session alone: it is there while
@@ -235,7 +235,7 @@ def checkNotify (e : Env) : IO Unit := do
   let gone ← await s!"{socket} to go" (return !(← System.FilePath.pathExists socket))
   expect (live && gone) "the notification socket is the live session's, gone once it ends"
 
-/-- What a program owns comes from its own output alone (`step_owned`): a client that types the
+/-- What a program owns comes from its own output alone (`fields_from_owners`): a client that types the
 sequences that would title its window, post a notification, ring the bell and mark a command, to a
 program that does not echo them, changes none of what it owns, and the program writing the same
 sequences does. The program reads every line it is sent and answers `synced` to one, so the check

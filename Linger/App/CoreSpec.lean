@@ -18,8 +18,9 @@ does with a name's saved session and what an attach to it does, what `wait` hear
 at a name and does next, what `kill` hears on each look at a name once a daemon has taken its
 request and does next, and the steps of `capture` of a saved session, which of them hold the
 name's locks and which wait on a party outside linger, what such a capture shows, what a resume
-restores and what a crash costs a session, and what a daemon's `info` answer says that decides
-whether an attach hands the daemon over to the attaching binary. What a command
+restores and what a crash costs a session, where a session's fields come from and what a status
+declares, and what a daemon's `info` answer says that decides whether an attach hands the daemon
+over to the attaching binary. What a command
 answers is the operating system's vocabulary, `Linger.Os.Answer`, which the selector answers in
 too. It also states what every exit status and variable linger reads means, and that what linger
 writes to a terminal is clean text. -/
@@ -3557,6 +3558,186 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
     Capture.LocksToRead phases plan ∧
     (∀ now deadlines, pollTimeout now deadlines = Session.Poll.timeoutOf now deadlines) ∧
     ∀ contents, (captureBytes contents).length ≤ 2 * captureLimit
+
+/-! ## Where a session's fields come from -/
+
+/-- **A session's fields come from their owners** (`fields_from_owners`), given the field table,
+how a session boots, loads a handoff and steps, the fields it holds of its own and those `info`
+reports, what it keeps of what its program owns and what it sees of its program, its terminal,
+scanner, roster and connections by id, the wire's decoder, the terminal's mediation and window
+title, what the operating system reports of a terminal's foreground and echo, with what the
+process sees and what the program set, and what a notification socket reads of the datagrams
+sent to it: the table lists each key once and every key a human row reads, marks a field human
+exactly when a human row prints it, and gives each field the user owns the one command of its
+operation, which writes no other field; a boot holds the start's own fields, filtered and capped,
+and the record of every state a boot's trace reaches begins with its metadata. At every state a
+daemon runs, the progress the session sees, whether it sees a command run and whether it asks are
+what its program owns; no event changes its own fields; what its program owns changes only by the
+program's own signals: output, as the terminal's mediation hears it after the screen and scanner
+the state holds, the daemon's reading of the world, a notification, or a read that holds a look,
+which clears what was told, as a lone look from a connection not yet attached does; it sees
+unseen lines once output adds lines to its history while nobody is attached, a lone look clears
+them, and no other event raises them; and the record of a reading of the world holds the
+foreground and the echo the operating system reported of the terminal, as the process sees them
+and as the program set it. The readiness and status every state a boot's trace reaches holds are
+those its program sent, read whole; and two boots with the same metadata, which names no field of
+the program's, whose programs own the same, report the same program fields. -/
+@[expose, reducible]
+def FieldsFromOwners {V S H P : Type} (table : List Fields.Field)
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
+    (fieldList infoFields : S → List (String × String)) (owned : S → Session.Owned)
+    (seen : S → Session.Seen) (terminal : S → V) (scanner : S → Terminal.Mediation.Scan)
+    (roster : S → List Session.Client) (client? : S → Nat → Option Session.Client)
+    (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
+    (windowTitle : V → String) (reportedFg seenFg : UInt32 → Option Session.Foreground)
+    (reportedEcho setEcho : UInt32 → Option Bool)
+    (received : Nat → List (List UInt8) → List (List UInt8)) : Prop :=
+  (table.map (·.key)).Nodup ∧
+    (∀ key ∈ Display.Listing.sources, key ∈ table.map (·.key)) ∧
+    (∀ f ∈ table, (f.kind = .human ↔ f.key ∈ Display.Listing.shown)) ∧
+    (∀ f ∈ table,
+      ∀ op, f.owner = .user op → op ∈ Commands.Op.all ∧ ∀ g ∈ table, g.owner = .user op → g = f) ∧
+    (∀ (vt : V) (fields metadata : List (String × String)),
+      fieldList (boot vt fields metadata) =
+        (fields.filter (Session.recordField ·.1)).take Session.maxFields) ∧
+    (∀ (vt : V) (fields metadata : List (String × String)) (evs : List Session.Event),
+      ∃ rest, infoFields (Session.trace step (boot vt fields metadata) evs).1 = metadata ++ rest) ∧
+    (∀ (o : Session.Origin V) (pre : List Session.Event) (s : S),
+      Session.reach boot load step o pre = some s →
+        (seen s).progress = (owned s).progress ∧
+          (seen s).running = (owned s).commands.running.isSome ∧
+          (seen s).asks = (owned s).asks ∧
+          (∀ (master : UInt32) (ob : Session.Observation) (fg : Session.Foreground),
+            ob.foreground = reportedFg master →
+              reportedFg master = some fg →
+              ∃ process,
+                seenFg master = some process ∧
+                  ("fg", String.intercalate " " process.argv) ∈
+                    infoFields (step s (.observed ob)).1 ∧
+                  ("fgpid", toString process.pid) ∈ infoFields (step s (.observed ob)).1 ∧
+                  ("fgdir", process.dir) ∈ infoFields (step s (.observed ob)).1) ∧
+          (∀ (master : UInt32) (ob : Session.Observation) (on : Bool),
+            ob.echo = reportedEcho master →
+              reportedEcho master = some on →
+              setEcho master = some on ∧
+                ("echo", toString on) ∈ infoFields (step s (.observed ob)).1) ∧
+          ∀ ev,
+            fieldList (step s ev).1 = fieldList s ∧
+              (∀ chunk,
+                ev = .ptyOut chunk →
+                  owned (step s ev).1 =
+                    (owned s).hear (windowTitle (mediate (terminal s) (scanner s) chunk).vt)
+                      (mediate (terminal s) (scanner s) chunk).asks
+                      (mediate (terminal s) (scanner s) chunk).notice
+                      (mediate (terminal s) (scanner s) chunk).progress
+                      (mediate (terminal s) (scanner s) chunk).marks (Session.seenBy (roster s))) ∧
+              (∀ ob, ev = .observed ob → owned (step s ev).1 = (owned s).observe ob) ∧
+              (∀ d, ev = .notified d → owned (step s ev).1 = (owned s).notify d) ∧
+              (∀ id chunk,
+                ev = .bytes id chunk →
+                  owned (step s ev).1 = owned s ∨
+                    owned (step s ev).1 = (owned s).look ∧
+                      ∃ c, client? s id = some c ∧ ∃ m ∈ (feed c.decoder chunk).2, m.Looks) ∧
+              (∀ (id : Nat) (chunk : List UInt8) (c : Session.Client) (dec : Session.Wire.Decoder)
+                (m : Session.Wire.Msg),
+                ev = .bytes id chunk →
+                  client? s id = some c →
+                  c.attached = false →
+                  feed c.decoder chunk = (dec, [m]) →
+                  dec.errored = false → m.Looks → owned (step s ev).1 = (owned s).look) ∧
+              ((∀ chunk, ev ≠ .ptyOut chunk) →
+                (∀ ob, ev ≠ .observed ob) →
+                (∀ id chunk, ev ≠ .bytes id chunk) →
+                (∀ d, ev ≠ .notified d) → owned (step s ev).1 = owned s) ∧
+              (∀ chunk,
+                ev = .ptyOut chunk →
+                  (seen (step s ev).1).unseen =
+                    (!Session.seenBy (roster s) &&
+                      ((seen s).unseen || (mediate (terminal s) (scanner s) chunk).lines))) ∧
+              (∀ (id : Nat) (chunk : List UInt8) (c : Session.Client) (dec : Session.Wire.Decoder)
+                (m : Session.Wire.Msg),
+                ev = .bytes id chunk →
+                  client? s id = some c →
+                  c.attached = false →
+                  feed c.decoder chunk = (dec, [m]) →
+                  dec.errored = false → m.Looks → (seen (step s ev).1).unseen = false) ∧
+              ((∀ chunk, ev ≠ .ptyOut chunk) →
+                (seen (step s ev).1).unseen = true → (seen s).unseen = true)) ∧
+    (∀ (vt : V) (fields metadata : List (String × String)) (evs : List Session.Event)
+      (sent : List (List UInt8)),
+      (∀ d ∈ sent, d.length ≤ Session.Notify.cap) →
+        Session.Notify.heard evs = received Session.Notify.cap sent →
+        (owned (Session.trace step (boot vt fields metadata) evs).1).ready =
+            Session.Notify.ready sent ∧
+          (owned (Session.trace step (boot vt fields metadata) evs).1).status =
+            Session.Notify.status sent) ∧
+    ∀ (vt vt' : V) (fields fields' metadata : List (String × String))
+      (evs evs' : List Session.Event),
+      (∀ kv ∈ metadata, Fields.owns table .program kv.1 = false) →
+        owned (Session.trace step (boot vt fields metadata) evs).1 =
+          owned (Session.trace step (boot vt' fields' metadata) evs').1 →
+        (infoFields (Session.trace step (boot vt fields metadata) evs).1).filter
+            (fun kv => Fields.owns table .program kv.1) =
+          (infoFields (Session.trace step (boot vt' fields' metadata) evs').1).filter fun kv =>
+            Fields.owns table .program kv.1
+
+/-! ## What a status declares -/
+
+/-- **A status is what its legend declares** (`status_declared`), given how a row's status is
+classified from what it observes, the marks and icons of its two columns, the legend, the
+summary, the words porcelain gives each attention and state and reads back, and how a listing
+reads a row's status: a status is the classification the legend's predicates state
+(`Display.Status.Is`), so its attention depends only on asks and unseen lines and its state only
+on the lifecycle; each attention has one mark and each state one icon, no mark is an icon, and no
+attention marks a blank; each state's and each attention's word reads back as it; the legend
+gives each glyph one line, which begins with it, under its column's heading; the summary counts
+the asks and the unread with their marks; a saved session reads as its ending, and a remote row
+through its peer's words, as saved once the peer says its program ended; and a daemon that does
+not answer, a live socket that sent nothing, reads `?` with no attention. -/
+@[expose, reducible]
+def StatusDeclared (classify : Display.Status.Obs → Display.Status.Status)
+    (mark : Display.Status.Attention → Char) (icon : Display.Status.State → Char)
+    (legend : List String) (summary : List Display.Status.Attention → String)
+    (attentionName : Display.Status.Attention → String)
+    (ofAttentionName : String → Display.Status.Attention) (name : Display.Status.State → String)
+    (ofName : String → Display.Status.State)
+    (rowStatus : Display.Listing.Row → Display.Status.Status) : Prop :=
+  (∀ (o : Display.Status.Obs) (st : Display.Status.Status),
+      classify o = st ↔ Display.Status.Is st o) ∧
+    (∀ a b, mark a = mark b ↔ a = b) ∧
+    (∀ x y, icon x = icon y ↔ x = y) ∧
+    (∀ a x, mark a ≠ icon x) ∧
+    mark .none = ' ' ∧
+    (∀ x, ofName (name x) = x) ∧
+    (∀ a, ofAttentionName (attentionName a) = a) ∧
+    (∃ marks states,
+      legend = "Attention" :: marks ++ "State" :: states ∧
+        (∀ a : Display.Status.Attention,
+          a ≠ .none → (marks.map fun line => line.toList.head?).count (some (mark a)) = 1) ∧
+        (∀ line ∈ marks,
+          ∃ a : Display.Status.Attention, a ≠ .none ∧ line.toList.head? = some (mark a)) ∧
+        (∀ x, (states.map fun line => line.toList.head?).count (some (icon x)) = 1) ∧
+        ∀ line ∈ states, ∃ x, line.toList.head? = some (icon x)) ∧
+    (∀ attentions : List Display.Status.Attention,
+      summary attentions =
+        String.intercalate " "
+          ((if attentions.count .asked = 0 then []
+            else [(toString (attentions.count .asked)).push (mark .asked)]) ++
+            (if attentions.count .unread = 0 then []
+            else [(toString (attentions.count .unread)).push (mark .unread)]))) ∧
+    (∀ (status : Nat) (st : Display.Status.Status),
+      Display.Status.Is (rowStatus (.ended status))
+          { daemonUp := false, exit := some status, unseen := true } ∧
+        (∃ o : Display.Status.Obs,
+          o.known = true ∧
+            o.daemonUp = false ∧
+            Display.Status.Is
+              (rowStatus (.remote false (attentionName st.attention) (name st.state))) o) ∧
+        (st.state = .exitedOk ∨ st.state = .exitedBad →
+          rowStatus (.remote false (attentionName st.attention) (name st.state)) = st)) ∧
+    rowStatus (.live []) = ⟨.none, .unknown⟩
 
 end Linger.App
 

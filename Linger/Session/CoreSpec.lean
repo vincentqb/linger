@@ -692,7 +692,7 @@ its shell's OSC 133 marks told of its commands; what the operating system last r
 terminal, its foreground and its echo among it; whether it said it is ready and the status
 text it last gave, through `sd_notify`'s socket; and the progress it last declared with ConEmu's
 OSC `9;4`. No other output and no client writes one; a look clears what is told only until
-someone sees it (`step_owned`). -/
+someone sees it (`fields_from_owners`). -/
 structure Owned where
   /-- The window's title, as the session's terminal holds it. -/
   title : String

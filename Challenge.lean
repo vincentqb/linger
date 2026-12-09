@@ -677,34 +677,195 @@ theorem one_name_applies :
       Session.Names.Call.run placed (Session.Names.call first) names src dst = some after := by
   sorry
 
-theorem step_fields_kept (s : State) (ev : Event) :
-    (Session.step s ev).1.fieldList = s.fieldList := by sorry
-
-@[kills step_fields_kept]
-theorem step_fields_kept_rejects_reset :
-    ¬∀ (s : State) (ev : Event),
-        ((fun (s : State) (_ : Event) =>
-                (State.boot s.terminal [] [], ([] : List (Effect Replay.Plan))))
-              s ev).1.fieldList =
-          s.fieldList := by
+theorem fields_from_owners (reportedFg seenFg : UInt32 → Option Foreground)
+    (foreground : Pty.Foreground reportedFg seenFg) (reportedEcho setEcho : UInt32 → Option Bool)
+    (echo : Pty.Echo reportedEcho setEcho) (received : Nat → List (List UInt8) → List (List UInt8))
+    (whole : Os.Dgram.Whole received) :
+    App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step State.fieldList
+      Session.infoFields State.owned State.seen State.terminal State.scanner State.roster
+      State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+      reportedEcho setEcho received := by
   sorry
 
-theorem infoFields_boot (vt : Vt.Vt) (fields metadata : List (String × String)) (evs : List Event) :
-    ∃ rest,
-      Session.infoFields (Session.trace Session.step (State.boot vt fields metadata) evs).1 =
-        metadata ++ rest := by
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_named_twice :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.Fields.namedTwice State.boot Handoff.load Session.step
+                    State.fieldList Session.infoFields State.owned State.seen State.terminal
+                    State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed
+                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   sorry
 
-@[kills infoFields_boot]
-theorem infoFields_boot_rejects_reboot :
-    ¬∀ (vt : Vt.Vt) (fields metadata : List (String × String)) (evs : List Event),
-        ∃ rest,
-          Session.infoFields
-              (Session.trace
-                  (fun (_ : State) (_ : Event) =>
-                    (State.boot (Vt.Vt.init 1 1) [] [], ([] : List (Effect Replay.Plan))))
-                  (State.boot vt fields metadata) evs).1 =
-            metadata ++ rest := by
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_reset :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load
+                    (fun (s : State) (_ : Event) =>
+                      (State.boot s.terminal [] [], ([] : List (Effect Replay.Plan))))
+                    State.fieldList Session.infoFields State.owned State.seen State.terminal
+                    State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed
+                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_reboot :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load
+                    (fun (_ : State) (_ : Event) =>
+                      (State.boot (Vt.Vt.init 1 1) [] [], ([] : List (Effect Replay.Plan))))
+                    State.fieldList Session.infoFields State.owned State.seen State.terminal
+                    State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed
+                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_rung :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load
+                    (fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) State.fieldList
+                    Session.infoFields State.owned State.seen State.terminal State.scanner
+                    State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle
+                    reportedFg seenFg reportedEcho setEcho received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_output :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load
+                    (Session.outputNotifies Session.step) State.fieldList Session.infoFields
+                    State.owned State.seen State.terminal State.scanner State.roster State.client?
+                    Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    reportedEcho setEcho received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_forgotten :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load
+                    (Session.forgetsProgress Session.step) State.fieldList Session.infoFields
+                    State.owned State.seen State.terminal State.scanner State.roster State.client?
+                    Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    reportedEcho setEcho received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_unreported :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step
+                    State.fieldList (fun (_ : State) => ([] : List (String × String))) State.owned
+                    State.seen State.terminal State.scanner State.roster State.client?
+                    Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    reportedEcho setEcho received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_counted :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step
+                    State.fieldList (fun (s : State) => [("title", toString s.roster.length)])
+                    State.owned State.seen State.terminal State.scanner State.roster State.client?
+                    Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    reportedEcho setEcho received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_window :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step
+                    State.fieldList Session.infoFields State.owned
+                    (Seen.windowed Session.infoFields State.seen) State.terminal State.scanner
+                    State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle
+                    reportedFg seenFg reportedEcho setEcho received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_error_working :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step
+                    State.fieldList Session.infoFields State.owned (Seen.errorWorks State.seen)
+                    State.terminal State.scanner State.roster State.client? Wire.Decoder.feed
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_pause_working :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step
+                    State.fieldList Session.infoFields State.owned (Seen.pauseWorks State.seen)
+                    State.terminal State.scanner State.roster State.client? Wire.Decoder.feed
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_any_output :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load Session.step
+                    State.fieldList Session.infoFields State.owned
+                    (Seen.anyOutput Session.infoFields State.seen) State.terminal State.scanner
+                    State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle
+                    reportedFg seenFg reportedEcho setEcho received := by
   sorry
 
 theorem started_by_kept (vt vt' : Vt.Vt) (starter name pid created cmd dir pid' created' : String)
@@ -760,148 +921,6 @@ theorem started_by_kept_rejects_rewritten :
                       evs').1).lookup
               "started_by" =
             some starter := by
-  sorry
-
-theorem step_owned (s : State) (ev : Event) :
-    (∀ chunk,
-        ev = .ptyOut chunk →
-          (Session.step s ev).1.owned =
-            s.owned.hear (Mediation.feed s.terminal s.scanner chunk).vt.windowTitle
-              (Mediation.feed s.terminal s.scanner chunk).asks
-              (Mediation.feed s.terminal s.scanner chunk).notice
-              (Mediation.feed s.terminal s.scanner chunk).progress
-              (Mediation.feed s.terminal s.scanner chunk).marks (seenBy s.roster)) ∧
-      (∀ o, ev = .observed o → (Session.step s ev).1.owned = s.owned.observe o) ∧
-      (∀ d, ev = .notified d → (Session.step s ev).1.owned = s.owned.notify d) ∧
-      (∀ id chunk,
-        ev = .bytes id chunk →
-          (Session.step s ev).1.owned = s.owned ∨
-            (Session.step s ev).1.owned = s.owned.look ∧
-              ∃ c, s.client? id = some c ∧ ∃ m ∈ (c.decoder.feed chunk).2, m.Looks) ∧
-      (∀ (id : Nat) (chunk : List UInt8) (c : Client) (dec : Wire.Decoder) (m : Wire.Msg),
-        ev = .bytes id chunk →
-          s.client? id = some c →
-          c.attached = false →
-          c.decoder.feed chunk = (dec, [m]) →
-          dec.errored = false → m.Looks → (Session.step s ev).1.owned = s.owned.look) ∧
-      ((∀ chunk, ev ≠ .ptyOut chunk) →
-        (∀ o, ev ≠ .observed o) →
-        (∀ id chunk, ev ≠ .bytes id chunk) →
-        (∀ d, ev ≠ .notified d) → (Session.step s ev).1.owned = s.owned) ∧
-      ((Status.classify
-              { progress := s.seen.progress, running := s.seen.running, unseen := s.seen.unseen,
-                asks := s.seen.asks }).attention =
-          .asked ↔
-        s.owned.asks = true) := by
-  sorry
-
-@[kills step_owned]
-theorem step_owned_rejects_rung :
-    ¬∀ (s : State) (ev : Event),
-        (∀ chunk,
-            ev = .ptyOut chunk →
-              ((fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) s ev).1.owned =
-                s.owned.hear (Mediation.feed s.terminal s.scanner chunk).vt.windowTitle
-                  (Mediation.feed s.terminal s.scanner chunk).asks
-                  (Mediation.feed s.terminal s.scanner chunk).notice
-                  (Mediation.feed s.terminal s.scanner chunk).progress
-                  (Mediation.feed s.terminal s.scanner chunk).marks (seenBy s.roster)) ∧
-          (∀ o,
-            ev = .observed o →
-              ((fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) s ev).1.owned =
-                s.owned.observe o) ∧
-          (∀ d,
-            ev = .notified d →
-              ((fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) s ev).1.owned =
-                s.owned.notify d) ∧
-          (∀ id chunk,
-            ev = .bytes id chunk →
-              ((fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) s ev).1.owned =
-                  s.owned ∨
-                ((fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) s ev).1.owned =
-                    s.owned.look ∧
-                  ∃ c, s.client? id = some c ∧ ∃ m ∈ (c.decoder.feed chunk).2, m.Looks) ∧
-          (∀ (id : Nat) (chunk : List UInt8) (c : Client) (dec : Wire.Decoder) (m : Wire.Msg),
-            ev = .bytes id chunk →
-              s.client? id = some c →
-              c.attached = false →
-              c.decoder.feed chunk = (dec, [m]) →
-              dec.errored = false →
-              m.Looks →
-              ((fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) s ev).1.owned =
-                s.owned.look) ∧
-          ((∀ chunk, ev ≠ .ptyOut chunk) →
-            (∀ o, ev ≠ .observed o) →
-            (∀ id chunk, ev ≠ .bytes id chunk) →
-            (∀ d, ev ≠ .notified d) →
-            ((fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) s ev).1.owned =
-              s.owned) ∧
-          ((Status.classify
-                  { progress := s.seen.progress, running := s.seen.running, unseen := s.seen.unseen,
-                    asks := s.seen.asks }).attention =
-              .asked ↔
-            s.owned.asks = true) := by
-  sorry
-
-@[kills step_owned]
-theorem step_owned_rejects_lumped :
-    ¬∀ (s : State) (ev : Event),
-        (∀ chunk,
-            ev = .ptyOut chunk →
-              (Session.step s ev).1.owned =
-                s.owned.hear (Mediation.feed s.terminal s.scanner chunk).vt.windowTitle
-                  (Mediation.feed s.terminal s.scanner chunk).asks
-                  (Mediation.feed s.terminal s.scanner chunk).notice
-                  (Mediation.feed s.terminal s.scanner chunk).progress
-                  (Mediation.feed s.terminal s.scanner chunk).marks (seenBy s.roster)) ∧
-          (∀ o, ev = .observed o → (Session.step s ev).1.owned = s.owned.observe o) ∧
-          (∀ d, ev = .notified d → (Session.step s ev).1.owned = s.owned.notify d) ∧
-          (∀ id chunk,
-            ev = .bytes id chunk →
-              (Session.step s ev).1.owned = s.owned ∨
-                (Session.step s ev).1.owned = s.owned.look ∧
-                  ∃ c, s.client? id = some c ∧ ∃ m ∈ (c.decoder.feed chunk).2, m.Looks) ∧
-          (∀ (id : Nat) (chunk : List UInt8) (c : Client) (dec : Wire.Decoder) (m : Wire.Msg),
-            ev = .bytes id chunk →
-              s.client? id = some c →
-              c.attached = false →
-              c.decoder.feed chunk = (dec, [m]) →
-              dec.errored = false → m.Looks → (Session.step s ev).1.owned = s.owned.look) ∧
-          ((∀ chunk, ev ≠ .ptyOut chunk) →
-            (∀ o, ev ≠ .observed o) →
-            (∀ id chunk, ev ≠ .bytes id chunk) →
-            (∀ d, ev ≠ .notified d) → (Session.step s ev).1.owned = s.owned) ∧
-          ((Status.lumped Status.classify
-                  { progress := s.seen.progress, running := s.seen.running, unseen := s.seen.unseen,
-                    asks := s.seen.asks }).attention =
-              .asked ↔
-            s.owned.asks = true) := by
-  sorry
-
-theorem notify_exact (received : Nat → List (List UInt8) → List (List UInt8))
-    (whole : Os.Dgram.Whole received) (vt : Vt.Vt) (fields metadata : List (String × String))
-    (evs : List Event) (sent : List (List UInt8)) (fits : ∀ d ∈ sent, d.length ≤ Notify.cap)
-    (heard : Notify.heard evs = received Notify.cap sent) :
-    (Session.trace Session.step (State.boot vt fields metadata) evs).1.owned.ready =
-        Notify.ready sent ∧
-      (Session.trace Session.step (State.boot vt fields metadata) evs).1.owned.status =
-        Notify.status sent := by
-  sorry
-
-@[kills notify_exact]
-theorem notify_exact_rejects_output :
-    ¬∀ (received : Nat → List (List UInt8) → List (List UInt8)),
-        Os.Dgram.Whole received →
-          ∀ (vt : Vt.Vt) (fields metadata : List (String × String)) (evs : List Event)
-            (sent : List (List UInt8)),
-            (∀ d ∈ sent, d.length ≤ Notify.cap) →
-              Notify.heard evs = received Notify.cap sent →
-              (Session.trace (Session.outputNotifies Session.step) (State.boot vt fields metadata)
-                      evs).1.owned.ready =
-                  Notify.ready sent ∧
-                (Session.trace (Session.outputNotifies Session.step) (State.boot vt fields metadata)
-                      evs).1.owned.status =
-                  Notify.status sent := by
   sorry
 
 theorem start_plan (live saved : Bool) :
@@ -1327,59 +1346,6 @@ theorem listing_exact_rejects_single :
         ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
         Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed
         (Status.single Status.classify) := by
-  sorry
-
-theorem info_foreground (reported seen : UInt32 → Option Foreground)
-    (foreground : Pty.Foreground reported seen) (s : State) (master : UInt32) (o : Observation)
-    (read : o.foreground = reported master) {fg : Foreground} (found : reported master = some fg) :
-    ∃ process,
-      seen master = some process ∧
-        ("fg", String.intercalate " " process.argv) ∈
-          Session.infoFields (Session.step s (.observed o)).1 ∧
-        ("fgpid", toString process.pid) ∈ Session.infoFields (Session.step s (.observed o)).1 ∧
-        ("fgdir", process.dir) ∈ Session.infoFields (Session.step s (.observed o)).1 := by
-  sorry
-
-@[kills info_foreground]
-theorem info_foreground_rejects_unreported :
-    ¬∀ (reported seen : UInt32 → Option Foreground),
-        Pty.Foreground reported seen →
-          ∀ (s : State) (master : UInt32) (o : Observation),
-            o.foreground = reported master →
-              ∀ {fg : Foreground},
-                reported master = some fg →
-                  ∃ process,
-                    seen master = some process ∧
-                      ("fg", String.intercalate " " process.argv) ∈
-                        (fun (_ : State) => ([] : List (String × String)))
-                          (Session.step s (.observed o)).1 ∧
-                      ("fgpid", toString process.pid) ∈
-                        (fun (_ : State) => ([] : List (String × String)))
-                          (Session.step s (.observed o)).1 ∧
-                      ("fgdir", process.dir) ∈
-                        (fun (_ : State) => ([] : List (String × String)))
-                          (Session.step s (.observed o)).1 := by
-  sorry
-
-theorem info_echo (reported set : UInt32 → Option Bool) (echo : Pty.Echo reported set) (s : State)
-    (master : UInt32) (o : Observation) (read : o.echo = reported master) {on : Bool}
-    (found : reported master = some on) :
-    set master = some on ∧
-      ("echo", toString on) ∈ Session.infoFields (Session.step s (.observed o)).1 := by
-  sorry
-
-@[kills info_echo]
-theorem info_echo_rejects_unreported :
-    ¬∀ (reported set : UInt32 → Option Bool),
-        Pty.Echo reported set →
-          ∀ (s : State) (master : UInt32) (o : Observation),
-            o.echo = reported master →
-              ∀ {on : Bool},
-                reported master = some on →
-                  set master = some on ∧
-                    ("echo", toString on) ∈
-                      (fun (_ : State) => ([] : List (String × String)))
-                        (Session.step s (.observed o)).1 := by
   sorry
 
 theorem chooser_explicit :
@@ -1944,70 +1910,6 @@ theorem remote_attach_exact (id : Serve.Id) (stream : List (ExactJSON.Value × L
 theorem remote_attach_exact_rejects_undecoded :
     ¬∀ (id : Serve.Id) (stream : List (ExactJSON.Value × List UInt8)) (typed : List UInt8),
         Serve.Remote.Relays Serve.Remote.undecoded App.Serve.Remote.keys id stream typed := by
-  sorry
-
-theorem fields_owned :
-    (App.Fields.table.map (·.key)).Nodup ∧
-      (∀ key ∈ Listing.sources, key ∈ App.Fields.table.map (·.key)) ∧
-      (∀ f ∈ App.Fields.table, (f.kind = .human ↔ f.key ∈ Listing.shown)) ∧
-      (∀ f ∈ App.Fields.table,
-        ∀ op,
-          f.owner = .user op →
-            op ∈ App.Commands.Op.all ∧ ∀ g ∈ App.Fields.table, g.owner = .user op → g = f) ∧
-      ∀ (vt vt' : Vt.Vt) (fields fields' metadata : List (String × String)) (evs evs' : List Event),
-        (∀ kv ∈ metadata, App.Fields.owns App.Fields.table .program kv.1 = false) →
-          (Session.trace Session.step (State.boot vt fields metadata) evs).1.owned =
-            (Session.trace Session.step (State.boot vt' fields' metadata) evs').1.owned →
-          (Session.infoFields
-                  (Session.trace Session.step (State.boot vt fields metadata) evs).1).filter
-              (fun kv => App.Fields.owns App.Fields.table .program kv.1) =
-            (Session.infoFields
-                  (Session.trace Session.step (State.boot vt' fields' metadata) evs').1).filter
-              fun kv => App.Fields.owns App.Fields.table .program kv.1 := by
-  sorry
-
-@[kills fields_owned]
-theorem fields_owned_rejects_named_twice :
-    ¬((App.Fields.namedTwice.map (·.key)).Nodup ∧
-        (∀ key ∈ Listing.sources, key ∈ App.Fields.namedTwice.map (·.key)) ∧
-        (∀ f ∈ App.Fields.namedTwice, (f.kind = .human ↔ f.key ∈ Listing.shown)) ∧
-        (∀ f ∈ App.Fields.namedTwice,
-          ∀ op,
-            f.owner = .user op →
-              op ∈ App.Commands.Op.all ∧ ∀ g ∈ App.Fields.namedTwice, g.owner = .user op → g = f) ∧
-        ∀ (vt vt' : Vt.Vt) (fields fields' metadata : List (String × String))
-          (evs evs' : List Event),
-          (∀ kv ∈ metadata, App.Fields.owns App.Fields.namedTwice .program kv.1 = false) →
-            (Session.trace Session.step (State.boot vt fields metadata) evs).1.owned =
-              (Session.trace Session.step (State.boot vt' fields' metadata) evs').1.owned →
-            (Session.infoFields
-                    (Session.trace Session.step (State.boot vt fields metadata) evs).1).filter
-                (fun kv => App.Fields.owns App.Fields.namedTwice .program kv.1) =
-              (Session.infoFields
-                    (Session.trace Session.step (State.boot vt' fields' metadata) evs').1).filter
-                fun kv => App.Fields.owns App.Fields.namedTwice .program kv.1) := by
-  sorry
-
-@[kills fields_owned]
-theorem fields_owned_rejects_counted :
-    ¬((App.Fields.table.map (·.key)).Nodup ∧
-        (∀ key ∈ Listing.sources, key ∈ App.Fields.table.map (·.key)) ∧
-        (∀ f ∈ App.Fields.table, (f.kind = .human ↔ f.key ∈ Listing.shown)) ∧
-        (∀ f ∈ App.Fields.table,
-          ∀ op,
-            f.owner = .user op →
-              op ∈ App.Commands.Op.all ∧ ∀ g ∈ App.Fields.table, g.owner = .user op → g = f) ∧
-        ∀ (vt vt' : Vt.Vt) (fields fields' metadata : List (String × String))
-          (evs evs' : List Event),
-          (∀ kv ∈ metadata, App.Fields.owns App.Fields.table .program kv.1 = false) →
-            (Session.trace Session.step (State.boot vt fields metadata) evs).1.owned =
-              (Session.trace Session.step (State.boot vt' fields' metadata) evs').1.owned →
-            ((fun (s : State) => [("title", toString s.roster.length)])
-                    (Session.trace Session.step (State.boot vt fields metadata) evs).1).filter
-                (fun kv => App.Fields.owns App.Fields.table .program kv.1) =
-              ((fun (s : State) => [("title", toString s.roster.length)])
-                    (Session.trace Session.step (State.boot vt' fields' metadata) evs').1).filter
-                fun kv => App.Fields.owns App.Fields.table .program kv.1) := by
   sorry
 
 theorem listed_unrecorded (records : Session.Records) (panes : List Import.Resurrect.Pane)
@@ -3876,200 +3778,52 @@ theorem fault_contained_rejects_eager :
             Capture.phases Capture.plan Offloop.eager Offloop.done afterCrash f f.cost := by
   sorry
 
-theorem classify_iff (o : Status.Obs) (s : Status.Status) :
-    Status.classify o = s ↔ Status.Is s o := by sorry
-
-@[kills classify_iff]
-theorem classify_iff_rejects_idle :
-    ¬∀ (o : Status.Obs) (s : Status.Status),
-        (fun (_ : Status.Obs) => ({ attention := .none, state := .idle } : Status.Status)) o = s ↔
-          Status.Is s o := by
+theorem status_declared :
+    App.StatusDeclared Status.classify Status.mark Status.icon Status.legend Status.summary
+      Status.attentionName Status.ofAttentionName Status.name Status.ofName Listing.rowStatus := by
   sorry
 
-theorem working_declared (s : State) :
-    s.seen.progress = s.owned.progress ∧
-      s.seen.running = s.owned.commands.running.isSome ∧
-      ((Status.classify
-              { progress := s.seen.progress, running := s.seen.running, unseen := s.seen.unseen,
-                asks := s.seen.asks }).state =
-          .working ↔
-        s.owned.progress = some .normal ∨
-          s.owned.progress = some .indeterminate ∨
-          s.owned.progress = none ∧ s.owned.commands.running.isSome = true) := by
+@[kills status_declared]
+theorem status_declared_rejects_idle :
+    ¬App.StatusDeclared
+        (fun (_ : Status.Obs) => ({ attention := .none, state := .idle } : Status.Status))
+        Status.mark Status.icon Status.legend Status.summary Status.attentionName
+        Status.ofAttentionName Status.name Status.ofName Listing.rowStatus := by
   sorry
 
-@[kills working_declared]
-theorem working_declared_rejects_window :
-    ¬∀ (s : State),
-        (Seen.windowed Session.infoFields State.seen s).progress = s.owned.progress ∧
-          (Seen.windowed Session.infoFields State.seen s).running =
-            s.owned.commands.running.isSome ∧
-          ((Status.classify
-                  { progress := (Seen.windowed Session.infoFields State.seen s).progress,
-                    running := (Seen.windowed Session.infoFields State.seen s).running,
-                    unseen := (Seen.windowed Session.infoFields State.seen s).unseen,
-                    asks := (Seen.windowed Session.infoFields State.seen s).asks }).state =
-              .working ↔
-            s.owned.progress = some .normal ∨
-              s.owned.progress = some .indeterminate ∨
-              s.owned.progress = none ∧ s.owned.commands.running.isSome = true) := by
+@[kills status_declared]
+theorem status_declared_rejects_lumped :
+    ¬App.StatusDeclared (Status.lumped Status.classify) Status.mark Status.icon Status.legend
+        Status.summary Status.attentionName Status.ofAttentionName Status.name Status.ofName
+        Listing.rowStatus := by
   sorry
 
-theorem progress_status (s : State) (ev : Event) :
-    (∀ chunk,
-        ev = .ptyOut chunk →
-          (Session.step s ev).1.seen.progress =
-            ((Mediation.feed s.terminal s.scanner chunk).progress).getD s.seen.progress) ∧
-      ((∀ chunk, ev ≠ .ptyOut chunk) → (Session.step s ev).1.seen.progress = s.seen.progress) ∧
-      ((s.seen.progress = some .error →
-          (Status.classify
-                { progress := s.seen.progress, running := s.seen.running, unseen := s.seen.unseen,
-                  asks := s.seen.asks }).state =
-            .errored) ∧
-        (s.seen.progress = some .paused →
-          (Status.classify
-                { progress := s.seen.progress, running := s.seen.running, unseen := s.seen.unseen,
-                  asks := s.seen.asks }).state =
-            .paused) ∧
-        (s.seen.progress = some .normal ∨ s.seen.progress = some .indeterminate →
-          (Status.classify
-                { progress := s.seen.progress, running := s.seen.running, unseen := s.seen.unseen,
-                  asks := s.seen.asks }).state =
-            .working)) := by
+@[kills status_declared]
+theorem status_declared_rejects_single :
+    ¬App.StatusDeclared (Status.single Status.classify) Status.mark Status.icon Status.legend
+        Status.summary Status.attentionName Status.ofAttentionName Status.name Status.ofName
+        Listing.rowStatus := by
   sorry
 
-@[kills progress_status]
-theorem progress_status_rejects_error_working :
-    ¬∀ (s : State) (ev : Event),
-        (∀ chunk,
-            ev = .ptyOut chunk →
-              (Seen.errorWorks State.seen (Session.step s ev).1).progress =
-                ((Mediation.feed s.terminal s.scanner chunk).progress).getD
-                  (Seen.errorWorks State.seen s).progress) ∧
-          ((∀ chunk, ev ≠ .ptyOut chunk) →
-            (Seen.errorWorks State.seen (Session.step s ev).1).progress =
-              (Seen.errorWorks State.seen s).progress) ∧
-          (((Seen.errorWorks State.seen s).progress = some .error →
-              (Status.classify
-                    { progress := (Seen.errorWorks State.seen s).progress,
-                      running := (Seen.errorWorks State.seen s).running,
-                      unseen := (Seen.errorWorks State.seen s).unseen,
-                      asks := (Seen.errorWorks State.seen s).asks }).state =
-                .errored) ∧
-            ((Seen.errorWorks State.seen s).progress = some .paused →
-              (Status.classify
-                    { progress := (Seen.errorWorks State.seen s).progress,
-                      running := (Seen.errorWorks State.seen s).running,
-                      unseen := (Seen.errorWorks State.seen s).unseen,
-                      asks := (Seen.errorWorks State.seen s).asks }).state =
-                .paused) ∧
-            ((Seen.errorWorks State.seen s).progress = some .normal ∨
-                (Seen.errorWorks State.seen s).progress = some .indeterminate →
-              (Status.classify
-                    { progress := (Seen.errorWorks State.seen s).progress,
-                      running := (Seen.errorWorks State.seen s).running,
-                      unseen := (Seen.errorWorks State.seen s).unseen,
-                      asks := (Seen.errorWorks State.seen s).asks }).state =
-                .working)) := by
+@[kills status_declared]
+theorem status_declared_rejects_unknown_icon :
+    ¬App.StatusDeclared Status.classify Status.mark (fun (_ : Status.State) => '?') Status.legend
+        Status.summary Status.attentionName Status.ofAttentionName Status.name Status.ofName
+        Listing.rowStatus := by
   sorry
 
-@[kills progress_status]
-theorem progress_status_rejects_pause_working :
-    ¬∀ (s : State) (ev : Event),
-        (∀ chunk,
-            ev = .ptyOut chunk →
-              (Seen.pauseWorks State.seen (Session.step s ev).1).progress =
-                ((Mediation.feed s.terminal s.scanner chunk).progress).getD
-                  (Seen.pauseWorks State.seen s).progress) ∧
-          ((∀ chunk, ev ≠ .ptyOut chunk) →
-            (Seen.pauseWorks State.seen (Session.step s ev).1).progress =
-              (Seen.pauseWorks State.seen s).progress) ∧
-          (((Seen.pauseWorks State.seen s).progress = some .error →
-              (Status.classify
-                    { progress := (Seen.pauseWorks State.seen s).progress,
-                      running := (Seen.pauseWorks State.seen s).running,
-                      unseen := (Seen.pauseWorks State.seen s).unseen,
-                      asks := (Seen.pauseWorks State.seen s).asks }).state =
-                .errored) ∧
-            ((Seen.pauseWorks State.seen s).progress = some .paused →
-              (Status.classify
-                    { progress := (Seen.pauseWorks State.seen s).progress,
-                      running := (Seen.pauseWorks State.seen s).running,
-                      unseen := (Seen.pauseWorks State.seen s).unseen,
-                      asks := (Seen.pauseWorks State.seen s).asks }).state =
-                .paused) ∧
-            ((Seen.pauseWorks State.seen s).progress = some .normal ∨
-                (Seen.pauseWorks State.seen s).progress = some .indeterminate →
-              (Status.classify
-                    { progress := (Seen.pauseWorks State.seen s).progress,
-                      running := (Seen.pauseWorks State.seen s).running,
-                      unseen := (Seen.pauseWorks State.seen s).unseen,
-                      asks := (Seen.pauseWorks State.seen s).asks }).state =
-                .working)) := by
+@[kills status_declared]
+theorem status_declared_rejects_count :
+    ¬App.StatusDeclared Status.classify Status.mark Status.icon Status.legend
+        (fun (all : List Status.Attention) => toString all.length) Status.attentionName
+        Status.ofAttentionName Status.name Status.ofName Listing.rowStatus := by
   sorry
 
-@[kills progress_status]
-theorem progress_status_rejects_forgotten :
-    ¬∀ (s : State) (ev : Event),
-        (∀ chunk,
-            ev = .ptyOut chunk →
-              (Session.forgetsProgress Session.step s ev).1.seen.progress =
-                ((Mediation.feed s.terminal s.scanner chunk).progress).getD s.seen.progress) ∧
-          ((∀ chunk, ev ≠ .ptyOut chunk) →
-            (Session.forgetsProgress Session.step s ev).1.seen.progress = s.seen.progress) ∧
-          ((s.seen.progress = some .error →
-              (Status.classify
-                    { progress := s.seen.progress, running := s.seen.running,
-                      unseen := s.seen.unseen, asks := s.seen.asks }).state =
-                .errored) ∧
-            (s.seen.progress = some .paused →
-              (Status.classify
-                    { progress := s.seen.progress, running := s.seen.running,
-                      unseen := s.seen.unseen, asks := s.seen.asks }).state =
-                .paused) ∧
-            (s.seen.progress = some .normal ∨ s.seen.progress = some .indeterminate →
-              (Status.classify
-                    { progress := s.seen.progress, running := s.seen.running,
-                      unseen := s.seen.unseen, asks := s.seen.asks }).state =
-                .working)) := by
-  sorry
-
-theorem unseen_lines (s : State) (ev : Event) :
-    (∀ chunk,
-        ev = .ptyOut chunk →
-          (Session.step s ev).1.seen.unseen =
-            (!seenBy s.roster &&
-              (s.seen.unseen || (Mediation.feed s.terminal s.scanner chunk).lines))) ∧
-      (∀ (id : Nat) (chunk : List UInt8) (c : Client) (dec : Wire.Decoder) (m : Wire.Msg),
-        ev = .bytes id chunk →
-          s.client? id = some c →
-          c.attached = false →
-          c.decoder.feed chunk = (dec, [m]) →
-          dec.errored = false → m.Looks → (Session.step s ev).1.seen.unseen = false) ∧
-      ((∀ chunk, ev ≠ .ptyOut chunk) →
-        (Session.step s ev).1.seen.unseen = true → s.seen.unseen = true) := by
-  sorry
-
-@[kills unseen_lines]
-theorem unseen_lines_rejects_output :
-    ¬∀ (s : State) (ev : Event),
-        (∀ chunk,
-            ev = .ptyOut chunk →
-              (Seen.anyOutput Session.infoFields State.seen (Session.step s ev).1).unseen =
-                (!seenBy s.roster &&
-                  ((Seen.anyOutput Session.infoFields State.seen s).unseen ||
-                    (Mediation.feed s.terminal s.scanner chunk).lines))) ∧
-          (∀ (id : Nat) (chunk : List UInt8) (c : Client) (dec : Wire.Decoder) (m : Wire.Msg),
-            ev = .bytes id chunk →
-              s.client? id = some c →
-              c.attached = false →
-              c.decoder.feed chunk = (dec, [m]) →
-              dec.errored = false →
-              m.Looks →
-              (Seen.anyOutput Session.infoFields State.seen (Session.step s ev).1).unseen = false) ∧
-          ((∀ chunk, ev ≠ .ptyOut chunk) →
-            (Seen.anyOutput Session.infoFields State.seen (Session.step s ev).1).unseen = true →
-            (Seen.anyOutput Session.infoFields State.seen s).unseen = true) := by
+@[kills status_declared]
+theorem status_declared_rejects_unknown_rows :
+    ¬App.StatusDeclared Status.classify Status.mark Status.icon Status.legend Status.summary
+        Status.attentionName Status.ofAttentionName Status.name Status.ofName
+        (fun (_ : Listing.Row) => ({ attention := .none, state := .unknown } : Status.Status)) := by
   sorry
 
 theorem views_stable :
@@ -4326,129 +4080,6 @@ theorem views_stable_rejects_lexicographic :
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
         State.seen Title.compose Alert.announce View.sort
         (fun (a b : String) => decide (a < b)) := by
-  sorry
-
-theorem icon_glyphs :
-    (∀ a b, Status.mark a = Status.mark b → a = b) ∧
-      (∀ a b, Status.icon a = Status.icon b → a = b) ∧
-      (∀ a s, Status.mark a ≠ Status.icon s) ∧
-      Status.mark .none = ' ' ∧
-      ∃ marks states,
-        Status.legend = "Attention" :: marks ++ "State" :: states ∧
-          (∀ a : Status.Attention,
-            a ≠ .none →
-              (marks.map fun line => line.toList.head?).count (some (Status.mark a)) = 1) ∧
-          (∀ line ∈ marks,
-            ∃ a : Status.Attention, a ≠ .none ∧ line.toList.head? = some (Status.mark a)) ∧
-          (∀ s, (states.map fun line => line.toList.head?).count (some (Status.icon s)) = 1) ∧
-          ∀ line ∈ states, ∃ s, line.toList.head? = some (Status.icon s) := by
-  sorry
-
-@[kills icon_glyphs]
-theorem icon_glyphs_rejects_unknown :
-    ¬((∀ a b, Status.mark a = Status.mark b → a = b) ∧
-        (∀ a b, (fun (_ : Status.State) => '?') a = (fun (_ : Status.State) => '?') b → a = b) ∧
-        (∀ a s, Status.mark a ≠ (fun (_ : Status.State) => '?') s) ∧
-        Status.mark .none = ' ' ∧
-        ∃ marks states,
-          Status.legend = "Attention" :: marks ++ "State" :: states ∧
-            (∀ a : Status.Attention,
-              a ≠ .none →
-                (marks.map fun line => line.toList.head?).count (some (Status.mark a)) = 1) ∧
-            (∀ line ∈ marks,
-              ∃ a : Status.Attention, a ≠ .none ∧ line.toList.head? = some (Status.mark a)) ∧
-            (∀ s,
-              (states.map fun line => line.toList.head?).count
-                  (some ((fun (_ : Status.State) => '?') s)) =
-                1) ∧
-            ∀ line ∈ states,
-              ∃ s, line.toList.head? = some ((fun (_ : Status.State) => '?') s)) := by
-  sorry
-
-theorem summary_exact (attentions : List Status.Attention) :
-    Status.summary attentions =
-      String.intercalate " "
-        ((if attentions.count .asked = 0 then []
-          else [(toString (attentions.count .asked)).push (Status.mark .asked)]) ++
-          (if attentions.count .unread = 0 then []
-          else [(toString (attentions.count .unread)).push (Status.mark .unread)])) := by
-  sorry
-
-@[kills summary_exact]
-theorem summary_exact_rejects_count :
-    ¬∀ (attentions : List Status.Attention),
-        (fun (all : List Status.Attention) => toString all.length) attentions =
-          String.intercalate " "
-            ((if attentions.count .asked = 0 then []
-              else [(toString (attentions.count .asked)).push (Status.mark .asked)]) ++
-              (if attentions.count .unread = 0 then []
-              else [(toString (attentions.count .unread)).push (Status.mark .unread)])) := by
-  sorry
-
-theorem rowStatus_saved (status : Nat) (st : Status.Status) :
-    Status.Is (Listing.rowStatus (.ended status))
-        { daemonUp := false, exit := some status, unseen := true } ∧
-      (∃ o : Status.Obs,
-        o.known = true ∧
-          o.daemonUp = false ∧
-          Status.Is
-            (Listing.rowStatus
-              (.remote false (Status.attentionName st.attention) (Status.name st.state)))
-            o) ∧
-      (st.state = .exitedOk ∨ st.state = .exitedBad →
-        Listing.rowStatus
-            (.remote false (Status.attentionName st.attention) (Status.name st.state)) =
-          st) := by
-  sorry
-
-@[kills rowStatus_saved]
-theorem rowStatus_saved_rejects_unknown :
-    ¬∀ (status : Nat) (st : Status.Status),
-        Status.Is
-            ((fun (_ : Listing.Row) => ({ attention := .none, state := .unknown } : Status.Status))
-              (.ended status))
-            { daemonUp := false, exit := some status, unseen := true } ∧
-          (∃ o : Status.Obs,
-            o.known = true ∧
-              o.daemonUp = false ∧
-              Status.Is
-                ((fun (_ : Listing.Row) =>
-                    ({ attention := .none, state := .unknown } : Status.Status))
-                  (.remote false (Status.attentionName st.attention) (Status.name st.state)))
-                o) ∧
-          (st.state = .exitedOk ∨ st.state = .exitedBad →
-            (fun (_ : Listing.Row) => ({ attention := .none, state := .unknown } : Status.Status))
-                (.remote false (Status.attentionName st.attention) (Status.name st.state)) =
-              st) := by
-  sorry
-
-theorem attention_independent (o o' : Status.Obs) (asks : o.asks = o'.asks)
-    (unseen : o.unseen = o'.unseen) :
-    (Status.classify o).attention = (Status.classify o').attention := by sorry
-
-@[kills attention_independent]
-theorem attention_independent_rejects_single :
-    ¬∀ (o o' : Status.Obs),
-        o.asks = o'.asks →
-          o.unseen = o'.unseen →
-          (Status.single Status.classify o).attention =
-            (Status.single Status.classify o').attention := by
-  sorry
-
-theorem state_independent (o o' : Status.Obs) (known : o.known = o'.known)
-    (daemonUp : o.daemonUp = o'.daemonUp) (exit : o.exit = o'.exit)
-    (progress : o.progress = o'.progress) (running : o.running = o'.running) :
-    (Status.classify o).state = (Status.classify o').state := by sorry
-
-@[kills state_independent]
-theorem state_independent_rejects_single :
-    ¬∀ (o o' : Status.Obs),
-        o.known = o'.known →
-          o.daemonUp = o'.daemonUp →
-          o.exit = o'.exit →
-          o.progress = o'.progress →
-          o.running = o'.running →
-          (Status.single Status.classify o).state = (Status.single Status.classify o').state := by
   sorry
 
 end Linger

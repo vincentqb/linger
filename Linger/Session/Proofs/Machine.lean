@@ -544,11 +544,14 @@ theorem at_state (h : StopsExactly boot load step client? terminal feed ending) 
 /-- **`step_kill_stops`, at every state the machine reaches**: a read whose first message is a kill,
 from a connection that may send one, asks exactly the stop of the session's processes and the
 close of the connection, and leaves the terminal as it was, and the session's fields, observed
-through `fieldList`, of a machine whose events keep them, as `step_fields_kept` says. -/
+through `fieldList`, of a machine whose events keep them at every state it reaches, as
+`fields_from_owners` says. -/
 theorem kill_stops (h : StopsExactly boot load step client? terminal feed ending) {F : Type}
-    (fieldList : S → F) (fields : ∀ s ev, fieldList (step s ev).1 = fieldList s) {o : Origin V}
-    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (id : Nat)
-    (chunk : List UInt8) {c : Client} {dec : Wire.Decoder} {rest : List Wire.Msg}
+    (fieldList : S → F)
+    (fields :
+      ∀ o pre s, reach boot load step o pre = some s → ∀ ev, fieldList (step s ev).1 = fieldList s)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (id : Nat) (chunk : List UInt8) {c : Client} {dec : Wire.Decoder} {rest : List Wire.Msg}
     (hc : client? s id = some c) (writable : c.mode = .writable)
     (read : feed c.decoder chunk = (dec, .kill :: rest)) (healthy : dec.errored = false) :
     (step s (.bytes id chunk)).2 = [.stopProgram, .close id] ∧
@@ -560,7 +563,7 @@ theorem kill_stops (h : StopsExactly boot load step client? terminal feed ending
     simp [Kill.chunk, read, healthy, Kill.reached, writable]
   simp only [Kill.heeded, hc, Option.all_some, kills, first, Bool.not_true, Bool.false_or,
     Bool.and_eq_true] at heeded
-  exact ⟨Kill.only_eq heeded.2, opened (by simp [hc, first]), fields s _⟩
+  exact ⟨Kill.only_eq heeded.2, opened (by simp [hc, first]), fields o pre s reached _⟩
 
 /-- **`ending_clean`, of any machine that keeps the stop's discipline**: the stop's first signal
 is SIGHUP, and the sequence ends every process of the program's group, when SIGKILL ends a
@@ -1308,12 +1311,14 @@ theorem at_state (h : WritersOnly boot load step client? roster terminal size fe
 
 /-- **`run_readonly`, at every state the machine reaches**: a watcher's reads, however chunked,
 leave the terminal as it was, and the session's fields, observed through `fieldList`, of a machine
-whose events keep them, as `step_fields_kept` says; and they ask only messages to the watcher, its
-close and saves. -/
+whose events keep them at every state it reaches, as `fields_from_owners` says; and they ask only
+messages to the watcher, its close and saves. -/
 theorem readonly (h : WritersOnly boot load step client? roster terminal size feed) {F : Type}
-    (fieldList : S → F) (fields : ∀ s ev, fieldList (step s ev).1 = fieldList s) {o : Origin V}
-    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (id : Nat)
-    (chunks : List (List UInt8)) {c : Client} (hc : client? s id = some c)
+    (fieldList : S → F)
+    (fields :
+      ∀ o pre s, reach boot load step o pre = some s → ∀ ev, fieldList (step s ev).1 = fieldList s)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (id : Nat) (chunks : List (List UInt8)) {c : Client} (hc : client? s id = some c)
     (attached : c.attached = true) (watcher : c.mode = .readOnly) :
     terminal (trace step s (chunks.map (Event.bytes id))).1 = terminal s ∧
       fieldList (trace step s (chunks.map (Event.bytes id))).1 = fieldList s ∧
@@ -1336,7 +1341,9 @@ theorem readonly (h : WritersOnly boot load step client? roster terminal size fe
       exact Rights.after_inert feed (client? s) _ id chunk inert
     obtain ⟨same, kept', effects⟩ := ih next inert'
     simp only [inert, Bool.not_true, Bool.false_or] at only
-    refine ⟨same.trans (kept (by simp [inert])), kept'.trans (fields _ _), fun eff mem => ?_⟩
+    refine
+      ⟨same.trans (kept (by simp [inert])), kept'.trans (fields o pre s reached _), fun eff mem =>
+        ?_⟩
     rcases List.mem_append.mp mem with mem | mem
     · exact Effect.only_cases ((List.all_eq_true.mp only) eff mem)
     · exact effects eff mem
@@ -1415,9 +1422,12 @@ theorem resizes_sized (h : WritersOnly boot load step client? roster terminal si
 
 /-- **`step_unknown_refused`, at every state the machine reaches**: a read of one message this
 version does not know asks exactly its refusal, and leaves the terminal as it was, and the session's
-fields, observed through `fieldList`, of a machine whose events keep them. -/
+fields, observed through `fieldList`, of a machine whose events keep them at every state it
+reaches, as `fields_from_owners` says. -/
 theorem unknown_refused (h : WritersOnly boot load step client? roster terminal size feed)
-    {F : Type} (fieldList : S → F) (fields : ∀ s ev, fieldList (step s ev).1 = fieldList s)
+    {F : Type} (fieldList : S → F)
+    (fields :
+      ∀ o pre s, reach boot load step o pre = some s → ∀ ev, fieldList (step s ev).1 = fieldList s)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (id : Nat) (chunk : List UInt8) {c : Client} {dec : Wire.Decoder} {tag : UInt8}
     {payload : List UInt8} (hc : client? s id = some c)
@@ -1428,7 +1438,7 @@ theorem unknown_refused (h : WritersOnly boot load step client? roster terminal 
   obtain ⟨-, refused, -, -, -, kept⟩ := h.at_state reached (.bytes id chunk) id chunk
   have only : Unknown.only feed c chunk = true := by simp [Unknown.only, read, healthy]
   simp only [hc, Option.all_some, only, Bool.not_true, Bool.false_or] at refused
-  refine ⟨?_, kept (by simp [hc, only]), fields _ _⟩
+  refine ⟨?_, kept (by simp [hc, only]), fields o pre s reached _⟩
   rw [beq_iff_eq.mp refused]
   simp [Unknown.refusals, read, Unknown.refusal]
 

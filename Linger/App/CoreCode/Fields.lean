@@ -10,9 +10,9 @@ public section
 **Fields are human or machine, each with one owner.** A human field is shown in rows as clean
 text; a machine field is exact, never shown in a human row, and only `--porcelain` gives it. Each
 field has one writer: the user, through exactly one command, the session's program, through what
-it writes and what the operating system reports of its terminal, or linger (`fields_owned`). The
-program's fields a listing reports are readings of what the session keeps of it (`Session.Owned`),
-which only their sources change (`step_owned`). The name is the one field the user owns, which
+it writes and what the operating system reports of its terminal, or linger. The program's fields
+a listing reports are readings of what the session keeps of it (`Session.Owned`), which only their
+sources change (`fields_from_owners`). The name is the one field the user owns, which
 `rename` writes: it says what the session is. A description an older linger saved is linger's to
 keep, read only, and shows where the program's title would while the program sets none. The name
 the session's starter gave, `started_by`, is a fact of its start, which linger writes once, when
