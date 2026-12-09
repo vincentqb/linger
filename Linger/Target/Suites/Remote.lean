@@ -23,7 +23,9 @@ remotes file names a script that stands for a transport such as `docker exec`, a
 `PATH` hands its command line to `/bin/sh`, as sshd hands it to a login shell, where `linger` is
 the far linger. A host whose linger does not speak `serve`, one whose `serve` sends hostile
 records and one that cannot be reached are scripts too, and every check runs under a `HOME` of
-the suite's own. -/
+the suite's own. A check that reads a host's answer from a listing holds the listing, through that
+host's transport, until the host has answered (`holdLines`, `heldListing`), so that the listing's
+deadline cannot pass first however slowly a loaded host starts the far linger or a shell. -/
 
 namespace Linger.Target.Suites.Remote
 
@@ -57,10 +59,59 @@ private def dupMsg : String :=
   | .error m => m
   | .ok _ => "checkHosts accepted a duplicate host"
 
+/-- The lines that hold a listing in each of the suite's transports, which stands for the host
+`$host` and answers as it with the words left in `$@` (`answer`). A check that reads a host's
+answer from a listing holds it (`heldListing`): `REMOTE_TEST_HOLD` names the hold's directory,
+where each transport writes its pid to `HOST.started` as it starts, and `REMOTE_TEST_HOLDER` the
+host whose transport holds the listing, its holder. The holder reads its whole input, the request
+its listing writes whole and then closes (`Command.startFeeding`); waits, under the hang guard,
+until each host `REMOTE_TEST_AFTER` names has started, so that the hold keeps no host of the
+listing after it from starting; writes its pid to `holder.pid`; and stops its parent, the listing,
+which set its deadline before it started the transport, so that the deadline cannot retire the
+host before it answers, however long a loaded host takes to start the far linger, or a shell, which
+can be longer than the deadline (`Linger.App.Api.remoteQueryTimeoutMs`). It then answers as the
+host, the request its input, and writes the host's status to `answered` once the host has ended;
+the suite continues the listing. Only a listing the suite holds has a hold, so a command or an
+attach through the same transport, which converses with the host, runs as it would unheld. -/
+private def holdLines : String :=
+  "if [ -n \"$REMOTE_TEST_HOLD\" ]; then\n" ++
+    "  printf '%s' \"$$\" > \"$REMOTE_TEST_HOLD/$host.started.tmp\"\n" ++
+    "  mv \"$REMOTE_TEST_HOLD/$host.started.tmp\" \"$REMOTE_TEST_HOLD/$host.started\"\n" ++
+    "  if [ \"$host\" = \"$REMOTE_TEST_HOLDER\" ]; then\n" ++
+    "    cat > \"$REMOTE_TEST_HOLD/request\"\n" ++
+    "    for other in $REMOTE_TEST_AFTER; do\n" ++
+    s!"      tries={hangMs / 50}\n" ++
+    "      until [ -e \"$REMOTE_TEST_HOLD/$other.started\" ] || [ \"$tries\" -eq 0 ]; do\n" ++
+    "        sleep 0.05\n" ++
+    "        tries=$((tries - 1))\n" ++
+    "      done\n" ++
+    "    done\n" ++
+    "    printf '%s' \"$$\" > \"$REMOTE_TEST_HOLD/holder.pid\"\n" ++
+    "    kill -s STOP \"$PPID\"\n" ++
+    "    (answer \"$@\") < \"$REMOTE_TEST_HOLD/request\"\n" ++
+    "    code=$?\n" ++
+    "    printf '%s' \"$code\" > \"$REMOTE_TEST_HOLD/answered\"\n" ++
+    "    exit \"$code\"\n" ++
+    "  fi\n" ++
+    "fi\n"
+
+/-- A transport of the suite to the host `host`: it writes the words it is given to `log`, when
+there is one, holds its listing when a hold names it (`holdLines`), and answers as `body`, shell
+lines run with those words. -/
+private def transportFor (host body : String) (log : Option String := none) : String :=
+  "#!/bin/sh\n" ++ (log.map fun log => s!"printf '%s\\000' \"$@\" > {shellQuote log}\n").getD "" ++
+    s!"host={host}\n" ++
+    "answer() {\n" ++
+    body ++
+    "}\n" ++
+    holdLines ++
+    "answer \"$@\"\n"
+
 /-- A fake ssh: it writes its words to `log`, then hands the command line after the host to
 `/bin/sh`, as sshd hands it to the login shell of the account; the dead host answers nothing and
 exits 255, the evil host's `serve` is `evil`'s lines, the spelled host's `spelled`'s and the
-unbuilt host's `unbuilt`'s, whatever it is asked. -/
+unbuilt host's `unbuilt`'s, whatever it is asked. A listing the suite holds, it holds for the host
+the hold names (`holdLines`). -/
 private def fakeSsh (log evil spelled unbuilt : String) : String :=
   "#!/bin/sh\n" ++ s!"printf '%s\\000' \"$@\" > {shellQuote log}\n" ++ "while [ $# -gt 0 ]; do\n" ++
     "  case \"$1\" in\n" ++
@@ -71,14 +122,18 @@ private def fakeSsh (log evil spelled unbuilt : String) : String :=
     "  esac\n" ++
     "done\n" ++
     "host=\"$1\"; shift\n" ++
-    s!"if [ \"$host\" = \"{deadHost}\" ]; then\n" ++
-    "  printf '\\033]2;remote-lost\\007\\033]2;partial'\n" ++
-    "  exit 255\n" ++
-    "fi\n" ++
-    s!"if [ \"$host\" = \"{evilHost}\" ]; then exec cat {shellQuote evil}; fi\n" ++
-    s!"if [ \"$host\" = \"{spelledHost}\" ]; then exec cat {shellQuote spelled}; fi\n" ++
-    s!"if [ \"$host\" = \"{unbuiltHost}\" ]; then exec cat {shellQuote unbuilt}; fi\n" ++
-    "exec /bin/sh -c \"$*\"\n"
+    "answer() {\n" ++
+    s!"  if [ \"$host\" = \"{deadHost}\" ]; then\n" ++
+    "    printf '\\033]2;remote-lost\\007\\033]2;partial'\n" ++
+    "    exit 255\n" ++
+    "  fi\n" ++
+    s!"  if [ \"$host\" = \"{evilHost}\" ]; then exec cat {shellQuote evil}; fi\n" ++
+    s!"  if [ \"$host\" = \"{spelledHost}\" ]; then exec cat {shellQuote spelled}; fi\n" ++
+    s!"  if [ \"$host\" = \"{unbuiltHost}\" ]; then exec cat {shellQuote unbuilt}; fi\n" ++
+    "  exec /bin/sh -c \"$*\"\n" ++
+    "}\n" ++
+    holdLines ++
+    "answer \"$@\"\n"
 
 /-- The `linger` a fake ssh's shell finds: this checkout's binary under the far state directory. -/
 private def farLinger (bin far : String) : String :=
@@ -172,19 +227,22 @@ private def otherBuild : String :=
 
 /-- A transport for the checks: a script that writes the words it is given to `log`, then runs
 them, `linger` first, as this checkout's `linger` under `state`, the state directory of a far
-machine's linger. Words that do not start with `linger` are no command linger sends. -/
-def fakeTransport (linger log state : String) : String :=
-  "#!/bin/sh\n" ++ s!"printf '%s\\000' \"$@\" > {shellQuote log}\n" ++
-    "[ \"$1\" = linger ] || exit 99\n" ++
-    "shift\n" ++
-    s!"LINGER_DIR={shellQuote state} exec {shellQuote linger} \"$@\"\n"
+machine's linger, once it has run `first`, shell lines that may answer for it with those words
+(`answer`). Words that do not start with `linger` are no command linger sends. -/
+def fakeTransport (linger log state : String) (first : String := "") : String :=
+  "#!/bin/sh\n" ++ s!"printf '%s\\000' \"$@\" > {shellQuote log}\n" ++ "answer() {\n" ++
+    "  [ \"$1\" = linger ] || exit 99\n" ++
+    "  shift\n" ++
+    s!"  LINGER_DIR={shellQuote state} exec {shellQuote linger} \"$@\"\n" ++
+    "}\n" ++
+    first ++
+    "answer \"$@\"\n"
 
-/-- A transport to a host whose linger is from before `serve`: it writes the words it is given to
-`log`, and its linger answers `serve` as a command line it does not take, with usage, exit 2. -/
+/-- A transport to a host whose linger is from before `serve`, `old`: it writes the words it is
+given to `log`, and its linger answers `serve` as a command line it does not take, with usage,
+exit 2. -/
 private def olderLinger (log : String) : String :=
-  "#!/bin/sh\n" ++ s!"printf '%s\\000' \"$@\" > {shellQuote log}\n" ++
-    "echo 'usage: linger <command>' >&2\n" ++
-    "exit 2\n"
+  transportFor "old" ("  echo 'usage: linger <command>' >&2\n" ++ "  exit 2\n") (some log)
 
 /-- One field of the record a porcelain listing names `name`. -/
 private def rowField (listing : String) (name field : String) : Option String :=
@@ -811,47 +869,151 @@ private def Hosts.viaServe (h : Hosts) (e : Env) (args : Array String) :
   let (rc, out, err) ← e.cliEnv h.procPath args
   return (rc, out, err, (← readArgs h.queryLog) == served)
 
+/-- What a listing showed that the transport of one of its hosts, its holder, held (`holdLines`,
+`heldListing`). -/
+private structure Held where
+  /-- The listing's words, after `linger`. -/
+  args : Array String
+  /-- Whether its holder held it before its deadline, and then answered and ended while it was
+  held. -/
+  held : Bool
+  /-- Its exit status, once it ended. -/
+  code : Option UInt32
+  /-- What it wrote to its standard output. -/
+  out : String
+  /-- What it wrote to its standard error. -/
+  err : String
+  /-- The hold's directory, where each host's transport wrote its pid as it started
+  (`HOST.started`). -/
+  dir : System.FilePath
+  /-- How many listings ran: one more for each whose deadline came before its holder held it. -/
+  runs : Nat
+
+/-- The `runs`th listing `args`, under the environment `env` and in `cwd`, which the transport of
+`holder` holds once each host of `after` has started (`holdLines`): once the listing is held, the
+suite waits for its holder to answer and end, which the held listing cannot reap, so that its end
+stays to be seen, and then continues the listing. A listing whose deadline came before its holder
+could hold it ended unheld, or retired its holder as the holder held it, so that the holder never
+answered: it was not held. -/
+private def heldOnce (e : Env) (env : Array (String × Option String)) (args : Array String)
+    (cwd : Option System.FilePath) (holder : String) (after : List String) (slug : String)
+    (runs : Nat) : IO Held := do
+  let dir := (System.FilePath.mk e.dir) / "held" / s!"{slug}-{runs}"
+  IO.FS.createDirAll dir
+  let listing ←
+    IO.Process.spawn
+        { cmd := e.bin, args, cwd,
+          env :=
+            e.procEnv ++ env ++
+              #[("REMOTE_TEST_HOLD", some dir.toString), ("REMOTE_TEST_HOLDER", some holder),
+                ("REMOTE_TEST_AFTER", some (" ".intercalate after))],
+          stdin := .null, stdout := .piped, stderr := .piped }
+  let out ← IO.asTask listing.stdout.readToEnd Task.Priority.dedicated
+  let err ← IO.asTask listing.stderr.readToEnd Task.Priority.dedicated
+  -- a held listing ends only once continued, and one not yet reaped keeps its pid
+  let reaped ← IO.mkRef false
+  try
+    let _ ←
+      await "the listing to be held by its transport, or end" do
+          return (← stopped listing.pid) || (← hasEnded listing.pid)
+    let mut held := false
+    if ← stopped listing.pid then
+      let pid := (← readText (dir / "holder.pid")).trimAscii.toString.toNat?.getD 0
+      if pid > 0 then
+        let ended ← await "the listing's holder to answer and end" (hasEnded (UInt32.ofNat pid))
+        held := ended && (← (dir / "answered").pathExists)
+      signalByName listing.pid "CONT"
+    let code ← awaitProcess listing "the listing to end"
+    reaped.set true
+    let out := (← IO.wait out).toOption.getD ""
+    let err := (← IO.wait err).toOption.getD ""
+    return { args, held, code, out, err, dir, runs }
+  finally
+    unless ← reaped.get do
+      signalByName listing.pid "CONT"
+      reapOrKill listing 0
+
+/-- `heldOnce` until a listing is held, a new one starting only within the hang guard of the
+first: a listing whose deadline came before its holder could hold it, as a loaded host can make
+it, tells nothing of the holder's answer, so another runs. -/
+private def heldListing (e : Env) (env : Array (String × Option String)) (args : Array String)
+    (holder : String) (after : List String) (slug : String) (cwd : Option System.FilePath := none) :
+    IO Held := do
+  let deadline := (← Os.Shell.monotonicMs) + hangMs
+  let mut run ← heldOnce e env args cwd holder after slug 1
+  while !run.held && (← Os.Shell.monotonicMs) < deadline do
+    run ← heldOnce e env args cwd holder after slug (run.runs + 1)
+  return run
+
+/-- What a check of held listings says of them, each after its words, when more than one ran for
+it or none was held (`runsNote`); nothing otherwise. -/
+private def heldNote (runs : List Held) : String :=
+  let notes :=
+    runs.filterMap fun run =>
+      let note := runsNote run.runs run.held
+      if note.isEmpty then none else some s!"{" ".intercalate run.args.toList}: {note}"
+  if notes.isEmpty then "" else s!" ({"; ".intercalate notes})"
+
 /-- `ls -r`: each host's rows through its `serve`, an unreachable host and one whose linger does not
-speak `serve` as `?`, and what a hostile `serve` lists dropped or scrubbed. -/
+speak `serve` as `?`, and what a hostile `serve` lists dropped or scrubbed. Each listing a check
+reads a host's answer from is held by that host's transport until the host has answered, once
+every other host of the listing has started (`heldListing`), so that its deadline cannot pass
+first, however long a loaded host takes to start the far linger or a shell. -/
 private def listingChecks (e : Env) (h : Hosts) : IO Unit := do
   let (drc, _, derr) ← e.cliEnv h.procPath #["ls", "-r", s!"{devHost},{devHost}"]
   expect (drc != 0 && has derr dupMsg) "duplicate remote host errors loudly"
-  let (rrc, out, _) ← e.cliEnv h.procPath #["ls", "-r", s!"{devHost},{deadHost}"]
-  let (_, pout, _) ← e.cliEnv h.procPath #["ls", "--porcelain", "-r", s!"{devHost},{deadHost}"]
+  let pair := s!"{devHost},{deadHost}"
+  let plain ← heldListing e h.procPath #["ls", "-r", pair] devHost [deadHost] "pair"
+  let porcelain ←
+    heldListing e h.procPath #["ls", "--porcelain", "-r", pair] devHost [deadHost] "pair-porcelain"
+  let out := plain.out
+  let pout := porcelain.out
   let recs := records pout
   let status ← h.far.field "alpha" "status"
-  expect (rrc == 0 && has out "localsess" && has out s!"alpha@{devHost}")
-      "remote listing exits cleanly, local sessions alongside the remote ones"
-  expect (status.isSome && rowField pout s!"alpha@{devHost}" "status" == status)
-      "a host's session is listed as name@host, with the status its linger reports"
+  expect (plain.held && plain.code == some 0 && has out "localsess" && has out s!"alpha@{devHost}")
+      s!"remote listing exits cleanly, local sessions alongside the remote ones{heldNote [plain]}"
+  expect (porcelain.held && status.isSome && rowField pout s!"alpha@{devHost}" "status" == status)
+      s!"a host's session is listed as name@host, with the status its linger reports\
+        {heldNote [porcelain]}"
   expect
-      (has out s!"? @{deadHost}" && hostField pout deadHost "status" == some "unknown" &&
+      (plain.held && porcelain.held && has out s!"? @{deadHost}" &&
+        hostField pout deadHost "status" == some "unknown" &&
         !recs.any (fun kv => kv.1 == "name" && kv.2.endsWith s!"@{deadHost}"))
-      "an unreachable host lists as ?, with no session rows"
+      s!"an unreachable host lists as ?, with no session rows{heldNote [plain, porcelain]}"
   IO.FS.writeFile h.sshLog ""
-  let (_, _, _) ← e.cliEnv h.procPath #["ls", "--porcelain", "-r", devHost]
-  expect ((← readArgs h.sshLog) == ["-T", "--", devHost] ++ served)
-      "ls -r runs linger serve on a host the remotes file does not name through ssh -T"
-  let (_, eout, _) ← e.cliEnv h.procPath #["ls", "-r", evilHost]
-  let (_, epout, _) ← e.cliEnv h.procPath #["ls", "--porcelain", "-r", evilHost]
+  let named ← heldListing e h.procPath #["ls", "--porcelain", "-r", devHost] devHost [] "named"
+  expect (named.held && (← readArgs h.sshLog) == ["-T", "--", devHost] ++ served)
+      s!"ls -r runs linger serve on a host the remotes file does not name through ssh -T\
+        {heldNote [named]}"
+  let evil ← heldListing e h.procPath #["ls", "-r", evilHost] evilHost [] "evil"
+  let evilPorcelain ←
+    heldListing e h.procPath #["ls", "--porcelain", "-r", evilHost] evilHost [] "evil-porcelain"
+  let eout := evil.out
+  let epout := evilPorcelain.out
   let erecs := records epout
   expect
-      (!has eout "/etc/passwd" &&
+      (evil.held && evilPorcelain.held && !has eout "/etc/passwd" &&
         erecs.filter (·.1 == "name") ==
           [("name", "localsess"), ("name", s!"{goodName}@{evilHost}")])
-      "invalid remote names are dropped without manufacturing another target"
+      s!"invalid remote names are dropped without manufacturing another target\
+        {heldNote [evil, evilPorcelain]}"
   expect
-      (!has eout "\x1b" && rowField epout s!"{goodName}@{evilHost}" "cmd" == some "vim[31mINJECT")
-      "remote display escape sequences are scrubbed"
+      (evil.held && evilPorcelain.held && !has eout "\x1b" &&
+        rowField epout s!"{goodName}@{evilHost}" "cmd" == some "vim[31mINJECT")
+      s!"remote display escape sequences are scrubbed{heldNote [evil, evilPorcelain]}"
   IO.FS.writeFile h.olderLog ""
-  let (orc, oout, oerr) ← e.cliEnv h.procPath #["ls", "-r", "old"]
-  let (_, opout, _) ← e.cliEnv h.procPath #["ls", "--porcelain", "-r", "old"]
+  let older ← heldListing e h.procPath #["ls", "-r", "old"] "old" [] "old"
+  let olderPorcelain ←
+    heldListing e h.procPath #["ls", "--porcelain", "-r", "old"] "old" [] "old-porcelain"
+  let opout := olderPorcelain.out
   expect
-      (orc == 0 && has oout "? @old" && (hostField opout "old" "status").isSome &&
+      (older.held && olderPorcelain.held && older.code == some 0 && has older.out "? @old" &&
+        (hostField opout "old" "status").isSome &&
         hostField opout "old" "reason" == some s!"old {withoutServe}" &&
-        has oerr s!"old {withoutServe}" &&
+        has older.err s!"old {withoutServe}" &&
         (← readArgs h.olderLog) == served)
-      "a host whose linger does not speak serve lists as ?, its porcelain row saying why"
+      s!"a host whose linger does not speak serve lists as ?, its porcelain row saying why\
+        {heldNote [older, olderPorcelain]}"
 
 /-- Every command on `name@far` runs `serve` there and answers as the far linger does. -/
 private def verbChecks (e : Env) (h : Hosts) : IO Unit := do
@@ -1153,21 +1315,24 @@ private def refusalChecks (e : Env) (h : Hosts) : IO Unit := do
         (← readArgs h.olderLog) == served)
       s!"a command on a host whose linger does not speak serve is refused, saying so ({killRc})"
   let (spelledKillRc, _, spelledKillErr) ← e.cliEnv h.procPath #["kill", s!"x@{spelledHost}"]
-  let (spelledRc, spelledListed, spelledErr) ←
-    e.cliEnv h.procPath #["ls", "--porcelain", "-r", spelledHost]
+  -- each listing held by its host's transport until the host has answered (`heldListing`)
+  let spelledList ←
+    heldListing e h.procPath #["ls", "--porcelain", "-r", spelledHost] spelledHost [] "spelled"
+  let spelledListed := spelledList.out
   expect
-      (spelledKillRc == 0 && spelledRc == 0 &&
+      (spelledKillRc == 0 && spelledList.held && spelledList.code == some 0 &&
         rowField spelledListed s!"{goodName}@{spelledHost}" "state" == some "live" &&
         hostField spelledListed spelledHost "reason" == none)
-      s!"a host whose serve spells its JSON otherwise than canonical text is read as any JSON text is: a command on it is answered, and ls -r lists its session ({spelledKillRc}, {spelledKillErr}, {spelledRc}, {spelledErr})"
+      s!"a host whose serve spells its JSON otherwise than canonical text is read as any JSON text is: a command on it is answered, and ls -r lists its session ({spelledKillRc}, {spelledKillErr}, {spelledList.code}, {spelledList.err}){heldNote [spelledList]}"
   let (unbuiltRc, _, unbuiltErr) ← e.cliEnv h.procPath #["kill", s!"x@{unbuiltHost}"]
-  let (unbuiltListRc, unbuiltListed, _) ←
-    e.cliEnv h.procPath #["ls", "--porcelain", "-r", unbuiltHost]
+  let unbuiltList ←
+    heldListing e h.procPath #["ls", "--porcelain", "-r", unbuiltHost] unbuiltHost [] "unbuilt"
   expect
       (unbuiltRc == 1 && has unbuiltErr s!"linger: {unbuiltHost} {otherBuild}" &&
-        unbuiltListRc == 0 &&
-        hostField unbuiltListed unbuiltHost "reason" == some s!"{unbuiltHost} {otherBuild}")
-      s!"a host whose serve welcomes as another build does, one from before its build was in the welcome, is refused with one message, for a command and as its ls -r row ({unbuiltRc})"
+        unbuiltList.held &&
+        unbuiltList.code == some 0 &&
+        hostField unbuiltList.out unbuiltHost "reason" == some s!"{unbuiltHost} {otherBuild}")
+      s!"a host whose serve welcomes as another build does, one from before its build was in the welcome, is refused with one message, for a command and as its ls -r row ({unbuiltRc}){heldNote [unbuiltList]}"
   let a ← e.spawnEnv h.ptyPath #["attach", "x@old"] 100 24
   let reply ← drain a.fd hangMs
   let attachRc ← a.awaitExit
@@ -1200,42 +1365,35 @@ private def refusalChecks (e : Env) (h : Hosts) : IO Unit := do
 quoted, and a line with no one meaning refused before any command runs. -/
 private def fileChecks (e : Env) (h : Hosts) (remotes : System.FilePath) (query : String)
     (configured : String) : IO Unit := do
-  -- a listing waits for each host a bounded time, then shows what it missed
-  let listing ←
-    IO.Process.spawn
-        { cmd := e.bin, args := #["ls", "-r"], env := e.procEnv ++ h.procPath, stdout := .piped,
-          stderr := .null }
-  let printed ← IO.asTask listing.stdout.readToEnd Task.Priority.dedicated
-  let code ← waitOrKill listing (Linger.App.Api.remoteQueryTimeoutMs + hangMs)
-  let human ←
-    if code.isSome then
-      pure ((← IO.wait printed).toOption.getD "")
-    else
-      pure ""
-  let (_, porcelain, _) ← e.cliEnv h.procPath #["ls", "--porcelain", "-r"]
-  let stallPid := (System.FilePath.mk e.dir) / "transport" / "stall.pid"
+  -- a listing waits for each host a bounded time, then shows what it missed: held by the far
+  -- host's transport once the stalled and the failing hosts have started (`heldListing`), it lists
+  -- the far host's answer however long a loaded host takes to start the far linger, and retires
+  -- the stalled host's command, which wrote its pid as it started, at its deadline
+  let listing ← heldListing e h.procPath #["ls", "-r"] "far" ["slow", "down"] "file"
   let retired ←
-    match (← readText stallPid).trimAscii.toString.toNat? with
+    match (← readText (listing.dir / "slow.started")).trimAscii.toString.toNat? with
     | some pid =>
       await s!"process {(UInt32.ofNat pid)} to end" (return !(← Os.Shell.alive (UInt32.ofNat pid)))
     | none =>
       pure false
+  let human := listing.out
+  let (_, porcelain, _) ← e.cliEnv h.procPath #["ls", "--porcelain", "-r"]
   expect
-      (code == some 0 && has human "? @slow" && has human "? @down" &&
+      (listing.held && listing.code == some 0 && has human "? @slow" && has human "? @down" &&
         hostField porcelain "slow" "status" == some "unknown" &&
         hostField porcelain "down" "status" == some "unknown" &&
         has human "alpha@far" &&
         !(records porcelain).any
             (fun kv => kv.1 == "name" && (kv.2.endsWith "@slow" || kv.2.endsWith "@down")) &&
         retired)
-      "a host whose command does not answer within the bounded wait lists as ?, and its command is retired"
+      s!"a host whose command does not answer within the bounded wait lists as ?, and its command is retired{heldNote [listing]}"
   IO.FS.writeFile remotes s!"far {query} | extra\n"
   IO.FS.writeFile h.queryLog ""
-  let (_, piped, _) ← e.cliEnv h.procPath #["ls", "--porcelain", "-r"]
+  let piped ← heldListing e h.procPath #["ls", "--porcelain", "-r"] "far" [] "piped"
   expect
-      ((← readArgs h.queryLog) == ["|", "extra"] ++ served &&
-        (hostField piped "far" "status").isSome)
-      "a remotes line's command is every word after its host, a | among them"
+      (piped.held && (← readArgs h.queryLog) == ["|", "extra"] ++ served &&
+        (hostField piped.out "far" "status").isSome)
+      s!"a remotes line's command is every word after its host, a | among them{heldNote [piped]}"
   for (shape, bad) in
     [("HOST COMMAND, then HOST COMMAND", s!"far {query}\nfar {query}"),
       ("a control character in a word", s!"far {query} \x01")] do
@@ -1274,21 +1432,30 @@ private def homeChecks (e : Env) (h : Hosts) : IO Unit := do
     IO.FS.writeFile (dir / "linger" / "remotes") s!"{devHost}\n"
   for (label, value) in [("set", some home.toString), ("unset", none), ("empty", some "")] do
     IO.FS.writeFile h.sshLog ""
-    let listed ←
-      IO.Process.output
-          { cmd := e.bin, args := #["ls", "-r"], cwd := some (decoys / "cwd"),
-            env :=
-              e.procEnv ++ h.procPath ++
-                #[("HOME", value), ("XDG_CONFIG_HOME", some (decoys / "xdg").toString),
-                  ("TMPDIR", some (decoys / "tmp").toString)] }
-    let ssh ← readArgs h.sshLog
-    let configured := value.isSome && value != some ""
-    expect
-        (listed.exitCode == 0 && has listed.stdout "localsess" &&
-          (if configured then ssh.contains devHost && has listed.stdout s!"alpha@{devHost}"
-          else ssh.isEmpty && !has listed.stdout s!"@{devHost}"))
-        (if configured then "ls -r reads the remotes file under a set HOME"
-        else s!"ls -r with HOME {label} reads no remotes file and runs no SSH")
+    let env :=
+      h.procPath ++
+        #[("HOME", value), ("XDG_CONFIG_HOME", some (decoys / "xdg").toString),
+          ("TMPDIR", some (decoys / "tmp").toString)]
+    let cwd := decoys / "cwd"
+    if value.isSome && value != some "" then
+      -- held by the configured host's transport until the host has answered (`heldListing`)
+      let listed ← heldListing e env #["ls", "-r"] devHost [] "home" (some cwd)
+      let ssh ← readArgs h.sshLog
+      expect
+          (listed.held && listed.code == some 0 && has listed.out "localsess" &&
+            ssh.contains devHost &&
+            has listed.out s!"alpha@{devHost}")
+          s!"ls -r reads the remotes file under a set HOME{heldNote [listed]}"
+    else
+      -- no host is configured, so no transport runs that could hold the listing
+      let listed ←
+        IO.Process.output
+            { cmd := e.bin, args := #["ls", "-r"], cwd := some cwd, env := e.procEnv ++ env }
+      let ssh ← readArgs h.sshLog
+      expect
+          (listed.exitCode == 0 && has listed.stdout "localsess" && ssh.isEmpty &&
+            !has listed.stdout s!"@{devHost}")
+          s!"ls -r with HOME {label} reads no remotes file and runs no SSH"
 
 /-- The hermetic remote suite: a fake `ssh` and a far linger on `PATH`, a `HOME` of the suite's
 own, so no check reads the user's remotes file, and the far linger also reached through the
@@ -1319,13 +1486,12 @@ def run : IO UInt32 :=
     discard <| script (fakebin / "linger") (farLinger e.bin far.dir)
     let queryLog := transport / "query.log"
     let olderLog := transport / "older.log"
-    let stallPid := transport / "stall.pid"
-    let query ← script (transport / "query") (fakeTransport e.bin queryLog.toString far.dir)
+    let query ←
+      script (transport / "query")
+          (fakeTransport e.bin queryLog.toString far.dir ("host=far\n" ++ holdLines))
     let older ← script (transport / "older") (olderLinger olderLog.toString)
-    let stall ←
-      script (transport / "stall")
-          s!"#!/bin/sh\necho $$ > {shellQuote stallPid.toString}\nexec sleep 600\n"
-    let failing ← script (transport / "failing") "#!/bin/sh\nexit 3\n"
+    let stall ← script (transport / "stall") (transportFor "slow" "  exec sleep 600\n")
+    let failing ← script (transport / "failing") (transportFor "down" "  exit 3\n")
     let remotes := home / ".config" / "linger" / "remotes"
     let configured :=
       String.intercalate "\n"
