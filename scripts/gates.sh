@@ -1032,7 +1032,7 @@ done
 # while the groups are retired, ends the listing with that signal's answer. Each host's listing
 # runs its `serve` through its transport (`Remote.argv`), which takes the lines
 # `Serve.Remote.lines` holds for `sessions/list` and whose answer `Serve.Remote.heard` reads
-# (`remote_rows_exact`); a host that refused `serve` lists as one that does not answer. The
+# (`one_request`); a host that refused `serve` lists as one that does not answer. The
 # deadline ends the wait, not the answers: once it passes, a command that ended by itself answers
 # once its group is retired (`Command.finish`), as a polled one does.
 # Linger.Target.Suites.Remote checks output order, the job limit, shared deadlines, answers that
@@ -1519,7 +1519,7 @@ code_grep '^[[:space:]]+Linger[.]Session[.]Buf[.]bufOffer infoReplyCap acc [(]By
 # in the interactive picker. A remote verb runs `linger serve` on its host, through the transport
 # the remotes file gives it or else ssh (`Remote.transportFor`), with nothing after the transport's
 # command but `linger serve` (`Remote.argv`), and calls there the request it performs
-# (`Serve.Remote.call`, `remote_exact`) as JSON-RPC on the transport's standard input, so no word of
+# (`Serve.Remote.call`, `one_request`) as JSON-RPC on the transport's standard input, so no word of
 # it reaches a shell; what the command finds and shows is what the host answered. An attach goes
 # through a bridge to the host's `session/attach`, on which the attach client converses as with a
 # daemon (`remote_attach_exact`).

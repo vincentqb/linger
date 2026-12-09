@@ -1224,7 +1224,7 @@ private def cmdList (env : Env) (porcelain : Bool)
       return { found := .stopped signal }
   let mut rows := locals
   -- a host's rows: the records its `sessions/list` returned, each named `name@host`
-  -- (`remote_rows_exact`)
+  -- (`one_request`)
   for ((host, _), output) in remotes.zip remote.toList do
     match output with
     | none =>

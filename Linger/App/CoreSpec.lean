@@ -3056,6 +3056,76 @@ def Remote.unshaken (messages : List Value) (_ : UInt32) : Remote.Heard :=
   | some (.string "done") => .answered .done { records? := some [] }
   | _ => .silent
 
+/-- **A call names one request and gets one answer**, of how `serve` reads a call's request and
+input, `perform`, how the command line parses its words, `parse`, the answer of what a request
+finds, `answer`, the answers' codes, `code`, the result `serve` gives of what a request found and
+what it shows, `result`, the reader of methods, `reader`, a connection's start, `init`, phase,
+`phase`, client, `client`, and step, `step`, how a remote call is written, `call`, how linger reads
+what a host's `serve` wrote and its command's exit status, `heard`, what a command finds of a host's
+answer, `found`, the lines a command says of what a host said, `said`, how a name or a line is made
+clean text, `clean`, how a host's rows are made of the records it listed, `rows`, which names
+`accept` takes, and the words a transport runs, `argv`: a call reads as the request its words parse
+as, with its input, exactly when it carries that input, and its method names the request's
+operation; a result says the answer's name and code and what the request shows (`Result.json`); at
+every state a connection holds (`Reached`), it performs each request as its client, whose name
+only an `initialize` in a fresh connection that takes its clean name changes, and an `initialize`
+with a name that is not clean is refused with invalid params and changes nothing; a remote call is
+exact (`Remote.Exact`) and a host's rows are what its `sessions/list` returns (`Remote.Rows`); and a
+transport runs `linger serve` after its command. -/
+@[expose, reducible]
+def OneRequest {σ : Type} (perform : Call → Except String (Api.Request × List UInt8))
+    (parse : List String → Option Api.Request) (answer : Api.Found → Os.Answer)
+    (code : Os.Answer → UInt32) (result : Api.Found → Shows → Value) (reader : FromValue Method)
+    (init : σ) (phase : σ → Phase) (client : σ → String) (step : σ → Event → σ × List Effect)
+    (call : Api.Request → String → List UInt8 → Option (String × Value))
+    (heard : List Value → UInt32 → Remote.Heard) (found : Os.Answer → Shows → Api.Found)
+    (said : String → Shows → List String) (clean : String → String)
+    (rows : String → List Record → List Record) (accept : String → Option String)
+    (argv : Linger.Target.Remote.Transport → List String) : Prop :=
+  (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
+      perform c = .ok (request, bytes) ↔ parse c.words = some request ∧ c.input = some bytes) ∧
+    (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
+      perform c = .ok (request, bytes) → (methods.lookup c.method).map (·.1) = some request.op) ∧
+    (∀ (f : Api.Found) (shows : Shows),
+      result f shows =
+        Result.json
+          { toShows := shows, answer := answerName (answer f), code := (code (answer f)).toNat }) ∧
+    Reached init step
+      (fun s =>
+        ∀ ev,
+          (∀ (asker : Asker) (method : String) (request : Api.Request) (input : List UInt8)
+              (who : String),
+              Effect.perform asker method request input who ∈ (step s ev).2 → who = client s) ∧
+            (client (step s ev).1 = client s ∨
+              ∃ (v : Value) (id : Id) (params : Value) (capabilities : Option NoParams) (clientInfo
+                : Info) (version : String),
+                phase s = .fresh ∧
+                  ev = .received (.ok v) ∧
+                  ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
+                  reader.fromValue? (.table #[("initialize", params)]) =
+                    .ok (.initialize capabilities clientInfo version) ∧
+                  ClientName clientInfo.name ∧ client (step s ev).1 = clientInfo.name) ∧
+            ∀ (v : Value) (id : Id) (params : Value) (capabilities : Option NoParams)
+              (clientInfo : Info) (version : String),
+              phase s = .fresh →
+                ev = .received (.ok v) →
+                ExactJSON.RPC.request? v = some (some id, "initialize", params) →
+                reader.fromValue? (.table #[("initialize", params)]) =
+                  .ok (.initialize capabilities clientInfo version) →
+                ¬ClientName clientInfo.name →
+                step s ev =
+                  (s,
+                    [.respond
+                        (ExactJSON.RPC.response id
+                          (.error (ExactJSON.RPC.invalidParams unclean)))])) ∧
+    (∀ (request : Api.Request) (name : String) (input : List UInt8) (messages : List Value)
+      (status : UInt32) (replied : Os.Answer) (shows : Shows) (host : String),
+      Remote.Exact call reader perform heard code found answer said clean request name input
+        messages status replied shows host) ∧
+    (∀ (host : String) (messages : List Value) (status : UInt32) (records : List Record),
+      Remote.Rows heard rows accept code host messages status records) ∧
+    ∀ t : Linger.Target.Remote.Transport, argv t = t.command ++ ["linger", "serve"]
+
 /-- The notification that carries an update of an attach's stream, `session/output`, with these
 params. -/
 @[expose]

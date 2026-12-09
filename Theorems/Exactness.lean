@@ -14,12 +14,12 @@ public import Linger.Session.WorldSpec
 public import Linger.Target.CoreCode.Name
 public import Linger.Target.CoreCode.Remote
 public import Linger.Target.CoreSpec
-public import Linger.Target.WorldSpec
 public import Terminal.CoreCode.Render
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Cli
 import all Linger.App.Proofs.JsonRpc
+import all Linger.App.Proofs.Request
 import all Linger.App.Proofs.Capture
 import all Linger.App.Proofs.Commands
 import all Linger.App.Proofs.Entry
@@ -158,57 +158,97 @@ theorem cli_one_meaning_rejects_hardcoded :
   -- a line that writes its build by hand names build 241, which this binary is not
   exact App.Commands.hardcoded_ne h.2.2.2.2.2.2.2.2.2
 
-theorem serve_renders_api (call : App.Serve.Call) (request : App.Api.Request) (bytes : List UInt8)
-    (found : App.Api.Found) (shows : App.Serve.Shows) :
-    (App.Serve.Call.request? call = .ok (request, bytes) ↔
-        App.Api.parse call.words = some request ∧ call.input = some bytes) ∧
-      (App.Serve.Call.request? call = .ok (request, bytes) →
-        (App.Serve.methods.lookup call.method).map (·.1) = some request.op) ∧
-      App.Serve.result found shows =
-        App.Serve.Result.json
-          { toShows := shows, answer := App.Serve.answerName (App.Api.answer found),
-            code := (App.Api.answer found).code.toNat } :=
-  ⟨App.Serve.Call.request?_iff call request bytes, App.Serve.Call.request?_op,
-    App.Serve.result_eq found shows⟩
+theorem one_request :
+    App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
+      App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+      App.Serve.State.client App.Serve.step App.Serve.Remote.call App.Serve.Remote.heard
+      App.Serve.Remote.found App.Serve.Remote.said Remote.scrub App.Serve.Remote.rows Name.accept
+      Remote.argv := App.Serve.one_request_holds
 
-theorem serve_renders_api_rejects_crossed :
-    ¬∀ (call : App.Serve.Call) (request : App.Api.Request) (bytes : List UInt8)
-        (found : App.Api.Found) (shows : App.Serve.Shows),
-        ((fun (call : App.Serve.Call) => App.Serve.Call.request? call.crossed) call =
-              .ok (request, bytes) ↔
-            App.Api.parse call.words = some request ∧ call.input = some bytes) ∧
-          ((fun (call : App.Serve.Call) => App.Serve.Call.request? call.crossed) call =
-              .ok (request, bytes) →
-            (App.Serve.methods.lookup call.method).map (·.1) = some request.op) ∧
-          App.Serve.result found shows =
-            App.Serve.Result.json
-              { toShows := shows, answer := App.Serve.answerName (App.Api.answer found),
-                code := (App.Api.answer found).code.toNat } := by
+theorem one_request_rejects_crossed :
+    ¬App.Serve.OneRequest (fun (call : App.Serve.Call) => App.Serve.Call.request? call.crossed)
+        App.Api.parse App.Api.answer Os.Answer.code App.Serve.result App.Serve.Method.reader
+        App.Serve.State.init App.Serve.State.phase App.Serve.State.client App.Serve.step
+        App.Serve.Remote.call App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said
+        Remote.scrub App.Serve.Remote.rows Name.accept Remote.argv := by
   intro h
   -- `session/detach x` would take `kill x`'s request
   have killed : App.Serve.Call.request? (.kill ⟨"x"⟩) = .ok (.kill "x", []) :=
     (App.Serve.Call.request?_iff _ _ _).mpr ⟨by decide, rfl⟩
-  have crossed := (h (.detach ⟨"x"⟩) (.kill "x") [] .done {}).1.mp killed
+  have crossed := (h.1 (.detach ⟨"x"⟩) (.kill "x") []).mp killed
   revert crossed
   decide
 
-theorem serve_renders_api_rejects_outside :
-    ¬∀ (call : App.Serve.Call) (request : App.Api.Request) (bytes : List UInt8)
-        (found : App.Api.Found) (shows : App.Serve.Shows),
-        (App.Serve.Call.request? call = .ok (request, bytes) ↔
-            App.Api.parse call.words = some request ∧ call.input = some bytes) ∧
-          (App.Serve.Call.request? call = .ok (request, bytes) →
-            (App.Serve.methods.lookup call.method).map (·.1) = some request.op) ∧
-          (fun (_ : App.Api.Found) (shows : App.Serve.Shows) =>
-                App.Serve.Result.json { toShows := shows, answer := "done", code := 0 })
-              found shows =
-            App.Serve.Result.json
-              { toShows := shows, answer := App.Serve.answerName (App.Api.answer found),
-                code := (App.Api.answer found).code.toNat } := by
+theorem one_request_rejects_outside :
+    ¬App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
+        (fun (_ : App.Api.Found) (shows : App.Serve.Shows) =>
+          App.Serve.Result.json { toShows := shows, answer := "done", code := 0 })
+        App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase App.Serve.State.client
+        App.Serve.step App.Serve.Remote.call App.Serve.Remote.heard App.Serve.Remote.found
+        App.Serve.Remote.said Remote.scrub App.Serve.Remote.rows Name.accept Remote.argv := by
   intro h
   -- a request that found no session would answer that it did what was asked
-  have := (h (.kill ⟨"x"⟩) .serve [] .missing {}).2.2
+  have := h.2.2.1 .missing {}
   simp [App.Serve.Result.json, App.Serve.answerName, App.Api.answer, App.Api.Found.answer] at this
+
+theorem one_request_rejects_cli :
+    ¬App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
+        App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+        App.Serve.State.client (App.Serve.asCli App.Serve.step) App.Serve.Remote.call
+        App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said Remote.scrub
+        App.Serve.Remote.rows Name.accept Remote.argv := by
+  intro h
+  -- a connection whose client, leanvim, shook hands would subscribe as the command line
+  have k :=
+    (h.2.2.2.1 App.Serve.cleanHandshake
+          (.received (.ok (App.Serve.request (.integer 1) "sessions/subscribe" (.table #[]))))).1
+      (.stream (.integer 1)) "sessions/subscribe" (.list (.every true none)) [] "cli"
+      (by
+        rw [App.Serve.reach_asCli, App.Serve.reach_cleanHandshake, App.Serve.asCli,
+          App.Serve.subscribe_effects _ (.integer 1) App.Serve.protocolVersion rfl]
+        simp)
+  rw [App.Serve.reach_asCli, App.Serve.reach_cleanHandshake] at k
+  simp [App.Serve.State.client] at k
+
+theorem one_request_rejects_unshaken :
+    ¬App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
+        App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+        App.Serve.State.client App.Serve.step App.Serve.Remote.call App.Serve.Remote.unshaken
+        App.Serve.Remote.found App.Serve.Remote.said Remote.scrub App.Serve.Remote.rows Name.accept
+        Remote.argv := by
+  intro h
+  -- a reading that takes request 2's answer whatever request 1 got lists a host that never
+  -- shook hands
+  have listed :=
+    (h.2.2.2.2.2.1 "far"
+        [.table
+            #[("id", .integer 2),
+              ("result", .table #[("answer", .string "done"), ("code", .integer 0)])]]
+        0 []).1
+  have shook :=
+    (listed.mp
+        ⟨{ records? := some [] }, by
+          simp [App.Serve.Remote.unshaken, App.Serve.Remote.answerOf, App.Serve.member?,
+            ExactJSON.RPC.RequestId.of?, List.lookup],
+          rfl⟩).1
+  obtain ⟨welcome, found, -⟩ := shook
+  simp [App.Serve.Remote.answerOf, App.Serve.member?, ExactJSON.RPC.RequestId.of?,
+    List.lookup] at found
+
+theorem one_request_rejects_remote_crossed :
+    ¬App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
+        App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+        App.Serve.State.client App.Serve.step
+        (fun (request : App.Api.Request) (name : String) (input : List UInt8) =>
+          App.Serve.Remote.call (if request.op = .detach then .kill name else request) name input)
+        App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said Remote.scrub
+        App.Serve.Remote.rows Name.accept Remote.argv := by
+  intro h
+  -- a call that crosses `detach` to `kill` has the host kill the session it was to detach
+  have crossed := (h.2.2.2.2.1 (.detach "x") "x" [] [] 0 .done {} "far").1
+  simp only [App.Api.Request.op, ↓reduceIte] at crossed
+  rw [App.Serve.Remote.call_performed] at crossed
+  simp [App.Serve.Remote.asked] at crossed
 
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.Method.reader App.Serve.readLine ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching App.Serve.step App.Serve.result Terminal.Mediation.versionNumber Session.Build.number :=
@@ -333,86 +373,6 @@ theorem serve_is_jsonrpc_rejects_chatty :
       "sessions/changed" (.table #[]) rfl
   obtain ⟨id, names, -⟩ := this
   simp [App.Serve.member?] at names
-
-theorem serve_performs_as_client (s : App.Serve.State) (ev : App.Serve.Event) :
-    (∀ (asker : App.Serve.Asker) (method : String) (request : App.Api.Request) (input : List UInt8)
-        (client : String),
-        App.Serve.Effect.perform asker method request input client ∈ (App.Serve.step s ev).2 →
-          client = App.Serve.State.client s) ∧
-      (App.Serve.State.client (App.Serve.step s ev).1 = App.Serve.State.client s ∨
-        ∃ (v : ExactJSON.Value) (id : App.Serve.Id) (params : ExactJSON.Value) (capabilities :
-          Option App.Serve.NoParams) (clientInfo : App.Serve.Info) (version : String),
-          s.phase = .fresh ∧
-            ev = .received (.ok v) ∧
-            ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
-            App.Serve.Method.reader.fromValue? (.table #[("initialize", params)]) =
-              .ok (.initialize capabilities clientInfo version) ∧
-            App.Serve.ClientName clientInfo.name ∧
-            App.Serve.State.client (App.Serve.step s ev).1 = clientInfo.name) ∧
-      ∀ (v : ExactJSON.Value) (id : App.Serve.Id) (params : ExactJSON.Value)
-        (capabilities : Option App.Serve.NoParams) (clientInfo : App.Serve.Info) (version : String),
-        s.phase = .fresh →
-          ev = .received (.ok v) →
-          ExactJSON.RPC.request? v = some (some id, "initialize", params) →
-          App.Serve.Method.reader.fromValue? (.table #[("initialize", params)]) =
-            .ok (.initialize capabilities clientInfo version) →
-          ¬App.Serve.ClientName clientInfo.name →
-          App.Serve.step s ev =
-            (s,
-              [.respond
-                  (ExactJSON.RPC.response id
-                    (.error (ExactJSON.RPC.invalidParams App.Serve.unclean)))]) :=
-  ⟨App.Serve.performs_client s ev, App.Serve.client_after s ev,
-    fun v id params capabilities clientInfo version fresh happened asked read dirty => by
-    subst happened
-    exact
-      App.Serve.step_unclean s v id params capabilities clientInfo version fresh asked read dirty⟩
-
-theorem serve_performs_as_client_rejects_cli :
-    ¬∀ (s : App.Serve.State) (ev : App.Serve.Event),
-        (∀ (asker : App.Serve.Asker) (method : String) (request : App.Api.Request)
-            (input : List UInt8) (client : String),
-            App.Serve.Effect.perform asker method request input client ∈
-                (App.Serve.asCli App.Serve.step s ev).2 →
-              client = App.Serve.State.client s) ∧
-          (App.Serve.State.client (App.Serve.asCli App.Serve.step s ev).1 =
-              App.Serve.State.client s ∨
-            ∃ (v : ExactJSON.Value) (id : App.Serve.Id) (params : ExactJSON.Value) (capabilities :
-              Option App.Serve.NoParams) (clientInfo : App.Serve.Info) (version : String),
-              s.phase = .fresh ∧
-                ev = .received (.ok v) ∧
-                ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
-                App.Serve.Method.reader.fromValue? (.table #[("initialize", params)]) =
-                  .ok (.initialize capabilities clientInfo version) ∧
-                App.Serve.ClientName clientInfo.name ∧
-                App.Serve.State.client (App.Serve.asCli App.Serve.step s ev).1 = clientInfo.name) ∧
-          ∀ (v : ExactJSON.Value) (id : App.Serve.Id) (params : ExactJSON.Value)
-            (capabilities : Option App.Serve.NoParams) (clientInfo : App.Serve.Info)
-            (version : String),
-            s.phase = .fresh →
-              ev = .received (.ok v) →
-              ExactJSON.RPC.request? v = some (some id, "initialize", params) →
-              App.Serve.Method.reader.fromValue? (.table #[("initialize", params)]) =
-                .ok (.initialize capabilities clientInfo version) →
-              ¬App.Serve.ClientName clientInfo.name →
-              App.Serve.asCli App.Serve.step s ev =
-                (s,
-                  [.respond
-                      (ExactJSON.RPC.response id
-                        (.error (ExactJSON.RPC.invalidParams App.Serve.unclean)))]) := by
-  intro h
-  -- a ready connection whose client is leanvim would subscribe as the command line
-  have k :=
-    (h ({ stage := .ready "1", clientName := "leanvim" } : App.Serve.StateRec)
-          (.received (.ok (App.Serve.request (.integer 1) "sessions/subscribe" (.table #[]))))).1
-      (.stream (.integer 1)) "sessions/subscribe" (.list (.every true none)) [] "cli"
-      (by
-        rw [App.Serve.asCli,
-          App.Serve.subscribe_effects
-            ({ stage := .ready "1", clientName := "leanvim" } : App.Serve.StateRec) (.integer 1) "1"
-            rfl]
-        simp)
-  simp [App.Serve.State.client] at k
 
 theorem one_renderer (v : Vt.Vt) (row : Vt.Row)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
@@ -573,90 +533,6 @@ theorem serve_attach_exact_rejects_done_anyway :
   rw [App.Serve.Result.json_answer, App.Serve.Result.json_answer, named] at same
   simp [App.Serve.closedResult, App.Serve.answered, App.Serve.doneAnyway, App.Api.answer,
     App.Api.Found.answer, App.Serve.answerName] at same
-
-theorem remote_rows_exact (host : String) (messages : List ExactJSON.Value) (status : UInt32)
-    (records : List App.Serve.Record) :
-    App.Serve.Remote.Rows App.Serve.Remote.heard App.Serve.Remote.rows Name.accept Os.Answer.code
-      host messages status records := by
-  refine ⟨?_, App.Serve.Remote.rows_keys host records⟩
-  unfold App.Serve.Remote.Lists
-  constructor
-  · rintro ⟨shows, heard, listed⟩
-    obtain ⟨shook, answered⟩ :=
-      (App.Serve.Remote.heard_answered messages status .done shows).mp heard
-    exact ⟨shook, shows, answered, listed⟩
-  · rintro ⟨shook, shows, answered, listed⟩
-    exact
-      ⟨shows, (App.Serve.Remote.heard_answered messages status .done shows).mpr ⟨shook, answered⟩,
-        listed⟩
-
-theorem remote_rows_exact_rejects_unshaken :
-    ¬∀ (host : String) (messages : List ExactJSON.Value) (status : UInt32)
-        (records : List App.Serve.Record),
-        App.Serve.Remote.Rows App.Serve.Remote.unshaken App.Serve.Remote.rows Name.accept
-          Os.Answer.code host messages status records := by
-  intro h
-  -- a reading that takes request 2's answer whatever request 1 got lists a host that never
-  -- shook hands
-  have listed :=
-    (h "far"
-        [.table
-            #[("id", .integer 2),
-              ("result", .table #[("answer", .string "done"), ("code", .integer 0)])]]
-        0 []).1
-  have shook :=
-    (listed.mp
-        ⟨{ records? := some [] }, by
-          simp [App.Serve.Remote.unshaken, App.Serve.Remote.answerOf, App.Serve.member?,
-            ExactJSON.RPC.RequestId.of?, List.lookup],
-          rfl⟩).1
-  obtain ⟨welcome, found, -⟩ := shook
-  simp [App.Serve.Remote.answerOf, App.Serve.member?, ExactJSON.RPC.RequestId.of?,
-    List.lookup] at found
-
-theorem remote_exact (request : App.Api.Request) (name : String) (input : List UInt8)
-    (messages : List ExactJSON.Value) (status : UInt32) (answer : Os.Answer)
-    (shows : App.Serve.Shows) (host : String) (t : Remote.Transport)
-    (carry : List String → List UInt8 → Option (List UInt8))
-    (delivers : Remote.Transport.Delivers carry t) (bytes : List UInt8) :
-    App.Serve.Remote.Exact App.Serve.Remote.call App.Serve.Method.reader App.Serve.Call.request?
-        App.Serve.Remote.heard Os.Answer.code App.Serve.Remote.found App.Api.answer
-        App.Serve.Remote.said Remote.scrub request name input messages status answer shows host ∧
-      Remote.argv t = t.command ++ ["linger", "serve"] ∧
-      (carry (Remote.argv t) bytes = none ∨ carry (Remote.argv t) bytes = some bytes) := by
-  refine
-    ⟨⟨App.Serve.Remote.call_performed request name input,
-        App.Serve.Remote.heard_answered messages status answer shows,
-        App.Serve.Remote.heard_refused messages status, App.Serve.Remote.found_answer answer shows,
-        App.Serve.Remote.said_eq host shows⟩,
-      Remote.argv_eq t, ?_⟩
-  rw [Remote.argv_eq]
-  exact delivers bytes
-
-theorem remote_exact_rejects_crossed :
-    ¬∀ (request : App.Api.Request) (name : String) (input : List UInt8)
-        (messages : List ExactJSON.Value) (status : UInt32) (answer : Os.Answer)
-        (shows : App.Serve.Shows) (host : String) (t : Remote.Transport)
-        (carry : List String → List UInt8 → Option (List UInt8)),
-        Remote.Transport.Delivers carry t →
-          ∀ (bytes : List UInt8),
-            App.Serve.Remote.Exact
-                (fun (request : App.Api.Request) (name : String) (input : List UInt8) =>
-                  App.Serve.Remote.call (if request.op = .detach then .kill name else request) name
-                    input)
-                App.Serve.Method.reader App.Serve.Call.request? App.Serve.Remote.heard
-                Os.Answer.code App.Serve.Remote.found App.Api.answer App.Serve.Remote.said
-                Remote.scrub request name input messages status answer shows host ∧
-              Remote.argv t = t.command ++ ["linger", "serve"] ∧
-              (carry (Remote.argv t) bytes = none ∨ carry (Remote.argv t) bytes = some bytes) := by
-  intro h
-  -- a call that crosses `detach` to `kill` has the host kill the session it was to detach
-  have crossed :=
-    (h (.detach "x") "x" [] [] 0 .done {} "far" { command := ["ssh"] } (fun _ bytes => some bytes)
-        (fun _ => Or.inr rfl) []).1.1
-  simp only [App.Api.Request.op, ↓reduceIte] at crossed
-  rw [App.Serve.Remote.call_performed] at crossed
-  simp [App.Serve.Remote.asked] at crossed
 
 theorem remote_attach_exact (id : App.Serve.Id) (stream : List (ExactJSON.Value × List UInt8))
     (typed : List UInt8) :

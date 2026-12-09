@@ -1463,48 +1463,60 @@ theorem cli_one_meaning_rejects_hardcoded :
         Terminal.Mediation.versionNumber Session.Build.number := by
   sorry
 
-theorem serve_renders_api (call : Serve.Call) (request : Api.Request) (bytes : List UInt8)
-    (found : Api.Found) (shows : Serve.Shows) :
-    (App.Serve.Call.request? call = .ok (request, bytes) ↔
-        App.Api.parse call.words = some request ∧ call.input = some bytes) ∧
-      (App.Serve.Call.request? call = .ok (request, bytes) →
-        (Serve.methods.lookup call.method).map (·.1) = some request.op) ∧
-      App.Serve.result found shows =
-        Serve.Result.json
-          { toShows := shows, answer := Serve.answerName (App.Api.answer found),
-            code := (App.Api.answer found).code.toNat } := by
+theorem one_request :
+    App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
+      App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+      App.Serve.State.client App.Serve.step App.Serve.Remote.call App.Serve.Remote.heard
+      App.Serve.Remote.found App.Serve.Remote.said Remote.scrub App.Serve.Remote.rows Name.accept
+      Remote.argv := by
   sorry
 
-@[kills serve_renders_api]
-theorem serve_renders_api_rejects_crossed :
-    ¬∀ (call : Serve.Call) (request : Api.Request) (bytes : List UInt8) (found : Api.Found)
-        (shows : Serve.Shows),
-        ((fun (call : Serve.Call) => App.Serve.Call.request? call.crossed) call =
-              .ok (request, bytes) ↔
-            App.Api.parse call.words = some request ∧ call.input = some bytes) ∧
-          ((fun (call : Serve.Call) => App.Serve.Call.request? call.crossed) call =
-              .ok (request, bytes) →
-            (Serve.methods.lookup call.method).map (·.1) = some request.op) ∧
-          App.Serve.result found shows =
-            Serve.Result.json
-              { toShows := shows, answer := Serve.answerName (App.Api.answer found),
-                code := (App.Api.answer found).code.toNat } := by
+@[kills one_request]
+theorem one_request_rejects_crossed :
+    ¬App.Serve.OneRequest (fun (call : Serve.Call) => App.Serve.Call.request? call.crossed)
+        App.Api.parse App.Api.answer Os.Answer.code App.Serve.result App.Serve.Method.reader
+        App.Serve.State.init App.Serve.State.phase App.Serve.State.client App.Serve.step
+        App.Serve.Remote.call App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said
+        Remote.scrub App.Serve.Remote.rows Name.accept Remote.argv := by
   sorry
 
-@[kills serve_renders_api]
-theorem serve_renders_api_rejects_outside :
-    ¬∀ (call : Serve.Call) (request : Api.Request) (bytes : List UInt8) (found : Api.Found)
-        (shows : Serve.Shows),
-        (App.Serve.Call.request? call = .ok (request, bytes) ↔
-            App.Api.parse call.words = some request ∧ call.input = some bytes) ∧
-          (App.Serve.Call.request? call = .ok (request, bytes) →
-            (Serve.methods.lookup call.method).map (·.1) = some request.op) ∧
-          (fun (_ : Api.Found) (shows : Serve.Shows) =>
-                Serve.Result.json { toShows := shows, answer := "done", code := 0 })
-              found shows =
-            Serve.Result.json
-              { toShows := shows, answer := Serve.answerName (App.Api.answer found),
-                code := (App.Api.answer found).code.toNat } := by
+@[kills one_request]
+theorem one_request_rejects_outside :
+    ¬App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
+        (fun (_ : App.Api.Found) (shows : Serve.Shows) =>
+          Serve.Result.json { toShows := shows, answer := "done", code := 0 })
+        App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase App.Serve.State.client
+        App.Serve.step App.Serve.Remote.call App.Serve.Remote.heard App.Serve.Remote.found
+        App.Serve.Remote.said Remote.scrub App.Serve.Remote.rows Name.accept Remote.argv := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_cli :
+    ¬App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
+        App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+        App.Serve.State.client (Serve.asCli App.Serve.step) App.Serve.Remote.call
+        App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said Remote.scrub
+        App.Serve.Remote.rows Name.accept Remote.argv := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_unshaken :
+    ¬App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
+        App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+        App.Serve.State.client App.Serve.step App.Serve.Remote.call Serve.Remote.unshaken
+        App.Serve.Remote.found App.Serve.Remote.said Remote.scrub App.Serve.Remote.rows Name.accept
+        Remote.argv := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_remote_crossed :
+    ¬App.Serve.OneRequest App.Serve.Call.request? App.Api.parse App.Api.answer Os.Answer.code
+        App.Serve.result App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
+        App.Serve.State.client App.Serve.step
+        (fun (request : Api.Request) (name : String) (input : List UInt8) =>
+          App.Serve.Remote.call (if request.op = .detach then .kill name else request) name input)
+        App.Serve.Remote.heard App.Serve.Remote.found App.Serve.Remote.said Remote.scrub
+        App.Serve.Remote.rows Name.accept Remote.argv := by
   sorry
 
 theorem serve_is_jsonrpc :
@@ -1561,69 +1573,6 @@ theorem serve_is_jsonrpc_rejects_chatty :
         App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
         App.Serve.State.watching (App.Serve.chatty App.Serve.step) App.Serve.result
         Terminal.Mediation.versionNumber Session.Build.number := by
-  sorry
-
-theorem serve_performs_as_client (s : App.Serve.State) (ev : Serve.Event) :
-    (∀ (asker : Serve.Asker) (method : String) (request : Api.Request) (input : List UInt8)
-        (client : String),
-        Serve.Effect.perform asker method request input client ∈ (App.Serve.step s ev).2 →
-          client = App.Serve.State.client s) ∧
-      (App.Serve.State.client (App.Serve.step s ev).1 = App.Serve.State.client s ∨
-        ∃ (v : ExactJSON.Value) (id : Serve.Id) (params : ExactJSON.Value) (capabilities :
-          Option Serve.NoParams) (clientInfo : Serve.Info) (version : String),
-          s.phase = .fresh ∧
-            ev = .received (.ok v) ∧
-            ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
-            App.Serve.Method.reader.fromValue? (.table #[("initialize", params)]) =
-              .ok (.initialize capabilities clientInfo version) ∧
-            Serve.ClientName clientInfo.name ∧
-            App.Serve.State.client (App.Serve.step s ev).1 = clientInfo.name) ∧
-      ∀ (v : ExactJSON.Value) (id : Serve.Id) (params : ExactJSON.Value)
-        (capabilities : Option Serve.NoParams) (clientInfo : Serve.Info) (version : String),
-        s.phase = .fresh →
-          ev = .received (.ok v) →
-          ExactJSON.RPC.request? v = some (some id, "initialize", params) →
-          App.Serve.Method.reader.fromValue? (.table #[("initialize", params)]) =
-            .ok (.initialize capabilities clientInfo version) →
-          ¬Serve.ClientName clientInfo.name →
-          App.Serve.step s ev =
-            (s,
-              [.respond
-                  (ExactJSON.RPC.response id
-                    (.error (ExactJSON.RPC.invalidParams Serve.unclean)))]) := by
-  sorry
-
-@[kills serve_performs_as_client]
-theorem serve_performs_as_client_rejects_cli :
-    ¬∀ (s : App.Serve.State) (ev : Serve.Event),
-        (∀ (asker : Serve.Asker) (method : String) (request : Api.Request) (input : List UInt8)
-            (client : String),
-            Serve.Effect.perform asker method request input client ∈
-                (Serve.asCli App.Serve.step s ev).2 →
-              client = App.Serve.State.client s) ∧
-          (App.Serve.State.client (Serve.asCli App.Serve.step s ev).1 = App.Serve.State.client s ∨
-            ∃ (v : ExactJSON.Value) (id : Serve.Id) (params : ExactJSON.Value) (capabilities :
-              Option Serve.NoParams) (clientInfo : Serve.Info) (version : String),
-              s.phase = .fresh ∧
-                ev = .received (.ok v) ∧
-                ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
-                App.Serve.Method.reader.fromValue? (.table #[("initialize", params)]) =
-                  .ok (.initialize capabilities clientInfo version) ∧
-                Serve.ClientName clientInfo.name ∧
-                App.Serve.State.client (Serve.asCli App.Serve.step s ev).1 = clientInfo.name) ∧
-          ∀ (v : ExactJSON.Value) (id : Serve.Id) (params : ExactJSON.Value)
-            (capabilities : Option Serve.NoParams) (clientInfo : Serve.Info) (version : String),
-            s.phase = .fresh →
-              ev = .received (.ok v) →
-              ExactJSON.RPC.request? v = some (some id, "initialize", params) →
-              App.Serve.Method.reader.fromValue? (.table #[("initialize", params)]) =
-                .ok (.initialize capabilities clientInfo version) →
-              ¬Serve.ClientName clientInfo.name →
-              Serve.asCli App.Serve.step s ev =
-                (s,
-                  [.respond
-                      (ExactJSON.RPC.response id
-                        (.error (ExactJSON.RPC.invalidParams Serve.unclean)))]) := by
   sorry
 
 theorem one_renderer (v : Vt.Vt) (row : Vt.Row)
@@ -1729,50 +1678,6 @@ theorem serve_attach_exact_applies :
     ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : Session.Wire.Decoder) (_ :
       List UInt8) (_ : List UInt8) (_ : List UInt8) (_ : App.Api.Found) (_ : App.Serve.Log String),
       s.phase = App.Serve.Phase.ready version := by
-  sorry
-
-theorem remote_rows_exact (host : String) (messages : List ExactJSON.Value) (status : UInt32)
-    (records : List Serve.Record) :
-    Serve.Remote.Rows App.Serve.Remote.heard App.Serve.Remote.rows Name.accept Os.Answer.code host
-      messages status records := by
-  sorry
-
-@[kills remote_rows_exact]
-theorem remote_rows_exact_rejects_unshaken :
-    ¬∀ (host : String) (messages : List ExactJSON.Value) (status : UInt32)
-        (records : List Serve.Record),
-        Serve.Remote.Rows Serve.Remote.unshaken App.Serve.Remote.rows Name.accept Os.Answer.code
-          host messages status records := by
-  sorry
-
-theorem remote_exact (request : Api.Request) (name : String) (input : List UInt8)
-    (messages : List ExactJSON.Value) (status : UInt32) (answer : Os.Answer) (shows : Serve.Shows)
-    (host : String) (t : Remote.Transport) (carry : List String → List UInt8 → Option (List UInt8))
-    (delivers : Remote.Transport.Delivers carry t) (bytes : List UInt8) :
-    Serve.Remote.Exact App.Serve.Remote.call App.Serve.Method.reader App.Serve.Call.request?
-        App.Serve.Remote.heard Os.Answer.code App.Serve.Remote.found App.Api.answer
-        App.Serve.Remote.said Remote.scrub request name input messages status answer shows host ∧
-      Remote.argv t = t.command ++ ["linger", "serve"] ∧
-      (carry (Remote.argv t) bytes = none ∨ carry (Remote.argv t) bytes = some bytes) := by
-  sorry
-
-@[kills remote_exact]
-theorem remote_exact_rejects_crossed :
-    ¬∀ (request : Api.Request) (name : String) (input : List UInt8)
-        (messages : List ExactJSON.Value) (status : UInt32) (answer : Os.Answer)
-        (shows : Serve.Shows) (host : String) (t : Remote.Transport)
-        (carry : List String → List UInt8 → Option (List UInt8)),
-        Remote.Transport.Delivers carry t →
-          ∀ (bytes : List UInt8),
-            Serve.Remote.Exact
-                (fun (request : Api.Request) (name : String) (input : List UInt8) =>
-                  App.Serve.Remote.call (if request.op = .detach then .kill name else request) name
-                    input)
-                App.Serve.Method.reader App.Serve.Call.request? App.Serve.Remote.heard
-                Os.Answer.code App.Serve.Remote.found App.Api.answer App.Serve.Remote.said
-                Remote.scrub request name input messages status answer shows host ∧
-              Remote.argv t = t.command ++ ["linger", "serve"] ∧
-              (carry (Remote.argv t) bytes = none ∨ carry (Remote.argv t) bytes = some bytes) := by
   sorry
 
 theorem remote_attach_exact (id : Serve.Id) (stream : List (ExactJSON.Value × List UInt8))
