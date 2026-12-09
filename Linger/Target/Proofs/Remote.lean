@@ -159,4 +159,54 @@ theorem checkHosts_ok_iff (hosts result : List String) :
   cases hd : firstDupHost hosts <;> cases hc : hosts.find? (!hostClean ·) <;>
     simp [checkHosts, impl, exactHosts, hd, hc, eq_comm]
 
+/-- The program's `scrub` is linger's targets' `scrub`. -/
+theorem impl_scrub : impl.scrub = scrub := rfl
+
+/-- The program's `checkHosts` is linger's targets' `checkHosts`. -/
+theorem impl_checkHosts : impl.checkHosts = checkHosts := rfl
+
+/-- The program's `targetValid` is linger's targets' `targetValid`. -/
+theorem impl_targetValid : impl.targetValid = targetValid := rfl
+
+/-- The program's `targetArgs` is linger's targets' `targetArgs`. -/
+theorem impl_targetArgs : impl.targetArgs = targetArgs := rfl
+
+/-- The program's `argv` is linger's targets' `argv`. -/
+theorem impl_argv : impl.argv = argv := rfl
+
 end Linger.Target.Remote
+
+namespace Linger.Target.Name
+
+/-- The program's `check` is linger's targets' `check`. -/
+theorem impl_check : impl.check = check := rfl
+
+/-- The program's `accept` is linger's targets' `accept`. -/
+theorem impl_accept : impl.accept = accept := rfl
+
+end Linger.Target.Name
+
+namespace Linger.Target
+
+/-- linger's targets check a key as `Name.exactKey` does. -/
+private theorem impl_check : impl.check = Name.exactKey := rfl
+
+/-- linger's targets accept a name as `Name.exactName` does. -/
+private theorem impl_accept : impl.accept = Name.exactName := rfl
+
+/-- linger's targets read a command's target as `Remote.operand` does. -/
+private theorem impl_targetArgs : impl.targetArgs = Remote.operand := rfl
+
+/-- linger's targets run a host's `serve` as `Remote.serveArgv` says. -/
+private theorem impl_argv : impl.argv = Remote.serveArgv := rfl
+
+/-- linger's targets clean untrusted text as `Remote.dropControls` does. -/
+private theorem impl_scrub : impl.scrub = Remote.dropControls := rfl
+
+/-- linger's targets check a list of hosts as `Remote.exactHosts` does. -/
+private theorem impl_checkHosts : impl.checkHosts = Remote.exactHosts := rfl
+
+/-- linger's targets tell a target as `Remote.isTarget` does. -/
+private theorem impl_targetValid : impl.targetValid = Remote.isTarget := rfl
+
+end Linger.Target

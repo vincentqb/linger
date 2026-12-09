@@ -1102,3 +1102,43 @@ theorem frameLines_length (state : State) (snapshot : Snapshot)
   exact List.length_take_le _ _
 
 end Linger.Selector.Picker
+
+namespace Linger.Selector
+
+/-- linger's chooser takes an action as `Picker.step` does. -/
+theorem impl_step : impl.step = Picker.step := rfl
+
+/-- linger's chooser opens on its first listing as `Picker.enter` does. -/
+theorem impl_enter : impl.enter = Picker.enter := rfl
+
+/-- linger's chooser takes a later listing as `Picker.relist` does. -/
+theorem impl_relist : impl.relist = Picker.relist := rfl
+
+/-- linger's chooser counts the rows its query matches as `Picker.matchCount` does. -/
+theorem impl_matchCount : impl.matchCount = Picker.matchCount := rfl
+
+/-- linger's chooser paints a frame as `Picker.frame` does. -/
+theorem impl_frame : impl.frame = Picker.frame := rfl
+
+/-- linger's chooser paints each row of a frame as `Picker.frameRows` does. -/
+theorem impl_frameRows : impl.frameRows = Picker.frameRows := rfl
+
+/-- linger's chooser updates the rows one frame paints to another's as `Picker.update` does. -/
+theorem impl_update : impl.update = Picker.update := rfl
+
+/-- linger's chooser decides when remote rows are due as `Picker.fetch` does. -/
+theorem impl_fetch : impl.fetch = Picker.fetch := rfl
+
+/-- linger's chooser takes the terminal as `Picker.enterAnsi` does. -/
+theorem impl_enterAnsi : impl.enterAnsi = Picker.enterAnsi := rfl
+
+/-- linger's chooser gives the terminal back as `Picker.exitAnsi` does. -/
+theorem impl_exitAnsi : impl.exitAnsi = Picker.exitAnsi := rfl
+
+/-- linger's chooser reads a listing as `Picker.parseSnapshot` does. -/
+theorem impl_parseSnapshot : impl.parseSnapshot = Picker.parseSnapshot := rfl
+
+/-- linger's chooser reads a listed target's row as `Picker.Snapshot.row` does. -/
+theorem impl_row : impl.row = Picker.Snapshot.row := rfl
+
+end Linger.Selector

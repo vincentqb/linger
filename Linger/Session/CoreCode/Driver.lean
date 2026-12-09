@@ -86,6 +86,6 @@ namespace Linger.Session
 
 /-- The daemon's driver, `Driver.runBatch`, which the daemon runs every batch of events through. -/
 def drive : Driver where
-  run := fun step => fun execute r events => Driver.runBatch step execute r events
+  run := Driver.runBatch
 
 end Linger.Session

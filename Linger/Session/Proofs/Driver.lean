@@ -797,4 +797,10 @@ theorem restless_differs :
   rw [alive] at exited
   cases exited
 
+/-- linger's driver runs a batch as `runBatch` does. -/
+theorem drive_run {S P : Type} (step : S → Event → S × List (Effect P)) {m : Type → Type} [Monad m]
+    {World : Type} (execute : S → World → (eff : Effect P) → m (World × Reply eff))
+    (r : Result S World) (events : List Event) :
+    drive.run step execute r events = Driver.runBatch step execute r events := rfl
+
 end Linger.Session.Driver

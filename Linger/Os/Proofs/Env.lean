@@ -91,4 +91,25 @@ theorem dirMode_eq : env.dirMode = 0o700 := rfl
 /-- The files linger writes in those directories are their owner's alone (`user_alone`). -/
 theorem fileMode_eq : env.fileMode = 0o600 := rfl
 
+/-- The program's `shellOf`, what SHELL means, is linger's environment policy's. -/
+theorem env_shellOf : env.shellOf = shellOf := rfl
+
+/-- The program's `remotesFile`, where HOME puts the remotes file, is the policy's. -/
+theorem env_remotesFile : env.remotesFile = remotesFile := rfl
+
+/-- The program's `detachEnabled`, what LINGER_NO_DETACH_KEY means, is the policy's. -/
+theorem env_detachEnabled : env.detachEnabled = detachEnabled := rfl
+
+/-- The program's `resumeDir`, where a resume starts, is the policy's. -/
+theorem env_resumeDir : env.resumeDir = resumeDir := rfl
+
+/-- The program's `withColor`, what NO_COLOR and TERM mean, is the policy's. -/
+theorem env_withColor : env.withColor = withColor := rfl
+
+/-- The program's `dirMode`, its directories' mode, is the policy's. -/
+theorem env_dirMode : env.dirMode = dirMode := rfl
+
+/-- The program's `fileMode`, its files' mode, is the policy's. -/
+theorem env_fileMode : env.fileMode = fileMode := rfl
+
 end Linger.Os.Env

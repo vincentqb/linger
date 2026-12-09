@@ -267,3 +267,28 @@ theorem queue_exact_rejects_uncut_holds :
   exact absurd kept (by decide +kernel)
 
 end Linger.Session.Buf
+
+namespace Linger.Session
+
+/-- linger's queue's states are `Buf.Buf`'s. -/
+theorem queue_B : queue.B = Buf.Buf := rfl
+
+/-- linger's queue starts as `Buf.Buf.empty`. -/
+theorem queue_empty : queue.empty = Buf.Buf.empty := rfl
+
+/-- linger's queue offers a frame under the cap as `Buf.bufOffer` does. -/
+theorem queue_offer : queue.offer = Buf.bufOffer := rfl
+
+/-- linger's queue appends a frame under the cap as `Buf.bufEnqueue` does. -/
+theorem queue_enqueue : queue.enqueue = Buf.bufEnqueue := rfl
+
+/-- linger's queue drops the bytes written as `Buf.bufAdvance` does. -/
+theorem queue_advance : queue.advance = Buf.bufAdvance := rfl
+
+/-- linger's queue owes the bytes `Buf.owedLen` counts. -/
+theorem queue_owed : queue.owed = Buf.owedLen := rfl
+
+/-- linger's queue holds the bytes `Buf.writeFrom` gives. -/
+theorem queue_pending : queue.pending = Buf.writeFrom := rfl
+
+end Linger.Session

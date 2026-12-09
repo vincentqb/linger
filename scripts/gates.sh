@@ -486,106 +486,40 @@ import_closure Linger/App/CoreCode/Entry.lean 'public import Linger.App.CoreSpec
 import_closure Linger/App/CoreSpec.lean 'public import Linger.Os.CoreSpec;public import Linger.Session.CoreSpec;public import Linger.Display.CoreSpec;public import Linger.Import.CoreSpec;public import Linger.Selector.CoreSpec;public import ExactJSON.Value;public import ExactJSONRPC.Spec;'
 import_closure Linger/Target/CoreCode/Name.lean 'import Linger.Target.CoreSpec;'
 import_closure Linger/Target/CoreCode/Remote.lean 'import Linger.Target.CoreCode.Name;public import Linger.Target.CoreSpec;'
-# The program reads names, targets and hosts through `Linger.Target.impl`, the bundle
-# `names_one_to_one`, `one_request` and `listing_exact` state: each name of `Linger.Target.Name`
-# and `Linger.Target.Remote` the gates below tie a call site to is that bundle's field, so that what
-# runs is what the headlines state.
-for target_field in check accept targetArgs argv scrub checkHosts targetValid; do
-  code_grep "^def $target_field : [^:]+ := impl[.]$target_field\$" Linger/Target/CoreCode/Remote.lean >/dev/null \
-    || fail "linger's $target_field is not its field of Linger.Target.impl, the bundle names_one_to_one, one_request and listing_exact state"
-done
+# Each bundle is pinned in Lean, where the build checks it: each field `f := N` of a bundle
+# `def X : T where` in a CoreCode module, and each name `def f : T := X.f` that module defines as
+# one, needs a theorem `X_f` of a Proofs module stating `X.f = N` (`X.f = f`) by `rfl`, pointwise
+# or not, with N named in full or by its last parts. A field changed to another function fails
+# the build, and a pin deleted fails here.
+# shellcheck disable=SC2086  # deliberate word split, as in code_grep
+pins="$(awk '
+  function rx(s) { gsub(/[.?*+]/, "[&]", s); return s }
+  function tail(n,   k, p, i, s) { k = split(n, p, "."); s = ""
+    for (i = 1; i < k; i++) s = "(" s rx(p[i]) "[.])?"
+    return s rx(p[k]) }
+  function need(x, f, n,   k) { k = x "_" f ": " x "." f " = " n; named[k] = x "_" f; wants++
+    want[k] = "^theorem " rx(x "_" f) "( .*)? : [(]?" rx(x "." f) "( [^=]*)? = " tail(n) "( [^=]*)? := rfl$" }
+  function flush() { gsub(/[[:space:]]+/, " ", t); split(t, q, " ")
+    if (t ~ / := rfl$/) have[q[2], ++count[q[2]]] = t; t = "" }
+  { d = $0; sub(/^(@[[][^]]*[]] )?((public|private|protected) )?(noncomputable )?/, "", d) }
+  FNR == 1 { flush(); b = "" }
+  FILENAME ~ /[/]CoreCode/ {
+    if (d ~ /^def [^ ]+ : [^:]+ where$/) { split(d, w, " "); b = w[2]; bundle[FILENAME, b]; next }
+    if (b != "" && $0 ~ /^  [^ ]+ := [[:alpha:]_][^ ]*$/) { need(b, $1, $3); next }
+    if ($0 !~ /^  /) b = ""
+    if (d ~ /^def / && $(NF - 1) == ":=" && split($NF, p, ".") == 2 && (FILENAME, p[1]) in bundle) {
+      split(d, w, " "); if (w[2] == p[2]) need(p[1], p[2], p[2]) } }
+  FILENAME ~ /[/]Proofs[/]/ {
+    if (t != "" && $0 ~ /^ /) { t = t " " $0; next }
+    flush(); if (d ~ /^theorem /) t = d }
+  END { flush(); if (!wants) print "no bundle found"
+    for (k in want) { ok = 0; n = named[k]
+      for (i = 1; i <= count[n] && !ok; i++) ok = (have[n, i] ~ want[k])
+      if (!ok) print k } }' \
+  $(git ls-files -- 'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/Proofs/*.lean') /dev/null)"
+[ -z "$pins" ] || fail "a bundle's field has no rfl pin in a Proofs module: $(printf '%s\n' "$pins" | sort | tr '\n' ';')"
 import_closure Linger/Display/CoreCode/Title.lean 'import Linger.Target.CoreCode.Name;'
 import_closure Linger/Os/CoreCode/Env.lean 'public import Linger.Os.CoreSpec;'
-# The program reads its environment policy through `Linger.Os.env`, the bundle `signals_standard`
-# and `user_alone` state: each name of `Linger.Os.Env` the gates below tie a call site to is that
-# policy's field, so that what runs is what the headlines state.
-for env_field in shellOf remotesFile detachEnabled resumeDir withColor dirMode fileMode; do
-  code_grep "^def $env_field : [^:]+ := env[.]$env_field\$" Linger/Os/CoreCode/Env.lean >/dev/null \
-    || fail "Linger.Os.Env.$env_field is not its field of Linger.Os.env, the policy signals_standard and user_alone state"
-done
-# The program's codec is one bundle, `Linger.Session.wire`, the codec `formats_round_trip`,
-# `input_unrecorded` and the headlines over frames state: each of its fields is the wire module's
-# function of that name, so that the pure code that calls one by its name runs the field they
-# state, as the call sites the ties below pin to the bundle do.
-wire_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Wire.lean)"
-flat_has "$wire_code" 'def wire : Wire[.]Codec where encode := Wire[.]encode feed := Wire[.]Decoder[.]feed inputFrames := Wire[.]inputFrames admits := Wire[.]admits named := Wire[.]named[[:space:]]+end Linger[.]Session' \
-  || fail "a field of Linger.Session.wire, the codec the headlines state, is not the wire module's function of its name"
-# What linger keeps on disk is one bundle, `Linger.Session.store`, the store `formats_round_trip`,
-# `answers_true`, `resume_restores` and `crash_costs_last_save` state: each of its fields is the
-# checkpoint or record module's function of that name, so that the pure code that calls one by
-# its name runs the field they state, as the call sites the ties below pin to the bundle do.
-store_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Checkpoint.lean)"
-flat_has "$store_code" 'public def store : Checkpoint[.]Store Terminal[.]Vt[.]Vt where save := Checkpoint[.]saveBytes load := Checkpoint[.]loadBytes writeRecord := Record[.]encode readRecord := Record[.]answer[[:space:]]+end Linger[.]Session' \
-  || fail "a field of Linger.Session.store, the store the headlines state, is not the checkpoint or record module's function of its name"
-# The daemon's byte queue is one bundle, `Linger.Session.queue`, the queue `queue_exact` states:
-# each of its fields is the queue module's function of that name, so that the pure code that
-# calls one by its name runs the field it states, as the runtime, which the gate after the
-# runtime's byte buffers holds to the bundle, does.
-queue_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Buf.lean)"
-flat_has "$queue_code" 'def queue : Buf[.]Queue where B := Buf[.]Buf empty := Buf[.]Buf[.]empty offer := Buf[.]bufOffer enqueue := Buf[.]bufEnqueue advance := Buf[.]bufAdvance owed := Buf[.]owedLen pending := Buf[.]writeFrom[[:space:]]+end Linger[.]Session' \
-  || fail "a field of Linger.Session.queue, the queue queue_exact states, is not the queue module's function of its name"
-# What the program shows of a status is one bundle, `Linger.Display.status`, and how it lists
-# sessions another, `Linger.Display.listing`, the bundles `status_declared`, `listing_exact`,
-# `writes_clean`, `views_stable` and `chooser_explicit` state: each field is the function of its
-# name, so that the pure code that calls one by its name runs the field they state, as the call
-# sites the ties below pin to the bundles do.
-status_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Display/CoreCode/Status.lean)"
-flat_has "$status_code" 'def status : Statuses where classify := Status[.]classify mark := Status[.]mark icon := Status[.]icon legend := Status[.]legend summary := Status[.]summary attentionName := Status[.]attentionName ofAttentionName := Status[.]ofAttentionName name := Status[.]name ofName := Status[.]ofName[[:space:]]+end Linger[.]Display' \
-  || fail "a field of Linger.Display.status, the statuses the headlines state, is not the status module's function of its name"
-listing_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Display/CoreCode/Listing.lean)"
-flat_has "$listing_code" 'def listing : Listings where rowFields := Listing[.]rowFields rowStatus := Listing[.]rowStatus terminalListing := Listing[.]terminalListing rowText := Listing[.]rowText columns := Listing[.]columns cells := Listing[.]cells caption := Listing[.]caption program := Listing[.]program porcelain := Listing[.]porcelain sort := View[.]sort before := View[.]before hidden := View[.]hidden compose := Title[.]compose announce := Alert[.]announce notification := Alert[.]notification[[:space:]]+end Linger[.]Display' \
-  || fail "a field of Linger.Display.listing, the listings the headlines state, is not the function of its name"
-# What linger lists, writes and leaves of a tmux-resurrect save's panes is one bundle,
-# `Linger.Import.impl`, the import `answers_true`, `bounded`, `listing_exact`, `one_owner` and
-# `resume_restores` state: each field is the import module's function of its name, so that the
-# pure code that calls one by its name runs the field they state, as the call sites the ties below
-# pin to the bundle do.
-importer_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Import/CoreCode/Resurrect.lean)"
-flat_has "$importer_code" 'def impl : Importer Terminal[.]Vt[.]Vt where listed := Resurrect[.]listed adopt := Resurrect[.]adopt dismiss := Resurrect[.]dismiss dismissal := Resurrect[.]dismissal captureLimit := Resurrect[.]captureLimit captureBytes := Resurrect[.]captureBytes checkpoint := Resurrect[.]checkpoint[[:space:]]+end Linger[.]Import' \
-  || fail "a field of Linger.Import.impl, the import the headlines state, is not the import module's function of its name"
-# The chooser is one bundle, `Linger.Selector.impl`, the chooser `chooser_explicit`,
-# `writes_clean`, `views_stable` and `listing_exact` state: each field is the picker's function of
-# its name, so that the pure code that calls one by its name runs the field they state, as the
-# chooser's runtime, which the ties below pin to the bundle, does.
-selector_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Selector/CoreCode/Picker.lean)"
-flat_has "$selector_code" 'def impl : Machine where step := Picker[.]step enter := Picker[.]enter relist := Picker[.]relist matchCount := Picker[.]matchCount frame := Picker[.]frame frameRows := Picker[.]frameRows update := Picker[.]update fetch := Picker[.]fetch enterAnsi := Picker[.]enterAnsi exitAnsi := Picker[.]exitAnsi parseSnapshot := Picker[.]parseSnapshot row := Picker[.]Snapshot[.]row[[:space:]]+end Linger[.]Selector' \
-  || fail "a field of Linger.Selector.impl, the chooser the headlines state, is not the picker's function of its name"
-# What the command line is, where a command line goes, its commands and their help, the requests
-# it makes, the transitions they take, what they answer and say, the fields a record holds, each
-# answer's code and this binary's build, is one bundle, `Linger.App.cli`, the command line
-# `cli_one_meaning`, `one_request`, `serve_is_jsonrpc`, `subscriptions_exact`,
-# `fields_from_owners` and `signals_standard` state: each field is the function of its name, so
-# that the pure code that calls one by its name runs the field they state, as the call sites the
-# ties below pin to the bundle do.
-cli_bundle_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/CoreCode/Cli.lean)"
-flat_has "$cli_bundle_code" 'def cli : Cli where route := Entry[.]route table := Commands[.]table lookup := Commands[.]lookup helpLine := Commands[.]helpLine helpLines := Commands[.]helpLines versionLine := Commands[.]versionLine parse := Api[.]parse plan := Api[.]plan answer := Api[.]answer render := Api[.]Said[.]render fields := Fields[.]table code := Linger[.]Os[.]Answer[.]code build := Linger[.]Session[.]Build[.]number[[:space:]]+end Linger[.]App' \
-  || fail "a field of Linger.App.cli, the command line the headlines state, is not the function of its name"
-# The names directory is one bundle, `Linger.Session.names`, the directory `names_one_to_one` and
-# `one_owner` state: each field is the function of its name in the names and claim modules, so that
-# the pure code that calls one by its name runs the field they state, as the runtime, which the ties
-# below pin to the bundle, does.
-names_dir_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Names.lean)"
-flat_has "$names_dir_code" 'def names : Names[.]Directory where resolve := Names[.]resolve nameOf := Names[.]nameOf claim := Names[.]claim rename := Names[.]rename renamePlan := Names[.]Rename[.]plan call := Names[.]call entryFile := Names[.]entryFile entryName := Names[.]entryName enters := Claim[.]enters release := Locks[.]release[[:space:]]+end Linger[.]Session' \
-  || fail "a field of Linger.Session.names, the names directory the headlines state, is not the function of its name"
-# How a session's daemon runs its program and itself is one bundle, `Linger.Session.process`, the
-# process `user_alone`, `one_owner`, `runs_what_was_asked`, `stops_exactly`, `answers_true`,
-# `bounded`, `upgrade_continues` and `signals_standard` state: each field is the function of its
-# name, `runs` the daemon's decision `Start.proceeds`, so that the pure code that calls one by its
-# name runs the field they state, as the runtime, which the ties below pin to the bundle, does.
-process_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Process.lean)"
-flat_has "$process_code" 'def process : Process where ending := ending drainTimeoutMs := drainTimeoutMs pollTimeout := pollTimeout ask := Offloop[.]ask done := Offloop[.]done plan := Start[.]plan result := Start[.]result programOf := Start[.]programOf runs := Start[.]proceeds answer := Start[.]answer environment := Start[.]environment reset := Start[.]reset failureStatus := Start[.]failureStatus metadata := Start[.]metadata started := Start[.]started kept := Handoff[.]kept takes := Upgrade[.]takes proceeds := Upgrade[.]proceeds listens := listens[[:space:]]+end Linger[.]Session' \
-  || fail "a field of Linger.Session.process, the process the headlines state, is not the function of its name"
-# What linger's commands decide as a daemon answers them, how long `wait` and `kill` look at a held
-# name and what each does after a look, what a command does with a name no live session holds and
-# an attach with a saved session, the steps of a capture of a saved session, the phases it runs them
-# in and what it shows, and what an attach does with the session's daemon, is one bundle,
-# `Linger.App.client`, the client `answers_true`, `bounded`, `upgrade_continues`,
-# `resume_restores` and `crash_costs_last_save` state: each field is the function of its name, so
-# that the pure code that calls one by its name runs the field they state, as the call sites the
-# ties below pin to the bundle do.
-client_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/CoreCode/Client.lean)"
-flat_has "$client_code" 'def client : Client[.]Policy Terminal[.]Vt[.]Vt where heldNameMs := Wait[.]heldNameMs wait := Wait[.]decide kill := Kill[.]decide recover := Recovery[.]decide visit := Recovery[.]visit capture := Capture[.]plan phases := Capture[.]phases shows := Capture[.]shows handover := Handover[.]plan[[:space:]]+end Linger[.]App' \
-  || fail "a field of Linger.App.client, the client the headlines state, is not the function of its name"
 # What a session's daemon listens on is spelled in the os package's endpoints alone.
 import_closure Linger/Session/CoreCode/Sockets.lean 'public import Os.CoreSpec;'
 # The answers every command gives sit in the bottom layer and depend on nothing above it.
