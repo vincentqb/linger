@@ -61,7 +61,7 @@ namespace Linger.Session.Shell.Daemon
 
 open Os.Shell
 open Linger.Session (State Event Effect Outcome maxClients drainTimeoutMs)
-open Linger.Session.Buf (Buf owedLen bufOffer bufEnqueue bufAdvance followingCap)
+open Linger.Session.Buf (Buf followingCap)
 open Terminal
 open Terminal.Replay (Plan)
 
@@ -69,21 +69,21 @@ open Terminal.Replay (Plan)
 flush loop already got out. The result is `write`'s (`Os.Write.Result`): the bytes written,
 none when nothing is owed past `sent`; that the descriptor is full; or that the peer is gone;
 other errors throw.
-`Buf.writeFrom` is the byte view of the debt, so what reaches `write(2)` here is the debt
-and nothing else: `Buf.bufSize_eq_owedLen` shows the queue retains no more, and
-`Buf.bufAdvance_writeFrom` gives what the loop leaves after advancing.
+The queue's `pending` (`Buf.writeFrom`) is the byte view of the debt, so what reaches
+`write(2)` here is the debt and nothing else: `Buf.bufSize_eq_owedLen` shows the queue retains no
+more, and `Buf.bufAdvance_writeFrom` gives what the loop leaves after advancing.
 
 `sent` is the flush loop's **transient** cursor, not stored state: a `Buf` holds
-exactly the bytes still owed, and the loop calls `Buf.bufAdvance` once when it
-stops. Passing the cursor here rather than re-slicing per iteration keeps a flush
+exactly the bytes still owed, and the loop calls the queue's `advance` (`Buf.bufAdvance`) once
+when it stops. Passing the cursor here rather than re-slicing per iteration keeps a flush
 to a single copy.
 
 This wraps `Os.Shell.write`, so it is not a new syscall. It cannot read a `Buf`'s
-representation — `bytes` is `private`, and this calls the one API window, `writeFrom`.
+representation — `bytes` is `private`, and this calls the one API window, the queue's `pending`.
 `scripts/gates.sh`'s greps still gate the session shell against declaring parallel byte
 buffers of its own, the half privacy cannot see. -/
 private def writeBuf (fd : UInt32) (b : Buf) (sent : Nat) : IO Os.Write.Result :=
-  write fd (Linger.Session.Buf.writeFrom b) (USize.ofNat sent)
+  write fd (Session.queue.pending b) (USize.ofNat sent)
 
 /-- A stopped-reading client is cut here (`Buf.reachableOut_bound`). -/
 def outbufCap : Nat := 4194304
@@ -139,11 +139,11 @@ structure Conn where
   /-- The client's backlog. Starts empty and is sealed: every state this field
   can reach is covered by `Buf.reachableOut_bound` — within `outbufCap` for the
   connection's whole life, given the cut discipline below. -/
-  out : Buf := .empty
+  out : Buf := Session.queue.empty
   /-- One immutable snapshot cursor, never a queue of rendered effects. -/
   replay : Option Replay.Plan := none
   /-- Bytes accepted after the replay. Shares `outbufCap` with `out`. -/
-  after : Buf := .empty
+  after : Buf := Session.queue.empty
   /-- Logical removal has already been reported. Finish accepted bytes before
   this deadline; repeating a close never extends it. -/
   closeBy : Option Nat := none
@@ -154,7 +154,8 @@ reported, and the transport only drains owed output until `closeBy`. -/
 def Conn.closing (c : Conn) : Bool := c.closeBy.isSome
 
 /-- Whether output is still owed: bytes queued in either buffer, or an unfinished replay. -/
-def Conn.pending (c : Conn) : Bool := owedLen c.out != 0 || c.replay.isSome || owedLen c.after != 0
+def Conn.pending (c : Conn) : Bool :=
+  Session.queue.owed c.out != 0 || c.replay.isSome || Session.queue.owed c.after != 0
 
 /-- The daemon's world around the session machine: the machine's state, the session's
 descriptors and child, every owned client transport, and the checkpoint hooks. -/
@@ -176,7 +177,7 @@ structure Rt where
   /-- The pty-input backlog. Starts empty and is sealed: every state it can
   reach is `Buf.ReachableIn ptyInCap`, so `reachableIn_bound` bounds it for the
   daemon's whole life — not per call. -/
-  ptyIn : Buf := .empty
+  ptyIn : Buf := Session.queue.empty
   /-- Whether we have already logged that `ptyIn` hit the cap, so the log
   records the *transition* into backpressure rather than one line per dropped
   chunk (which would be the same unbounded-growth defect, in the log file). -/
@@ -346,9 +347,9 @@ private def expireConns (rt : Rt) (now : Nat) : IO Rt := do
 
 /-- Try to flush one connection's queue; `none` = peer gone.
 
-The write offset is a **local** `Nat`, and `bufAdvance` is called once when the
+The write offset is a **local** `Nat`, and the queue's `advance` is called once when the
 write loop stops: `Buf.bufSize` is the retained logical byte length and equals
-what is still owed in `Buf.writeFrom` (`Buf.bufSize_eq_owedLen`,
+what is still owed in the queue's `pending` (`Buf.bufSize_eq_owedLen`,
 `Buf.bufAdvance_writeFrom`). Allocator capacity
 and physical heap footprint are outside that bound. Each attempt's outcome is decided as
 `Os.Write.next` says, and the two reactions to stopping are the reason this is not shared with
@@ -360,7 +361,7 @@ def flushConn (c : Conn) : IO (Option Conn) := do
   let mut c := c
   let mut filled := false
   while true do
-    if owedLen c.out == 0 then
+    if Session.queue.owed c.out == 0 then
       if filled then
         break
       match c.replay with
@@ -374,22 +375,22 @@ def flushConn (c : Conn) : IO (Option Conn) := do
           if bytes.isEmpty then
             continue
           let (q, cut) :=
-            bufEnqueue (outbufCap - owedLen c.after) .empty
+            Session.queue.enqueue (outbufCap - Session.queue.owed c.after) Session.queue.empty
               (ByteArray.mk (Session.wire.encode (.output bytes)).toArray)
           if cut then
             return none
           c := { c with out := q }
       | none =>
-        if owedLen c.after == 0 then
+        if Session.queue.owed c.after == 0 then
           break
         c :=
           { c with
-            out := c.after, after := .empty }
+            out := c.after, after := Session.queue.empty }
       -- At most one new frame per call, so a writable replay cannot monopolize
       -- the poll loop. Empty cursor transitions have a proved progress measure.
       filled := true
     let mut wrote := 0
-    let owed := owedLen c.out
+    let owed := Session.queue.owed c.out
     while wrote < owed do
       let written ←
         try
@@ -406,7 +407,7 @@ def flushConn (c : Conn) : IO (Option Conn) := do
         break
       | .gone =>
         return none
-    c := { c with out := bufAdvance c.out wrote }
+    c := { c with out := Session.queue.advance c.out wrote }
     if wrote < owed then
       break
   return some c
@@ -419,7 +420,7 @@ loop would invite "fixing" that asymmetry, which would either drop the pty queue
 on a transient or leave a dead client's frames queued. -/
 private def flushPty (rt : Rt) : IO Rt := do
   let mut wrote := 0
-  let owed := owedLen rt.ptyIn
+  let owed := Session.queue.owed rt.ptyIn
   while wrote < owed do
     match Os.Write.next owed wrote (← writeBuf rt.ptyFd rt.ptyIn wrote) with
     | .write to =>
@@ -429,14 +430,14 @@ private def flushPty (rt : Rt) : IO Rt := do
     | .await | .gone =>
       break -- the child is not reading, or is gone; POLLOUT or the program's end handles it
   -- `serve` flushes every round, also while the child is not reading, and
-  -- `bufAdvance` copies the bytes it keeps: skip it when nothing was written.
+  -- the queue's `advance` copies the bytes it keeps: skip it when nothing was written.
   if wrote == 0 then
     return { rt with ptyInFull := rt.ptyInFull && owed != 0 }
-  let q := bufAdvance rt.ptyIn wrote
+  let q := Session.queue.advance rt.ptyIn wrote
   -- clear the backpressure latch exactly when the queue drains, so the log
   -- records the transition once (the robust suite's countFull check asserts it)
   return { rt with
-      ptyIn := q, ptyInFull := rt.ptyInFull && owedLen q != 0 }
+      ptyIn := q, ptyInFull := rt.ptyInFull && Session.queue.owed q != 0 }
 
 /-- Queue bytes for the child, bounded (`Buf.reachableIn_bound`). Past
 `ptyInCap` unwritten bytes the newest frame is dropped and the transition is
@@ -447,8 +448,8 @@ client id (it is produced by `.input` from any client AND by the terminal
 mediator's own query replies — see `Linger/Session/Proofs/Session.lean`), and because the
 flooder is usually the human's own paste into a program that stopped reading. -/
 def queuePty (rt : Rt) (bytes : List UInt8) : IO Rt := do
-  let pending := owedLen rt.ptyIn
-  let (q, dropped) := bufOffer ptyInCap rt.ptyIn (ByteArray.mk bytes.toArray)
+  let pending := Session.queue.owed rt.ptyIn
+  let (q, dropped) := Session.queue.offer ptyInCap rt.ptyIn (ByteArray.mk bytes.toArray)
   if dropped then
     if !rt.ptyInFull then
       report
@@ -572,12 +573,12 @@ private def perform (st : State) (rt : Rt) : (eff : Effect Plan) → IO (Rt × D
         return (rt, false)
       let bytes := ByteArray.mk (Linger.Session.wire.encode m).toArray
       let (c, cut) :=
-        if c.replay.isSome || owedLen c.after != 0 then
-          let cap := followingCap outbufCap replayFrameCap (owedLen c.out)
-          let (q, cut) := bufEnqueue cap c.after bytes
+        if c.replay.isSome || Session.queue.owed c.after != 0 then
+          let cap := followingCap outbufCap replayFrameCap (Session.queue.owed c.out)
+          let (q, cut) := Session.queue.enqueue cap c.after bytes
           ({ c with after := q }, cut)
         else
-          let (q, cut) := bufEnqueue outbufCap c.out bytes
+          let (q, cut) := Session.queue.enqueue outbufCap c.out bytes
           ({ c with out := q }, cut)
       if cut then
         -- `Buf.reachableOut_bound`: cut the slow client rather than grow
@@ -772,8 +773,8 @@ def pollRound (rt : Rt) (limitMs : Option Nat := none) : IO (Rt × List Event) :
     #[rt.listenFd, if rt.ptyOpen then rt.ptyFd else closedFd,
       if watchEnd then rt.signals.getD closedFd else closedFd, rt.notifyFd.getD closedFd]
   let mut evts : Array UInt32 :=
-    #[(if accepting then POLLIN else 0), POLLIN ||| (if owedLen rt.ptyIn != 0 then POLLOUT else 0),
-      POLLIN, POLLIN]
+    #[(if accepting then POLLIN else 0),
+      POLLIN ||| (if Session.queue.owed rt.ptyIn != 0 then POLLOUT else 0), POLLIN, POLLIN]
   for c in polled do
     fds := fds.push c.fd
     evts := evts.push ((if c.closing then 0 else POLLIN) ||| (if c.pending then POLLOUT else 0))
@@ -1056,7 +1057,7 @@ private def untaken (asked : Except String String) (taken : Option Bool) : Strin
 /-- Every byte the daemon still owes connection `c`, in order and framed as it would send them:
 its backlog, the rest of its repaint, then what follows the repaint. -/
 private def owedOf (c : Conn) : IO (List UInt8) := do
-  let mut chunks : Array (List UInt8) := #[(Linger.Session.Buf.writeFrom c.out).toList]
+  let mut chunks : Array (List UInt8) := #[(Session.queue.pending c.out).toList]
   let mut rest := c.replay
   repeat
     let some plan := rest | break
@@ -1067,7 +1068,7 @@ private def owedOf (c : Conn) : IO (List UInt8) := do
       rest := some plan
       unless bytes.isEmpty do
         chunks := chunks.push (Session.wire.encode (.output bytes))
-  chunks := chunks.push (Linger.Session.Buf.writeFrom c.after).toList
+  chunks := chunks.push (Session.queue.pending c.after).toList
   return chunks.toList.flatten
 
 /-- Why the daemon cannot hand its session over now, if it cannot: the session is ending, its
@@ -1083,7 +1084,7 @@ private def upgradeBlocked (rt : Rt) : Option String :=
       if !rt.st.terminal.quiet then
         some "the program is partway through a control sequence; try again"
       else
-        if owedLen rt.ptyIn != 0 || rt.st.roster.any (!·.decoder.buf.isEmpty) then
+        if Session.queue.owed rt.ptyIn != 0 || rt.st.roster.any (!·.decoder.buf.isEmpty) then
           some "the program has input on its way; try again"
         else none
 
@@ -1139,7 +1140,7 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt) (asker : Nat) (exe 
   let world : Linger.Session.Handoff.World :=
     { listenFd := rt.listenFd.toNat, ptyFd := rt.ptyFd.toNat, childPid := rt.childPid.toNat,
       signals := (sigRead.toNat, sigWrite.toNat), locks := rt.locks.map (·.toNat), conns,
-      ptyIn := (Linger.Session.Buf.writeFrom rt.ptyIn).toList, login, asker }
+      ptyIn := (Session.queue.pending rt.ptyIn).toList, login, asker }
   let path ← Paths.handoffPath id
   -- the handoff of a session it loses nothing of, which the new image loads as the very state
   -- saved (`upgrade_continues`)
@@ -1362,7 +1363,8 @@ def adopt (id path : String) (pid : UInt32) (saveCkpt : State → IO Unit) (drop
   let mut conns : List Conn := []
   let mut cut : List Event := []
   for c in w.conns do
-    let (out, over) := bufEnqueue outbufCap .empty (ByteArray.mk c.owed.toArray)
+    let (out, over) :=
+      Session.queue.enqueue outbufCap Session.queue.empty (ByteArray.mk c.owed.toArray)
     if over then
       close (UInt32.ofNat c.fd)
       if c.closeBy.isNone then
@@ -1371,9 +1373,9 @@ def adopt (id path : String) (pid : UInt32) (saveCkpt : State → IO Unit) (drop
       conns := conns ++ [{ fd := UInt32.ofNat c.fd, out, closeBy := c.closeBy }]
   let rt : Rt :=
     { st, listenFd, ptyFd := UInt32.ofNat w.ptyFd, childPid := UInt32.ofNat w.childPid, conns,
-      ptyIn := (bufOffer ptyInCap .empty (ByteArray.mk w.ptyIn.toArray)).1, signals,
-      signalWrite := signals.map fun _ => sigWrite, locks := w.locks.map UInt32.ofNat, notifyFd,
-      saveCkpt, dropCkpt, saveRecord := record.save, saveFinal := record.saveFinal }
+      ptyIn := (Session.queue.offer ptyInCap Session.queue.empty (ByteArray.mk w.ptyIn.toArray)).1,
+      signals, signalWrite := signals.map fun _ => sigWrite, locks := w.locks.map UInt32.ofNat,
+      notifyFd, saveCkpt, dropCkpt, saveRecord := record.save, saveFinal := record.saveFinal }
   let (rt, answered) ← runEffect rt (.send w.asker .done)
   let latest ← IO.mkRef (← pump rt (cut ++ answered))
   try

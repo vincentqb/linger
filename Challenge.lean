@@ -268,19 +268,7 @@ def Linger.Session.Names.call : Names.Op → Names.Call := sorry
 
 def Linger.Session.Names.Rename.plan : Bool → Bool → Bool → Bool → Names.Rename.Plan := sorry
 
-def Linger.Session.Buf.Buf : Type := sorry
-
-def Linger.Session.Buf.Buf.empty : Buf.Buf := sorry
-
-def Linger.Session.Buf.bufOffer : (cap : Nat) → Buf.Buf → ByteArray → Buf.Buf × Bool := sorry
-
-def Linger.Session.Buf.bufEnqueue : (cap : Nat) → Buf.Buf → ByteArray → Buf.Buf × Bool := sorry
-
-def Linger.Session.Buf.bufAdvance : Buf.Buf → Nat → Buf.Buf := sorry
-
-def Linger.Session.Buf.owedLen : Buf.Buf → Nat := sorry
-
-def Linger.Session.Buf.writeFrom : Buf.Buf → ByteArray := sorry
+def Linger.Session.queue : Buf.Queue := sorry
 
 def Linger.Selector.Picker.matchCount : Selector.Picker.State → Nat := sorry
 
@@ -389,32 +377,24 @@ theorem program_hears_exactly_rejects_unanswered :
   sorry
 
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
-    Buf.QueueExact Buf.Buf.empty Buf.bufOffer Buf.bufEnqueue Buf.bufAdvance Buf.owedLen
-      Buf.writeFrom reads := by
-  sorry
+    Buf.QueueExact Session.queue reads := by sorry
 
 @[kills queue_exact]
 theorem queue_exact_rejects_prefix :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads →
-          Buf.QueueExact Buf.Buf.empty (Buf.keepsPrefix Buf.bufOffer Buf.owedLen) Buf.bufEnqueue
-            Buf.bufAdvance Buf.owedLen Buf.writeFrom reads := by
+        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.keepsPrefix Session.queue) reads := by
   sorry
 
 @[kills queue_exact]
 theorem queue_exact_rejects_refusing :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads →
-          Buf.QueueExact Buf.Buf.empty Buf.refusesAll Buf.bufEnqueue Buf.bufAdvance Buf.owedLen
-            Buf.writeFrom reads := by
+        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.refusesAll Session.queue) reads := by
   sorry
 
 @[kills queue_exact]
 theorem queue_exact_rejects_uncut :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads →
-          Buf.QueueExact Buf.Buf.empty Buf.bufOffer (Buf.uncut Buf.bufEnqueue) Buf.bufAdvance
-            Buf.owedLen Buf.writeFrom reads := by
+        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncut Session.queue) reads := by
   sorry
 
 theorem fields_from_owners (reportedFg seenFg : UInt32 → Option Foreground)

@@ -513,6 +513,13 @@ printf '%s\n' "$wire_code" | CG_RE='(^|[[:space:]])def wire : Wire[.]Codec where
 store_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Checkpoint.lean)"
 printf '%s\n' "$store_code" | CG_RE='(^|[[:space:]])public def store : Checkpoint[.]Store Terminal[.]Vt[.]Vt where save := Checkpoint[.]saveBytes load := Checkpoint[.]loadBytes writeRecord := Record[.]encode readRecord := Record[.]answer[[:space:]]+end Linger[.]Session([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "a field of Linger.Session.store, the store the headlines state, is not the checkpoint or record module's function of its name"
+# The daemon's byte queue is one bundle, `Linger.Session.queue`, the queue `queue_exact` states:
+# each of its fields is the queue module's function of that name, so that the pure code that
+# calls one by its name runs the field it states, as the runtime, which the gate after the
+# runtime's byte buffers holds to the bundle, does.
+queue_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Buf.lean)"
+printf '%s\n' "$queue_code" | CG_RE='(^|[[:space:]])def queue : Buf[.]Queue where B := Buf[.]Buf empty := Buf[.]Buf[.]empty offer := Buf[.]bufOffer enqueue := Buf[.]bufEnqueue advance := Buf[.]bufAdvance owed := Buf[.]owedLen pending := Buf[.]writeFrom[[:space:]]+end Linger[.]Session([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a field of Linger.Session.queue, the queue queue_exact states, is not the queue module's function of its name"
 # What the program shows of a status is one bundle, `Linger.Display.status`, and how it lists
 # sessions another, `Linger.Display.listing`, the bundles `status_declared`, `listing_exact`,
 # `writes_clean`, `views_stable` and `chooser_explicit` state: each field is the function of its
@@ -1361,6 +1368,10 @@ ip_imports="$(module_imports '*.lean' ':!*/WorldCode/Checks.lean' | awk -F: "$IM
   || fail "an accumulating ByteArray local in a runtime shell (use Linger.Session.Buf: it is capped)"
 ! code_grep '[.]extract([^[:alnum:]_]|$)' 'Linger/App/WorldCode.lean' 'Linger/App/WorldCode/Api.lean' 'packages/os/Os/WorldCode/Command.lean' 'Linger/Session/WorldCode/*' \
   || fail "buffer arithmetic in a runtime shell (Buf.bufAdvance owns it, and is proved)"
+# The runtime keeps its queues through the bundle `queue_exact` states, `Linger.Session.queue`,
+# and calls none of its operations by the name the bundle is built of.
+! code_grep '(^|[^[:alnum:]_])(Buf[.]Buf[.]empty|Buf[.]empty|bufOffer|bufEnqueue|bufAdvance|owedLen|writeFrom)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  || fail "a runtime shell calls a queue operation by its name: call it through Linger.Session.queue, the queue queue_exact states"
 
 # The cursor proofs describe pure values. These ties keep the runtime on the
 # captured snapshot, bounded advances and shared byte allowance. The delivery
@@ -1369,7 +1380,7 @@ code_grep '^[[:space:]]+effs [+][+] focusEffects typist before s [+][+] [[][.]re
   || fail "attach no longer captures its resulting snapshot"
 code_grep '^[[:space:]]+replay : Option Replay[.]Plan := none$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "each connection must retain one optional replay cursor"
-code_grep '^[[:space:]]+after : Buf := [.]empty$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+code_grep '^[[:space:]]+after : Buf := Session[.]queue[.]empty$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "following output bypasses the proved byte buffer"
 code_grep '^[[:space:]]+[|] [.]replay id plan => do$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "the runtime no longer receives the captured replay plan"
@@ -1381,9 +1392,9 @@ code_grep '^[[:space:]]+match Replay[.]next Linger[.]Session[.]outputChunk plan 
   || fail "replay advancement no longer uses the proved output chunk"
 code_grep '^def replayFrameCap : Nat := Linger[.]Session[.]outputChunk [+] [(]Session[.]wire[.]encode [(][.]output [[][]][)][)][.]length$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "replay reservation no longer includes the wire encoder's frame overhead"
-code_grep '^[[:space:]]+let cap := followingCap outbufCap replayFrameCap [(]owedLen c[.]out[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+code_grep '^[[:space:]]+let cap := followingCap outbufCap replayFrameCap [(]Session[.]queue[.]owed c[.]out[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "following output no longer shares the front buffer allowance"
-code_grep '^[[:space:]]+bufEnqueue [(]outbufCap - owedLen c[.]after[)] [.]empty$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+code_grep '^[[:space:]]+Session[.]queue[.]enqueue [(]outbufCap - Session[.]queue[.]owed c[.]after[)] Session[.]queue[.]empty$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "replay frames no longer account for following output debt"
 
 # A logically closed peer still owns its transport until it drains or expires.
@@ -1591,7 +1602,7 @@ done
 # keep the IO accumulator on that same policy rather than a copied number.
 code_grep '^abbrev infoReplyCap : Nat := Linger[.]Session[.]infoReplyCap$' 'Linger/Session/WorldCode/Inventory.lean' > /dev/null \
   || fail "the inventory's info policy diverged from the proved producer"
-code_grep '^[[:space:]]+Linger[.]Session[.]Buf[.]bufOffer infoReplyCap acc [(]ByteArray[.]mk payload[.]toArray[)]$' 'Linger/Session/WorldCode/Inventory.lean' > /dev/null \
+code_grep '^[[:space:]]+Linger[.]Session[.]queue[.]offer infoReplyCap acc [(]ByteArray[.]mk payload[.]toArray[)]$' 'Linger/Session/WorldCode/Inventory.lean' > /dev/null \
   || fail "the info accumulator no longer uses the shared byte policy"
 
 # All session verbs consume the same exact target parser. Fuzzy matching stays

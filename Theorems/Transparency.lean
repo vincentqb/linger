@@ -116,25 +116,21 @@ theorem program_hears_exactly_rejects_unanswered :
   Session.program_hears_exactly_rejects_unanswered_holds Handoff.load
 
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
-    Buf.QueueExact Buf.Buf.empty Buf.bufOffer Buf.bufEnqueue Buf.bufAdvance Buf.owedLen
-      Buf.writeFrom reads := Buf.queue_exact_holds reads delivers
+    Buf.QueueExact Session.queue reads := Buf.queue_exact_holds reads delivers
 
 theorem queue_exact_rejects_prefix :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads →
-          Buf.QueueExact Buf.Buf.empty (Buf.keepsPrefix Buf.bufOffer Buf.owedLen) Buf.bufEnqueue
-            Buf.bufAdvance Buf.owedLen Buf.writeFrom reads := Buf.queue_exact_rejects_prefix_holds
+        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.keepsPrefix Session.queue) reads :=
+  Buf.queue_exact_rejects_prefix_holds
 
 theorem queue_exact_rejects_refusing :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads →
-          Buf.QueueExact Buf.Buf.empty Buf.refusesAll Buf.bufEnqueue Buf.bufAdvance Buf.owedLen
-            Buf.writeFrom reads := Buf.queue_exact_rejects_refusing_holds
+        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.refusesAll Session.queue) reads :=
+  Buf.queue_exact_rejects_refusing_holds
 
 theorem queue_exact_rejects_uncut :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads →
-          Buf.QueueExact Buf.Buf.empty Buf.bufOffer (Buf.uncut Buf.bufEnqueue) Buf.bufAdvance
-            Buf.owedLen Buf.writeFrom reads := Buf.queue_exact_rejects_uncut_holds
+        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncut Session.queue) reads :=
+  Buf.queue_exact_rejects_uncut_holds
 
 end Linger

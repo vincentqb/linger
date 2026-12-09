@@ -231,10 +231,9 @@ theorem kept_bound (cap : Nat) (ops : List Op) :
   | some b => simpa using reachableOut_bound (kept_reach ops b hk)
 
 /-- **The program reads exactly the input its queue accepted** (`QueueExact`), of the daemon's
-queues, to a program that reads as the kernel delivers. -/
+queue (`Linger.Session.queue`), to a program that reads as the kernel delivers. -/
 theorem queue_exact_holds (reads : Pty.Mode → ByteArray → ByteArray)
-    (delivers : Pty.Delivers reads) :
-    QueueExact Buf.empty bufOffer bufEnqueue bufAdvance owedLen writeFrom reads := by
+    (delivers : Pty.Delivers reads) : QueueExact queue reads := by
   intro cap ops frame
   refine
     ⟨?_, bufOffer_refuses_iff cap _ frame, rfl, reachableIn_bound (run_reach ops),
@@ -242,31 +241,27 @@ theorem queue_exact_holds (reads : Pty.Mode → ByteArray → ByteArray)
   rw [delivers]
   exact inputLife_exact (run_life ops)
 
-/-- An offer of only the part of a frame that fits under the cap (`keepsPrefix`) takes a frame
-larger than the cap. -/
+/-- A queue that offers only the part of a frame that fits under the cap (`Queue.keepsPrefix`)
+takes a frame larger than the cap. -/
 theorem queue_exact_rejects_prefix_holds :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads →
-          QueueExact Buf.empty (keepsPrefix bufOffer owedLen) bufEnqueue bufAdvance owedLen
-            writeFrom reads := by
+        Pty.Delivers reads → QueueExact (Queue.keepsPrefix queue) reads := by
   intro h
   have refuses := (h (fun _ written => written) (fun _ => rfl) 0 [] ⟨#[0x61]⟩).2.1
   exact absurd (refuses.mpr (by decide +kernel)) (by decide +kernel)
 
-/-- An offer that refuses every frame (`refusesAll`) refuses one that fits. -/
+/-- A queue that refuses every frame (`Queue.refusesAll`) refuses one that fits. -/
 theorem queue_exact_rejects_refusing_holds :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads →
-          QueueExact Buf.empty refusesAll bufEnqueue bufAdvance owedLen writeFrom reads := by
+        Pty.Delivers reads → QueueExact (Queue.refusesAll queue) reads := by
   intro h
   have refuses := (h (fun _ written => written) (fun _ => rfl) 1 [] ⟨#[0x61]⟩).2.1
   exact absurd (refuses.mp rfl) (by decide +kernel)
 
-/-- An append that never cuts its client (`uncut`) keeps a queue past the cap. -/
+/-- A queue whose appends never cut their client (`Queue.uncut`) keeps a queue past the cap. -/
 theorem queue_exact_rejects_uncut_holds :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads →
-          QueueExact Buf.empty bufOffer (uncut bufEnqueue) bufAdvance owedLen writeFrom reads := by
+        Pty.Delivers reads → QueueExact (Queue.uncut queue) reads := by
   intro h
   have kept := (h (fun _ written => written) (fun _ => rfl) 0 [.offer ⟨#[0x61]⟩] .empty).2.2.2.2
   exact absurd kept (by decide +kernel)

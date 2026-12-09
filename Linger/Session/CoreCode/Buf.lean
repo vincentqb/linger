@@ -119,3 +119,20 @@ bounded by `reachableOut_bound`. -/
 abbrev ReachableOut (cap : Nat) : Buf → Prop := OutputReach Buf.empty bufEnqueue bufAdvance cap
 
 end Linger.Session.Buf
+
+namespace Linger.Session
+
+/-- **linger's queue**, the one the daemon keeps a session's input to its program and each
+client's output in, and the inventory an info answer: this module's byte queue, `Buf.Buf`, and
+its operations, each the function of its field's name. -/
+@[expose]
+def queue : Buf.Queue where
+  B := Buf.Buf
+  empty := Buf.Buf.empty
+  offer := Buf.bufOffer
+  enqueue := Buf.bufEnqueue
+  advance := Buf.bufAdvance
+  owed := Buf.owedLen
+  pending := Buf.writeFrom
+
+end Linger.Session

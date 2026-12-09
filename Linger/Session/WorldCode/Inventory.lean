@@ -2,7 +2,7 @@ module
 
 import Os.WorldCode
 public import Linger.Session.CoreCode
-import Linger.Session.CoreCode.Buf
+public import Linger.Session.CoreCode.Buf -- shake: keep (the compiler unfolds `queue.B` publicly)
 import Linger.Session.WorldCode.Client
 import Linger.Session.WorldCode.Paths
 import Linger.Session.WorldCode.Names
@@ -42,7 +42,7 @@ def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × S
   Client.sendMsg fd .info
   let deadline := stopAt.getD ((← monotonicMs) + 2000)
   let mut dec : Linger.Session.Wire.Decoder := {}
-  let mut acc : Linger.Session.Buf.Buf := .empty
+  let mut acc : Linger.Session.Buf.Buf := Linger.Session.queue.empty
   let mut go := true
   -- what the reader has read since the window passed
   let mut lateBytes := 0
@@ -77,7 +77,7 @@ def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × S
           match m with
           | .infoReply payload =>
             let (next, dropped) :=
-              Linger.Session.Buf.bufOffer infoReplyCap acc (ByteArray.mk payload.toArray)
+              Linger.Session.queue.offer infoReplyCap acc (ByteArray.mk payload.toArray)
             if dropped then
               throw (IO.userError "info reply exceeds the byte limit")
             acc := next
@@ -99,7 +99,7 @@ def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × S
     throw (IO.userError "no reply completed within the info deadline")
   let some txt :=
     String.fromUTF8?
-      (Linger.Session.Buf.writeFrom acc) | throw (IO.userError "invalid UTF-8 in info reply")
+      (Linger.Session.queue.pending acc) | throw (IO.userError "invalid UTF-8 in info reply")
   let fields ←
     (txt.splitOn "\n").filter (· != "") |>.mapM fun line =>
         match line.splitOn "\t" with

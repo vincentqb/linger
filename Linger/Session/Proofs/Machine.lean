@@ -2325,26 +2325,25 @@ theorem kept_reach (ops : List Op) :
 program that reads as the kernel delivers, every history hands the kernel bytes that, followed by
 those the queue holds, are the input it accepted, as the program reads them too, and the queue
 refuses a frame exactly when holding it would pass the cap. -/
-theorem QueueExact.input_exact {owed : B → Nat} {reads : Pty.Mode → ByteArray → ByteArray}
-    (h : QueueExact empty offer enqueue advance owed pending reads) (delivers : Pty.Delivers reads)
-    {accepted written : ByteArray} {b : B}
-    (life : InputLife empty offer advance pending cap accepted written b) :
-    written ++ pending b = accepted ∧
-      reads .raw written ++ pending b = accepted ∧
-      ∀ more, (offer cap b more).2 = true ↔ cap < owed b + more.size := by
+theorem QueueExact.input_exact {Q : Queue} {reads : Pty.Mode → ByteArray → ByteArray}
+    (h : QueueExact Q reads) (delivers : Pty.Delivers reads) {accepted written : ByteArray}
+    {b : Q.B} (life : InputLife Q.empty Q.offer Q.advance Q.pending cap accepted written b) :
+    written ++ Q.pending b = accepted ∧
+      reads .raw written ++ Q.pending b = accepted ∧
+      ∀ more, (Q.offer cap b more).2 = true ↔ cap < Q.owed b + more.size := by
   obtain ⟨ops, hops⟩ := life.runs
   have k := h cap ops
   rw [hops] at k
-  have exact : reads .raw written ++ pending b = accepted := (k .empty).1
+  have exact : reads .raw written ++ Q.pending b = accepted := (k .empty).1
   refine ⟨?_, exact, fun more => (k more).2.1⟩
   rwa [delivers written] at exact
 
 /-- **`reachableIn_bound`, which `queue_exact` replaced**: of any queue that meets `QueueExact`,
 every state its capped offers and flushes reach owes at most the cap. -/
-theorem QueueExact.reachable_bound {owed : B → Nat} {reads : Pty.Mode → ByteArray → ByteArray}
-    (h : QueueExact empty offer enqueue advance owed pending reads) {b : B}
-    (reached : InputReach empty offer advance cap b) : owed b ≤ cap := by
-  obtain ⟨ops, hops⟩ := reached.runs (pending := pending)
+theorem QueueExact.reachable_bound {Q : Queue} {reads : Pty.Mode → ByteArray → ByteArray}
+    (h : QueueExact Q reads) {b : Q.B} (reached : InputReach Q.empty Q.offer Q.advance cap b) :
+    Q.owed b ≤ cap := by
+  obtain ⟨ops, hops⟩ := reached.runs (pending := Q.pending)
   have bound := (h cap ops .empty).2.2.2.1
   rwa [hops] at bound
 

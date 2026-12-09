@@ -2678,47 +2678,69 @@ def kept {B : Type} (empty : B) (enqueue : Nat → B → ByteArray → B × Bool
         | .flush n => some (advance b n))
     (some empty)
 
-/-- **The program reads exactly the input its queue accepted** (`queue_exact`), of a pty-input
-queue and a client's output queue, which start `empty`, take capped offers (`offer`) and appends
-(`enqueue`), flush (`advance`), and owe (`owed`) and hold (`pending`) bytes, to a program that
-reads the bytes it is written as `reads` delivers them: after any operations under any cap, the
-bytes the queue handed the kernel, as a raw program reads them, followed by those it holds, are
-the input it accepted (`run`), so it accepts or refuses each frame whole; it refuses a frame
-exactly when holding it would pass the cap; it owes what it holds, never more than the cap; and an
-output queue the daemon keeps (`kept`) owes at most the cap. -/
+/-- **A byte queue**, as the daemon keeps a session's input to its program and each client's
+output: its states (`B`) and the empty one (`empty`), a capped offer (`offer`) and an append
+(`enqueue`) of a frame, each of which says whether the cap passed, a flush of the bytes written
+(`advance`), and the bytes it owes (`owed`) and holds (`pending`). -/
+structure Queue where
+  /-- The queue's states. -/
+  B : Type
+  /-- The empty queue. -/
+  empty : B
+  /-- The queue once a frame is offered under the cap, and whether it refused the frame. -/
+  offer : Nat → B → ByteArray → B × Bool
+  /-- The queue once a frame is appended under the cap, and whether it passed the cap. -/
+  enqueue : Nat → B → ByteArray → B × Bool
+  /-- The queue once the given number of bytes written are dropped. -/
+  advance : B → Nat → B
+  /-- How many bytes the queue owes. -/
+  owed : B → Nat
+  /-- The bytes the queue holds. -/
+  pending : B → ByteArray
+
+/-- **The program reads exactly the input its queue accepted** (`queue_exact`), of a queue (`Q`)
+that a session's input and a client's output are kept in, which starts `empty`, takes capped
+offers (`offer`) and appends (`enqueue`), flushes (`advance`), and owes (`owed`) and holds
+(`pending`) bytes, to a program that reads the bytes it is written as `reads` delivers them: after
+any operations under any cap, the bytes the queue handed the kernel, as a raw program reads them,
+followed by those it holds, are the input it accepted (`run`), so it accepts or refuses each frame
+whole; it refuses a frame exactly when holding it would pass the cap; it owes what it holds, never
+more than the cap; and an output queue the daemon keeps (`kept`) owes at most the cap. -/
 @[expose, reducible]
-def QueueExact {B : Type} (empty : B) (offer enqueue : Nat → B → ByteArray → B × Bool)
-    (advance : B → Nat → B) (owed : B → Nat) (pending : B → ByteArray)
-    (reads : Pty.Mode → ByteArray → ByteArray) : Prop :=
+def QueueExact (Q : Queue) (reads : Pty.Mode → ByteArray → ByteArray) : Prop :=
   ∀ (cap : Nat) (ops : List Op) (frame : ByteArray),
-    reads .raw (run empty offer advance pending cap ops).2.2 ++
-          pending (run empty offer advance pending cap ops).1 =
-        (run empty offer advance pending cap ops).2.1 ∧
-      ((offer cap (run empty offer advance pending cap ops).1 frame).2 = true ↔
-        cap < owed (run empty offer advance pending cap ops).1 + frame.size) ∧
-      owed (run empty offer advance pending cap ops).1 =
-        (pending (run empty offer advance pending cap ops).1).size ∧
-      owed (run empty offer advance pending cap ops).1 ≤ cap ∧
-      (kept empty enqueue advance cap ops).all (owed · ≤ cap) = true
+    reads .raw (run Q.empty Q.offer Q.advance Q.pending cap ops).2.2 ++
+          Q.pending (run Q.empty Q.offer Q.advance Q.pending cap ops).1 =
+        (run Q.empty Q.offer Q.advance Q.pending cap ops).2.1 ∧
+      ((Q.offer cap (run Q.empty Q.offer Q.advance Q.pending cap ops).1 frame).2 = true ↔
+        cap < Q.owed (run Q.empty Q.offer Q.advance Q.pending cap ops).1 + frame.size) ∧
+      Q.owed (run Q.empty Q.offer Q.advance Q.pending cap ops).1 =
+        (Q.pending (run Q.empty Q.offer Q.advance Q.pending cap ops).1).size ∧
+      Q.owed (run Q.empty Q.offer Q.advance Q.pending cap ops).1 ≤ cap ∧
+      (kept Q.empty Q.enqueue Q.advance cap ops).all (Q.owed · ≤ cap) = true
 
-/-- A wrong offer: `offer` of only the part of a frame that fits under the cap, given what the
-queue owes (`owed`), as a queue that cut a paste short would. The headline that the program reads
-exactly the input its queue accepted is shown to reject it. -/
-@[expose]
-def keepsPrefix {B : Type} (offer : Nat → B → ByteArray → B × Bool) (owed : B → Nat) (cap : Nat)
-    (b : B) (frame : ByteArray) : B × Bool := offer cap b (frame.extract 0 (cap - owed b))
+namespace Queue
 
-/-- A wrong offer, which refuses every frame. The headline that the program reads exactly the
+/-- A wrong queue: `Q`, offering only the part of a frame that fits under the cap, given what it
+owes, as a queue that cut a paste short would. The headline that the program reads exactly the
 input its queue accepted is shown to reject it. -/
 @[expose]
-def refusesAll {B : Type} (_ : Nat) (b : B) (_ : ByteArray) : B × Bool := (b, true)
+def keepsPrefix (Q : Queue) : Queue :=
+  { Q with offer := fun cap b frame => Q.offer cap b (frame.extract 0 (cap - Q.owed b)) }
 
-/-- A wrong append: `enqueue`, which never reports the cap passed, as a queue that never cut a
-slow client would. The headline that the program reads exactly the input its queue accepted is
-shown to reject it. -/
+/-- A wrong queue: `Q`, refusing every frame it is offered. The headline that the program reads
+exactly the input its queue accepted is shown to reject it. -/
 @[expose]
-def uncut {B : Type} (enqueue : Nat → B → ByteArray → B × Bool) (cap : Nat) (b : B)
-    (frame : ByteArray) : B × Bool := ((enqueue cap b frame).1, false)
+def refusesAll (Q : Queue) : Queue := { Q with offer := fun _ b _ => (b, true) }
+
+/-- A wrong queue: `Q`, whose appends never report the cap passed, as a queue that never cut a slow
+client would. The headline that the program reads exactly the input its queue accepted is shown
+to reject it. -/
+@[expose]
+def uncut (Q : Queue) : Queue :=
+  { Q with enqueue := fun cap b frame => ((Q.enqueue cap b frame).1, false) }
+
+end Queue
 
 end Linger.Session.Buf
 
