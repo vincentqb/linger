@@ -4,6 +4,7 @@ public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec
 public import Linger.Display.CoreSpec
 public import Linger.Import.CoreSpec
+public import Linger.Selector.CoreSpec
 public import ExactJSON.Value
 public import ExactJSONRPC.Spec
 
@@ -20,7 +21,8 @@ name's locks and which wait on a party outside linger, what a resume restores an
 costs a session, and what a daemon's `info` answer says that decides whether an attach hands the
 daemon over to the attaching binary. What a command
 answers is the operating system's vocabulary, `Linger.Os.Answer`, which the selector answers in
-too. -/
+too. It also states what every exit status and variable linger reads means, and that what linger
+writes to a terminal is clean text. -/
 
 namespace Linger.App.Entry
 
@@ -3616,3 +3618,73 @@ def Standard (code : Os.Answer → UInt32) (failureStatus : Session.Spawn.Failur
     remotesFile = Os.Env.remotesOf ∧ resumeDir = Os.Env.resumeOf
 
 end Linger.App.Signals
+
+namespace Linger.App
+
+/-! ## What linger writes to a terminal -/
+
+/-- **Everything linger writes to a terminal is clean text** (`Display.Clean`), given how a
+listing lays out a row and prints its rows, the records `serve` and `ls --porcelain` give, and a
+notification; how a session boots, loads a handoff and steps, and what its `info` replies say; how
+the chooser steps on a key, enters with its first listing, lists its rows again and paints them,
+and the sequences with which it takes the terminal and gives it back; and how the terminal toolkit
+writes a title, a title's update, a screen's text, its history and the sequence that leaves it: a
+row's text is printable (`Display.Printable`), and a listing and a notification are clean; each key
+and field of a record is printable, so of the characters JSON escapes it holds only the line and
+paragraph separators; at every state a daemon runs, its `info` reply is the UTF-8 of tabs,
+newlines and printable characters; at every state a chooser holds (`Selector.Picker.Reached`),
+each frame and each of its rows is clean, and so is an update to clean rows; and so are the
+chooser's two sequences, titles and their updates, a screen's text, its history and the leave
+sequence. -/
+@[expose, reducible]
+def WritesClean {V S W F : Type}
+    (rowText : Option Nat → Display.Listing.Layout → List (String × String) → List Char)
+    (terminalListing : Bool → Option Nat → List (List (String × String)) → List UInt8)
+    (records : List (List (String × String)) → List Serve.Record)
+    (notification : String → String → List UInt8)
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Session.Event → S × List F)
+    (infoText : S → List UInt8)
+    (pick : Selector.Picker.State → Selector.Key → Selector.Picker.Outcome)
+    (enter :
+      Selector.Picker.State →
+        List String → Option String → List String → List (String × String) → Selector.Picker.State)
+    (relist :
+      Selector.Picker.State → Bool → List String → List (String × String) → Selector.Picker.State)
+    (frame :
+      Selector.Picker.State →
+        Selector.Picker.Snapshot →
+        (String → Display.Status.Status) → Bool → Bool → Bool → Option Nat → Nat → Nat → List UInt8)
+    (frameRows :
+      Selector.Picker.State →
+        Selector.Picker.Snapshot →
+        (String → Display.Status.Status) →
+        Bool → Bool → Bool → Option Nat → Nat → Nat → List (List UInt8))
+    (update : List (List UInt8) → List (List UInt8) → List UInt8) (enterAnsi exitAnsi : List UInt8)
+    (titleAnsi : String → List UInt8) (titleUpdate : V → String → List UInt8)
+    (screenText history : V → List UInt8) (leaveAnsi : List UInt8) : Prop :=
+  (∀ width layout info, ∀ c ∈ rowText width layout info, Display.Printable c) ∧
+    (∀ withColor width rows, Display.Clean (terminalListing withColor width rows)) ∧
+    (∀ rows record (key : String) (field : Display.Listing.Field),
+      record ∈ records rows →
+        record[key]? = some field → ∀ c ∈ key.toList ++ field.render.toList, Display.Printable c) ∧
+    (∀ name notice, Display.Clean (notification name notice)) ∧
+    (∀ (o : Session.Origin V) pre s,
+      Session.reach boot load step o pre = some s →
+        ∃ cs : List Char,
+          infoText s = cs.flatMap String.utf8EncodeChar ∧
+            ∀ c ∈ cs, c = '\t' ∨ c = '\n' ∨ Display.Printable c) ∧
+    Selector.Picker.Reached pick enter relist
+      (fun s =>
+        ∀ snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
+          Display.Clean (frame s snapshot statusOf loaded withColor savedTmux remoteAge cols rows) ∧
+            ∀ row ∈ frameRows s snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
+              Display.Clean row) ∧
+    (∀ before after, (∀ row ∈ after, Display.Clean row) → Display.Clean (update before after)) ∧
+    Display.Clean enterAnsi ∧
+    Display.Clean exitAnsi ∧
+    (∀ title, Display.Clean (titleAnsi title)) ∧
+    (∀ v title, Display.Clean (titleUpdate v title)) ∧
+    (∀ v, Display.Clean (screenText v)) ∧ (∀ v, Display.Clean (history v)) ∧ Display.Clean leaveAnsi
+
+end Linger.App

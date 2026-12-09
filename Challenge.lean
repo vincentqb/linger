@@ -1365,26 +1365,6 @@ theorem rowText_fits_rejects_overflow :
                   (4 + (((info.lookup "name").getD "").toList.map Terminal.Vt.charWidth).sum) := by
   sorry
 
-theorem rowText_clean (width : Option Nat) (layout : Listing.Layout)
-    (info : List (String × String)) :
-    ∀ c ∈ Listing.rowText width layout info, Display.Printable c := by sorry
-
-@[kills rowText_clean]
-theorem rowText_clean_rejects_escape :
-    ¬∀ (width : Option Nat) (layout : Listing.Layout) (info : List (String × String)),
-        ∀
-          c ∈
-            (fun (_ : Option Nat) (_ : Listing.Layout) (_ : List (String × String)) => ['\x1b'])
-              width layout info,
-          Display.Printable c := by
-  sorry
-
-@[witness rowText_clean]
-theorem rowText_clean_applies :
-    ∃ (width : Option Nat) (layout : Display.Listing.Layout) (info : List (String × String)) (c :
-      Char), c ∈ Display.Listing.rowText width layout info := by
-  sorry
-
 theorem columns_aligned (layout : Listing.Layout) (info : List (String × String)) :
     (∃ blanks : List Char,
         (∀ c ∈ blanks, c = ' ') ∧
@@ -1857,31 +1837,6 @@ theorem porcelain_records_rejects_tsv :
                   (row.map fun field =>
                     (field.1.map Terminal.Render.textChar, field.2.map Terminal.Render.textChar))) ∧
           Listing.tsv rows = ExactJSON.encodeLines (App.Serve.records rows).toArray := by
-  sorry
-
-theorem records_clean (rows : List (List (String × String))) (record : Serve.Record) (key : String)
-    (field : Listing.Field) (listed : record ∈ App.Serve.records rows)
-    (held : record[key]? = some field) :
-    ∀ c ∈ key.toList ++ field.render.toList,
-      Display.Printable c ∧ (ExactJSON.mustEscape c = true → c = '\u2028' ∨ c = '\u2029') := by
-  sorry
-
-@[kills records_clean]
-theorem records_clean_rejects_raw :
-    ¬∀ (rows : List (List (String × String))) (record : Serve.Record) (key : String)
-        (field : Listing.Field),
-        record ∈
-            (fun (rows : List (List (String × String))) => rows.map Listing.Record.ofRow) rows →
-          record[key]? = some field →
-          ∀ c ∈ key.toList ++ field.render.toList,
-            Display.Printable c ∧
-              (ExactJSON.mustEscape c = true → c = '\u2028' ∨ c = '\u2029') := by
-  sorry
-
-@[witness records_clean]
-theorem records_clean_applies :
-    ∃ (rows : List (List (String × String))) (record : App.Serve.Record) (_ : String) (_ :
-      Display.Listing.Field), record ∈ App.Serve.records rows := by
   sorry
 
 theorem chooser_same_list (rows : List (List (String × String)))
@@ -3650,79 +3605,58 @@ theorem resume_restores_rejects_blank :
           (⟨Vt.Vt.init 1 1, "", []⟩ : Checkpoint.Ckpt Vt.Vt)) := by
   sorry
 
-theorem infoText_text (s : State) :
-    ∃ cs : List Char,
-      Session.infoText s = cs.flatMap String.utf8EncodeChar ∧
-        ∀ c ∈ cs,
-          c = '\t' ∨
-            c = '\n' ∨ (0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F ∧ ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)) := by
-  sorry
-
-@[kills infoText_text]
-theorem infoText_text_rejects_escape :
-    ¬∀ (s : State),
-        ∃ cs : List Char,
-          (fun (_ : State) => ([0x1B] : List UInt8)) s = cs.flatMap String.utf8EncodeChar ∧
-            ∀ c ∈ cs,
-              c = '\t' ∨
-                c = '\n' ∨
-                (0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F ∧ ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)) := by
-  sorry
-
 theorem writes_clean :
-    (∀ withColor width rows, Display.Clean (Display.Listing.terminalListing withColor width rows)) ∧
-      (∀ state snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
-        Display.Clean
-          (Selector.Picker.frame state snapshot statusOf loaded withColor savedTmux remoteAge cols
-            rows)) ∧
-      (∀ state snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
-        ∀
-          row ∈
-            Selector.Picker.frameRows state snapshot statusOf loaded withColor savedTmux remoteAge
-              cols rows,
-          Display.Clean row) ∧
-      (∀ before after : List (List UInt8),
-        (∀ row ∈ after, Display.Clean row) → Display.Clean (Selector.Picker.update before after)) ∧
-      Display.Clean Selector.Picker.enterAnsi ∧
-      Display.Clean Selector.Picker.exitAnsi ∧
-      (∀ title, Display.Clean (Terminal.Title.ansi title)) ∧
-      (∀ v title, Display.Clean (Terminal.Title.update v title)) ∧
-      (∀ v, Display.Clean (Terminal.Render.screenText v)) ∧
-      (∀ v, Display.Clean (Terminal.Render.history v)) ∧
-      (∀ s, Display.Clean (Session.infoText s)) ∧
-      (∀ name notice, Display.Clean (Display.Alert.notification name notice)) ∧
-      Display.Clean Terminal.Render.leaveAnsi := by
+    App.WritesClean Listing.rowText Listing.terminalListing App.Serve.records Alert.notification
+      State.boot Handoff.load Session.step Session.infoText Selector.Picker.step
+      Selector.Picker.enter Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
+      Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi Terminal.Title.ansi
+      Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+      Terminal.Render.leaveAnsi := by
+  sorry
+
+@[kills writes_clean]
+theorem writes_clean_rejects_escaped_row :
+    ¬App.WritesClean
+        (fun (_ : Option Nat) (_ : Listing.Layout) (_ : List (String × String)) => ['\x1b'])
+        Listing.terminalListing App.Serve.records Alert.notification State.boot Handoff.load
+        Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
+        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
+        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
+        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Terminal.Render.leaveAnsi := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_reset :
-    ¬((∀ withColor width rows,
-          Display.Clean
-            ((fun (_ : Bool) (_ : Option Nat) (_ : List (List (String × String))) =>
-                ([0x1B, 0x63] : List UInt8))
-              withColor width rows)) ∧
-        (∀ state snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
-          Display.Clean
-            (Selector.Picker.frame state snapshot statusOf loaded withColor savedTmux remoteAge cols
-              rows)) ∧
-        (∀ state snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
-          ∀
-            row ∈
-              Selector.Picker.frameRows state snapshot statusOf loaded withColor savedTmux remoteAge
-                cols rows,
-            Display.Clean row) ∧
-        (∀ before after : List (List UInt8),
-          (∀ row ∈ after, Display.Clean row) →
-            Display.Clean (Selector.Picker.update before after)) ∧
-        Display.Clean Selector.Picker.enterAnsi ∧
-        Display.Clean Selector.Picker.exitAnsi ∧
-        (∀ title, Display.Clean (Terminal.Title.ansi title)) ∧
-        (∀ v title, Display.Clean (Terminal.Title.update v title)) ∧
-        (∀ v, Display.Clean (Terminal.Render.screenText v)) ∧
-        (∀ v, Display.Clean (Terminal.Render.history v)) ∧
-        (∀ s, Display.Clean (Session.infoText s)) ∧
-        (∀ name notice, Display.Clean (Display.Alert.notification name notice)) ∧
-        Display.Clean Terminal.Render.leaveAnsi) := by
+    ¬App.WritesClean Listing.rowText
+        (fun (_ : Bool) (_ : Option Nat) (_ : List (List (String × String))) =>
+          ([0x1B, 0x63] : List UInt8))
+        App.Serve.records Alert.notification State.boot Handoff.load Session.step Session.infoText
+        Selector.Picker.step Selector.Picker.enter Selector.Picker.relist Selector.Picker.frame
+        Selector.Picker.frameRows Selector.Picker.update Selector.Picker.enterAnsi
+        Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+  sorry
+
+@[kills writes_clean]
+theorem writes_clean_rejects_raw :
+    ¬App.WritesClean Listing.rowText Listing.terminalListing
+        (fun (rows : List (List (String × String))) => rows.map Listing.Record.ofRow)
+        Alert.notification State.boot Handoff.load Session.step Session.infoText
+        Selector.Picker.step Selector.Picker.enter Selector.Picker.relist Selector.Picker.frame
+        Selector.Picker.frameRows Selector.Picker.update Selector.Picker.enterAnsi
+        Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+  sorry
+
+@[kills writes_clean]
+theorem writes_clean_rejects_escaped_info :
+    ¬App.WritesClean Listing.rowText Listing.terminalListing App.Serve.records Alert.notification
+        State.boot Handoff.load Session.step (fun (_ : State) => ([0x1B] : List UInt8))
+        Selector.Picker.step Selector.Picker.enter Selector.Picker.relist Selector.Picker.frame
+        Selector.Picker.frameRows Selector.Picker.update Selector.Picker.enterAnsi
+        Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
   sorry
 
 theorem signals_standard :

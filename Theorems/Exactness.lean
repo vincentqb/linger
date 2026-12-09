@@ -445,34 +445,6 @@ theorem porcelain_records_rejects_tsv :
     String.toList_append, List.head?_append, opens, Option.some_or] at same
   simp [Listing.tsv] at same
 
-theorem records_clean (rows : List (List (String × String))) (record : App.Serve.Record)
-    (key : String) (field : Listing.Field) (listed : record ∈ App.Serve.records rows)
-    (held : record[key]? = some field) :
-    ∀ c ∈ key.toList ++ field.render.toList,
-      Display.Printable c ∧ (ExactJSON.mustEscape c = true → c = '\u2028' ∨ c = '\u2029') :=
-  Linger.Display.Listing.records_clean rows record key field listed held
-
-theorem records_clean_rejects_raw :
-    ¬∀ (rows : List (List (String × String))) (record : App.Serve.Record) (key : String)
-        (field : Listing.Field),
-        record ∈
-            (fun (rows : List (List (String × String))) => rows.map Listing.Record.ofRow) rows →
-          record[key]? = some field →
-          ∀ c ∈ key.toList ++ field.render.toList,
-            Display.Printable c ∧
-              (ExactJSON.mustEscape c = true → c = '\u2028' ∨ c = '\u2029') := by
-  intro h
-  -- a name with an escape character would reach the encoder as the escape it is
-  have :=
-    h [[("name", "\x1b")]] (Listing.Record.ofRow [("name", "\x1b")]) "name" (.text "\x1b") (by simp)
-      (Linger.Display.Listing.ofRow_head "name" "\x1b" (.text "\x1b") []
-        (by simp [Listing.Field.of, Listing.flagKeys, Listing.countKeys]))
-      '\x1b' (by simp [Listing.Field.render])
-  exact
-    absurd this.1
-      (by
-        simp only [Display.Printable]; decide)
-
 theorem chooser_same_list (rows : List (List (String × String)))
     (named :
       ∀ record ∈ App.Serve.records rows, Remote.targetValid (App.Serve.Record.key record) = true)

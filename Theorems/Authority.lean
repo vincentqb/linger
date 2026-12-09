@@ -1117,22 +1117,6 @@ theorem rowText_fits_rejects_overflow :
   have := (h (some 0) {} []).2 0 rfl
   exact absurd this (by decide)
 
-theorem rowText_clean (width : Option Nat) (layout : Listing.Layout)
-    (info : List (String × String)) :
-    ∀ c ∈ Listing.rowText width layout info, Display.Printable c :=
-  Listing.rowText_printable width layout info
-
-theorem rowText_clean_rejects_escape :
-    ¬∀ (width : Option Nat) (layout : Listing.Layout) (info : List (String × String)),
-        ∀
-          c ∈
-            (fun (_ : Option Nat) (_ : Listing.Layout) (_ : List (String × String)) => ['\x1b'])
-              width layout info,
-          Display.Printable c := by
-  intro h
-  have := h none {} [] '\x1b' (by simp)
-  simp [Display.Printable] at this
-
 theorem columns_aligned (layout : Listing.Layout) (info : List (String × String)) :
     (∃ blanks : List Char,
         (∀ c ∈ blanks, c = ' ') ∧

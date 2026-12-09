@@ -7,8 +7,8 @@ public section
 /-! # What selector headlines are stated in
 
 The actions the selector takes, the state of one selection visit, the listing it shows, what one
-action leads to and what keys pressed in order lead to, the moves a wrong transition clamps, and
-the events its listings follow: which of them query remote hosts. -/
+action leads to and what keys pressed in order lead to, the moves a wrong transition clamps, the
+events its listings follow: which of them query remote hosts, and the states a visit reaches. -/
 
 namespace Linger.Selector
 
@@ -131,5 +131,52 @@ it runs prints. -/
 @[expose]
 def ownList (_ : String) : Except String Snapshot :=
   .ok { candidates := ["mine"], records := [[("name", "mine")]] }
+
+/-- What a chooser visit does to its state: a key it reads, the listing it enters with, or a later
+listing, which lists its rows again. -/
+inductive Op where
+  /-- The chooser read a key that requests this action. -/
+  | key (key : Key)
+  /-- The visit's first listing gave the targets `ordered`, as a view sorts them, and their
+  descriptions, to a visit that returns from a view that showed `shown`, to `focus`. -/
+  |
+  enter (shown : List String) (focus : Option String) (ordered : List String)
+    (descriptions : List (String × String))
+  /-- A later listing gave the targets `ordered`, as a view sorts them, and their descriptions,
+  sorted again when `resort` asks for it, as on the refresh key. -/
+  | relist (resort : Bool) (ordered : List String) (descriptions : List (String × String))
+
+/-- The state a visit opens in, before its first listing: no rows, an empty query and the cursor on
+the first row, offering creation when the visit allows it. -/
+@[expose]
+def opening (allowCreate : Bool) : State := { candidates := [], allowCreate }
+
+/-- The outcome of a visit's operations `ops`, in order, from `s`: each key as `step` decides it in
+the state the operation before it left, a key that ends the visit ending it, and each listing as
+`enter` or `relist` takes it. -/
+@[expose]
+def visit (step : State → Key → Outcome)
+    (enter : State → List String → Option String → List String → List (String × String) → State)
+    (relist : State → Bool → List String → List (String × String) → State) (s : State) :
+    List Op → Outcome
+  | [] => .stay s
+  | .key key :: ops =>
+    match step s key with
+    | .stay next => visit step enter relist next ops
+    | outcome => outcome
+  | .enter shown focus ordered descriptions :: ops =>
+    visit step enter relist (enter s shown focus ordered descriptions) ops
+  | .relist resort ordered descriptions :: ops =>
+    visit step enter relist (relist s resort ordered descriptions) ops
+
+/-- **The states a chooser holds**: `p` holds of every state a visit reaches from the state it
+opens in, whatever keys it reads and listings it takes, given how it steps on a key, enters with
+its first listing and lists its rows again. A visit opens in `opening`, then takes each key and
+listing in turn until a key ends it, so every state it holds is one of these. -/
+@[expose]
+def Reached (step : State → Key → Outcome)
+    (enter : State → List String → Option String → List String → List (String × String) → State)
+    (relist : State → Bool → List String → List (String × String) → State) (p : State → Prop) :
+    Prop := ∀ allowCreate ops s, visit step enter relist (opening allowCreate) ops = .stay s → p s
 
 end Linger.Selector.Picker

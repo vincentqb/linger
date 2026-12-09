@@ -1,6 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
+public import Linger.App.CoreCode.Serve
 public import Linger.Display.CoreCode.Alert
 public import Linger.Display.CoreCode.Listing
 public import Linger.Selector.CoreCode.Picker
@@ -8,6 +9,7 @@ public import Linger.Os.CoreCode.Answer
 public import Linger.Os.CoreCode.Env
 public import Linger.Session.CoreCode.Start
 public import Linger.Session.CoreCode
+public import Linger.Session.CoreCode.Handoff
 public import Linger.Session.CoreSpec
 public import Terminal.CoreCode.Render
 public import Terminal.CoreCode.Replay
@@ -23,7 +25,9 @@ import all Linger.App.Proofs.Serve
 import all Linger.App.Proofs.Screen
 import all Linger.App.Proofs.Wait
 import all Linger.App.Proofs.Signals
+import all Linger.App.Proofs.Clean
 import Linger.Display.Proofs.Clean
+import Linger.Display.Proofs.Record
 import all Linger.App.Proofs.Fields
 import all Linger.App.Proofs.Owned
 import all Linger.Display.Proofs.Alert
@@ -77,27 +81,71 @@ namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
 
-theorem infoText_text (s : State) :
-    ∃ cs : List Char,
-      Session.infoText s = cs.flatMap String.utf8EncodeChar ∧
-        ∀ c ∈ cs,
-          c = '\t' ∨
-            c = '\n' ∨ (0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F ∧ ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)) := by
-  obtain ⟨cs, text, safe⟩ := Session.infoText_text s
-  refine ⟨cs, ?_, safe⟩
-  rw [text]
-  exact congrArg (cs.flatMap ·) (funext Render.utf8_eq_utf8EncodeChar)
+theorem writes_clean :
+    App.WritesClean Listing.rowText Listing.terminalListing App.Serve.records Alert.notification
+      State.boot Handoff.load Session.step Session.infoText Selector.Picker.step
+      Selector.Picker.enter Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
+      Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi Terminal.Title.ansi
+      Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+      Terminal.Render.leaveAnsi := App.writes_clean_holds
 
-theorem infoText_text_rejects_escape :
-    ¬∀ (s : State),
-        ∃ cs : List Char,
-          (fun (_ : State) => ([0x1B] : List UInt8)) s = cs.flatMap String.utf8EncodeChar ∧
-            ∀ c ∈ cs,
-              c = '\t' ∨
-                c = '\n' ∨
-                (0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F ∧ ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)) := by
+theorem writes_clean_rejects_escaped_row :
+    ¬App.WritesClean
+        (fun (_ : Option Nat) (_ : Listing.Layout) (_ : List (String × String)) => ['\x1b'])
+        Listing.terminalListing App.Serve.records Alert.notification State.boot Handoff.load
+        Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
+        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
+        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
+        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Terminal.Render.leaveAnsi := by
   intro h
-  obtain ⟨cs, text, safe⟩ := h (State.boot (Vt.Vt.init 1 1) [] [])
+  have := h.1 none {} [] '\x1b' (by simp)
+  simp [Display.Printable] at this
+
+theorem writes_clean_rejects_reset :
+    ¬App.WritesClean Listing.rowText
+        (fun (_ : Bool) (_ : Option Nat) (_ : List (List (String × String))) =>
+          ([0x1B, 0x63] : List UInt8))
+        App.Serve.records Alert.notification State.boot Handoff.load Session.step
+        Session.infoText Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        Selector.Picker.enterAnsi Selector.Picker.exitAnsi Terminal.Title.ansi
+        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Terminal.Render.leaveAnsi :=
+  fun h => Display.not_clean_reset (h.2.1 true none [])
+
+theorem writes_clean_rejects_raw :
+    ¬App.WritesClean Listing.rowText Listing.terminalListing
+        (fun (rows : List (List (String × String))) => rows.map Listing.Record.ofRow)
+        Alert.notification State.boot Handoff.load Session.step Session.infoText
+        Selector.Picker.step Selector.Picker.enter Selector.Picker.relist Selector.Picker.frame
+        Selector.Picker.frameRows Selector.Picker.update Selector.Picker.enterAnsi
+        Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+  intro h
+  -- a name with an escape character would reach the encoder as the escape it is
+  have :=
+    h.2.2.1 [[("name", "\x1b")]] (Listing.Record.ofRow [("name", "\x1b")]) "name" (.text "\x1b")
+      (by simp)
+      (Linger.Display.Listing.ofRow_head "name" "\x1b" (.text "\x1b") []
+        (by simp [Listing.Field.of, Listing.flagKeys, Listing.countKeys]))
+      '\x1b' (by simp [Listing.Field.render])
+  exact
+    absurd this
+      (by
+        simp only [Display.Printable]; decide)
+
+theorem writes_clean_rejects_escaped_info :
+    ¬App.WritesClean Listing.rowText Listing.terminalListing App.Serve.records Alert.notification
+        State.boot Handoff.load Session.step (fun (_ : State) => ([0x1B] : List UInt8))
+        Selector.Picker.step Selector.Picker.enter Selector.Picker.relist Selector.Picker.frame
+        Selector.Picker.frameRows Selector.Picker.update Selector.Picker.enterAnsi
+        Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+  intro h
+  -- the state a session boots in, before any event, is one a daemon runs
+  obtain ⟨cs, text, safe⟩ :=
+    h.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl
   have escape : (0x1B : UInt8) ∈ cs.flatMap String.utf8EncodeChar := by
     rw [← text]
     exact List.mem_singleton_self _
@@ -111,72 +159,6 @@ theorem infoText_text_rejects_escape :
     decide
   · rw [← Render.utf8_eq_utf8EncodeChar] at byte
     exact absurd (Render.utf8_no_ctl c printable notDel _ byte).1 (by decide)
-
-theorem writes_clean :
-    (∀ withColor width rows, Display.Clean (Display.Listing.terminalListing withColor width rows)) ∧
-      (∀ state snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
-        Display.Clean
-          (Selector.Picker.frame state snapshot statusOf loaded withColor savedTmux remoteAge cols
-            rows)) ∧
-      (∀ state snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
-        ∀
-          row ∈
-            Selector.Picker.frameRows state snapshot statusOf loaded withColor savedTmux remoteAge
-              cols rows,
-          Display.Clean row) ∧
-      (∀ before after : List (List UInt8),
-        (∀ row ∈ after, Display.Clean row) → Display.Clean (Selector.Picker.update before after)) ∧
-      Display.Clean Selector.Picker.enterAnsi ∧
-      Display.Clean Selector.Picker.exitAnsi ∧
-      (∀ title, Display.Clean (Terminal.Title.ansi title)) ∧
-      (∀ v title, Display.Clean (Terminal.Title.update v title)) ∧
-      (∀ v, Display.Clean (Terminal.Render.screenText v)) ∧
-      (∀ v, Display.Clean (Terminal.Render.history v)) ∧
-      (∀ s, Display.Clean (Session.infoText s)) ∧
-      (∀ name notice, Display.Clean (Display.Alert.notification name notice)) ∧
-      Display.Clean Terminal.Render.leaveAnsi := by
-  have info (s : State) : Display.Clean (Session.infoText s) := by
-    obtain ⟨cs, text, safe⟩ := infoText_text s
-    rw [text]
-    exact
-      Display.clean_text fun c hc =>
-        (safe c hc).elim (fun tab => .inr (.inr tab)) fun rest =>
-          rest.elim (fun newline => .inr (.inl newline)) .inl
-  exact
-    ⟨Display.terminalListing_clean, Selector.Picker.frame_clean, Selector.Picker.frameRows_clean,
-      Selector.Picker.update_clean, Selector.Picker.enterAnsi_clean, Selector.Picker.exitAnsi_clean,
-      Display.title_ansi_clean, Display.title_update_clean, Display.screenText_clean,
-      Display.history_clean, info, Display.Alert.notification_clean, Display.leaveAnsi_clean⟩
-
-theorem writes_clean_rejects_reset :
-    ¬((∀ withColor width rows,
-          Display.Clean
-            ((fun (_ : Bool) (_ : Option Nat) (_ : List (List (String × String))) =>
-                ([0x1B, 0x63] : List UInt8))
-              withColor width rows)) ∧
-        (∀ state snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
-          Display.Clean
-            (Selector.Picker.frame state snapshot statusOf loaded withColor savedTmux remoteAge cols
-              rows)) ∧
-        (∀ state snapshot statusOf loaded withColor savedTmux remoteAge cols rows,
-          ∀
-            row ∈
-              Selector.Picker.frameRows state snapshot statusOf loaded withColor savedTmux remoteAge
-                cols rows,
-            Display.Clean row) ∧
-        (∀ before after : List (List UInt8),
-          (∀ row ∈ after, Display.Clean row) →
-            Display.Clean (Selector.Picker.update before after)) ∧
-        Display.Clean Selector.Picker.enterAnsi ∧
-        Display.Clean Selector.Picker.exitAnsi ∧
-        (∀ title, Display.Clean (Terminal.Title.ansi title)) ∧
-        (∀ v title, Display.Clean (Terminal.Title.update v title)) ∧
-        (∀ v, Display.Clean (Terminal.Render.screenText v)) ∧
-        (∀ v, Display.Clean (Terminal.Render.history v)) ∧
-        (∀ s, Display.Clean (Session.infoText s)) ∧
-        (∀ name notice, Display.Clean (Display.Alert.notification name notice)) ∧
-        Display.Clean Terminal.Render.leaveAnsi) :=
-  fun h => Display.not_clean_reset (h.1 true none [])
 
 theorem signals_standard :
     App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor Os.Env.shellOf

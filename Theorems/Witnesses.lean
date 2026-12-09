@@ -4,7 +4,6 @@ public import Linger.App.CoreCode.Api
 public import Linger.App.CoreCode.Entry
 public import Linger.App.CoreCode.Serve
 public import Linger.App.CoreCode.Codec
-public import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreCode.View
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Selector.CoreCode.Picker
@@ -118,10 +117,6 @@ theorem input_unrecorded_applies :
       Session.Typed Session.Wire.encode evs evs' :=
   ⟨.boot (Vt.Vt.init 1 1) [] [], [], [], by simp, .nil⟩
 
-theorem rowText_clean_applies :
-    ∃ (width : Option Nat) (layout : Display.Listing.Layout) (info : List (String × String)) (c :
-      Char), c ∈ Display.Listing.rowText width layout info := ⟨none, {}, [], '?', by decide⟩
-
 theorem picker_attach_listed_applies :
     ∃ (s : Selector.Picker.State) (key : Selector.Key) (target : String),
       Selector.Picker.step s key = Selector.Picker.Outcome.attach target :=
@@ -181,11 +176,6 @@ theorem version_one_source_applies :
     { capabilities? := none, clientInfo := { name := "leanvim", version? := none },
       protocolVersion := "1" },
     rfl⟩
-
-theorem records_clean_applies :
-    ∃ (rows : List (List (String × String))) (record : App.Serve.Record) (_ : String) (_ :
-      Display.Listing.Field), record ∈ App.Serve.records rows := by
-  exact ⟨[[("name", "a")]], _, "name", .text "a", List.mem_singleton_self _⟩
 
 theorem chooser_same_list_applies :
     ∃ (rows : List (List (String × String))) (_ :
