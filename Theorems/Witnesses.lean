@@ -5,7 +5,6 @@ public import Linger.App.CoreCode.Entry
 public import Linger.App.CoreCode.Serve
 public import Linger.App.CoreCode.Codec
 public import Linger.Display.CoreCode.View
-public import Linger.Import.CoreCode.Resurrect
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Claim
@@ -14,7 +13,6 @@ public import Linger.Session.CoreCode.Start
 public import Linger.Session.CoreCode.Wire
 public import Linger.Session.CoreSpec
 public import Linger.Session.WorldSpec
-public import Linger.Target.CoreCode.Remote
 public import Os.WorldSpec
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
@@ -153,15 +151,6 @@ theorem version_one_source_applies :
       protocolVersion := "1" },
     rfl⟩
 
-theorem chooser_same_list_applies :
-    ∃ (rows : List (List (String × String))) (_ :
-      ∀ (record : App.Serve.Record),
-        record ∈ App.Serve.records rows →
-          Target.Remote.targetValid (App.Serve.Record.key record) = true),
-      (List.map App.Serve.Record.key (App.Serve.records rows)).Nodup :=
-  ⟨[], by simp [App.Serve.records, Linger.Display.Listing.records], by
-    simp [App.Serve.records, Linger.Display.Listing.records]⟩
-
 theorem history_log_exact_applies :
     ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : App.Serve.Log App.Serve.Line)
       (_ : App.Serve.Log App.Serve.Line) (_ : App.Serve.Screen),
@@ -174,14 +163,6 @@ theorem serve_attach_exact_applies :
       List UInt8) (_ : List UInt8) (_ : List UInt8) (_ : App.Api.Found) (_ : App.Serve.Log String),
       s.phase = App.Serve.Phase.ready version :=
   ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", .integer 1, {}, [], [], [], .done, {}, rfl⟩
-
-theorem dismiss_hides_applies :
-    ∃ (records : Session.Records) (later : Session.Records) (pane : Import.Resurrect.Pane) (_ :
-      List Import.Resurrect.Pane),
-      ∀ (name : String),
-        name ∈ (Import.Resurrect.dismiss records pane.name).endings → name ∈ later.endings :=
-  ⟨⟨[], [], [], [], [], []⟩, Import.Resurrect.dismiss ⟨[], [], [], [], [], []⟩ "a",
-    { name := "a", dir := "", line := 0 }, [], fun _ member => member⟩
 
 theorem start_runs_applies :
     ∃ (inherited : String → Option String) (start :

@@ -423,30 +423,6 @@ theorem rowStatus_saved_rejects_unknown :
   intro h
   exact absurd (h 0 default).1 (by simp [Status.Is, Status.Attention.Is])
 
-theorem row_pair (layout : Listing.Layout) (info : List (String × String)) :
-    (∀ a s, ∃ o, Status.classify o = { attention := a, state := s }) ∧
-      (Listing.columns layout info).take 2 =
-        [[Status.mark (Status.ofAttentionName ((info.lookup "attention").getD "")), ' '],
-          [Status.icon (Status.ofName ((info.lookup "status").getD "")), ' ']] :=
-  ⟨fun a s => Status.reachable a s, rfl⟩
-
-theorem row_pair_rejects_single :
-    ¬∀ (layout : Listing.Layout) (info : List (String × String)),
-        (∀ a s, ∃ o, Status.single Status.classify o = { attention := a, state := s }) ∧
-          (Listing.columns layout info).take 2 =
-            [[Status.mark (Status.ofAttentionName ((info.lookup "attention").getD "")), ' '],
-              [Status.icon (Status.ofName ((info.lookup "status").getD "")), ' ']] := by
-  intro h
-  obtain ⟨o, ho⟩ := (h {} []).1 .asked .working
-  simp only [Status.single] at ho
-  split at ho
-  · split at ho
-    · simp at ho
-    · split at ho
-      · simp_all
-      · simp at ho
-  · simp at ho
-
 theorem attention_independent (o o' : Status.Obs) (asks : o.asks = o'.asks)
     (unseen : o.unseen = o'.unseen) :
     (Status.classify o).attention = (Status.classify o').attention :=

@@ -1209,63 +1209,121 @@ theorem input_unrecorded_applies :
       Session.Typed Session.Wire.encode evs evs' := by
   sorry
 
-theorem rowFields_name (socketName : String) (info : List (String × String)) :
-    (Listing.rowFields socketName info).lookup "name" = some socketName := by sorry
-
-@[kills rowFields_name]
-theorem rowFields_name_rejects_reply :
-    ¬∀ (socketName : String) (info : List (String × String)),
-        ((fun (_ : String) (info : List (String × String)) => info) socketName info).lookup "name" =
-          some socketName := by
+theorem listing_exact :
+    App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
+      Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
+      Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
+      ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
+      Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
   sorry
 
-theorem rowText_sources (width : Option Nat) (layout : Listing.Layout)
-    (info info' : List (String × String))
-    (h : ∀ key ∈ Listing.sources, info.lookup key = info'.lookup key) :
-    Listing.rowText width layout info = Listing.rowText width layout info' := by sorry
-
-@[kills rowText_sources]
-theorem rowText_sources_rejects_every_field :
-    ¬∀ (width : Option Nat) (layout : Listing.Layout) (info info' : List (String × String)),
-        (∀ key ∈ Listing.sources, info.lookup key = info'.lookup key) →
-          (fun (_ : Option Nat) (_ : Listing.Layout) (info : List (String × String)) =>
-                info.flatMap fun kv => kv.2.toList)
-              width layout info =
-            (fun (_ : Option Nat) (_ : Listing.Layout) (info : List (String × String)) =>
-                info.flatMap fun kv => kv.2.toList)
-              width layout info' := by
+@[kills listing_exact]
+theorem listing_exact_rejects_reply :
+    ¬App.ListingExact (fun (_ : String) (info : List (String × String)) => info) Listing.rowText
+        Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
+        Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
+        App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
+        Selector.Picker.Snapshot.row Remote.targetValid Import.Resurrect.dismiss
+        Import.Resurrect.listed Status.classify := by
   sorry
 
-theorem caption_precedence (info : List (String × String)) :
-    ((info.lookup "title").getD "" ≠ "" → Listing.caption info = (info.lookup "title").getD "") ∧
-      ((info.lookup "title").getD "" = "" →
-        (info.lookup "status_text").getD "" ≠ "" →
-        Listing.caption info = (info.lookup "status_text").getD "") ∧
-      ((info.lookup "title").getD "" = "" →
-        (info.lookup "status_text").getD "" = "" →
-        Listing.caption info = (info.lookup "description").getD "") ∧
-      (Listing.program info = "" ∨
-        ¬(Listing.command (Listing.program info)).toList <:+: (Listing.caption info).toList) := by
+@[kills listing_exact]
+theorem listing_exact_rejects_every_field :
+    ¬App.ListingExact Listing.rowFields
+        (fun (_ : Option Nat) (_ : Listing.Layout) (info : List (String × String)) =>
+          info.flatMap fun kv => kv.2.toList)
+        Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
+        Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
+        App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
+        Selector.Picker.Snapshot.row Remote.targetValid Import.Resurrect.dismiss
+        Import.Resurrect.listed Status.classify := by
   sorry
 
-@[kills caption_precedence]
-theorem caption_precedence_rejects_described :
-    ¬∀ (info : List (String × String)),
-        ((info.lookup "title").getD "" ≠ "" →
-            (fun (info : List (String × String)) => (info.lookup "description").getD "") info =
-              (info.lookup "title").getD "") ∧
-          ((info.lookup "title").getD "" = "" →
-            (info.lookup "status_text").getD "" ≠ "" →
-            (fun (info : List (String × String)) => (info.lookup "description").getD "") info =
-              (info.lookup "status_text").getD "") ∧
-          ((info.lookup "title").getD "" = "" →
-            (info.lookup "status_text").getD "" = "" →
-            (fun (info : List (String × String)) => (info.lookup "description").getD "") info =
-              (info.lookup "description").getD "") ∧
-          (Listing.program info = "" ∨
-            ¬(Listing.command (Listing.program info)).toList <:+:
-                ((fun (info : List (String × String)) => (info.lookup "description").getD "")
-                    info).toList) := by
+@[kills listing_exact]
+theorem listing_exact_rejects_described :
+    ¬App.ListingExact Listing.rowFields Listing.rowText
+        (fun (info : List (String × String)) => (info.lookup "description").getD "") Listing.program
+        Status.mark Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
+        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
+        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
+        Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_overflow :
+    ¬App.ListingExact Listing.rowFields
+        (fun (_ : Option Nat) (_ : Listing.Layout) (info : List (String × String)) =>
+          Status.mark (Status.ofAttentionName ((info.lookup "attention").getD "")) ::
+            ' ' ::
+            Status.icon (Status.ofName ((info.lookup "status").getD "")) ::
+            ' ' ::
+            (((info.lookup "name").getD "").toList.map Terminal.Render.textChar ++ ['…', '…', '…']))
+        Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
+        Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
+        App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
+        Selector.Picker.Snapshot.row Remote.targetValid Import.Resurrect.dismiss
+        Import.Resurrect.listed Status.classify := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_join :
+    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
+        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
+        Terminal.Vt.charWidth
+        (fun (_ : Listing.Layout) (info : List (String × String)) =>
+          [(String.intercalate " " (info.map (·.2))).toList])
+        Listing.cells App.Serve.records Listing.porcelain ExactJSON.encodeLines
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Remote.targetValid
+        Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_all :
+    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
+        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
+        Terminal.Vt.charWidth Listing.columns
+        (fun (info : List (String × String)) => [String.join (info.map (·.2))]) App.Serve.records
+        Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
+        Selector.Picker.Snapshot.row Remote.targetValid Import.Resurrect.dismiss
+        Import.Resurrect.listed Status.classify := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_tsv :
+    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
+        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
+        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.tsv
+        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
+        Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_own :
+    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
+        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
+        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
+        ExactJSON.encodeLines Selector.Picker.ownList Selector.Picker.Snapshot.row
+        Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_memory :
+    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
+        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
+        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
+        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
+        Remote.targetValid (fun (records : Session.Records) (_ : String) => records)
+        Import.Resurrect.listed Status.classify := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_single :
+    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
+        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
+        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
+        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
+        Remote.targetValid Import.Resurrect.dismiss Import.Resurrect.listed
+        (Status.single Status.classify) := by
   sorry
 
 theorem info_foreground (reported seen : UInt32 → Option Foreground)
@@ -1319,89 +1377,6 @@ theorem info_echo_rejects_unreported :
                     ("echo", toString on) ∈
                       (fun (_ : State) => ([] : List (String × String)))
                         (Session.step s (.observed o)).1 := by
-  sorry
-
-theorem rowText_fits (width : Option Nat) (layout : Listing.Layout)
-    (info : List (String × String)) :
-    (Status.mark (Status.ofAttentionName ((info.lookup "attention").getD "")) ::
-          ' ' ::
-          Status.icon (Status.ofName ((info.lookup "status").getD "")) ::
-          ' ' :: ((info.lookup "name").getD "").toList.map Terminal.Render.textChar <+:
-        Listing.rowText width layout info) ∧
-      ∀ w,
-        width = some w →
-          ((Listing.rowText width layout info).map Terminal.Vt.charWidth).sum ≤
-            max w (4 + (((info.lookup "name").getD "").toList.map Terminal.Vt.charWidth).sum) := by
-  sorry
-
-@[kills rowText_fits]
-theorem rowText_fits_rejects_overflow :
-    ¬∀ (width : Option Nat) (layout : Listing.Layout) (info : List (String × String)),
-        (Status.mark (Status.ofAttentionName ((info.lookup "attention").getD "")) ::
-              ' ' ::
-              Status.icon (Status.ofName ((info.lookup "status").getD "")) ::
-              ' ' :: ((info.lookup "name").getD "").toList.map Terminal.Render.textChar <+:
-            (fun (_ : Option Nat) (_ : Listing.Layout) (info : List (String × String)) =>
-                Status.mark (Status.ofAttentionName ((info.lookup "attention").getD "")) ::
-                  ' ' ::
-                  Status.icon (Status.ofName ((info.lookup "status").getD "")) ::
-                  ' ' ::
-                  (((info.lookup "name").getD "").toList.map Terminal.Render.textChar ++
-                    ['…', '…', '…']))
-              width layout info) ∧
-          ∀ w,
-            width = some w →
-              (((fun (_ : Option Nat) (_ : Listing.Layout) (info : List (String × String)) =>
-                          Status.mark
-                              (Status.ofAttentionName ((info.lookup "attention").getD "")) ::
-                            ' ' ::
-                            Status.icon (Status.ofName ((info.lookup "status").getD "")) ::
-                            ' ' ::
-                            (((info.lookup "name").getD "").toList.map Terminal.Render.textChar ++
-                              ['…', '…', '…']))
-                        width layout info).map
-                    Terminal.Vt.charWidth).sum ≤
-                max w
-                  (4 + (((info.lookup "name").getD "").toList.map Terminal.Vt.charWidth).sum) := by
-  sorry
-
-theorem columns_aligned (layout : Listing.Layout) (info : List (String × String)) :
-    (∃ blanks : List Char,
-        (∀ c ∈ blanks, c = ' ') ∧
-          (Listing.columns layout info).flatten = Listing.rowText none layout info ++ blanks) ∧
-      ((((info.lookup "name").getD "").toList.map Terminal.Vt.charWidth).sum ≤ layout.nameCol →
-        (Listing.columns layout info).map (fun part => (part.map Terminal.Vt.charWidth).sum) =
-          layout.spans) := by
-  sorry
-
-@[kills columns_aligned]
-theorem columns_aligned_rejects_join :
-    ¬∀ (layout : Listing.Layout) (info : List (String × String)),
-        (∃ blanks : List Char,
-            (∀ c ∈ blanks, c = ' ') ∧
-              ((fun (_ : Listing.Layout) (info : List (String × String)) =>
-                      [(String.intercalate " " (info.map (·.2))).toList])
-                    layout info).flatten =
-                Listing.rowText none layout info ++ blanks) ∧
-          ((((info.lookup "name").getD "").toList.map Terminal.Vt.charWidth).sum ≤ layout.nameCol →
-            ((fun (_ : Listing.Layout) (info : List (String × String)) =>
-                      [(String.intercalate " " (info.map (·.2))).toList])
-                    layout info).map
-                (fun part => (part.map Terminal.Vt.charWidth).sum) =
-              layout.spans) := by
-  sorry
-
-theorem cells_sources (i : Nat) (info info' : List (String × String))
-    (h : ∀ key ∈ Listing.cellSources.getD i [], info.lookup key = info'.lookup key) :
-    (Listing.cells info)[i]? = (Listing.cells info')[i]? := by sorry
-
-@[kills cells_sources]
-theorem cells_sources_rejects_all :
-    ¬∀ (i : Nat) (info info' : List (String × String)),
-        (∀ key ∈ Listing.cellSources.getD i [], info.lookup key = info'.lookup key) →
-          ((fun (info : List (String × String)) => [String.join (info.map (·.2))]) info)[i]? =
-            ((fun (info : List (String × String)) => [String.join (info.map (·.2))])
-                info')[i]? := by
   sorry
 
 theorem chooser_explicit :
@@ -1777,61 +1752,6 @@ theorem serve_responds_applies :
         App.Serve.Effect.perform (.stream id) method request input client ∉
           (App.Serve.step s (.received read)).2),
       order.Perm (App.Serve.tickets (App.Serve.step s (.received read)).2) := by
-  sorry
-
-theorem porcelain_records (rows : List (List (String × String))) :
-    App.Serve.records rows =
-        rows.map
-          (fun row =>
-            Listing.Record.ofRow
-              (row.map fun field =>
-                (field.1.map Terminal.Render.textChar, field.2.map Terminal.Render.textChar))) ∧
-      Listing.porcelain rows = ExactJSON.encodeLines (App.Serve.records rows).toArray := by
-  sorry
-
-@[kills porcelain_records]
-theorem porcelain_records_rejects_tsv :
-    ¬∀ (rows : List (List (String × String))),
-        App.Serve.records rows =
-            rows.map
-              (fun row =>
-                Listing.Record.ofRow
-                  (row.map fun field =>
-                    (field.1.map Terminal.Render.textChar, field.2.map Terminal.Render.textChar))) ∧
-          Listing.tsv rows = ExactJSON.encodeLines (App.Serve.records rows).toArray := by
-  sorry
-
-theorem chooser_same_list (rows : List (List (String × String)))
-    (named : ∀ record ∈ App.Serve.records rows, Remote.targetValid (Serve.Record.key record) = true)
-    (distinct : ((App.Serve.records rows).map Serve.Record.key).Nodup) :
-    ∃ snapshot,
-      Selector.Picker.parseSnapshot (Listing.porcelain rows) = .ok snapshot ∧
-        snapshot.candidates = (App.Serve.records rows).map Serve.Record.key ∧
-        ∀ record ∈ App.Serve.records rows,
-          Selector.Picker.Snapshot.row snapshot (Serve.Record.key record) =
-            Listing.Record.fields record := by
-  sorry
-
-@[kills chooser_same_list]
-theorem chooser_same_list_rejects_own :
-    ¬∀ (rows : List (List (String × String))),
-        (∀ record ∈ App.Serve.records rows, Remote.targetValid (Serve.Record.key record) = true) →
-          ((App.Serve.records rows).map Serve.Record.key).Nodup →
-          ∃ snapshot,
-            Selector.Picker.ownList (Listing.porcelain rows) = .ok snapshot ∧
-              snapshot.candidates = (App.Serve.records rows).map Serve.Record.key ∧
-              ∀ record ∈ App.Serve.records rows,
-                Selector.Picker.Snapshot.row snapshot (Serve.Record.key record) =
-                  Listing.Record.fields record := by
-  sorry
-
-@[witness chooser_same_list]
-theorem chooser_same_list_applies :
-    ∃ (rows : List (List (String × String))) (_ :
-      ∀ (record : App.Serve.Record),
-        record ∈ App.Serve.records rows →
-          Target.Remote.targetValid (App.Serve.Record.key record) = true),
-      (List.map App.Serve.Record.key (App.Serve.records rows)).Nodup := by
   sorry
 
 theorem serve_negotiated (s : App.Serve.State) (ev : Serve.Event) :
@@ -2216,46 +2136,6 @@ theorem adopt_exclusive_rejects_overwrite :
             records pane contents =
           if records.holds pane.name then none
           else some (Import.Resurrect.checkpoint pane contents) := by
-  sorry
-
-theorem dismiss_hides (records later : Session.Records) (pane : Import.Resurrect.Pane)
-    (panes : List Import.Resurrect.Pane)
-    (kept : ∀ name ∈ (Import.Resurrect.dismiss records pane.name).endings, name ∈ later.endings) :
-    (Import.Resurrect.dismiss records pane.name).sockets = records.sockets ∧
-      (Import.Resurrect.dismiss records pane.name).checkpoints = records.checkpoints ∧
-      (∀ name,
-        name ∈ (Import.Resurrect.dismiss records pane.name).endings ↔
-          name = pane.name ∨ name ∈ records.endings) ∧
-      pane ∉ Import.Resurrect.listed later panes := by
-  sorry
-
-@[kills dismiss_hides]
-theorem dismiss_hides_rejects_memory :
-    ¬∀ (records later : Session.Records) (pane : Import.Resurrect.Pane)
-        (panes : List Import.Resurrect.Pane),
-        (∀
-            name ∈
-              ((fun (records : Session.Records) (_ : String) => records) records pane.name).endings,
-            name ∈ later.endings) →
-          ((fun (records : Session.Records) (_ : String) => records) records pane.name).sockets =
-              records.sockets ∧
-            ((fun (records : Session.Records) (_ : String) => records) records
-                  pane.name).checkpoints =
-              records.checkpoints ∧
-            (∀ name,
-              name ∈
-                  ((fun (records : Session.Records) (_ : String) => records) records
-                      pane.name).endings ↔
-                name = pane.name ∨ name ∈ records.endings) ∧
-            pane ∉ Import.Resurrect.listed later panes := by
-  sorry
-
-@[witness dismiss_hides]
-theorem dismiss_hides_applies :
-    ∃ (records : Session.Records) (later : Session.Records) (pane : Import.Resurrect.Pane) (_ :
-      List Import.Resurrect.Pane),
-      ∀ (name : String),
-        name ∈ (Import.Resurrect.dismiss records pane.name).endings → name ∈ later.endings := by
   sorry
 
 theorem dismissal_happened (afterSave : List UInt8 → Option (List UInt8))
@@ -4484,22 +4364,6 @@ theorem rowStatus_saved_rejects_unknown :
             (fun (_ : Listing.Row) => ({ attention := .none, state := .unknown } : Status.Status))
                 (.remote false (Status.attentionName st.attention) (Status.name st.state)) =
               st) := by
-  sorry
-
-theorem row_pair (layout : Listing.Layout) (info : List (String × String)) :
-    (∀ a s, ∃ o, Status.classify o = { attention := a, state := s }) ∧
-      (Listing.columns layout info).take 2 =
-        [[Status.mark (Status.ofAttentionName ((info.lookup "attention").getD "")), ' '],
-          [Status.icon (Status.ofName ((info.lookup "status").getD "")), ' ']] := by
-  sorry
-
-@[kills row_pair]
-theorem row_pair_rejects_single :
-    ¬∀ (layout : Listing.Layout) (info : List (String × String)),
-        (∀ a s, ∃ o, Status.single Status.classify o = { attention := a, state := s }) ∧
-          (Listing.columns layout info).take 2 =
-            [[Status.mark (Status.ofAttentionName ((info.lookup "attention").getD "")), ' '],
-              [Status.icon (Status.ofName ((info.lookup "status").getD "")), ' ']] := by
   sorry
 
 theorem attention_independent (o o' : Status.Obs) (asks : o.asks = o'.asks)

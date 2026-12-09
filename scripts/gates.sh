@@ -689,7 +689,7 @@ status_bad="$(
   fail "a literal exit status in a command shell: answer with a Linger.Os.Answer and exit with its code"; }
 
 # A tmux-resurrect save is a source linger reads and never writes (`listed_unrecorded`,
-# `adopt_exclusive`, `dismiss_hides`). These call-site gates tie its reader to the proved parser,
+# `adopt_exclusive`, `listing_exact`). These call-site gates tie its reader to the proved parser,
 # the listing to `Resurrect.listed`, an attach's checkpoint to `Resurrect.adopt` and an exclusive
 # create, holding the name's locks, and a kill's end record to `Resurrect.dismiss`; and the module
 # names no call that writes, moves or deletes a file. Linger.Import.Suites.Interop hashes tmux's
@@ -851,7 +851,7 @@ for tie in \
     || fail "listing or prompt bypassed its shared policy: $tie"
 done
 # `serve` sends a listing's records as `Serve.records` gives them, the records `ls --porcelain`
-# prints and the chooser reads back (`chooser_same_list`), in a result and in every sample.
+# prints and the chooser reads back (`listing_exact`), in a result and in every sample.
 serve_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Serve.lean)"
 for tie in \
   '[|] [.]rows _ rows => [{] base with records[?] := some [(]Serve[.]records rows[)] [}]' \
@@ -1644,7 +1644,7 @@ for tie in \
   printf '%s\n' "$paths_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "session paths or lifetime locking bypassed their contract: $tie"
 done
-# A listing row takes its name from the names table for the socket filename's ID (`rowFields_name`,
+# A listing row takes its name from the names table for the socket filename's ID (`listing_exact`,
 # `Names.nameOf`), so both listings pass every directory entry through the exact ID check.
 for tie in \
   'private def listNames [(]dir suffix : String[)] : IO [(]List Listed[)] := do ensureDir dir return [(]← System[.]FilePath[.]readDir dir[)][.]toList[.]filterMap fun e => [(][(]e[.]fileName[.]dropSuffix[?] suffix[)][.]map [(]·[.]toString[)][)][.]bind fun key => if Linger[.]Session[.]Names[.]validKey key then some ⟨key⟩ else none' \

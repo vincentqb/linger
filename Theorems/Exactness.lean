@@ -7,9 +7,7 @@ public import Linger.App.CoreCode.Fields
 public import Linger.App.CoreCode.Serve
 public import Linger.App.CoreCode.Codec
 public import Linger.App.CoreCode.Wait
-public import Linger.Display.CoreCode.Listing
 public import Linger.Import.CoreCode.Resurrect
-public import Linger.Selector.CoreCode.Picker
 public import Linger.Os.CoreCode.Answer
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Names
@@ -43,11 +41,9 @@ import all Linger.Display.Proofs.View
 import all Linger.Import.Proofs.Resurrect
 import all Linger.Selector.Proofs.Picker
 import all Linger.Selector.Proofs.Fetch
-import Linger.Selector.Proofs.Porcelain
 import all Linger.App.CoreCode.Codec
 import all Linger.App.Proofs.Codec
 import Linger.Display.Proofs.Record
-import ExactJSON.LinesLaws
 import all Linger.Display.Proofs.Title
 import all Linger.Os.Proofs.Answer
 import all Linger.Os.Proofs.Env
@@ -395,86 +391,6 @@ theorem serve_responds_rejects_one_by_one :
       (App.Serve.respondIn App.Serve.Method.reader (.ok (.array #[.integer 1, .integer 2])) answers)
   simp at counted
   omega
-
-/-- An object's text opens with `{`. -/
-theorem render_table_head (members : List (String × ExactJSON.Value)) :
-    (ExactJSON.Value.render (.table members.toArray)).toList.head? = some '{' := by
-  rw [show members.toArray = (⟨members⟩ : Array (String × ExactJSON.Value)) from rfl,
-    ExactJSON.Value.text_table]
-  rfl
-
-theorem porcelain_records (rows : List (List (String × String))) :
-    App.Serve.records rows =
-        rows.map
-          (fun row =>
-            Listing.Record.ofRow
-              (row.map fun field =>
-                (field.1.map Terminal.Render.textChar, field.2.map Terminal.Render.textChar))) ∧
-      Listing.porcelain rows = ExactJSON.encodeLines (App.Serve.records rows).toArray := ⟨rfl, rfl⟩
-
-theorem porcelain_records_rejects_tsv :
-    ¬∀ (rows : List (List (String × String))),
-        App.Serve.records rows =
-            rows.map
-              (fun row =>
-                Listing.Record.ofRow
-                  (row.map fun field =>
-                    (field.1.map Terminal.Render.textChar, field.2.map Terminal.Render.textChar))) ∧
-          Listing.tsv rows = ExactJSON.encodeLines (App.Serve.records rows).toArray := by
-  intro h
-  -- a session `a`'s porcelain opens with `{`, where the tab-separated block opens with `name`
-  have same := congrArg (fun text : String => text.toList.head?) (h [[("name", "a")]]).2
-  have opens :
-    (ExactJSON.Value.render
-          (ExactJSON.toValue
-            (Listing.Record.ofRow
-              [("name".map Terminal.Render.textChar,
-                  "a".map Terminal.Render.textChar)]))).toList.head? =
-      some '{' := by
-    rw [App.Serve.toValue_record, App.Serve.Record.json]
-    exact render_table_head _
-  have lines :
-    ((App.Serve.records [[("name", "a")]]).toArray.map ExactJSON.toValue).toList =
-      [ExactJSON.toValue
-          (Listing.Record.ofRow
-            [("name".map Terminal.Render.textChar, "a".map Terminal.Render.textChar)])] := by
-    simp only [Array.toList_map]
-    rfl
-  rw [ExactJSON.encodeLines_eq, ExactJSON.renderLines_eq, lines] at same
-  simp only [List.map_cons, List.map_nil, String.join_cons, String.join_nil, String.append_empty,
-    String.toList_append, List.head?_append, opens, Option.some_or] at same
-  simp [Listing.tsv] at same
-
-theorem chooser_same_list (rows : List (List (String × String)))
-    (named :
-      ∀ record ∈ App.Serve.records rows, Remote.targetValid (App.Serve.Record.key record) = true)
-    (distinct : ((App.Serve.records rows).map App.Serve.Record.key).Nodup) :
-    ∃ snapshot,
-      Selector.Picker.parseSnapshot (Listing.porcelain rows) = .ok snapshot ∧
-        snapshot.candidates = (App.Serve.records rows).map App.Serve.Record.key ∧
-        ∀ record ∈ App.Serve.records rows,
-          Selector.Picker.Snapshot.row snapshot (App.Serve.Record.key record) =
-            Listing.Record.fields record := Selector.Picker.porcelain_read rows named distinct
-
-theorem chooser_same_list_rejects_own :
-    ¬∀ (rows : List (List (String × String))),
-        (∀ record ∈ App.Serve.records rows,
-            Remote.targetValid (App.Serve.Record.key record) = true) →
-          ((App.Serve.records rows).map App.Serve.Record.key).Nodup →
-          ∃ snapshot,
-            Selector.Picker.ownList (Listing.porcelain rows) = .ok snapshot ∧
-              snapshot.candidates = (App.Serve.records rows).map App.Serve.Record.key ∧
-              ∀ record ∈ App.Serve.records rows,
-                Selector.Picker.Snapshot.row snapshot (App.Serve.Record.key record) =
-                  Listing.Record.fields record := by
-  intro h
-  -- a chooser that read a list of its own would show a session `mine` where the listing shows none
-  obtain ⟨snapshot, read, names, -⟩ :=
-    h [] (by simp [App.Serve.records, Linger.Display.Listing.records])
-      (by simp [App.Serve.records, Linger.Display.Listing.records])
-  simp only [Selector.Picker.ownList, Except.ok.injEq] at read
-  subst read
-  simp [App.Serve.records, Linger.Display.Listing.records] at names
 
 theorem serve_negotiated (s : App.Serve.State) (ev : App.Serve.Event) :
     App.Serve.Negotiated App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
@@ -1011,43 +927,6 @@ theorem adopt_exclusive_rejects_overwrite :
   intro h
   have := h ⟨["a"], [], [], [], [], []⟩ { name := "a", dir := "", line := 0 } none
   simp [Session.Records.holds] at this
-
-theorem dismiss_hides (records later : Session.Records) (pane : Import.Resurrect.Pane)
-    (panes : List Import.Resurrect.Pane)
-    (kept : ∀ name ∈ (Import.Resurrect.dismiss records pane.name).endings, name ∈ later.endings) :
-    (Import.Resurrect.dismiss records pane.name).sockets = records.sockets ∧
-      (Import.Resurrect.dismiss records pane.name).checkpoints = records.checkpoints ∧
-      (∀ name,
-        name ∈ (Import.Resurrect.dismiss records pane.name).endings ↔
-          name = pane.name ∨ name ∈ records.endings) ∧
-      pane ∉ Import.Resurrect.listed later panes :=
-  Import.Resurrect.dismiss_hides records later pane panes kept
-
-theorem dismiss_hides_rejects_memory :
-    ¬∀ (records later : Session.Records) (pane : Import.Resurrect.Pane)
-        (panes : List Import.Resurrect.Pane),
-        (∀
-            name ∈
-              ((fun (records : Session.Records) (_ : String) => records) records pane.name).endings,
-            name ∈ later.endings) →
-          ((fun (records : Session.Records) (_ : String) => records) records pane.name).sockets =
-              records.sockets ∧
-            ((fun (records : Session.Records) (_ : String) => records) records
-                  pane.name).checkpoints =
-              records.checkpoints ∧
-            (∀ name,
-              name ∈
-                  ((fun (records : Session.Records) (_ : String) => records) records
-                      pane.name).endings ↔
-                name = pane.name ∨ name ∈ records.endings) ∧
-            pane ∉ Import.Resurrect.listed later panes := by
-  intro h
-  have :=
-    ((h ⟨[], [], [], [], [], []⟩ ⟨[], [], [], [], [], []⟩ { name := "a", dir := "", line := 0 } []
-              (by simp)).2.2.1
-          "a").mpr
-      (Or.inl rfl)
-  simp at this
 
 theorem dismissal_happened (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) (deadline heldSince : Option Nat) (now : Nat) :
