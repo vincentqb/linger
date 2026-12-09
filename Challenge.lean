@@ -308,23 +308,7 @@ def Linger.Selector.Picker.parseSnapshot : String → Except String Selector.Pic
 def Linger.Selector.Picker.Snapshot.row :
     Selector.Picker.Snapshot → String → List (String × String) := sorry
 
-def Linger.Import.Resurrect.listed :
-    Session.Records → List Import.Resurrect.Pane → List Import.Resurrect.Pane := sorry
-
-def Linger.Import.Resurrect.adopt :
-    Session.Records → Import.Resurrect.Pane → Option String → Option (Checkpoint.Ckpt Vt.Vt) :=
-  sorry
-
-def Linger.Import.Resurrect.dismiss : Session.Records → String → Session.Records := sorry
-
-def Linger.Import.Resurrect.dismissal : Session.Record := sorry
-
-def Linger.Import.Resurrect.captureLimit : Nat := sorry
-
-def Linger.Import.Resurrect.captureBytes : String → List UInt8 := sorry
-
-def Linger.Import.Resurrect.checkpoint :
-    Import.Resurrect.Pane → Option String → Checkpoint.Ckpt Vt.Vt := sorry
+def Linger.Import.impl : Import.Importer Vt.Vt := sorry
 
 namespace Linger
 
@@ -874,32 +858,28 @@ theorem input_unrecorded_applies :
 theorem listing_exact :
     App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
       App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
-      Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
-      Import.Resurrect.listed := by
+      Selector.Picker.Snapshot.row Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_reply :
     ¬App.ListingExact (Display.Listings.asReplied Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_every_field :
     ¬App.ListingExact (Display.Listings.everyField Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_described :
     ¬App.ListingExact (Display.Listings.described Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
@@ -908,54 +888,49 @@ theorem listing_exact_rejects_overflow :
         (Display.Listings.overflowing Display.status Terminal.Render.textChar Display.listing)
         Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records
         ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_join :
     ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_all :
     ¬App.ListingExact (Display.Listings.oneCell Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_tsv :
     ¬App.ListingExact (Display.Listings.tsv Display.listing) Display.status Terminal.Render.textChar
         Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
-        Import.Resurrect.listed := by
+        Selector.Picker.Snapshot.row Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_own :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
         App.Serve.records ExactJSON.encodeLines Selector.Picker.ownList Selector.Picker.Snapshot.row
-        Target.impl Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_memory :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
         App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl
-        (fun (records : Session.Records) (_ : String) => records) Import.Resurrect.listed := by
+        Selector.Picker.Snapshot.row Target.impl (Import.Importer.recordsNothing Import.impl) := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_single :
     ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
-        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl Import.impl := by
   sorry
 
 theorem chooser_explicit :
@@ -1705,8 +1680,7 @@ theorem names_one_to_one_rejects_any_hosts :
   sorry
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
-    App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
-      Import.Resurrect.listed Import.Resurrect.adopt Import.Resurrect.checkpoint
+    App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer Import.impl
       Session.Locks.release := by
   sorry
 
@@ -1715,8 +1689,7 @@ theorem one_owner_rejects_socket :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
           App.OneOwner grant (fun (socket _ : Bool) => socket) Start.plan Start.result
-            Start.proceeds Start.answer Import.Resurrect.listed Import.Resurrect.adopt
-            Import.Resurrect.checkpoint Session.Locks.release := by
+            Start.proceeds Start.answer Import.impl Session.Locks.release := by
   sorry
 
 @[kills one_owner]
@@ -1724,8 +1697,7 @@ theorem one_owner_rejects_take :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
           App.OneOwner grant Claim.enters (fun (_ _ : Bool) => Start.Plan.take) Start.result
-            Start.proceeds Start.answer Import.Resurrect.listed Import.Resurrect.adopt
-            Import.Resurrect.checkpoint Session.Locks.release := by
+            Start.proceeds Start.answer Import.impl Session.Locks.release := by
   sorry
 
 @[kills one_owner]
@@ -1734,8 +1706,7 @@ theorem one_owner_rejects_saved :
         Claim.Exclusive grant →
           App.OneOwner grant Claim.enters Start.plan
             (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
-            Start.proceeds Start.answer Import.Resurrect.listed Import.Resurrect.adopt
-            Import.Resurrect.checkpoint Session.Locks.release := by
+            Start.proceeds Start.answer Import.impl Session.Locks.release := by
   sorry
 
 @[kills one_owner]
@@ -1743,8 +1714,7 @@ theorem one_owner_rejects_proceed :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
           App.OneOwner grant Claim.enters Start.plan Start.result (fun (_ : Bool) => true)
-            Start.answer Import.Resurrect.listed Import.Resurrect.adopt Import.Resurrect.checkpoint
-            Session.Locks.release := by
+            Start.answer Import.impl Session.Locks.release := by
   sorry
 
 @[kills one_owner]
@@ -1752,8 +1722,7 @@ theorem one_owner_rejects_started :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
           App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds
-            (fun (_ _ : Bool) => Start.Answer.started) Import.Resurrect.listed
-            Import.Resurrect.adopt Import.Resurrect.checkpoint Session.Locks.release := by
+            (fun (_ _ : Bool) => Start.Answer.started) Import.impl Session.Locks.release := by
   sorry
 
 @[kills one_owner]
@@ -1761,9 +1730,7 @@ theorem one_owner_rejects_never :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
           App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
-            (fun (_ : Session.Records) (_ : List Import.Resurrect.Pane) =>
-              ([] : List Import.Resurrect.Pane))
-            Import.Resurrect.adopt Import.Resurrect.checkpoint Session.Locks.release := by
+            (Import.Importer.listsNothing Import.impl) Session.Locks.release := by
   sorry
 
 @[kills one_owner]
@@ -1771,10 +1738,7 @@ theorem one_owner_rejects_overwrite :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
           App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
-            Import.Resurrect.listed
-            (fun (_ : Session.Records) (pane : Import.Resurrect.Pane) (contents : Option String) =>
-              some (Import.Resurrect.checkpoint pane contents))
-            Import.Resurrect.checkpoint Session.Locks.release := by
+            (Import.Importer.overwrites Import.impl) Session.Locks.release := by
   sorry
 
 @[kills one_owner]
@@ -1782,8 +1746,7 @@ theorem one_owner_rejects_kept :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
           App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
-            Import.Resurrect.listed Import.Resurrect.adopt Import.Resurrect.checkpoint
-            (fun (records : Session.Records) (_ : String) => records) := by
+            Import.impl (fun (records : Session.Records) (_ : String) => records) := by
   sorry
 
 theorem runs_what_was_asked :
@@ -2301,17 +2264,17 @@ theorem stops_exactly_rejects_pid :
   sorry
 
 theorem answers_true (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave) :
-    App.AnswersTrue Session.store Import.Resurrect.dismissal Wait.decide Wait.heldNameMs
-      Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit Session.outcomeFields
-      Session.endingFields afterSave := by
+    App.AnswersTrue Session.store Import.impl Wait.decide Wait.heldNameMs Session.drainTimeoutMs
+      Session.ending Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields
+      afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_hangup :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store (Record.ended (.signaled 1)) Wait.decide Wait.heldNameMs
-            Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
+          App.AnswersTrue Session.store (Import.Importer.hangsUp Import.impl) Wait.decide
+            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
             Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
@@ -2319,7 +2282,7 @@ theorem answers_true_rejects_hangup :
 theorem answers_true_rejects_resume :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.Resurrect.dismissal Wait.decide Wait.heldNameMs
+          App.AnswersTrue Session.store Import.impl Wait.decide Wait.heldNameMs
             Session.drainTimeoutMs Session.ending Kill.decide
             (fun (readOnly : Bool) (_ : Option (List UInt8)) =>
               if readOnly then [App.Visit.Step.show] else [App.Visit.Step.resume])
@@ -2330,25 +2293,25 @@ theorem answers_true_rejects_resume :
 theorem answers_true_rejects_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue (Checkpoint.Store.unknowing Session.store) Import.Resurrect.dismissal
-            Wait.decide Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide
-            App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue (Checkpoint.Store.unknowing Session.store) Import.impl Wait.decide
+            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
+            Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_running :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.Resurrect.dismissal
-            Wait.decide Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide
-            App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.impl Wait.decide
+            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
+            Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_failed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.Resurrect.dismissal
+          App.AnswersTrue Session.store Import.impl
             (fun (_ _ : Option Nat) (_ : Nat) (_ : Wait.Heard) => Wait.Next.answer .unknown)
             Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
             Session.outcomeFields Session.endingFields afterSave := by
@@ -2358,16 +2321,16 @@ theorem answers_true_rejects_failed :
 theorem answers_true_rejects_drain :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.Resurrect.dismissal Wait.decide
-            Session.drainTimeoutMs Session.drainTimeoutMs Session.ending Kill.decide
-            App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl Wait.decide Session.drainTimeoutMs
+            Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
+            Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_lock :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.Resurrect.dismissal Wait.decide Wait.heldNameMs
+          App.AnswersTrue Session.store Import.impl Wait.decide Wait.heldNameMs
             Session.drainTimeoutMs Session.ending (Kill.byLock Wait.heldNameMs) App.Recovery.visit
             Session.outcomeFields Session.endingFields afterSave := by
   sorry
@@ -2376,7 +2339,7 @@ theorem answers_true_rejects_lock :
 theorem answers_true_rejects_saved_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.Resurrect.dismissal Wait.decide Wait.heldNameMs
+          App.AnswersTrue Session.store Import.impl Wait.decide Wait.heldNameMs
             Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
             Session.outcomeFields
             (fun (e : Ending) =>
@@ -2388,7 +2351,7 @@ theorem answers_true_rejects_saved_unknown :
 theorem answers_true_rejects_silence :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.Resurrect.dismissal Wait.decide Wait.heldNameMs
+          App.AnswersTrue Session.store Import.impl Wait.decide Wait.heldNameMs
             Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
             (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields
             afterSave := by
@@ -2423,7 +2386,7 @@ theorem daemon_performs_model_rejects_restless :
 theorem bounded :
     App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
       State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases Capture.plan
-      Import.Resurrect.captureBytes Import.Resurrect.captureLimit := by
+      Import.impl := by
   sorry
 
 @[kills bounded]
@@ -2431,7 +2394,7 @@ theorem bounded_rejects_crowded :
     ¬App.Bounded State.boot Handoff.load Session.step State.client?
         (fun (_ : State) => List.replicate (maxClients + 1) ({ id := 0 } : Client)) State.fieldList
         State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases Capture.plan
-        Import.Resurrect.captureBytes Import.Resurrect.captureLimit := by
+        Import.impl := by
   sorry
 
 @[kills bounded]
@@ -2440,7 +2403,7 @@ theorem bounded_rejects_overfull :
         (fun st =>
           if st.terminal.colCount = 80 then [] else List.replicate (maxFields + 1) ("", ""))
         State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases Capture.plan
-        Import.Resurrect.captureBytes Import.Resurrect.captureLimit := by
+        Import.impl := by
   sorry
 
 @[kills bounded]
@@ -2451,8 +2414,7 @@ theorem bounded_rejects_oversize :
             ([.send 0 (.output (List.replicate (Wire.maxPayload + 1) 0))] :
               List (Effect Replay.Plan))))
         State.client? State.roster State.fieldList State.nextTick Session.pollTimeout Offloop.ask
-        Offloop.done Capture.phases Capture.plan Import.Resurrect.captureBytes
-        Import.Resurrect.captureLimit := by
+        Offloop.done Capture.phases Capture.plan Import.impl := by
   sorry
 
 @[kills bounded]
@@ -2461,54 +2423,49 @@ theorem bounded_rejects_twice :
         (fun (s : State) (_ : Event) =>
           (s, ([.resizePty 1 1, .resizePty 1 1] : List (Effect Replay.Plan))))
         State.client? State.roster State.fieldList State.nextTick Session.pollTimeout Offloop.ask
-        Offloop.done Capture.phases Capture.plan Import.Resurrect.captureBytes
-        Import.Resurrect.captureLimit := by
+        Offloop.done Capture.phases Capture.plan Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_poll :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
         (fun (_ : State) => (some 0 : Option Nat)) Session.pollTimeout Offloop.ask Offloop.done
-        Capture.phases Capture.plan Import.Resurrect.captureBytes
-        Import.Resurrect.captureLimit := by
+        Capture.phases Capture.plan Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_polling :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
         State.nextTick (fun (_ : Nat) (_ : List Nat) => (100 : Int32)) Offloop.ask Offloop.done
-        Capture.phases Capture.plan Import.Resurrect.captureBytes
-        Import.Resurrect.captureLimit := by
+        Capture.phases Capture.plan Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_eager :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
         State.nextTick Session.pollTimeout Offloop.eager Offloop.done Capture.phases Capture.plan
-        Import.Resurrect.captureBytes Import.Resurrect.captureLimit := by
+        Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_held :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
         State.nextTick Session.pollTimeout Offloop.ask Offloop.done (fun steps => [.locked steps])
-        Capture.plan Import.Resurrect.captureBytes Import.Resurrect.captureLimit := by
+        Capture.plan Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_inside :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
         State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases
-        [.acquire, .load, .render, .write, .release] Import.Resurrect.captureBytes
-        Import.Resurrect.captureLimit := by
+        [.acquire, .load, .render, .write, .release] Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_unbounded :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
         State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases Capture.plan
-        (fun (_ : String) => List.replicate (2 * Import.Resurrect.captureLimit + 1) (0 : UInt8))
-        Import.Resurrect.captureLimit := by
+        (Import.Importer.uncapped Import.impl) := by
   sorry
 
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
@@ -2723,14 +2680,14 @@ theorem formats_round_trip_rejects_current :
 theorem resume_restores :
     App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
       Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-      Import.Resurrect.checkpoint Capture.shows := by
+      Import.impl Capture.shows := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_fresh :
     ¬App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
         Vt.Vt.quiesce Vt.Vt.Decodable State.boot (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1)
-        State.terminal State.fieldList Import.Resurrect.checkpoint Capture.shows := by
+        State.terminal State.fieldList Import.impl Capture.shows := by
   sorry
 
 @[kills resume_restores]
@@ -2740,24 +2697,21 @@ theorem resume_restores_rejects_missing :
           ((file.bind Session.store.load).map App.Recovery.resume).getD
             (if create then App.Recovery.fresh else .refuse .notFound))
         Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot
-        Session.bootVt State.terminal State.fieldList Import.Resurrect.checkpoint
-        Capture.shows := by
+        Session.bootVt State.terminal State.fieldList Import.impl Capture.shows := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_blank :
     ¬App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
         Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-        (fun (_ : Import.Resurrect.Pane) (_ : Option String) =>
-          (⟨Vt.Vt.init 1 1, "", []⟩ : Checkpoint.Ckpt Vt.Vt))
-        Capture.shows := by
+        (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) Capture.shows := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_final_first :
     ¬App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
         Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-        Import.Resurrect.checkpoint
+        Import.impl
         (fun (saved final : Option ByteArray) => Capture.shows (final.or saved) none) := by
   sorry
 
@@ -2765,8 +2719,7 @@ theorem resume_restores_rejects_final_first :
 theorem resume_restores_rejects_checkpoint_only :
     ¬App.ResumeRestores Recovery.decide Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
         Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-        Import.Resurrect.checkpoint
-        (fun (saved _ : Option ByteArray) => Capture.shows saved none) := by
+        Import.impl (fun (saved _ : Option ByteArray) => Capture.shows saved none) := by
   sorry
 
 theorem writes_clean :

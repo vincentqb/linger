@@ -64,11 +64,11 @@ theorem ResumeRestores.resumes_decoded {V S : Type}
     {feed : V → List UInt8 → V} {resize : V → Nat → Nat → V} {quiesce : V → V}
     {decodable : V → Prop} {boot : V → List (String × String) → List (String × String) → S}
     {bootVt : Option V → V} {terminal : S → V} {fieldList : S → List (String × String)}
-    {checkpoint : Import.Resurrect.Pane → Option String → Session.Checkpoint.Ckpt V}
+    {I : Import.Importer V}
     {shows : Option ByteArray → Option ByteArray → Capture.Shown V}
     (h :
       ResumeRestores decide store init feed resize quiesce decodable boot bootVt terminal
-        fieldList checkpoint shows)
+        fieldList I shows)
     (loads :
       ∀ {b : ByteArray} {c : Session.Checkpoint.Ckpt V}, store.load b = some c → decodable c.vt)
     (c : Session.Checkpoint.Ckpt V)

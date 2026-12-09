@@ -3534,28 +3534,27 @@ namespace Linger.App
 
 /-- **A saved checkpoint resumes to its screen and the fields it may keep**, given how a command
 decides what to do with the bytes at a name's checkpoint path (`decide`), how linger writes a
-checkpoint and reads it (`store`), the terminal's operations and the states its
-decoder's door admits (`decodable`), how a session boots, the terminal a resume boots from of what
-loads (`bootVt`), the terminal and the record fields a session holds, the checkpoint an import
-makes of a tmux pane, and what a capture shows of the files it read (`shows`): a checkpoint saved
-of a terminal a session can hold resumes, through the terminal `bootVt` chooses of what loads, to
-that terminal with its parser state forgotten and to the record fields it may keep, whatever
-metadata the resume gives it; a command resumes the checkpoint at the name's path whenever one
-loads there, refuses bytes that do not load as not done, and with no file starts a new session
-when it may and answers that there is none when it may not; an adopted tmux pane resumes in its
-directory, its record naming its command, its saved command and whether its screen was saved; and
-a capture of a name no live session holds shows the terminal of its checkpoint whenever one loads,
-and with no checkpoint the terminal of the final screen its program left, a file there that does
-not load showing that it is damaged, never passed over for the other, and a name with neither
-showing that no session holds it. -/
+checkpoint and reads it (`store`), the terminal's operations and the states its decoder's door
+admits (`decodable`), how a session boots, the terminal a resume boots from of what loads
+(`bootVt`), the terminal and the record fields a session holds, linger's import (`I`), whose
+checkpoint of a tmux pane an adopted pane resumes, and what a capture shows of the files it read
+(`shows`): a checkpoint saved of a terminal a session can hold resumes, through the terminal
+`bootVt` chooses of what loads, to that terminal with its parser state forgotten and to the record
+fields it may keep, whatever metadata the resume gives it; a command resumes the checkpoint at the
+name's path whenever one loads there, refuses bytes that do not load as not done, and with no file
+starts a new session when it may and answers that there is none when it may not; an adopted tmux
+pane resumes in its directory, its record naming its command, its saved command and whether its
+screen was saved; and a capture of a name no live session holds shows the terminal of its checkpoint
+whenever one loads, and with no checkpoint the terminal of the final screen its program left, a file
+there that does not load showing that it is damaged, never passed over for the other, and a name
+with neither showing that no session holds it. -/
 @[expose, reducible]
 def ResumeRestores {V S : Type}
     (decide : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V))
     (store : Session.Checkpoint.Store V) (init : Nat → Nat → V) (feed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
     (boot : V → List (String × String) → List (String × String) → S) (bootVt : Option V → V)
-    (terminal : S → V) (fieldList : S → List (String × String))
-    (checkpoint : Import.Resurrect.Pane → Option String → Session.Checkpoint.Ckpt V)
+    (terminal : S → V) (fieldList : S → List (String × String)) (I : Import.Importer V)
     (shows : Option ByteArray → Option ByteArray → Capture.Shown V) : Prop :=
   (∀ (c : Session.Checkpoint.Ckpt V),
       Terminal.Vt.Live init feed resize quiesce decodable c.vt →
@@ -3574,11 +3573,11 @@ def ResumeRestores {V S : Type}
               ((store.load bytes).map Recovery.resume).getD (.refuse .notDone)).getD
           (if create then .fresh else .refuse .notFound)) ∧
     (∀ (pane : Import.Resurrect.Pane) (contents : Option String),
-      (checkpoint pane contents).cwd = pane.dir ∧
-        (checkpoint pane contents).fields.lookup "tmux.command" = some pane.details.command ∧
-        (checkpoint pane contents).fields.lookup "tmux.saved-command" =
+      (I.checkpoint pane contents).cwd = pane.dir ∧
+        (I.checkpoint pane contents).fields.lookup "tmux.command" = some pane.details.command ∧
+        (I.checkpoint pane contents).fields.lookup "tmux.saved-command" =
           some pane.details.savedCommand ∧
-        (checkpoint pane contents).fields.lookup "tmux.capture" =
+        (I.checkpoint pane contents).fields.lookup "tmux.capture" =
           some (if contents.isSome then "saved" else "none")) ∧
     ∀ (saved final : Option ByteArray),
       shows saved final =
@@ -3645,25 +3644,26 @@ def CrashCostsLastSave {V S P : Type}
 
 /-! ## What linger says of an ending -/
 
-/-- **What linger says of an ending is what happened**, given how linger writes a name's end
-record and reads the file at its path (`store`), the record a dismissal leaves
-(`dismissal`), how `wait` decides after a look (`wait`) and how long it lets a name stay held with
-no daemon answering (`patience`), how long a daemon drains its connections as its session ends
-(`drainMs`) and the signals its ending sends (`ending`), how `kill` decides after a look (`kill`),
-what a visit does with the bytes at a name's record path (`visit`), and the fields `info` and `ls`
-show of a program's outcome (`outcomeFields`) and of an ending (`endingFields`), where `afterSave`
-is what a reader finds once linger saved a record, as `Session.Record.Kept` speaks of it: a
-dismissal's record reads back as one, and a wait that reads it answers that no session has the
-name; a wait answers an ending it hears or reads as that ending, fails exactly on an ending linger
-did not see or on a name held with no daemon answering for `patience`, looks again on a held name
-while it may, and never fails while the whole stop sequence could still be ending; a kill answers
-done exactly when the session it asked gave the name up, not done or failed only once `patience`
-passed since its request was taken, looks again until then, and answers nothing else while the
-stop sequence could still be ending; a visit shows, tells and discards an ended session's record,
-and resumes, or shows when read-only, a saved or running session, or a name with no record; and
-the fields of a program's ending are its outcome's, distinct endings showing distinct fields. -/
+/-- **What linger says of an ending is what happened**, given how linger writes a name's end record
+and reads the file at its path (`store`), linger's import (`I`), whose dismissal of a saved pane
+leaves its name an end record (`I.dismissal`), how `wait` decides after a look (`wait`) and how long
+it lets a name stay held with no daemon answering (`patience`), how long a daemon drains its
+connections as its session ends (`drainMs`) and the signals its ending sends (`ending`), how `kill`
+decides after a look (`kill`), what a visit does with the bytes at a name's record path (`visit`),
+and the fields `info` and `ls` show of a program's outcome (`outcomeFields`) and of an ending
+(`endingFields`), where `afterSave` is what a reader finds once linger saved a record, as
+`Session.Record.Kept` speaks of it: a dismissal's record reads back as one, and a wait that reads it
+answers that no session has the name; a wait answers an ending it hears or reads as that ending,
+fails exactly on an ending linger did not see or on a name held with no daemon answering for
+`patience`, looks again on a held name while it may, and never fails while the whole stop sequence
+could still be ending; a kill answers done exactly when the session it asked gave the name up, not
+done or failed only once `patience` passed since its request was taken, looks again until then, and
+answers nothing else while the stop sequence could still be ending; a visit shows, tells and
+discards an ended session's record, and resumes, or shows when read-only, a saved or running
+session, or a name with no record; and the fields of a program's ending are its outcome's, distinct
+endings showing distinct fields. -/
 @[expose, reducible]
-def AnswersTrue {V : Type} (store : Session.Checkpoint.Store V) (dismissal : Session.Record)
+def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Importer W)
     (wait : Option Nat → Option Nat → Nat → Wait.Heard → Wait.Next) (patience drainMs : Nat)
     (ending : List Session.Stop.Send) (kill : Nat → Nat → Kill.Heard → Kill.Next)
     (visit : Bool → Option (List UInt8) → List Visit.Step)
@@ -3671,10 +3671,10 @@ def AnswersTrue {V : Type} (store : Session.Checkpoint.Store V) (dismissal : Ses
     (endingFields : Session.Ending → List (String × String))
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
   (∀ (deadline heldSince : Option Nat) (now : Nat),
-      store.readRecord (afterSave (store.writeRecord dismissal)) = some .dismissed ∧
+      store.readRecord (afterSave (store.writeRecord I.dismissal)) = some .dismissed ∧
         Wait.Next.told
             (wait deadline heldSince now
-              (.recorded (store.readRecord (afterSave (store.writeRecord dismissal))))) =
+              (.recorded (store.readRecord (afterSave (store.writeRecord I.dismissal))))) =
           some .notFound) ∧
     (∀ (readOnly : Bool) (o : Session.Outcome) (n : UInt8) (seen : Option Session.Seen),
       visit readOnly (afterSave (store.writeRecord (.ended o))) = [.show, .tell o, .discard] ∧
@@ -3792,23 +3792,20 @@ def NamesOneToOne
 /-- **A session has at most one owner** (`one_owner`), given which lock attempts the operating
 system grants and how a process decides to enter a session's lease from the locks it holds, how
 `start` plans a name and what its start comes to, how a daemon decides to run a request's program
-and what the command that asked answers, which panes of a tmux-resurrect save an import offers, what
-an attach or a resume of a saved pane writes and the checkpoint an import gives a pane, and what a
-process leaves of the lock files as it lets a name's locks go: at every state the leases reach no
-two processes have entered leases that share a resource; `start` plans as `Session.Start.planOf`
-says and comes to what `Session.Start.expected` says, so a program starts only under a name no
-session holds; a command says the program started exactly when it runs, at every state a request
-reaches; an import offers exactly the panes no record holds, in their order, and writes a pane's
-checkpoint only when no record holds its name; and a release keeps every other name's locks and
-each of the name's that a record still holds (`Session.Locks.releaseOf`). -/
+and what the command that asked answers, linger's import (`I`), which tells which panes of a
+tmux-resurrect save it offers, what an attach or a resume of a saved pane writes and the checkpoint
+it gives a pane, and what a process leaves of the lock files as it lets a name's locks go: at every
+state the leases reach no two processes have entered leases that share a resource; `start` plans as
+`Session.Start.planOf` says and comes to what `Session.Start.expected` says, so a program starts
+only under a name no session holds; a command says the program started exactly when it runs, at
+every state a request reaches; an import offers exactly the panes no record holds, in their order,
+and writes a pane's checkpoint only when no record holds its name; and a release keeps every other
+name's locks and each of the name's that a record still holds (`Session.Locks.releaseOf`). -/
 @[expose, reducible]
-def OneOwner {C : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
+def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
     (enters : Bool → Bool → Bool) (plan : Bool → Bool → Session.Start.Plan)
     (result : Bool → Bool → Option Session.Spawn.Failure → Session.Start.Result)
-    (proceeds : Bool → Bool) (answer : Bool → Bool → Session.Start.Answer)
-    (listed : Session.Records → List Import.Resurrect.Pane → List Import.Resurrect.Pane)
-    (adopt : Session.Records → Import.Resurrect.Pane → Option String → Option C)
-    (checkpoint : Import.Resurrect.Pane → Option String → C)
+    (proceeds : Bool → Bool) (answer : Bool → Bool → Session.Start.Answer) (I : Import.Importer V)
     (release : Session.Records → String → Session.Records) : Prop :=
   (∀ s,
       Session.Claim.Reachable grant enters s →
@@ -3821,22 +3818,21 @@ def OneOwner {C : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
       Session.Start.Reachable proceeds answer r →
         (r.answer = some .started → r.runs = true) ∧
           (r.answer = some .notStarted → r.runs = false)) ∧
-    (∀ records panes, listed records panes = panes.filter fun pane => !records.holds pane.name) ∧
+    (∀ records panes, I.listed records panes = panes.filter fun pane => !records.holds pane.name) ∧
     (∀ records pane contents,
-      adopt records pane contents =
-        if records.holds pane.name then none else some (checkpoint pane contents)) ∧
+      I.adopt records pane contents =
+        if records.holds pane.name then none else some (I.checkpoint pane contents)) ∧
     ∀ records name, release records name = Session.Locks.releaseOf records name
 
 /-! ## What linger bounds -/
 
-/-- **What linger bounds**, given how a session boots, loads a handoff and steps, its
-observations, how its daemon polls and decides its off-loop writes, how a capture of a saved
-session runs, and how an import captures a tmux pane: every state a daemon runs keeps the
-session's bounds (`Session.Bounds`); the daemon's off-loop writes coalesce
-(`Session.Offloop.Coalesces`); a capture holds the name's locks only to read
-(`Capture.LocksToRead`); the daemon's poll waits until its earliest deadline
-(`Session.Poll.timeoutOf`); and a pane's capture is at most `2 * captureLimit` bytes, a newline
-becoming two. -/
+/-- **What linger bounds**, given how a session boots, loads a handoff and steps, its observations,
+how its daemon polls and decides its off-loop writes, how a capture of a saved session runs, and
+linger's import (`I`), which captures a tmux pane: every state a daemon runs keeps the session's
+bounds (`Session.Bounds`); the daemon's off-loop writes coalesce (`Session.Offloop.Coalesces`); a
+capture holds the name's locks only to read (`Capture.LocksToRead`); the daemon's poll waits until
+its earliest deadline (`Session.Poll.timeoutOf`); and a pane's capture is at most
+`2 * I.captureLimit` bytes, a newline becoming two. -/
 @[expose, reducible]
 def Bounded {V S H P : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
@@ -3846,12 +3842,12 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
     (ask : {R W : Type} → Session.Offloop R W → W → Session.Offloop R W × Option W)
     (done : {R W : Type} → Session.Offloop R W → Session.Offloop R W × Option W)
     (phases : List Capture.Step → List Capture.Phase) (plan : List Capture.Step)
-    (captureBytes : String → List UInt8) (captureLimit : Nat) : Prop :=
+    (I : Import.Importer V) : Prop :=
   Session.Bounds boot load step client? roster fields nextTick ∧
     Session.Offloop.Coalesces ask done ∧
     Capture.LocksToRead phases plan ∧
     (∀ now deadlines, pollTimeout now deadlines = Session.Poll.timeoutOf now deadlines) ∧
-    ∀ contents, (captureBytes contents).length ≤ 2 * captureLimit
+    ∀ contents, (I.captureBytes contents).length ≤ 2 * I.captureLimit
 
 /-! ## Where a session's fields come from -/
 
@@ -4324,32 +4320,31 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
 
 /-- **Each listing shows exactly its records' fields**, given listings (`Display.Listings`), which
 give a row's fields of a session's `info` answer and its socket's name, a row's text, its caption,
-its program, its columns and its cells, and `ls --porcelain`'s text; statuses
-(`Display.Statuses`), which hold the attention marks, the status icons and the names they read back
-from, and classify an observation; the character a listing shows for one it may not print and each
-character's width; the records `serve` gives, the JSON lines that hold them, the chooser's reading
-of that text and the fields it shows for a target; linger's targets, whose `targetValid` says which
-words are targets; and a pane's dismissal and the panes a listing shows: a row's fields name its
-socket; a row's text reads
-only the keys a listing shows (`Display.Listing.sources`), begins with its attention mark, its
-status icon and its name, and is no wider than its width, or the four columns before its name and
-the name; its columns lay out its text, padded with blanks, each as wide as the layout's span when
-the name fits its column, the first two its mark and its icon, each with a blank; a cell reads only
-its sources (`Display.Listing.cellSources`); the caption is the title, else the status text, else
-the description, and never holds its program's command; `serve`'s records are the rows' fields, each
+its program, its columns and its cells, and `ls --porcelain`'s text; statuses (`Display.Statuses`),
+which hold the attention marks, the status icons and the names they read back from, and classify an
+observation; the character a listing shows for one it may not print and each character's width; the
+records `serve` gives, the JSON lines that hold them, the chooser's reading of that text and the
+fields it shows for a target; linger's targets, whose `targetValid` says which words are targets;
+and linger's import (`I`), which tells what a pane's dismissal leaves and the panes a listing shows:
+a row's fields name its socket; a row's text reads only the keys a listing shows
+(`Display.Listing.sources`), begins with its attention mark, its status icon and its name, and is no
+wider than its width, or the four columns before its name and the name; its columns lay out its
+text, padded with blanks, each as wide as the layout's span when the name fits its column, the first
+two its mark and its icon, each with a blank; a cell reads only its sources
+(`Display.Listing.cellSources`); the caption is the title, else the status text, else the
+description, and never holds its program's command; `serve`'s records are the rows' fields, each
 character as a listing shows it, and porcelain is those records, one JSON line each; the chooser
 reads from porcelain the targets of the records and each one's fields, when each record's key is a
 target and no two are the same; a pane's dismissal records the pane's end and touches no socket,
 checkpoint, entry or notification socket, so that a later listing that keeps that end does not show
 the pane; and each attention and state is the status of some observation. -/
 @[expose, reducible]
-def ListingExact (L : Display.Listings) (S : Display.Statuses) (textChar : Char → Char)
+def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textChar : Char → Char)
     (charWidth : Char → Nat) (records : List (List (String × String)) → List Serve.Record)
     (encodeLines : Array Serve.Record → String)
     (parseSnapshot : String → Except String Selector.Picker.Snapshot)
     (rowOf : Selector.Picker.Snapshot → String → List (String × String)) (T : Target.Targets)
-    (dismiss : Session.Records → String → Session.Records)
-    (listed : Session.Records → List Import.Resurrect.Pane → List Import.Resurrect.Pane) : Prop :=
+    (I : Import.Importer V) : Prop :=
   (∀ socketName info, (L.rowFields socketName info).lookup "name" = some socketName) ∧
     (∀ width layout info info',
       (∀ key ∈ Display.Listing.sources, info.lookup key = info'.lookup key) →
@@ -4400,14 +4395,14 @@ def ListingExact (L : Display.Listings) (S : Display.Statuses) (textChar : Char 
               rowOf snapshot (Serve.Record.key record) = Display.Listing.Record.fields record) ∧
     (∀ (saved later : Session.Records) (pane : Import.Resurrect.Pane)
       (panes : List Import.Resurrect.Pane),
-      (∀ name ∈ (dismiss saved pane.name).endings, name ∈ later.endings) →
-        (dismiss saved pane.name).sockets = saved.sockets ∧
-          (dismiss saved pane.name).checkpoints = saved.checkpoints ∧
-          (dismiss saved pane.name).entries = saved.entries ∧
-          (dismiss saved pane.name).notifies = saved.notifies ∧
+      (∀ name ∈ (I.dismiss saved pane.name).endings, name ∈ later.endings) →
+        (I.dismiss saved pane.name).sockets = saved.sockets ∧
+          (I.dismiss saved pane.name).checkpoints = saved.checkpoints ∧
+          (I.dismiss saved pane.name).entries = saved.entries ∧
+          (I.dismiss saved pane.name).notifies = saved.notifies ∧
           (∀ name,
-            name ∈ (dismiss saved pane.name).endings ↔ name = pane.name ∨ name ∈ saved.endings) ∧
-          pane ∉ listed later panes) ∧
+            name ∈ (I.dismiss saved pane.name).endings ↔ name = pane.name ∨ name ∈ saved.endings) ∧
+          pane ∉ I.listed later panes) ∧
     (∀ a s, ∃ o, S.classify o = { attention := a, state := s }) ∧
     ∀ (layout : Display.Listing.Layout) (info : List (String × String)),
       (L.columns layout info).take 2 =

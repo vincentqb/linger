@@ -19,20 +19,16 @@ public section
 
 namespace Linger.App
 
-variable {C : Type} {grant : Session.Claim.State → Nat → Nat → Bool} {enters : Bool → Bool → Bool}
+variable {V : Type} {grant : Session.Claim.State → Nat → Nat → Bool} {enters : Bool → Bool → Bool}
   {plan : Bool → Bool → Session.Start.Plan}
   {result : Bool → Bool → Option Session.Spawn.Failure → Session.Start.Result}
-  {proceeds : Bool → Bool} {answer : Bool → Bool → Session.Start.Answer}
-  {listed : Session.Records → List Import.Resurrect.Pane → List Import.Resurrect.Pane}
-  {adopt : Session.Records → Import.Resurrect.Pane → Option String → Option C}
-  {checkpoint : Import.Resurrect.Pane → Option String → C}
+  {proceeds : Bool → Bool} {answer : Bool → Bool → Session.Start.Answer} {I : Import.Importer V}
   {release : Session.Records → String → Session.Records}
 
 /-- **The leases' `one_owner`, which the new `one_owner` took in**: of any parts that meet it, at
 every state the leases reach, two processes that have entered leases sharing a resource are
 one. -/
-theorem OneOwner.one_owner
-    (h : OneOwner grant enters plan result proceeds answer listed adopt checkpoint release)
+theorem OneOwner.one_owner (h : OneOwner grant enters plan result proceeds answer I release)
     {s : Session.Claim.State} (reached : Session.Claim.Reachable grant enters s)
     {a b resource : Nat} {left right : Session.Claim.Lease} (ha : s.active a = some left)
     (hb : s.active b = some right) (leftUses : left.Uses resource)
@@ -41,8 +37,7 @@ theorem OneOwner.one_owner
 
 /-- **`start_plan`, which `one_owner` replaced**: of any parts that meet it, `start` takes a name
 exactly when no session holds it, and otherwise says which holds it, a live one first. -/
-theorem OneOwner.start_plan
-    (h : OneOwner grant enters plan result proceeds answer listed adopt checkpoint release)
+theorem OneOwner.start_plan (h : OneOwner grant enters plan result proceeds answer I release)
     (live saved : Bool) :
     (plan live saved = .take ↔ live = false ∧ saved = false) ∧
       (plan live saved = .running ↔ live = true) ∧
@@ -54,8 +49,7 @@ theorem OneOwner.start_plan
 program exactly when no session holds the name and the program starts, a session that holds the
 name keeps it, as the plan says which, and a program that cannot start fails for its own
 reason. -/
-theorem OneOwner.start_one_owner
-    (h : OneOwner grant enters plan result proceeds answer listed adopt checkpoint release)
+theorem OneOwner.start_one_owner (h : OneOwner grant enters plan result proceeds answer I release)
     (live saved : Bool) (fails : Option Session.Spawn.Failure) :
     (result live saved fails = .started ↔ live = false ∧ saved = false ∧ fails = none) ∧
       (∀ p, result live saved fails = .held p ↔ plan live saved = p ∧ p ≠ .take) ∧
@@ -69,36 +63,32 @@ theorem OneOwner.start_one_owner
 /-- **`start_answer_true`, which `one_owner` replaced**: of any parts that meet it, at every state
 a request reaches, a command says its program started only when it runs, and that it did not
 only when it does not. -/
-theorem OneOwner.start_answer_true
-    (h : OneOwner grant enters plan result proceeds answer listed adopt checkpoint release)
+theorem OneOwner.start_answer_true (h : OneOwner grant enters plan result proceeds answer I release)
     (r : Session.Start.Request) (reached : Session.Start.Reachable proceeds answer r) :
     (r.answer = some .started → r.runs = true) ∧ (r.answer = some .notStarted → r.runs = false) :=
   h.2.2.2.1 r reached
 
 /-- **`listed_unrecorded`, which `one_owner` replaced**: of any parts that meet it, an import
 offers exactly the panes no record holds. -/
-theorem OneOwner.listed_unrecorded
-    (h : OneOwner grant enters plan result proceeds answer listed adopt checkpoint release)
+theorem OneOwner.listed_unrecorded (h : OneOwner grant enters plan result proceeds answer I release)
     (records : Session.Records) (panes : List Import.Resurrect.Pane)
     (pane : Import.Resurrect.Pane) :
-    pane ∈ listed records panes ↔ pane ∈ panes ∧ records.holds pane.name = false := by
+    pane ∈ I.listed records panes ↔ pane ∈ panes ∧ records.holds pane.name = false := by
   rw [h.2.2.2.2.1]
   simp
 
 /-- **`adopt_exclusive`, which `one_owner` replaced**: of any parts that meet it, an attach or a
 resume of a saved pane writes the pane's checkpoint only when no record holds its name. -/
-theorem OneOwner.adopt_exclusive
-    (h : OneOwner grant enters plan result proceeds answer listed adopt checkpoint release)
+theorem OneOwner.adopt_exclusive (h : OneOwner grant enters plan result proceeds answer I release)
     (records : Session.Records) (pane : Import.Resurrect.Pane) (contents : Option String) :
-    adopt records pane contents =
-      if records.holds pane.name then none else some (checkpoint pane contents) :=
+    I.adopt records pane contents =
+      if records.holds pane.name then none else some (I.checkpoint pane contents) :=
   h.2.2.2.2.2.1 records pane contents
 
 /-- **`locks_named`, which `one_owner` replaced**: of any parts that meet it, a release of a
 name's locks, where every lock is the name's or one a record holds, keeps the records, every lock
 a record holds, and only such locks. -/
-theorem OneOwner.locks_named
-    (h : OneOwner grant enters plan result proceeds answer listed adopt checkpoint release)
+theorem OneOwner.locks_named (h : OneOwner grant enters plan result proceeds answer I release)
     (records : Session.Records) (name : String)
     (before : ∀ held ∈ records.locks, held = name ∨ records.holds held = true) :
     (release records name).sockets = records.sockets ∧
@@ -139,8 +129,7 @@ process at a time. -/
 theorem one_owner_holds (grant : Session.Claim.State → Nat → Nat → Bool)
     (exclusive : Session.Claim.Exclusive grant) :
     OneOwner grant Session.Claim.enters Session.Start.plan Session.Start.result
-      Session.Start.proceeds Session.Start.answer Import.Resurrect.listed Import.Resurrect.adopt
-      Import.Resurrect.checkpoint Session.Locks.release :=
+      Session.Start.proceeds Session.Start.answer Import.impl Session.Locks.release :=
   ⟨fun _ reached _ _ _ _ _ ha hb leftUses rightUses =>
     Session.Claim.at_most_one_owner exclusive reached ha hb leftUses rightUses, fun _ _ => rfl,
     result_expected, fun _ reached => Session.Start.answer_true reached, fun _ _ => rfl,

@@ -662,21 +662,20 @@ theorem render_table_head (members : List (String × ExactJSON.Value)) :
 theorem listing_exact :
     App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
       App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
-      Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
-      Import.Resurrect.listed := App.listing_exact_holds
+      Selector.Picker.Snapshot.row Target.impl Import.impl := App.listing_exact_holds
 
 theorem listing_exact_rejects_reply :
     ¬App.ListingExact (Display.Listings.asReplied Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
         Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed := fun h =>
+        Import.impl := fun h =>
   absurd (h.1 "s" []) (by simp [Display.Listings.asReplied])
 
 theorem listing_exact_rejects_every_field :
     ¬App.ListingExact (Display.Listings.everyField Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
         Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Import.impl := by
   intro h
   have :=
     h.2.1 none {} [("label.k", "a")] [("label.k", "b")] (by simp [Listing.sources, List.lookup])
@@ -686,7 +685,7 @@ theorem listing_exact_rejects_described :
     ¬App.ListingExact (Display.Listings.described Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
         Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Import.impl := by
   intro h
   have := (h.2.2.1 [("description", "d"), ("title", "t")]).1 (by simp [List.lookup])
   simp [Display.Listings.described, List.lookup] at this
@@ -696,7 +695,7 @@ theorem listing_exact_rejects_overflow :
         (Display.Listings.overflowing Display.status Terminal.Render.textChar Display.listing)
         Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records
         ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Import.impl := by
   intro h
   have := (h.2.2.2.1 (some 0) {} []).2 0 rfl
   exact absurd this (by decide)
@@ -705,7 +704,7 @@ theorem listing_exact_rejects_join :
     ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
         Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Import.impl := by
   intro h
   have := (h.2.2.2.2.1 {} []).2 (by decide)
   simp [Display.Listings.joined, Listing.Layout.spans] at this
@@ -714,7 +713,7 @@ theorem listing_exact_rejects_all :
     ¬App.ListingExact (Display.Listings.oneCell Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
         Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Import.impl := by
   intro h
   have := h.2.2.2.2.2.1 0 [("x", "a")] [] (by decide)
   simp [Display.Listings.oneCell] at this
@@ -722,8 +721,7 @@ theorem listing_exact_rejects_all :
 theorem listing_exact_rejects_tsv :
     ¬App.ListingExact (Display.Listings.tsv Display.listing) Display.status Terminal.Render.textChar
         Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
-        Import.Resurrect.listed := by
+        Selector.Picker.Snapshot.row Target.impl Import.impl := by
   intro h
   -- a session `a`'s porcelain opens with `{`, where the tab-separated block opens with `name`
   have same :=
@@ -752,7 +750,7 @@ theorem listing_exact_rejects_tsv :
 theorem listing_exact_rejects_own :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
         App.Serve.records ExactJSON.encodeLines Selector.Picker.ownList Selector.Picker.Snapshot.row
-        Target.impl Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Target.impl Import.impl := by
   intro h
   -- a chooser that read a list of its own would show a session `mine` where the listing shows none
   obtain ⟨snapshot, read, names, -⟩ :=
@@ -766,20 +764,21 @@ theorem listing_exact_rejects_memory :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
         App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
         Selector.Picker.Snapshot.row Target.impl
-        (fun (records : Session.Records) (_ : String) => records) Import.Resurrect.listed := by
+        (Import.Importer.recordsNothing Import.impl) := by
   intro h
   have :=
     ((h.2.2.2.2.2.2.2.2.1 ⟨[], [], [], [], [], []⟩ ⟨[], [], [], [], [], []⟩
-              { name := "a", dir := "", line := 0 } [] (by simp)).2.2.2.2.1
+              { name := "a", dir := "", line := 0 } []
+              (by simp [Import.Importer.recordsNothing])).2.2.2.2.1
           "a").mpr
       (Or.inl rfl)
-  simp at this
+  simp [Import.Importer.recordsNothing] at this
 
 theorem listing_exact_rejects_single :
     ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
         Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed := by
+        Import.impl := by
   intro h
   obtain ⟨o, ho⟩ := h.2.2.2.2.2.2.2.2.2.1 .asked .working
   simp only [Display.Statuses.single, Status.single] at ho

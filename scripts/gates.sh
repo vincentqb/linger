@@ -461,7 +461,7 @@ module_imports packages/terminal/Terminal/Proofs/Vt.lean 'packages/terminal/Term
 # composes their executors with the session backend. The session library never
 # imports them, even through an intermediate module: every library import stays in
 # the closure that the check after `Linger.lean`'s list below declares.
-import_closure Linger/Import/CoreSpec.lean ''
+import_closure Linger/Import/CoreSpec.lean 'public import Linger.Session.CoreSpec;'
 import_closure Linger/Import/CoreCode/Resurrect.lean 'public import Linger.Import.CoreSpec;import Linger.Target.CoreCode.Name;import Linger.Display.CoreCode.Status;public import Terminal.CoreCode.Vt;public import Linger.Session.CoreSpec;import Linger.Target.CoreSpec;'
 import_closure Linger/Selector/CoreCode/Key.lean 'public import Linger.Selector.CoreSpec;public import Input.CoreSpec;'
 import_closure Linger/Selector/CoreCode/Fetch.lean 'public import Linger.Selector.CoreSpec;'
@@ -531,6 +531,14 @@ printf '%s\n' "$status_code" | CG_RE='(^|[[:space:]])def status : Statuses where
 listing_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Display/CoreCode/Listing.lean)"
 printf '%s\n' "$listing_code" | CG_RE='(^|[[:space:]])def listing : Listings where rowFields := Listing[.]rowFields rowStatus := Listing[.]rowStatus terminalListing := Listing[.]terminalListing rowText := Listing[.]rowText columns := Listing[.]columns cells := Listing[.]cells caption := Listing[.]caption program := Listing[.]program porcelain := Listing[.]porcelain sort := View[.]sort before := View[.]before hidden := View[.]hidden compose := Title[.]compose announce := Alert[.]announce notification := Alert[.]notification[[:space:]]+end Linger[.]Display([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "a field of Linger.Display.listing, the listings the headlines state, is not the function of its name"
+# What linger lists, writes and leaves of a tmux-resurrect save's panes is one bundle,
+# `Linger.Import.impl`, the import `answers_true`, `bounded`, `listing_exact`, `one_owner` and
+# `resume_restores` state: each field is the import module's function of its name, so that the
+# pure code that calls one by its name runs the field they state, as the call sites the ties below
+# pin to the bundle do.
+importer_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Import/CoreCode/Resurrect.lean)"
+printf '%s\n' "$importer_code" | CG_RE='(^|[[:space:]])def impl : Importer Terminal[.]Vt[.]Vt where listed := Resurrect[.]listed adopt := Resurrect[.]adopt dismiss := Resurrect[.]dismiss dismissal := Resurrect[.]dismissal captureLimit := Resurrect[.]captureLimit captureBytes := Resurrect[.]captureBytes checkpoint := Resurrect[.]checkpoint[[:space:]]+end Linger[.]Import([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a field of Linger.Import.impl, the import the headlines state, is not the import module's function of its name"
 # What a session's daemon listens on is spelled in the os package's endpoints alone.
 import_closure Linger/Session/CoreCode/Sockets.lean 'public import Os.CoreSpec;'
 # The answers every command gives sit in the bottom layer and depend on nothing above it.
@@ -755,10 +763,10 @@ import_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Import/WorldCode.lean)
   || fail "the save reader names a call that writes, moves or deletes a file; it writes only a checkpoint (Os.Shell.createFile) and an end record (Record.save)"
 for tie in \
   'def exportSave : IO String := do IO[.]ofExcept [(]renderSave [(]← snapshot[)][)]' \
-  'let some [(]_, panes[)] ← latest [|] return [[][]] return [(]Linger[.]Display[.]View[.]byName [(]·[.]name[)] [(]listed records panes[)][)][.]map sourceRow' \
-  'let contents ← capturedPane [(]← readArchive save[)] pane Paths[.]withSessionLock name do match Linger[.]Import[.]Resurrect[.]adopt [(]← recordsOf name[)] pane contents with [|] none => return [.]recorded [|] some ck => if ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]ckptPath name[)] [(]Linger[.]Session[.]store[.]save ck[)] then return [.]written return [.]recorded' \
+  'let some [(]_, panes[)] ← latest [|] return [[][]] return [(]Linger[.]Display[.]View[.]byName [(]·[.]name[)] [(]Linger[.]Import[.]impl[.]listed records panes[)][)][.]map sourceRow' \
+  'let contents ← capturedPane [(]← readArchive save[)] pane Paths[.]withSessionLock name do match Linger[.]Import[.]impl[.]adopt [(]← recordsOf name[)] pane contents with [|] none => return [.]recorded [|] some ck => if ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]ckptPath name[)] [(]Linger[.]Session[.]store[.]save ck[)] then return [.]written return [.]recorded' \
   'Paths[.]withSessionLock name do let records ← recordsOf name if records[.]holds name then return false' \
-  'for ended in [(]Linger[.]Import[.]Resurrect[.]dismiss records name[)][.]endings do unless records[.]endings[.]contains ended do Record[.]save ended dismissal return true' \
+  'for ended in [(]Linger[.]Import[.]impl[.]dismiss records name[)][.]endings do unless records[.]endings[.]contains ended do Record[.]save ended Linger[.]Import[.]impl[.]dismissal return true' \
   'let panes := panes[.]map fun pane => if pane[.]dir[.]isEmpty [|][|] [(]System[.]FilePath[.]mk pane[.]dir[)][.]isAbsolute then pane else [{] pane with dir := [(]origin / pane[.]dir[)][.]toString [}] return some [{] path, panes := named [(]panes[.]map [(]preparePane content panes[)][)] [}]'; do
   printf '%s\n' "$import_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "the save reader lost its proved listing, adoption, dismissal or export: $tie"
@@ -770,7 +778,7 @@ for tie in \
   'metadata[.]byteSize[.]toNat ≤ 64 [*] 1024 [*] 1024' \
   'let text ← archiveOutput #[[]"-tzf", path[.]toString[]] [(]1024 [*] 1024[)]' \
   'let some member := contentMember pane [|] throw [(]IO[.]userError "invalid pane capture identity"[)] checkArchive archive match archive[.]members[.]filter [(]· == member[)] with' \
-  'let text ← archiveOutput #[[]"-xOzf", archive[.]path[.]toString, "--", member[]] captureLimit checkArchive archive return some text' \
+  'let text ← archiveOutput #[[]"-xOzf", archive[.]path[.]toString, "--", member[]] Linger[.]Import[.]impl[.]captureLimit checkArchive archive return some text' \
   'metadata[.]type == [.]file && metadata[.]modified == archive[.]modified && metadata[.]byteSize == archive[.]byteSize && [(]← latestSave archive[.]save[)]' \
   'pending[.]set [(]some [(]← Command[.]startLimited "tar" args limit[)][)] let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] 5000' \
   'throw [(]IO[.]userError "pane capture archive timed out"[)] finally Command[.]stop pending'; do

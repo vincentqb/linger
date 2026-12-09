@@ -213,7 +213,8 @@ private def capturedPane (archive : Option Archive) (pane : Pane) : IO (Option S
   | [] =>
     return none
   | [_] =>
-    let text ← archiveOutput #["-xOzf", archive.path.toString, "--", member] captureLimit
+    let text ←
+      archiveOutput #["-xOzf", archive.path.toString, "--", member] Linger.Import.impl.captureLimit
     checkArchive archive
     return some text
   | _ =>
@@ -251,7 +252,8 @@ private def latest : IO (Option (System.FilePath × List Pane)) := do
 (`Resurrect.sourceRow`). No save, or one that cannot be read, lists none. -/
 def sourceRows (records : Linger.Session.Records) : IO (List (List (String × String))) := do
   let some (_, panes) ← latest | return []
-  return (Linger.Display.View.byName (·.name) (listed records panes)).map sourceRow
+  return (Linger.Display.View.byName (·.name) (Linger.Import.impl.listed records panes)).map
+      sourceRow
 
 /-- The latest save's pane named `name`, if any. -/
 private def paneNamed (name : String) : IO (Option Pane) := do
@@ -285,7 +287,7 @@ def adopt (name : String) : IO Adopted := do
   let some pane := panes.find? (·.name == name) | return .none
   let contents ← capturedPane (← readArchive save) pane
   Paths.withSessionLock name do
-      match Linger.Import.Resurrect.adopt (← recordsOf name) pane contents with
+      match Linger.Import.impl.adopt (← recordsOf name) pane contents with
       | none =>
         return .recorded
       | some ck =>
@@ -309,9 +311,9 @@ def dismiss (name : String) : IO Bool := do
       if records.holds name then
         return false
       -- the end records `dismiss` adds: the name's
-      for ended in (Linger.Import.Resurrect.dismiss records name).endings do
+      for ended in (Linger.Import.impl.dismiss records name).endings do
         unless records.endings.contains ended do
-          Record.save ended dismissal
+          Record.save ended Linger.Import.impl.dismissal
       return true
 
 /-- A failed live observation must not export a stale startup directory.

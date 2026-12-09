@@ -1,10 +1,13 @@
 module
 
+public import Linger.Session.CoreSpec
+
 public section
 
 /-! # What import headlines are stated in
 
-One pane of a tmux-resurrect save, as an import reads it. -/
+One pane of a tmux-resurrect save, as an import reads it, and linger's import of a save, one bundle
+(`Importer`) of what it lists, writes and leaves of a save's panes. -/
 
 namespace Linger.Import.Resurrect
 
@@ -44,3 +47,62 @@ structure Pane where
   deriving BEq, Repr
 
 end Linger.Import.Resurrect
+
+namespace Linger.Import
+
+/-- **linger's import** of a tmux-resurrect save, over the terminal `V` its checkpoints hold: the
+panes `ls` and the chooser list, what an attach or a resume of a pane writes, what a kill of one
+leaves, the most of a pane's capture it keeps, how a capture becomes terminal input and the
+checkpoint an import gives a pane. -/
+structure Importer (V : Type) where
+  /-- The panes of a save that `ls` and the chooser list, given linger's records. -/
+  listed : Session.Records → List Resurrect.Pane → List Resurrect.Pane
+  /-- What an attach or a resume of a saved pane writes, given the records of its name and what
+  its capture holds: a checkpoint, or nothing. -/
+  adopt : Session.Records → Resurrect.Pane → Option String → Option (Session.Checkpoint.Ckpt V)
+  /-- The records a kill of the saved pane of a name leaves. -/
+  dismiss : Session.Records → String → Session.Records
+  /-- The end record a kill of a saved pane leaves its name. -/
+  dismissal : Session.Record
+  /-- The most bytes of a pane's capture an import keeps. -/
+  captureLimit : Nat
+  /-- A pane's captured lines as the terminal input that seeds its screen. -/
+  captureBytes : String → List UInt8
+  /-- The checkpoint an import gives a saved pane, of what its capture holds when it has one. -/
+  checkpoint : Resurrect.Pane → Option String → Session.Checkpoint.Ckpt V
+
+variable {V : Type}
+
+/-- A wrong import: one whose kill of a saved pane leaves its name the record of a program a
+hangup killed. -/
+@[expose]
+def Importer.hangsUp (I : Importer V) : Importer V := { I with dismissal := .ended (.signaled 1) }
+
+/-- A wrong import: one whose capture of any pane is twice the limit and a byte more. -/
+@[expose]
+def Importer.uncapped (I : Importer V) : Importer V :=
+  { I with captureBytes := fun _ => List.replicate (2 * I.captureLimit + 1) 0 }
+
+/-- A wrong import: one whose kill of a saved pane leaves the records as they were, recording no
+end. -/
+@[expose]
+def Importer.recordsNothing (I : Importer V) : Importer V :=
+  { I with dismiss := fun records _ => records }
+
+/-- A wrong import: one that lists no pane of a save. -/
+@[expose]
+def Importer.listsNothing (I : Importer V) : Importer V := { I with listed := fun _ _ => [] }
+
+/-- A wrong import: one whose attach of a saved pane writes its checkpoint whatever record holds
+its name. -/
+@[expose]
+def Importer.overwrites (I : Importer V) : Importer V :=
+  { I with adopt := fun _ pane contents => some (I.checkpoint pane contents) }
+
+/-- A wrong import: one that gives every pane the checkpoint of `screen`, in no directory and with
+no field. -/
+@[expose]
+def Importer.blank (I : Importer V) (screen : V) : Importer V :=
+  { I with checkpoint := fun _ _ => ⟨screen, "", []⟩ }
+
+end Linger.Import

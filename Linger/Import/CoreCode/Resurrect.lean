@@ -292,3 +292,19 @@ def renderSave (fields : List (String × String)) : Except String String :=
       else .error "generated tmux save changed session identity or cwd"
 
 end Linger.Import.Resurrect
+
+namespace Linger.Import
+
+/-- linger's import, the bundle `answers_true`, `bounded`, `listing_exact`, `one_owner` and
+`resume_restores` state: each field is the function of its name above, which the pure code calls
+by that name and the `WorldCode` modules through the bundle. -/
+def impl : Importer Terminal.Vt.Vt where
+  listed := Resurrect.listed
+  adopt := Resurrect.adopt
+  dismiss := Resurrect.dismiss
+  dismissal := Resurrect.dismissal
+  captureLimit := Resurrect.captureLimit
+  captureBytes := Resurrect.captureBytes
+  checkpoint := Resurrect.checkpoint
+
+end Linger.Import

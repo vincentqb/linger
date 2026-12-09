@@ -27,7 +27,7 @@ public section
 
 namespace Linger.App
 
-variable {V : Type} {store : Session.Checkpoint.Store V} {dismissal : Session.Record}
+variable {V W : Type} {store : Session.Checkpoint.Store V} {I : Import.Importer W}
   {wait : Option Nat → Option Nat → Nat → Wait.Heard → Wait.Next} {patience drainMs : Nat}
   {ending : List Session.Stop.Send} {kill : Nat → Nat → Kill.Heard → Kill.Next}
   {visit : Bool → Option (List UInt8) → List Visit.Step}
@@ -40,13 +40,13 @@ dismissal's record reads back as one, and a wait that reads it answers that no s
 name. -/
 theorem AnswersTrue.dismissal_happened
     (h :
-      AnswersTrue store dismissal wait patience drainMs ending kill visit outcomeFields endingFields
+      AnswersTrue store I wait patience drainMs ending kill visit outcomeFields endingFields
         afterSave)
     (deadline heldSince : Option Nat) (now : Nat) :
-    store.readRecord (afterSave (store.writeRecord dismissal)) = some .dismissed ∧
+    store.readRecord (afterSave (store.writeRecord I.dismissal)) = some .dismissed ∧
       Wait.Next.told
           (wait deadline heldSince now
-            (.recorded (store.readRecord (afterSave (store.writeRecord dismissal))))) =
+            (.recorded (store.readRecord (afterSave (store.writeRecord I.dismissal))))) =
         some .notFound := h.1 deadline heldSince now
 
 /-- **`visit_result`, which `answers_true` replaced**: of any parts whose answers are true, a visit
@@ -54,7 +54,7 @@ shows, tells and discards an ended session's record, and resumes, or shows when 
 or running session, or a name with no record. -/
 theorem AnswersTrue.visit_result
     (h :
-      AnswersTrue store dismissal wait patience drainMs ending kill visit outcomeFields endingFields
+      AnswersTrue store I wait patience drainMs ending kill visit outcomeFields endingFields
         afterSave)
     (readOnly : Bool) (o : Session.Outcome) (n : UInt8) (seen : Option Session.Seen) :
     visit readOnly (afterSave (store.writeRecord (.ended o))) = [.show, .tell o, .discard] ∧
@@ -68,7 +68,7 @@ theorem AnswersTrue.visit_result
 answers an ending it hears or reads as that ending. -/
 theorem AnswersTrue.wait_ending
     (h :
-      AnswersTrue store dismissal wait patience drainMs ending kill visit outcomeFields endingFields
+      AnswersTrue store I wait patience drainMs ending kill visit outcomeFields endingFields
         afterSave)
     (deadline heldSince : Option Nat) (now : Nat) (e : Session.Ending) :
     wait deadline heldSince now (.ended e) = .answer (.ended e) ∧
@@ -81,7 +81,7 @@ fails exactly on an ending linger did not see or on a name held with no daemon a
 could still be ending. -/
 theorem AnswersTrue.wait_held
     (h :
-      AnswersTrue store dismissal wait patience drainMs ending kill visit outcomeFields endingFields
+      AnswersTrue store I wait patience drainMs ending kill visit outcomeFields endingFields
         afterSave)
     (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard) :
     (Wait.Next.told (wait deadline heldSince now heard) = some .failed ↔
@@ -105,7 +105,7 @@ answers done exactly when the session it asked gave the name up, not done or fai
 while the stop sequence could still be ending. -/
 theorem AnswersTrue.kill_answers
     (h :
-      AnswersTrue store dismissal wait patience drainMs ending kill visit outcomeFields endingFields
+      AnswersTrue store I wait patience drainMs ending kill visit outcomeFields endingFields
         afterSave)
     (taken now : Nat) (heard : Kill.Heard) :
     (Kill.Next.told (kill taken now heard) = some .done ↔ heard = .free ∨ heard = .newer) ∧
@@ -124,7 +124,7 @@ true, the fields of a program's ending are its outcome's, and distinct endings s
 fields. -/
 theorem AnswersTrue.endingFields_injective
     (h :
-      AnswersTrue store dismissal wait patience drainMs ending kill visit outcomeFields endingFields
+      AnswersTrue store I wait patience drainMs ending kill visit outcomeFields endingFields
         afterSave) :
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
       ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂ := ⟨h.2.2.2.2.2.1, h.2.2.2.2.2.2⟩
@@ -191,10 +191,12 @@ theorem wait_patient (deadline heldSince : Option Nat) (now : Nat) (heard : Wait
 /-- linger's answers are true, on a file system that keeps every record whole. -/
 theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
     (kept : Session.Record.Kept afterSave) :
-    AnswersTrue Session.store Import.Resurrect.dismissal Wait.decide Wait.heldNameMs
-      Session.drainTimeoutMs Session.ending Kill.decide Recovery.visit Session.outcomeFields
-      Session.endingFields afterSave :=
-  ⟨dismissal_answer afterSave kept, fun readOnly o n seen => by
+    AnswersTrue Session.store Import.impl Wait.decide Wait.heldNameMs Session.drainTimeoutMs
+      Session.ending Kill.decide Recovery.visit Session.outcomeFields Session.endingFields
+      afterSave :=
+  ⟨fun deadline heldSince now => by
+    rw [Import.impl_dismissal]
+    exact dismissal_answer afterSave kept deadline heldSince now, fun readOnly o n seen => by
     rw [kept, kept, kept]
     exact
       ⟨Recovery.visit_ended readOnly o, Recovery.visit_saved readOnly n,

@@ -558,3 +558,40 @@ theorem dismiss_hides (records later : Linger.Session.Records) (pane : Pane) (pa
   simp [Linger.Session.Records.holds, recorded] at this
 
 end Linger.Import.Resurrect
+
+/-! ## linger's import
+
+Each field of linger's import, `Linger.Import.impl`, is the function of its name, by which simp
+reads the bundle. -/
+
+namespace Linger.Import
+
+/-- linger's import lists the panes `Resurrect.listed` lists. -/
+@[simp]
+theorem impl_listed : impl.listed = Resurrect.listed := rfl
+
+/-- linger's import adopts a pane as `Resurrect.adopt` does. -/
+@[simp]
+theorem impl_adopt : impl.adopt = Resurrect.adopt := rfl
+
+/-- linger's import leaves the records `Resurrect.dismiss` leaves. -/
+@[simp]
+theorem impl_dismiss : impl.dismiss = Resurrect.dismiss := rfl
+
+/-- linger's import leaves the end record `Resurrect.dismissal`. -/
+@[simp]
+theorem impl_dismissal : impl.dismissal = Resurrect.dismissal := rfl
+
+/-- linger's import keeps at most `Resurrect.captureLimit` bytes of a capture. -/
+@[simp]
+theorem impl_captureLimit : impl.captureLimit = Resurrect.captureLimit := rfl
+
+/-- linger's import reads a capture as `Resurrect.captureBytes` does. -/
+@[simp]
+theorem impl_captureBytes : impl.captureBytes = Resurrect.captureBytes := rfl
+
+/-- linger's import gives a pane the checkpoint `Resurrect.checkpoint` gives it. -/
+@[simp]
+theorem impl_checkpoint : impl.checkpoint = Resurrect.checkpoint := rfl
+
+end Linger.Import

@@ -685,23 +685,24 @@ theorem stops_exactly_rejects_pid :
 
 theorem answers_true (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) :
-    App.AnswersTrue Session.store Import.Resurrect.dismissal App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave :=
+    App.AnswersTrue Session.store Import.impl App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave :=
   App.answers_true_holds afterSave kept
 
 theorem answers_true_rejects_hangup :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store (Record.ended (.signaled 1)) App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store (Import.Importer.hangsUp Import.impl) App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a dismissal that leaves the record of a program a hangup killed
   have read := ((h some (fun _ => rfl)).1 none none 0).1
+  simp only [Import.Importer.hangsUp] at read
   rw [store_readRecord, store_writeRecord, Record.answer_ended] at read
   cases read
 
 theorem answers_true_rejects_resume :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.Resurrect.dismissal App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide (fun (readOnly : Bool) (_ : Option (List UInt8)) =>
+          App.AnswersTrue Session.store Import.impl App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide (fun (readOnly : Bool) (_ : Option (List UInt8)) =>
               if readOnly then [App.Visit.Step.show] else [App.Visit.Step.resume]) Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a visit that resumes an ended session, whose record says how it ended
@@ -711,7 +712,7 @@ theorem answers_true_rejects_resume :
 theorem answers_true_rejects_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue (Checkpoint.Store.unknowing Session.store) Import.Resurrect.dismissal App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue (Checkpoint.Store.unknowing Session.store) Import.impl App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a reader that reads every record as an ending linger did not see, a dismissal's too
   exact absurd ((h some (fun _ => rfl)).1 none none 0).1 (by simp [Checkpoint.Store.unknowing])
@@ -719,7 +720,7 @@ theorem answers_true_rejects_unknown :
 theorem answers_true_rejects_running :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.Resurrect.dismissal App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a daemon whose end records all say its program still runs, a dismissal's too
   have read := ((h some (fun _ => rfl)).1 none none 0).1
@@ -728,7 +729,7 @@ theorem answers_true_rejects_running :
 theorem answers_true_rejects_failed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.Resurrect.dismissal (fun (_ _ : Option Nat) (_ : Nat) (_ : App.Wait.Heard) => App.Wait.Next.answer .unknown) App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (fun (_ _ : Option Nat) (_ : Nat) (_ : App.Wait.Heard) => App.Wait.Next.answer .unknown) App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a wait that answers every look as an ending it did not see
   have told := ((h some (fun _ => rfl)).2.2.1 none none 0 (.program (.exited 0))).1
@@ -737,7 +738,7 @@ theorem answers_true_rejects_failed :
 theorem answers_true_rejects_drain :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.Resurrect.dismissal App.Wait.decide Session.drainTimeoutMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl App.Wait.decide Session.drainTimeoutMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a wait that fails once a drain has passed, while the ending's signals still wait
   have k := (h some (fun _ => rfl)).2.2.2.1 none (some 0) Session.drainTimeoutMs .held
@@ -746,7 +747,7 @@ theorem answers_true_rejects_drain :
 theorem answers_true_rejects_lock :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.Resurrect.dismissal App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending (App.Kill.byLock App.Wait.heldNameMs) App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending (App.Kill.byLock App.Wait.heldNameMs) App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a name a newer session took, which the rule before this one never reads as an ending
   exact App.Kill.byLock_newer 0 0 ((((h some (fun _ => rfl)).2.2.2.2.1 0 0 .newer).1).mpr (.inr rfl))
@@ -754,7 +755,7 @@ theorem answers_true_rejects_lock :
 theorem answers_true_rejects_saved_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.Resurrect.dismissal App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields (fun (e : Ending) => Session.endingFields (if e = .saved 15 then .program .unknown else e)) afterSave := by
+          App.AnswersTrue Session.store Import.impl App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields (fun (e : Ending) => Session.endingFields (if e = .saved 15 then .program .unknown else e)) afterSave := by
   intro h
   -- a reader that hears a saved session as one whose program's ending is unknown
   have same := (h some (fun _ => rfl)).2.2.2.2.2.2 (.saved 15) (.program .unknown) (by simp)
@@ -763,7 +764,7 @@ theorem answers_true_rejects_saved_unknown :
 theorem answers_true_rejects_silence :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.Resurrect.dismissal App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields afterSave := by
   intro h
   -- a listing of end records that reports no ending at all
   exact

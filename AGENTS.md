@@ -84,7 +84,8 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   the `Picker`, which ranks names with the `fuzzy` package; `WorldCode.lean` runs the picker on
   a terminal.
 - `Linger/Import/`: the latest tmux-resurrect save, a source linger reads and never writes: the
-  `Resurrect` policy, and `WorldCode.lean` reads it for `ls`, an attach and a kill.
+  `Resurrect` policy, whose import is one bundle, `Linger.Import.impl`, of the spec's `Importer`
+  (`CoreCode/Resurrect.lean`), and `WorldCode.lean` reads it for `ls`, an attach and a kill.
 - `Linger/App/`: the command line and the Lean API: the `Entry` route, and the typed requests
   `CoreCode/Api.lean` parses and plans; `WorldCode/Api.lean`, the Lean API, performs them and
   writes to no standard stream, a remote session's through its host's `serve`
