@@ -54,20 +54,6 @@ theorem resumePlan_missing_iff (live saved : Bool) :
     resumePlan live saved = .missing ↔ live = false ∧ saved = false := by
   cases live <;> cases saved <;> simp [resumePlan]
 
-/-- What a session's `info` reports of its start names no starter: the starter is a field of its
-record (`started`), which a checkpoint keeps. -/
-theorem metadata_unstarted (name pid created cmd dir : String) (saved : Option String) :
-    (metadata name pid created cmd dir saved).lookup "started_by" = none := by
-  unfold metadata
-  cases saved with
-  | none => simp
-  | some d => split <;> simp
-
-/-- A session started new holds its starter's name as the one field of its record. -/
-theorem started_fields (starter : String) :
-    ((started starter).filter (recordField ·.1)).take maxFields = [("started_by", starter)] := by
-  simp [started, recordField, maxFields]
-
 /-- A report reads back as itself. -/
 theorem decode_encode (r : Report) : Report.decode r.encode = some r := by
   cases r with

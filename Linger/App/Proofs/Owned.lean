@@ -10,7 +10,8 @@ public import Linger.App.CoreSpec
 Of the fields `info` reports, those the field table gives the program are the title, the
 notification's text, the last command's ending and the foreground, each read from what the session
 keeps of its program (`Session.Owned`) alone; the boot metadata of a session holds none of them,
-and the record's fields, a description and an import's provenance, are linger's. -/
+and the record's fields, a description and an import's provenance, are linger's: past the metadata,
+`info` reports under the record's own keys those fields alone. -/
 
 namespace Linger.App.Fields
 
@@ -121,5 +122,87 @@ theorem trace_metaKv (s : State) (evs : List Event) : (trace step s evs).1.metaK
   | cons ev evs ih =>
     simp only [trace]
     rw [ih, step_metaKv]
+
+/-- Of a list filtered to the record's own fields, a key of the record's own reads as in the
+list. -/
+theorem lookup_filter_recordField (l : List (String × String)) {key : String}
+    (own : recordField key = true) : (l.filter (recordField ·.1)).lookup key = l.lookup key := by
+  induction l with
+  | nil => rfl
+  | cons kv l ih =>
+    obtain ⟨k, v⟩ := kv
+    by_cases same : k = key
+    · subst same
+      simp [List.lookup, own]
+    · have other : (key == k) = false := beq_eq_false_iff_ne.mpr fun e => same e.symm
+      by_cases kept : recordField k = true
+      · simp only [List.filter, kept, List.lookup_cons, other, ih]
+      · simp only [Bool.not_eq_true] at kept
+        simp only [List.filter, kept, List.lookup_cons, other, ih]
+
+/-- The entries `info` reports under the record's own keys are the boot metadata's and then the
+record's fields: what linger tells and what the program owns holds none. -/
+theorem infoFields_records (s : State) :
+    (infoFields s).filter (recordField ·.1) =
+      s.metaKv.filter (recordField ·.1) ++ s.fields.filter (recordField ·.1) := by
+  have htitle (t : String) : (titleFields t).filter (recordField ·.1) = [] := by
+    unfold titleFields
+    split <;> simp [recordField]
+  have hnotice (n : Option (List UInt8)) : (noticeFields n).filter (recordField ·.1) = [] := by
+    unfold noticeFields
+    split
+    · split <;> simp [recordField]
+    · rfl
+  have hfinished (f : Option Finished) : (finishedFields f).filter (recordField ·.1) = [] := by
+    cases f with
+    | none => rfl
+    | some f =>
+      cases h1 : cmdlineText f.cmdline <;> cases h2 : f.status <;>
+        simp [finishedFields, h1, h2, recordField]
+  have hpresent (o : Option Observation) (l : Option Nat) :
+    (presentFields o l).filter (recordField ·.1) = [] := by
+    cases o with
+    | none => cases l <;> simp [presentFields, recordField]
+    | some o =>
+      cases l <;> cases hl : o.login <;> cases hf : o.foreground <;> cases he : o.echo <;>
+        simp [presentFields, hl, hf, he, recordField]
+  have hnotified (ready : Bool) (status : Option (List UInt8)) :
+    (notifiedFields ready status).filter (recordField ·.1) = [] := by
+    unfold notifiedFields
+    split
+    · split <;> simp [recordField]
+    · simp [recordField]
+  have hending (e : Ending) : (endingFields e).filter (recordField ·.1) = [] := by
+    cases e with
+    | program o => cases o <;> simp [endingFields, outcomeFields, recordField]
+    | saved n => simp [endingFields, recordField]
+    | dismissed => rfl
+  have hfields :
+    (s.fields.filter (recordField ·.1)).filter (recordField ·.1) =
+      s.fields.filter (recordField ·.1) := by
+    rw [List.filter_filter]
+    simp only [Bool.and_self]
+  cases he : StateRec.ended s with
+  | none =>
+    simp only [infoFields, he, List.filter_append, htitle, hnotice, hfinished, hpresent, hnotified,
+      hfields]
+    simp [recordField]
+  | some
+    e =>
+    simp only [infoFields, he, List.filter_append, htitle, hnotice, hfinished, hpresent, hnotified,
+      hfields, hending]
+    simp [recordField]
+
+/-- **The record's own entries are its own fields**: after the boot metadata, the entries `info`
+reports under the record's own keys are the session's fields of its record. -/
+theorem infoFields_own (s : State) :
+    ∃ rest,
+      infoFields s = s.metaKv ++ rest ∧
+        rest.filter (recordField ·.1) = s.fields.filter (recordField ·.1) := by
+  obtain ⟨rest, info⟩ := infoFields_metaKv s
+  refine ⟨_, info, ?_⟩
+  have records := infoFields_records s
+  rw [info, List.filter_append] at records
+  exact List.append_cancel_left records
 
 end Linger.App.Fields

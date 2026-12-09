@@ -607,6 +607,23 @@ theorem fields_from_owners_rejects_forgotten :
   sorry
 
 @[kills fields_from_owners]
+theorem fields_from_owners_rejects_rewritten :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load
+                    (Session.rewritten
+                      (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
+                      Session.step)
+                    State.fieldList Session.infoFields State.owned State.seen State.terminal
+                    State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed
+                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+  sorry
+
+@[kills fields_from_owners]
 theorem fields_from_owners_rejects_unreported :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
@@ -694,61 +711,6 @@ theorem fields_from_owners_rejects_any_output :
                     (Seen.anyOutput Session.infoFields State.seen) State.terminal State.scanner
                     State.roster State.client? Wire.Decoder.feed Mediation.feed Vt.Vt.windowTitle
                     reportedFg seenFg reportedEcho setEcho received := by
-  sorry
-
-theorem started_by_kept (vt vt' : Vt.Vt) (starter name pid created cmd dir pid' created' : String)
-    (saved saved' : Option String) (evs evs' : List Event) :
-    (Session.infoFields
-              (Session.trace Session.step
-                  (State.boot vt (Start.started starter)
-                    (Start.metadata name pid created cmd dir saved))
-                  evs).1).lookup
-          "started_by" =
-        some starter ∧
-      (Session.infoFields
-              (Session.trace Session.step
-                  (State.boot vt'
-                    (Session.trace Session.step
-                        (State.boot vt (Start.started starter)
-                          (Start.metadata name pid created cmd dir saved))
-                        evs).1.fieldList
-                    (Start.metadata name pid' created' cmd dir saved'))
-                  evs').1).lookup
-          "started_by" =
-        some starter := by
-  sorry
-
-@[kills started_by_kept]
-theorem started_by_kept_rejects_rewritten :
-    ¬∀ (vt vt' : Vt.Vt) (starter name pid created cmd dir pid' created' : String)
-        (saved saved' : Option String) (evs evs' : List Event),
-        (Session.infoFields
-                  (Session.trace
-                      (Session.rewritten
-                        (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
-                        Session.step)
-                      (State.boot vt (Start.started starter)
-                        (Start.metadata name pid created cmd dir saved))
-                      evs).1).lookup
-              "started_by" =
-            some starter ∧
-          (Session.infoFields
-                  (Session.trace
-                      (Session.rewritten
-                        (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
-                        Session.step)
-                      (State.boot vt'
-                        (Session.trace
-                            (Session.rewritten
-                              (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
-                              Session.step)
-                            (State.boot vt (Start.started starter)
-                              (Start.metadata name pid created cmd dir saved))
-                            evs).1.fieldList
-                        (Start.metadata name pid' created' cmd dir saved'))
-                      evs').1).lookup
-              "started_by" =
-            some starter := by
   sorry
 
 theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat)

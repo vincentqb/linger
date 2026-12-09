@@ -214,6 +214,29 @@ theorem fields_from_owners_rejects_forgotten :
       fun _ _ _ _ _ _ _ => rfl] at heard
   exact Session.forgets_forgotError heard
 
+theorem fields_from_owners_rejects_rewritten :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners App.Fields.table State.boot Handoff.load
+                    (Session.rewritten
+                      (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
+                      Session.step)
+                    State.fieldList Session.infoFields State.owned State.seen State.terminal
+                    State.scanner State.roster State.client? Wire.Decoder.feed Mediation.feed
+                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+  -- a client's bytes, as an attach sends, would make the session's starter `attach`
+  intro h
+  have kept :=
+    App.FieldsFromOwners.step_fields_kept (App.FieldsFromOwners.quiet h)
+      (Session.reach_boot State.boot Handoff.load _ (Vt.Vt.init 1 1) (Start.started "cli") [] [])
+      (.bytes 0 [])
+  simp only [Session.trace, Session.rewritten, (Session.boot_observed _ _ _).2.2.2.2.1] at kept
+  simp [Start.started, recordField, maxFields] at kept
+
 theorem fields_from_owners_rejects_unreported :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
@@ -318,79 +341,6 @@ theorem fields_from_owners_rejects_any_output :
           (State.boot (Vt.Vt.init 2 1) [] []) rfl).2.2.2.2.2 (.ptyOut [])).2.2.2.2.2.2.2.1 [] rfl
   rw [Session.anyOutput_output, Session.anyOutput_boot, Session.feed_nil_lines] at this
   simp at this
-
-theorem started_by_kept (vt vt' : Vt.Vt) (starter name pid created cmd dir pid' created' : String)
-    (saved saved' : Option String) (evs evs' : List Event) :
-    (Session.infoFields
-              (Session.trace Session.step
-                  (State.boot vt (Start.started starter)
-                    (Start.metadata name pid created cmd dir saved))
-                  evs).1).lookup
-          "started_by" =
-        some starter ∧
-      (Session.infoFields
-              (Session.trace Session.step
-                  (State.boot vt'
-                    (Session.trace Session.step
-                        (State.boot vt (Start.started starter)
-                          (Start.metadata name pid created cmd dir saved))
-                        evs).1.fieldList
-                    (Start.metadata name pid' created' cmd dir saved'))
-                  evs').1).lookup
-          "started_by" =
-        some starter := by
-  obtain ⟨reported, kept⟩ :=
-    Session.trace_started vt (Start.started starter) (Start.metadata name pid created cmd dir saved)
-      evs (Start.metadata_unstarted name pid created cmd dir saved)
-  rw [Start.started_fields] at reported kept
-  obtain ⟨resumed, -⟩ :=
-    Session.trace_started vt' [("started_by", starter)]
-      (Start.metadata name pid' created' cmd dir saved') evs'
-      (Start.metadata_unstarted name pid' created' cmd dir saved')
-  refine
-    ⟨by
-      rw [reported]; simp, ?_⟩
-  rw [kept, resumed]
-  simp [recordField, maxFields]
-
-theorem started_by_kept_rejects_rewritten :
-    ¬∀ (vt vt' : Vt.Vt) (starter name pid created cmd dir pid' created' : String)
-        (saved saved' : Option String) (evs evs' : List Event),
-        (Session.infoFields
-                  (Session.trace
-                      (Session.rewritten
-                        (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
-                        Session.step)
-                      (State.boot vt (Start.started starter)
-                        (Start.metadata name pid created cmd dir saved))
-                      evs).1).lookup
-              "started_by" =
-            some starter ∧
-          (Session.infoFields
-                  (Session.trace
-                      (Session.rewritten
-                        (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
-                        Session.step)
-                      (State.boot vt'
-                        (Session.trace
-                            (Session.rewritten
-                              (fun (s : State) => State.boot s.terminal (Start.started "attach") [])
-                              Session.step)
-                            (State.boot vt (Start.started starter)
-                              (Start.metadata name pid created cmd dir saved))
-                            evs).1.fieldList
-                        (Start.metadata name pid' created' cmd dir saved'))
-                      evs').1).lookup
-              "started_by" =
-            some starter := by
-  intro h
-  -- a client's bytes, as an attach sends, would make the session's starter `attach`
-  have k :=
-    (h (Vt.Vt.init 1 1) (Vt.Vt.init 1 1) "cli" "a" "1" "0" "sh" "/" "1" "0" none none [.bytes 0 []]
-        []).1
-  simp only [Session.trace, Session.rewritten, List.append_nil] at k
-  rw [Session.infoFields_started] at k
-  simp [State.boot, Start.started, recordField, maxFields] at k
 
 theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat)
     (chunk : List UInt8) :

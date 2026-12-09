@@ -1409,8 +1409,8 @@ def Trace.quiescent {S : Type} (roster : S → List Client) (pre : List Event) (
 
 /-- A wrong transition: `step`, whose state a client's bytes, an attach among them, then
 rewrite (`rewrite`), as a daemon that took its latest client for the session's starter would. The
-headline that a session's starter is the name its starter gave, whatever happens after, is shown
-to reject it. -/
+headline that a session's fields come from their owners, under which no event changes its own
+fields, is shown to reject it. -/
 @[expose]
 def rewritten {S F : Type} (rewrite : S → S) (step : S → Event → S × List F) (s : S) :
     Event → S × List F

@@ -3846,7 +3846,8 @@ process sees and what the program set, and what a notification socket reads of t
 sent to it: the table lists each key once and every key a human row reads, marks a field human
 exactly when a human row prints it, and gives each field the user owns the one command of its
 operation, which writes no other field; a boot holds the start's own fields, filtered and capped,
-and the record of every state a boot's trace reaches begins with its metadata. At every state a
+and the record of every state a boot's trace reaches begins with its metadata, past which its
+entries under the record's own keys are the session's own fields. At every state a
 daemon runs, the progress the session sees, whether it sees a command run and whether it asks are
 what its program owns; no event changes its own fields; what its program owns changes only by the
 program's own signals: output, as the terminal's mediation hears it after the screen and scanner
@@ -3879,7 +3880,11 @@ def FieldsFromOwners {V S H P : Type} (table : List Fields.Field)
       fieldList (boot vt fields metadata) =
         (fields.filter (Session.recordField ·.1)).take Session.maxFields) ∧
     (∀ (vt : V) (fields metadata : List (String × String)) (evs : List Session.Event),
-      ∃ rest, infoFields (Session.trace step (boot vt fields metadata) evs).1 = metadata ++ rest) ∧
+      ∃ rest,
+        infoFields (Session.trace step (boot vt fields metadata) evs).1 = metadata ++ rest ∧
+          rest.filter (Session.recordField ·.1) =
+            (fieldList (Session.trace step (boot vt fields metadata) evs).1).filter
+              (Session.recordField ·.1)) ∧
     (∀ (o : Session.Origin V) (pre : List Session.Event) (s : S),
       Session.reach boot load step o pre = some s →
         (seen s).progress = (owned s).progress ∧
