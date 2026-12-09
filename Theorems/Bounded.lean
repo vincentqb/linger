@@ -4,7 +4,6 @@ public import Linger.App.CoreCode.Capture
 public import Linger.App.CoreSpec
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Session.CoreCode
-public import Linger.Session.CoreCode.Claim
 public import Linger.Session.CoreCode.Handoff
 public import Linger.Session.CoreSpec
 public import Terminal.CoreCode.Replay
@@ -71,42 +70,6 @@ public section
 namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
-
-theorem locks_named (records : Session.Records) (name : String)
-    (before : ∀ held ∈ records.locks, held = name ∨ records.holds held = true) :
-    (Session.Locks.release records name).sockets = records.sockets ∧
-      (Session.Locks.release records name).notifies = records.notifies ∧
-      (Session.Locks.release records name).checkpoints = records.checkpoints ∧
-      (Session.Locks.release records name).endings = records.endings ∧
-      (∀ held ∈ records.locks,
-        records.holds held = true → held ∈ (Session.Locks.release records name).locks) ∧
-      ∀ held ∈ (Session.Locks.release records name).locks,
-        (Session.Locks.release records name).holds held = true :=
-  Session.Locks.release_named records name before
-
-theorem locks_named_rejects_kept :
-    ¬∀ (records : Session.Records) (name : String),
-        (∀ held ∈ records.locks, held = name ∨ records.holds held = true) →
-          ((fun (records : Session.Records) (_ : String) => records) records name).sockets =
-              records.sockets ∧
-            ((fun (records : Session.Records) (_ : String) => records) records name).notifies =
-              records.notifies ∧
-            ((fun (records : Session.Records) (_ : String) => records) records name).checkpoints =
-              records.checkpoints ∧
-            ((fun (records : Session.Records) (_ : String) => records) records name).endings =
-              records.endings ∧
-            (∀ held ∈ records.locks,
-              records.holds held = true →
-                held ∈
-                  ((fun (records : Session.Records) (_ : String) => records) records name).locks) ∧
-            ∀ held ∈ ((fun (records : Session.Records) (_ : String) => records) records name).locks,
-              ((fun (records : Session.Records) (_ : String) => records) records name).holds held =
-                true := by
-  intro h
-  have :=
-    (h { sockets := [], checkpoints := [], endings := [], locks := ["a"] } "a" (by simp)).2.2.2.2.2
-      "a" (by simp)
-  simp [Session.Records.holds] at this
 
 theorem bounded :
     App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList

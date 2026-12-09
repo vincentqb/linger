@@ -10,7 +10,6 @@ public import Linger.Display.CoreCode.Status
 public import Linger.Display.CoreCode.View
 public import Linger.Selector.CoreCode.Picker
 public import Linger.Session.CoreCode
-public import Linger.Session.CoreCode.Claim
 public import Linger.Session.CoreCode.Names
 public import Os.WorldSpec
 public import Linger.Session.CoreSpec
@@ -92,39 +91,6 @@ public section
 namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
-
-theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant)
-    {s : Claim.State} (reached : Claim.Reachable grant Claim.enters s) {a b resource : Nat}
-    {left right : Claim.Lease} (ha : s.active a = some left) (hb : s.active b = some right)
-    (leftUses : left.Uses resource) (rightUses : right.Uses resource) : a = b :=
-  Claim.at_most_one_owner exclusive reached ha hb leftUses rightUses
-
-theorem one_owner_rejects_socket :
-    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
-        Claim.Exclusive grant →
-          ∀ {s : Claim.State},
-            Claim.Reachable grant (fun (socket _ : Bool) => socket) s →
-              ∀ {a b resource : Nat} {left right : Claim.Lease},
-                s.active a = some left →
-                  s.active b = some right → left.Uses resource → right.Uses resource → a = b := by
-  intro h
-  -- the operating system grants every free lock, and only a free one
-  let grant : Claim.State → Nat → Nat → Bool := fun s _ resource => s.locks resource == none
-  have exclusive : Claim.Exclusive grant := fun s _ resource granted => by
-    simpa [grant] using granted
-  -- process 1 takes socket 1 and acts on lease (1, 3); process 2 takes socket 2 and checkpoint 3
-  let s1 : Claim.State := { Claim.initial with locks := Claim.put Claim.initial.locks 1 (some 1) }
-  let s2 : Claim.State := { s1 with active := Claim.put s1.active 1 (some ⟨1, 3⟩) }
-  let s3 : Claim.State := { s2 with locks := Claim.put s2.locks 2 (some 2) }
-  let s4 : Claim.State := { s3 with locks := Claim.put s3.locks 3 (some 2) }
-  let s5 : Claim.State := { s4 with active := Claim.put s4.active 2 (some ⟨2, 3⟩) }
-  have reached : Claim.Reachable grant (fun (socket _ : Bool) => socket) s5 :=
-    ((((Claim.Reachable.initial.next (.acquire _ 1 1 rfl)).next (.enter _ 1 ⟨1, 3⟩ rfl rfl)).next
-              (.acquire _ 2 2 rfl)).next
-          (.acquire _ 2 3 rfl)).next
-      (.enter _ 2 ⟨2, 3⟩ rfl rfl)
-  have same := @h grant exclusive s5 reached 1 2 3 ⟨1, 3⟩ ⟨2, 3⟩ rfl rfl (.inr rfl) (.inr rfl)
-  exact absurd same (by decide)
 
 theorem names_one_to_one (t : Names.Table) (wf : Names.Wf t) (a b id : String) :
     (Names.resolve t a = some id → Names.resolve t b = some id → a = b) ∧
@@ -598,54 +564,6 @@ theorem started_by_kept_rejects_rewritten :
   simp only [Session.trace, Session.rewritten, List.append_nil] at k
   rw [Session.infoFields_started] at k
   simp [State.boot, Start.started, recordField, maxFields] at k
-
-theorem start_plan (live saved : Bool) :
-    (Start.plan live saved = .take ↔ live = false ∧ saved = false) ∧
-      (Start.plan live saved = .running ↔ live = true) ∧
-      (Start.plan live saved = .saved ↔ live = false ∧ saved = true) := by
-  rw [Start.plan_eq]
-  cases live <;> cases saved <;> decide
-
-theorem start_plan_rejects_take :
-    ¬∀ (live saved : Bool),
-        ((fun (_ _ : Bool) => Start.Plan.take) live saved = .take ↔ live = false ∧ saved = false) ∧
-          ((fun (_ _ : Bool) => Start.Plan.take) live saved = .running ↔ live = true) ∧
-          ((fun (_ _ : Bool) => Start.Plan.take) live saved = .saved ↔
-            live = false ∧ saved = true) := by
-  intro h
-  cases ((h true false).1.mp rfl).1
-
-theorem start_one_owner (live saved : Bool) (fails : Option Spawn.Failure) :
-    (Start.result live saved fails = .started ↔ live = false ∧ saved = false ∧ fails = none) ∧
-      (∀ plan,
-        Start.result live saved fails = .held plan ↔ Start.plan live saved = plan ∧ plan ≠ .take) ∧
-      ∀ why,
-        Start.result live saved fails = .failed why ↔
-          live = false ∧ saved = false ∧ fails = some why :=
-  Session.Start.start_one_owner live saved fails
-
-theorem start_one_owner_rejects_saved :
-    ¬∀ (live saved : Bool) (fails : Option Spawn.Failure),
-        ((fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails) live
-                saved fails =
-              .started ↔
-            live = false ∧ saved = false ∧ fails = none) ∧
-          (∀ plan,
-            (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
-                  live saved fails =
-                .held plan ↔
-              Start.plan live saved = plan ∧ plan ≠ .take) ∧
-          ∀ why,
-            (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
-                  live saved fails =
-                .failed why ↔
-              live = false ∧ saved = false ∧ fails = some why := by
-  intro h
-  -- the wrong start takes the name a saved session holds
-  have taken :=
-    (h false true none).1.mp
-      ((Session.Start.start_one_owner false false none).1.mpr ⟨rfl, rfl, rfl⟩)
-  cases taken.2.1
 
 theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat)
     (chunk : List UInt8) :

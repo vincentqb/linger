@@ -1,12 +1,9 @@
 module
 
 public import Linger.App.CoreCode.Serve
-public import Linger.Session.CoreCode.Claim
 public import Linger.Session.CoreCode.Names
-public import Linger.Session.CoreCode.Start
 public import Linger.Session.CoreCode.Wire
 public import Linger.Session.CoreSpec
-public import Linger.Session.WorldSpec
 public import Os.WorldSpec
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
@@ -42,12 +39,6 @@ public section
 namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
-
-theorem one_owner_applies :
-    ∃ (grant : Session.Claim.State → Nat → Nat → Bool) (_ : Session.Claim.Exclusive grant) (s :
-      Session.Claim.State), Session.Claim.Reachable grant Session.Claim.enters s :=
-  ⟨fun s _ resource => s.locks resource == none, fun s _ resource granted => by simpa using granted,
-    Claim.initial, .initial⟩
 
 theorem rename_moves_applies :
     ∃ (t : Session.Names.Table) (_ : Session.Names.Wf t) (old : String) (_ : String) (id : String),
@@ -114,9 +105,5 @@ theorem table_follows_applies :
 theorem controls_reach_applies :
     ∃ (s : App.Serve.State) (version : String), s.phase = App.Serve.Phase.ready version :=
   ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", rfl⟩
-
-theorem start_answer_true_applies :
-    ∃ (r : Session.Start.Request),
-      Session.Start.Reachable Session.Start.proceeds Session.Start.answer r := ⟨_, .init⟩
 
 end Linger

@@ -3695,6 +3695,46 @@ def AnswersTrue (encode : Session.Record → List UInt8)
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
     ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂
 
+/-! ## Who owns a session -/
+
+/-- **A session has at most one owner** (`one_owner`), given which lock attempts the operating
+system grants and how a process decides to enter a session's lease from the locks it holds, how
+`start` plans a name and what its start comes to, how a daemon decides to run a request's program
+and what the command that asked answers, which panes of a tmux-resurrect save an import offers, what
+an attach or a resume of a saved pane writes and the checkpoint an import gives a pane, and what a
+process leaves of the lock files as it lets a name's locks go: at every state the leases reach no
+two processes have entered leases that share a resource; `start` plans as `Session.Start.planOf`
+says and comes to what `Session.Start.expected` says, so a program starts only under a name no
+session holds; a command says the program started exactly when it runs, at every state a request
+reaches; an import offers exactly the panes no record holds, in their order, and writes a pane's
+checkpoint only when no record holds its name; and a release keeps every other name's locks and
+each of the name's that a record still holds (`Session.Locks.releaseOf`). -/
+@[expose, reducible]
+def OneOwner {C : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
+    (enters : Bool → Bool → Bool) (plan : Bool → Bool → Session.Start.Plan)
+    (result : Bool → Bool → Option Session.Spawn.Failure → Session.Start.Result)
+    (proceeds : Bool → Bool) (answer : Bool → Bool → Session.Start.Answer)
+    (listed : Session.Records → List Import.Resurrect.Pane → List Import.Resurrect.Pane)
+    (adopt : Session.Records → Import.Resurrect.Pane → Option String → Option C)
+    (checkpoint : Import.Resurrect.Pane → Option String → C)
+    (release : Session.Records → String → Session.Records) : Prop :=
+  (∀ s,
+      Session.Claim.Reachable grant enters s →
+        ∀ (a b resource : Nat) (left right : Session.Claim.Lease),
+          s.active a = some left →
+            s.active b = some right → left.Uses resource → right.Uses resource → a = b) ∧
+    (∀ live saved, plan live saved = Session.Start.planOf live saved) ∧
+    (∀ live saved fails, result live saved fails = Session.Start.expected live saved fails) ∧
+    (∀ r,
+      Session.Start.Reachable proceeds answer r →
+        (r.answer = some .started → r.runs = true) ∧
+          (r.answer = some .notStarted → r.runs = false)) ∧
+    (∀ records panes, listed records panes = panes.filter fun pane => !records.holds pane.name) ∧
+    (∀ records pane contents,
+      adopt records pane contents =
+        if records.holds pane.name then none else some (checkpoint pane contents)) ∧
+    ∀ records name, release records name = Session.Locks.releaseOf records name
+
 /-! ## What linger bounds -/
 
 /-- **What linger bounds**, given how a session boots, loads a handoff and steps, its

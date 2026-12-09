@@ -1,0 +1,159 @@
+module
+
+public import Linger.App.CoreSpec
+import all Linger.Session.CoreCode.Start
+import all Linger.Session.CoreCode.Claim
+import all Linger.Import.CoreCode.Resurrect
+import all Linger.Session.Proofs.Claim
+import all Linger.Session.Proofs.Start
+
+/-! # A session has at most one owner
+
+`one_owner` states who a session's leases, a start, a request's answer, an import of a saved
+pane and a release of a name's locks leave holding the name, as `Linger.App.OneOwner`. The
+headlines it took the place of are derived here of any parts that meet it, and it is proved of
+linger's own, where the operating system grants each lock to one process at a time
+(`Session.Claim.Exclusive`). -/
+
+public section
+
+namespace Linger.App
+
+variable {C : Type} {grant : Session.Claim.State → Nat → Nat → Bool} {enters : Bool → Bool → Bool}
+  {plan : Bool → Bool → Session.Start.Plan}
+  {result : Bool → Bool → Option Session.Spawn.Failure → Session.Start.Result}
+  {proceeds : Bool → Bool} {answer : Bool → Bool → Session.Start.Answer}
+  {listed : Session.Records → List Import.Resurrect.Pane → List Import.Resurrect.Pane}
+  {adopt : Session.Records → Import.Resurrect.Pane → Option String → Option C}
+  {checkpoint : Import.Resurrect.Pane → Option String → C}
+  {release : Session.Records → String → Session.Records}
+
+/-- **The leases' `one_owner`, which the new `one_owner` took in**: of any parts that meet it, at
+every state the leases reach, two processes that have entered leases sharing a resource are
+one. -/
+theorem OneOwner.one_owner
+    (h : OneOwner grant enters plan result proceeds answer listed adopt checkpoint release)
+    {s : Session.Claim.State} (reached : Session.Claim.Reachable grant enters s)
+    {a b resource : Nat} {left right : Session.Claim.Lease} (ha : s.active a = some left)
+    (hb : s.active b = some right) (leftUses : left.Uses resource)
+    (rightUses : right.Uses resource) : a = b :=
+  h.1 s reached a b resource left right ha hb leftUses rightUses
+
+/-- **`start_plan`, which `one_owner` replaced**: of any parts that meet it, `start` takes a name
+exactly when no session holds it, and otherwise says which holds it, a live one first. -/
+theorem OneOwner.start_plan
+    (h : OneOwner grant enters plan result proceeds answer listed adopt checkpoint release)
+    (live saved : Bool) :
+    (plan live saved = .take ↔ live = false ∧ saved = false) ∧
+      (plan live saved = .running ↔ live = true) ∧
+      (plan live saved = .saved ↔ live = false ∧ saved = true) := by
+  rw [h.2.1]
+  cases live <;> cases saved <;> simp [Session.Start.planOf]
+
+/-- **`start_one_owner`, which `one_owner` replaced**: of any parts that meet it, a start runs its
+program exactly when no session holds the name and the program starts, a session that holds the
+name keeps it, as the plan says which, and a program that cannot start fails for its own
+reason. -/
+theorem OneOwner.start_one_owner
+    (h : OneOwner grant enters plan result proceeds answer listed adopt checkpoint release)
+    (live saved : Bool) (fails : Option Session.Spawn.Failure) :
+    (result live saved fails = .started ↔ live = false ∧ saved = false ∧ fails = none) ∧
+      (∀ p, result live saved fails = .held p ↔ plan live saved = p ∧ p ≠ .take) ∧
+      ∀ why,
+        result live saved fails = .failed why ↔
+          live = false ∧ saved = false ∧ fails = some why := by
+  rw [h.2.2.1, h.2.1]
+  cases live <;> cases saved <;> cases fails <;>
+    simp [Session.Start.expected, Session.Start.planOf, eq_comm]
+
+/-- **`start_answer_true`, which `one_owner` replaced**: of any parts that meet it, at every state
+a request reaches, a command says its program started only when it runs, and that it did not
+only when it does not. -/
+theorem OneOwner.start_answer_true
+    (h : OneOwner grant enters plan result proceeds answer listed adopt checkpoint release)
+    (r : Session.Start.Request) (reached : Session.Start.Reachable proceeds answer r) :
+    (r.answer = some .started → r.runs = true) ∧ (r.answer = some .notStarted → r.runs = false) :=
+  h.2.2.2.1 r reached
+
+/-- **`listed_unrecorded`, which `one_owner` replaced**: of any parts that meet it, an import
+offers exactly the panes no record holds. -/
+theorem OneOwner.listed_unrecorded
+    (h : OneOwner grant enters plan result proceeds answer listed adopt checkpoint release)
+    (records : Session.Records) (panes : List Import.Resurrect.Pane)
+    (pane : Import.Resurrect.Pane) :
+    pane ∈ listed records panes ↔ pane ∈ panes ∧ records.holds pane.name = false := by
+  rw [h.2.2.2.2.1]
+  simp
+
+/-- **`adopt_exclusive`, which `one_owner` replaced**: of any parts that meet it, an attach or a
+resume of a saved pane writes the pane's checkpoint only when no record holds its name. -/
+theorem OneOwner.adopt_exclusive
+    (h : OneOwner grant enters plan result proceeds answer listed adopt checkpoint release)
+    (records : Session.Records) (pane : Import.Resurrect.Pane) (contents : Option String) :
+    adopt records pane contents =
+      if records.holds pane.name then none else some (checkpoint pane contents) :=
+  h.2.2.2.2.2.1 records pane contents
+
+/-- **`locks_named`, which `one_owner` replaced**: of any parts that meet it, a release of a
+name's locks, where every lock is the name's or one a record holds, keeps the records, every lock
+a record holds, and only such locks. -/
+theorem OneOwner.locks_named
+    (h : OneOwner grant enters plan result proceeds answer listed adopt checkpoint release)
+    (records : Session.Records) (name : String)
+    (before : ∀ held ∈ records.locks, held = name ∨ records.holds held = true) :
+    (release records name).sockets = records.sockets ∧
+      (release records name).notifies = records.notifies ∧
+      (release records name).checkpoints = records.checkpoints ∧
+      (release records name).endings = records.endings ∧
+      (∀ held ∈ records.locks, records.holds held = true → held ∈ (release records name).locks) ∧
+      ∀ held ∈ (release records name).locks, (release records name).holds held = true := by
+  rw [h.2.2.2.2.2.2]
+  refine ⟨rfl, rfl, rfl, rfl, fun held member holds => ?_, fun held member => ?_⟩
+  · simp [Session.Locks.releaseOf, member, holds]
+  · simp only [Session.Locks.releaseOf, List.mem_filter, Bool.or_eq_true, bne_iff_ne,
+      ne_eq] at member
+    obtain ⟨member, kept⟩ := member
+    have named : records.holds held = true := by
+      rcases before held member with same | holds
+      · rcases kept with other | holds
+        · exact absurd same other
+        · exact holds
+      · exact holds
+    simpa [Session.Locks.releaseOf, Session.Records.holds] using named
+
+end Linger.App
+
+end
+
+namespace Linger.App
+
+/-! ## linger's owners -/
+
+/-- linger's start comes to what `Session.Start.expected` says. -/
+theorem result_expected (live saved : Bool) (fails : Option Session.Spawn.Failure) :
+    Session.Start.result live saved fails = Session.Start.expected live saved fails := by
+  cases live <;> cases saved <;> cases fails <;> rfl
+
+/-- linger's session has at most one owner, where the operating system grants each lock to one
+process at a time. -/
+theorem one_owner_holds (grant : Session.Claim.State → Nat → Nat → Bool)
+    (exclusive : Session.Claim.Exclusive grant) :
+    OneOwner grant Session.Claim.enters Session.Start.plan Session.Start.result
+      Session.Start.proceeds Session.Start.answer Import.Resurrect.listed Import.Resurrect.adopt
+      Import.Resurrect.checkpoint Session.Locks.release :=
+  ⟨fun _ reached _ _ _ _ _ ha hb leftUses rightUses =>
+    Session.Claim.at_most_one_owner exclusive reached ha hb leftUses rightUses, fun _ _ => rfl,
+    result_expected, fun _ reached => Session.Start.answer_true reached, fun _ _ => rfl,
+    fun _ _ _ => rfl, fun _ _ => rfl⟩
+
+/-! ## For the kills -/
+
+/-- An operating system that grants every free lock, and only a free one. -/
+def freeGrant : Session.Claim.State → Nat → Nat → Bool := fun s _ resource =>
+  s.locks resource == none
+
+/-- An operating system that grants only free locks grants each lock to one process at a time. -/
+theorem freeGrant_exclusive : Session.Claim.Exclusive freeGrant := fun s _ resource granted => by
+  simpa [freeGrant] using granted
+
+end Linger.App

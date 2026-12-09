@@ -5,7 +5,6 @@ public import Linger.App.CoreCode.Commands
 public import Linger.App.CoreCode.Entry
 public import Linger.App.CoreCode.Serve
 public import Linger.App.CoreCode.Codec
-public import Linger.Import.CoreCode.Resurrect
 public import Linger.Os.CoreCode.Answer
 public import Linger.Session.CoreCode.Names
 public import Linger.Session.CoreSpec
@@ -612,43 +611,6 @@ theorem subscriptions_exact_rejects_undecoded :
       App.Serve.Remote.undecoded App.Serve.Remote.keys := by
   intro h
   exact App.Serve.Remote.relays_rejects_undecoded h.2.2.1
-
-theorem listed_unrecorded (records : Session.Records) (panes : List Import.Resurrect.Pane)
-    (pane : Import.Resurrect.Pane) :
-    pane ∈ Import.Resurrect.listed records panes ↔ pane ∈ panes ∧ records.holds pane.name = false :=
-  Import.Resurrect.mem_listed records panes pane
-
-theorem listed_unrecorded_rejects_never :
-    ¬∀ (records : Session.Records) (panes : List Import.Resurrect.Pane)
-        (pane : Import.Resurrect.Pane),
-        pane ∈
-            (fun (_ : Session.Records) (_ : List Import.Resurrect.Pane) =>
-                ([] : List Import.Resurrect.Pane))
-              records panes ↔
-          pane ∈ panes ∧ records.holds pane.name = false := by
-  intro h
-  have :=
-    (h ⟨[], [], [], [], [], []⟩ [{ name := "a", dir := "", line := 0 }]
-          { name := "a", dir := "", line := 0 }).mpr
-      ⟨by simp, by decide⟩
-  simp at this
-
-theorem adopt_exclusive (records : Session.Records) (pane : Import.Resurrect.Pane)
-    (contents : Option String) :
-    Import.Resurrect.adopt records pane contents =
-      if records.holds pane.name then none else some (Import.Resurrect.checkpoint pane contents) :=
-  Import.Resurrect.adopt_eq records pane contents
-
-theorem adopt_exclusive_rejects_overwrite :
-    ¬∀ (records : Session.Records) (pane : Import.Resurrect.Pane) (contents : Option String),
-        (fun (_ : Session.Records) (pane : Import.Resurrect.Pane) (contents : Option String) =>
-              some (Import.Resurrect.checkpoint pane contents))
-            records pane contents =
-          if records.holds pane.name then none
-          else some (Import.Resurrect.checkpoint pane contents) := by
-  intro h
-  have := h ⟨["a"], [], [], [], [], []⟩ { name := "a", dir := "", line := 0 } none
-  simp [Session.Records.holds] at this
 
 theorem names_round_trip (s name : String) :
     (Name.accept s = some name ↔ name = s ∧ Name.Accepted s) ∧

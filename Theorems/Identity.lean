@@ -1,6 +1,10 @@
 module
 
 public import Linger.Session.CoreSpec
+public import Linger.App.CoreSpec
+public import Linger.Session.WorldSpec
+public import Linger.Import.CoreCode.Resurrect
+public import Linger.Session.CoreCode.Claim
 public import Terminal.CoreCode.Mediation
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
@@ -40,6 +44,7 @@ import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Start
 import all Linger.Session.Proofs.Asked
+import all Linger.App.Proofs.Owner
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreCode.Start
 import all Terminal.CoreCode.Vt
@@ -64,6 +69,126 @@ public section
 namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
+
+theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
+    App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
+      Import.Resurrect.listed Import.Resurrect.adopt Import.Resurrect.checkpoint
+      Session.Locks.release := App.one_owner_holds grant exclusive
+
+theorem one_owner_rejects_socket :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant (fun (socket _ : Bool) => socket) Start.plan Start.result
+            Start.proceeds Start.answer Import.Resurrect.listed Import.Resurrect.adopt
+            Import.Resurrect.checkpoint Session.Locks.release := by
+  intro h
+  -- process 1 takes socket 1 and acts on lease (1, 3); process 2 takes socket 2 and checkpoint 3
+  let s1 : Claim.State := { Claim.initial with locks := Claim.put Claim.initial.locks 1 (some 1) }
+  let s2 : Claim.State := { s1 with active := Claim.put s1.active 1 (some ⟨1, 3⟩) }
+  let s3 : Claim.State := { s2 with locks := Claim.put s2.locks 2 (some 2) }
+  let s4 : Claim.State := { s3 with locks := Claim.put s3.locks 3 (some 2) }
+  let s5 : Claim.State := { s4 with active := Claim.put s4.active 2 (some ⟨2, 3⟩) }
+  have reached : Claim.Reachable App.freeGrant (fun (socket _ : Bool) => socket) s5 :=
+    ((((Claim.Reachable.initial.next (.acquire _ 1 1 rfl)).next (.enter _ 1 ⟨1, 3⟩ rfl rfl)).next
+              (.acquire _ 2 2 rfl)).next
+          (.acquire _ 2 3 rfl)).next
+      (.enter _ 2 ⟨2, 3⟩ rfl rfl)
+  have same :=
+    (h _ App.freeGrant_exclusive).1 s5 reached 1 2 3 ⟨1, 3⟩ ⟨2, 3⟩ rfl rfl (.inr rfl) (.inr rfl)
+  exact absurd same (by decide)
+
+theorem one_owner_rejects_take :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Claim.enters (fun (_ _ : Bool) => Start.Plan.take) Start.result
+            Start.proceeds Start.answer Import.Resurrect.listed Import.Resurrect.adopt
+            Import.Resurrect.checkpoint Session.Locks.release := by
+  intro h
+  -- a plan that takes a name a live session holds
+  have taken := (h _ App.freeGrant_exclusive).2.1 true false
+  simp [Start.planOf] at taken
+
+theorem one_owner_rejects_saved :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Claim.enters Start.plan
+            (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
+            Start.proceeds Start.answer Import.Resurrect.listed Import.Resurrect.adopt
+            Import.Resurrect.checkpoint Session.Locks.release := by
+  intro h
+  -- the wrong start takes the name a saved session holds
+  have taken := (h _ App.freeGrant_exclusive).2.2.1 false true none
+  simp [App.result_expected, Start.expected, Start.planOf] at taken
+
+theorem one_owner_rejects_proceed :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Claim.enters Start.plan Start.result (fun (_ : Bool) => true)
+            Start.answer Import.Resurrect.listed Import.Resurrect.adopt Import.Resurrect.checkpoint
+            Session.Locks.release := by
+  intro h
+  have taken :=
+    Start.Reachable.step (proceeds := fun (_ : Bool) => true) (answer := Start.answer) .init
+      (.commandTakes {} rfl rfl)
+  have ran := Start.Reachable.step taken (.daemonDecides _ rfl rfl true)
+  exact
+    absurd (((h _ App.freeGrant_exclusive).2.2.2.1 _ ran).2 (by simp [Start.answer_command]))
+      (by decide)
+
+theorem one_owner_rejects_started :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds
+            (fun (_ _ : Bool) => Start.Answer.started) Import.Resurrect.listed
+            Import.Resurrect.adopt Import.Resurrect.checkpoint Session.Locks.release := by
+  intro h
+  have taken :=
+    Start.Reachable.step (proceeds := Start.proceeds) (answer := fun (_ _ : Bool) =>
+      Start.Answer.started) .init (.commandTakes {} rfl rfl)
+  exact absurd (((h _ App.freeGrant_exclusive).2.2.2.1 _ taken).1 rfl) (by decide)
+
+theorem one_owner_rejects_never :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
+            (fun (_ : Session.Records) (_ : List Import.Resurrect.Pane) =>
+              ([] : List Import.Resurrect.Pane))
+            Import.Resurrect.adopt Import.Resurrect.checkpoint Session.Locks.release := by
+  intro h
+  -- a pane no record holds, which a listing of nothing leaves out
+  have offered :=
+    (h _ App.freeGrant_exclusive).2.2.2.2.1 ⟨[], [], [], [], [], []⟩
+      [{ name := "a", dir := "", line := 0 }]
+  simp [Session.Records.holds] at offered
+
+theorem one_owner_rejects_overwrite :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
+            Import.Resurrect.listed
+            (fun (_ : Session.Records) (pane : Import.Resurrect.Pane) (contents : Option String) =>
+              some (Import.Resurrect.checkpoint pane contents))
+            Import.Resurrect.checkpoint Session.Locks.release := by
+  intro h
+  -- a record that holds the pane's name, which the wrong adoption overwrites
+  have written :=
+    (h _ App.freeGrant_exclusive).2.2.2.2.2.1 ⟨["a"], [], [], [], [], []⟩
+      { name := "a", dir := "", line := 0 } none
+  simp [Session.Records.holds] at written
+
+theorem one_owner_rejects_kept :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
+            Import.Resurrect.listed Import.Resurrect.adopt Import.Resurrect.checkpoint
+            (fun (records : Session.Records) (_ : String) => records) := by
+  intro h
+  -- the lock of a name no record holds, which a release that keeps everything keeps
+  have kept :=
+    congrArg Session.Records.locks
+      ((h _ App.freeGrant_exclusive).2.2.2.2.2.2
+        { sockets := [], checkpoints := [], endings := [], locks := ["a"] } "a")
+  simp [Session.Locks.releaseOf, Session.Records.holds] at kept
 
 theorem runs_what_was_asked :
     Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf Start.environment Start.reset

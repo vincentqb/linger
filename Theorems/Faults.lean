@@ -46,7 +46,6 @@ import all Linger.Session.Proofs.Start
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Wire
-public import Linger.Session.CoreCode.Start
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.History
@@ -69,33 +68,6 @@ public section
 namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
-
-theorem start_answer_true (r : Start.Request) (h : Start.Reachable Start.proceeds Start.answer r) :
-    (r.answer = some .started → r.runs = true) ∧ (r.answer = some .notStarted → r.runs = false) :=
-  Start.answer_true h
-
-theorem start_answer_true_rejects_started :
-    ¬∀ (r : Start.Request),
-        Start.Reachable Start.proceeds (fun _ _ => Start.Answer.started) r →
-          (r.answer = some .started → r.runs = true) ∧
-            (r.answer = some .notStarted → r.runs = false) := by
-  intro h
-  have taken :=
-    Start.Reachable.step (proceeds := Start.proceeds) (answer := fun _ _ => Start.Answer.started)
-      .init (.commandTakes {} rfl rfl)
-  exact absurd ((h _ taken).1 rfl) (by decide)
-
-theorem start_answer_true_rejects_proceed :
-    ¬∀ (r : Start.Request),
-        Start.Reachable (fun _ => true) Start.answer r →
-          (r.answer = some .started → r.runs = true) ∧
-            (r.answer = some .notStarted → r.runs = false) := by
-  intro h
-  have taken :=
-    Start.Reachable.step (proceeds := fun _ => true) (answer := Start.answer) .init
-      (.commandTakes {} rfl rfl)
-  have ran := Start.Reachable.step taken (.daemonDecides _ rfl rfl true)
-  exact absurd ((h _ ran).2 (by simp [Start.answer_command])) (by decide)
 
 theorem crash_resumes (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) (create synced : Bool) (old new : Checkpoint.Ckpt Vt.Vt)

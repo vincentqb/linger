@@ -190,6 +190,13 @@ def Records.holds (r : Records) (key : String) : Bool :=
     r.endings.contains key ||
     r.entries.contains key
 
+/-- What a process that held `name`'s locks leaves of the lock files as it lets them go: every other
+name's lock, and each lock of `name` a session's record still holds, the rest of the records as
+they were. -/
+@[expose]
+def Locks.releaseOf (records : Records) (name : String) : Records :=
+  { records with locks := records.locks.filter fun held => held != name || records.holds held }
+
 end Linger.Session
 
 namespace Linger.Session.Start
@@ -2066,6 +2073,21 @@ def RunsWhatWasAsked (version : String) (programOf : String → List String → 
     (∀ name pid created cmd dir saved,
       metadata name pid created cmd dir saved = metadataOf name pid created cmd dir saved) ∧
     ∀ who, started who = [("started_by", who)]
+
+/-! ### Who a start leaves owning a name -/
+
+/-- What `start` does with a name, from whether a live session and a saved one hold it: a live
+session comes first, its daemon owning the saved state too, then a saved one, and a name no session
+holds is taken. -/
+@[expose]
+def planOf (live saved : Bool) : Plan := if live then .running else if saved then .saved else .take
+
+/-- What a start of a name comes to, from whether a live session and a saved one hold it and how
+its program's start went: a session that holds the name keeps it, as `planOf` says which, and under
+a name no session holds the program runs, or fails for its own reason. -/
+@[expose]
+def expected (live saved : Bool) (fails : Option Spawn.Failure) : Result :=
+  if live || saved then .held (planOf live saved) else fails.elim .started .failed
 
 end Linger.Session.Start
 

@@ -505,28 +505,6 @@ theorem queue_exact_rejects_uncut :
             Buf.owedLen Buf.writeFrom reads := by
   sorry
 
-theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant)
-    {s : Claim.State} (reached : Claim.Reachable grant Claim.enters s) {a b resource : Nat}
-    {left right : Claim.Lease} (ha : s.active a = some left) (hb : s.active b = some right)
-    (leftUses : left.Uses resource) (rightUses : right.Uses resource) : a = b := by sorry
-
-@[kills one_owner]
-theorem one_owner_rejects_socket :
-    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
-        Claim.Exclusive grant →
-          ∀ {s : Claim.State},
-            Claim.Reachable grant (fun (socket _ : Bool) => socket) s →
-              ∀ {a b resource : Nat} {left right : Claim.Lease},
-                s.active a = some left →
-                  s.active b = some right → left.Uses resource → right.Uses resource → a = b := by
-  sorry
-
-@[witness one_owner]
-theorem one_owner_applies :
-    ∃ (grant : Session.Claim.State → Nat → Nat → Bool) (_ : Session.Claim.Exclusive grant) (s :
-      Session.Claim.State), Session.Claim.Reachable grant Session.Claim.enters s := by
-  sorry
-
 theorem names_one_to_one (t : Names.Table) (wf : Names.Wf t) (a b id : String) :
     (Names.resolve t a = some id → Names.resolve t b = some id → a = b) ∧
       (Names.resolve t a = some id ↔ Names.nameOf t id = some a) ∧
@@ -923,49 +901,6 @@ theorem started_by_kept_rejects_rewritten :
                       evs').1).lookup
               "started_by" =
             some starter := by
-  sorry
-
-theorem start_plan (live saved : Bool) :
-    (Start.plan live saved = .take ↔ live = false ∧ saved = false) ∧
-      (Start.plan live saved = .running ↔ live = true) ∧
-      (Start.plan live saved = .saved ↔ live = false ∧ saved = true) := by
-  sorry
-
-@[kills start_plan]
-theorem start_plan_rejects_take :
-    ¬∀ (live saved : Bool),
-        ((fun (_ _ : Bool) => Start.Plan.take) live saved = .take ↔ live = false ∧ saved = false) ∧
-          ((fun (_ _ : Bool) => Start.Plan.take) live saved = .running ↔ live = true) ∧
-          ((fun (_ _ : Bool) => Start.Plan.take) live saved = .saved ↔
-            live = false ∧ saved = true) := by
-  sorry
-
-theorem start_one_owner (live saved : Bool) (fails : Option Spawn.Failure) :
-    (Start.result live saved fails = .started ↔ live = false ∧ saved = false ∧ fails = none) ∧
-      (∀ plan,
-        Start.result live saved fails = .held plan ↔ Start.plan live saved = plan ∧ plan ≠ .take) ∧
-      ∀ why,
-        Start.result live saved fails = .failed why ↔
-          live = false ∧ saved = false ∧ fails = some why := by
-  sorry
-
-@[kills start_one_owner]
-theorem start_one_owner_rejects_saved :
-    ¬∀ (live saved : Bool) (fails : Option Spawn.Failure),
-        ((fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails) live
-                saved fails =
-              .started ↔
-            live = false ∧ saved = false ∧ fails = none) ∧
-          (∀ plan,
-            (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
-                  live saved fails =
-                .held plan ↔
-              Start.plan live saved = plan ∧ plan ≠ .take) ∧
-          ∀ why,
-            (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
-                  live saved fails =
-                .failed why ↔
-              live = false ∧ saved = false ∧ fails = some why := by
   sorry
 
 theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat)
@@ -1726,40 +1661,6 @@ theorem subscriptions_exact_rejects_undecoded :
         App.Serve.Log.push Serve.Remote.undecoded App.Serve.Remote.keys := by
   sorry
 
-theorem listed_unrecorded (records : Session.Records) (panes : List Import.Resurrect.Pane)
-    (pane : Import.Resurrect.Pane) :
-    pane ∈ Import.Resurrect.listed records panes ↔
-      pane ∈ panes ∧ records.holds pane.name = false := by
-  sorry
-
-@[kills listed_unrecorded]
-theorem listed_unrecorded_rejects_never :
-    ¬∀ (records : Session.Records) (panes : List Import.Resurrect.Pane)
-        (pane : Import.Resurrect.Pane),
-        pane ∈
-            (fun (_ : Session.Records) (_ : List Import.Resurrect.Pane) =>
-                ([] : List Import.Resurrect.Pane))
-              records panes ↔
-          pane ∈ panes ∧ records.holds pane.name = false := by
-  sorry
-
-theorem adopt_exclusive (records : Session.Records) (pane : Import.Resurrect.Pane)
-    (contents : Option String) :
-    Import.Resurrect.adopt records pane contents =
-      if records.holds pane.name then none
-      else some (Import.Resurrect.checkpoint pane contents) := by
-  sorry
-
-@[kills adopt_exclusive]
-theorem adopt_exclusive_rejects_overwrite :
-    ¬∀ (records : Session.Records) (pane : Import.Resurrect.Pane) (contents : Option String),
-        (fun (_ : Session.Records) (pane : Import.Resurrect.Pane) (contents : Option String) =>
-              some (Import.Resurrect.checkpoint pane contents))
-            records pane contents =
-          if records.holds pane.name then none
-          else some (Import.Resurrect.checkpoint pane contents) := by
-  sorry
-
 theorem names_round_trip (s name : String) :
     (Name.accept s = some name ↔ name = s ∧ Name.Accepted s) ∧
       (Name.Usable name →
@@ -1797,6 +1698,88 @@ theorem checkHosts_ok_iff_rejects_any :
         (fun (hosts : List String) => (.ok hosts : Except String (List String))) hosts =
             .ok result ↔
           result = hosts ∧ hosts.Nodup ∧ ∀ x ∈ hosts, Remote.hostClean x = true := by
+  sorry
+
+theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
+    App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
+      Import.Resurrect.listed Import.Resurrect.adopt Import.Resurrect.checkpoint
+      Session.Locks.release := by
+  sorry
+
+@[kills one_owner]
+theorem one_owner_rejects_socket :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant (fun (socket _ : Bool) => socket) Start.plan Start.result
+            Start.proceeds Start.answer Import.Resurrect.listed Import.Resurrect.adopt
+            Import.Resurrect.checkpoint Session.Locks.release := by
+  sorry
+
+@[kills one_owner]
+theorem one_owner_rejects_take :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Claim.enters (fun (_ _ : Bool) => Start.Plan.take) Start.result
+            Start.proceeds Start.answer Import.Resurrect.listed Import.Resurrect.adopt
+            Import.Resurrect.checkpoint Session.Locks.release := by
+  sorry
+
+@[kills one_owner]
+theorem one_owner_rejects_saved :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Claim.enters Start.plan
+            (fun (live _ : Bool) (fails : Option Spawn.Failure) => Start.result live false fails)
+            Start.proceeds Start.answer Import.Resurrect.listed Import.Resurrect.adopt
+            Import.Resurrect.checkpoint Session.Locks.release := by
+  sorry
+
+@[kills one_owner]
+theorem one_owner_rejects_proceed :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Claim.enters Start.plan Start.result (fun (_ : Bool) => true)
+            Start.answer Import.Resurrect.listed Import.Resurrect.adopt Import.Resurrect.checkpoint
+            Session.Locks.release := by
+  sorry
+
+@[kills one_owner]
+theorem one_owner_rejects_started :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds
+            (fun (_ _ : Bool) => Start.Answer.started) Import.Resurrect.listed
+            Import.Resurrect.adopt Import.Resurrect.checkpoint Session.Locks.release := by
+  sorry
+
+@[kills one_owner]
+theorem one_owner_rejects_never :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
+            (fun (_ : Session.Records) (_ : List Import.Resurrect.Pane) =>
+              ([] : List Import.Resurrect.Pane))
+            Import.Resurrect.adopt Import.Resurrect.checkpoint Session.Locks.release := by
+  sorry
+
+@[kills one_owner]
+theorem one_owner_rejects_overwrite :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
+            Import.Resurrect.listed
+            (fun (_ : Session.Records) (pane : Import.Resurrect.Pane) (contents : Option String) =>
+              some (Import.Resurrect.checkpoint pane contents))
+            Import.Resurrect.checkpoint Session.Locks.release := by
+  sorry
+
+@[kills one_owner]
+theorem one_owner_rejects_kept :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer
+            Import.Resurrect.listed Import.Resurrect.adopt Import.Resurrect.checkpoint
+            (fun (records : Session.Records) (_ : String) => records) := by
   sorry
 
 theorem runs_what_was_asked :
@@ -2432,39 +2415,6 @@ theorem daemon_performs_model_rejects_restless :
           Driver.spec Session.step execute r events := by
   sorry
 
-theorem locks_named (records : Session.Records) (name : String)
-    (before : ∀ held ∈ records.locks, held = name ∨ records.holds held = true) :
-    (Session.Locks.release records name).sockets = records.sockets ∧
-      (Session.Locks.release records name).notifies = records.notifies ∧
-      (Session.Locks.release records name).checkpoints = records.checkpoints ∧
-      (Session.Locks.release records name).endings = records.endings ∧
-      (∀ held ∈ records.locks,
-        records.holds held = true → held ∈ (Session.Locks.release records name).locks) ∧
-      ∀ held ∈ (Session.Locks.release records name).locks,
-        (Session.Locks.release records name).holds held = true := by
-  sorry
-
-@[kills locks_named]
-theorem locks_named_rejects_kept :
-    ¬∀ (records : Session.Records) (name : String),
-        (∀ held ∈ records.locks, held = name ∨ records.holds held = true) →
-          ((fun (records : Session.Records) (_ : String) => records) records name).sockets =
-              records.sockets ∧
-            ((fun (records : Session.Records) (_ : String) => records) records name).notifies =
-              records.notifies ∧
-            ((fun (records : Session.Records) (_ : String) => records) records name).checkpoints =
-              records.checkpoints ∧
-            ((fun (records : Session.Records) (_ : String) => records) records name).endings =
-              records.endings ∧
-            (∀ held ∈ records.locks,
-              records.holds held = true →
-                held ∈
-                  ((fun (records : Session.Records) (_ : String) => records) records name).locks) ∧
-            ∀ held ∈ ((fun (records : Session.Records) (_ : String) => records) records name).locks,
-              ((fun (records : Session.Records) (_ : String) => records) records name).holds held =
-                true := by
-  sorry
-
 theorem bounded :
     App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
       State.nextTick Session.pollTimeout Offloop.ask Offloop.done Capture.phases Capture.plan
@@ -3072,33 +3022,6 @@ theorem table_controls_rejects_late_parser :
         App.Serve.Table.Peer.State.version App.Serve.Table.Peer.State.ended
         App.Serve.Table.Peer.Control.reader
         (Serve.Table.Peer.lateParser App.Serve.Table.Peer.step) := by
-  sorry
-
-theorem start_answer_true (r : Start.Request) (h : Start.Reachable Start.proceeds Start.answer r) :
-    (r.answer = some .started → r.runs = true) ∧
-      (r.answer = some .notStarted → r.runs = false) := by
-  sorry
-
-@[kills start_answer_true]
-theorem start_answer_true_rejects_started :
-    ¬∀ (r : Start.Request),
-        Start.Reachable Start.proceeds (fun _ _ => Start.Answer.started) r →
-          (r.answer = some .started → r.runs = true) ∧
-            (r.answer = some .notStarted → r.runs = false) := by
-  sorry
-
-@[kills start_answer_true]
-theorem start_answer_true_rejects_proceed :
-    ¬∀ (r : Start.Request),
-        Start.Reachable (fun _ => true) Start.answer r →
-          (r.answer = some .started → r.runs = true) ∧
-            (r.answer = some .notStarted → r.runs = false) := by
-  sorry
-
-@[witness start_answer_true]
-theorem start_answer_true_applies :
-    ∃ (r : Session.Start.Request),
-      Session.Start.Reachable Session.Start.proceeds Session.Start.answer r := by
   sorry
 
 theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
