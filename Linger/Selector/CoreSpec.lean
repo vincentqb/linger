@@ -204,9 +204,10 @@ first listing, lists its rows again, counts the rows its query matches and count
 leaves out: at every state a visit reaches (`Reached`), it attaches only to a listed target; it
 creates only on Enter with the cursor on its create row, the row past those its query matches, and
 only a target that is not listed, not empty, and a name a command takes (`Target.Name.Accepted`)
-before any `@`; Ctrl-D ends the visit on an empty query and otherwise leaves the state as it is; up
-and down move around the rows as a cycle; and typing a character never makes the query match more
-rows; and the count of the rows left out is the sum of the counts it names, when it names any. -/
+before any `@`; Ctrl-D ends the visit on an empty query and otherwise leaves the state as it is;
+every other key but Enter and the cancel key keeps the visit going, as fzf's keys do; up and down
+move around the rows as a cycle; and typing a character never makes the query match more rows; and
+the count of the rows left out is the sum of the counts it names, when it names any. -/
 @[expose, reducible]
 def Explicit (step : State → Key → Outcome)
     (enter : State → List String → Option String → List String → List (String × String) → State)
@@ -222,6 +223,9 @@ def Explicit (step : State → Key → Outcome)
                 target ∉ s.candidates ∧
                 target ≠ "" ∧ Linger.Target.Name.Accepted ((target.splitOn "@").headD "")) ∧
           step s .deleteCharEof = (if s.query = "" then .cancel else .stay s) ∧
+          (∀ key,
+            (∃ next, step s key = .stay next) ∨
+              key = .accept ∨ key = .cancel ∨ key = .deleteCharEof) ∧
           (∀ n k,
             (∀ i, (∃ next, step { s with cursor := i } .accept = .stay next) ↔ n ≤ i) →
               s.cursor < n ∨ n = 0 →

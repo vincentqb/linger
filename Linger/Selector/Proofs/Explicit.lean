@@ -59,7 +59,7 @@ theorem Explicit.picker_moves_cycle (h : Explicit step enter relist matchCount h
         .stay (if n = 0 then s else { s with cursor := (s.cursor + k) % n }) ∧
       press step s (List.replicate k .up) =
         .stay (if n = 0 then s else { s with cursor := ((s.cursor - k : Int) % n).toNat }) :=
-  (h.1 allowCreate ops s reached).2.2.2.1 n k rows row
+  (h.1 allowCreate ops s reached).2.2.2.2.1 n k rows row
 
 /-- **`matchCount_push`, which `chooser_explicit` replaced**: of any chooser that does only what
 one asks of it, at every state a visit reaches, typing a character never makes the query match
@@ -67,7 +67,7 @@ more rows. -/
 theorem Explicit.matchCount_push (h : Explicit step enter relist matchCount hidden)
     (reached : visit step enter relist (opening allowCreate) ops = .stay s) (typed : State)
     (c : Char) (push : typed = { s with query := s.query.push c }) :
-    matchCount typed ≤ matchCount s := push ▸ (h.1 allowCreate ops s reached).2.2.2.2 c
+    matchCount typed ≤ matchCount s := push ▸ (h.1 allowCreate ops s reached).2.2.2.2.2 c
 
 /-- **`hidden_adds_up`, which `chooser_explicit` replaced**: of any chooser that does only what
 one asks of it, the count of the rows it leaves out is the sum of the counts it names, when it
@@ -105,6 +105,21 @@ theorem step_create_row (s : State) (key : Key) (target : String)
     simp only [List.length_map] at zero
     omega
 
+/-- Linger's chooser keeps the visit going on every key but Enter, the cancel key and Ctrl-D. -/
+theorem step_keeps_visit (s : State) (key : Key) :
+    (∃ next, step s key = .stay next) ∨ key = .accept ∨ key = .cancel ∨ key = .deleteCharEof := by
+  cases key with
+  | text char =>
+    left
+    simp only [step]
+    split
+    · exact ⟨_, rfl⟩
+    · exact ⟨_, rfl⟩
+  | accept => exact .inr (.inl rfl)
+  | cancel => exact .inr (.inr (.inl rfl))
+  | deleteCharEof => exact .inr (.inr (.inr rfl))
+  | _ => exact .inl ⟨_, rfl⟩
+
 /-- **The chooser does only what one asks of it**: linger's chooser meets `Explicit`, each part at
 every state, so at every state a visit reaches. -/
 theorem explicit_holds : Explicit step enter relist matchCount Linger.Display.View.hidden :=
@@ -113,8 +128,8 @@ theorem explicit_holds : Explicit step enter relist matchCount Linger.Display.Vi
       by
       obtain ⟨-, absent, nonempty, valid, -⟩ := step_create_valid s key target created
       obtain ⟨accept, row⟩ := step_create_row s key target created
-      exact ⟨accept, row, absent, nonempty, valid⟩, step_deleteCharEof s, fun n k rows row =>
-      moves_cycle s n k rows row, matchCount_push s⟩,
+      exact ⟨accept, row, absent, nonempty, valid⟩, step_deleteCharEof s, step_keeps_visit s,
+      fun n k rows row => moves_cycle s n k rows row, matchCount_push s⟩,
     Linger.Display.View.hidden_adds_up⟩
 
 /-- Of the two rows `a` and `b`, the second selected, a clamped down stays there, where the cycle
@@ -170,7 +185,7 @@ theorem clamped_not_explicit (hidden : List String → Nat × List (String × Na
     ¬Explicit (clamped step) enter relist matchCount hidden := fun h =>
   clamped_not_cycle_at
     (h.1 false [.enter [] (some "b") ["a", "b"] []]
-        { candidates := ["a", "b"], cursor := 1, allowCreate := false } rfl).2.2.2.1
+        { candidates := ["a", "b"], cursor := 1, allowCreate := false } rfl).2.2.2.2.1
 
 /-- A chooser whose Ctrl-D ends the visit whatever the query holds does not do only what one asks
 of it: it ends a visit once a character is typed. -/

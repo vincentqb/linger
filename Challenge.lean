@@ -1381,6 +1381,13 @@ theorem chooser_explicit_rejects_eof :
   sorry
 
 @[kills chooser_explicit]
+theorem chooser_explicit_rejects_cancel :
+    ¬Selector.Picker.Explicit
+        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.cancel)
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
+  sorry
+
+@[kills chooser_explicit]
 theorem chooser_explicit_rejects_clamped :
     ¬Selector.Picker.Explicit (Selector.Picker.clamped Selector.Picker.step) Selector.Picker.enter
         Selector.Picker.relist Selector.Picker.matchCount View.hidden := by

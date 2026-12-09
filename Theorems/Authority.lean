@@ -1156,6 +1156,15 @@ theorem chooser_explicit_rejects_eof :
   -- a Ctrl-D that ended the visit whatever the query held would end one with a query typed
   Selector.Picker.eofCancels_not_explicit View.hidden
 
+theorem chooser_explicit_rejects_cancel :
+    ¬Selector.Picker.Explicit
+        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.cancel)
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
+  -- a chooser that cancels on every key would end the visit it opens on an up
+  intro h
+  have up := (h.1 true [] _ rfl).2.2.2.1 .up
+  simp at up
+
 theorem chooser_explicit_rejects_clamped :
     ¬Selector.Picker.Explicit (Selector.Picker.clamped Selector.Picker.step) Selector.Picker.enter
         Selector.Picker.relist Selector.Picker.matchCount View.hidden :=
@@ -1166,7 +1175,7 @@ theorem chooser_explicit_rejects_length :
     ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
         (fun (s : Selector.Picker.State) => s.query.length) View.hidden := by
   intro h
-  exact absurd ((h.1 true [] _ rfl).2.2.2.2 'a') (by simp [Selector.Picker.opening])
+  exact absurd ((h.1 true [] _ rfl).2.2.2.2.2 'a') (by simp [Selector.Picker.opening])
 
 theorem chooser_explicit_rejects_short :
     ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
