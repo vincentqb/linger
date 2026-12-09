@@ -2055,7 +2055,7 @@ namespace FormatsRoundTrip
 variable {V S W Plan : Type} {codec : Wire.Codec}
   {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
-  {infoFields : S → List (String × String)} {handoffEncode : S → W → List UInt8}
+  {infoFields : S → List (String × String)} {handoffSave : S → W → Option (List UInt8)}
   {handoffDecode : List UInt8 → Option (S × W)} {store : Checkpoint.Store V} {init : Nat → Nat → V}
   {vtFeed : V → List UInt8 → V} {resize : V → Nat → Nat → V} {quiesce : V → V}
   {decodable : V → Prop} {afterSave : List UInt8 → Option (List UInt8)}
@@ -2064,7 +2064,7 @@ variable {V S W Plan : Type} {codec : Wire.Codec}
 states it, which `loadBytes_decodable` proves of the checkpoint codec. -/
 theorem decodable_of_loaded
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffEncode handoffDecode store init vtFeed
+      FormatsRoundTrip codec boot load step infoFields handoffSave handoffDecode store init vtFeed
         resize quiesce decodable afterSave)
     {b : ByteArray} {c : Checkpoint.Ckpt V} (loaded : store.load b = some c) : decodable c.vt :=
   (h.2.2.2.2.2.2.2.1 b c loaded).1
@@ -2073,7 +2073,7 @@ theorem decodable_of_loaded
 hold under the door itself**, of a machine whose formats read back. -/
 theorem live_of_decoded
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffEncode handoffDecode store init vtFeed
+      FormatsRoundTrip codec boot load step infoFields handoffSave handoffDecode store init vtFeed
         resize quiesce decodable afterSave)
     {v : V} (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) v) :
     Terminal.Vt.Live init vtFeed resize quiesce decodable v :=
@@ -2084,23 +2084,22 @@ read back reaches, which `Session.infoFields_wire` proves of every state of the 
 machine. -/
 theorem infoFields_wire
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffEncode handoffDecode store init vtFeed
+      FormatsRoundTrip codec boot load step infoFields handoffSave handoffDecode store init vtFeed
         resize quiesce decodable afterSave)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) :
     ("wire", toString Wire.protocol) ∈ infoFields s := (h.2.2.2.2.1 o pre s reached).1
 
 /-- **A handoff names its format**, at every state a machine whose formats read back reaches:
-this version reads the format it writes, a handoff it writes begins with that format's header,
+this version reads the format it writes, a handoff it saves begins with that format's header,
 and one of a format it does not read decodes to nothing. -/
 theorem handoff_versioned
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffEncode handoffDecode store init vtFeed
+      FormatsRoundTrip codec boot load step infoFields handoffSave handoffDecode store init vtFeed
         resize quiesce decodable afterSave)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (w : W) (v : Nat) (rest : List UInt8) :
     Handoff.version ∈ Handoff.formats ∧
-      (handoffEncode s w).take (Handoff.header Handoff.version).length =
-        Handoff.header Handoff.version ∧
+      (handoffSave s w).all (Handoff.headed Handoff.version) = true ∧
       (v ∉ Handoff.formats → v < 256 → handoffDecode (Handoff.header v ++ rest) = none) :=
   ⟨by decide, (h.2.2.2.2.1 o pre s reached).2 w, h.2.2.2.2.2.1 v rest⟩
 
@@ -2109,7 +2108,7 @@ forgotten**, where the door admits what the store loads, of a machine whose form
 back. -/
 theorem loadBytes_saveBytes_live
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffEncode handoffDecode store init vtFeed
+      FormatsRoundTrip codec boot load step infoFields handoffSave handoffDecode store init vtFeed
         resize quiesce decodable afterSave)
     (c : Checkpoint.Ckpt V)
     (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) c.vt) :
@@ -2120,7 +2119,7 @@ theorem loadBytes_saveBytes_live
 back. -/
 theorem loadBytes_resave
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffEncode handoffDecode store init vtFeed
+      FormatsRoundTrip codec boot load step infoFields handoffSave handoffDecode store init vtFeed
         resize quiesce decodable afterSave)
     {b : ByteArray} {c : Checkpoint.Ckpt V} (loaded : store.load b = some c) :
     store.load (store.save c) = some c := (h.2.2.2.2.2.2.2.1 b c loaded).2
@@ -2130,7 +2129,7 @@ what the store loads, of a machine whose formats read back: its labels with no s
 the description a tmux import gives. -/
 theorem older_record_described
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffEncode handoffDecode store init vtFeed
+      FormatsRoundTrip codec boot load step infoFields handoffSave handoffDecode store init vtFeed
         resize quiesce decodable afterSave)
     (c : Checkpoint.Ckpt V)
     (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) c.vt)
@@ -2148,7 +2147,7 @@ theorem older_record_described
 of a machine whose formats read back: its labels with no starter. -/
 theorem older_record_unstarted
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffEncode handoffDecode store init vtFeed
+      FormatsRoundTrip codec boot load step infoFields handoffSave handoffDecode store init vtFeed
         resize quiesce decodable afterSave)
     (c : Checkpoint.Ckpt V)
     (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) c.vt)
@@ -2164,7 +2163,7 @@ theorem older_record_unstarted
 name's end record reads back as its answer. -/
 theorem record_answer
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffEncode handoffDecode store init vtFeed
+      FormatsRoundTrip codec boot load step infoFields handoffSave handoffDecode store init vtFeed
         resize quiesce decodable afterSave) :
     Record.ReadsBack store.writeRecord store.readRecord afterSave := h.2.2.2.2.2.2.2.2.2.2
 

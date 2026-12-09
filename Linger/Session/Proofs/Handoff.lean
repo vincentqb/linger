@@ -408,6 +408,12 @@ theorem ended_handoff :
 theorem encode_header (s : State) (w : World) :
     (encode s w).take (header version).length = header version := by simp [encode]
 
+/-- A handoff this version saves begins with this version's header, as every one it encodes does
+(`encode_header`). -/
+theorem save_headed (s : State) (w : World) : (save s w).all (headed version) = true := by
+  unfold save
+  split <;> simp [headed, encode_header]
+
 /-- A handoff of a format this version does not read decodes as nothing, whatever follows. -/
 theorem decode_unknown (v : Nat) (rest : List UInt8) (unknown : v ∉ formats) (small : v < 256) :
     decode (header v ++ rest) = none := by

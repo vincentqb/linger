@@ -22,12 +22,12 @@ namespace Linger.Session.Shell.Resume
 open Linger.Session.Checkpoint (Ckpt)
 open Linger.Session (State)
 
-/-- The checkpoint hook of one daemon: write the session's terminal state, record fields and working
-directory to its checkpoint, replacing the file whole and durably (`Os.Shell.replaceFile`): a
-crash leaves the previous checkpoint or this one, and this one once the hook returns. The
-directory is the program's live cwd when readable; else the last one this hook read, as for the
-save after the program has ended, whose directory can no longer be read; else the start
-directory the daemon recorded. -/
+/-- The checkpoint hook of one daemon: write the session's snapshot, its terminal state and record
+fields, with its working directory to its checkpoint, replacing the file whole and durably
+(`Os.Shell.replaceFile`): a crash leaves the previous checkpoint or this one, and this one once
+the hook returns. The directory is the program's live cwd when readable; else the last one this
+hook read, as for the save after the program has ended, whose directory can no longer be read;
+else the snapshot's, the start directory the daemon recorded. -/
 def saver (name : String) : IO (State → IO Unit) := do
   let lastDir ← IO.mkRef ""
   return fun st => do
@@ -43,9 +43,8 @@ def saver (name : String) : IO (State → IO Unit) := do
     if !live.isEmpty then
       lastDir.set live
     let known ← lastDir.get
-    let cwd := if known.isEmpty then (st.metaKv.lookup "start_dir").getD "" else known
-    let ck : Ckpt Terminal.Vt.Vt :=
-      { vt := Session.impl.terminal st, cwd, fields := Session.impl.fieldList st }
+    let snap := Session.impl.snapshot st
+    let ck : Ckpt Terminal.Vt.Vt := { snap with cwd := if known.isEmpty then snap.cwd else known }
     let bytes := Linger.Session.store.save ck
     Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes
 
@@ -76,15 +75,12 @@ name writes it, before anyone hears how the program ended; the next session that
 by a start or a rename, removes it, as a daemon that takes over an upgraded session removes one an
 older linger left, and a kill discards it. -/
 
-/-- Leave the session's terminal and record fields as the name's final screen, whole and durably,
-with the directory the daemon recorded it started in: its program has ended, so no live directory
-remains to read. -/
+/-- Leave the session's snapshot as the name's final screen, whole and durably: its terminal and
+record fields, with the directory the daemon recorded it started in, since its program has ended,
+so no live directory remains to read. -/
 def saveFinal (name : String) (st : State) : IO Unit := do
-  let cwd := (st.metaKv.lookup "start_dir").getD ""
-  let ck : Ckpt Terminal.Vt.Vt :=
-    { vt := Session.impl.terminal st, cwd, fields := Session.impl.fieldList st }
   Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.finalPath name)
-      (Linger.Session.store.save ck)
+      (Linger.Session.store.save (Session.impl.snapshot st))
 
 /-- The bytes of the name's final screen, `none` when there is none; one that exists and cannot be
 read throws. -/

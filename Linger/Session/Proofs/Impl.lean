@@ -30,17 +30,13 @@ theorem impl_step : impl.step = step := rfl
 @[simp]
 theorem impl_client? : impl.client? = State.client? := rfl
 
-/-- linger's session machine's terminal is `State.terminal`'s. -/
-@[simp]
-theorem impl_terminal : impl.terminal = State.terminal := rfl
-
 /-- linger's session machine's connections are `State.roster`'s. -/
 @[simp]
 theorem impl_roster : impl.roster = State.roster := rfl
 
-/-- linger's session machine's record fields are `State.fieldList`'s. -/
+/-- What a checkpoint of linger's session machine saves is `snapshot`'s. -/
 @[simp]
-theorem impl_fieldList : impl.fieldList = State.fieldList := rfl
+theorem impl_snapshot : impl.snapshot = snapshot := rfl
 
 /-- linger's session machine's scanner is `State.scanner`'s. -/
 @[simp]
@@ -58,13 +54,13 @@ theorem impl_owned : impl.owned = State.owned := rfl
 @[simp]
 theorem impl_wake : impl.wake = State.nextTick := rfl
 
+/-- linger's session machine's record, which its `info` answer lists, is `infoFields`'s. -/
+@[simp]
+theorem impl_record : impl.record = infoFields := rfl
+
 /-- linger's session machine's `info` answer carries the text `infoText` gives. -/
 @[simp]
 theorem impl_infoText : impl.infoText = infoText := rfl
-
-/-- linger's session machine's `info` answer lists the fields `infoFields` gives. -/
-@[simp]
-theorem impl_infoFields : impl.infoFields = infoFields := rfl
 
 /-- linger's session machine records a program's outcome as `outcomeFields` does. -/
 @[simp]
@@ -77,10 +73,6 @@ theorem impl_endingFields : impl.endingFields = endingFields := rfl
 /-- linger's session machine boots from the terminal `bootVt` gives. -/
 @[simp]
 theorem impl_bootVt : impl.bootVt = bootVt := rfl
-
-/-- linger's session machine writes a handoff as `Handoff.encode` does. -/
-@[simp]
-theorem impl_encode : impl.encode = Handoff.encode := rfl
 
 /-- linger's session machine reads a handoff as `Handoff.decode` does. -/
 @[simp]

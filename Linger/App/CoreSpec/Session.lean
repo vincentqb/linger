@@ -21,34 +21,36 @@ def AnswersTrue.of {V W Plan : Type} (store : Session.Checkpoint.Store V) (I : I
   AnswersTrue store I K P M.outcomeFields M.endingFields afterSave
 
 /-- **What linger bounds** (`Bounded`), of a session machine `M`: how it boots, loads a handoff and
-steps, its connections, its record fields and the tick it asks for. -/
+steps, its connections, the record fields its snapshot holds and the tick it asks for. -/
 @[expose, reducible]
 def Bounded.of {V Plan : Type} (M : Session.Machine V Plan) (Q : Session.Process)
     (K : Client.Policy V) (I : Import.Importer V) : Prop :=
-  Bounded M.boot M.load M.step M.client? M.roster M.fieldList M.wake Q K I
+  Bounded M.boot M.load M.step M.client? M.roster M.own M.wake Q K I
 
 /-- **A resume restores the session** (`ResumeRestores`), of a session machine `M`: how it boots,
-the terminal a boot starts from, and its terminal and record fields. -/
+the terminal a boot starts from, and the terminal and record fields its snapshot holds. -/
 @[expose, reducible]
 def ResumeRestores.of {V Plan : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
     (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
     (quiesce : V → V) (decodable : V → Prop) (M : Session.Machine V Plan) (I : Import.Importer V) :
     Prop :=
-  ResumeRestores K store init feed resize quiesce decodable M.boot M.bootVt M.terminal M.fieldList I
+  ResumeRestores K store init feed resize quiesce decodable M.boot M.bootVt M.screen M.own I
 
 /-- **A crash costs only what came after the last save** (`CrashCostsLastSave`), of a session
-machine `M`: how it steps and boots, its terminal, its record fields and the tick it asks for. -/
+machine `M`: how it steps and boots, the terminal and record fields its snapshot holds and the
+tick it asks for. -/
 @[expose, reducible]
 def CrashCostsLastSave.of {V Plan : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
     (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
     (quiesce : V → V) (decodable : V → Prop) (M : Session.Machine V Plan)
     (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray) : Prop :=
-  CrashCostsLastSave K store init feed resize quiesce decodable M.step M.boot M.terminal M.fieldList
-    M.wake afterCrash
+  CrashCostsLastSave K store init feed resize quiesce decodable M.step M.boot M.screen M.own M.wake
+    afterCrash
 
 /-- **A session's fields come from their owners** (`FieldsFromOwners`), of a session machine `M`:
-how it boots, loads a handoff and steps, its record fields, the fields its `info` answer lists,
-what its owners told it, its status, its terminal, its scanner and its connections. -/
+how it boots, loads a handoff and steps, the record fields its snapshot holds, its record, which
+its `info` answer lists, what its owners told it, its status, its screen, its scanner and its
+connections. -/
 @[expose, reducible]
 def FieldsFromOwners.of {V Plan : Type} (C : Cli) (M : Session.Machine V Plan)
     (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
@@ -56,9 +58,8 @@ def FieldsFromOwners.of {V Plan : Type} (C : Cli) (M : Session.Machine V Plan)
     (windowTitle : V → String) (reportedFg seenFg : UInt32 → Option Session.Foreground)
     (reportedEcho setEcho : UInt32 → Option Bool)
     (received : Nat → List (List UInt8) → List (List UInt8)) : Prop :=
-  FieldsFromOwners C M.boot M.load M.step M.fieldList M.infoFields M.owned M.status M.terminal
-    M.scan M.roster M.client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho
-    received
+  FieldsFromOwners C M.boot M.load M.step M.own M.record M.owned M.status M.screen M.scan M.roster
+    M.client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received
 
 /-- **What linger writes to a terminal is clean text** (`WritesClean`), of a session machine `M`:
 how it boots, loads a handoff and steps, and the text its `info` answer carries. -/
@@ -71,15 +72,16 @@ def WritesClean.of {V Plan : Type} (L : Display.Listings) (J : Serve.Json)
     leaveAnsi
 
 /-- **An upgrade carries the session over** (`UpgradeContinues`), of a session machine `M`: how it
-boots, loads a handoff, steps and saves one, its terminal, its record fields, the fields its
-`info` answer lists, its status, its connections, the tick it asks for and its scanner. -/
+boots, loads a handoff, steps and saves one, the terminal and record fields its snapshot holds,
+its record, which its `info` answer lists, its status, its connections, the tick it asks for and
+its scanner. -/
 @[expose, reducible]
 def UpgradeContinues.of {V Plan : Type} (init : Nat → Nat → V) (feed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop) (quiet : V → Bool)
     (M : Session.Machine V Plan) (P : Session.Process) (K : Client.Policy V)
     (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
-  UpgradeContinues init feed resize quiesce decodable quiet M.boot M.load M.step M.save M.terminal
-    M.fieldList M.infoFields M.status M.roster M.wake M.scan P K exec
+  UpgradeContinues init feed resize quiesce decodable quiet M.boot M.load M.step M.save M.screen
+    M.own M.record M.status M.roster M.wake M.scan P K exec
 
 /-- **A view changes only on an event that changes its meaning** (`ViewsStable`), of a session
 machine `M`: how it steps and its status. -/

@@ -490,7 +490,7 @@ public def checkDriverResponds : IO Unit := do
           | _ => false
         let rt ← expect (.send sent.fd.toNat (.output [65])) rt (gone sent)
         let rt ←
-          expect (.replay replayed.fd.toNat (Terminal.Replay.start (Session.impl.terminal st))) rt
+          expect (.replay replayed.fd.toNat (Terminal.Replay.start (Session.impl.screen st))) rt
               (gone replayed)
         let rt ← expect (.close closed.fd.toNat) rt (gone closed)
         let rt ← expect (.send 0xFFFFFF (.output [66])) rt (·.isEmpty)

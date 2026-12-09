@@ -1082,7 +1082,7 @@ private def upgradeBlocked (rt : Rt) : Option String :=
   else
     if !rt.ptyOpen then some "the program's terminal has closed"
     else
-      if !(Session.impl.terminal rt.st).quiet then
+      if !(Session.impl.screen rt.st).quiet then
         some "the program is partway through a control sequence; try again"
       else
         if

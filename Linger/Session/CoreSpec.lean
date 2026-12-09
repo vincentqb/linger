@@ -2462,6 +2462,10 @@ def formats : List Nat := [1, 2, 3, 4]
 @[expose]
 def header (v : Nat) : List UInt8 := magic ++ [UInt8.ofNat v]
 
+/-- Whether `bytes` begin with the header of format `v`, as a handoff of that format does. -/
+@[expose]
+def headed (v : Nat) (bytes : List UInt8) : Bool := bytes.take (header v).length == header v
+
 end Linger.Session.Handoff
 
 namespace Linger.Session
@@ -2486,26 +2490,26 @@ def Record.ReadsBack (encode : Record → List UInt8) (answer : Option (List UIn
 (`codec`): how a session's messages are framed (`encode`) and read from a stream (`feed`), how typed
 bytes are framed (`inputFrames`), which protocol levels an attach admits (`admits`) and how the
 fields of an older daemon's `info` answer read (`named`); how a session boots, loads a handoff and
-steps, and the fields its `info` answer lists (`infoFields`); how a handoff is written
-(`handoffEncode`) and read (`handoffDecode`); what linger keeps on disk (`store`): how a checkpoint
-is written (`save`) and read (`load`), given the terminal's operations and the states its decoder's
-door admits (`decodable`), and how a name's end record is written and read, where `afterSave` is
-what a reader finds once linger saved one. Messages that fit their frames read back exactly, however
-the stream is cut into chunks; typed bytes go as `input` messages that fit, carrying them exactly
-and in order; an attach admits exactly this version's protocol; an older daemon's fields read under
-this version's names, its `protocol` as `wire` and every other field as it was; at every state a
-daemon runs, its `info` answer lists the wire's protocol and a handoff it writes begins with this
-version's header, and a handoff of a format this version does not read decodes to nothing; a
-checkpoint of a terminal a session can hold reads back with its parser state forgotten; every
-checkpoint that loads holds a terminal the door admits, and saves and loads again exactly; a record
-of format 3 or 4, the older layouts, reads as it meant then: its labels with no starter, and, for
-format 3 with no description, the description a tmux import gives; and a name's end record reads
-back as its answer (`Record.ReadsBack`). -/
+steps, and the fields its `info` answer lists (`infoFields`); how a state's handoff is saved
+(`handoffSave`) and a handoff read (`handoffDecode`); what linger keeps on disk (`store`): how a
+checkpoint is written (`save`) and read (`load`), given the terminal's operations and the states its
+decoder's door admits (`decodable`), and how a name's end record is written and read, where
+`afterSave` is what a reader finds once linger saved one. Messages that fit their frames read back
+exactly, however the stream is cut into chunks; typed bytes go as `input` messages that fit,
+carrying them exactly and in order; an attach admits exactly this version's protocol; an older
+daemon's fields read under this version's names, its `protocol` as `wire` and every other field as
+it was; at every state a daemon runs, its `info` answer lists the wire's protocol and a handoff it
+saves begins with this version's header, and a handoff of a format this version does not read
+decodes to nothing; a checkpoint of a terminal a session can hold reads back with its parser state
+forgotten; every checkpoint that loads holds a terminal the door admits, and saves and loads again
+exactly; a record of format 3 or 4, the older layouts, reads as it meant then: its labels with no
+starter, and, for format 3 with no description, the description a tmux import gives; and a name's
+end record reads back as its answer (`Record.ReadsBack`). -/
 @[expose, reducible]
 def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
-    (infoFields : S → List (String × String)) (handoffEncode : S → W → List UInt8)
+    (infoFields : S → List (String × String)) (handoffSave : S → W → Option (List UInt8))
     (handoffDecode : List UInt8 → Option (S × W)) (store : Checkpoint.Store V)
     (init : Nat → Nat → V) (vtFeed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
     (quiesce : V → V) (decodable : V → Prop) (afterSave : List UInt8 → Option (List UInt8)) :
@@ -2528,9 +2532,7 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (∀ (o : Origin V) (pre : List Event) (s : S),
       reach boot load step o pre = some s →
         ("wire", toString Wire.protocol) ∈ infoFields s ∧
-          ∀ (w : W),
-            (handoffEncode s w).take (Handoff.header Handoff.version).length =
-              Handoff.header Handoff.version) ∧
+          ∀ (w : W), (handoffSave s w).all (Handoff.headed Handoff.version) = true) ∧
     (∀ (v : Nat) (rest : List UInt8),
       v ∉ Handoff.formats → v < 256 → handoffDecode (Handoff.header v ++ rest) = none) ∧
     (∀ (c : Checkpoint.Ckpt V),
@@ -3210,10 +3212,10 @@ namespace Linger.Session
 
 /-- **A session machine**: what a session's daemon runs, over a terminal of type `V` whose
 repaints it plans as `Plan`. Its states; how it boots and loads a handoff, and its transition;
-what a state holds of its connections, its terminal, its record fields, its scanner, its status,
-what its owners told it and the tick it asks for; what its `info` answer says; the record fields a
-program's outcome and a session's ending give; the terminal a boot starts from; and how a handoff
-of a state is written, read and saved. -/
+what a state holds of its connections; what a checkpoint of it saves, its snapshot; its scanner,
+its status, what its owners told it and the tick it asks for; what its `info` answer lists and
+the text it carries; the record fields a program's outcome and a session's ending give; the
+terminal a boot starts from; and how a handoff is read and a state's handoff saved. -/
 structure Machine (V Plan : Type) where
   /-- The states the session runs. -/
   State : Type
@@ -3227,12 +3229,11 @@ structure Machine (V Plan : Type) where
   step : State → Event → State × List (Effect Plan)
   /-- The connection a state holds of an identifier, if any. -/
   client? : State → Nat → Option Client
-  /-- The session's terminal. -/
-  terminal : State → V
   /-- The connections a state holds, in admission order. -/
   roster : State → List Client
-  /-- The session's record fields. -/
-  fieldList : State → List (String × String)
+  /-- What a checkpoint of a state saves, and a program's end leaves as its final screen: the
+  session's terminal, the directory it started in and its own record fields. -/
+  snapshot : State → Checkpoint.Ckpt V
   /-- The scanner of the program's output, whose answers the program hears. -/
   scan : State → Terminal.Mediation.Scan
   /-- What a daemon last saw of its program, which it publishes to the end record. -/
@@ -3241,18 +3242,16 @@ structure Machine (V Plan : Type) where
   owned : State → Owned
   /-- The tick a state asks for, by the monotonic clock, if any. -/
   wake : State → Option Nat
+  /-- The fields an `info` answer lists: the session's record. -/
+  record : State → List (String × String)
   /-- The text an `info` answer carries. -/
   infoText : State → List UInt8
-  /-- The fields an `info` answer lists. -/
-  infoFields : State → List (String × String)
   /-- The record fields a program's outcome gives. -/
   outcomeFields : Outcome → List (String × String)
   /-- The record fields a session's ending gives. -/
   endingFields : Ending → List (String × String)
   /-- The terminal a boot starts from: a resume's loaded one, or a fresh one. -/
   bootVt : Option V → V
-  /-- The bytes of a handoff of a state, with what the old image kept for it. -/
-  encode : State → Handoff.World → List UInt8
   /-- The state, and what the old image kept for it, a handoff's bytes decode to, unvalidated;
   none for bytes that do not decode. -/
   decode : List UInt8 → Option (State × Handoff.World)
@@ -3273,6 +3272,15 @@ refuses. -/
 @[expose, reducible]
 def start {V Plan : Type} (M : Machine V Plan) (o : Origin V) : Option M.State :=
   o.start M.boot M.load
+
+/-- The terminal of a state of the machine `M`, as its snapshot holds it: the session's screen. -/
+@[expose, reducible]
+def screen {V Plan : Type} (M : Machine V Plan) (s : M.State) : V := (M.snapshot s).vt
+
+/-- The session's own record fields at a state of the machine `M`, as its snapshot holds them. -/
+@[expose, reducible]
+def own {V Plan : Type} (M : Machine V Plan) (s : M.State) : List (String × String) :=
+  (M.snapshot s).fields
 
 /-- A wrong machine: `M` with each effect `drop` picks removed (`Session.without`). The headlines
 that clients see the screen, that a connection that cannot write asks only effects addressed to
@@ -3375,15 +3383,14 @@ boot from its terminal with the fields the process `P` gives a session that `"at
 The headline that a session's fields come from their owners rejects it. -/
 @[expose]
 def rewritten {V Plan : Type} (P : Process) (M : Machine V Plan) : Machine V Plan :=
-  { M with
-    step := Session.rewritten (fun s => M.boot (M.terminal s) (P.started "attach") []) M.step }
+  { M with step := Session.rewritten (fun s => M.boot (M.screen s) (P.started "attach") []) M.step }
 
-/-- A wrong machine: `M`, which at every event boots afresh from its terminal, with no fields and
+/-- A wrong machine: `M`, which at every event boots afresh from its screen, with no fields and
 no metadata, and asks nothing. The headline that a session's fields come from their owners
 rejects it. -/
 @[expose]
 def resets {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with step := fun s _ => (M.boot (M.terminal s) [] [], []) }
+  { M with step := fun s _ => (M.boot (M.screen s) [] [], []) }
 
 /-- A wrong machine: `M`, which at every event boots afresh from the terminal `vt`, with no fields
 and no metadata, and asks nothing. The headline that a session's fields come from their owners
@@ -3426,20 +3433,20 @@ def unvalidated {V Plan : Type} (M : Machine V Plan) : Machine V Plan := { M wit
 fields come from their owners and that every format linger writes reads back reject it. -/
 @[expose]
 def unreported {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with infoFields := fun _ => [] }
+  { M with record := fun _ => [] }
 
 /-- A wrong machine: `M`, whose `info` answer lists only a title that counts its connections. The
 headline that a session's fields come from their owners rejects it. -/
 @[expose]
 def counted {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with infoFields := fun s => [("title", toString (M.roster s).length)] }
+  { M with record := fun s => [("title", toString (M.roster s).length)] }
 
 /-- A wrong machine: `M`, whose program works while it wrote within the last three seconds, as its
 `info` answer's `idle` says (`Seen.windowed`). The headlines that a session's fields come from
 their owners and that a view changes only on an event that changes its meaning reject it. -/
 @[expose]
 def windowed {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with status := Seen.windowed M.infoFields M.status }
+  { M with status := Seen.windowed M.record M.status }
 
 /-- A wrong machine: `M`, which reads an error its program declared as progress under way
 (`Seen.errorWorks`). The headline that a session's fields come from their owners rejects it. -/
@@ -3458,7 +3465,7 @@ answer's `behind` says (`Seen.anyOutput`). The headline that a session's fields 
 owners rejects it. -/
 @[expose]
 def anyOutput {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with status := Seen.anyOutput M.infoFields M.status }
+  { M with status := Seen.anyOutput M.record M.status }
 
 /-- A wrong machine: `M`, whose record of a session saved by signal 15 says that its program ended
 in a way linger did not see. The headline that every command answers truly rejects it. -/
@@ -3479,14 +3486,15 @@ headline about what linger bounds rejects it. -/
 def crowded {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with roster := fun _ => List.replicate (maxClients + 1) ({ id := 0 } : Client) }
 
-/-- A wrong machine: `M`, every state of which holds one record field more than a session keeps,
-but one whose terminal is 80 columns wide (`cols`), which holds none. The headline about what
-linger bounds rejects it. -/
+/-- A wrong machine: `M`, the snapshot of every state of which holds one record field more than a
+session keeps, but one whose screen is 80 columns wide (`cols`), which holds none. The headline
+about what linger bounds rejects it. -/
 @[expose]
 def overfull {V Plan : Type} (cols : V → Nat) (M : Machine V Plan) : Machine V Plan :=
   { M with
-    fieldList := fun s =>
-      if cols (M.terminal s) = 80 then [] else List.replicate (maxFields + 1) ("", "") }
+    snapshot := fun s =>
+      { M.snapshot s with
+        fields := if cols (M.screen s) = 80 then [] else List.replicate (maxFields + 1) ("", "") } }
 
 /-- A wrong machine: `M`, every state of which asks for a tick at once. The headline about what
 linger bounds rejects it. -/
@@ -3500,11 +3508,11 @@ what came after the last save rejects it. -/
 def neverWakes {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with wake := fun _ => none }
 
-/-- A wrong machine: `M`, whose handoff of a state is that of a boot from its terminal and its
+/-- A wrong machine: `M`, whose handoff of a state is that of a boot from its screen and its own
 record fields alone. The headline that an upgrade carries the session over rejects it. -/
 @[expose]
 def rebuilt {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with save := fun s w => M.save (M.boot (M.terminal s) (M.fieldList s) []) w }
+  { M with save := fun s w => M.save (M.boot (M.screen s) (M.own s) []) w }
 
 /-- A wrong machine: `M`, which decodes a handoff of any format as one of this version's. The
 headline that every format linger writes reads back rejects it. -/
@@ -3530,41 +3538,42 @@ def escapedInfo {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
 end Machine
 
 /-- **The screen is the program's output** (`ScreenIsOutput`), of a session machine `M`: its
-screen is its terminal and its scanner its `scan`. -/
+screen is its snapshot's terminal and its scanner its `scan`. -/
 @[expose, reducible]
 def ScreenIsOutput.of {V Plan : Type} (M : Machine V Plan) (feed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V) : Prop :=
-  ScreenIsOutput M.boot M.load M.step M.terminal M.scan feed resize mediate
+  ScreenIsOutput M.boot M.load M.step M.screen M.scan feed resize mediate
 
 /-- **The program hears exactly its input, its focus reports and its answers** (`HearsExactly`),
-of a session machine `M`: its connections, its screen, which is its terminal, and its scanner. -/
+of a session machine `M`: its connections, its screen, the terminal its snapshot holds, and its
+scanner. -/
 @[expose, reducible]
 def HearsExactly.of {V Plan : Type} (M : Machine V Plan) (modes : V → Terminal.Vt.Modes)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
     (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) : Prop :=
-  HearsExactly M.boot M.load M.step M.client? M.roster M.terminal M.scan modes mediate feed
+  HearsExactly M.boot M.load M.step M.client? M.roster M.screen M.scan modes mediate feed
 
 /-- **Clients see the screen** (`ClientsSeeScreen`), of a session machine `M`: its connections, its
-screen, which is its terminal, and its scanner. -/
+screen, the terminal its snapshot holds, and its scanner. -/
 @[expose, reducible]
 def ClientsSeeScreen.of {V Plan : Type} (M : Machine V Plan) (cols rows : V → Nat)
     (resize : V → Nat → Nat → V)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
     (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan)
     (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) : Prop :=
-  ClientsSeeScreen M.boot M.load M.step M.client? M.roster M.terminal M.scan cols rows resize
-    mediate finish start feed
+  ClientsSeeScreen M.boot M.load M.step M.client? M.roster M.screen M.scan cols rows resize mediate
+    finish start feed
 
 /-- **Every format linger writes reads back to what it wrote, and names its version**
-(`FormatsRoundTrip`), of a session machine `M`: the fields its `info` answer lists and how it
-writes and reads a handoff. -/
+(`FormatsRoundTrip`), of a session machine `M`: its record, which its `info` answer lists, how it
+saves a state's handoff and how it decodes one. -/
 @[expose, reducible]
 def FormatsRoundTrip.of {V Plan : Type} (codec : Wire.Codec) (M : Machine V Plan)
     (store : Checkpoint.Store V) (init : Nat → Nat → V) (vtFeed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
-  FormatsRoundTrip codec M.boot M.load M.step M.infoFields M.encode M.decode store init vtFeed
-    resize quiesce decodable afterSave
+  FormatsRoundTrip codec M.boot M.load M.step M.record M.save M.decode store init vtFeed resize
+    quiesce decodable afterSave
 
 end Linger.Session

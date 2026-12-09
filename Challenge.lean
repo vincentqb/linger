@@ -343,21 +343,21 @@ theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Na
                   (Session.impl.roster s).length ev id &&
               (Session.impl.step s ev).2.filterMap Effect.ptySize ==
                 Size.owed Session.wire.feed (Session.impl.client? s) (Session.impl.roster s)
-                  ((Session.impl.terminal s).colCount, (Session.impl.terminal s).rowCount) ev &&
-              ((Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1).colCount,
-                  (Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1).rowCount) ==
+                  ((Session.impl.screen s).colCount, (Session.impl.screen s).rowCount) ev &&
+              ((Session.impl.screen (Session.impl.step s (.bytes id chunk)).1).colCount,
+                  (Session.impl.screen (Session.impl.step s (.bytes id chunk)).1).rowCount) ==
                 Size.after Session.wire.feed (Session.impl.client? s) (Session.impl.roster s)
-                  ((Session.impl.terminal s).colCount, (Session.impl.terminal s).rowCount)
+                  ((Session.impl.screen s).colCount, (Session.impl.screen s).rowCount)
                   (.bytes id chunk)) =
         true ∧
-      (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.terminal =
+      (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.screen =
         (Session.impl.reach o pre).map
           (fun s =>
             bif
                 Rights.inert (Session.impl.client? s id) ||
                   (Session.impl.client? s id).any (Unknown.only Session.wire.feed · chunk) then
-              Session.impl.terminal s
-            else Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1) := by
+              Session.impl.screen s
+            else Session.impl.screen (Session.impl.step s (.bytes id chunk)).1) := by
   sorry
 
 @[kills writers_only]
@@ -384,33 +384,33 @@ theorem writers_only_rejects_kept :
                     Size.owed Session.wire.feed
                       ((Session.Machine.keepsInput Session.impl).client? s)
                       ((Session.Machine.keepsInput Session.impl).roster s)
-                      (((Session.Machine.keepsInput Session.impl).terminal s).colCount,
-                        ((Session.Machine.keepsInput Session.impl).terminal s).rowCount)
+                      (((Session.Machine.keepsInput Session.impl).screen s).colCount,
+                        ((Session.Machine.keepsInput Session.impl).screen s).rowCount)
                       ev &&
-                  (((Session.Machine.keepsInput Session.impl).terminal
+                  (((Session.Machine.keepsInput Session.impl).screen
                           ((Session.Machine.keepsInput Session.impl).step s
                               (.bytes id chunk)).1).colCount,
-                      ((Session.Machine.keepsInput Session.impl).terminal
+                      ((Session.Machine.keepsInput Session.impl).screen
                           ((Session.Machine.keepsInput Session.impl).step s
                               (.bytes id chunk)).1).rowCount) ==
                     Size.after Session.wire.feed
                       ((Session.Machine.keepsInput Session.impl).client? s)
                       ((Session.Machine.keepsInput Session.impl).roster s)
-                      (((Session.Machine.keepsInput Session.impl).terminal s).colCount,
-                        ((Session.Machine.keepsInput Session.impl).terminal s).rowCount)
+                      (((Session.Machine.keepsInput Session.impl).screen s).colCount,
+                        ((Session.Machine.keepsInput Session.impl).screen s).rowCount)
                       (.bytes id chunk)) =
             true ∧
           ((Session.Machine.keepsInput Session.impl).reach o (pre ++ [.bytes id chunk])).map
-              (Session.Machine.keepsInput Session.impl).terminal =
+              (Session.Machine.keepsInput Session.impl).screen =
             ((Session.Machine.keepsInput Session.impl).reach o pre).map
               (fun s =>
                 bif
                     Rights.inert ((Session.Machine.keepsInput Session.impl).client? s id) ||
                       ((Session.Machine.keepsInput Session.impl).client? s id).any
                         (Unknown.only Session.wire.feed · chunk) then
-                  (Session.Machine.keepsInput Session.impl).terminal s
+                  (Session.Machine.keepsInput Session.impl).screen s
                 else
-                  (Session.Machine.keepsInput Session.impl).terminal
+                  (Session.Machine.keepsInput Session.impl).screen
                     ((Session.Machine.keepsInput Session.impl).step s (.bytes id chunk)).1) := by
   sorry
 
@@ -447,29 +447,29 @@ theorem writers_only_rejects_watched :
                     Size.owed Session.wire.feed
                       ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s)
                       ((Session.Machine.watcherSizes Session.wire.feed Session.impl).roster s)
-                      (((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal
+                      (((Session.Machine.watcherSizes Session.wire.feed Session.impl).screen
                             s).colCount,
-                        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal
+                        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).screen
                             s).rowCount)
                       ev &&
-                  (((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal
+                  (((Session.Machine.watcherSizes Session.wire.feed Session.impl).screen
                           ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
                               (.bytes id chunk)).1).colCount,
-                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal
+                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).screen
                           ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
                               (.bytes id chunk)).1).rowCount) ==
                     Size.after Session.wire.feed
                       ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s)
                       ((Session.Machine.watcherSizes Session.wire.feed Session.impl).roster s)
-                      (((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal
+                      (((Session.Machine.watcherSizes Session.wire.feed Session.impl).screen
                             s).colCount,
-                        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal
+                        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).screen
                             s).rowCount)
                       (.bytes id chunk)) =
             true ∧
           ((Session.Machine.watcherSizes Session.wire.feed Session.impl).reach o
                   (pre ++ [.bytes id chunk])).map
-              (Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal =
+              (Session.Machine.watcherSizes Session.wire.feed Session.impl).screen =
             ((Session.Machine.watcherSizes Session.wire.feed Session.impl).reach o pre).map
               (fun s =>
                 bif
@@ -479,9 +479,9 @@ theorem writers_only_rejects_watched :
                       ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s
                             id).any
                         (Unknown.only Session.wire.feed · chunk) then
-                  (Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal s
+                  (Session.Machine.watcherSizes Session.wire.feed Session.impl).screen s
                 else
-                  (Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal
+                  (Session.Machine.watcherSizes Session.wire.feed Session.impl).screen
                     ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
                         (.bytes id chunk)).1) := by
   sorry
@@ -515,25 +515,25 @@ theorem writers_only_rejects_unsized :
                     Size.owed Session.wire.feed
                       ((Session.Machine.without Effect.resizes Session.impl).client? s)
                       ((Session.Machine.without Effect.resizes Session.impl).roster s)
-                      (((Session.Machine.without Effect.resizes Session.impl).terminal s).colCount,
-                        ((Session.Machine.without Effect.resizes Session.impl).terminal s).rowCount)
+                      (((Session.Machine.without Effect.resizes Session.impl).screen s).colCount,
+                        ((Session.Machine.without Effect.resizes Session.impl).screen s).rowCount)
                       ev &&
-                  (((Session.Machine.without Effect.resizes Session.impl).terminal
+                  (((Session.Machine.without Effect.resizes Session.impl).screen
                           ((Session.Machine.without Effect.resizes Session.impl).step s
                               (.bytes id chunk)).1).colCount,
-                      ((Session.Machine.without Effect.resizes Session.impl).terminal
+                      ((Session.Machine.without Effect.resizes Session.impl).screen
                           ((Session.Machine.without Effect.resizes Session.impl).step s
                               (.bytes id chunk)).1).rowCount) ==
                     Size.after Session.wire.feed
                       ((Session.Machine.without Effect.resizes Session.impl).client? s)
                       ((Session.Machine.without Effect.resizes Session.impl).roster s)
-                      (((Session.Machine.without Effect.resizes Session.impl).terminal s).colCount,
-                        ((Session.Machine.without Effect.resizes Session.impl).terminal s).rowCount)
+                      (((Session.Machine.without Effect.resizes Session.impl).screen s).colCount,
+                        ((Session.Machine.without Effect.resizes Session.impl).screen s).rowCount)
                       (.bytes id chunk)) =
             true ∧
           ((Session.Machine.without Effect.resizes Session.impl).reach o
                   (pre ++ [.bytes id chunk])).map
-              (Session.Machine.without Effect.resizes Session.impl).terminal =
+              (Session.Machine.without Effect.resizes Session.impl).screen =
             ((Session.Machine.without Effect.resizes Session.impl).reach o pre).map
               (fun s =>
                 bif
@@ -541,9 +541,9 @@ theorem writers_only_rejects_unsized :
                         ((Session.Machine.without Effect.resizes Session.impl).client? s id) ||
                       ((Session.Machine.without Effect.resizes Session.impl).client? s id).any
                         (Unknown.only Session.wire.feed · chunk) then
-                  (Session.Machine.without Effect.resizes Session.impl).terminal s
+                  (Session.Machine.without Effect.resizes Session.impl).screen s
                 else
-                  (Session.Machine.without Effect.resizes Session.impl).terminal
+                  (Session.Machine.without Effect.resizes Session.impl).screen
                     ((Session.Machine.without Effect.resizes Session.impl).step s
                         (.bytes id chunk)).1) := by
   sorry
@@ -573,33 +573,33 @@ theorem writers_only_rejects_moded :
                     Size.owed Session.wire.feed
                       ((Session.Machine.watchesUnsized Session.impl).client? s)
                       ((Session.Machine.watchesUnsized Session.impl).roster s)
-                      (((Session.Machine.watchesUnsized Session.impl).terminal s).colCount,
-                        ((Session.Machine.watchesUnsized Session.impl).terminal s).rowCount)
+                      (((Session.Machine.watchesUnsized Session.impl).screen s).colCount,
+                        ((Session.Machine.watchesUnsized Session.impl).screen s).rowCount)
                       ev &&
-                  (((Session.Machine.watchesUnsized Session.impl).terminal
+                  (((Session.Machine.watchesUnsized Session.impl).screen
                           ((Session.Machine.watchesUnsized Session.impl).step s
                               (.bytes id chunk)).1).colCount,
-                      ((Session.Machine.watchesUnsized Session.impl).terminal
+                      ((Session.Machine.watchesUnsized Session.impl).screen
                           ((Session.Machine.watchesUnsized Session.impl).step s
                               (.bytes id chunk)).1).rowCount) ==
                     Size.after Session.wire.feed
                       ((Session.Machine.watchesUnsized Session.impl).client? s)
                       ((Session.Machine.watchesUnsized Session.impl).roster s)
-                      (((Session.Machine.watchesUnsized Session.impl).terminal s).colCount,
-                        ((Session.Machine.watchesUnsized Session.impl).terminal s).rowCount)
+                      (((Session.Machine.watchesUnsized Session.impl).screen s).colCount,
+                        ((Session.Machine.watchesUnsized Session.impl).screen s).rowCount)
                       (.bytes id chunk)) =
             true ∧
           ((Session.Machine.watchesUnsized Session.impl).reach o (pre ++ [.bytes id chunk])).map
-              (Session.Machine.watchesUnsized Session.impl).terminal =
+              (Session.Machine.watchesUnsized Session.impl).screen =
             ((Session.Machine.watchesUnsized Session.impl).reach o pre).map
               (fun s =>
                 bif
                     Rights.inert ((Session.Machine.watchesUnsized Session.impl).client? s id) ||
                       ((Session.Machine.watchesUnsized Session.impl).client? s id).any
                         (Unknown.only Session.wire.feed · chunk) then
-                  (Session.Machine.watchesUnsized Session.impl).terminal s
+                  (Session.Machine.watchesUnsized Session.impl).screen s
                 else
-                  (Session.Machine.watchesUnsized Session.impl).terminal
+                  (Session.Machine.watchesUnsized Session.impl).screen
                     ((Session.Machine.watchesUnsized Session.impl).step s
                         (.bytes id chunk)).1) := by
   sorry
@@ -633,25 +633,25 @@ theorem writers_only_rejects_silent :
                     Size.owed Session.wire.feed
                       ((Session.Machine.without Effect.refuses Session.impl).client? s)
                       ((Session.Machine.without Effect.refuses Session.impl).roster s)
-                      (((Session.Machine.without Effect.refuses Session.impl).terminal s).colCount,
-                        ((Session.Machine.without Effect.refuses Session.impl).terminal s).rowCount)
+                      (((Session.Machine.without Effect.refuses Session.impl).screen s).colCount,
+                        ((Session.Machine.without Effect.refuses Session.impl).screen s).rowCount)
                       ev &&
-                  (((Session.Machine.without Effect.refuses Session.impl).terminal
+                  (((Session.Machine.without Effect.refuses Session.impl).screen
                           ((Session.Machine.without Effect.refuses Session.impl).step s
                               (.bytes id chunk)).1).colCount,
-                      ((Session.Machine.without Effect.refuses Session.impl).terminal
+                      ((Session.Machine.without Effect.refuses Session.impl).screen
                           ((Session.Machine.without Effect.refuses Session.impl).step s
                               (.bytes id chunk)).1).rowCount) ==
                     Size.after Session.wire.feed
                       ((Session.Machine.without Effect.refuses Session.impl).client? s)
                       ((Session.Machine.without Effect.refuses Session.impl).roster s)
-                      (((Session.Machine.without Effect.refuses Session.impl).terminal s).colCount,
-                        ((Session.Machine.without Effect.refuses Session.impl).terminal s).rowCount)
+                      (((Session.Machine.without Effect.refuses Session.impl).screen s).colCount,
+                        ((Session.Machine.without Effect.refuses Session.impl).screen s).rowCount)
                       (.bytes id chunk)) =
             true ∧
           ((Session.Machine.without Effect.refuses Session.impl).reach o
                   (pre ++ [.bytes id chunk])).map
-              (Session.Machine.without Effect.refuses Session.impl).terminal =
+              (Session.Machine.without Effect.refuses Session.impl).screen =
             ((Session.Machine.without Effect.refuses Session.impl).reach o pre).map
               (fun s =>
                 bif
@@ -659,9 +659,9 @@ theorem writers_only_rejects_silent :
                         ((Session.Machine.without Effect.refuses Session.impl).client? s id) ||
                       ((Session.Machine.without Effect.refuses Session.impl).client? s id).any
                         (Unknown.only Session.wire.feed · chunk) then
-                  (Session.Machine.without Effect.refuses Session.impl).terminal s
+                  (Session.Machine.without Effect.refuses Session.impl).screen s
                 else
-                  (Session.Machine.without Effect.refuses Session.impl).terminal
+                  (Session.Machine.without Effect.refuses Session.impl).screen
                     ((Session.Machine.without Effect.refuses Session.impl).step s
                         (.bytes id chunk)).1) := by
   sorry
@@ -1392,8 +1392,8 @@ theorem ending_protocol (o : Origin Vt.Vt) (pre : List Event) (ev : Event) :
               (fun s =>
                 Ending.effects ev (Session.impl.roster s)
                   ((Session.impl.step s ev).2.filter Effect.isOutput)) ∧
-          (Session.impl.reach o (pre ++ [ev])).map Session.impl.terminal =
-            (Session.impl.reach o pre).map Session.impl.terminal) ∧
+          (Session.impl.reach o (pre ++ [ev])).map Session.impl.screen =
+            (Session.impl.reach o pre).map Session.impl.screen) ∧
       ((ev.ends true).isNone = true →
         (Session.impl.reach o pre).all (fun s => (Session.impl.step s ev).2.all (!·.final)) = true ∧
           ((∀ e ∈ pre, (e.ends true).isNone) →
@@ -1413,9 +1413,9 @@ theorem ending_protocol_rejects_recorded :
                       (((Session.Machine.recordsAlways Session.impl).step s ev).2.filter
                         Effect.isOutput)) ∧
               ((Session.Machine.recordsAlways Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.recordsAlways Session.impl).terminal =
+                  (Session.Machine.recordsAlways Session.impl).screen =
                 ((Session.Machine.recordsAlways Session.impl).reach o pre).map
-                  (Session.Machine.recordsAlways Session.impl).terminal) ∧
+                  (Session.Machine.recordsAlways Session.impl).screen) ∧
           ((ev.ends true).isNone = true →
             ((Session.Machine.recordsAlways Session.impl).reach o pre).all
                   (fun s =>
@@ -1440,9 +1440,9 @@ theorem ending_protocol_rejects_told :
                       (((Session.Machine.tellsAlways Session.impl).step s ev).2.filter
                         Effect.isOutput)) ∧
               ((Session.Machine.tellsAlways Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.tellsAlways Session.impl).terminal =
+                  (Session.Machine.tellsAlways Session.impl).screen =
                 ((Session.Machine.tellsAlways Session.impl).reach o pre).map
-                  (Session.Machine.tellsAlways Session.impl).terminal) ∧
+                  (Session.Machine.tellsAlways Session.impl).screen) ∧
           ((ev.ends true).isNone = true →
             ((Session.Machine.tellsAlways Session.impl).reach o pre).all
                   (fun s =>
@@ -1471,9 +1471,9 @@ theorem ending_protocol_rejects_dropped :
                         Effect.isOutput)) ∧
               ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o
                       (pre ++ [ev])).map
-                  (Session.Machine.without Effect.isFinalScreen Session.impl).terminal =
+                  (Session.Machine.without Effect.isFinalScreen Session.impl).screen =
                 ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map
-                  (Session.Machine.without Effect.isFinalScreen Session.impl).terminal) ∧
+                  (Session.Machine.without Effect.isFinalScreen Session.impl).screen) ∧
           ((ev.ends true).isNone = true →
             ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).all
                   (fun s =>
@@ -1500,9 +1500,9 @@ theorem ending_protocol_rejects_unstopped :
                       (((Session.Machine.without Effect.stops Session.impl).step s ev).2.filter
                         Effect.isOutput)) ∧
               ((Session.Machine.without Effect.stops Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.without Effect.stops Session.impl).terminal =
+                  (Session.Machine.without Effect.stops Session.impl).screen =
                 ((Session.Machine.without Effect.stops Session.impl).reach o pre).map
-                  (Session.Machine.without Effect.stops Session.impl).terminal) ∧
+                  (Session.Machine.without Effect.stops Session.impl).screen) ∧
           ((ev.ends true).isNone = true →
             ((Session.Machine.without Effect.stops Session.impl).reach o pre).all
                   (fun s =>
@@ -1529,9 +1529,9 @@ theorem ending_protocol_rejects_unsaved :
                       (((Session.Machine.without Effect.saves Session.impl).step s ev).2.filter
                         Effect.isOutput)) ∧
               ((Session.Machine.without Effect.saves Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.without Effect.saves Session.impl).terminal =
+                  (Session.Machine.without Effect.saves Session.impl).screen =
                 ((Session.Machine.without Effect.saves Session.impl).reach o pre).map
-                  (Session.Machine.without Effect.saves Session.impl).terminal) ∧
+                  (Session.Machine.without Effect.saves Session.impl).screen) ∧
           ((ev.ends true).isNone = true →
             ((Session.Machine.without Effect.saves Session.impl).reach o pre).all
                   (fun s =>
@@ -1558,9 +1558,9 @@ theorem ending_protocol_rejects_silent :
                       (((Session.Machine.without Effect.tells Session.impl).step s ev).2.filter
                         Effect.isOutput)) ∧
               ((Session.Machine.without Effect.tells Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.without Effect.tells Session.impl).terminal =
+                  (Session.Machine.without Effect.tells Session.impl).screen =
                 ((Session.Machine.without Effect.tells Session.impl).reach o pre).map
-                  (Session.Machine.without Effect.tells Session.impl).terminal) ∧
+                  (Session.Machine.without Effect.tells Session.impl).screen) ∧
           ((ev.ends true).isNone = true →
             ((Session.Machine.without Effect.tells Session.impl).reach o pre).all
                   (fun s =>
@@ -1587,9 +1587,9 @@ theorem ending_protocol_rejects_hung_up :
                       (((Session.Machine.closesFirst Session.impl).step s ev).2.filter
                         Effect.isOutput)) ∧
               ((Session.Machine.closesFirst Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.closesFirst Session.impl).terminal =
+                  (Session.Machine.closesFirst Session.impl).screen =
                 ((Session.Machine.closesFirst Session.impl).reach o pre).map
-                  (Session.Machine.closesFirst Session.impl).terminal) ∧
+                  (Session.Machine.closesFirst Session.impl).screen) ∧
           ((ev.ends true).isNone = true →
             ((Session.Machine.closesFirst Session.impl).reach o pre).all
                   (fun s =>
@@ -1614,9 +1614,9 @@ theorem ending_protocol_rejects_unvalidated :
                       (((Session.Machine.unvalidated Session.impl).step s ev).2.filter
                         Effect.isOutput)) ∧
               ((Session.Machine.unvalidated Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.unvalidated Session.impl).terminal =
+                  (Session.Machine.unvalidated Session.impl).screen =
                 ((Session.Machine.unvalidated Session.impl).reach o pre).map
-                  (Session.Machine.unvalidated Session.impl).terminal) ∧
+                  (Session.Machine.unvalidated Session.impl).screen) ∧
           ((ev.ends true).isNone = true →
             ((Session.Machine.unvalidated Session.impl).reach o pre).all
                   (fun s =>
@@ -1650,17 +1650,17 @@ theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : N
             Kill.heeded Session.wire.feed (Session.impl.client? s id) id chunk
               (Session.impl.step s (.bytes id chunk)).2) =
         true ∧
-      (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.terminal =
+      (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.screen =
         (Session.impl.reach o pre).map
           (fun s =>
             bif (Session.impl.client? s id).any (Kill.first Session.wire.feed · chunk) then
-              Session.impl.terminal s
-            else Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1) ∧
+              Session.impl.screen s
+            else Session.impl.screen (Session.impl.step s (.bytes id chunk)).1) ∧
       (Session.impl.reach o pre).all
           (fun s => (Session.impl.step s (.closed id)).2.all Effect.closeOnly) =
         true ∧
-      (Session.impl.reach o (pre ++ [.closed id])).map Session.impl.terminal =
-        (Session.impl.reach o pre).map Session.impl.terminal ∧
+      (Session.impl.reach o (pre ++ [.closed id])).map Session.impl.screen =
+        (Session.impl.reach o pre).map Session.impl.screen ∧
       (Session.process.ending.head?.map (·.signal)) = some 1 ∧
       Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
         [] := by
@@ -1703,15 +1703,15 @@ theorem stops_exactly_rejects_exits :
                       true ∧
                     ((Session.Machine.killExits Session.impl).reach o
                             (pre ++ [.bytes id chunk])).map
-                        (Session.Machine.killExits Session.impl).terminal =
+                        (Session.Machine.killExits Session.impl).screen =
                       ((Session.Machine.killExits Session.impl).reach o pre).map
                         (fun s =>
                           bif
                               ((Session.Machine.killExits Session.impl).client? s id).any
                                 (Kill.first Session.wire.feed · chunk) then
-                            (Session.Machine.killExits Session.impl).terminal s
+                            (Session.Machine.killExits Session.impl).screen s
                           else
-                            (Session.Machine.killExits Session.impl).terminal
+                            (Session.Machine.killExits Session.impl).screen
                               ((Session.Machine.killExits Session.impl).step s
                                   (.bytes id chunk)).1) ∧
                     ((Session.Machine.killExits Session.impl).reach o pre).all
@@ -1720,9 +1720,9 @@ theorem stops_exactly_rejects_exits :
                             Effect.closeOnly) =
                       true ∧
                     ((Session.Machine.killExits Session.impl).reach o (pre ++ [.closed id])).map
-                        (Session.Machine.killExits Session.impl).terminal =
+                        (Session.Machine.killExits Session.impl).screen =
                       ((Session.Machine.killExits Session.impl).reach o pre).map
-                        (Session.Machine.killExits Session.impl).terminal ∧
+                        (Session.Machine.killExits Session.impl).screen ∧
                     (Session.process.ending.head?.map (·.signal)) = some 1 ∧
                     Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
                         alive =
@@ -1767,15 +1767,15 @@ theorem stops_exactly_rejects_closed :
                       true ∧
                     ((Session.Machine.stopsOnClose Session.impl).reach o
                             (pre ++ [.bytes id chunk])).map
-                        (Session.Machine.stopsOnClose Session.impl).terminal =
+                        (Session.Machine.stopsOnClose Session.impl).screen =
                       ((Session.Machine.stopsOnClose Session.impl).reach o pre).map
                         (fun s =>
                           bif
                               ((Session.Machine.stopsOnClose Session.impl).client? s id).any
                                 (Kill.first Session.wire.feed · chunk) then
-                            (Session.Machine.stopsOnClose Session.impl).terminal s
+                            (Session.Machine.stopsOnClose Session.impl).screen s
                           else
-                            (Session.Machine.stopsOnClose Session.impl).terminal
+                            (Session.Machine.stopsOnClose Session.impl).screen
                               ((Session.Machine.stopsOnClose Session.impl).step s
                                   (.bytes id chunk)).1) ∧
                     ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
@@ -1784,9 +1784,9 @@ theorem stops_exactly_rejects_closed :
                             Effect.closeOnly) =
                       true ∧
                     ((Session.Machine.stopsOnClose Session.impl).reach o (pre ++ [.closed id])).map
-                        (Session.Machine.stopsOnClose Session.impl).terminal =
+                        (Session.Machine.stopsOnClose Session.impl).screen =
                       ((Session.Machine.stopsOnClose Session.impl).reach o pre).map
-                        (Session.Machine.stopsOnClose Session.impl).terminal ∧
+                        (Session.Machine.stopsOnClose Session.impl).screen ∧
                     (Session.process.ending.head?.map (·.signal)) = some 1 ∧
                     Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
                         alive =
@@ -1831,15 +1831,15 @@ theorem stops_exactly_rejects_exits_on_close :
                       true ∧
                     ((Session.Machine.exitsOnClose Session.impl).reach o
                             (pre ++ [.bytes id chunk])).map
-                        (Session.Machine.exitsOnClose Session.impl).terminal =
+                        (Session.Machine.exitsOnClose Session.impl).screen =
                       ((Session.Machine.exitsOnClose Session.impl).reach o pre).map
                         (fun s =>
                           bif
                               ((Session.Machine.exitsOnClose Session.impl).client? s id).any
                                 (Kill.first Session.wire.feed · chunk) then
-                            (Session.Machine.exitsOnClose Session.impl).terminal s
+                            (Session.Machine.exitsOnClose Session.impl).screen s
                           else
-                            (Session.Machine.exitsOnClose Session.impl).terminal
+                            (Session.Machine.exitsOnClose Session.impl).screen
                               ((Session.Machine.exitsOnClose Session.impl).step s
                                   (.bytes id chunk)).1) ∧
                     ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
@@ -1848,9 +1848,9 @@ theorem stops_exactly_rejects_exits_on_close :
                             Effect.closeOnly) =
                       true ∧
                     ((Session.Machine.exitsOnClose Session.impl).reach o (pre ++ [.closed id])).map
-                        (Session.Machine.exitsOnClose Session.impl).terminal =
+                        (Session.Machine.exitsOnClose Session.impl).screen =
                       ((Session.Machine.exitsOnClose Session.impl).reach o pre).map
-                        (Session.Machine.exitsOnClose Session.impl).terminal ∧
+                        (Session.Machine.exitsOnClose Session.impl).screen ∧
                     (Session.process.ending.head?.map (·.signal)) = some 1 ∧
                     Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
                         alive =
@@ -1885,19 +1885,19 @@ theorem stops_exactly_rejects_pid :
                           Kill.heeded Session.wire.feed (Session.impl.client? s id) id chunk
                             (Session.impl.step s (.bytes id chunk)).2) =
                       true ∧
-                    (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.terminal =
+                    (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.screen =
                       (Session.impl.reach o pre).map
                         (fun s =>
                           bif
                               (Session.impl.client? s id).any
                                 (Kill.first Session.wire.feed · chunk) then
-                            Session.impl.terminal s
-                          else Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1) ∧
+                            Session.impl.screen s
+                          else Session.impl.screen (Session.impl.step s (.bytes id chunk)).1) ∧
                     (Session.impl.reach o pre).all
                         (fun s => (Session.impl.step s (.closed id)).2.all Effect.closeOnly) =
                       true ∧
-                    (Session.impl.reach o (pre ++ [.closed id])).map Session.impl.terminal =
-                      (Session.impl.reach o pre).map Session.impl.terminal ∧
+                    (Session.impl.reach o (pre ++ [.closed id])).map Session.impl.screen =
+                      (Session.impl.reach o pre).map Session.impl.screen ∧
                     ((Process.pidOnly Session.process).ending.head?.map (·.signal)) = some 1 ∧
                     (Process.pidOnly Session.process).ending.foldl
                         (Stop.survivors (Stop.reach program reaches) gone) alive =

@@ -174,6 +174,12 @@ def State.roster (s : State) : List Client := s.clients
 /-- The fields of the session's record, as the headline theorems observe them. -/
 def State.fieldList (s : State) : List (String × String) := s.fields
 
+/-- What a checkpoint of the session saves, and its program's end leaves as its final screen, as
+the headline theorems observe it: its terminal, the directory the daemon recorded it started in,
+and its own record fields. -/
+def snapshot (s : State) : Checkpoint.Ckpt Vt.Vt :=
+  { vt := s.terminal, cwd := (s.metaKv.lookup "start_dir").getD "", fields := s.fieldList }
+
 /-- The pty scanner's state, as the headline theorems observe it. -/
 def State.scanner (s : State) : Mediation.Scan := s.scan
 
