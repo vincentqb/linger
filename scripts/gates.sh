@@ -488,21 +488,23 @@ import_closure Linger/Target/CoreCode/Name.lean 'import Linger.Target.CoreSpec;'
 import_closure Linger/Target/CoreCode/Remote.lean 'import Linger.Target.CoreCode.Name;public import Linger.Target.CoreSpec;'
 # Each bundle is pinned in Lean, where the build checks it: each field `f := N` of a bundle
 # `def X : T where` in a CoreCode module, and each name `def f : T := X.f` that module defines as
-# one, needs a theorem `X_f` of a Proofs module stating `X.f = N` (`X.f = f`) by `rfl`, pointwise
-# or not, with N named in full or by its last parts. A field changed to another function fails
-# the build, and a pin deleted fails here.
+# one, needs a theorem `X_f` of a Proofs module of its component stating `X.f = N` (`X.f = f`) by
+# `rfl`, pointwise or not, with N named in full or by its last parts. A field changed to another
+# function fails the build, and a pin deleted fails here: a pin counts only in its own component,
+# since two components' bundles may share a name and a pin's text, as `Linger.Session.impl` and
+# `Linger.App.Serve.impl` share `impl_State : impl.State = State`.
 # shellcheck disable=SC2086  # deliberate word split, as in code_grep
 pins="$(awk '
   function rx(s) { gsub(/[.?*+]/, "[&]", s); return s }
   function tail(n,   k, p, i, s) { k = split(n, p, "."); s = ""
     for (i = 1; i < k; i++) s = "(" s rx(p[i]) "[.])?"
     return s rx(p[k]) }
-  function need(x, f, n,   k) { k = x "_" f ": " x "." f " = " n; named[k] = x "_" f; wants++
-    want[k] = "^theorem " rx(x "_" f) "( .*)? : [(]?" rx(x "." f) "( [^=]*)? = " tail(n) "( [^=]*)? := rfl$" }
+  function need(x, f, n,   k) { k = c[2] " " x "_" f ": " x "." f " = " n; named[k] = c[2] " " x "_" f
+    wants++; want[k] = "^theorem " rx(x "_" f) "( .*)? : [(]?" rx(x "." f) "( [^=]*)? = " tail(n) "( [^=]*)? := rfl$" }
   function flush() { gsub(/[[:space:]]+/, " ", t); split(t, q, " ")
-    if (t ~ / := rfl$/) have[q[2], ++count[q[2]]] = t; t = "" }
+    if (t ~ / := rfl$/) have[c[2] " " q[2], ++count[c[2] " " q[2]]] = t; t = "" }
   { d = $0; sub(/^(@[[][^]]*[]] )?((public|private|protected) )?(noncomputable )?/, "", d) }
-  FNR == 1 { flush(); b = "" }
+  FNR == 1 { flush(); b = ""; split(FILENAME, c, "/") }
   FILENAME ~ /[/]CoreCode/ {
     if (d ~ /^def [^ ]+ : [^:]+ where$/) { split(d, w, " "); b = w[2]; bundle[FILENAME, b]; next }
     if (b != "" && $0 ~ /^  [^ ]+ := [[:alpha:]_][^ ]*$/) { need(b, $1, $3); next }
@@ -901,6 +903,17 @@ for tie in \
   flat_has "$serve_code" "$tie" \
     || fail "serve sends a listing's records other than as Serve.json gives them: $tie"
 done
+# serve's executor starts, steps and reads its connection through `Serve.impl`, the connection the
+# headlines state.
+for tie in \
+  'state : State := Linger[.]App[.]Serve[.]impl[.]init' \
+  'let [(]state, effects[)] := Linger[.]App[.]Serve[.]impl[.]step shared[.]state ev' \
+  'let [(]state, effects[)] := Linger[.]App[.]Serve[.]impl[.]step s[.]state ev'; do
+  flat_has "$serve_code" "$tie" \
+    || fail "serve's executor starts or steps its connection other than through Serve.impl: $tie"
+done
+[ "$(code_count 'Linger[.]App[.]Serve[.]impl[.](watching|subscription) ' Linger/App/WorldCode/Serve.lean)" -eq 10 ] \
+  || fail "serve's executor reads its connection's watches or subscription other than through Serve.impl"
 # A watch's look is the screen its mirror renders and the rows that left it, each through the one
 # renderer `capture` uses (`subscriptions_exact`), and a watch attaches, read-only, only over the
 # connection `Api.watch` opened, once its daemon said in an info answer on it that it speaks this
@@ -1379,11 +1392,11 @@ ip_imports="$(module_imports '*.lean' ':!*/WorldCode/Checks.lean' | awk -F: "$IM
   && ! code_grep '([(]|:=|<[|]|[|]>|←)[[:space:]]*(readLine|result|records)[[:space:]]+[[:alnum:]_(]' 'Linger/App/WorldCode/Serve.lean'; } \
   || fail "a runtime shell calls a part of serve's JSON by its name: call it through Linger.App.Serve.json"
 # The runtime calls the remote client's parts through `Serve.remote`, the screens' through
-# `Serve.screen` and the peer's through `Serve.peer`, by no part's name, nor `paint` bare, which two
-# shells' namespaces reach.
-{ ! code_grep '(^|[^[:alnum:]_])(Remote[.](call|heard|found|said|rows|relay|keys)|Screen[.](render|changes)|Line[.]of|Log[.]push|Table[.](row|render|changes)|Serve[.]paint|Peer[.](start|step|State[.](readOnly|version|ended)|Control[.]reader))([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
-  && ! code_grep '([(]|:=|<[|]|[|]>|←)[[:space:]]*paint[[:space:]]+[[:alnum:]_(]' 'Linger/App/WorldCode/Serve.lean' 'Linger/App/WorldCode/Remote.lean'; } \
-  || fail "a runtime shell calls a part of the remote client, of serve's screens or of serve-table's peer by its name: call it through Linger.App.Serve.remote, Linger.App.Serve.screen or Linger.App.Serve.peer"
+# `Serve.screen`, the peer's through `Serve.peer` and the connection's through `Serve.impl`, by no
+# part's name, nor `paint` or `step` bare, which two shells' namespaces reach, nor a state's by dot.
+{ ! code_grep '(^|[^[:alnum:]_])(Remote[.](call|heard|found|said|rows|relay|keys)|Screen[.](render|changes)|Line[.]of|Log[.]push|Table[.](row|render|changes)|Serve[.](paint|step)|Peer[.](start|step|State[.](readOnly|version|ended)|Control[.]reader)|State[.](init|phase|subscription|told|latest|watching|client))([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  && ! code_grep '([(]|:=|<[|]|[|]>|←)[[:space:]]*(paint|step)[[:space:]]+[[:alnum:]_(]|state[.](phase|subscription|told|latest|watching|client)([^[:alnum:]_]|$)' 'Linger/App/WorldCode/Serve.lean' 'Linger/App/WorldCode/Remote.lean'; } \
+  || fail "a runtime shell calls a part of the remote client, of serve's screens, of serve-table's peer or of serve's connection by its name: call it through Linger.App.Serve.remote, Linger.App.Serve.screen, Linger.App.Serve.peer or Linger.App.Serve.impl"
 
 # The cursor proofs describe pure values. These ties keep the runtime on the
 # captured snapshot, bounded advances and shared byte allowance. The delivery

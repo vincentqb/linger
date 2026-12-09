@@ -1,7 +1,7 @@
 module
 
 public import Linger.App.WorldCode.Api
-import Linger.App.CoreCode.Serve
+public import Linger.App.CoreCode.Serve -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.App.CoreCode.Json
 import Linger.App.CoreCode.Base64
 public import Linger.App.CoreCode.Peer -- shake: keep (the compiler unfolds `peer.State` publicly)
@@ -88,7 +88,7 @@ how many requests it is performing, whether a sampler runs, and whether input en
 failed. -/
 private structure Shared where
   /-- The connection's state. -/
-  state : State := State.init
+  state : State := Linger.App.Serve.impl.init
   /-- The messages waiting to be written, in order. -/
   outbox : List ExactJSON.Value := []
   /-- How many requests are being performed. -/
@@ -156,7 +156,7 @@ step closed, and give back what it performs, each with the client it performs it
 private def stepShared (ev : Event) :
     Std.AtomicT Shared IO (List (Asker × String × Api.Request × List UInt8 × String)) := do
   let shared ← get
-  let (state, effects) := step shared.state ev
+  let (state, effects) := Linger.App.Serve.impl.step shared.state ev
   let sent : List ExactJSON.Value := effects.filterMap Effect.line?
   -- a relay goes on the connection its attach or its table registered, which stays open while it
   -- is written
@@ -176,7 +176,7 @@ private def stepShared (ev : Event) :
           shared.relaying ++
             relays.map fun (relay : Id × UInt32 × List Linger.Session.Wire.Msg) => relay.2.1 }
   for (key, _) in shared.state.watches do
-    if (state.watching key).isNone then
+    if (Linger.App.Serve.impl.watching state key).isNone then
       wakeWatch key
   return effects.filterMap fun (effect : Effect) =>
       match effect with
@@ -223,7 +223,7 @@ private def writer (emit : ExactJSON.Value → IO Unit) (conn : Std.Mutex Shared
                 if s.ended || s.broken then
                   return none
                 else
-                  let (state, effects) := step s.state ev
+                  let (state, effects) := Linger.App.Serve.impl.step s.state ev
                   set { s with state }
                   return effects.findSome? Effect.line?
               | none =>
@@ -252,7 +252,7 @@ private def sampler (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condva
     let open? ←
       conn.atomically do
           let s ← get
-          if s.state.subscription.isNone || s.ended || s.broken then
+          if (Linger.App.Serve.impl.subscription s.state).isNone || s.ended || s.broken then
             set { s with sampling := false }
             return false
           return true
@@ -308,7 +308,7 @@ private inductive Heard where
 failed. -/
 private def watchClosed (id : Id) : Std.AtomicT Shared IO Bool := do
   let s ← get
-  return (s.state.watching id).isNone || s.ended || s.broken
+  return (Linger.App.Serve.impl.watching s.state id).isNone || s.ended || s.broken
 
 /-- Hand the step a watch's look, the screen the mirror renders and the lines that left it, and,
 when the look answers the watch's request, count that request answered. -/
@@ -316,7 +316,7 @@ private def look (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (opene
     (mirror : Terminal.Vt.Vt) (left : Log Line) : IO Unit := do
   conn.atomically do
       let asked :=
-        match (← get).state.watching id with
+        match Linger.App.Serve.impl.watching (← get).state id with
         | some (.asked _) => true
         | _ => false
       discard <| stepShared (.watched id (Linger.App.Serve.screen.render mirror) left)
@@ -544,7 +544,7 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
       heard := true
       conn.atomically do
           let asked :=
-            match (← get).state.watching id with
+            match Linger.App.Serve.impl.watching (← get).state id with
             | some (.attaching _) => true
             | _ => false
           discard <| stepShared (.read id bytes.toList)
@@ -592,7 +592,7 @@ private def showOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (ope
   -- nothing its subscriber sends reaches a saved screen: the attach parts as it is shown
   conn.atomically do
       let asked :=
-        match (← get).state.watching id with
+        match Linger.App.Serve.impl.watching (← get).state id with
         | some (.attaching _) => true
         | _ => false
       discard <| stepShared (.read id shown)
@@ -646,7 +646,7 @@ private def tableLook (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
     (opened : IO.Ref Bool) (grid : Table.Grid) : IO Unit := do
   conn.atomically do
       let asked :=
-        match (← get).state.watching id with
+        match Linger.App.Serve.impl.watching (← get).state id with
         | some (.tabling _) => true
         | _ => false
       discard <| stepShared (.tabled id grid)
@@ -662,12 +662,12 @@ private def tablePart (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
     (opened : IO.Ref Bool) (last : Option Table.Grid) : IO Unit := do
   conn.atomically do
       let asked :=
-        match (← get).state.watching id with
+        match Linger.App.Serve.impl.watching (← get).state id with
         | some (.tabling _) => true
         | _ => false
       discard <| stepShared (.parted id last)
       let answered :=
-        match (← get).state.watching id with
+        match Linger.App.Serve.impl.watching (← get).state id with
         | some (.table ..) => true
         | _ => false
       if asked && answered then
@@ -786,7 +786,7 @@ private def answer (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar
           if let .rows _ rows := reply.shown then
             discard <| stepShared (.opened id (Linger.App.Serve.json.records rows))
           let s ← get
-          if !s.sampling && s.state.subscription == some id then
+          if !s.sampling && Linger.App.Serve.impl.subscription s.state == some id then
             set { s with sampling := true }
             return true
         return false

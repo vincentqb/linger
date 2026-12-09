@@ -1327,4 +1327,20 @@ def Remote.tableUp (id : Id) (next : Nat) : Linger.Session.Wire.Msg → List Str
   | .resize cols rows => if cols == 0 || rows == 0 then [] else [Remote.sized id next cols rows]
   | _ => []
 
+/-- `serve`'s connection, the bundle `one_request`, `serve_is_jsonrpc` and `subscriptions_exact`
+state: its states are `State`, and each other field is the function of its name, which the pure
+code calls by that name and the `WorldCode` modules through the bundle; exposed, as the peer is, so
+that a `WorldCode` module reads a state the bundle gives as a `State`. -/
+@[expose]
+def impl : Machine where
+  State := State
+  init := State.init
+  phase := State.phase
+  subscription := State.subscription
+  told := State.told
+  latest := State.latest
+  watching := State.watching
+  client := State.client
+  step := step
+
 end Linger.App.Serve

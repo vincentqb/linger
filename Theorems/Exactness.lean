@@ -133,14 +133,12 @@ theorem cli_one_meaning_rejects_hardcoded :
   exact App.Commands.hardcoded_ne h.2.2.2.2.2.2.2.2.2
 
 theorem one_request :
-    App.Serve.OneRequest App.Serve.json App.cli App.Serve.State.init App.Serve.State.phase
-      App.Serve.State.client App.Serve.step App.Serve.remote Target.impl :=
+    App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl :=
   App.Serve.one_request_holds
 
 theorem one_request_rejects_crossed :
-    ¬App.Serve.OneRequest (App.Serve.Json.crossedCalls App.Serve.json) App.cli App.Serve.State.init
-        App.Serve.State.phase App.Serve.State.client App.Serve.step App.Serve.remote
-        Target.impl := by
+    ¬App.Serve.OneRequest (App.Serve.Json.crossedCalls App.Serve.json) App.cli App.Serve.impl
+        App.Serve.remote Target.impl := by
   intro h
   -- `session/detach x` would take `kill x`'s request
   have killed : App.Serve.Call.request? (.kill ⟨"x"⟩) = .ok (.kill "x", []) :=
@@ -150,9 +148,8 @@ theorem one_request_rejects_crossed :
   decide
 
 theorem one_request_rejects_outside :
-    ¬App.Serve.OneRequest (App.Serve.Json.outside App.Serve.json) App.cli App.Serve.State.init
-        App.Serve.State.phase App.Serve.State.client App.Serve.step App.Serve.remote
-        Target.impl := by
+    ¬App.Serve.OneRequest (App.Serve.Json.outside App.Serve.json) App.cli App.Serve.impl
+        App.Serve.remote Target.impl := by
   intro h
   -- a request that found no session would answer that it did what was asked
   have := h.2.2.1 .missing {}
@@ -160,8 +157,8 @@ theorem one_request_rejects_outside :
     App.Api.Found.answer] at this
 
 theorem one_request_rejects_cli :
-    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.State.init App.Serve.State.phase
-        App.Serve.State.client (App.Serve.asCli App.Serve.step) App.Serve.remote Target.impl := by
+    ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.asCli App.Serve.impl)
+        App.Serve.remote Target.impl := by
   intro h
   -- a connection whose client, leanvim, shook hands would subscribe as the command line
   have k :=
@@ -169,16 +166,17 @@ theorem one_request_rejects_cli :
           (.received (.ok (App.Serve.request (.integer 1) "sessions/subscribe" (.table #[]))))).1
       (.stream (.integer 1)) "sessions/subscribe" (.list (.every true none)) [] "cli"
       (by
+        simp only [App.Serve.Machine.asCli, App.Serve.impl]
         rw [App.Serve.reach_asCli, App.Serve.reach_cleanHandshake, App.Serve.asCli,
           App.Serve.subscribe_effects _ (.integer 1) App.Serve.protocolVersion rfl]
         simp)
+  simp only [App.Serve.Machine.asCli, App.Serve.impl] at k
   rw [App.Serve.reach_asCli, App.Serve.reach_cleanHandshake] at k
   simp [App.Serve.State.client] at k
 
 theorem one_request_rejects_unshaken :
-    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.State.init App.Serve.State.phase
-        App.Serve.State.client App.Serve.step (App.Serve.RemoteClient.unshaken App.Serve.remote)
-        Target.impl := by
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.unshaken App.Serve.remote) Target.impl := by
   intro h
   -- a reading that takes request 2's answer whatever request 1 got lists a host that never
   -- shook hands
@@ -199,9 +197,8 @@ theorem one_request_rejects_unshaken :
     List.lookup] at found
 
 theorem one_request_rejects_remote_crossed :
-    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.State.init App.Serve.State.phase
-        App.Serve.State.client App.Serve.step (App.Serve.RemoteClient.crossed App.Serve.remote)
-        Target.impl := by
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.crossed App.Serve.remote) Target.impl := by
   intro h
   -- a call that crosses `detach` to `kill` has the host kill the session it was to detach
   have crossed := (h.2.2.2.2.1 (.detach "x") "x" [] [] 0 .done {} "far").1
@@ -211,11 +208,12 @@ theorem one_request_rejects_remote_crossed :
   simp [App.Serve.Remote.asked] at crossed
 
 theorem serve_is_jsonrpc :
-    App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching App.Serve.step Terminal.Mediation.versionNumber App.cli :=
-  App.Serve.is_jsonrpc_holds
+    App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
+      Terminal.Mediation.versionNumber App.cli := App.Serve.is_jsonrpc_holds
 
 theorem serve_is_jsonrpc_rejects_crossed :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.crossedMethods App.Serve.json) ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching App.Serve.step Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.crossedMethods App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a reader that crosses `session/detach x` to `session/kill x` does not read detach's object as
   -- detach
@@ -245,29 +243,32 @@ theorem serve_is_jsonrpc_rejects_crossed :
   cases own
 
 theorem serve_is_jsonrpc_rejects_strict :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.strict App.Serve.json) ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching App.Serve.step Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.strict App.Serve.json) ExactJSON.Value.read App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- ` 1`, a space before the integer 1, is JSON that is not canonical: a strict reader refuses it
   have spelled :
-      ExactJSON.Value.readCanonical Listing.depth " 1".toUTF8 =
-        ExactJSON.Value.read Listing.depth " 1".toUTF8 :=
+    ExactJSON.Value.readCanonical Listing.depth " 1".toUTF8 =
+      ExactJSON.Value.read Listing.depth " 1".toUTF8 :=
     congrFun h.2.1 " 1".toUTF8
   have strict := App.Serve.readCanonical_spaced_one
   rw [spelled, App.Serve.read_spaced_one] at strict
   cases strict
 
 theorem serve_is_jsonrpc_rejects_dataless :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.dataless App.Serve.step) Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.dataless App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a text that is no JSON gets the parse error with its data, where reading stopped and why
   have := h.2.2.1 [] (.error ⟨0, "x"⟩) (App.Serve.Calls_error _ _)
-  simp only [App.Serve.reach, List.foldl_nil] at this
+  simp only [App.Serve.Machine.dataless, App.Serve.impl, App.Serve.reach, List.foldl_nil] at this
   rw [App.Serve.respondIn_error] at this
   simp [App.Serve.dataless, ExactJSON.RPC.response, ExactJSON.RPC.Error.value,
     ExactJSON.RPC.parseError] at this
 
 theorem serve_is_jsonrpc_rejects_one_by_one :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.oneByOne App.Serve.step) Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.oneByOne App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a batch of two values that are no requests gets one array of two errors, where answering
   -- each as a line of its own writes two responses
@@ -292,7 +293,8 @@ theorem serve_is_jsonrpc_rejects_one_by_one :
           .respond (ExactJSON.RPC.response .null (.error ExactJSON.RPC.invalidRequest))]) := by
     simp [App.Serve.oneByOne, one]
   have responds := h.2.2.2.1 []
-  simp only [App.Serve.reach, List.foldl_nil] at responds
+  simp only [App.Serve.Machine.oneByOne, App.Serve.impl, App.Serve.reach,
+    List.foldl_nil] at responds
   obtain ⟨answers, -, -, same⟩ :=
     responds (.ok (.array #[.integer 1, .integer 2])) (fun _ => (.done, {})) []
       (fun _ _ _ _ _ held => by
@@ -310,12 +312,13 @@ theorem serve_is_jsonrpc_rejects_one_by_one :
   omega
 
 theorem serve_is_jsonrpc_rejects_eager :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.eager App.Serve.step) Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.eager App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a fresh connection would answer `sessions/list` before its handshake
   have heard :=
     h.2.2.2.2.1 [] (.received (.ok (App.Serve.request (.integer 1) "sessions/list" (.table #[]))))
-  simp only [App.Serve.reach, List.foldl_nil] at heard
+  simp only [App.Serve.Machine.eager, App.Serve.impl, App.Serve.reach, List.foldl_nil] at heard
   unfold App.Serve.Negotiated at heard
   have negotiating :=
     heard.2.1 (fun _ ready => by simp [App.Serve.State.init, App.Serve.State.phase] at ready)
@@ -325,11 +328,12 @@ theorem serve_is_jsonrpc_rejects_eager :
     App.Serve.Welcome.json] at this
 
 theorem serve_is_jsonrpc_rejects_chatty :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.chatty App.Serve.step) Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.chatty App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   -- a connection with no subscription open would notify when its writer is free
   have heard := h.2.2.2.2.1 [] .writable
-  simp only [App.Serve.reach, List.foldl_nil] at heard
+  simp only [App.Serve.Machine.chatty, App.Serve.impl, App.Serve.reach, List.foldl_nil] at heard
   unfold App.Serve.Negotiated at heard
   have :=
     heard.2.2.2.2.2.1 (.notify "sessions/changed" (.table #[])) (by simp [App.Serve.chatty])
@@ -341,20 +345,19 @@ theorem subscriptions_exact :
     App.Serve.SubscriptionsExact
       (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
       Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer :=
+      Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen Session.wire.feed
+      App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer :=
   App.Serve.subscriptions_exact_holds
 
 theorem subscriptions_exact_rejects_untrimmed :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
-      App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
-      App.Serve.json App.cli (App.Serve.Screener.untrimmed App.Serve.screen (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow)) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli
+        (App.Serve.Screener.untrimmed App.Serve.screen
+          (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow))
+        Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        App.Serve.peer := by
   intro h
   -- a renderer that keeps a fresh cell's trailing blank prints it, where `capture` prints nothing
   have := (h.1 (Vt.Vt.init 1 1) #[] (.init 1 1)).1
@@ -364,23 +367,22 @@ theorem subscriptions_exact_rejects_untrimmed :
 
 theorem subscriptions_exact_rejects_uncounted :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching (App.Serve.uncounted App.Serve.step) App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.uncounted App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
+        Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a connection that forgets how many lines a history's first look dropped reads no gap there
   have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.historyLine])
+  simp only [App.Serve.Machine.uncounted, App.Serve.impl] at held
   rw [App.Serve.reach_heard (f := App.Serve.uncounted App.Serve.step) (g := App.Serve.step) _
-    (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+      (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
     App.Serve.reach_history] at held
   let screen : App.Serve.Screen := { lines := [], cursor := ⟨0, 0, true⟩, title := "" }
   obtain ⟨-, kept, holds, masks⟩ :=
-    ((held App.Serve.protocolVersion rfl).1 (.integer 2) {} screen
-        { tail := [], dropped := 1 }).1 rfl
+    ((held App.Serve.protocolVersion rfl).1 (.integer 2) {} screen { tail := [], dropped := 1 }).1
+      rfl
   simp [App.Serve.uncounted, App.Serve.step, App.Serve.watched, App.Serve.State.phase,
     App.Serve.State.watching, App.Serve.State.setWatch, App.Serve.Log.append] at holds
   subst holds
@@ -388,12 +390,11 @@ theorem subscriptions_exact_rejects_uncounted :
 
 theorem subscriptions_exact_rejects_unpainted :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching (App.Serve.unpainted App.Serve.State.watching App.Serve.step)
-      App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.unpainted App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
+        Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a stream that drops its first read's bytes, which open the repaint, leaves its subscriber
   -- waiting for none of them
@@ -406,13 +407,13 @@ theorem subscriptions_exact_rejects_unpainted :
   have quiet : Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
     simpa [Wire.decode] using Wire.decode_encode_stream [] (by simp)
   have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine])
-  rw [App.Serve.reach_heard
-    (f := App.Serve.unpainted App.Serve.State.watching App.Serve.step) (g := App.Serve.step) _
-    (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+  simp only [App.Serve.Machine.unpainted, App.Serve.impl] at held
+  rw [App.Serve.reach_heard (f := App.Serve.unpainted App.Serve.State.watching App.Serve.step) (g :=
+      App.Serve.step) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
     App.Serve.reach_attach] at held
   obtain ⟨rest, sent, streamed⟩ :=
     (((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] (Wire.encode (.output [65])) []
-          .done {} false).1
+            .done {} false).1
         rfl).1
   simp [App.Serve.unpainted, App.Serve.State.watching, App.Serve.step, App.Serve.readAttach,
     App.Serve.State.phase, App.Serve.streamed, quiet, App.Serve.State.setWatch] at sent streamed
@@ -421,13 +422,11 @@ theorem subscriptions_exact_rejects_unpainted :
 
 theorem subscriptions_exact_rejects_unframed :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.unframed App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli
+        (App.Serve.Screener.unframed App.Serve.screen) Session.wire.feed App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a screen read as its bytes, unframed, is read as frames: the bytes of an input frame leave
   -- nothing waiting for the subscriber, where the screen should
@@ -438,29 +437,28 @@ theorem subscriptions_exact_rejects_unframed :
       Wire.decode_encode_stream [.input [66]]
         (by simpa using Wire.fits_wf _ (by simp [Wire.Msg.Fits, Wire.maxPayload]))
   have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine])
+  simp only [App.Serve.impl] at held
   rw [App.Serve.reach_attach] at held
   obtain ⟨_, _, shown, _⟩ :=
     ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] [] (Wire.encode (.input [66]))
-        .done {} false).1
+          .done {} false).1
       rfl
   simp [App.Serve.Screener.unframed, App.Serve.unframed, App.Serve.State.watching, App.Serve.step,
-    App.Serve.readAttach,
-    App.Serve.State.phase, App.Serve.streamed, framed, Wire.shown, Wire.Msg.ends,
-    App.Serve.State.setWatch] at shown
+    App.Serve.readAttach, App.Serve.State.phase, App.Serve.streamed, framed, Wire.shown,
+    Wire.Msg.ends, App.Serve.State.setWatch] at shown
   simp [Wire.encode] at shown
 
 theorem subscriptions_exact_rejects_done_anyway :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json (App.Cli.doneAnyway App.cli) App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json (App.Cli.doneAnyway App.cli) App.Serve.screen
+        Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        App.Serve.peer := by
   intro h
   -- the last update of an attach that found no session says `notFound`, not `done`
   have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) []])
+  simp only [App.Serve.impl] at held
   rw [App.Serve.reach_stream] at held
   obtain ⟨_, _, _, _, ⟨params, closed, last, _, closedIs, named, -⟩, _⟩ :=
     ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] [] [] .missing {} false).2 rfl
@@ -475,82 +473,78 @@ theorem subscriptions_exact_rejects_done_anyway :
 
 theorem subscriptions_exact_rejects_every_line :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.everyLine App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli
+        (App.Serve.Screener.everyLine App.Serve.screen) Session.wire.feed App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- an update of every line sends a line the subscriber holds already
   have held := h.2.2.1 App.Serve.cleanHandshake
+  simp only [App.Serve.impl] at held
   rw [App.Serve.reach_cleanHandshake] at held
   let line : App.Serve.Line := { text := [], spans := [] }
   let screen : App.Serve.Screen := { lines := [line], cursor := ⟨0, 0, true⟩, title := "" }
-  have exact := ((held App.Serve.protocolVersion rfl).2.2.1 (.integer 1) screen screen screen {}).2.2
-  have := (exact.2.2.2.1 0 line).mp
-    (by simp [App.Serve.Screener.everyLine, App.Serve.Screen.everyLine, screen])
+  have exact :=
+    ((held App.Serve.protocolVersion rfl).2.2.1 (.integer 1) screen screen screen {}).2.2
+  have :=
+    (exact.2.2.2.1 0 line).mp
+      (by simp [App.Serve.Screener.everyLine, App.Serve.Screen.everyLine, screen])
   simp [screen] at this
 
 theorem subscriptions_exact_rejects_first_change :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.firstChange App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli
+        (App.Serve.Screener.firstChange App.Serve.screen) Session.wire.feed App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- an update of the first changed line alone leaves the second as the subscriber held it
   have held := h.2.2.1 App.Serve.cleanHandshake
+  simp only [App.Serve.impl] at held
   rw [App.Serve.reach_cleanHandshake] at held
   let before : App.Serve.Line := { text := [], spans := [] }
   let after : App.Serve.Line := { text := [0x41], spans := [] }
   let told : App.Serve.Screen := { lines := [before, before], cursor := ⟨0, 0, true⟩, title := "" }
   let latest : App.Serve.Screen := { lines := [after, after], cursor := ⟨0, 0, true⟩, title := "" }
-  have exact :=
-    ((held App.Serve.protocolVersion rfl).2.2.1 (.integer 1) told latest latest {}).2.2
+  have exact := ((held App.Serve.protocolVersion rfl).2.2.1 (.integer 1) told latest latest {}).2.2
   have := exact.1 1
   simp [App.Serve.Screener.firstChange, App.Serve.Screen.View.line, App.Serve.Screen.firstChange,
-    told, latest, before, after,
-    List.lookup] at this
+    told, latest, before, after, List.lookup] at this
 
 theorem subscriptions_exact_rejects_chatty :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching (App.Serve.chatty App.Serve.step) App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.chatty App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
+        Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- with nothing changed, a free writer would still send an update
   have held :=
     h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.subscribeLine, .opened (.integer 2) []])
+  simp only [App.Serve.Machine.chatty, App.Serve.impl] at held
   rw [App.Serve.reach_heard (f := App.Serve.chatty App.Serve.step) (g := App.Serve.step) _
-    (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+      (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
     App.Serve.reach_opened] at held
   have := ((held App.Serve.protocolVersion rfl).2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).1
   simp [App.Serve.chatty, App.Serve.changes, App.Serve.removed] at this
 
 theorem subscriptions_exact_rejects_queued :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching (App.Serve.queued App.Serve.step) App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.queued App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
+        Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a listing would be queued as an update as it comes
   have held :=
     h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.subscribeLine, .opened (.integer 2) []])
+  simp only [App.Serve.Machine.queued, App.Serve.impl] at held
   rw [App.Serve.reach_heard (f := App.Serve.queued App.Serve.step) (g := App.Serve.step) _
-    (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+      (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
     App.Serve.reach_opened] at held
   have :=
     ((held App.Serve.protocolVersion rfl).2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 []
@@ -558,13 +552,11 @@ theorem subscriptions_exact_rejects_queued :
 
 theorem subscriptions_exact_rejects_keep_all :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.keepAll App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli
+        (App.Serve.Screener.keepAll App.Serve.screen) Session.wire.feed App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a log that keeps every entry keeps one past a cap of none
   have := (h.2.2.2.2.2 (α := Unit) 0 [()]).1
@@ -572,192 +564,175 @@ theorem subscriptions_exact_rejects_keep_all :
 
 theorem subscriptions_exact_rejects_undecoded :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli App.Serve.screen Session.wire.feed (App.Serve.RemoteClient.undecoded App.Serve.remote) Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen Session.wire.feed
+        (App.Serve.RemoteClient.undecoded App.Serve.remote) Vt.Vt.colCount Render.utf8s
+        Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   exact App.Serve.Remote.relays_rejects_undecoded h.2.2.2.1
 
 theorem subscriptions_exact_rejects_unmarked :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.unmarked App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli
+        (App.Serve.Screener.unmarked App.Serve.screen) Session.wire.feed App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a marked cell's runs drop its mark
   exact App.Serve.Table.rejects_unmarked h.2.1
 
 theorem subscriptions_exact_rejects_spelled_shadow :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.spelledShadow App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli
+        (App.Serve.Screener.spelledShadow App.Serve.screen) Session.wire.feed App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a wide character's right half is spelled with the blank it holds
   exact App.Serve.Table.rejects_spelledShadow h.2.1
 
 theorem subscriptions_exact_rejects_every_row :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.everyRow App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli
+        (App.Serve.Screener.everyRow App.Serve.screen) Session.wire.feed App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a frame of every row carries one the subscriber holds already
   have held := h.2.2.1 App.Serve.cleanHandshake
+  simp only [App.Serve.impl] at held
   rw [App.Serve.reach_cleanHandshake] at held
   exact App.Serve.table_follows_rejects_everyRow _ (held App.Serve.protocolVersion rfl).2.2.2.1
 
 theorem subscriptions_exact_rejects_first_row :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.firstRow App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli
+        (App.Serve.Screener.firstRow App.Serve.screen) Session.wire.feed App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a frame of the first changed row alone leaves the second as the subscriber held it
   have held := h.2.2.1 App.Serve.cleanHandshake
+  simp only [App.Serve.impl] at held
   rw [App.Serve.reach_cleanHandshake] at held
   exact App.Serve.table_follows_rejects_firstRow _ (held App.Serve.protocolVersion rfl).2.2.2.1
 
 theorem subscriptions_exact_rejects_kept_rows :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli (App.Serve.Screener.keepsRows App.Serve.screen) Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli
+        (App.Serve.Screener.keepsRows App.Serve.screen) Session.wire.feed App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a frame of another size that keeps the grid's rows leaves a row of the new size blank
   have held := h.2.2.1 App.Serve.cleanHandshake
+  simp only [App.Serve.impl] at held
   rw [App.Serve.reach_cleanHandshake] at held
   exact App.Serve.table_follows_rejects_keepsRows _ (held App.Serve.protocolVersion rfl).2.2.2.1
 
 theorem subscriptions_exact_rejects_gridless :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching (App.Serve.Table.gridless App.Serve.step) App.Serve.json
-      App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.gridless App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
+        Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a table its session left answers its request with no frame of the grid the program left
   have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.tableLine])
+  simp only [App.Serve.Machine.gridless, App.Serve.impl] at held
   rw [App.Serve.reach_heard (f := App.Serve.Table.gridless App.Serve.step) (g := App.Serve.step) _
-    (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+      (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
     App.Serve.reach_tabling] at held
-  exact App.Serve.table_follows_rejects_gridless _ App.Serve.protocolVersion rfl (.integer 2) false
-    (by simp [App.Serve.State.watching]) (held App.Serve.protocolVersion rfl).2.2.2.1
+  exact
+    App.Serve.table_follows_rejects_gridless _ App.Serve.protocolVersion rfl (.integer 2) false
+      (by simp [App.Serve.State.watching]) (held App.Serve.protocolVersion rfl).2.2.2.1
 
 theorem subscriptions_exact_rejects_unrelayed :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching (App.Serve.unrelayed App.Serve.step) App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.unrelayed App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
+        Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a writable attach's keys are answered `done` and never reach its session
   have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) []])
+  simp only [App.Serve.Machine.unrelayed, App.Serve.impl] at held
   rw [App.Serve.reach_states (f := App.Serve.unrelayed App.Serve.step) (g := App.Serve.step) _
-    (fun _ _ => rfl) _,
+      (fun _ _ => rfl) _,
     App.Serve.reach_stream] at held
-  exact App.Serve.controls_reach_rejects_unrelayed _ (.integer 2)
-    (by simp [App.Serve.State.watching, App.Serve.Watch.converses])
-    (held App.Serve.protocolVersion rfl).2.2.2.2.1
+  exact
+    App.Serve.controls_reach_rejects_unrelayed _ (.integer 2)
+      (by simp [App.Serve.State.watching, App.Serve.Watch.converses])
+      (held App.Serve.protocolVersion rfl).2.2.2.2.1
 
 theorem subscriptions_exact_rejects_types_always :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching (App.Serve.typesAlways App.Serve.step) App.Serve.json
-      App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      App.Serve.peer := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.typesAlways App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
+        Render.dropTrailingBlanks App.Serve.peer := by
   intro h
   -- a read-only attach's keys reach its session though they are refused
   have held :=
     h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.readOnlyAttachLine, .read (.integer 2) []])
+  simp only [App.Serve.Machine.typesAlways, App.Serve.impl] at held
   rw [App.Serve.reach_states (f := App.Serve.typesAlways App.Serve.step) (g := App.Serve.step) _
-    (App.Serve.typesAlways_state App.Serve.step) _,
+      (App.Serve.typesAlways_state App.Serve.step) _,
     App.Serve.reach_readOnlyStream] at held
-  exact App.Serve.controls_reach_rejects_typesAlways _
-    (by simp [App.Serve.State.watching, App.Serve.Watch.converses])
-    (held App.Serve.protocolVersion rfl).2.2.2.2.1
+  exact
+    App.Serve.controls_reach_rejects_typesAlways _
+      (by simp [App.Serve.State.watching, App.Serve.Watch.converses])
+      (held App.Serve.protocolVersion rfl).2.2.2.2.1
 
 theorem subscriptions_exact_rejects_frames_first :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      (App.Serve.Table.Peer.Machine.framesFirst App.Serve.peer) := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen Session.wire.feed
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.framesFirst App.Serve.peer) := by
   intro h
   -- its first line is a frame, not the hello
   exact App.Serve.Table.Peer.rejects_framesFirst h.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_typist :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      (App.Serve.Table.Peer.Machine.typist App.Serve.peer) := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen Session.wire.feed
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.typist App.Serve.peer) := by
   intro h
   -- a read-only peer hands `serve` the keys of a `ui/input` it refuses
   exact App.Serve.Table.Peer.rejects_typist h.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_eager :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      (App.Serve.Table.Peer.Machine.eager App.Serve.peer) := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen Session.wire.feed
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.eager App.Serve.peer) := by
   intro h
   -- a writable peer answers `ui/input` before `serve` took its keys
   exact App.Serve.Table.Peer.rejects_eager h.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_late_parser :
     ¬App.Serve.SubscriptionsExact
-      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
-      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
-      Render.rowText App.Serve.State.init
-      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
-      App.Serve.State.watching App.Serve.step App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
-      Render.dropTrailingBlanks
-      (App.Serve.Table.Peer.Machine.lateParser App.Serve.peer) := by
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen Session.wire.feed
+        App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.lateParser App.Serve.peer) := by
   intro h
   -- a peer whose table ended answers a line of the pane's
   exact App.Serve.Table.Peer.rejects_lateParser h.2.2.2.2.1

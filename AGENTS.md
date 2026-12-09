@@ -98,8 +98,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   (`WorldCode/Remote.lean`), as that host's client, one bundle, `Linger.App.Serve.remote`, of the
   spec's `Serve.RemoteClient` (`CoreCode/RemoteClient.lean`), and `WorldCode.lean`, the command
   line, renders their replies; `WorldCode/Main.lean` holds `main`; `CoreCode/Serve.lean` and
-  `CoreCode/Codec.lean` hold `linger serve`'s JSON-RPC connection and its messages' codecs, with
-  what it reads and writes as JSON, one bundle, `Linger.App.Serve.json`, of the spec's
+  `CoreCode/Codec.lean` hold `linger serve`'s JSON-RPC connection, one bundle,
+  `Linger.App.Serve.impl`, of the spec's `Serve.Machine` (`CoreCode/Serve.lean`), and its messages'
+  codecs, with what it reads and writes as JSON, one bundle, `Linger.App.Serve.json`, of the spec's
   `Serve.Json` (`CoreCode/Json.lean`), what it shows of a screen, one bundle,
   `Linger.App.Serve.screen`, of the spec's `Serve.Screener` (`CoreCode/Screener.lean`), and
   serve-table 1's peer, one bundle, `Linger.App.Serve.peer`, of the spec's

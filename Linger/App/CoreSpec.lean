@@ -2467,6 +2467,31 @@ each event it hears in turn, so every state it holds is one of these. -/
 def Reached {σ : Type} (init : σ) (step : σ → Event → σ × List Effect) (p : σ → Prop) : Prop :=
   ∀ evs, p (reach init step evs)
 
+/-- **`serve`'s connection, a machine**: its states, its first state, how a state reads as where its
+handshake stands, the subscription open, the records its subscriber was last told, the latest a
+listing found, the watches it holds and the name its client gave, and its transition. linger's is
+`Linger.App.Serve.impl`. -/
+structure Machine where
+  /-- The connection's states (`State`). -/
+  State : Type
+  /-- A connection before any message (`State.init`). -/
+  init : State
+  /-- Where a connection stands in its handshake (`State.phase`). -/
+  phase : State → Phase
+  /-- The open subscription, by the id of the request that opened it (`State.subscription`). -/
+  subscription : State → Option Id
+  /-- The records the subscriber was last told (`State.told`). -/
+  told : State → Option (List Record)
+  /-- The records the latest listing found (`State.latest`). -/
+  latest : State → Option (List Record)
+  /-- What the connection holds for the watch with an id (`State.watching`). -/
+  watching : State → Id → Option Watch
+  /-- The name the client gave in `initialize`, as which the connection performs each request
+  (`State.client`). -/
+  client : State → String
+  /-- How a connection steps on an event (`step`). -/
+  step : State → Event → State × List Effect
+
 /-- What `serve` can do, as `initialize`'s result says: the methods it answers and the
 notifications it may send. -/
 structure Abilities where
@@ -2704,51 +2729,51 @@ def Negotiated {σ : Type} (reader : FromValue Method) (init : σ) (phase : σ �
 
 /-- **`serve` speaks JSON-RPC 2.0**, given what it reads and writes as JSON, `J`, whose `reader`
 reads a method's call, whose `readLine` reads a line and whose `result` gives its results, JSON's
-reader of any spelling, nested at most a depth deep, its first state, how its states read as a
-phase, a subscription and watches, its transition, linger's version and the command line `C`,
-whose build is this binary's: it reads methods lawfully (`ExactJSON.LawfulValue`); it reads a line's JSON text in any spelling,
-nested at most `Listing.depth` deep; and at every state it holds (`Reached`), a line that holds no
-call it reads gets the response JSON-RPC gives it (`respondIn`) and changes nothing; a line that
-opens no subscription gets, once the requests it performs answered, one at a time in any order, the
-response JSON-RPC gives it with an answer for each of its calls, the results of those requests
-among them, in order; it negotiates before it acts and notifies only subscriptions open
-(`Negotiated`); and before its handshake, `initialize`, a request of its own with a version it
-speaks and a clean client name, gets the welcome that names that version, linger's version and
-this build. -/
+reader of any spelling, nested at most a depth deep, its connection, `M` (`Machine`), its first
+state, how its states read as a phase, a subscription and watches, and its transition, linger's
+version and the command line `C`, whose build is this binary's: it reads methods lawfully
+(`ExactJSON.LawfulValue`); it reads a line's JSON text in any spelling, nested at most
+`Listing.depth` deep; and at every state it holds (`Reached`), a line that holds no call it reads
+gets the response JSON-RPC gives it (`respondIn`) and changes nothing; a line that opens no
+subscription gets, once the requests it performs answered, one at a time in any order, the response
+JSON-RPC gives it with an answer for each of its calls, the results of those requests among them, in
+order; it negotiates before it acts and notifies only subscriptions open (`Negotiated`); and before
+its handshake, `initialize`, a request of its own with a version it speaks and a clean client name,
+gets the welcome that names that version, linger's version and this build. -/
 @[expose, reducible]
-def IsJsonRpc {σ : Type} (J : Json) (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value)
-    (init : σ) (phase : σ → Phase) (subscription : σ → Option Id) (watching : σ → Id → Option Watch)
-    (step : σ → Event → σ × List Effect) (versionNumber : String) (C : Cli) : Prop :=
+def IsJsonRpc (J : Json) (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value)
+    (M : Machine) (versionNumber : String) (C : Cli) : Prop :=
   @ExactJSON.LawfulValue Method ⟨Method.json⟩ J.reader ∧
     J.readLine = valueRead Linger.Display.Listing.depth ∧
-    Reached init step
+    Reached M.init M.step
       (fun s =>
         ∀ read,
           Calls J.reader read = [] →
-            step s (.received read) = (s, (respondIn J.reader read []).toList.map Effect.respond)) ∧
-    Reached init step
+            M.step s (.received read) =
+              (s, (respondIn J.reader read []).toList.map Effect.respond)) ∧
+    Reached M.init M.step
       (fun s =>
         ∀ read (results : Nat → Api.Found × Shows) (order : List Nat),
           (∀ id method request input client,
               Effect.perform (.stream id) method request input client ∉
-                (step s (.received read)).2) →
-            order.Perm (tickets (step s (.received read)).2) →
+                (M.step s (.received read)).2) →
+            order.Perm (tickets (M.step s (.received read)).2) →
             ∃ answers : List (Except ExactJSON.RPC.Error Value),
               answers.length = (Calls J.reader read).length ∧
-                ((tickets (step s (.received read)).2).map fun ticket =>
+                ((tickets (M.step s (.received read)).2).map fun ticket =>
                       (.ok (J.result (results ticket).1 (results ticket).2) :
                         Except ExactJSON.RPC.Error Value)).Sublist
                   answers ∧
-                Responses step s read results order = (respondIn J.reader read answers).toList) ∧
-    Reached init step
-      (fun s => ∀ ev, Negotiated J.reader init phase subscription watching step s ev) ∧
-    Reached init step
+                Responses M.step s read results order = (respondIn J.reader read answers).toList) ∧
+    Reached M.init M.step
+      (fun s => ∀ ev, Negotiated J.reader M.init M.phase M.subscription M.watching M.step s ev) ∧
+    Reached M.init M.step
       (fun s =>
         ∀ id (asked : Initialize),
-          phase s = .fresh →
+          M.phase s = .fresh →
             asked.protocolVersion ∈ versions →
             ClientName asked.clientInfo.name →
-            (step s (.received (.ok (request id "initialize" asked.json)))).2 =
+            (M.step s (.received (.ok (request id "initialize" asked.json)))).2 =
               [.respond
                   (ExactJSON.RPC.response id
                     (.ok (welcome asked.protocolVersion versionNumber C.build)))])
@@ -3162,6 +3187,62 @@ def unpainted {σ : Type} (watching : σ → Id → Option Watch) (step : σ →
     | _ => step s (.read id bytes)
   | ev => step s ev
 
+/-! ## Wrong connections
+
+Each kill of a headline over `serve`'s connection changes its transition to a wrong part above. -/
+
+/-- A wrong connection: one that answers every request object at once with an empty result
+(`eager`). -/
+@[expose]
+def Machine.eager (M : Machine) : Machine := { M with step := Serve.eager M.step }
+
+/-- A wrong connection: one that performs every request as the command line (`asCli`). -/
+@[expose]
+def Machine.asCli (M : Machine) : Machine := { M with step := Serve.asCli M.step }
+
+/-- A wrong connection: one that sends an update each time the writer is free (`chatty`). -/
+@[expose]
+def Machine.chatty (M : Machine) : Machine := { M with step := Serve.chatty M.step }
+
+/-- A wrong connection: one that queues each listing's records as an update when it comes
+(`queued`). -/
+@[expose]
+def Machine.queued (M : Machine) : Machine := { M with step := Serve.queued M.step }
+
+/-- A wrong connection: one that answers a line that is no JSON text with JSON-RPC's parse error
+without its data (`dataless`). -/
+@[expose]
+def Machine.dataless (M : Machine) : Machine := { M with step := Serve.dataless M.step }
+
+/-- A wrong connection: one that answers each value of a batch as a line of its own
+(`oneByOne`). -/
+@[expose]
+def Machine.oneByOne (M : Machine) : Machine := { M with step := Serve.oneByOne M.step }
+
+/-- A wrong connection: one that forgets how many lines a watch's look dropped (`uncounted`). -/
+@[expose]
+def Machine.uncounted (M : Machine) : Machine := { M with step := Serve.uncounted M.step }
+
+/-- A wrong connection: one that parts a table as if its session's program left no grid
+(`Table.gridless`). -/
+@[expose]
+def Machine.gridless (M : Machine) : Machine := { M with step := Table.gridless M.step }
+
+/-- A wrong connection: one that hands no attach's or table's connection anything
+(`unrelayed`). -/
+@[expose]
+def Machine.unrelayed (M : Machine) : Machine := { M with step := Serve.unrelayed M.step }
+
+/-- A wrong connection: one that hands an attach's or a table's connection the keys a
+`session/input` names, a read-only one's included (`typesAlways`). -/
+@[expose]
+def Machine.typesAlways (M : Machine) : Machine := { M with step := Serve.typesAlways M.step }
+
+/-- A wrong connection: one whose attach drops what its first read took (`unpainted`). -/
+@[expose]
+def Machine.unpainted (M : Machine) : Machine :=
+  { M with step := Serve.unpainted M.watching M.step }
+
 /-! ## Remote hosts through `serve`
 
 A command reaches a remote session as any client reaches linger: it runs `serve` on the session's
@@ -3359,24 +3440,23 @@ def RemoteClient.crossed (R : RemoteClient) : RemoteClient :=
 `J`, whose `request?` reads a call's request and input, whose `result` is the result `serve` gives
 of what a request found and what it shows and whose `reader` reads methods, the command line `C`,
 whose `parse` reads its words, whose `answer` gives the answer of what a request finds and whose
-`code` gives the answers' codes, a connection's start, `init`, phase, `phase`, client, `client`,
-and step, `step`, what linger does as a remote host's client, `R` (`RemoteClient`), whose `call`
-writes a remote call, whose `heard` reads what a host's `serve` wrote and its command's exit
-status, whose `found` gives what a command finds of a host's answer, whose `said` the lines a
-command says of what a host said and whose `rows` makes a host's rows of the records it listed,
-and linger's targets, `T`, whose `scrub` makes a name or a line clean
-text, whose `accept` says which names a command takes and whose `argv` gives the words a transport
-runs: a call reads as the request its words parse
-as, with its input, exactly when it carries that input, and its method names the request's
-operation; a result says the answer's name and code and what the request shows (`Result.json`); at
-every state a connection holds (`Reached`), it performs each request as its client, whose name
-only an `initialize` in a fresh connection that takes its clean name changes, and an `initialize`
-with a name that is not clean is refused with invalid params and changes nothing; a remote call is
-exact (`Remote.Exact`) and a host's rows are what its `sessions/list` returns (`Remote.Rows`); and a
-transport runs `linger serve` after its command. -/
+`code` gives the answers' codes, a connection, `M` (`Machine`), its start, `M.init`, phase,
+`M.phase`, client, `M.client`, and step, `M.step`, what linger does as a remote host's client, `R`
+(`RemoteClient`), whose `call` writes a remote call, whose `heard` reads what a host's `serve` wrote
+and its command's exit status, whose `found` gives what a command finds of a host's answer, whose
+`said` the lines a command says of what a host said and whose `rows` makes a host's rows of the
+records it listed, and linger's targets, `T`, whose `scrub` makes a name or a line clean text, whose
+`accept` says which names a command takes and whose `argv` gives the words a transport runs: a call
+reads as the request its words parse as, with its input, exactly when it carries that input, and its
+method names the request's operation; a result says the answer's name and code and what the request
+shows (`Result.json`); at every state a connection holds (`Reached`), it performs each request as
+its client, whose name only an `initialize` in a fresh connection that takes its clean name changes,
+and an `initialize` with a name that is not clean is refused with invalid params and changes
+nothing; a remote call is exact (`Remote.Exact`) and a host's rows are what its `sessions/list`
+returns (`Remote.Rows`); and a transport runs `linger serve` after its command. -/
 @[expose, reducible]
-def OneRequest {σ : Type} (J : Json) (C : Cli) (init : σ) (phase : σ → Phase) (client : σ → String)
-    (step : σ → Event → σ × List Effect) (R : RemoteClient) (T : Linger.Target.Targets) : Prop :=
+def OneRequest (J : Json) (C : Cli) (M : Machine) (R : RemoteClient) (T : Linger.Target.Targets) :
+    Prop :=
   (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
       J.request? c = .ok (request, bytes) ↔ C.parse c.words = some request ∧ c.input = some bytes) ∧
     (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
@@ -3386,30 +3466,30 @@ def OneRequest {σ : Type} (J : Json) (C : Cli) (init : σ) (phase : σ → Phas
         Result.json
           { toShows := shows, answer := answerName (C.answer f),
             code := (C.code (C.answer f)).toNat }) ∧
-    Reached init step
+    Reached M.init M.step
       (fun s =>
         ∀ ev,
           (∀ (asker : Asker) (method : String) (request : Api.Request) (input : List UInt8)
               (who : String),
-              Effect.perform asker method request input who ∈ (step s ev).2 → who = client s) ∧
-            (client (step s ev).1 = client s ∨
+              Effect.perform asker method request input who ∈ (M.step s ev).2 → who = M.client s) ∧
+            (M.client (M.step s ev).1 = M.client s ∨
               ∃ (v : Value) (id : Id) (params : Value) (capabilities : Option NoParams) (clientInfo
                 : Info) (version : String),
-                phase s = .fresh ∧
+                M.phase s = .fresh ∧
                   ev = .received (.ok v) ∧
                   ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
                   J.reader.fromValue? (.table #[("initialize", params)]) =
                     .ok (.initialize capabilities clientInfo version) ∧
-                  ClientName clientInfo.name ∧ client (step s ev).1 = clientInfo.name) ∧
+                  ClientName clientInfo.name ∧ M.client (M.step s ev).1 = clientInfo.name) ∧
             ∀ (v : Value) (id : Id) (params : Value) (capabilities : Option NoParams)
               (clientInfo : Info) (version : String),
-              phase s = .fresh →
+              M.phase s = .fresh →
                 ev = .received (.ok v) →
                 ExactJSON.RPC.request? v = some (some id, "initialize", params) →
                 J.reader.fromValue? (.table #[("initialize", params)]) =
                   .ok (.initialize capabilities clientInfo version) →
                 ¬ClientName clientInfo.name →
-                step s ev =
+                M.step s ev =
                   (s,
                     [.respond
                         (ExactJSON.RPC.response id
@@ -3851,41 +3931,38 @@ def Screener.keepsRows {V : Type} (Sc : Screener V) : Screener V :=
 (`screenText`), whose rows `rowCount` counts and `getRow` gives, whose cursor `cursorPos` places
 and their modes (`getModes`) show or hide, and whose title is `windowTitle`, which `textChar` makes
 clean, with the lines its `line` gives of rows as `capture` prints them (`rowText`); of the
-connection that starts in `init`, whose states read as `phase`, `subscription`, the records it last
-`told` its subscriber, the `latest` records and `watching`, whose transition is `step` and whose
-results are what `serve` gives as JSON, `J.result` (`Serve.Json`), where the command line `C` gives
-the answer of what an attach found and an answer's code, `Sc.paint` frames a screen an attach
-shows, `feed` decodes what a daemon sends as an attach client decodes it and `Sc.changes` gives a
-screen's updates; of the logs `Sc.push` keeps; of what linger, as a remote host's client, `R`
-(`RemoteClient`), relays of a host's attach (`R.relay`) and the params it writes for keys
-(`R.keys`); of a table's grids, which `Sc.grid` gives of terminals whose columns `colCount` counts,
-of the runs `Sc.runs` draws of a row, where `utf8s` writes scalars in UTF-8 and `trim` drops
-trailing blanks, and of the frames `Sc.frames` gives; and of serve-table 1's peer, `P`
-(`Table.Peer.Machine`), whose start for a session's name is `P.start`, whose states read as
-`P.readOnly`, `P.version` and `P.ended`, which reads the pane's controls as `P.reader` reads them
-and whose transition is `P.step`. A live terminal's screen is a line per row, each with the row's
-text as `capture` prints it and compact spans that expand to its pens, then its cursor and its clean
-title, so that its lines' text is what `capture` prints, and one renderer draws its table's grids
-(`Table.OneRenderer`). At every state a connection holds (`Reached`) once its handshake made it
-ready, a history's log counts what it drops (`HistoryLog`), an attach's stream is exact
-(`AttachStream`), a screen's table is exact (`ScreenTable`), a table follows its screen exactly,
-in numbered frames (`TableFollows`), and a control's answer means what happened
+connection `M` (`Machine`), which starts in `M.init`, whose states read as `M.phase`,
+`M.subscription`, the records it last told its subscriber, `M.told`, the latest records, `M.latest`,
+and `M.watching`, whose transition is `M.step` and whose results are what `serve` gives as JSON,
+`J.result` (`Serve.Json`), where the command line `C` gives the answer of what an attach found and
+an answer's code, `Sc.paint` frames a screen an attach shows, `feed` decodes what a daemon sends as
+an attach client decodes it and `Sc.changes` gives a screen's updates; of the logs `Sc.push` keeps;
+of what linger, as a remote host's client, `R` (`RemoteClient`), relays of a host's attach
+(`R.relay`) and the params it writes for keys (`R.keys`); of a table's grids, which `Sc.grid` gives
+of terminals whose columns `colCount` counts, of the runs `Sc.runs` draws of a row, where `utf8s`
+writes scalars in UTF-8 and `trim` drops trailing blanks, and of the frames `Sc.frames` gives; and
+of serve-table 1's peer, `P` (`Table.Peer.Machine`), whose start for a session's name is `P.start`,
+whose states read as `P.readOnly`, `P.version` and `P.ended`, which reads the pane's controls as
+`P.reader` reads them and whose transition is `P.step`. A live terminal's screen is a line per row,
+each with the row's text as `capture` prints it and compact spans that expand to its pens, then its
+cursor and its clean title, so that its lines' text is what `capture` prints, and one renderer draws
+its table's grids (`Table.OneRenderer`). At every state a connection holds (`Reached`) once its
+handshake made it ready, a history's log counts what it drops (`HistoryLog`), an attach's stream is
+exact (`AttachStream`), a screen's table is exact (`ScreenTable`), a table follows its screen
+exactly, in numbered frames (`TableFollows`), and a control's answer means what happened
 (`ControlsReach`); and of its subscription's sessions table, a free writer sends exactly the records
 that changed and the keys that went, when any did, after which it has told the latest records, so
 that what it sends brings what the subscriber reads to the latest records, their keys distinct,
-while the table's opening sends nothing, having told its records and holding them as the latest,
-and a listing sends nothing and holds its records as the latest: a subscriber that stops reading
-costs no queue. A remote attach is relayed exactly (`Remote.Relays`); a table's projection is
-serve-table 1's peer (`Table.Peer.Projects`); and a log keeps its last entries, at most its cap,
-and counts the ones before them that it dropped. -/
+while the table's opening sends nothing, having told its records and holding them as the latest, and
+a listing sends nothing and holds its records as the latest: a subscriber that stops reading costs
+no queue. A remote attach is relayed exactly (`Remote.Relays`); a table's projection is serve-table
+1's peer (`Table.Peer.Projects`); and a log keeps its last entries, at most its cap, and counts the
+ones before them that it dropped. -/
 @[expose]
-def SubscriptionsExact {V σ : Type} (live : V → Prop) (screenText : V → List UInt8)
+def SubscriptionsExact {V : Type} (live : V → Prop) (screenText : V → List UInt8)
     (rowCount : V → Nat) (getRow : V → Nat → Terminal.Vt.Row) (cursorPos : V → Nat × Nat)
     (getModes : V → Terminal.Vt.Modes) (windowTitle : V → String) (textChar : Char → Char)
-    (rowText : Terminal.Vt.Row → List UInt8) (init : σ) (phase : σ → Phase)
-    (subscription : σ → Option Id) (told latest : σ → Option (List Record))
-    (watching : σ → Id → Option Watch) (step : σ → Event → σ × List Effect) (J : Json) (C : Cli)
-    (Sc : Screener V)
+    (rowText : Terminal.Vt.Row → List UInt8) (M : Machine) (J : Json) (C : Cli) (Sc : Screener V)
     (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
     (R : RemoteClient) (colCount : V → Nat) (utf8s : List Char → List UInt8)
     (trim : List Char → List Char) (P : Table.Peer.Machine) : Prop :=
@@ -3901,46 +3978,47 @@ def SubscriptionsExact {V σ : Type} (live : V → Prop) (screenText : V → Lis
           (Sc.render v).title = (windowTitle v).map textChar) ∧
     Table.OneRenderer live rowCount colCount getRow utf8s trim rowText Sc.render Sc.runs Sc.grid
       Sc.frames ∧
-    Reached init step
+    Reached M.init M.step
       (fun s =>
         ∀ version,
-          phase s = .ready version →
-            (∀ id pending screen left, HistoryLog watching step J.result s id pending screen left) ∧
+          M.phase s = .ready version →
+            (∀ id pending screen left,
+                HistoryLog M.watching M.step J.result s id pending screen left) ∧
               (∀ id dec pending bytes screen found said,
-                AttachStream watching step J.result C.answer C.code Sc.paint feed s id dec pending
-                  bytes screen found said) ∧
+                AttachStream M.watching M.step J.result C.answer C.code Sc.paint feed s id dec
+                  pending bytes screen found said) ∧
               (∀ id was now screen left,
-                ScreenTable watching step J.result Sc.changes s id was now screen left) ∧
-              TableFollows watching step J.result C.answer C.code Sc.frames s ∧
-              ControlsReach watching step J.result s ∧
+                ScreenTable M.watching M.step J.result Sc.changes s id was now screen left) ∧
+              TableFollows M.watching M.step J.result C.answer C.code Sc.frames s ∧
+              ControlsReach M.watching M.step J.result s ∧
               ∀ id was now,
-                subscription s = some id →
-                  told s = some was →
-                  latest s = some now →
-                  (step s .writable).2 =
+                M.subscription s = some id →
+                  M.told s = some was →
+                  M.latest s = some now →
+                  (M.step s .writable).2 =
                       (if changes was now = [] ∧ removed was now = [] then []
                       else
                         [.notify "sessions/changed"
                             (update id (changes was now) (removed was now))]) ∧
-                    subscription (step s .writable).1 = some id ∧
-                    told (step s .writable).1 = some now ∧
-                    latest (step s .writable).1 = some now ∧
+                    M.subscription (M.step s .writable).1 = some id ∧
+                    M.told (M.step s .writable).1 = some now ∧
+                    M.latest (M.step s .writable).1 = some now ∧
                     ((now.map Record.key).Nodup →
                       ∀ params,
-                        Effect.notify "sessions/changed" params ∈ (step s .writable).2 →
+                        Effect.notify "sessions/changed" params ∈ (M.step s .writable).2 →
                           ∃ records gone,
                             params = update id records gone ∧
                               ∀ key,
                                 (View.apply (View.of was) records gone key).map Record.reading =
                                   (View.of now key).map Record.reading) ∧
                     ∀ rows,
-                      (step s (.opened id rows)).2 = [] ∧
-                        told (step s (.opened id rows)).1 = some rows ∧
-                        latest (step s (.opened id rows)).1 = some rows ∧
-                        (step s (.sampled rows)).2 = [] ∧
-                        subscription (step s (.sampled rows)).1 = some id ∧
-                        told (step s (.sampled rows)).1 = some was ∧
-                        latest (step s (.sampled rows)).1 = some rows) ∧
+                      (M.step s (.opened id rows)).2 = [] ∧
+                        M.told (M.step s (.opened id rows)).1 = some rows ∧
+                        M.latest (M.step s (.opened id rows)).1 = some rows ∧
+                        (M.step s (.sampled rows)).2 = [] ∧
+                        M.subscription (M.step s (.sampled rows)).1 = some id ∧
+                        M.told (M.step s (.sampled rows)).1 = some was ∧
+                        M.latest (M.step s (.sampled rows)).1 = some rows) ∧
     (∀ id stream typed, Remote.Relays R.relay R.keys id stream typed) ∧
     Table.Peer.Projects P.start P.readOnly P.version P.ended P.reader P.step ∧
     ∀ {α : Type} (cap : Nat) (entries : List α),
