@@ -3,6 +3,7 @@ module
 public import Verify.Harness
 import Linger.Session.CoreCode.Build
 import Linger.Session.CoreCode.Wire
+import Linger.Session.WorldCode.Daemon
 
 public section
 
@@ -18,8 +19,10 @@ a program after it as before. The upgrade's target is a second copy of the built
 the daemon's image is seen to change. A target that names no format this version writes,
 cannot be run, or fails leaves the daemon serving, as it was (`upgrade_probes`), as does one that
 names it but, asked before the exec whether it takes the handoff written for it, does not answer
-yes, though the suite's would end the program if it ran; and a daemon whose `info` names no
-handoff format is reported as started by an older linger, never asked.
+yes, though the suite's would end the program if it ran, and as does one that names it but leaves
+a child in the background holding its output, which ends with it once its probe's time has passed
+(`probeMs`); and a daemon whose `info` names no handoff format is reported as started by an older
+linger, never asked.
 
 A writable attach by a binary of a higher build hands the daemon over to that binary first
 (`attach_upgrades`). The suite makes a binary of build 0 by rewriting the digits of the built
@@ -92,16 +95,16 @@ def imageOf (pid : UInt32) : IO (Option String) := do
     return some ""
 
 /-- Ask the daemon behind `socket` for an upgrade to `target` over the wire, as `linger upgrade`
-does: `some why` for a refusal, `none` for `done`, and `some ""` for no answer within
-`hangMs`. -/
-def askUpgrade (socket target : String) : IO (Option String) := do
+does: `some why` for a refusal, `none` for `done`, and `some ""` for no answer within `ms`, the
+hang guard unless the daemon is to take longer. -/
+def askUpgrade (socket target : String) (ms : Nat := hangMs) : IO (Option String) := do
   let r ← unixConnect socket
   if r < 0 then
     return some "no daemon answers"
   let fd := r.toUInt64.toUInt32
   try
     writeAll fd (ByteArray.mk (Linger.Session.Wire.encode (.upgrade target.toUTF8.toList)).toArray)
-    let deadline := (← monotonicMs) + hangMs
+    let deadline := (← monotonicMs) + ms
     let mut decoder : Linger.Session.Wire.Decoder := {}
     while (← monotonicMs) < deadline do
       let revs ← poll #[fd] #[POLLIN] 100
@@ -118,7 +121,7 @@ def askUpgrade (socket target : String) : IO (Option String) := do
           return some (String.fromUTF8? (ByteArray.mk why.toArray) |>.getD "?")
         | _ =>
           pure ()
-    hung s!"the daemon behind {socket} to answer the upgrade"
+    hung s!"the daemon behind {socket} to answer the upgrade" ms
     return some ""
   finally
     close fd
@@ -367,6 +370,53 @@ def run : IO UInt32 :=
           !(← System.FilePath.pathExists s!"{e.dir}/logs/u.handoff"))
         s!"a target that names this format but does not answer that it takes the handoff is \
           refused before the exec, its handoff removed, and the program runs on ({declined})"
+    -- a target that names this format but leaves a child in the background holding its output,
+    -- which a probe's answer ends only once its output does, is refused once its probe's time
+    -- (`probeMs`) has passed, the child ending with it, and the program runs on: the daemon waits
+    -- for its probe that long, and as long again to reap it, so its refusal comes within the hang
+    -- guard after that time
+    let heldBy := s!"{e.dir}/holds.child"
+    let holds := s!"{e.dir}/holds"
+    IO.FS.writeFile holds
+        ("#!/bin/sh\ncase \" $* \" in\n" ++
+          s!"*' __handoff-formats '*) '{next}' __handoff-formats; " ++
+          s!"sleep 600 & echo $! > '{heldBy}' ;;\n" ++
+          "*' __handoff-takes '*) echo no ;;\n" ++
+          "*' __upgraded '*) for a; do pid=$a; done; kill -9 \"$pid\" ;;\n" ++
+          s!"*) exec '{next}' \"$@\" ;;\nesac\n")
+    discard <| IO.Process.output { cmd := "chmod", args := #["+x", holds] }
+    let probeMs := Linger.Session.Shell.Daemon.probeMs
+    let askedAt ← monotonicMs
+    let held ← askUpgrade socket holds (probeMs + hangMs)
+    let tookMs := (← monotonicMs) - askedAt
+    let child := (← readText heldBy).trimAscii.toString.toNat?
+    let childEnded ←
+      match child with
+      | some pid =>
+        let ended ← await "the probe's child to end" (return !(← alive (UInt32.ofNat pid)))
+        unless ended do
+          kill (UInt32.ofNat pid) 9
+        pure ended
+      | none =>
+        pure false
+    let since := (ticks (String.fromUTF8? (← seen.get) |>.getD "")).getLast?.map (·.1)
+    let runsOn ←
+      client.awaitText seen (ms := hangMs) fun b =>
+          (ticks (String.fromUTF8? b |>.getD "")).any (·.1 ≥ (since.getD 0) + 5)
+    expect
+        (held.any
+            (fun why =>
+              has why s!"did not answer within {probeMs} ms" && has why "keeps running") &&
+          childEnded &&
+          runsOn &&
+          consecutive ((ticks (String.fromUTF8? (← seen.get) |>.getD "")).map (·.1)) &&
+          (← e.info "u" "pid") == pidBefore &&
+          (← e.daemonPid "u") == daemonBefore &&
+          (← imageOf (daemonBefore.getD 0)).all (· == next) &&
+          !(← System.FilePath.pathExists s!"{e.dir}/logs/u.handoff"))
+        s!"a target that names this format but leaves a child holding its output is refused once \
+          its probe's time has passed, the child ending with it, and the program runs on ({held}, \
+          after {tookMs} ms; child {child})"
     -- a daemon an older linger started is never asked: it listens before `upgrade` runs, and
     -- answers every connection, the attached client's looks among them
     let oldSocket := s!"{e.dir}/old.sock"

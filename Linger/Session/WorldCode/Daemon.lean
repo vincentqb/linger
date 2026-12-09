@@ -989,42 +989,58 @@ private def refuse (rt : Rt) (id : Nat) (why : String) : IO Rt := do
   let (rt, events) ← runEffect rt (.send id (.err why.toUTF8.toList))
   pump rt events
 
-/-- How long a probe of the binary an upgrade names may take to answer. -/
+/-- How long a probe of the binary an upgrade names may take to answer, and how long the daemon
+then takes to reap one that did not, which it has killed: no wait for a probe is longer. -/
 def probeMs : Nat := 10000
 
 /-- What the binary at `exe`, run with `args` and no input, printed, when it ended with status 0
-within `probeMs`, or why it gave no answer: it cannot be run, it did not answer in time, which
-ends it, or it failed. -/
+and its output ended within `probeMs`, or why it gave no answer: it cannot be run, it did not
+answer in time, or it failed. The binary runs in a session and process group of its own, and the
+daemon reaps it only once it has answered, so that its pid stays its group's id: its answer ends
+when it has ended and its group has closed its output, which a child it left in the background
+holds open as long as it runs. A probe that has not answered once `probeMs` has passed is killed
+with its group, SIGKILL, and reaped within `probeMs` more (`within`), so that the daemon's loop
+never waits for a probe longer: a process that left the probe's group is not reached, and the
+probe's output is read until that process closes it, which the daemon no longer waits for. -/
 private def probe (exe : String) (args : Array String) : IO (Except String String) := do
   let child ←
     try
-      IO.Process.spawn { cmd := exe, args, stdin := .null, stdout := .piped, stderr := .null }
+      IO.Process.spawn
+          { cmd := exe, args, stdin := .null, stdout := .piped, stderr := .null, setsid := true }
     catch err =>
       return .error s!"cannot be run: {err}"
   let printed ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
   let deadline := (← monotonicMs) + probeMs
-  let mut status : Option UInt32 := none
+  let mut ended := Reaped.running
+  let mut answered := false
   repeat
-    status ← child.tryWait
-    if status.isSome then
+    ended ← peekNohang child.pid
+    answered := ended != .running && (← IO.hasFinished printed)
+    if answered then
       break
     unless ← nap deadline 10 do
       break
-  let some code := status |
-    do
-      try
-        child.kill
-        discard child.wait
-      catch _ =>
-        pure ()
-      return .error s!"did not answer within {probeMs} ms"
+  unless answered do
+    -- its group, whose id its unreaped leader keeps, ends with it
+    discard <| (signalGroup child.pid 9).toBaseIO
+    discard <|
+        within probeMs 10 do
+          return (← reapNohang child.pid) != .running
+    return .error s!"did not answer within {probeMs} ms"
+  discard <| reapNohang child.pid
   let text :=
     match ← IO.wait printed with
     | .ok text => text
     | .error _ => ""
-  if code != 0 then
+  match ended with
+  | .exited 0 =>
+    return .ok text
+  | .exited code =>
     return .error s!"answered with status {code}"
-  return .ok text
+  | .signaled signal =>
+    return .error s!"answered with status {128 + signal.toNat}"
+  | _ =>
+    return .error "ended with no status"
 
 /-- Why the binary an upgrade names does not get the session, asked whether it takes the handoff
 written for it: its answer `asked`, which the daemon read as `taken`, was no, was neither yes nor

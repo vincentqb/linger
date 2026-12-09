@@ -268,8 +268,11 @@ forms, `attach --read-only`, `serve-table --read-only` and `readOnly`, never upg
 
 Before a daemon replaces its image, it writes the session down for the new binary and asks that
 binary whether it takes it, by the binary's own reading of what was written; on anything but a
-yes within ten seconds it removes what it wrote, keeps running and says why. A linger that
-predates the question never answers yes, so no session moves onto one.
+yes within ten seconds it removes what it wrote, keeps running and says why. The binary runs in a
+process group of its own, and its answer is complete only once it has ended and nothing it left in
+that group still holds its output open; one that has not answered within the ten seconds is killed
+with its group. A linger that predates the question never answers yes, so no session moves onto
+one.
 
 ## Names
 

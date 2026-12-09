@@ -2353,7 +2353,9 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     (3 s); stopping a program, in 10 ms steps for at most 2 s, and the rest of its session, in
 #     50 ms steps for at most 2 s; a held startup claim, every 10 ms for at most claimWaitMs (1 s);
 #     each probe of the binary an upgrade names, whether it reads the handoff's format and whether
-#     it takes the handoff, every 10 ms for at most probeMs (10 s).
+#     it takes the handoff, every 10 ms for at most probeMs (10 s) for its end and its output's,
+#     and the reap of one that has not answered, killed with its process group, as often and as
+#     long.
 #   Session/WorldCode/Inventory: an info reply, until the request's deadline, then reads of what
 #     waits, at most the reply's cap and a frame more: replySilenceMs (10 s) for the one an attach
 #     asks for its daemon's protocol level.
