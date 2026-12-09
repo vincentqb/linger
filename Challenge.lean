@@ -1799,144 +1799,29 @@ theorem checkHosts_ok_iff_rejects_any :
           result = hosts ∧ hosts.Nodup ∧ ∀ x ∈ hosts, Remote.hostClean x = true := by
   sorry
 
-theorem metadata_dirs (name pid created cmd dir : String) (saved : Option String) :
-    ("start_dir", dir) ∈ Start.metadata name pid created cmd dir saved ∧
-      ∀ d,
-        ("saved_dir", d) ∈ Start.metadata name pid created cmd dir saved ↔
-          saved = some d ∧ d ≠ dir := by
+theorem runs_what_was_asked :
+    Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf Start.environment Start.reset
+      Start.metadata Start.started := by
   sorry
 
-@[kills metadata_dirs]
-theorem metadata_dirs_rejects_silent :
-    ¬∀ (name pid created cmd dir : String) (saved : Option String),
-        ("start_dir", dir) ∈
-            (fun (_ _ _ _ dir : String) (_ : Option String) => [("start_dir", dir)]) name pid
-              created cmd dir saved ∧
-          ∀ d,
-            ("saved_dir", d) ∈
-                (fun (_ _ _ _ dir : String) (_ : Option String) => [("start_dir", dir)]) name pid
-                  created cmd dir saved ↔
-              saved = some d ∧ d ≠ dir := by
+@[kills runs_what_was_asked]
+theorem runs_what_was_asked_rejects_passing :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf
+        (fun (id notify : String) (_ : List String) => Start.environment id notify []) Start.reset
+        Start.metadata Start.started := by
   sorry
 
-theorem start_runs (inherited : String → Option String)
-    (start :
-      String →
-        String → Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started)
-    (runs : Spawn.Runs inherited start) (names : List String)
-    (named : ∀ key, (inherited key).isSome → key ∈ names) (id notify dir shell : String)
-    (argv : List String) {started : Spawn.Started}
-    (ok :
-      start dir (Start.programOf shell argv).1 (Start.programOf shell argv).2
-          (Start.environment id notify names) Start.reset =
-        some started) :
-    started.argv = argv.headD shell :: argv.drop 1 ∧
-      started.dir = dir ∧
-      started.env "LINGER_SESSION" = some id ∧
-      started.env "TERM" = some "xterm-256color" ∧
-      started.env "COLORTERM" = some "truecolor" ∧
-      started.env "TERM_PROGRAM" = some "linger" ∧
-      started.env "TERM_PROGRAM_VERSION" = some Mediation.versionNumber ∧
-      started.env "NOTIFY_SOCKET" = some notify ∧
-      ∀ key,
-        key ∉
-            ["LINGER_SESSION", "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION",
-              "NOTIFY_SOCKET"] →
-          started.env key = if Start.lingers key then none else inherited key := by
+@[kills runs_what_was_asked]
+theorem runs_what_was_asked_rejects_inherited :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf Start.environment
+        ({ dispositions := false, mask := true, descriptors := true } : Spawn.Reset) Start.metadata
+        Start.started := by
   sorry
 
-@[kills start_runs]
-theorem start_runs_rejects_passing :
-    ¬∀ (inherited : String → Option String)
-        (start :
-          String →
-            String →
-            Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started),
-        Spawn.Runs inherited start →
-          ∀ (names : List String),
-            (∀ key, (inherited key).isSome → key ∈ names) →
-              ∀ (id notify dir shell : String) (argv : List String) {started : Spawn.Started},
-                start dir (Start.programOf shell argv).1 (Start.programOf shell argv).2
-                      ((fun (id notify : String) (_ : List String) =>
-                          Start.environment id notify [])
-                        id notify names)
-                      Start.reset =
-                    some started →
-                  started.argv = argv.headD shell :: argv.drop 1 ∧
-                    started.dir = dir ∧
-                    started.env "LINGER_SESSION" = some id ∧
-                    started.env "TERM" = some "xterm-256color" ∧
-                    started.env "COLORTERM" = some "truecolor" ∧
-                    started.env "TERM_PROGRAM" = some "linger" ∧
-                    started.env "TERM_PROGRAM_VERSION" = some Mediation.versionNumber ∧
-                    started.env "NOTIFY_SOCKET" = some notify ∧
-                    ∀ key,
-                      key ∉
-                          ["LINGER_SESSION", "TERM", "COLORTERM", "TERM_PROGRAM",
-                            "TERM_PROGRAM_VERSION", "NOTIFY_SOCKET"] →
-                        started.env key = if Start.lingers key then none else inherited key := by
-  sorry
-
-@[witness start_runs]
-theorem start_runs_applies :
-    ∃ (inherited : String → Option String) (start :
-      String →
-        String →
-        Array String →
-        List (String × Option String) → Session.Spawn.Reset → Option Session.Spawn.Started)
-      (_ : Session.Spawn.Runs inherited start) (names : List String) (_ :
-      ∀ (key : String), (inherited key).isSome = true → key ∈ names) (id : String) (notify : String)
-      (dir : String) (shell : String) (argv : List String) (started : Session.Spawn.Started),
-      start dir (Session.Start.programOf shell argv).fst (Session.Start.programOf shell argv).snd
-          (Session.Start.environment id notify names) Session.Start.reset =
-        some started := by
-  sorry
-
-theorem start_clean
-    (start :
-      String →
-        String → Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started)
-    (clean : Spawn.Clean start) (name notify dir shell : String) (names argv : List String)
-    {started : Spawn.Started}
-    (ok :
-      start dir (Start.programOf shell argv).1 (Start.programOf shell argv).2
-          (Start.environment name notify names) Start.reset =
-        some started) :
-    (∀ sig, started.ignored sig = false) ∧
-      (∀ sig, started.blocked sig = false) ∧
-      ∀ fd, started.descriptor fd = if fd < 3 then some .terminal else none := by
-  sorry
-
-@[kills start_clean]
-theorem start_clean_rejects_inherited :
-    ¬∀
-        (start :
-          String →
-            String →
-            Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started),
-        Spawn.Clean start →
-          ∀ (name notify dir shell : String) (names argv : List String) {started : Spawn.Started},
-            start dir (Start.programOf shell argv).1 (Start.programOf shell argv).2
-                  (Start.environment name notify names)
-                  ({ dispositions := false, mask := true, descriptors := true } : Spawn.Reset) =
-                some started →
-              (∀ sig, started.ignored sig = false) ∧
-                (∀ sig, started.blocked sig = false) ∧
-                ∀ fd, started.descriptor fd = if fd < 3 then some .terminal else none := by
-  sorry
-
-@[witness start_clean]
-theorem start_clean_applies :
-    ∃ (start :
-      String →
-        String →
-        Array String →
-        List (String × Option String) → Session.Spawn.Reset → Option Session.Spawn.Started)
-      (_ : Session.Spawn.Clean start) (name : String) (notify : String) (dir : String) (shell :
-      String) (names : List String) (argv : List String) (started : Session.Spawn.Started),
-      start dir (Session.Start.programOf shell argv).fst (Session.Start.programOf shell argv).snd
-          (Session.Start.environment name notify names) Session.Start.reset =
-        some started := by
+@[kills runs_what_was_asked]
+theorem runs_what_was_asked_rejects_silent :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf Start.environment Start.reset
+        (fun (_ _ _ _ dir : String) (_ : Option String) => [("start_dir", dir)]) Start.started := by
   sorry
 
 theorem ending_protocol (o : Origin Vt.Vt) (pre : List Event) (ev : Event) :

@@ -2007,6 +2007,66 @@ inductive Result where
   | failed (why : Spawn.Failure)
   deriving Repr, DecidableEq
 
+/-! ### What a start asks for -/
+
+/-- The variables a session's program reads unlike the command that asked for the session, by
+name, for a linger of version `version`, a session of ID `id` whose daemon reads its program's
+notifications at the socket `notify`, and a command whose environment's variables `names` names:
+the session's ID, the terminal linger is, an xterm of 256 colours that keeps and repaints 24-bit
+colour too, with linger's name and version, and the socket, each `some` of its value; each of
+linger's own variables of the command, `some none`, unset; and `none`, which leaves the program
+reading it as the command had it, for every other. -/
+@[expose]
+def envOf (version id notify : String) (names : List String) (key : String) :
+    Option (Option String) :=
+  if key = "LINGER_SESSION" then some (some id)
+  else
+    if key = "TERM" then some (some "xterm-256color")
+    else
+      if key = "COLORTERM" then some (some "truecolor")
+      else
+        if key = "TERM_PROGRAM" then some (some "linger")
+        else
+          if key = "TERM_PROGRAM_VERSION" then some (some version)
+          else
+            if key = "NOTIFY_SOCKET" then some (some notify)
+            else if lingers key && names.contains key then some none else none
+
+/-- What a clean start resets: every signal goes back to its default action, none stays blocked,
+and no descriptor stays open past the three of the program's terminal. -/
+@[expose]
+def cleanReset : Spawn.Reset := { dispositions := true, mask := true, descriptors := true }
+
+/-- What a session's `info` reports of its start: its name, its program's pid, when it started, its
+command and the directory its program runs in, then, for a resume that runs it elsewhere than its
+saved directory, that directory. -/
+@[expose]
+def metadataOf (name pid created cmd dir : String) (saved : Option String) :
+    List (String × String) :=
+  [("name", name), ("pid", pid), ("created", created), ("cmd", cmd), ("start_dir", dir)] ++
+    ((saved.filter (· != dir)).map fun d => ("saved_dir", d)).toList
+
+/-- **A start runs what was asked** (`runs_what_was_asked`), given, of a linger of version
+`version`, the program and words a start asks the operating system for, the variables it sets and
+unsets, what it resets, the metadata its `info` reports and the fields its record holds from its
+start: the program is the command's first word and its words the rest, verbatim and with no shell
+between, or without a command the shell, alone; the variables are `envOf`'s, the last pair of a
+name counting; the start resets as `cleanReset` does; the metadata is `metadataOf`'s; and the
+record's fields name who started the session, and nothing else. -/
+@[expose, reducible]
+def RunsWhatWasAsked (version : String) (programOf : String → List String → String × Array String)
+    (environment : String → String → List String → List (String × Option String))
+    (reset : Spawn.Reset)
+    (metadata : String → String → String → String → String → Option String → List (String × String))
+    (started : String → List (String × String)) : Prop :=
+  (∀ shell argv, programOf shell argv = (argv.headD shell, (argv.drop 1).toArray)) ∧
+    (∀ id notify names key,
+      (environment id notify names).reverse.lookup key = envOf version id notify names key) ∧
+    reset = cleanReset ∧
+    (∀ name pid created cmd dir saved,
+      metadata name pid created cmd dir saved = metadataOf name pid created cmd dir saved) ∧
+    ∀ who, started who = [("started_by", who)]
+
 end Linger.Session.Start
 
 namespace Linger.Session.Driver

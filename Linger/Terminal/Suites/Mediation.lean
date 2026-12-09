@@ -41,8 +41,8 @@ WHAT IS DERIVED, AND WHAT CANNOT BE:
 * the stable child profile's `TERM_PROGRAM_VERSION` is derived: `Start.environment`,
   the environment `Daemon.serve` starts the program with, and this check both read
   `Mediation.versionNumber`. `TERM=xterm-256color`, `COLORTERM=truecolor` and
-  `TERM_PROGRAM=linger` are literals here, as the headline `start_runs` (`Challenge.lean`,
-  part 4) states them. -/
+  `TERM_PROGRAM=linger` are literals here, as the headline `runs_what_was_asked`
+  (`Challenge.lean`, part 4) states them. -/
 
 namespace Linger.Terminal.Suites.Mediation
 
@@ -299,8 +299,8 @@ def run : IO UInt32 :=
       -- equality, not "contains": a duplicate reply is the failure this is for
       expect (data.reply == da1Expected)
           s!"DA1 progresses with {clients} client(s), exactly one reply"
-      -- `TERM`, `COLORTERM` and `TERM_PROGRAM` are literals, as `start_runs` states them; the
-      -- version is derived. See the module docstring
+      -- `TERM`, `COLORTERM` and `TERM_PROGRAM` are literals, as `runs_what_was_asked` states
+      -- them; the version is derived. See the module docstring
       expect
           (data.term == some "xterm-256color" && data.colorTerm == some "truecolor" &&
             data.termProgram == some "linger" &&

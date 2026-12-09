@@ -107,57 +107,6 @@ theorem input_unrecorded_applies :
       Session.Typed Session.Wire.encode evs evs' :=
   ⟨.boot (Vt.Vt.init 1 1) [] [], [], [], by simp, .nil⟩
 
-theorem start_runs_applies :
-    ∃ (inherited : String → Option String) (start :
-      String →
-        String →
-        Array String →
-        List (String × Option String) → Session.Spawn.Reset → Option Session.Spawn.Started)
-      (_ : Session.Spawn.Runs inherited start) (names : List String) (_ :
-      ∀ (key : String), (inherited key).isSome = true → key ∈ names) (id : String) (notify : String)
-      (dir : String) (shell : String) (argv : List String) (started : Session.Spawn.Started),
-      start dir (Session.Start.programOf shell argv).fst (Session.Start.programOf shell argv).snd
-          (Session.Start.environment id notify names) Session.Start.reset =
-        some started := by
-  -- a caller that sets nothing, and a start that runs exactly what it is asked
-  let inherited := fun _ : String => (none : Option String)
-  have runs :
-    Spawn.Runs inherited fun dir prog args extra _ =>
-      some
-        { argv := prog :: args.toList, dir,
-          env := fun key => (extra.reverse.lookup key).getD (inherited key),
-          ignored := fun _ => false, blocked := fun _ => false, descriptor := fun _ => none } := by
-    intro dir prog args extra reset started hs
-    cases hs
-    exact ⟨rfl, rfl, fun _ => rfl⟩
-  exact
-    ⟨inherited, _, runs, [], fun _ none => by simp [inherited] at none, "x", "n", "", "sh", [], _,
-      rfl⟩
-
-theorem start_clean_applies :
-    ∃ (start :
-      String →
-        String →
-        Array String →
-        List (String × Option String) → Session.Spawn.Reset → Option Session.Spawn.Started)
-      (_ : Session.Spawn.Clean start) (name : String) (notify : String) (dir : String) (shell :
-      String) (names : List String) (argv : List String) (started : Session.Spawn.Started),
-      start dir (Session.Start.programOf shell argv).fst (Session.Start.programOf shell argv).snd
-          (Session.Start.environment name notify names) Session.Start.reset =
-        some started := by
-  -- a start that resets everything its start asks to
-  have clean :
-    Spawn.Clean fun _ _ _ _ _ =>
-      some
-        { argv := [], dir := "", env := fun _ => none, ignored := fun _ => false,
-          blocked := fun _ => false,
-          descriptor := fun fd => if fd < 3 then some .terminal else none } := by
-    intro dir prog args extra reset started hs
-    cases hs
-    refine ⟨fun fd low => ite_eq_left low, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
-    exact fun _ fd high => ite_eq_right (Nat.not_lt_of_le high)
-  exact ⟨_, clean, "x", "n", "", "sh", [], [], _, rfl⟩
-
 theorem table_follows_applies :
     ∃ (s : App.Serve.State) (version : String), s.phase = App.Serve.Phase.ready version :=
   ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", rfl⟩

@@ -61,7 +61,6 @@ import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Start
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreCode.Wire
-public import Linger.Session.CoreCode.Start
 public import Linger.Session.CoreCode.Build
 public import Terminal.CoreCode.Mediation
 import all Terminal.CoreCode.Vt
@@ -694,25 +693,5 @@ theorem checkHosts_ok_iff_rejects_any :
   intro h
   have twice := ((h ["a", "a"] ["a", "a"]).mp rfl).2.1
   simp at twice
-
-theorem metadata_dirs (name pid created cmd dir : String) (saved : Option String) :
-    ("start_dir", dir) ∈ Start.metadata name pid created cmd dir saved ∧
-      ∀ d,
-        ("saved_dir", d) ∈ Start.metadata name pid created cmd dir saved ↔
-          saved = some d ∧ d ≠ dir := Start.metadata_dirs name pid created cmd dir saved
-
-theorem metadata_dirs_rejects_silent :
-    ¬∀ (name pid created cmd dir : String) (saved : Option String),
-        ("start_dir", dir) ∈
-            (fun (_ _ _ _ dir : String) (_ : Option String) => [("start_dir", dir)]) name pid
-              created cmd dir saved ∧
-          ∀ d,
-            ("saved_dir", d) ∈
-                (fun (_ _ _ _ dir : String) (_ : Option String) => [("start_dir", dir)]) name pid
-                  created cmd dir saved ↔
-              saved = some d ∧ d ≠ dir := by
-  intro h
-  have moved := ((h "" "" "" "" "b" (some "a")).2 "a").2 ⟨rfl, by decide⟩
-  simp at moved
 
 end Linger

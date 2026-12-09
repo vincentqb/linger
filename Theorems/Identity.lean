@@ -1,7 +1,6 @@
 module
 
 public import Linger.Session.CoreSpec
-public import Linger.Session.WorldSpec
 public import Terminal.CoreCode.Mediation
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
@@ -40,6 +39,7 @@ import all Linger.Session.Proofs.Driver
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Start
+import all Linger.Session.Proofs.Asked
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreCode.Start
 import all Terminal.CoreCode.Vt
@@ -65,143 +65,34 @@ namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
 
-theorem start_runs (inherited : String → Option String)
-    (start :
-      String →
-        String → Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started)
-    (runs : Spawn.Runs inherited start) (names : List String)
-    (named : ∀ key, (inherited key).isSome → key ∈ names) (id notify dir shell : String)
-    (argv : List String) {started : Spawn.Started}
-    (ok :
-      start dir (Start.programOf shell argv).1 (Start.programOf shell argv).2
-          (Start.environment id notify names) Start.reset =
-        some started) :
-    started.argv = argv.headD shell :: argv.drop 1 ∧
-      started.dir = dir ∧
-      started.env "LINGER_SESSION" = some id ∧
-      started.env "TERM" = some "xterm-256color" ∧
-      started.env "COLORTERM" = some "truecolor" ∧
-      started.env "TERM_PROGRAM" = some "linger" ∧
-      started.env "TERM_PROGRAM_VERSION" = some Mediation.versionNumber ∧
-      started.env "NOTIFY_SOCKET" = some notify ∧
-      ∀ key,
-        key ∉
-            ["LINGER_SESSION", "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION",
-              "NOTIFY_SOCKET"] →
-          started.env key = if Start.lingers key then none else inherited key := by
-  obtain ⟨hargv, hdir, henv⟩ := runs _ _ _ _ _ _ ok
-  rw [Start.programOf_exact] at hargv
-  refine ⟨by simpa using hargv, hdir, ?_, ?_, ?_, ?_, ?_, ?_, fun key hkey => ?_⟩
-  all_goals rw [henv, Start.environment_lookup _ _ _ _ _ (named _)]
-  · simp
-  · simp
-  · simp
-  · simp
-  · simp
-  · simp
-  · simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at hkey
-    simp [hkey.1, hkey.2.1, hkey.2.2.1, hkey.2.2.2.1, hkey.2.2.2.2.1, hkey.2.2.2.2.2]
+theorem runs_what_was_asked :
+    Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf Start.environment Start.reset
+      Start.metadata Start.started := Start.runs_what_was_asked_holds
 
-theorem start_runs_rejects_passing :
-    ¬∀ (inherited : String → Option String)
-        (start :
-          String →
-            String →
-            Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started),
-        Spawn.Runs inherited start →
-          ∀ (names : List String),
-            (∀ key, (inherited key).isSome → key ∈ names) →
-              ∀ (id notify dir shell : String) (argv : List String) {started : Spawn.Started},
-                start dir (Start.programOf shell argv).1 (Start.programOf shell argv).2
-                      ((fun (id notify : String) (_ : List String) =>
-                          Start.environment id notify [])
-                        id notify names)
-                      Start.reset =
-                    some started →
-                  started.argv = argv.headD shell :: argv.drop 1 ∧
-                    started.dir = dir ∧
-                    started.env "LINGER_SESSION" = some id ∧
-                    started.env "TERM" = some "xterm-256color" ∧
-                    started.env "COLORTERM" = some "truecolor" ∧
-                    started.env "TERM_PROGRAM" = some "linger" ∧
-                    started.env "TERM_PROGRAM_VERSION" = some Mediation.versionNumber ∧
-                    started.env "NOTIFY_SOCKET" = some notify ∧
-                    ∀ key,
-                      key ∉
-                          ["LINGER_SESSION", "TERM", "COLORTERM", "TERM_PROGRAM",
-                            "TERM_PROGRAM_VERSION", "NOTIFY_SOCKET"] →
-                        started.env key = if Start.lingers key then none else inherited key := by
+theorem runs_what_was_asked_rejects_passing :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf
+        (fun (id notify : String) (_ : List String) => Start.environment id notify []) Start.reset
+        Start.metadata Start.started := by
+  -- the command's `LINGER_DIR`, which an environment that unsets nothing leaves set
   intro h
-  -- a caller with `LINGER_DIR` set, which an environment that unsets nothing passes through
-  let inherited := fun key : String => if key = "LINGER_DIR" then some "state" else none
-  have runs :
-    Spawn.Runs inherited fun dir prog args extra _ =>
-      some
-        { argv := prog :: args.toList, dir,
-          env := fun key => (extra.reverse.lookup key).getD (inherited key),
-          ignored := fun _ => false, blocked := fun _ => false, descriptor := fun _ => none } := by
-    intro dir prog args extra reset started hs
-    cases hs
-    exact ⟨rfl, rfl, fun _ => rfl⟩
-  have named : ∀ key, (inherited key).isSome → key ∈ ["LINGER_DIR"] := by
-    intro key h
-    by_cases dirKey : key = "LINGER_DIR"
-    · simp [dirKey]
-    · simp [inherited, dirKey] at h
-  have passed :=
-    (h _ _ runs ["LINGER_DIR"] named "x" "n" "" "sh" [] rfl).2.2.2.2.2.2.2.2 "LINGER_DIR"
-      (by decide)
-  simp [Start.lingers, Start.environment, Start.session, List.lookup, inherited] at passed
+  have passed := h.2.1 "x" "n" ["LINGER_DIR"] "LINGER_DIR"
+  simp [Start.envOf, Start.lingers, Start.environment, Start.session, List.lookup] at passed
 
-theorem start_clean
-    (start :
-      String →
-        String → Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started)
-    (clean : Spawn.Clean start) (name notify dir shell : String) (names argv : List String)
-    {started : Spawn.Started}
-    (ok :
-      start dir (Start.programOf shell argv).1 (Start.programOf shell argv).2
-          (Start.environment name notify names) Start.reset =
-        some started) :
-    (∀ sig, started.ignored sig = false) ∧
-      (∀ sig, started.blocked sig = false) ∧
-      ∀ fd, started.descriptor fd = if fd < 3 then some .terminal else none := by
-  obtain ⟨terminal, ignored, blocked, closed⟩ := clean _ _ _ _ _ _ ok
-  obtain ⟨dispositions, mask, descriptors⟩ := Start.reset_clean
-  refine ⟨ignored dispositions, blocked mask, fun fd => ?_⟩
-  by_cases low : fd < 3
-  · rw [ite_eq_left low]
-    exact terminal fd low
-  · rw [ite_eq_right low]
-    exact closed descriptors fd (Nat.le_of_not_lt low)
-
-theorem start_clean_rejects_inherited :
-    ¬∀
-        (start :
-          String →
-            String →
-            Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started),
-        Spawn.Clean start →
-          ∀ (name notify dir shell : String) (names argv : List String) {started : Spawn.Started},
-            start dir (Start.programOf shell argv).1 (Start.programOf shell argv).2
-                  (Start.environment name notify names)
-                  ({ dispositions := false, mask := true, descriptors := true } : Spawn.Reset) =
-                some started →
-              (∀ sig, started.ignored sig = false) ∧
-                (∀ sig, started.blocked sig = false) ∧
-                ∀ fd, started.descriptor fd = if fd < 3 then some .terminal else none := by
+theorem runs_what_was_asked_rejects_inherited :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf Start.environment
+        ({ dispositions := false, mask := true, descriptors := true } : Spawn.Reset) Start.metadata
+        Start.started := by
+  -- a start that leaves ignored the signals the command ignored
   intro h
-  -- a start that leaves every signal ignored unless it is asked to reset them
-  have clean :
-    Spawn.Clean fun _ _ _ _ reset =>
-      some
-        { argv := [], dir := "", env := fun _ => none, ignored := fun _ => !reset.dispositions,
-          blocked := fun _ => false,
-          descriptor := fun fd => if fd < 3 then some .terminal else none } := by
-    intro dir prog args extra reset started hs
-    cases hs
-    refine ⟨fun fd low => ite_eq_left low, fun asked _ => by simp [asked], fun _ _ => rfl, ?_⟩
-    exact fun _ fd high => ite_eq_right (Nat.not_lt_of_le high)
-  exact absurd ((h _ clean "x" "n" "" "sh" [] [] rfl).1 2) (by simp)
+  have reset := congrArg Spawn.Reset.dispositions h.2.2.1
+  simp [Start.cleanReset] at reset
+
+theorem runs_what_was_asked_rejects_silent :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber Start.programOf Start.environment Start.reset
+        (fun (_ _ _ _ dir : String) (_ : Option String) => [("start_dir", dir)]) Start.started := by
+  -- metadata that names the directory alone
+  intro h
+  have said := congrArg List.length (h.2.2.2.1 "a" "1" "0" "sh" "/" none)
+  simp [Start.metadataOf] at said
 
 end Linger

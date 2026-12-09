@@ -1375,7 +1375,7 @@ printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])for _ in List[.]range Linge
 [ "$(code_count '[.]notified([^[:alnum:]_]|$)' 'Linger/*/WorldCode/*.lean')" -eq 1 ] \
   || fail "a notified event comes from outside a round's bounded notification reads"
 # A session runs exactly the program and words it was given (`Start.programOf`, the
-# `start_runs` headline), and without a command Env.shellOf's program, which an unset or
+# `runs_what_was_asked` headline), and without a command Env.shellOf's program, which an unset or
 # empty SHELL makes sh (shellOf_absent). Linger.Session.Suites.Agent creates sessions with both.
 printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])let [(]prog, args[)] := Start[.]programOf [(]Linger[.]Os[.]Env[.]shellOf [(]← IO[.]getEnv "SHELL"[)][)] argv([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "a session's program bypasses Start.programOf or Env.shellOf"
