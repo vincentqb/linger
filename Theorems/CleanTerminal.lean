@@ -160,63 +160,50 @@ theorem writes_clean_rejects_escaped_info :
   · rw [← Render.utf8_eq_utf8EncodeChar] at byte
     exact absurd (Render.utf8_no_ctl c printable notDel _ byte).1 (by decide)
 
-theorem signals_standard :
-    App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor Os.Env.shellOf
-      Os.Env.detachEnabled Os.Env.remotesFile Os.Env.resumeDir := App.Signals.standard_holds
+theorem signals_standard : App.Signals.Standard Os.Answer.code Start.failureStatus Os.env :=
+  App.Signals.standard_holds
 
 theorem signals_standard_rejects_zero :
-    ¬App.Signals.Standard (fun (_ : Os.Answer) => (0 : UInt32)) Start.failureStatus
-        Os.Env.withColor Os.Env.shellOf Os.Env.detachEnabled Os.Env.remotesFile
-        Os.Env.resumeDir :=
+    ¬App.Signals.Standard (fun (_ : Os.Answer) => (0 : UInt32)) Start.failureStatus Os.env :=
   fun h => absurd (congrFun h.1 .notDone) (by decide)
 
 theorem signals_standard_rejects_lumped :
-    ¬App.Signals.Standard Os.Answer.lumped Start.failureStatus Os.Env.withColor Os.Env.shellOf
-        Os.Env.detachEnabled Os.Env.remotesFile Os.Env.resumeDir :=
+    ¬App.Signals.Standard Os.Answer.lumped Start.failureStatus Os.env :=
   -- SIGTERM's status is 143, which the rule that answered 130 for every signal does not give
   fun h => absurd (congrFun h.1 (.stopped 15)) (by decide)
 
 theorem signals_standard_rejects_alike :
-    ¬App.Signals.Standard Os.Answer.code (fun (_ : Spawn.Failure) => (1 : UInt8))
-        Os.Env.withColor Os.Env.shellOf Os.Env.detachEnabled Os.Env.remotesFile
-        Os.Env.resumeDir :=
-  fun h => absurd (congrFun h.2.1 (.directory "")) (by decide)
+    ¬App.Signals.Standard Os.Answer.code (fun (_ : Spawn.Failure) => (1 : UInt8)) Os.env := fun h =>
+  absurd (congrFun h.2.1 (.directory "")) (by decide)
 
 theorem signals_standard_rejects_presence :
-    ¬App.Signals.Standard Os.Answer.code Start.failureStatus
-        (fun (terminal : Bool) (noColor : Option String) (_ : Option String) =>
-          terminal && noColor.isNone)
-        Os.Env.shellOf Os.Env.detachEnabled Os.Env.remotesFile Os.Env.resumeDir := by
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus (Os.Env.colorByPresence Os.env) := by
   intro h
   have colors := congrFun (congrFun (congrFun h.2.2.1 true) (some "")) (some "xterm")
-  simp [Os.Env.colorOf] at colors
+  simp [Os.Env.colorByPresence, Os.Env.colorOf] at colors
 
 theorem signals_standard_rejects_fixed :
-    ¬App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor
-        (fun (_ : Option String) => "sh") Os.Env.detachEnabled Os.Env.remotesFile
-        Os.Env.resumeDir := by
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus (Os.Env.fixedShell Os.env) := by
   intro h
   have shell := congrFun h.2.2.2.1 (some "bash")
-  simp [Os.Env.shellPolicy, Option.filter] at shell
+  simp [Os.Env.fixedShell, Os.Env.shellPolicy, Option.filter] at shell
 
 theorem signals_standard_rejects_never :
-    ¬App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor Os.Env.shellOf
-        (fun (_ : Bool) (_ : Option String) => false) Os.Env.remotesFile Os.Env.resumeDir :=
-  fun h => absurd (congrFun (congrFun h.2.2.2.2.1 true) none) (by decide)
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus (Os.Env.neverDetaches Os.env) := by
+  intro h
+  have never := congrFun (congrFun h.2.2.2.2.1 true) none
+  simp [Os.Env.neverDetaches, Os.Env.detachPolicy] at never
 
 theorem signals_standard_rejects_shared :
-    ¬App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor Os.Env.shellOf
-        Os.Env.detachEnabled (fun (_ : Option String) => some "remotes") Os.Env.resumeDir := by
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus (Os.Env.sharedRemotes Os.env) := by
   intro h
   have shared := congrFun h.2.2.2.2.2.1 none
-  simp [Os.Env.remotesOf] at shared
+  simp [Os.Env.sharedRemotes, Os.Env.remotesOf] at shared
 
 theorem signals_standard_rejects_gone :
-    ¬App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor Os.Env.shellOf
-        Os.Env.detachEnabled Os.Env.remotesFile
-        (fun (_ : Option String) (saved : String) (_ : Bool) => some saved) := by
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus (Os.Env.goneResume Os.env) := by
   intro h
   have gone := congrFun (congrFun (congrFun h.2.2.2.2.2.2 none) "") false
-  simp [Os.Env.resumeOf] at gone
+  simp [Os.Env.goneResume, Os.Env.resumeOf] at gone
 
 end Linger

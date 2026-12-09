@@ -165,19 +165,7 @@ def Linger.Target.Remote.checkHosts : List String → Except String (List String
 
 def Linger.Target.Remote.targetValid : String → Bool := sorry
 
-def Linger.Os.Env.shellOf : Option String → String := sorry
-
-def Linger.Os.Env.remotesFile : Option String → Option String := sorry
-
-def Linger.Os.Env.detachEnabled : Bool → Option String → Bool := sorry
-
-def Linger.Os.Env.resumeDir : Option String → String → Bool → Option String := sorry
-
-def Linger.Os.Env.withColor : Bool → Option String → Option String → Bool := sorry
-
-def Linger.Os.Env.dirMode : UInt32 := sorry
-
-def Linger.Os.Env.fileMode : UInt32 := sorry
+def Linger.Os.env : Os.Env.Policy := sorry
 
 def Linger.Display.Status.classify : Status.Obs → Status.Status := sorry
 
@@ -1154,29 +1142,29 @@ theorem chooser_explicit_rejects_short :
   sorry
 
 theorem user_alone :
-    Os.Env.dirMode = 0o700 ∧
-      Os.Env.fileMode = 0o600 ∧
+    Os.env.dirMode = 0o700 ∧
+      Os.env.fileMode = 0o600 ∧
       ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true := by
   sorry
 
 @[kills user_alone]
 theorem user_alone_rejects_shared_dirs :
-    ¬((0o755 : UInt32) = 0o700 ∧
-        Os.Env.fileMode = 0o600 ∧
+    ¬((Os.Env.sharedDirs Os.env).dirMode = 0o700 ∧
+        (Os.Env.sharedDirs Os.env).fileMode = 0o600 ∧
         ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true) := by
   sorry
 
 @[kills user_alone]
 theorem user_alone_rejects_shared_files :
-    ¬(Os.Env.dirMode = 0o700 ∧
-        (0o644 : UInt32) = 0o600 ∧
+    ¬((Os.Env.sharedFiles Os.env).dirMode = 0o700 ∧
+        (Os.Env.sharedFiles Os.env).fileMode = 0o600 ∧
         ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true) := by
   sorry
 
 @[kills user_alone]
 theorem user_alone_rejects_tcp :
-    ¬(Os.Env.dirMode = 0o700 ∧
-        Os.Env.fileMode = 0o600 ∧
+    ¬(Os.env.dirMode = 0o700 ∧
+        Os.env.fileMode = 0o600 ∧
         ∀ (dir id : String),
           (Session.listensTcp Session.listens dir id).all (·.port.isNone) = true) := by
   sorry
@@ -2991,62 +2979,44 @@ theorem writes_clean_rejects_escaped_info :
         Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
   sorry
 
-theorem signals_standard :
-    App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor Os.Env.shellOf
-      Os.Env.detachEnabled Os.Env.remotesFile Os.Env.resumeDir := by
+theorem signals_standard : App.Signals.Standard Os.Answer.code Start.failureStatus Os.env := by
   sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_zero :
-    ¬App.Signals.Standard (fun (_ : Os.Answer) => (0 : UInt32)) Start.failureStatus Os.Env.withColor
-        Os.Env.shellOf Os.Env.detachEnabled Os.Env.remotesFile Os.Env.resumeDir := by
+    ¬App.Signals.Standard (fun (_ : Os.Answer) => (0 : UInt32)) Start.failureStatus Os.env := by
   sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_lumped :
-    ¬App.Signals.Standard Os.Answer.lumped Start.failureStatus Os.Env.withColor Os.Env.shellOf
-        Os.Env.detachEnabled Os.Env.remotesFile Os.Env.resumeDir := by
-  sorry
+    ¬App.Signals.Standard Os.Answer.lumped Start.failureStatus Os.env := by sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_alike :
-    ¬App.Signals.Standard Os.Answer.code (fun (_ : Spawn.Failure) => (1 : UInt8)) Os.Env.withColor
-        Os.Env.shellOf Os.Env.detachEnabled Os.Env.remotesFile Os.Env.resumeDir := by
-  sorry
+    ¬App.Signals.Standard Os.Answer.code (fun (_ : Spawn.Failure) => (1 : UInt8)) Os.env := by sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_presence :
-    ¬App.Signals.Standard Os.Answer.code Start.failureStatus
-        (fun (terminal : Bool) (noColor : Option String) (_ : Option String) =>
-          terminal && noColor.isNone)
-        Os.Env.shellOf Os.Env.detachEnabled Os.Env.remotesFile Os.Env.resumeDir := by
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus (Os.Env.colorByPresence Os.env) := by
   sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_fixed :
-    ¬App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor
-        (fun (_ : Option String) => "sh") Os.Env.detachEnabled Os.Env.remotesFile
-        Os.Env.resumeDir := by
-  sorry
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus (Os.Env.fixedShell Os.env) := by sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_never :
-    ¬App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor Os.Env.shellOf
-        (fun (_ : Bool) (_ : Option String) => false) Os.Env.remotesFile Os.Env.resumeDir := by
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus (Os.Env.neverDetaches Os.env) := by
   sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_shared :
-    ¬App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor Os.Env.shellOf
-        Os.Env.detachEnabled (fun (_ : Option String) => some "remotes") Os.Env.resumeDir := by
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus (Os.Env.sharedRemotes Os.env) := by
   sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_gone :
-    ¬App.Signals.Standard Os.Answer.code Start.failureStatus Os.Env.withColor Os.Env.shellOf
-        Os.Env.detachEnabled Os.Env.remotesFile
-        (fun (_ : Option String) (saved : String) (_ : Bool) => some saved) := by
-  sorry
+    ¬App.Signals.Standard Os.Answer.code Start.failureStatus (Os.Env.goneResume Os.env) := by sorry
 
 theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :

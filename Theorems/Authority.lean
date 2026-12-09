@@ -882,22 +882,22 @@ theorem chooser_explicit_rejects_short :
   exact absurd (h.2 []) (by simp)
 
 theorem user_alone :
-    Os.Env.dirMode = 0o700 ∧ Os.Env.fileMode = 0o600 ∧
+    Os.env.dirMode = 0o700 ∧ Os.env.fileMode = 0o600 ∧
       ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true :=
   ⟨Os.Env.dirMode_eq, Os.Env.fileMode_eq, Session.listens_unix⟩
 
 theorem user_alone_rejects_shared_dirs :
-    ¬((0o755 : UInt32) = 0o700 ∧ Os.Env.fileMode = 0o600 ∧
+    ¬((Os.Env.sharedDirs Os.env).dirMode = 0o700 ∧ (Os.Env.sharedDirs Os.env).fileMode = 0o600 ∧
         ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true) :=
   fun h => absurd h.1 (by decide)
 
 theorem user_alone_rejects_shared_files :
-    ¬(Os.Env.dirMode = 0o700 ∧ (0o644 : UInt32) = 0o600 ∧
+    ¬((Os.Env.sharedFiles Os.env).dirMode = 0o700 ∧ (Os.Env.sharedFiles Os.env).fileMode = 0o600 ∧
         ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true) :=
   fun h => absurd h.2.1 (by decide)
 
 theorem user_alone_rejects_tcp :
-    ¬(Os.Env.dirMode = 0o700 ∧ Os.Env.fileMode = 0o600 ∧
+    ¬(Os.env.dirMode = 0o700 ∧ Os.env.fileMode = 0o600 ∧
         ∀ (dir id : String),
           (Session.listensTcp Session.listens dir id).all (·.port.isNone) = true) := by
   -- a daemon that listened on TCP port 8080 besides would listen on an IP port

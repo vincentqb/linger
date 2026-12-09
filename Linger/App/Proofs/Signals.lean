@@ -30,16 +30,13 @@ end Linger.Os.Env
 namespace Linger.App.Signals
 
 variable {code : Os.Answer → UInt32} {failureStatus : Session.Spawn.Failure → UInt8}
-  {withColor : Bool → Option String → Option String → Bool} {shellOf : Option String → String}
-  {detachEnabled : Bool → Option String → Bool} {remotesFile : Option String → Option String}
-  {resumeDir : Option String → String → Bool → Option String}
+  {E : Os.Env.Policy}
 
 /-- **`code_documented`, which `signals_standard` replaced**: of any parts that meet the standard,
 each answer has its documented code, a signal's status says which signal, and a program's status
 passes through. -/
-theorem Standard.code_documented
-    (h : Standard code failureStatus withColor shellOf detachEnabled remotesFile resumeDir)
-    (status : UInt32) (signal : UInt8) :
+theorem Standard.code_documented (h : Standard code failureStatus E) (status : UInt32)
+    (signal : UInt8) :
     code .done = 0 ∧
       code .notDone = 1 ∧
       code .usage = 2 ∧
@@ -55,9 +52,7 @@ theorem Standard.code_documented
 
 /-- **`failureStatus_exact`, which `signals_standard` replaced**: of any parts that meet the
 standard, a program that could not start gives the status a shell or `env -C` gives. -/
-theorem Standard.failureStatus_exact
-    (h : Standard code failureStatus withColor shellOf detachEnabled remotesFile resumeDir)
-    (why : String) :
+theorem Standard.failureStatus_exact (h : Standard code failureStatus E) (why : String) :
     failureStatus (.directory why) = 125 ∧
       failureStatus (.notFound why) = 127 ∧ failureStatus (.notRunnable why) = 126 := by
   obtain ⟨-, rfl, -⟩ := h
@@ -65,16 +60,16 @@ theorem Standard.failureStatus_exact
 
 /-- **`env_defaults`, which `signals_standard` replaced**: of any parts that meet the standard,
 SHELL, HOME and LINGER_NO_DETACH_KEY mean what they say, unset and empty included. -/
-theorem Standard.env_defaults
-    (h : Standard code failureStatus withColor shellOf detachEnabled remotesFile resumeDir)
-    (home flag : Option String) (shell dir saved : String) (named : shell ≠ "") (set : dir ≠ "") :
-    (shellOf (some shell) = shell ∧ shellOf none = "sh" ∧ shellOf (some "") = "sh") ∧
-      (remotesFile home = none ↔ home = none ∨ home = some "") ∧
-      (detachEnabled true flag = true ∧ detachEnabled false flag = flag.isNone) ∧
-      resumeDir home saved true = some saved ∧
-      resumeDir (some dir) saved false = some dir ∧
-      resumeDir none saved false = none ∧ resumeDir (some "") saved false = none := by
-  obtain ⟨-, -, -, rfl, rfl, rfl, rfl⟩ := h
+theorem Standard.env_defaults (h : Standard code failureStatus E) (home flag : Option String)
+    (shell dir saved : String) (named : shell ≠ "") (set : dir ≠ "") :
+    (E.shellOf (some shell) = shell ∧ E.shellOf none = "sh" ∧ E.shellOf (some "") = "sh") ∧
+      (E.remotesFile home = none ↔ home = none ∨ home = some "") ∧
+      (E.detachEnabled true flag = true ∧ E.detachEnabled false flag = flag.isNone) ∧
+      E.resumeDir home saved true = some saved ∧
+      E.resumeDir (some dir) saved false = some dir ∧
+      E.resumeDir none saved false = none ∧ E.resumeDir (some "") saved false = none := by
+  obtain ⟨-, -, -, shellOf, detachEnabled, remotesFile, resumeDir⟩ := h
+  rw [shellOf, detachEnabled, remotesFile, resumeDir]
   refine ⟨⟨?_, rfl, ?_⟩, ?_, ⟨?_, ?_⟩, rfl, ?_, rfl, ?_⟩
   · simp [Os.Env.shellPolicy, Option.filter, named]
   · simp [Os.Env.shellPolicy, Option.filter]
@@ -87,14 +82,14 @@ theorem Standard.env_defaults
 /-- **`withColor_iff`, which `signals_standard` replaced**: of any parts that meet the standard,
 linger colors its output exactly when it goes to a terminal, NO_COLOR is unset or empty and TERM
 names a terminal other than `dumb`. -/
-theorem Standard.withColor_iff
-    (h : Standard code failureStatus withColor shellOf detachEnabled remotesFile resumeDir)
-    (terminal : Bool) (noColor term : Option String) :
-    withColor terminal noColor term = true ↔
+theorem Standard.withColor_iff (h : Standard code failureStatus E) (terminal : Bool)
+    (noColor term : Option String) :
+    E.withColor terminal noColor term = true ↔
       terminal = true ∧
         (noColor = none ∨ noColor = some "") ∧
         ∃ name, term = some name ∧ name ≠ "" ∧ name ≠ "dumb" := by
-  obtain ⟨-, -, rfl, -⟩ := h
+  obtain ⟨-, -, withColor, -⟩ := h
+  rw [withColor]
   exact Os.Env.colorOf_iff terminal noColor term
 
 end Linger.App.Signals
@@ -103,29 +98,26 @@ end
 
 namespace Linger.App.Signals
 
-/-- linger's exit statuses and environment policies are the standard's. -/
-theorem standard_holds :
-    Standard Os.Answer.code Session.Start.failureStatus Os.Env.withColor Os.Env.shellOf
-      Os.Env.detachEnabled Os.Env.remotesFile Os.Env.resumeDir := by
+/-- linger's exit statuses and environment policy are the standard's. -/
+theorem standard_holds : Standard Os.Answer.code Session.Start.failureStatus Os.env := by
   refine ⟨?_, ?_, ?_, ?_, rfl, ?_, ?_⟩
   · funext answer
     cases answer <;> rfl
   · funext failure
     cases failure <;> rfl
   · funext terminal noColor term
+    change Os.Env.withColor terminal noColor term = Os.Env.colorOf terminal noColor term
     rw [Bool.eq_iff_iff, Os.Env.withColor_iff, Os.Env.colorOf_iff]
   · funext shell
     cases shell with
     | none => rfl
     | some shell =>
-      by_cases empty : shell = "" <;>
-        simp [Os.Env.shellOf, Os.Env.shellPolicy, Option.filter, empty]
+      by_cases empty : shell = "" <;> simp [Os.env, Os.Env.shellPolicy, Option.filter, empty]
   · funext home
     cases home with
     | none => rfl
     | some home =>
-      by_cases empty : home = "" <;>
-        simp [Os.Env.remotesFile, Os.Env.remotesOf, Option.filter, empty]
+      by_cases empty : home = "" <;> simp [Os.env, Os.Env.remotesOf, Option.filter, empty]
   · funext home saved savedIsDir
     cases savedIsDir with
     | true => rfl
@@ -133,7 +125,6 @@ theorem standard_holds :
       cases home with
       | none => rfl
       | some home =>
-        by_cases empty : home = "" <;>
-          simp [Os.Env.resumeDir, Os.Env.resumeOf, Option.filter, empty]
+        by_cases empty : home = "" <;> simp [Os.env, Os.Env.resumeOf, Option.filter, empty]
 
 end Linger.App.Signals

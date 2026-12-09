@@ -4159,20 +4159,18 @@ def startStatus : Session.Spawn.Failure → UInt8
 
 /-- Every exit status and every environment variable linger reads means what its standard says:
 each answer's code (`Os.Answer.standard`), the status of a program that could not start
-(`startStatus`), NO_COLOR and TERM (`Os.Env.colorOf`), SHELL (`Os.Env.shellPolicy`),
-LINGER_NO_DETACH_KEY (`Os.Env.detachPolicy`), and HOME, for the remote hosts file
-(`Os.Env.remotesOf`) and for where a resume runs (`Os.Env.resumeOf`). -/
+(`startStatus`), and in the environment policy `E`, NO_COLOR and TERM (`Os.Env.colorOf`), SHELL
+(`Os.Env.shellPolicy`), LINGER_NO_DETACH_KEY (`Os.Env.detachPolicy`), and HOME, for the remote
+hosts file (`Os.Env.remotesOf`) and for where a resume runs (`Os.Env.resumeOf`). -/
 @[expose, reducible]
 def Standard (code : Os.Answer → UInt32) (failureStatus : Session.Spawn.Failure → UInt8)
-    (withColor : Bool → Option String → Option String → Bool) (shellOf : Option String → String)
-    (detachEnabled : Bool → Option String → Bool) (remotesFile : Option String → Option String)
-    (resumeDir : Option String → String → Bool → Option String) : Prop :=
+    (E : Os.Env.Policy) : Prop :=
   code = Os.Answer.standard ∧
     failureStatus = startStatus ∧
-    withColor = Os.Env.colorOf ∧
-    shellOf = Os.Env.shellPolicy ∧
-    detachEnabled = Os.Env.detachPolicy ∧
-    remotesFile = Os.Env.remotesOf ∧ resumeDir = Os.Env.resumeOf
+    E.withColor = Os.Env.colorOf ∧
+    E.shellOf = Os.Env.shellPolicy ∧
+    E.detachEnabled = Os.Env.detachPolicy ∧
+    E.remotesFile = Os.Env.remotesOf ∧ E.resumeDir = Os.Env.resumeOf
 
 end Linger.App.Signals
 

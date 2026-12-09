@@ -9,9 +9,10 @@ signal that stopped it or the session it attached to or waited for, or the statu
 the command waited for. An exit status is the operating system's, and the selector answers as
 the session commands do, so the answers sit in the bottom layer, where
 every component that answers can name them; the codes linger gave before a status said which
-signal it stood for, which the kills put in place of the program's; and the statuses and the
+signal it stood for, which the kills put in place of the program's; the statuses and the
 environment variables' meanings their standards give, which `signals_standard` holds linger's
-parts to. -/
+parts to; and what an environment policy holds (`Env.Policy`), the variables' meanings and the
+modes of what linger keeps, with the wrong policies the kills put in place of linger's. -/
 
 namespace Linger.Os
 
@@ -120,5 +121,62 @@ other than `dumb`, which takes no escape sequences; an unset or empty TERM names
 def Env.colorOf (terminal : Bool) (noColor term : Option String) : Bool :=
   terminal && (noColor == none || noColor == some "") &&
     term.any fun name => name != "" && name != "dumb"
+
+/-- What the values of the environment linger reads mean, and the modes it gives what it keeps:
+`signals_standard` holds the meanings to their standards and `user_alone` states the modes. -/
+structure Env.Policy where
+  /-- The program a session starts without a command, of SHELL's value. -/
+  shellOf : Option String → String
+  /-- The remote hosts file, of HOME's value. -/
+  remotesFile : Option String → Option String
+  /-- Whether the detach key detaches, of whether the view is read-only and of
+  LINGER_NO_DETACH_KEY's value. -/
+  detachEnabled : Bool → Option String → Bool
+  /-- Where a resume runs, of HOME's value, the saved directory and whether that is still a
+  directory. -/
+  resumeDir : Option String → String → Bool → Option String
+  /-- Whether linger colors what it writes, of whether it writes to a terminal and of NO_COLOR's
+  and TERM's values. -/
+  withColor : Bool → Option String → Option String → Bool
+  /-- The mode of each directory linger keeps its sessions in. -/
+  dirMode : UInt32
+  /-- The mode of each file linger writes in those directories. -/
+  fileMode : UInt32
+
+/-- A policy that colors by NO_COLOR's presence and ignores TERM, so that an empty NO_COLOR turns
+color off and a `dumb` terminal takes escape sequences: `signals_standard` rejects it. -/
+@[expose]
+def Env.colorByPresence (E : Env.Policy) : Env.Policy :=
+  { E with withColor := fun terminal noColor _ => terminal && noColor.isNone }
+
+/-- A policy that starts `sh` whatever SHELL names: `signals_standard` rejects it. -/
+@[expose]
+def Env.fixedShell (E : Env.Policy) : Env.Policy := { E with shellOf := fun _ => "sh" }
+
+/-- A policy whose detach key never detaches, so that a read-only view has no way out:
+`signals_standard` rejects it. -/
+@[expose]
+def Env.neverDetaches (E : Env.Policy) : Env.Policy := { E with detachEnabled := fun _ _ => false }
+
+/-- A policy that reads one remote hosts file whatever HOME is, unset or empty included, so that
+another account could choose the hosts: `signals_standard` rejects it. -/
+@[expose]
+def Env.sharedRemotes (E : Env.Policy) : Env.Policy :=
+  { E with remotesFile := fun _ => some "remotes" }
+
+/-- A policy that resumes in the saved directory even once it is gone: `signals_standard` rejects
+it. -/
+@[expose]
+def Env.goneResume (E : Env.Policy) : Env.Policy :=
+  { E with resumeDir := fun _ saved _ => some saved }
+
+/-- A policy whose directories every account may read and enter, 0755: `user_alone` rejects
+it. -/
+@[expose]
+def Env.sharedDirs (E : Env.Policy) : Env.Policy := { E with dirMode := 0o755 }
+
+/-- A policy whose files every account may read, 0644: `user_alone` rejects it. -/
+@[expose]
+def Env.sharedFiles (E : Env.Policy) : Env.Policy := { E with fileMode := 0o644 }
 
 end Linger.Os

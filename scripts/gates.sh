@@ -483,7 +483,14 @@ import_closure Linger/App/CoreSpec.lean 'public import Linger.Os.CoreSpec;public
 import_closure Linger/Target/CoreCode/Name.lean 'import Linger.Target.CoreSpec;'
 import_closure Linger/Target/CoreCode/Remote.lean 'import Linger.Target.CoreCode.Name;public import Linger.Target.CoreSpec;'
 import_closure Linger/Display/CoreCode/Title.lean 'import Linger.Target.CoreCode.Name;'
-import_closure Linger/Os/CoreCode/Env.lean ''
+import_closure Linger/Os/CoreCode/Env.lean 'public import Linger.Os.CoreSpec;'
+# The program reads its environment policy through `Linger.Os.env`, the bundle `signals_standard`
+# and `user_alone` state: each name of `Linger.Os.Env` the gates below tie a call site to is that
+# policy's field, so that what runs is what the headlines state.
+for env_field in shellOf remotesFile detachEnabled resumeDir withColor dirMode fileMode; do
+  code_grep "^def $env_field : [^:]+ := env[.]$env_field\$" Linger/Os/CoreCode/Env.lean >/dev/null \
+    || fail "Linger.Os.Env.$env_field is not its field of Linger.Os.env, the policy signals_standard and user_alone state"
+done
 # What a session's daemon listens on is spelled in the os package's endpoints alone.
 import_closure Linger/Session/CoreCode/Sockets.lean 'public import Os.CoreSpec;'
 # The answers every command gives sit in the bottom layer and depend on nothing above it.
@@ -1713,7 +1720,8 @@ printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])IO Unit := do let deadline 
 # takes everything away. These tie what runs to the parts: each writer of the os package takes the
 # mode it gives first, and the program passes `fileMode` to each writer of a file and `dirMode` to
 # the one of directories, in `Paths.ensureDir` alone, makes no file or directory and sets no mode
-# another way, and spells no mode outside `Linger.Os.Env`; and its daemon binds only the two
+# another way, and spells no mode outside `Linger.Os.Env`, the policy's code and the wrong policies
+# the os spec gives `user_alone`'s kills; and its daemon binds only the two
 # sockets `Paths` names by `Session.listenPath`, which reads `listens`, whose names no other
 # program module spells.
 access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|flock|spawnDetached|makeDirs?)([^[:alnum:]_]|$)' \
@@ -1740,7 +1748,8 @@ access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|floc
     'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
     ':!Linger/*/WorldCode/Checks.lean' \
   || fail "the program makes a file or a directory, or sets a mode, other than through the os package's writers, which take the mode Linger.Os.Env gives (user_alone)"
-! code_grep '(^|[^[:alnum:]_])0o[0-7]' 'Linger/*.lean' ':!Linger/Os/CoreCode/Env.lean' ':!Linger/*/Suites/*' \
+! code_grep '(^|[^[:alnum:]_])0o[0-7]' 'Linger/*.lean' ':!Linger/Os/CoreCode/Env.lean' \
+    ':!Linger/Os/CoreSpec.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
   || fail "a mode is spelled outside Linger.Os.Env, whose modes user_alone states"
 [ "$(code_count '(^|[^[:alnum:]_])(unixListen|dgramBind)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \

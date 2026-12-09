@@ -3,42 +3,44 @@ module
 import all Linger.Os.CoreCode.Env
 
 /-! Environment policies, decided for every value of the variable, including unset
-and empty. The runtime reads each variable once into these functions; source
-gates tie the reads, and the suites run the program with unset and empty values. -/
+and empty. The runtime reads each variable once into these functions, the fields of
+`Linger.Os.env`; source gates tie the reads, and the suites run the program with unset and empty
+values. -/
 
 namespace Linger.Os.Env
 
 /-- A session's default program is never the empty word. -/
 theorem shellOf_ne_empty (value : Option String) : shellOf value ≠ "" := by
-  unfold shellOf
+  simp only [shellOf, env]
   split
   · split <;> simp_all
   · simp
 
 /-- A nonempty SHELL is the program, unchanged. -/
 theorem shellOf_set {shell : String} (set : shell ≠ "") : shellOf (some shell) = shell := by
-  simp [shellOf, set]
+  simp [shellOf, env, set]
 
 /-- An unset or empty SHELL starts `sh`. -/
-theorem shellOf_absent : shellOf none = "sh" ∧ shellOf (some "") = "sh" := by simp [shellOf]
+theorem shellOf_absent : shellOf none = "sh" ∧ shellOf (some "") = "sh" := by simp [shellOf, env]
 
 /-- No remotes file is configured exactly when HOME is unset or empty. -/
 theorem remotesFile_eq_none_iff (home : Option String) :
     remotesFile home = none ↔ home = none ∨ home = some "" := by
-  unfold remotesFile
+  simp only [remotesFile, env]
   split <;> simp_all
 
 /-- A nonempty HOME names the file under it. -/
 theorem remotesFile_set {dir : String} (set : dir ≠ "") :
-    remotesFile (some dir) = some (dir ++ "/.config/linger/remotes") := by simp [remotesFile, set]
+    remotesFile (some dir) = some (dir ++ "/.config/linger/remotes") := by
+  simp [remotesFile, env, set]
 
 /-- A read-only view keeps the detach key, whatever `LINGER_NO_DETACH_KEY` holds. -/
 theorem detachEnabled_readOnly (flag : Option String) : detachEnabled true flag = true := by
-  simp [detachEnabled]
+  simp [detachEnabled, env]
 
 /-- Writable attach detaches exactly when `LINGER_NO_DETACH_KEY` is unset. -/
 theorem detachEnabled_writable (flag : Option String) : detachEnabled false flag = flag.isNone := by
-  simp [detachEnabled]
+  simp [detachEnabled, env]
 
 /-- A resume runs in its saved directory while that is a directory. -/
 theorem resumeDir_saved (home : Option String) (saved : String) :
@@ -46,12 +48,12 @@ theorem resumeDir_saved (home : Option String) (saved : String) :
 
 /-- A resume whose saved directory is gone runs in a nonempty `$HOME`. -/
 theorem resumeDir_home {dir : String} (set : dir ≠ "") (saved : String) :
-    resumeDir (some dir) saved false = some dir := by simp [resumeDir, set]
+    resumeDir (some dir) saved false = some dir := by simp [resumeDir, env, set]
 
 /-- A resume whose saved directory is gone, with HOME unset or empty, runs nowhere. -/
 theorem resumeDir_absent (saved : String) :
     resumeDir none saved false = none ∧ resumeDir (some "") saved false = none := by
-  simp [resumeDir]
+  simp [resumeDir, env]
 
 /-- Linger colors its output exactly when it goes to a terminal, NO_COLOR is unset or empty and
 TERM names a terminal other than `dumb`. -/
@@ -60,7 +62,7 @@ theorem withColor_iff (terminal : Bool) (noColor term : Option String) :
       terminal = true ∧
         (noColor = none ∨ noColor = some "") ∧
         ∃ name, term = some name ∧ name ≠ "" ∧ name ≠ "dumb" := by
-  cases noColor <;> cases term <;> simp [withColor, String.isEmpty_iff, and_assoc]
+  cases noColor <;> cases term <;> simp [withColor, env, String.isEmpty_iff, and_assoc]
 
 /-- A nonempty LINGER_SESSION names the session, unchanged. -/
 theorem inSession_set {name : String} (set : name ≠ "") : inSession (some name) = some name := by
@@ -84,9 +86,9 @@ theorem env_defaults (home flag : Option String) (shell dir saved : String) (nam
     resumeDir_home set saved, (resumeDir_absent saved).1, (resumeDir_absent saved).2⟩
 
 /-- The directories linger keeps its sessions in are their owner's alone (`user_alone`). -/
-theorem dirMode_eq : dirMode = 0o700 := rfl
+theorem dirMode_eq : env.dirMode = 0o700 := rfl
 
 /-- The files linger writes in those directories are their owner's alone (`user_alone`). -/
-theorem fileMode_eq : fileMode = 0o600 := rfl
+theorem fileMode_eq : env.fileMode = 0o600 := rfl
 
 end Linger.Os.Env
