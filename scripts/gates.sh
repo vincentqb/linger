@@ -1544,7 +1544,7 @@ for tie in \
   printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "session command bypassed the common exact target boundary: $tie"
 done
-# A command line reaches its operation only through its request (`op_meaning`): the session CLI
+# A command line reaches its operation only through its request (`cli_one_meaning`): the session CLI
 # parses it with `Api.parse`, which looks up its first word in the command table and reads the rest
 # as that row's `Op`'s request, `Api.perform` takes the transition `Api.plan` gives the request, and
 # the exit status is `Api.answer`'s; no pattern of its own names a command word, which would be a

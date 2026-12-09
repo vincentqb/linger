@@ -41,8 +41,8 @@ public section
 One function for each operation of the session model (`Commands.Op`), with typed arguments, the
 `Request`'s, and typed results: what the command found (`Found`), whose answer is the exit status,
 and what it shows, the listing's records or the bytes of a capture. `perform` is the one place a
-request reaches its operation, through the transition `plan` gives it (`op_meaning`); the command
-line parses its words into a request, performs it here and renders the reply
+request reaches its operation, through the transition `plan` gives it (`cli_one_meaning`); the
+command line parses its words into a request, performs it here and renders the reply
 (`Linger.App.Shell`).
 
 The API writes nothing to standard output or standard error (`scripts/gates.sh`): what a command
@@ -2141,7 +2141,7 @@ private def cmdView (env : Env) : View → IO Reply
       return { found := .refused }
   | .named porcelain names => cmdListNamed env porcelain names
 
-/-- **Perform a request**: take the transition `plan` gives it (`op_meaning`), in the namespace
+/-- **Perform a request**: take the transition `plan` gives it (`cli_one_meaning`), in the namespace
 `Env.dirs`, through the one command of its operation, and give back what it found and what it
 shows. This is the one place a request reaches its operation. A `deadline` on the monotonic
 clock bounds a wait, for a Lean caller, which cannot run `timeout(1)` around a call. An error the
@@ -2202,7 +2202,7 @@ def perform (env : Env) (request : Request) (deadline : Option Nat := none) : IO
           say env "serve-table needs its caller's peer, which the command line passes"
           return { found := .refused }
       | _, _ =>
-        -- `plan` gives each request its own operation's transition (`op_meaning`)
+        -- `plan` gives each request its own operation's transition (`cli_one_meaning`)
         return { found := .unknown }
     catch err =>
       say env err.toString

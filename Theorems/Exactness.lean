@@ -18,6 +18,7 @@ public import Linger.Target.WorldSpec
 public import Terminal.CoreCode.Render
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
+import all Linger.App.Proofs.Cli
 import all Linger.App.Proofs.Capture
 import all Linger.App.Proofs.Commands
 import all Linger.App.Proofs.Entry
@@ -87,109 +88,74 @@ namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
 
-theorem route_exact (args : List String) : App.Entry.route args = App.Entry.Route.of args :=
-  App.Entry.route_eq args
+theorem cli_one_meaning :
+    App.CliOneMeaning App.Entry.route App.Commands.table App.Commands.lookup App.Commands.helpLine
+      App.Commands.helpLines App.Commands.versionLine App.Api.parse App.Api.plan App.Api.answer
+      App.Api.Said.render Terminal.Mediation.versionNumber Session.Build.number :=
+  App.cli_one_meaning_holds
 
-theorem route_exact_rejects_selector :
-    ¬∀ (args : List String),
-        (fun (args : List String) => App.Entry.Route.session args) args =
-          App.Entry.Route.of args := by
+theorem cli_one_meaning_rejects_selector :
+    ¬App.CliOneMeaning (fun (args : List String) => App.Entry.Route.session args) App.Commands.table
+        App.Commands.lookup App.Commands.helpLine App.Commands.helpLines App.Commands.versionLine
+        App.Api.parse App.Api.plan App.Api.answer App.Api.Said.render
+        Terminal.Mediation.versionNumber Session.Build.number := by
   intro h
-  exact absurd (h ["attach"]) (by simp [App.Entry.Route.of])
+  -- a selector-less route would hand `attach` alone to the session CLI
+  have := congrFun h.1 ["attach"]
+  simp [App.Entry.Route.of] at this
 
-theorem op_meaning (args argv : List String) (request : App.Api.Request) (found : App.Api.Found) :
-    App.Entry.route args = .session argv →
-      App.Api.parse argv = some request →
-      (App.Commands.lookup (argv.headD "")).map (·.op) = some request.op ∧
-        App.Api.plan request = request.act ∧
-        (request.op.finds found = true → App.Api.answer found = found.answer) :=
-  -- the entry's route only says which words reach the session CLI
-  fun _ parsed =>
-  ⟨App.Api.parse_op parsed, App.Api.plan_act request, fun _ => App.Api.answer_eq found⟩
-
-theorem op_meaning_rejects_crossed :
-    ¬∀ (args argv : List String) (request : App.Api.Request) (found : App.Api.Found),
-        App.Entry.route args = .session argv →
-          App.Api.parse argv = some request →
-          (App.Commands.lookup (argv.headD "")).map (·.op) = some request.op ∧
-            App.Api.Request.crossed request = request.act ∧
-            (request.op.finds found = true → App.Api.answer found = found.answer) := by
+theorem cli_one_meaning_rejects_crossed :
+    ¬App.CliOneMeaning App.Entry.route App.Commands.table App.Commands.lookup App.Commands.helpLine
+        App.Commands.helpLines App.Commands.versionLine App.Api.parse App.Api.Request.crossed
+        App.Api.answer App.Api.Said.render Terminal.Mediation.versionNumber
+        Session.Build.number := by
   intro h
   -- `detach x` would take `kill`'s transition
-  have :=
-    (h ["detach", "x"] ["detach", "x"] (.detach "x") .done App.Api.route_detach
-        App.Api.parse_detach).2.1
+  have := congrFun h.2.2.1 (.detach "x")
   simp [App.Api.Request.crossed, App.Api.Request.act] at this
 
-theorem op_meaning_rejects_outside :
-    ¬∀ (args argv : List String) (request : App.Api.Request) (found : App.Api.Found),
-        App.Entry.route args = .session argv →
-          App.Api.parse argv = some request →
-          (App.Commands.lookup (argv.headD "")).map (·.op) = some request.op ∧
-            App.Api.plan request = request.act ∧
-            (request.op.finds found = true →
-              (fun (_ : App.Api.Found) => Os.Answer.timedOut) found = found.answer) := by
+theorem cli_one_meaning_rejects_outside :
+    ¬App.CliOneMeaning App.Entry.route App.Commands.table App.Commands.lookup App.Commands.helpLine
+        App.Commands.helpLines App.Commands.versionLine App.Api.parse App.Api.plan
+        (fun (_ : App.Api.Found) => Os.Answer.timedOut) App.Api.Said.render
+        Terminal.Mediation.versionNumber Session.Build.number := by
   intro h
-  -- a `detach` that did what was asked would answer that its time ran out
-  have :=
-    (h ["detach", "x"] ["detach", "x"] (.detach "x") .done App.Api.route_detach
-          App.Api.parse_detach).2.2
-      rfl
+  -- a command that did what was asked would answer that its time ran out
+  have := congrFun h.2.2.2.1 .done
   simp [App.Api.Found.answer] at this
 
-theorem said_rendered (said : App.Api.Said) :
-    App.Api.Said.render said =
-      (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text ++ "\n" := by
-  rfl
-
-theorem said_rendered_rejects_bare :
-    ¬∀ (said : App.Api.Said),
-        (fun (said : App.Api.Said) => said.text ++ "\n") said =
-          (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text ++ "\n" := by
+theorem cli_one_meaning_rejects_bare :
+    ¬App.CliOneMeaning App.Entry.route App.Commands.table App.Commands.lookup App.Commands.helpLine
+        App.Commands.helpLines App.Commands.versionLine App.Api.parse App.Api.plan App.Api.answer
+        (fun (said : App.Api.Said) => said.text ++ "\n") Terminal.Mediation.versionNumber
+        Session.Build.number := by
   intro h
-  have := h { text := "" }
+  have := h.2.2.2.2.1 { text := "" }
   simp at this
 
-theorem commands_minimal :
-    (∀ op : App.Commands.Op,
-        ∃ word,
-          (App.Commands.lookup word).map (·.op) = some op ∧
-            ∀ other, (App.Commands.lookup other).map (·.op) = some op → other = word) ∧
-      App.Commands.table.map (·.op) = App.Commands.Op.all ∧
-      App.Commands.helpLines = App.Commands.table.map App.Commands.helpLine ∧
-      ∀ command ∈ App.Commands.table,
-        App.Commands.lookup command.word = some command ∧
-          ∃ rest, App.Commands.helpLine command = command.word ++ " " ++ rest :=
-  ⟨App.Commands.one_spelling, App.Commands.table_ops, App.Commands.helpLines_eq,
-    fun command member =>
-    ⟨App.Commands.lookup_word command member, App.Commands.helpLine_word command⟩⟩
-
-theorem commands_minimal_rejects_aliased :
-    ¬((∀ op : App.Commands.Op,
-          ∃ word,
-            ((fun (word : String) => App.Commands.aliased.find? fun command => command.word == word)
-                      word).map
-                  (·.op) =
-                some op ∧
-              ∀ other,
-                ((fun (word : String) =>
-                            App.Commands.aliased.find? fun command => command.word == word)
-                          other).map
-                      (·.op) =
-                    some op →
-                  other = word) ∧
-        App.Commands.table.map (·.op) = App.Commands.Op.all ∧
-        App.Commands.helpLines = App.Commands.table.map App.Commands.helpLine ∧
-        ∀ command ∈ App.Commands.table,
-          (fun (word : String) => App.Commands.aliased.find? fun command => command.word == word)
-                command.word =
-              some command ∧
-            ∃ rest, App.Commands.helpLine command = command.word ++ " " ++ rest) := by
+theorem cli_one_meaning_rejects_aliased :
+    ¬App.CliOneMeaning App.Entry.route App.Commands.table
+        (fun (word : String) => App.Commands.aliased.find? fun command => command.word == word)
+        App.Commands.helpLine App.Commands.helpLines App.Commands.versionLine App.Api.parse
+        App.Api.plan App.Api.answer App.Api.Said.render Terminal.Mediation.versionNumber
+        Session.Build.number := by
   intro h
-  obtain ⟨word, _, unique⟩ := h.1 .attach
+  obtain ⟨word, _, unique⟩ := h.2.2.2.2.2.1 .attach
   have long : "attach" = word := unique "attach" (by decide)
   have short : "a" = word := unique "a" (by decide)
   exact absurd (long.trans short.symm) (by decide)
+
+theorem cli_one_meaning_rejects_hardcoded :
+    ¬App.CliOneMeaning App.Entry.route App.Commands.table App.Commands.lookup App.Commands.helpLine
+        App.Commands.helpLines
+        ("linger " ++ Terminal.Mediation.versionNumber ++ " build " ++ toString (241 : Nat) ++
+          " serve " ++
+          App.Serve.protocolVersion)
+        App.Api.parse App.Api.plan App.Api.answer App.Api.Said.render
+        Terminal.Mediation.versionNumber Session.Build.number := by
+  intro h
+  -- a line that writes its build by hand names build 241, which this binary is not
+  exact App.Commands.hardcoded_ne h.2.2.2.2.2.2.2.2.2
 
 theorem serve_renders_api (call : App.Serve.Call) (request : App.Api.Request) (bytes : List UInt8)
     (found : App.Api.Found) (shows : App.Serve.Shows) :

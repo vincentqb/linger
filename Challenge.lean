@@ -1405,97 +1405,62 @@ theorem chooser_explicit_rejects_short :
         Selector.Picker.matchCount (fun (_ : List String) => (1, [("a", 0)])) := by
   sorry
 
-theorem route_exact (args : List String) : App.Entry.route args = App.Entry.Route.of args := by
+theorem cli_one_meaning :
+    App.CliOneMeaning App.Entry.route App.Commands.table App.Commands.lookup App.Commands.helpLine
+      App.Commands.helpLines App.Commands.versionLine App.Api.parse App.Api.plan App.Api.answer
+      App.Api.Said.render Terminal.Mediation.versionNumber Session.Build.number := by
   sorry
 
-@[kills route_exact]
-theorem route_exact_rejects_selector :
-    ¬∀ (args : List String),
-        (fun (args : List String) => App.Entry.Route.session args) args =
-          App.Entry.Route.of args := by
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_selector :
+    ¬App.CliOneMeaning (fun (args : List String) => App.Entry.Route.session args) App.Commands.table
+        App.Commands.lookup App.Commands.helpLine App.Commands.helpLines App.Commands.versionLine
+        App.Api.parse App.Api.plan App.Api.answer App.Api.Said.render
+        Terminal.Mediation.versionNumber Session.Build.number := by
   sorry
 
-theorem op_meaning (args argv : List String) (request : Api.Request) (found : Api.Found) :
-    App.Entry.route args = .session argv →
-      App.Api.parse argv = some request →
-      (App.Commands.lookup (argv.headD "")).map (·.op) = some request.op ∧
-        App.Api.plan request = request.act ∧
-        (request.op.finds found = true → App.Api.answer found = found.answer) := by
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_crossed :
+    ¬App.CliOneMeaning App.Entry.route App.Commands.table App.Commands.lookup App.Commands.helpLine
+        App.Commands.helpLines App.Commands.versionLine App.Api.parse App.Api.Request.crossed
+        App.Api.answer App.Api.Said.render Terminal.Mediation.versionNumber
+        Session.Build.number := by
   sorry
 
-@[kills op_meaning]
-theorem op_meaning_rejects_crossed :
-    ¬∀ (args argv : List String) (request : Api.Request) (found : Api.Found),
-        App.Entry.route args = .session argv →
-          App.Api.parse argv = some request →
-          (App.Commands.lookup (argv.headD "")).map (·.op) = some request.op ∧
-            Api.Request.crossed request = request.act ∧
-            (request.op.finds found = true → App.Api.answer found = found.answer) := by
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_outside :
+    ¬App.CliOneMeaning App.Entry.route App.Commands.table App.Commands.lookup App.Commands.helpLine
+        App.Commands.helpLines App.Commands.versionLine App.Api.parse App.Api.plan
+        (fun (_ : App.Api.Found) => Os.Answer.timedOut) App.Api.Said.render
+        Terminal.Mediation.versionNumber Session.Build.number := by
   sorry
 
-@[kills op_meaning]
-theorem op_meaning_rejects_outside :
-    ¬∀ (args argv : List String) (request : Api.Request) (found : Api.Found),
-        App.Entry.route args = .session argv →
-          App.Api.parse argv = some request →
-          (App.Commands.lookup (argv.headD "")).map (·.op) = some request.op ∧
-            App.Api.plan request = request.act ∧
-            (request.op.finds found = true →
-              (fun (_ : Api.Found) => Os.Answer.timedOut) found = found.answer) := by
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_bare :
+    ¬App.CliOneMeaning App.Entry.route App.Commands.table App.Commands.lookup App.Commands.helpLine
+        App.Commands.helpLines App.Commands.versionLine App.Api.parse App.Api.plan App.Api.answer
+        (fun (said : App.Api.Said) => said.text ++ "\n") Terminal.Mediation.versionNumber
+        Session.Build.number := by
   sorry
 
-@[witness op_meaning]
-theorem op_meaning_applies :
-    ∃ (args : List String) (argv : List String) (request : App.Api.Request) (_ : App.Api.Found) (_ :
-      App.Entry.route args = App.Entry.Route.session argv), App.Api.parse argv = some request := by
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_aliased :
+    ¬App.CliOneMeaning App.Entry.route App.Commands.table
+        (fun (word : String) => App.Commands.aliased.find? fun command => command.word == word)
+        App.Commands.helpLine App.Commands.helpLines App.Commands.versionLine App.Api.parse
+        App.Api.plan App.Api.answer App.Api.Said.render Terminal.Mediation.versionNumber
+        Session.Build.number := by
   sorry
 
-theorem said_rendered (said : Api.Said) :
-    App.Api.Said.render said =
-      (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text ++ "\n" := by
-  sorry
-
-@[kills said_rendered]
-theorem said_rendered_rejects_bare :
-    ¬∀ (said : Api.Said),
-        (fun (said : Api.Said) => said.text ++ "\n") said =
-          (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text ++ "\n" := by
-  sorry
-
-theorem commands_minimal :
-    (∀ op : App.Commands.Op,
-        ∃ word,
-          (App.Commands.lookup word).map (·.op) = some op ∧
-            ∀ other, (App.Commands.lookup other).map (·.op) = some op → other = word) ∧
-      App.Commands.table.map (·.op) = App.Commands.Op.all ∧
-      App.Commands.helpLines = App.Commands.table.map App.Commands.helpLine ∧
-      ∀ command ∈ App.Commands.table,
-        App.Commands.lookup command.word = some command ∧
-          ∃ rest, App.Commands.helpLine command = command.word ++ " " ++ rest := by
-  sorry
-
-@[kills commands_minimal]
-theorem commands_minimal_rejects_aliased :
-    ¬((∀ op : App.Commands.Op,
-          ∃ word,
-            ((fun (word : String) => App.Commands.aliased.find? fun command => command.word == word)
-                      word).map
-                  (·.op) =
-                some op ∧
-              ∀ other,
-                ((fun (word : String) =>
-                            App.Commands.aliased.find? fun command => command.word == word)
-                          other).map
-                      (·.op) =
-                    some op →
-                  other = word) ∧
-        App.Commands.table.map (·.op) = App.Commands.Op.all ∧
-        App.Commands.helpLines = App.Commands.table.map App.Commands.helpLine ∧
-        ∀ command ∈ App.Commands.table,
-          (fun (word : String) => App.Commands.aliased.find? fun command => command.word == word)
-                command.word =
-              some command ∧
-            ∃ rest, App.Commands.helpLine command = command.word ++ " " ++ rest) := by
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_hardcoded :
+    ¬App.CliOneMeaning App.Entry.route App.Commands.table App.Commands.lookup App.Commands.helpLine
+        App.Commands.helpLines
+        ("linger " ++ Terminal.Mediation.versionNumber ++ " build " ++ toString (241 : Nat) ++
+          " serve " ++
+          App.Serve.protocolVersion)
+        App.Api.parse App.Api.plan App.Api.answer App.Api.Said.render
+        Terminal.Mediation.versionNumber Session.Build.number := by
   sorry
 
 theorem serve_renders_api (call : Serve.Call) (request : Api.Request) (bytes : List UInt8)

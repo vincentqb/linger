@@ -3803,6 +3803,50 @@ def anyMode (_ : Session.Mode) (b : Nat) (fields : List (String × String)) : Pl
 
 end Linger.App.Handover
 
+namespace Linger.App
+
+/-! ## What the command line means -/
+
+/-- **The command line means one thing**, given where a command line goes, the command table, the
+command a word names, a command's line in help, help's lines, the version line, the request a
+session command line makes, the transition a request takes, the answer to what a command found,
+what the command line writes for what a command says, linger's version and this binary's build:
+every command line goes where `Entry.Route.of` says; the request of a command line that reaches
+the session CLI is its first word's operation; a request takes its operation's transition
+(`Api.Request.act`); a command answers what is true of what it found (`Api.Found.answer`); what a
+command says is `linger: ` and the text on a line of its own, which starts a line on a terminal it
+has just handed back; each operation has one word, and no other word names it; the table lists
+each operation once, in order; help lists each command's line, in table order; each word of the
+table names its own command, and its line begins with it and a space; and the version line names
+linger's version, this build and the protocol version `serve` speaks. -/
+@[expose, reducible]
+def CliOneMeaning (route : List String → Entry.Route) (table : List Commands.Command)
+    (lookup : String → Option Commands.Command) (helpLine : Commands.Command → String)
+    (helpLines : List String) (versionLine : String) (parse : List String → Option Api.Request)
+    (plan : Api.Request → Api.Act) (answer : Api.Found → Os.Answer) (render : Api.Said → String)
+    (versionNumber : String) (build : Nat) : Prop :=
+  route = Entry.Route.of ∧
+    (∀ args argv request,
+      Entry.Route.of args = .session argv →
+        parse argv = some request → (lookup (argv.headD "")).map (·.op) = some request.op) ∧
+    plan = Api.Request.act ∧
+    answer = Api.Found.answer ∧
+    (∀ said : Api.Said,
+      render said = (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text ++ "\n") ∧
+    (∀ op : Commands.Op,
+      ∃ word,
+        (lookup word).map (·.op) = some op ∧
+          ∀ other, (lookup other).map (·.op) = some op → other = word) ∧
+    table.map (·.op) = Commands.Op.all ∧
+    helpLines = table.map helpLine ∧
+    (∀ command ∈ table,
+      lookup command.word = some command ∧ ∃ rest, helpLine command = command.word ++ " " ++ rest) ∧
+    versionLine =
+      "linger " ++ versionNumber ++ " build " ++ toString build ++ " serve " ++
+        Serve.protocolVersion
+
+end Linger.App
+
 namespace Linger.App.Signals
 
 /-- The status a program that could not start gives, as a shell or `env -C` reports it: 125 when

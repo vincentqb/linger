@@ -15,7 +15,7 @@ row `Commands.lookup` finds, and `parse` reads the words after it as that operat
 `Request`, or as no request, a usage error; `plan` gives the transition the request takes, the
 message it sends each session's daemon or the pure step it runs, which the command line's shell
 and the Lean API execute and no other path does; and `answer` gives what the command exits with,
-from what it found (`op_meaning`). -/
+from what it found (`cli_one_meaning`). -/
 
 namespace Linger.App.Api
 
@@ -126,7 +126,7 @@ def complaint : Commands.Op → List String → Option String
   | _, _ => none
 
 /-- The transition a request takes: what its operation means, `Request.act`, the one definition
-of it (`op_meaning`). -/
+of it (`cli_one_meaning`). -/
 def plan (request : Request) : Act := request.act
 
 /-- What a command answers, whose code is its exit status, for what it found: the answer true of

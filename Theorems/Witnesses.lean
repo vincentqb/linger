@@ -1,7 +1,5 @@
 module
 
-public import Linger.App.CoreCode.Api
-public import Linger.App.CoreCode.Entry
 public import Linger.App.CoreCode.Serve
 public import Linger.App.CoreCode.Codec
 public import Linger.Session.CoreCode
@@ -112,11 +110,6 @@ theorem input_unrecorded_applies :
       ∀ (ev : Session.Event), ev ∈ evs → Session.Framed Session.Wire.encode ev),
       Session.Typed Session.Wire.encode evs evs' :=
   ⟨.boot (Vt.Vt.init 1 1) [] [], [], [], by simp, .nil⟩
-
-theorem op_meaning_applies :
-    ∃ (args : List String) (argv : List String) (request : App.Api.Request) (_ : App.Api.Found) (_ :
-      App.Entry.route args = App.Entry.Route.session argv), App.Api.parse argv = some request :=
-  ⟨["detach", "x"], ["detach", "x"], .detach "x", .done, App.Api.route_detach, App.Api.parse_detach⟩
 
 theorem serve_refuses_unread_applies :
     ∃ (_ : App.Serve.State) (read : Except ExactJSON.ReadError ExactJSON.Value),
