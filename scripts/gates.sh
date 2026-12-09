@@ -1821,7 +1821,7 @@ done
 # A name's end record and a session's checkpoint, a daemon's or an imported one, are replaced
 # whole and durably (`Os.Shell.replaceFile`): a temporary sibling made private, written and
 # flushed, renamed over the file, and the directory flushed, the protocol the world claims
-# `Record.Kept` (`record_answer`, `formats_round_trip`) and `Disk.Durable`
+# `Record.Kept` (`formats_round_trip`, `answers_true`) and `Disk.Durable`
 # (`crash_costs_last_save`) take the file system to honor. The agent suite reads records after their sessions end, the resume suite reads both
 # after a daemon killed while it saves, and the interop suite reads an imported checkpoint.
 record_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Record.lean)"

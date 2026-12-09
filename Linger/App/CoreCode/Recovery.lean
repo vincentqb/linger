@@ -22,7 +22,7 @@ An attach to a saved session whose end record says its program ended shows its r
 attaches, typist or watcher: its last screen, then how its program ended, and then discards it,
 since it has been seen. Any other saved session, one a signal to its daemon saved or one whose
 daemon ended without saying how its program ended, an attach resumes, or a watcher views
-(`visit_result`). -/
+(`answers_true`). -/
 
 namespace Linger.App.Recovery
 

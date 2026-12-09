@@ -1760,29 +1760,6 @@ theorem adopt_exclusive_rejects_overwrite :
           else some (Import.Resurrect.checkpoint pane contents) := by
   sorry
 
-theorem dismissal_happened (afterSave : List UInt8 → Option (List UInt8))
-    (kept : Record.Kept afterSave) (deadline heldSince : Option Nat) (now : Nat) :
-    Record.answer (afterSave (Record.encode Import.Resurrect.dismissal)) = some .dismissed ∧
-      Wait.Next.told
-          (Wait.decide deadline heldSince now
-            (.recorded (Record.answer (afterSave (Record.encode Import.Resurrect.dismissal))))) =
-        some .notFound := by
-  sorry
-
-@[kills dismissal_happened]
-theorem dismissal_happened_rejects_hangup :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          ∀ (deadline heldSince : Option Nat) (now : Nat),
-            Record.answer (afterSave (Record.encode (Record.ended (.signaled 1)))) =
-                some .dismissed ∧
-              Wait.Next.told
-                  (Wait.decide deadline heldSince now
-                    (.recorded
-                      (Record.answer (afterSave (Record.encode (Record.ended (.signaled 1))))))) =
-                some .notFound := by
-  sorry
-
 theorem names_round_trip (s name : String) :
     (Name.accept s = some name ↔ name = s ∧ Name.Accepted s) ∧
       (Name.Usable name →
@@ -2451,195 +2428,101 @@ theorem stops_exactly_rejects_pid :
                       [] := by
   sorry
 
-theorem visit_result (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave)
-    (readOnly : Bool) (o : Outcome) (n : UInt8) (seen : Option Seen) :
-    App.Recovery.visit readOnly (afterSave (Record.encode (.ended o))) =
-        [.show, .tell o, .discard] ∧
-      App.Recovery.visit readOnly (afterSave (Record.encode (.saved n))) =
-        (if readOnly then [.show] else [.resume]) ∧
-      App.Recovery.visit readOnly (afterSave (Record.encode (.running seen))) =
-        (if readOnly then [.show] else [.resume]) ∧
-      App.Recovery.visit readOnly none = (if readOnly then [.show] else [.resume]) := by
+theorem answers_true (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave) :
+    App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal Wait.decide
+      Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
+      Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
-@[kills visit_result]
-theorem visit_result_rejects_resume :
+@[kills answers_true]
+theorem answers_true_rejects_hangup :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          ∀ (readOnly : Bool) (o : Outcome) (n : UInt8) (seen : Option Seen),
+          App.AnswersTrue Record.encode Record.answer (Record.ended (.signaled 1)) Wait.decide
+            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
+            Session.outcomeFields Session.endingFields afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_resume :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal Wait.decide
+            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide
             (fun (readOnly : Bool) (_ : Option (List UInt8)) =>
-                    if readOnly then [App.Visit.Step.show] else [App.Visit.Step.resume])
-                  readOnly (afterSave (Record.encode (.ended o))) =
-                [.show, .tell o, .discard] ∧
-              (fun (readOnly : Bool) (_ : Option (List UInt8)) =>
-                    if readOnly then [App.Visit.Step.show] else [App.Visit.Step.resume])
-                  readOnly (afterSave (Record.encode (.saved n))) =
-                (if readOnly then [.show] else [.resume]) ∧
-              (fun (readOnly : Bool) (_ : Option (List UInt8)) =>
-                    if readOnly then [App.Visit.Step.show] else [App.Visit.Step.resume])
-                  readOnly (afterSave (Record.encode (.running seen))) =
-                (if readOnly then [.show] else [.resume]) ∧
-              (fun (readOnly : Bool) (_ : Option (List UInt8)) =>
-                    if readOnly then [App.Visit.Step.show] else [App.Visit.Step.resume])
-                  readOnly none =
-                (if readOnly then [.show] else [.resume]) := by
+              if readOnly then [App.Visit.Step.show] else [App.Visit.Step.resume])
+            Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
-theorem record_answer (afterSave : List UInt8 → Option (List UInt8))
-    (kept : Record.Kept afterSave) : Record.ReadsBack Record.encode Record.answer afterSave := by
-  sorry
-
-@[kills record_answer]
-theorem record_answer_rejects_unknown :
+@[kills answers_true]
+theorem answers_true_rejects_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Record.ReadsBack Record.encode
-            (fun (_ : Option (List UInt8)) => some (Ending.program .unknown)) afterSave := by
-  sorry
-
-@[kills record_answer]
-theorem record_answer_rejects_running :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Record.ReadsBack (fun (_ : Record) => Record.encode (.running none)) Record.answer
+          App.AnswersTrue Record.encode
+            (fun (_ : Option (List UInt8)) => some (Ending.program .unknown))
+            Import.Resurrect.dismissal Wait.decide Wait.heldNameMs Session.drainTimeoutMs
+            Session.ending Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields
             afterSave := by
   sorry
 
-theorem wait_ending (deadline heldSince : Option Nat) (now : Nat) (e : Ending) :
-    Wait.decide deadline heldSince now (.ended e) = .answer (.ended e) ∧
-      Wait.decide deadline heldSince now (.recorded (some e)) = .answer (.ended e) := by
+@[kills answers_true]
+theorem answers_true_rejects_running :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue (fun (_ : Record) => Record.encode (.running none)) Record.answer
+            Import.Resurrect.dismissal Wait.decide Wait.heldNameMs Session.drainTimeoutMs
+            Session.ending Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields
+            afterSave := by
   sorry
 
-@[kills wait_ending]
-theorem wait_ending_rejects_failed :
-    ¬∀ (deadline heldSince : Option Nat) (now : Nat) (e : Ending),
-        (fun (_ _ : Option Nat) (_ : Nat) (_ : Wait.Heard) => Wait.Next.answer .unknown) deadline
-              heldSince now (.ended e) =
-            .answer (.ended e) ∧
-          (fun (_ _ : Option Nat) (_ : Nat) (_ : Wait.Heard) => Wait.Next.answer .unknown) deadline
-              heldSince now (.recorded (some e)) =
-            .answer (.ended e) := by
-  sorry
-
-theorem wait_held (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard) :
-    (Wait.Next.told (Wait.decide deadline heldSince now heard) = some .failed ↔
-        heard = .ended (.program .unknown) ∨
-          heard = .recorded (some (.program .unknown)) ∨
-          heard = .held ∧ ∃ since, heldSince = some since ∧ since + Wait.heldNameMs ≤ now) ∧
-      (heard = .held →
-        (∀ due, deadline = some due → now < due) →
-        (∀ since, heldSince = some since → now < since + Wait.heldNameMs) →
-        Wait.decide deadline heldSince now heard = .again (some (heldSince.getD now))) ∧
-      (heard = .held →
-        ∀ since,
-          heldSince = some since →
-            now < since + (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) →
-            Wait.Next.told (Wait.decide deadline heldSince now heard) ≠ some .failed) := by
-  sorry
-
-@[kills wait_held]
-theorem wait_held_rejects_eager :
-    ¬∀ (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard),
-        (Wait.Next.told
-                ((fun (_ _ : Option Nat) (_ : Nat) (_ : Wait.Heard) => Wait.Next.answer .unknown)
-                  deadline heldSince now heard) =
-              some .failed ↔
-            heard = .ended (.program .unknown) ∨
-              heard = .recorded (some (.program .unknown)) ∨
-              heard = .held ∧ ∃ since, heldSince = some since ∧ since + Wait.heldNameMs ≤ now) ∧
-          (heard = .held →
-            (∀ due, deadline = some due → now < due) →
-            (∀ since, heldSince = some since → now < since + Wait.heldNameMs) →
+@[kills answers_true]
+theorem answers_true_rejects_failed :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal
             (fun (_ _ : Option Nat) (_ : Nat) (_ : Wait.Heard) => Wait.Next.answer .unknown)
-                deadline heldSince now heard =
-              .again (some (heldSince.getD now))) ∧
-          (heard = .held →
-            ∀ since,
-              heldSince = some since →
-                now < since + (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) →
-                Wait.Next.told
-                    ((fun (_ _ : Option Nat) (_ : Nat) (_ : Wait.Heard) =>
-                        Wait.Next.answer .unknown)
-                      deadline heldSince now heard) ≠
-                  some .failed) := by
+            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
+            Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
-@[kills wait_held]
-theorem wait_held_rejects_drain :
-    ¬∀ (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard),
-        (Wait.Next.told (Wait.decide deadline heldSince now heard) = some .failed ↔
-            heard = .ended (.program .unknown) ∨
-              heard = .recorded (some (.program .unknown)) ∨
-              heard = .held ∧
-                ∃ since, heldSince = some since ∧ since + Session.drainTimeoutMs ≤ now) ∧
-          (heard = .held →
-            (∀ due, deadline = some due → now < due) →
-            (∀ since, heldSince = some since → now < since + Session.drainTimeoutMs) →
-            Wait.decide deadline heldSince now heard = .again (some (heldSince.getD now))) ∧
-          (heard = .held →
-            ∀ since,
-              heldSince = some since →
-                now < since + (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) →
-                Wait.Next.told (Wait.decide deadline heldSince now heard) ≠ some .failed) := by
+@[kills answers_true]
+theorem answers_true_rejects_drain :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal Wait.decide
+            Session.drainTimeoutMs Session.drainTimeoutMs Session.ending Kill.decide
+            App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
-theorem kill_answers (taken now : Nat) (heard : Kill.Heard) :
-    (Kill.Next.told (Kill.decide taken now heard) = some .done ↔ heard = .free ∨ heard = .newer) ∧
-      (Kill.Next.told (Kill.decide taken now heard) = some .notDone ↔
-        heard = .asked ∧ taken + Wait.heldNameMs ≤ now) ∧
-      (Kill.Next.told (Kill.decide taken now heard) = some .failed ↔
-        heard = .held ∧ taken + Wait.heldNameMs ≤ now) ∧
-      (Kill.Next.told (Kill.decide taken now heard) = none ↔
-        (heard = .asked ∨ heard = .held) ∧ now < taken + Wait.heldNameMs) ∧
-      (now < taken + (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) →
-        Kill.Next.told (Kill.decide taken now heard) = some .done ∨
-          Kill.Next.told (Kill.decide taken now heard) = none) := by
+@[kills answers_true]
+theorem answers_true_rejects_lock :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal Wait.decide
+            Wait.heldNameMs Session.drainTimeoutMs Session.ending (Kill.byLock Wait.heldNameMs)
+            App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   sorry
 
-@[kills kill_answers]
-theorem kill_answers_rejects_lock :
-    ¬∀ (taken now : Nat) (heard : Kill.Heard),
-        (Kill.Next.told (Kill.byLock Wait.heldNameMs taken now heard) = some .done ↔
-            heard = .free ∨ heard = .newer) ∧
-          (Kill.Next.told (Kill.byLock Wait.heldNameMs taken now heard) = some .notDone ↔
-            heard = .asked ∧ taken + Wait.heldNameMs ≤ now) ∧
-          (Kill.Next.told (Kill.byLock Wait.heldNameMs taken now heard) = some .failed ↔
-            heard = .held ∧ taken + Wait.heldNameMs ≤ now) ∧
-          (Kill.Next.told (Kill.byLock Wait.heldNameMs taken now heard) = none ↔
-            (heard = .asked ∨ heard = .held) ∧ now < taken + Wait.heldNameMs) ∧
-          (now < taken + (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) →
-            Kill.Next.told (Kill.byLock Wait.heldNameMs taken now heard) = some .done ∨
-              Kill.Next.told (Kill.byLock Wait.heldNameMs taken now heard) = none) := by
+@[kills answers_true]
+theorem answers_true_rejects_saved_unknown :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal Wait.decide
+            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
+            Session.outcomeFields
+            (fun (e : Ending) =>
+              Session.endingFields (if e = .saved 15 then .program .unknown else e))
+            afterSave := by
   sorry
 
-theorem endingFields_injective :
-    (∀ o, Session.endingFields (.program o) = Session.outcomeFields o) ∧
-      ∀ e₁ e₂, Session.endingFields e₁ = Session.endingFields e₂ → e₁ = e₂ := by
-  sorry
-
-@[kills endingFields_injective]
-theorem endingFields_injective_rejects_unknown :
-    ¬((∀ o,
-          (fun (e : Ending) =>
-                Session.endingFields (if e = .saved 15 then .program .unknown else e))
-              (.program o) =
-            Session.outcomeFields o) ∧
-        ∀ e₁ e₂,
-          (fun (e : Ending) =>
-                  Session.endingFields (if e = .saved 15 then .program .unknown else e))
-                e₁ =
-              (fun (e : Ending) =>
-                  Session.endingFields (if e = .saved 15 then .program .unknown else e))
-                e₂ →
-            e₁ = e₂) := by
-  sorry
-
-@[kills endingFields_injective]
-theorem endingFields_injective_rejects_silence :
-    ¬((∀ o,
-          Session.endingFields (.program o) =
-            (fun (_ : Outcome) => ([] : List (String × String))) o) ∧
-        ∀ e₁ e₂, Session.endingFields e₁ = Session.endingFields e₂ → e₁ = e₂) := by
+@[kills answers_true]
+theorem answers_true_rejects_silence :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal Wait.decide
+            Wait.heldNameMs Session.drainTimeoutMs Session.ending Kill.decide App.Recovery.visit
+            (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields
+            afterSave := by
   sorry
 
 theorem daemon_performs_model {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}

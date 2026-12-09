@@ -3625,6 +3625,76 @@ def CrashCostsLastSave {V S P : Type}
                           (ev :: post)).1
                       (.tick now)).2
 
+/-! ## What linger says of an ending -/
+
+/-- **What linger says of an ending is what happened**, given how linger writes a name's end
+record (`encode`) and reads the file at its path (`answer`), the record a dismissal leaves
+(`dismissal`), how `wait` decides after a look (`wait`) and how long it lets a name stay held with
+no daemon answering (`patience`), how long a daemon drains its connections as its session ends
+(`drainMs`) and the signals its ending sends (`ending`), how `kill` decides after a look (`kill`),
+what a visit does with the bytes at a name's record path (`visit`), and the fields `info` and `ls`
+show of a program's outcome (`outcomeFields`) and of an ending (`endingFields`), where `afterSave`
+is what a reader finds once linger saved a record, as `Session.Record.Kept` speaks of it: a
+dismissal's record reads back as one, and a wait that reads it answers that no session has the
+name; a wait answers an ending it hears or reads as that ending, fails exactly on an ending linger
+did not see or on a name held with no daemon answering for `patience`, looks again on a held name
+while it may, and never fails while the whole stop sequence could still be ending; a kill answers
+done exactly when the session it asked gave the name up, not done or failed only once `patience`
+passed since its request was taken, looks again until then, and answers nothing else while the
+stop sequence could still be ending; a visit shows, tells and discards an ended session's record,
+and resumes, or shows when read-only, a saved or running session, or a name with no record; and
+the fields of a program's ending are its outcome's, distinct endings showing distinct fields. -/
+@[expose, reducible]
+def AnswersTrue (encode : Session.Record → List UInt8)
+    (answer : Option (List UInt8) → Option Session.Ending) (dismissal : Session.Record)
+    (wait : Option Nat → Option Nat → Nat → Wait.Heard → Wait.Next) (patience drainMs : Nat)
+    (ending : List Session.Stop.Send) (kill : Nat → Nat → Kill.Heard → Kill.Next)
+    (visit : Bool → Option (List UInt8) → List Visit.Step)
+    (outcomeFields : Session.Outcome → List (String × String))
+    (endingFields : Session.Ending → List (String × String))
+    (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
+  (∀ (deadline heldSince : Option Nat) (now : Nat),
+      answer (afterSave (encode dismissal)) = some .dismissed ∧
+        Wait.Next.told
+            (wait deadline heldSince now (.recorded (answer (afterSave (encode dismissal))))) =
+          some .notFound) ∧
+    (∀ (readOnly : Bool) (o : Session.Outcome) (n : UInt8) (seen : Option Session.Seen),
+      visit readOnly (afterSave (encode (.ended o))) = [.show, .tell o, .discard] ∧
+        visit readOnly (afterSave (encode (.saved n))) = (if readOnly then [.show] else [.resume]) ∧
+        visit readOnly (afterSave (encode (.running seen))) =
+          (if readOnly then [.show] else [.resume]) ∧
+        visit readOnly none = (if readOnly then [.show] else [.resume])) ∧
+    (∀ (deadline heldSince : Option Nat) (now : Nat) (e : Session.Ending),
+      wait deadline heldSince now (.ended e) = .answer (.ended e) ∧
+        wait deadline heldSince now (.recorded (some e)) = .answer (.ended e)) ∧
+    (∀ (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard),
+      (Wait.Next.told (wait deadline heldSince now heard) = some .failed ↔
+          heard = .ended (.program .unknown) ∨
+            heard = .recorded (some (.program .unknown)) ∨
+            heard = .held ∧ ∃ since, heldSince = some since ∧ since + patience ≤ now) ∧
+        (heard = .held →
+          (∀ due, deadline = some due → now < due) →
+          (∀ since, heldSince = some since → now < since + patience) →
+          wait deadline heldSince now heard = .again (some (heldSince.getD now))) ∧
+        (heard = .held →
+          ∀ since,
+            heldSince = some since →
+              now < since + (drainMs + (ending.map (·.wait)).sum) →
+              Wait.Next.told (wait deadline heldSince now heard) ≠ some .failed)) ∧
+    (∀ (taken now : Nat) (heard : Kill.Heard),
+      (Kill.Next.told (kill taken now heard) = some .done ↔ heard = .free ∨ heard = .newer) ∧
+        (Kill.Next.told (kill taken now heard) = some .notDone ↔
+          heard = .asked ∧ taken + patience ≤ now) ∧
+        (Kill.Next.told (kill taken now heard) = some .failed ↔
+          heard = .held ∧ taken + patience ≤ now) ∧
+        (Kill.Next.told (kill taken now heard) = none ↔
+          (heard = .asked ∨ heard = .held) ∧ now < taken + patience) ∧
+        (now < taken + (drainMs + (ending.map (·.wait)).sum) →
+          Kill.Next.told (kill taken now heard) = some .done ∨
+            Kill.Next.told (kill taken now heard) = none)) ∧
+    (∀ o, endingFields (.program o) = outcomeFields o) ∧
+    ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂
+
 /-! ## What linger bounds -/
 
 /-- **What linger bounds**, given how a session boots, loads a handoff and steps, its

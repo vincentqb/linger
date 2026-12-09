@@ -5,12 +5,10 @@ public import Linger.App.CoreCode.Commands
 public import Linger.App.CoreCode.Entry
 public import Linger.App.CoreCode.Serve
 public import Linger.App.CoreCode.Codec
-public import Linger.App.CoreCode.Wait
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Os.CoreCode.Answer
 public import Linger.Session.CoreCode.Names
 public import Linger.Session.CoreSpec
-public import Linger.Session.WorldSpec
 public import Linger.Target.CoreCode.Name
 public import Linger.Target.CoreCode.Remote
 public import Linger.Target.CoreSpec
@@ -62,7 +60,6 @@ import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Start
 import all Linger.Session.Proofs.Wire
-public import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Wire
 public import Linger.Session.CoreCode.Start
 public import Linger.Session.CoreCode.Build
@@ -653,36 +650,6 @@ theorem adopt_exclusive_rejects_overwrite :
   intro h
   have := h ⟨["a"], [], [], [], [], []⟩ { name := "a", dir := "", line := 0 } none
   simp [Session.Records.holds] at this
-
-theorem dismissal_happened (afterSave : List UInt8 → Option (List UInt8))
-    (kept : Record.Kept afterSave) (deadline heldSince : Option Nat) (now : Nat) :
-    Record.answer (afterSave (Record.encode Import.Resurrect.dismissal)) = some .dismissed ∧
-      App.Wait.Next.told
-          (App.Wait.decide deadline heldSince now
-            (.recorded (Record.answer (afterSave (Record.encode Import.Resurrect.dismissal))))) =
-        some .notFound := by
-  have read :
-    Record.answer (afterSave (Record.encode Import.Resurrect.dismissal)) = some .dismissed := by
-    rw [kept]; rfl
-  exact
-    ⟨read, by
-      rw [read]; rfl⟩
-
-theorem dismissal_happened_rejects_hangup :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          ∀ (deadline heldSince : Option Nat) (now : Nat),
-            Record.answer (afterSave (Record.encode (Record.ended (.signaled 1)))) =
-                some .dismissed ∧
-              App.Wait.Next.told
-                  (App.Wait.decide deadline heldSince now
-                    (.recorded
-                      (Record.answer (afterSave (Record.encode (Record.ended (.signaled 1))))))) =
-                some .notFound := by
-  intro h
-  have := (h some (fun _ => rfl) none none 0).1
-  rw [Record.answer_ended] at this
-  cases this
 
 theorem names_round_trip (s name : String) :
     (Name.accept s = some name ↔ name = s ∧ Name.Accepted s) ∧

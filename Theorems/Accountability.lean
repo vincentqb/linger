@@ -3,6 +3,7 @@ module
 public import Linger.App.CoreCode.Kill
 public import Linger.App.CoreCode.Recovery
 public import Linger.App.CoreCode.Wait
+public import Linger.Import.CoreCode.Resurrect
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Driver
@@ -12,6 +13,7 @@ public import Linger.Session.WorldSpec
 public import Os.WorldSpec
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
+import all Linger.App.Proofs.Answers
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Capture
 import all Linger.App.Proofs.Commands
@@ -681,230 +683,92 @@ theorem stops_exactly_rejects_pid :
     (h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0) 0 [] _ ends _ _ group 0 [1] rfl).2.2.2.2.2.2.2
   exact absurd survives (by decide)
 
-theorem visit_result (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave)
-    (readOnly : Bool) (o : Outcome) (n : UInt8) (seen : Option Seen) :
-    App.Recovery.visit readOnly (afterSave (Record.encode (.ended o))) =
-        [.show, .tell o, .discard] ∧
-      App.Recovery.visit readOnly (afterSave (Record.encode (.saved n))) =
-        (if readOnly then [.show] else [.resume]) ∧
-      App.Recovery.visit readOnly (afterSave (Record.encode (.running seen))) =
-        (if readOnly then [.show] else [.resume]) ∧
-      App.Recovery.visit readOnly none = (if readOnly then [.show] else [.resume]) := by
-  rw [kept, kept, kept]
-  exact
-    ⟨App.Recovery.visit_ended readOnly o, App.Recovery.visit_saved readOnly n,
-      App.Recovery.visit_running readOnly seen, App.Recovery.visit_none readOnly⟩
+theorem answers_true (afterSave : List UInt8 → Option (List UInt8))
+    (kept : Record.Kept afterSave) :
+    App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave :=
+  App.answers_true_holds afterSave kept
 
-theorem visit_result_rejects_resume :
+theorem answers_true_rejects_hangup :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          ∀ (readOnly : Bool) (o : Outcome) (n : UInt8) (seen : Option Seen),
-            (fun (readOnly : Bool) (_ : Option (List UInt8)) =>
-                    if readOnly then [App.Visit.Step.show] else [App.Visit.Step.resume])
-                  readOnly (afterSave (Record.encode (.ended o))) =
-                [.show, .tell o, .discard] ∧
-              (fun (readOnly : Bool) (_ : Option (List UInt8)) =>
-                    if readOnly then [App.Visit.Step.show] else [App.Visit.Step.resume])
-                  readOnly (afterSave (Record.encode (.saved n))) =
-                (if readOnly then [.show] else [.resume]) ∧
-              (fun (readOnly : Bool) (_ : Option (List UInt8)) =>
-                    if readOnly then [App.Visit.Step.show] else [App.Visit.Step.resume])
-                  readOnly (afterSave (Record.encode (.running seen))) =
-                (if readOnly then [.show] else [.resume]) ∧
-              (fun (readOnly : Bool) (_ : Option (List UInt8)) =>
-                    if readOnly then [App.Visit.Step.show] else [App.Visit.Step.resume])
-                  readOnly none =
-                (if readOnly then [.show] else [.resume]) := by
+          App.AnswersTrue Record.encode Record.answer (Record.ended (.signaled 1)) App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  have shown := (h some (fun _ => rfl) false .unknown 0 none).1
+  -- a dismissal that leaves the record of a program a hangup killed
+  have read := ((h some (fun _ => rfl)).1 none none 0).1
+  rw [Record.answer_ended] at read
+  cases read
+
+theorem answers_true_rejects_resume :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide (fun (readOnly : Bool) (_ : Option (List UInt8)) =>
+              if readOnly then [App.Visit.Step.show] else [App.Visit.Step.resume]) Session.outcomeFields Session.endingFields afterSave := by
+  intro h
+  -- a visit that resumes an ended session, whose record says how it ended
+  have shown := ((h some (fun _ => rfl)).2.1 false .unknown 0 none).1
   simp at shown
 
-theorem record_answer (afterSave : List UInt8 → Option (List UInt8))
-    (kept : Record.Kept afterSave) :
-    Record.ReadsBack Record.encode Record.answer afterSave := Record.reads_back kept
-
-theorem record_answer_rejects_unknown :
+theorem answers_true_rejects_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Record.ReadsBack Record.encode
-            (fun (_ : Option (List UInt8)) => some (Ending.program .unknown)) afterSave := by
+          App.AnswersTrue Record.encode (fun (_ : Option (List UInt8)) => some (Ending.program .unknown)) Import.Resurrect.dismissal App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a file system that keeps every record whole, as the claim says
-  exact absurd (h some (fun _ => rfl) (.exited 0) 15 none none).1 (by simp)
+  -- a reader that reads every record as an ending linger did not see, a dismissal's too
+  exact absurd ((h some (fun _ => rfl)).1 none none 0).1 (by simp)
 
-theorem record_answer_rejects_running :
+theorem answers_true_rejects_running :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Record.ReadsBack (fun (_ : Record) => Record.encode (.running none)) Record.answer
-            afterSave := by
+          App.AnswersTrue (fun (_ : Record) => Record.encode (.running none)) Record.answer Import.Resurrect.dismissal App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a daemon whose end records all say its program still runs, as one that a signal killed left
-  have ended := (h some (fun _ => rfl) (.exited 0) 15 none none).1
-  simp [Record.answer_running] at ended
+  -- a daemon whose end records all say its program still runs, a dismissal's too
+  have read := ((h some (fun _ => rfl)).1 none none 0).1
+  simp [Record.answer_running] at read
 
-theorem wait_ending (deadline heldSince : Option Nat) (now : Nat) (e : Ending) :
-    App.Wait.decide deadline heldSince now (.ended e) = .answer (.ended e) ∧
-      App.Wait.decide deadline heldSince now (.recorded (some e)) = .answer (.ended e) :=
-  App.Wait.wait_ending deadline heldSince now e
-
-theorem wait_ending_rejects_failed :
-    ¬∀ (deadline heldSince : Option Nat) (now : Nat) (e : Ending),
-        (fun (_ _ : Option Nat) (_ : Nat) (_ : App.Wait.Heard) => App.Wait.Next.answer .unknown)
-              deadline heldSince now (.ended e) =
-            .answer (.ended e) ∧
-          (fun (_ _ : Option Nat) (_ : Nat) (_ : App.Wait.Heard) => App.Wait.Next.answer .unknown)
-              deadline heldSince now (.recorded (some e)) =
-            .answer (.ended e) := by
+theorem answers_true_rejects_failed :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal (fun (_ _ : Option Nat) (_ : Nat) (_ : App.Wait.Heard) => App.Wait.Next.answer .unknown) App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  have told := (h none none 0 (.program (.exited 0))).1
+  -- a wait that answers every look as an ending it did not see
+  have told := ((h some (fun _ => rfl)).2.2.1 none none 0 (.program (.exited 0))).1
   simp at told
 
-theorem wait_held (deadline heldSince : Option Nat) (now : Nat) (heard : App.Wait.Heard) :
-    (App.Wait.Next.told (App.Wait.decide deadline heldSince now heard) = some .failed ↔
-        heard = .ended (.program .unknown) ∨
-          heard = .recorded (some (.program .unknown)) ∨
-          heard = .held ∧ ∃ since, heldSince = some since ∧ since + App.Wait.heldNameMs ≤ now) ∧
-      (heard = .held →
-        (∀ due, deadline = some due → now < due) →
-        (∀ since, heldSince = some since → now < since + App.Wait.heldNameMs) →
-        App.Wait.decide deadline heldSince now heard = .again (some (heldSince.getD now))) ∧
-      (heard = .held →
-        ∀ since,
-          heldSince = some since →
-            now < since + (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) →
-            App.Wait.Next.told (App.Wait.decide deadline heldSince now heard) ≠ some .failed) := by
-  refine
-    ⟨(App.Wait.wait_held deadline heldSince now heard).1,
-      (App.Wait.wait_held deadline heldSince now heard).2, ?_⟩
-  intro held since named ending failed
-  have := (App.Wait.wait_held deadline heldSince now heard).1.mp failed
-  subst held
-  rcases this with h | h | ⟨-, since', named', late⟩
-  · cases h
-  · cases h
-  · rw [named] at named'
-    cases named'
-    have := App.Wait.held_covers_ending
-    omega
-
-theorem wait_held_rejects_eager :
-    ¬∀ (deadline heldSince : Option Nat) (now : Nat) (heard : App.Wait.Heard),
-        (App.Wait.Next.told
-                ((fun (_ _ : Option Nat) (_ : Nat) (_ : App.Wait.Heard) =>
-                    App.Wait.Next.answer .unknown)
-                  deadline heldSince now heard) =
-              some .failed ↔
-            heard = .ended (.program .unknown) ∨
-              heard = .recorded (some (.program .unknown)) ∨
-              heard = .held ∧ ∃ since, heldSince = some since ∧ since + App.Wait.heldNameMs ≤ now) ∧
-          (heard = .held →
-            (∀ due, deadline = some due → now < due) →
-            (∀ since, heldSince = some since → now < since + App.Wait.heldNameMs) →
-            (fun (_ _ : Option Nat) (_ : Nat) (_ : App.Wait.Heard) => App.Wait.Next.answer .unknown)
-                deadline heldSince now heard =
-              .again (some (heldSince.getD now))) ∧
-          (heard = .held →
-            ∀ since,
-              heldSince = some since →
-                now < since + (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) →
-                App.Wait.Next.told
-                    ((fun (_ _ : Option Nat) (_ : Nat) (_ : App.Wait.Heard) =>
-                        App.Wait.Next.answer .unknown)
-                      deadline heldSince now heard) ≠
-                  some .failed) := by
-  intro h
-  have failed := ((h none none 0 .held).1).mp rfl
-  simp at failed
-
-theorem wait_held_rejects_drain :
-    ¬∀ (deadline heldSince : Option Nat) (now : Nat) (heard : App.Wait.Heard),
-        (App.Wait.Next.told (App.Wait.decide deadline heldSince now heard) = some .failed ↔
-            heard = .ended (.program .unknown) ∨
-              heard = .recorded (some (.program .unknown)) ∨
-              heard = .held ∧
-                ∃ since, heldSince = some since ∧ since + Session.drainTimeoutMs ≤ now) ∧
-          (heard = .held →
-            (∀ due, deadline = some due → now < due) →
-            (∀ since, heldSince = some since → now < since + Session.drainTimeoutMs) →
-            App.Wait.decide deadline heldSince now heard = .again (some (heldSince.getD now))) ∧
-          (heard = .held →
-            ∀ since,
-              heldSince = some since →
-                now < since + (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) →
-                App.Wait.Next.told (App.Wait.decide deadline heldSince now heard) ≠
-                  some .failed) := by
+theorem answers_true_rejects_drain :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal App.Wait.decide Session.drainTimeoutMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a wait that fails once a drain has passed, while the ending's signals still wait
-  have k := h none (some 0) Session.drainTimeoutMs .held
+  have k := (h some (fun _ => rfl)).2.2.2.1 none (some 0) Session.drainTimeoutMs .held
   exact k.2.2 rfl 0 rfl (by decide) (k.1.mpr (.inr (.inr ⟨rfl, 0, rfl, by simp⟩)))
 
-theorem kill_answers (taken now : Nat) (heard : App.Kill.Heard) :
-    (App.Kill.Next.told (App.Kill.decide taken now heard) = some .done ↔
-        heard = .free ∨ heard = .newer) ∧
-      (App.Kill.Next.told (App.Kill.decide taken now heard) = some .notDone ↔
-        heard = .asked ∧ taken + App.Wait.heldNameMs ≤ now) ∧
-      (App.Kill.Next.told (App.Kill.decide taken now heard) = some .failed ↔
-        heard = .held ∧ taken + App.Wait.heldNameMs ≤ now) ∧
-      (App.Kill.Next.told (App.Kill.decide taken now heard) = none ↔
-        (heard = .asked ∨ heard = .held) ∧ now < taken + App.Wait.heldNameMs) ∧
-      (now < taken + (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) →
-        App.Kill.Next.told (App.Kill.decide taken now heard) = some .done ∨
-          App.Kill.Next.told (App.Kill.decide taken now heard) = none) :=
-  ⟨(App.Kill.kill_answers taken now heard).1, (App.Kill.kill_answers taken now heard).2.1,
-    (App.Kill.kill_answers taken now heard).2.2.1, (App.Kill.kill_answers taken now heard).2.2.2,
-    App.Kill.kill_patient taken now heard⟩
-
-theorem kill_answers_rejects_lock :
-    ¬∀ (taken now : Nat) (heard : App.Kill.Heard),
-        (App.Kill.Next.told (App.Kill.byLock App.Wait.heldNameMs taken now heard) = some .done ↔
-            heard = .free ∨ heard = .newer) ∧
-          (App.Kill.Next.told (App.Kill.byLock App.Wait.heldNameMs taken now heard) =
-              some .notDone ↔
-            heard = .asked ∧ taken + App.Wait.heldNameMs ≤ now) ∧
-          (App.Kill.Next.told (App.Kill.byLock App.Wait.heldNameMs taken now heard) = some .failed ↔
-            heard = .held ∧ taken + App.Wait.heldNameMs ≤ now) ∧
-          (App.Kill.Next.told (App.Kill.byLock App.Wait.heldNameMs taken now heard) = none ↔
-            (heard = .asked ∨ heard = .held) ∧ now < taken + App.Wait.heldNameMs) ∧
-          (now < taken + (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) →
-            App.Kill.Next.told (App.Kill.byLock App.Wait.heldNameMs taken now heard) = some .done ∨
-              App.Kill.Next.told (App.Kill.byLock App.Wait.heldNameMs taken now heard) = none) := by
+theorem answers_true_rejects_lock :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending (App.Kill.byLock App.Wait.heldNameMs) App.Recovery.visit Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a name a newer session took, which the rule before this one never reads as an ending
-  exact App.Kill.byLock_newer 0 0 (((h 0 0 .newer).1).mpr (.inr rfl))
+  exact App.Kill.byLock_newer 0 0 ((((h some (fun _ => rfl)).2.2.2.2.1 0 0 .newer).1).mpr (.inr rfl))
 
-theorem endingFields_injective :
-    (∀ o, Session.endingFields (.program o) = Session.outcomeFields o) ∧
-      ∀ e₁ e₂, Session.endingFields e₁ = Session.endingFields e₂ → e₁ = e₂ :=
-  ⟨Session.endingFields_program, fun _ _ h => Session.endingFields_injective h⟩
-
-theorem endingFields_injective_rejects_unknown :
-    ¬((∀ o,
-          (fun (e : Ending) =>
-                Session.endingFields (if e = .saved 15 then .program .unknown else e))
-              (.program o) =
-            Session.outcomeFields o) ∧
-        ∀ e₁ e₂,
-          (fun (e : Ending) =>
-                  Session.endingFields (if e = .saved 15 then .program .unknown else e))
-                e₁ =
-              (fun (e : Ending) =>
-                  Session.endingFields (if e = .saved 15 then .program .unknown else e))
-                e₂ →
-            e₁ = e₂) := by
+theorem answers_true_rejects_saved_unknown :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit Session.outcomeFields (fun (e : Ending) => Session.endingFields (if e = .saved 15 then .program .unknown else e)) afterSave := by
   intro h
   -- a reader that hears a saved session as one whose program's ending is unknown
-  have same := h.2 (.saved 15) (.program .unknown) (by simp)
+  have same := (h some (fun _ => rfl)).2.2.2.2.2.2 (.saved 15) (.program .unknown) (by simp)
   cases same
 
-theorem endingFields_injective_rejects_silence :
-    ¬((∀ o,
-          Session.endingFields (.program o) =
-            (fun (_ : Outcome) => ([] : List (String × String))) o) ∧
-        ∀ e₁ e₂, Session.endingFields e₁ = Session.endingFields e₂ → e₁ = e₂) := by
+theorem answers_true_rejects_silence :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Record.encode Record.answer Import.Resurrect.dismissal App.Wait.decide App.Wait.heldNameMs Session.drainTimeoutMs Session.ending App.Kill.decide App.Recovery.visit (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields afterSave := by
   intro h
   -- a listing of end records that reports no ending at all
   exact
-    Session.outcomeFields_ne_nil (.exited 0) ((Session.endingFields_program _).symm.trans (h.1 _))
+    Session.outcomeFields_ne_nil (.exited 0)
+      ((Session.endingFields_program _).symm.trans ((h some (fun _ => rfl)).2.2.2.2.2.1 _))
 
 theorem daemon_performs_model {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
     (execute : State → World → (eff : Effect Replay.Plan) → m (World × Driver.Reply eff))

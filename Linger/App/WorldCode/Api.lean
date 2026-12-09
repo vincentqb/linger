@@ -1135,7 +1135,7 @@ private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (
           | .ok (some outcome) =>
             pure (.ok (.ok outcome))
           | .ok none =>
-            -- a watcher's visit never resumes (`visit_result`)
+            -- a watcher's visit never resumes (`answers_true`)
             (.ok ∘ .error) <$> refused env s .notDone
           | .error answer =>
             (.ok ∘ .error) <$> refused env s answer

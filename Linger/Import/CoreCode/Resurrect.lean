@@ -257,7 +257,7 @@ def adopt (records : Linger.Session.Records) (pane : Pane) (contents : Option St
 
 /-- The end record a kill of a saved pane leaves its name: that the pane was dismissed, and
 nothing ended, since linger never ran it, so `wait` answers that no session has the name, as it
-did before the kill (`dismissal_happened`). -/
+did before the kill (`answers_true`). -/
 def dismissal : Linger.Session.Record := .dismissed
 
 /-- The records a kill of the saved pane `name` leaves: an end record for the name, and nothing

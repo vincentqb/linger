@@ -2174,6 +2174,15 @@ theorem older_record_unstarted
           vt := quiesce c.vt, fields := c.fields.filter (·.1 != "started_by") } :=
   h.2.2.2.2.2.2.2.2.2.1 c (h.live_of_decoded live) old format4
 
+/-- **`record_answer`, which `formats_round_trip` states**: of a machine whose formats read back, a
+name's end record reads back as its answer. -/
+theorem record_answer
+    (h :
+      FormatsRoundTrip encode feed inputFrames admits named boot load step infoFields handoffEncode
+        handoffDecode saveBytes loadBytes init vtFeed resize quiesce decodable recordEncode
+        recordAnswer afterSave) :
+    Record.ReadsBack recordEncode recordAnswer afterSave := h.2.2.2.2.2.2.2.2.2.2
+
 end FormatsRoundTrip
 
 end Linger.Session
