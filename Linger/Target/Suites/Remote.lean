@@ -285,7 +285,11 @@ def discoveryInfo (root : String) : IO UInt32 := do
   finally
     Os.Shell.close listener
 
-private def discoverySetup (e : Env) (slug : String) : IO (Env × String × String) := do
+/-- A discovery check's directory, `slug`, and the fake ssh its listing finds first on the `PATH`
+this gives: a transport that runs `first root`, shell lines before anything else, which may end
+it, and then becomes this suite as the host (`discoverySsh`). -/
+private def discoverySetup (e : Env) (slug : String) (first : String → String := fun _ => "") :
+    IO (Env × String × String) := do
   let root := s!"{e.dir}/{slug}"
   let state := { e with dir := s!"{root}/state" }
   let bin := s!"{root}/bin"
@@ -293,9 +297,31 @@ private def discoverySetup (e : Env) (slug : String) : IO (Env × String × Stri
   IO.FS.createDirAll bin
   let self ← IO.appPath
   IO.FS.writeFile s!"{bin}/ssh"
-      s!"#!/bin/sh\nexec {shellQuote self.toString} --discovery-ssh {shellQuote root} \"$@\"\n"
+      s!"#!/bin/sh\n{first root}exec {shellQuote self.toString} --discovery-ssh {shellQuote root} \
+        \"$@\"\n"
   chmod s!"{bin}/ssh" 0o755
   return (state, root, s!"{bin}:{(← IO.getEnv "PATH").getD "/usr/bin:/bin"}")
+
+/-- The first lines of a transport that holds its listing (`discoverySetup`): it writes its pid to
+`transport.pid`, which its host keeps, and stops its parent, the listing that started it, before
+its host runs at all. The listing set its deadline before it started the transport, so the
+deadline cannot retire the host before the host has done what a check waits for, however long a
+loaded host takes to start this suite's binary, which can be longer than the deadline
+(`Linger.App.Api.remoteQueryTimeoutMs`); the check continues the listing. -/
+private def holdsListing (root : String) : String :=
+  s!"printf '%s' \"$$\" > {shellQuote s!"{root}/transport.pid"}\nkill -s STOP \"$PPID\"\n"
+
+/-- The lines of a transport whose host stalls and signals its listing without this suite's binary
+(`discoverySetup`), which they end: it starts its descendant, a shell that holds the transport's
+pipes as `discoveryLeaf` does, and waits for it. Once it runs, the descendant writes its pid to
+`host.leaf`, sends SIGTERM to the listing, the transport's parent, writes `host.signalled`, and
+becomes a sleep that outlasts every hang guard (`outlastMs`). It does so within moments of the
+listing starting the transport, so the signal comes while the listing waits for its host, before
+its deadline, however slowly a loaded host starts this suite's binary or the suite looks. -/
+private def signallingHost (host root : String) : String :=
+  "sh -c 'printf \"%s\" \"$$\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\" && kill -s TERM \"$2\" && " ++
+    s!": > \"$3\"; exec sleep {outlastMs / 1000}' sh {shellQuote s!"{root}/{host}.leaf"} " ++
+    s!"\"$PPID\" {shellQuote s!"{root}/{host}.signalled"} &\nwait\nexit 0\n"
 
 /-- A terminated descendant may briefly await the system reaper. -/
 private def discoveryGone (root host : String) : IO Bool := do
@@ -320,6 +346,13 @@ a loaded host can prevent, so the check asserts what became of the descendants t
 says how many did, never that one did. -/
 private def startedNote (started : Nat) : String :=
   if started == 0 then "none started before the deadline" else s!"{started} started"
+
+/-- How many listings a check ran to reach its scenario, said when more than one or when none
+reached it (`reached`): each listing that did not found its deadline before its host's transport
+could hold or signal it, as a loaded host can make it. -/
+private def runsNote (runs : Nat) (reached : Bool) : String :=
+  if !reached then s!"{runs} listings, the deadline coming first in each"
+  else if runs ≤ 1 then "" else s!"{runs} listings, the deadline coming first in {runs - 1}"
 
 /-- Retire fixture descendants even when intentionally breaking group cleanup. -/
 private def cleanupDiscovery (root : String) : IO Unit := do
@@ -515,6 +548,145 @@ def cancelRun (e : Env) : IO CancelRun := do
     cleanupDiscovery root
     chooser.bye (sendDetach := false)
 
+/-- The pid the transport that held a listing wrote (`holdsListing`), or 0 when it wrote none. -/
+private def transportPid (root : String) : IO Nat := do
+  let path := s!"{root}/transport.pid"
+  unless ← System.FilePath.pathExists path do
+    return 0
+  return (← IO.FS.readFile path).toNat?.getD 0
+
+/-- What `ls -r held` showed (`lateRun`): whether its transport held it before its deadline
+(`holdsListing`), and then whether its host answered and ended while it was held, whether its
+deadline had passed when it was continued, its exit status and the names it listed. -/
+private structure LateRun where
+  /-- Whether a listing was held before its deadline, its host then running. -/
+  held : Bool
+  /-- Whether the host answered and ended while the listing was held. -/
+  answered : Bool
+  /-- Whether the listing's deadline had passed when it was continued. -/
+  passed : Bool
+  /-- The continued listing's exit status. -/
+  code : Option UInt32
+  /-- The names its porcelain listing gave. -/
+  names : List String
+  /-- How many listings ran: one more for each that its deadline retired before it was held. -/
+  runs : Nat
+
+/-- The `runs`th `ls -r held` (`lateRun`): its transport holds it before the held host runs, the
+host answers once the suite has seen the listing held, and the suite continues the listing once
+its host has ended and its deadline has passed. None when its deadline came before its transport
+could hold it: the listing ended unheld, or it retired the transport as the transport held it, so
+that the host never ran. -/
+private def lateOnce (e : Env) (runs : Nat) : IO (Option LateRun) := do
+  let (state, root, path) ← discoverySetup e s!"late-{runs}" holdsListing
+  let listing ←
+    IO.Process.spawn
+        { cmd := e.bin, args := #["ls", "--porcelain", "-r", "held"],
+          env := state.procEnv ++ #[("PATH", some path)], stdout := .piped, stderr := .null }
+  -- until the listing is continued, which a later reap could hand to another process
+  let continued ← IO.mkRef false
+  let resume : IO (Option UInt32) := do
+    signalByName listing.pid "CONT"
+    continued.set true
+    awaitProcess listing "the continued listing to end"
+  try
+    let _ ←
+      await "the listing to be held by its transport, or end" do
+          return (← stopped listing.pid) || (← hasEnded listing.pid)
+    unless ← stopped listing.pid do
+      return none
+    let heldAt ← Os.Shell.monotonicMs
+    IO.FS.writeFile s!"{root}/listing.stopped" ""
+    -- the held listing reaps nothing, so its transport, once ended, stays to be seen
+    let transport ← transportPid root
+    let started := System.FilePath.pathExists s!"{root}/held.started"
+    let ended ←
+      await "the held host to answer and end, or its transport to end before the host ran" do
+          if ← discoveryEnded root "held" then
+            return true
+          if (← started) || transport == 0 then
+            return false
+          hasEnded (UInt32.ofNat transport)
+    unless ← started do
+      discard resume
+      return none
+    let answered := ended && (← System.FilePath.pathExists s!"{root}/held.done")
+    -- the listing set its deadline before it started the transport that held it
+    let passed ←
+      await "the listing's deadline to pass"
+          (return (← Os.Shell.monotonicMs) ≥ heldAt + Linger.App.Api.remoteQueryTimeoutMs)
+          (Linger.App.Api.remoteQueryTimeoutMs + hangMs)
+    let code ← resume
+    let output ← listing.stdout.readToEnd
+    return some { held := true, answered, passed, code, names := listedNames output, runs }
+  finally
+    unless ← continued.get do
+      signalByName listing.pid "CONT"
+    reapOrKill listing 0
+    cleanupDiscovery root
+
+/-- `lateOnce` until a listing is held before its deadline, a new one starting only within the
+hang guard of the first: a listing whose deadline came first, as a loaded host can make it, tells
+nothing of what it does with an answer, so another runs. -/
+private def lateRun (e : Env) : IO LateRun := do
+  let deadline := (← Os.Shell.monotonicMs) + hangMs
+  let mut runs := 1
+  let mut run ← lateOnce e runs
+  while run.isNone && (← Os.Shell.monotonicMs) < deadline do
+    runs := runs + 1
+    run ← lateOnce e runs
+  return run.getD
+      { held := false, answered := false, passed := false, code := none, names := [], runs }
+
+/-- What `ls -r stall-signal` showed, its host having signalled it (`signallingHost`,
+`signalRun`). -/
+private structure SignalRun where
+  /-- Whether the listing met its host's signal: it ended by a signal, or the host's descendant
+  sent it. -/
+  met : Bool
+  /-- How the listing ended, once it had (`awaitEnding`). -/
+  ended : Option Os.Shell.Reaped
+  /-- Whether the host's descendant ran, holding the host's pipes, before it sent the signal. -/
+  started : Bool
+  /-- Whether that descendant was gone once the listing ended. -/
+  retired : Bool
+  /-- How many listings ran: one more for each that its deadline retired before it was signalled. -/
+  runs : Nat
+
+/-- The `runs`th `ls -r stall-signal`, whose host starts a descendant that signals the listing with
+SIGTERM while the listing waits for the host (`signallingHost`). A listing that ended by itself
+before the descendant said it had sent the signal found its deadline before its host could run,
+and never met it. -/
+private def signalOnce (e : Env) (runs : Nat) : IO SignalRun := do
+  let host := "stall-signal"
+  let (state, root, path) ← discoverySetup e s!"signal-{runs}" (signallingHost host)
+  let listing ←
+    IO.Process.spawn
+        { cmd := e.bin, args := #["ls", "--porcelain", "-r", host],
+          env := state.procEnv ++ #[("PATH", some path)], stdin := .null, stdout := .null,
+          stderr := .null }
+  try
+    let ended ← awaitEnding listing.pid "the signalled listing to end"
+    let started ← leafStarted root host
+    let retired ← await "the signalled host's descendant to be gone" (leafGone root host)
+    let met :=
+      (ended matches some (.signaled _)) ||
+        (← System.FilePath.pathExists s!"{root}/{host}.signalled")
+    return { met, ended, started, retired, runs }
+  finally
+    cleanupDiscovery root
+    reapOrKill listing 0
+
+/-- `signalOnce` until a listing meets its host's signal, a new one starting only within the hang
+guard of the first: a listing whose deadline came before its host could run, as a loaded host can
+make it, never met it, so another runs. -/
+private def signalRun (e : Env) : IO SignalRun := do
+  let deadline := (← Os.Shell.monotonicMs) + hangMs
+  let mut run ← signalOnce e 1
+  while !run.met && (← Os.Shell.monotonicMs) < deadline do
+    run ← signalOnce e (run.runs + 1)
+  return run
+
 private def discoveryChecks (e : Env) : IO Unit := do
   -- Each check asserts what the host's load cannot change: a host's rows only once it ended in
   -- time (`Seen.inTime`), which the listing then reads however late it looks. How fast discovery
@@ -546,50 +718,19 @@ private def discoveryChecks (e : Env) : IO Unit := do
       s!"only complete remote replies contribute rows ({answered})"
   expect run.retired
       s!"deadline retires every SSH descendant holding a pipe ({startedNote run.held})"
-  -- An answer that came before the deadline counts however late the listing looks: the listing
-  -- is stopped before its host answers and ends, and continued once its deadline has passed.
-  let (state, root, path) ← discoverySetup e "late"
-  let listing ←
-    IO.Process.spawn
-        { cmd := e.bin, args := #["ls", "--porcelain", "-r", "held"],
-          env := state.procEnv ++ #[("PATH", some path)], stdout := .piped, stderr := .null }
-  -- until the listing is continued, which a later reap could hand to another process
-  let continued ← IO.mkRef false
-  try
-    let started ←
-      await "the held host to start" (System.FilePath.pathExists s!"{root}/held.started")
-    let startedAt ← Os.Shell.monotonicMs
-    signalByName listing.pid "STOP"
-    -- a deadline that came before the signal retired the host, and may have ended the listing
-    let halted ←
-      await "the listing to stop, or end" do
-          return (← stopped listing.pid) || (← hasEnded listing.pid)
-    IO.FS.writeFile s!"{root}/listing.stopped" ""
-    let answered ← await "the held host to answer and end" (discoveryEnded root "held")
-    -- it answers only once the listing is stopped, so a host that answered did before the
-    -- listing could retire it
-    let inTime ← System.FilePath.pathExists s!"{root}/held.done"
-    -- the listing set its deadline before it started the host
-    let passed ←
-      await "the listing's deadline to pass"
-          (return (← Os.Shell.monotonicMs) ≥ startedAt + Linger.App.Api.remoteQueryTimeoutMs)
-          (Linger.App.Api.remoteQueryTimeoutMs + hangMs)
-    signalByName listing.pid "CONT"
-    continued.set true
-    let code ← awaitProcess listing "the continued listing to end"
-    let output ← listing.stdout.readToEnd
-    let retiredFirst :=
-      if inTime then "" else " (the deadline retired it before the listing stopped)"
-    expect
-        (started && halted && answered && passed && code == some 0 &&
-          (!inTime || listedNames output == [s!"{goodName}@held"]))
-        s!"a host that answered before the discovery's deadline is listed though linger looks \
-          only after it{retiredFirst}"
-  finally
-    unless ← continued.get do
-      signalByName listing.pid "CONT"
-    reapOrKill listing 0
-    cleanupDiscovery root
+  -- An answer that came before the listing looked counts however late it looks: the listing is
+  -- held before its host runs, the host answers and ends, and the listing is continued once its
+  -- deadline has passed. Held by its transport, the listing cannot retire the host first, as its
+  -- deadline did when a loaded host was slower to start this suite's binary than the deadline is
+  -- long.
+  let late ← lateRun e
+  let runs := runsNote late.runs late.held
+  let said := if runs.isEmpty then "" else s!"; {runs}"
+  expect
+      (late.held && late.answered && late.passed && late.code == some 0 &&
+        late.names == [s!"{goodName}@held"])
+      s!"a host that answered while its listing was held is listed though linger looks only after \
+        the deadline (listed {late.names}{said})"
   let root := s!"{e.dir}/stop"
   IO.FS.createDirAll root
   let pending ←
@@ -631,33 +772,16 @@ private def discoveryChecks (e : Env) : IO Unit := do
       s!"chooser cancellation reaches SSH descendants ({startedNote (if cancel.pending then 1 else 0)})"
   -- A signal that stops `ls -r` while a host stalls retires its transports' groups, and then the
   -- signal ends the listing, as it ends a program that does not catch it, so its caller sees the
-  -- signal itself.
-  let (state, root, path) ← discoverySetup e "signal"
-  let spawned ← Os.Shell.monotonicMs
-  let listing ←
-    IO.Process.spawn
-        { cmd := e.bin, args := #["ls", "--porcelain", "-r", "stall-signal"],
-          env := state.procEnv ++ #[("PATH", some path)], stdin := .null, stdout := .null,
-          stderr := .null }
-  try
-    let ready ←
-      await "the stalled host to start its descendant, or end" do
-          return (← System.FilePath.pathExists s!"{root}/stall-signal.leaf") ||
-              (← discoveryEnded root "stall-signal")
-    Os.Shell.kill listing.pid 15
-    -- sent within `remoteQueryTimeoutMs` of the spawn, the signal came before the listing's
-    -- deadline, while it waited for its host; one sent later may find it done
-    let early := (← Os.Shell.monotonicMs) - spawned < Linger.App.Api.remoteQueryTimeoutMs
-    let ended ← awaitEnding listing.pid "the signalled listing to end"
-    let retired ← await "the stalled host's descendant to be gone" (leafGone root "stall-signal")
-    let held := if ← leafStarted root "stall-signal" then 1 else 0
-    let late := if early then "" else "; signalled after its deadline"
-    expect (ready && (if early then ended == some (.signaled 15) else ended.isSome) && retired)
-        s!"SIGTERM to ls -r retires its SSH descendants and then ends it ({repr ended}; \
-          {startedNote held}{late})"
-  finally
-    cleanupDiscovery root
-    reapOrKill listing 0
+  -- signal itself. The host's descendant sends the signal once it runs, so the signal comes while
+  -- a descendant holds the host's pipes and the listing waits for it, as it did not when a loaded
+  -- host was slower to start this suite's binary, the host and its descendant, than the deadline
+  -- is long.
+  let signalled ← signalRun e
+  let runs := runsNote signalled.runs signalled.met
+  let said := if runs.isEmpty then "" else s!"; {runs}"
+  expect (signalled.ended == some (.signaled 15) && signalled.started && signalled.retired)
+      s!"SIGTERM to ls -r retires its SSH descendants and then ends it ({repr signalled.ended}; \
+        {if signalled.started then "1 started" else "none started"}{said})"
 
 /-- The discovery checks alone, as `suites remote discovery` runs them. -/
 def runDiscovery : IO UInt32 := Env.suite "discovery" discoveryChecks
