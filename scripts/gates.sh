@@ -563,7 +563,7 @@ module_imports ':(glob)Linger/Session/*.lean' 'Linger/Session/CoreCode/*' 'Linge
     packages/terminal/Terminal/CoreCode/Replay.lean Linger.lean \
 | awk -F: "$IMPORT_AWK"'
   { mod = import_mod($3)
-    if (mod !~ /^(Linger[.](Session|Os|Target|Display)[.][[:alnum:]_.]+|Terminal[.][[:alnum:]_.]+|Os[.][[:alnum:]_.]+|Linger[.]App[.](WorldCode([.](Api|Remote))?|CoreSpec|CoreCode[.](Cli|Client|Commands|Fields|Wait|Kill|Recovery|Capture|Api|Handover|Serve|Base64|Codec))|ExactJSON[.](Codec|Value)|Std[.](Async[.](System|Signal)|Sync[.]Mutex))$/ \
+    if (mod !~ /^(Linger[.](Session|Os|Target|Display)[.][[:alnum:]_.]+|Terminal[.][[:alnum:]_.]+|Os[.][[:alnum:]_.]+|Linger[.]App[.](WorldCode([.](Api|Remote))?|CoreSpec|CoreCode[.](Cli|Client|Commands|Fields|Wait|Kill|Recovery|Capture|Api|Handover|Serve|Base64|Codec|RemoteClient))|ExactJSON[.](Codec|Value)|Std[.](Async[.](System|Signal)|Sync[.]Mutex))$/ \
         && mod != "SoftwareChallenge.Attributes") {
       print "  " $0; bad = 1
     }
@@ -876,7 +876,7 @@ done
 cli_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean)"
 for tie in \
   'match Linger[.]Target[.]Remote[.]checkHosts hosts with [|] [.]ok l => return some [(]l[.]map fun host => [(]host, Linger[.]Target[.]Remote[.]transportFor config host[)][)] [|] [.]error e => throw [(]IO[.]userError e[)]' \
-  'for [(][(]host, _[)], output[)] in remotes[.]zip remote[.]toList do match output with [|] none => rows := rows [+][+] [[][(]"host", host[)] :: Linger[.]Display[.]Listing[.]statusFields [(]Linger[.]Display[.]status[.]classify [{] known := false [}][)][]] [|] some [(][.]records records[)] => rows := rows [+][+] [(]Serve[.]Remote[.]rows host records[)][.]map Linger[.]Display[.]Listing[.]Record[.]fields [|] some [.]refused => say env [(]remoteRefusal host[)]' \
+  'for [(][(]host, _[)], output[)] in remotes[.]zip remote[.]toList do match output with [|] none => rows := rows [+][+] [[][(]"host", host[)] :: Linger[.]Display[.]Listing[.]statusFields [(]Linger[.]Display[.]status[.]classify [{] known := false [}][)][]] [|] some [(][.]records records[)] => rows := rows [+][+] [(]Linger[.]App[.]Serve[.]remote[.]rows host records[)][.]map Linger[.]Display[.]Listing[.]Record[.]fields [|] some [.]refused => say env [(]remoteRefusal host[)]' \
   '[|] some [(]porcelain, hosts, [[][]][)] => some [(][.]every porcelain hosts[)]' \
   '[|] [.]every porcelain hosts => do match ← resolveRemotes env hosts with [|] some remotes => cmdList env porcelain remotes' \
   'let withColor := Linger[.]Os[.]Env[.]withColor [(]← [(]← IO[.]getStdout[)][.]isTty[)] [(]← IO[.]getEnv "NO_COLOR"[)] [(]← IO[.]getEnv "TERM"[)] let named := rows[.]map fun info => [(]match info[.]lookup "name", info[.]lookup "host" with [|] none, some host => [(]"name", "@" [+][+] host[)] :: info [|] _, _ => info[)][.]filter fun kv => [(]Linger[.]App[.]cli[.]fields[.]map Linger[.]App[.]Fields[.]Field[.]key[)][.]contains kv[.]1 let ordered := Linger[.]Display[.]listing[.]sort Linger[.]Display[.]Listing[.]statusOf named let width ← humanWidth let home ← accountHome writeAll stdoutFd [(]ByteArray[.]mk [(]Linger[.]Display[.]listing[.]terminalListing withColor width [(]ordered[.]map [(]Linger[.]Display[.]Listing[.]atHome home[)][)][)][.]toArray[)]' \
@@ -906,14 +906,14 @@ done
 # decodes of each read of its connection (`subscriptions_exact`), which attaches, with no size of
 # its own, over the connection `attachHeard` admitted, and a saved screen an attach shows, an ended
 # session's or a read-only attach's of a saved one, is its stream's first read, the screen's
-# repaint as `Serve.paint` frames it (`subscriptions_exact`).
+# repaint as `Serve.screen`'s paint frames it (`subscriptions_exact`).
 for tie in \
-  'discard <[|] stepShared [(][.]watched id [(]Screen[.]render mirror[)] left[)]' \
+  'discard <[|] stepShared [(][.]watched id [(]Linger[.]App[.]Serve[.]screen[.]render mirror[)] left[)]' \
   'Linger[.]Session[.]Shell[.]Client[.]sendMsg fd [(][.]attach [.]readOnly [(]UInt32[.]ofNat cols[)] [(]UInt32[.]ofNat rows[)][)]' \
   'let some [(]fd, fields[)] ← watched[.]connect [|] return [.]refused' \
   'Linger[.]Session[.]Shell[.]Client[.]sendMsg fd [(][.]attach mode 0 0[)]' \
   'discard <[|] stepShared [(][.]read id bytes[.]toList[)]' \
-  'let shown := paint [(]← repaintOf vt[)]' \
+  'let shown := Linger[.]App[.]Serve[.]screen[.]paint [(]← repaintOf vt[)]' \
   'discard <[|] stepShared [(][.]read id shown[)]' \
   'let [(]fed, kept[)] := feedLeaving mirror live left'; do
   flat_has "$serve_code" "$tie" \
@@ -936,10 +936,10 @@ tie='private def finalScreen [(]s : Names[.]Ref[)] : IO [(]Option Terminal[.]Vt[
 flat_has "$cli_code" "$tie" \
   || fail "a table parts with a screen other than the name's final screen, which an ending daemon writes before it tells anyone, such as a checkpoint it deletes after: $tie"
 for tie in \
-  'let onAttached : IO Unit := do gate[.]atomically do let [(]_, held[)] ← get set [(]true, [(]none : Option Table[.]Grid[)][)] if let some grid := held then tableLook conn wake id opened grid if let some watched := mirror then conn[.]atomically [(]modify fun s => [{] s with following := s[.]following [+] 1 [}][)] let looks : IO Unit := do try discard <[|] follow conn id false [(]fun vt _ => tableLook conn wake id opened [(]Table[.]render vt[)][)] watched' \
+  'let onAttached : IO Unit := do gate[.]atomically do let [(]_, held[)] ← get set [(]true, [(]none : Option Table[.]Grid[)][)] if let some grid := held then tableLook conn wake id opened grid if let some watched := mirror then conn[.]atomically [(]modify fun s => [{] s with following := s[.]following [+] 1 [}][)] let looks : IO Unit := do try discard <[|] follow conn id false [(]fun vt _ => tableLook conn wake id opened [(]Linger[.]App[.]Serve[.]screen[.]grid vt[)][)] watched' \
   'mirrored[.]set [(]some [(]← IO[.]asTask looks [.]dedicated[)][)] let outcome ← converseOn conn wake id opened fd mode onAttached' \
-  'if let [.]ended _ := outcome then if let some watched := mirror then if let some task[[:space:]]*← mirrored[.]get then discard <[|] IO[.]wait task tablePart conn wake id opened [(][(]← watched[.]final[)][.]map Table[.]render[)] return outcome' \
-  'tablePart conn wake id opened [(]some [(]Table[.]render vt[)][)] if hold then' \
+  'if let [.]ended _ := outcome then if let some watched := mirror then if let some task[[:space:]]*← mirrored[.]get then discard <[|] IO[.]wait task tablePart conn wake id opened [(][(]← watched[.]final[)][.]map Linger[.]App[.]Serve[.]screen[.]grid[)] return outcome' \
+  'tablePart conn wake id opened [(]some [(]Linger[.]App[.]Serve[.]screen[.]grid vt[)][)] if hold then' \
   'discard <[|] stepShared [(][.]tabled id grid[)]' \
   'discard <[|] stepShared [(][.]parted id last[)]' \
   'if method = "session/table" then followTable env conn wake id request return' \
@@ -960,7 +960,7 @@ done
   && [ "$(code_count 'tablePart conn wake id opened' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
   && [ "$(code_count 'stepShared [(][.]tabled' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])emit line' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
-  && [ "$(code_count 'follow conn id false [(]fun vt _ => tableLook' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  && [ "$(code_count '[(]fun vt _ => tableLook' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   || fail "a table's look reaches the step other than through tableLook, or serve-table writes outside its peer's step"
 # A control's answer means what happened (`controls_reach`): an attach or a table registers the
 # connection its keys and size go on before anything that follows it starts, so a control the step
@@ -1070,7 +1070,7 @@ done
 # reaches those groups through its listing helper, and a signal that came before they stop, even
 # while the groups are retired, ends the listing with that signal's answer. Each host's listing
 # runs its `serve` through its transport (`Remote.argv`), which takes the lines
-# `Serve.Remote.lines` holds for `sessions/list` and whose answer `Serve.Remote.heard` reads
+# `Serve.Remote.lines` holds for `sessions/list` and whose answer `Serve.remote`'s heard reads
 # (`one_request`); a host that refused `serve` lists as one that does not answer. The
 # deadline ends the wait, not the answers: once it passes, a command that ended by itself answers
 # once its group is retired (`Command.finish`), as a polled one does.
@@ -1082,7 +1082,7 @@ for tie in \
   'while next < hosts[.]size [|][|] ![(]← jobs[.]get[)][.]isEmpty do if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Os[.]Shell[.]Watched[)][.]came then return [.]error signal if [(]← monotonicMs[)] ≥ deadline then break' \
   'while next < hosts[.]size && [(]← jobs[.]get[)][.]size < remoteQueryLimit && [(]← monotonicMs[)] < deadline do' \
   'if let cmd :: args := Linger[.]Target[.]Remote[.]argv hosts[[]index[]]![.]2 then pending[.]set [(]some [(]← Command[.]startFeeding cmd args[.]toArray [(]Serve[.]Remote[.]lines client "sessions/list" [(]ExactJSON[.]toValue [(][{] names[?] := none [}] : Serve[.]Listed[)][)][)][.]toUTF8[)][)]' \
-  'let messages := read[.]filterMap [(]·[.]toOption[)] match Serve[.]Remote[.]heard messages output[.]exitCode with [|] [.]answered [.]done shows => shows[.]records[?][.]map [.]records [|] [.]refused => some [.]refused' \
+  'let messages := read[.]filterMap [(]·[.]toOption[)] match Linger[.]App[.]Serve[.]remote[.]heard messages output[.]exitCode with [|] [.]answered [.]done shows => shows[.]records[?][.]map [.]records [|] [.]refused => some [.]refused' \
   'if let some output[[:space:]]*← Command[.]poll pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)]' \
   'for [(]index, pending[)] in ← jobs[.]get do try if let some output[[:space:]]*← Command[.]finish pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)] catch _ => pure [(][)] pure outputs' \
   'finally for [(]_, pending[)] in ← jobs[.]get do try Command[.]stop pending catch _ => pure [(][)] for [(]waiter, _[)] in ← signals[.]get do waiter[.]stop if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Os[.]Shell[.]Watched[)][.]came then return [.]error signal return [.]ok listed' \
@@ -1375,6 +1375,11 @@ ip_imports="$(module_imports '*.lean' ':!*/WorldCode/Checks.lean' | awk -F: "$IM
 { ! code_grep '(^|[^[:alnum:]_])(Serve[.](readLine|result|records)|Method[.]reader|Call[.]request[?])([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   && ! code_grep '([(]|:=|<[|]|[|]>|←)[[:space:]]*(readLine|result|records)[[:space:]]+[[:alnum:]_(]' 'Linger/App/WorldCode/Serve.lean'; } \
   || fail "a runtime shell calls a part of serve's JSON by its name: call it through Linger.App.Serve.json"
+# The runtime calls the remote client's parts through `Serve.remote` and the screens' through
+# `Serve.screen`, by no part's name, nor `paint` bare, which two shells' namespaces reach.
+{ ! code_grep '(^|[^[:alnum:]_])(Remote[.](call|heard|found|said|rows|relay|keys)|Screen[.](render|changes)|Line[.]of|Log[.]push|Table[.](row|render|changes)|Serve[.]paint)([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  && ! code_grep '([(]|:=|<[|]|[|]>|←)[[:space:]]*paint[[:space:]]+[[:alnum:]_(]' 'Linger/App/WorldCode/Serve.lean' 'Linger/App/WorldCode/Remote.lean'; } \
+  || fail "a runtime shell calls a part of the remote client or of serve's screens by its name: call it through Linger.App.Serve.remote or Linger.App.Serve.screen"
 
 # The cursor proofs describe pure values. These ties keep the runtime on the
 # captured snapshot, bounded advances and shared byte allowance. The delivery
@@ -1613,7 +1618,7 @@ code_grep '^[[:space:]]+Linger[.]Session[.]queue[.]offer infoReplyCap acc [(]Byt
 # in the interactive picker. A remote verb runs `linger serve` on its host, through the transport
 # the remotes file gives it or else ssh (`Remote.transportFor`), with nothing after the transport's
 # command but `linger serve` (`Remote.argv`), and calls there the request it performs
-# (`Serve.Remote.call`, `one_request`) as JSON-RPC on the transport's standard input, so no word of
+# (`Serve.remote`'s call, `one_request`) as JSON-RPC on the transport's standard input, so no word of
 # it reaches a shell; what the command finds and shows is what the host answered. An attach goes
 # through a bridge to the host's `session/attach`, on which the attach client converses as with a
 # daemon (`subscriptions_exact`).
@@ -1664,8 +1669,8 @@ for tie in \
   'let transport := Linger[.]Target[.]Remote[.]transportFor [(]← remote[.]config[)] host match request, env[.]input with' \
   '[|] [.]attach readOnly _ command, _ => return [{] found := ← remoteAttach env remote transport readOnly name host command [}]' \
   '[|] [.]send _ [.]stdin, none => remoteReply env request host [(]← Linger[.]App[.]Remote[.]stream transport remote[.]terminal env[.]client name [(]read stdinFd 65536[)][)]' \
-  '[|] _, input => match Serve[.]Remote[.]call request name [(][(]input[.]map [(]·[.]toList[)][)][.]getD [[][]][)] with [|] some [(]method, params[)] => remoteReply env request host [(]← Linger[.]App[.]Remote[.]ask transport remote[.]terminal env[.]client method params[)]' \
-  '[|] [.]answered answer shows => for line in Serve[.]Remote[.]said host shows do say env line return [{] found := Serve[.]Remote[.]found answer shows, shown := remoteShown request host shows [}]' \
+  '[|] _, input => match Linger[.]App[.]Serve[.]remote[.]call request name [(][(]input[.]map [(]·[.]toList[)][)][.]getD [[][]][)] with [|] some [(]method, params[)] => remoteReply env request host [(]← Linger[.]App[.]Remote[.]ask transport remote[.]terminal env[.]client method params[)]' \
+  '[|] [.]answered answer shows => for line in Linger[.]App[.]Serve[.]remote[.]said host shows do say env line return [{] found := Linger[.]App[.]Serve[.]remote[.]found answer shows, shown := remoteShown request host shows [}]' \
   '[|] [.]refused => say env [(]remoteRefusal host[)] return [{] found := [.]refused [}]' \
   'let bridged ← match env[.]tty[.]bind [(]·[.]grids[)] with [|] some grids => Linger[.]App[.]Remote[.]tableBridge transport remote[.]terminal env[.]client name readOnly grids [|] none => Linger[.]App[.]Remote[.]bridge transport remote[.]terminal env[.]client name command match bridged with' \
   'match env[.]tty with [|] some tty => tty[.]attach target bridge[.]fd mode none [|] none => Client[.]attach target bridge[.]fd [(]attentionSample target[)] readOnly catch err => discard bridge[.]join throw err let asked ← bridge[.]join' \
@@ -1680,9 +1685,9 @@ for tie in \
     || fail "command transport lost exact targets, its call, stdin or terminal ownership: $tie"
 done
 # A host's `serve` runs with its transport's command and `linger serve`, and nothing else; a one-shot
-# call writes the handshake and the call and reads the host's answer as `Serve.Remote.heard` does;
+# call writes the handshake and the call and reads the host's answer as `Serve.remote`'s heard does;
 # `send -` sends standard input a read at a time, each answered before the next; and an attach's
-# bridge relays the host's stream to the client as `Serve.Remote.relay` frames it, and the client's
+# bridge relays the host's stream to the client as `Serve.remote`'s relay frames it, and the client's
 # messages as `Serve.Remote.up` and `Serve.Remote.leave` write them; a table's bridge asks for the
 # host's table (`Serve.Remote.tabling`), relays its frames as `Serve.Remote.tableRelay` reads them,
 # each grid handed to the table first, and the table's keys and size as `Serve.Remote.tableUp`
@@ -1691,13 +1696,13 @@ remote_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Remote.l
 for tie in \
   'match Linger[.]Target[.]Remote[.]argv transport with [|] cmd :: args => return some [(]← Command[.]talk cmd args[.]toArray [(]isolated := !terminal[)][)]' \
   'discard <[|] talk[.]say [(]Serve[.]Remote[.]lines client method params[)] finish talk [[][]]' \
-  'return [{] heard := Serve[.]Remote[.]heard [(]before [+][+] rest[)] status, errors := errorLines [(]← talk[.]errors[)], unwelcomed := Serve[.]Remote[.]unwelcomed [(]before [+][+] rest[)] [}]' \
+  'return [{] heard := Linger[.]App[.]Serve[.]remote[.]heard [(]before [+][+] rest[)] status, errors := errorLines [(]← talk[.]errors[)], unwelcomed := Serve[.]Remote[.]unwelcomed [(]before [+][+] rest[)] [}]' \
   'let some answered ← answerTo talk 2 [|] return ← finish talk [[]hello[]]' \
   'let frames ← down message if !frames[.]isEmpty && !ended then tell lock ours frames' \
   'lock[.]atomically do try writeAll ours [(]ByteArray[.]mk [(]messages[.]flatMap Linger[.]Session[.]wire[.]encode[)][.]toArray[)]' \
   'for message in messages do if message == [.]info then tell lock ours [[][.]infoReply [[][]], [.]done[]] for line in up next message do discard <[|] talk[.]say line next := next [+] 1 discard <[|] talk[.]say [(]Serve[.]Remote[.]leave id next[)] talk[.]hangUp' \
   'for line in opening do discard <[|] talk[.]say line let [(]ours, theirs[)] ← socketPair' \
-  'bridgeWith transport terminal client [[][]] "session/output" [(]fun message => pure [(]Serve[.]Remote[.]relay [(][.]integer 2[)] message[)][)] [(]Serve[.]Remote[.]up [(][.]integer 2[)] name command[)]' \
+  'bridgeWith transport terminal client [[][]] "session/output" [(]fun message => pure [(]Linger[.]App[.]Serve[.]remote[.]relay [(][.]integer 2[)] message[)][)] [(]Serve[.]Remote[.]up [(][.]integer 2[)] name command[)]' \
   'bridgeWith transport terminal client [[]Serve[.]Remote[.]tabling name readOnly[]] "session/table/changed" [(]fun message => do let [(]grid, frames[)] := Serve[.]Remote[.]tableRelay [(][.]integer 2[)] [(]← held[.]get[)] message if let some grid := grid then held[.]set [(]some grid[)] grids grid return frames[)] [(]Serve[.]Remote[.]tableUp [(][.]integer 2[)][)]'; do
   flat_has "$remote_code" "$tie" \
     || fail "a remote command bypassed its host's serve, its call or its bridge: $tie"

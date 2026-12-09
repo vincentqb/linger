@@ -31,6 +31,7 @@ import Linger.Display.CoreCode.Status
 import Linger.Session.CoreCode.Names
 import Linger.Session.CoreCode.Process
 public import Linger.Target.CoreSpec
+import Linger.App.CoreCode.RemoteClient
 
 public section
 
@@ -677,7 +678,7 @@ private def listedOf (output : IO.Process.Output) : Option Listed :=
     ((output.stdout.splitOn "\n").filter (!·.isEmpty)).map fun line =>
       ExactJSON.Value.read Linger.Display.Listing.depth line.toUTF8
   let messages := read.filterMap (·.toOption)
-  match Serve.Remote.heard messages output.exitCode with
+  match Linger.App.Serve.remote.heard messages output.exitCode with
   | .answered .done shows => shows.records?.map .records
   | .refused => some .refused
   | _ => if Serve.Remote.unwelcomed messages then some .unwelcomed else none
@@ -1233,7 +1234,8 @@ private def cmdList (env : Env) (porcelain : Bool)
               Linger.Display.Listing.statusFields
                 (Linger.Display.status.classify { known := false })]
     | some (.records records) =>
-      rows := rows ++ (Serve.Remote.rows host records).map Linger.Display.Listing.Record.fields
+      rows :=
+        rows ++ (Linger.App.Serve.remote.rows host records).map Linger.Display.Listing.Record.fields
     | some .refused =>
       say env (remoteRefusal host)
       rows :=
@@ -1286,9 +1288,10 @@ private def remoteReply (env : Env) (request : Request) (host : String)
     (asked : Linger.App.Remote.Asked) : IO Reply := do
   match asked.heard with
   | .answered answer shows =>
-    for line in Serve.Remote.said host shows do
+    for line in Linger.App.Serve.remote.said host shows do
       say env line
-    return { found := Serve.Remote.found answer shows, shown := remoteShown request host shows }
+    return { found := Linger.App.Serve.remote.found answer shows,
+             shown := remoteShown request host shows }
   | .refused =>
     say env (remoteRefusal host)
     return { found := .refused }
@@ -1339,7 +1342,7 @@ private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Targe
     | .stopped signal, _ =>
       return .stopped signal
     | _, .answered answer shows =>
-      return Serve.Remote.found answer shows
+      return Linger.App.Serve.remote.found answer shows
     | _, _ =>
       return found
 
@@ -1363,7 +1366,7 @@ private def remoteRequest (env : Env) (request : Request) (name host : String) :
     remoteReply env request host
         (← Linger.App.Remote.stream transport remote.terminal env.client name (read stdinFd 65536))
   | _, input =>
-    match Serve.Remote.call request name ((input.map (·.toList)).getD []) with
+    match Linger.App.Serve.remote.call request name ((input.map (·.toList)).getD []) with
     | some (method, params) =>
       remoteReply env request host
           (← Linger.App.Remote.ask transport remote.terminal env.client method params)

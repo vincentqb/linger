@@ -12,6 +12,7 @@ import Terminal.CoreCode.Vt
 import Terminal.CoreCode.Replay
 import Os.WorldCode
 import Std.Sync.Mutex
+import Linger.App.CoreCode.Screener
 
 public section
 
@@ -319,7 +320,7 @@ private def look (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (opene
         match (← get).state.watching id with
         | some (.asked _) => true
         | _ => false
-      discard <| stepShared (.watched id (Screen.render mirror) left)
+      discard <| stepShared (.watched id (Linger.App.Serve.screen.render mirror) left)
       if asked then
         modify fun s => { s with inFlight := s.inFlight - 1 }
         opened.set true
@@ -464,7 +465,8 @@ private def followWatch (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Co
   conn.atomically (modify fun s => { s with following := s.following + 1 })
   let said ← IO.mkRef ({} : Log String)
   let opened ← IO.mkRef false
-  let env := { env with say := fun s => said.modify (Log.push saidCap · s.text) }
+  let env :=
+    { env with say := fun s => said.modify (Linger.App.Serve.screen.push saidCap · s.text) }
   let target :=
     match request with
     | .attach _ target _ => target
@@ -587,7 +589,7 @@ daemon would send them, which answers the attach's request; with `hold`, keep it
 step holds the attach no more, its subscriber having let it go or input having ended. -/
 private def showOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (opened : IO.Ref Bool)
     (vt : Terminal.Vt.Vt) (hold : Bool) : IO Linger.Session.Shell.Client.Outcome := do
-  let shown := paint (← repaintOf vt)
+  let shown := Linger.App.Serve.screen.paint (← repaintOf vt)
   -- nothing its subscriber sends reaches a saved screen: the attach parts as it is shown
   conn.atomically do
       let asked :=
@@ -614,7 +616,8 @@ private def followWith (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Con
   let opened ← IO.mkRef false
   let env :=
     { env with
-      say := fun s => said.modify (Log.push saidCap · s.text), tty := tty opened }
+      say := fun s => said.modify (Linger.App.Serve.screen.push saidCap · s.text),
+      tty := tty opened }
   let found ←
     try
       (·.found) <$> Api.perform env request
@@ -700,7 +703,8 @@ private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (op
       let looks : IO Unit := do
         try
           discard <|
-              follow conn id false (fun vt _ => tableLook conn wake id opened (Table.render vt))
+              follow conn id false
+                (fun vt _ => tableLook conn wake id opened (Linger.App.Serve.screen.grid vt))
                 watched
         finally
           conn.atomically (modify fun s => { s with following := s.following - 1 })
@@ -713,7 +717,7 @@ private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (op
     if let some watched := mirror then
       if let some task← mirrored.get then
         discard <| IO.wait task
-      tablePart conn wake id opened ((← watched.final).map Table.render)
+      tablePart conn wake id opened ((← watched.final).map Linger.App.Serve.screen.grid)
   return outcome
 
 /-- Show a saved session's screen to the table `id`'s subscriber as the table's parting, with the
@@ -724,7 +728,7 @@ ended. -/
 private def tableShow (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
     (opened : IO.Ref Bool) (vt : Terminal.Vt.Vt) (hold : Bool) :
     IO Linger.Session.Shell.Client.Outcome := do
-  tablePart conn wake id opened (some (Table.render vt))
+  tablePart conn wake id opened (some (Linger.App.Serve.screen.grid vt))
   if hold then
     conn.atomicallyOnce wake (watchClosed id) (pure ())
   return .detached
@@ -771,7 +775,7 @@ private def answer (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar
   let said ← IO.mkRef ({} : Log String)
   let env :=
     { env with
-      say := fun s => said.modify (Log.push saidCap · s.text)
+      say := fun s => said.modify (Linger.App.Serve.screen.push saidCap · s.text)
       input := some (ByteArray.mk bytes.toArray) }
   let reply ← Api.perform env request
   let members := shows reply.shown reply.found (← said.get)

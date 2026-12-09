@@ -10,6 +10,7 @@ import Linger.Session.CoreCode.Wire
 import Os.WorldCode
 import Os.WorldCode.Command
 import Std.Sync.Mutex
+import Linger.App.CoreCode.RemoteClient
 
 public section
 
@@ -98,7 +99,7 @@ private def finish (talk : Command.Talk) (before : List ExactJSON.Value) : IO As
   talk.hangUp
   let rest ← readAll talk
   let status ← talk.finish
-  return { heard := Serve.Remote.heard (before ++ rest) status,
+  return { heard := Linger.App.Serve.remote.heard (before ++ rest) status,
            errors := errorLines (← talk.errors),
            unwelcomed := Serve.Remote.unwelcomed (before ++ rest) }
 
@@ -144,14 +145,14 @@ def stream (transport : Linger.Target.Remote.Transport) (terminal : Bool) (clien
               (ExactJSON.toValue ({ data := Base64.encode bytes.toList, name } : Sending)))
       let some answered ← answerTo talk 2 | return ← finish talk [hello]
       last := [hello, answered]
-      unless Serve.Remote.heard last 0 matches .answered .done _ do
+      unless Linger.App.Serve.remote.heard last 0 matches .answered .done _ do
         break
       if chunk.isNone then
         break
     let asked ← finish talk []
     if asked.heard matches .refused then
       return asked
-    return { asked with heard := Serve.Remote.heard last 0 }
+    return { asked with heard := Linger.App.Serve.remote.heard last 0 }
   catch err =>
     talk.stop
     throw err
@@ -279,7 +280,8 @@ private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : 
         match ← final.get with
         | some (key, value) => [hello, .table #[("id", id.value), (key, value)]]
         | none => [hello]
-      return { heard := Serve.Remote.heard answered status, errors := errorLines (← talk.errors) }
+      return { heard := Linger.App.Serve.remote.heard answered status,
+               errors := errorLines (← talk.errors) }
     return .ok { fd := theirs, join }
   catch err =>
     talk.stop
@@ -294,7 +296,7 @@ or, when the host did not shake hands, what it told linger. -/
 def bridge (transport : Linger.Target.Remote.Transport) (terminal : Bool) (client name : String)
     (command : List String) : IO (Except Asked Bridge) :=
   bridgeWith transport terminal client [] "session/output"
-    (fun message => pure (Serve.Remote.relay (.integer 2) message))
+    (fun message => pure (Linger.App.Serve.remote.relay (.integer 2) message))
     (Serve.Remote.up (.integer 2) name command)
 
 /-- **Bridge a table to a host's `session/table`** of the session `name`, for the client `client`,

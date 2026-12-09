@@ -3315,15 +3315,56 @@ def Remote.unshaken (messages : List Value) (_ : UInt32) : Remote.Heard :=
   | some (.string "done") => .answered .done { records? := some [] }
   | _ => .silent
 
+/-! ## What linger does as a remote host's client -/
+
+/-- What linger does as the client of a remote host's `serve`: how it writes a remote call, reads
+what the host wrote and its command's exit status, finds and says what the host answered and
+makes the host's rows of the records it listed, and how it relays the host's attach and writes the
+keys typed into it. linger's is `Linger.App.Serve.remote`. -/
+structure RemoteClient where
+  /-- The method and params of the call that asks a host a request, of the session it names and
+  the input it carries, or none when the request takes no remote call (`Remote.call`). -/
+  call : Api.Request → String → List UInt8 → Option (String × Value)
+  /-- How linger reads what a host's `serve` wrote and its command's exit status
+  (`Remote.heard`). -/
+  heard : List Value → UInt32 → Remote.Heard
+  /-- What a command finds of a host's answer and what it shows (`Remote.found`). -/
+  found : Os.Answer → Shows → Api.Found
+  /-- The lines a command says of what a host said, each led by the host's name
+  (`Remote.said`). -/
+  said : String → Shows → List String
+  /-- A host's rows, made of the records its `sessions/list` returned (`Remote.rows`). -/
+  rows : String → List Record → List Record
+  /-- What linger relays to its attach client of a line a host's `serve` writes for an attach
+  (`Remote.relay`). -/
+  relay : Id → Value → List Session.Wire.Msg
+  /-- The params of the `session/input` linger writes of keys typed into an attach
+  (`Remote.keys`). -/
+  keys : Id → List UInt8 → Value
+
+/-- A wrong remote client: one that reads request 2's result as `done`, listing no records, when its
+`answer` says so, whatever request 1 got (`Remote.unshaken`). -/
+@[expose]
+def RemoteClient.unshaken (R : RemoteClient) : RemoteClient := { R with heard := Remote.unshaken }
+
+/-- A wrong remote client: one whose call of a `detach` asks the host to `kill` the session it
+names. -/
+@[expose]
+def RemoteClient.crossed (R : RemoteClient) : RemoteClient :=
+  { R with
+    call := fun request name input =>
+      R.call (if request.op = .detach then .kill name else request) name input }
+
 /-- **A call names one request and gets one answer**, of what `serve` reads and writes as JSON,
 `J`, whose `request?` reads a call's request and input, whose `result` is the result `serve` gives
 of what a request found and what it shows and whose `reader` reads methods, the command line `C`,
 whose `parse` reads its words, whose `answer` gives the answer of what a request finds and whose
 `code` gives the answers' codes, a connection's start, `init`, phase, `phase`, client, `client`,
-and step, `step`, how a remote call is written, `call`, how linger reads
-what a host's `serve` wrote and its command's exit status, `heard`, what a command finds of a host's
-answer, `found`, the lines a command says of what a host said, `said`, how a host's rows are made of
-the records it listed, `rows`, and linger's targets, `T`, whose `scrub` makes a name or a line clean
+and step, `step`, what linger does as a remote host's client, `R` (`RemoteClient`), whose `call`
+writes a remote call, whose `heard` reads what a host's `serve` wrote and its command's exit
+status, whose `found` gives what a command finds of a host's answer, whose `said` the lines a
+command says of what a host said and whose `rows` makes a host's rows of the records it listed,
+and linger's targets, `T`, whose `scrub` makes a name or a line clean
 text, whose `accept` says which names a command takes and whose `argv` gives the words a transport
 runs: a call reads as the request its words parse
 as, with its input, exactly when it carries that input, and its method names the request's
@@ -3335,11 +3376,7 @@ exact (`Remote.Exact`) and a host's rows are what its `sessions/list` returns (`
 transport runs `linger serve` after its command. -/
 @[expose, reducible]
 def OneRequest {σ : Type} (J : Json) (C : Cli) (init : σ) (phase : σ → Phase) (client : σ → String)
-    (step : σ → Event → σ × List Effect)
-    (call : Api.Request → String → List UInt8 → Option (String × Value))
-    (heard : List Value → UInt32 → Remote.Heard) (found : Os.Answer → Shows → Api.Found)
-    (said : String → Shows → List String) (rows : String → List Record → List Record)
-    (T : Linger.Target.Targets) : Prop :=
+    (step : σ → Event → σ × List Effect) (R : RemoteClient) (T : Linger.Target.Targets) : Prop :=
   (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
       J.request? c = .ok (request, bytes) ↔ C.parse c.words = some request ∧ c.input = some bytes) ∧
     (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
@@ -3379,10 +3416,10 @@ def OneRequest {σ : Type} (J : Json) (C : Cli) (init : σ) (phase : σ → Phas
                           (.error (ExactJSON.RPC.invalidParams unclean)))])) ∧
     (∀ (request : Api.Request) (name : String) (input : List UInt8) (messages : List Value)
       (status : UInt32) (replied : Os.Answer) (shows : Shows) (host : String),
-      Remote.Exact call J.reader J.request? heard C.code found C.answer said T.scrub request name
-        input messages status replied shows host) ∧
+      Remote.Exact R.call J.reader J.request? R.heard C.code R.found C.answer R.said T.scrub request
+        name input messages status replied shows host) ∧
     (∀ (host : String) (messages : List Value) (status : UInt32) (records : List Record),
-      Remote.Rows heard rows T.accept C.code host messages status records) ∧
+      Remote.Rows R.heard R.rows T.accept C.code host messages status records) ∧
     ∀ t : Linger.Target.Remote.Transport, T.argv t = t.command ++ ["linger", "serve"]
 
 /-- The notification that carries an update of an attach's stream, `session/output`, with these
@@ -3421,6 +3458,11 @@ def Remote.undecoded (_ : Id) (message : Value) : List Session.Wire.Msg :=
     [.output (text.toList.map fun c => c.toNat.toUInt8)] ++
       (if ((member? "params" message).bind (member? "closed")).isSome then [.err []] else [])
   | _ => []
+
+/-- A wrong remote client: one that relays an update's `data` as the text it is, a byte a
+character, its base64 undecoded (`Remote.undecoded`). -/
+@[expose]
+def RemoteClient.undecoded (R : RemoteClient) : RemoteClient := { R with relay := Remote.undecoded }
 
 /-! ## serve-table 1 on standard input and output
 
@@ -3678,20 +3720,102 @@ def Peer.lateParser {σ : Type} (step : σ → Peer.Event → σ × List Peer.Ef
 
 end Table
 
-/-- **Subscriptions are exact**, of the screens `render` gives of the terminals `live` admits, as
-`capture` prints them (`screenText`), whose rows `rowCount` counts and `getRow` gives, whose
-cursor `cursorPos` places and their modes (`getModes`) show or hide, and whose title is
-`windowTitle`, which `textChar` makes clean, with the lines `lineOf` gives of rows as `capture`
-prints them (`rowText`); of the connection that starts in `init`, whose states read as `phase`,
-`subscription`, the records it last `told` its subscriber, the `latest` records and `watching`,
-whose transition is `step` and whose results are what `serve` gives as JSON, `J.result`
-(`Serve.Json`), where the command line `C` gives the
-answer of what an attach found and an answer's code, `paint` frames a screen an attach shows, `feed`
-decodes what a daemon sends as an attach client decodes it and `screenChanges` gives a screen's
-updates; of the logs `push` keeps; of what linger relays of a host's attach (`relay`) and the
-params it writes for keys (`keys`); of a table's grids, which `grid` gives of terminals whose
-columns `colCount` counts, of the runs `runs` draws of a row, where `utf8s` writes scalars in UTF-8
-and `trim` drops trailing blanks, and of the frames `frames` gives; and of serve-table 1's peer,
+/-! ## What serve shows of a screen -/
+
+/-- What `serve` shows of a terminal of type `V` and of what a request says: the screen it renders
+and the line it gives of each row, the updates it sends of a screen, the log it keeps, the frames
+of a screen an attach shows, and a table's runs, grids and frames. linger's is
+`Linger.App.Serve.screen`. -/
+structure Screener (V : Type) where
+  /-- The screen `serve` renders of a terminal (`Screen.render`). -/
+  render : V → Screen
+  /-- The line `serve` gives of a row (`Line.of`). -/
+  line : Terminal.Vt.Row → Line
+  /-- The update `serve` sends of a screen it told and the latest one (`Screen.changes`). -/
+  changes : Screen → Screen → Screen.Update
+  /-- The log `serve` keeps of entries, at most its cap of them (`Log.push`). -/
+  push : {α : Type} → Nat → Log α → α → Log α
+  /-- The frames of a screen an attach shows (`paint`). -/
+  paint : List UInt8 → List UInt8
+  /-- The runs `serve` draws of a row of a table (`Table.row`). -/
+  runs : Terminal.Vt.Row → List Table.Span
+  /-- The grid of a terminal's table (`Table.render`). -/
+  grid : V → Table.Grid
+  /-- The frame `serve` sends of a table's version, the grid it told and the latest one
+  (`Table.changes`). -/
+  frames : Nat → Option Table.Grid → Table.Grid → Table.Frame
+
+/-- A wrong screener: one with a second renderer of a terminal's screen, of the rows `rows` reads
+from it, which writes each cell's character as it is, keeping trailing blanks, and draws no pens
+(`Screen.untrimmed`). -/
+@[expose]
+def Screener.untrimmed {V : Type} (Sc : Screener V) (rows : V → List Terminal.Vt.Row) :
+    Screener V := { Sc with render := Screen.untrimmed rows }
+
+/-- A wrong screener: one whose updates carry every line of the latest screen, changed or not
+(`Screen.everyLine`). -/
+@[expose]
+def Screener.everyLine {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with changes := Screen.everyLine }
+
+/-- A wrong screener: one whose updates carry only the first line that changed
+(`Screen.firstChange`). -/
+@[expose]
+def Screener.firstChange {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with changes := Screen.firstChange }
+
+/-- A wrong screener: one whose logs keep every entry, whatever their cap (`Log.keepAll`). -/
+@[expose]
+def Screener.keepAll {V : Type} (Sc : Screener V) : Screener V := { Sc with push := Log.keepAll }
+
+/-- A wrong screener: one that shows a screen as its bytes, unframed (`unframed`). -/
+@[expose]
+def Screener.unframed {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with paint := Serve.unframed }
+
+/-- A wrong screener: one whose runs of a row drop each cell's marks (`Table.unmarked`). -/
+@[expose]
+def Screener.unmarked {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with runs := Table.unmarked }
+
+/-- A wrong screener: one whose runs of a row spell the right half of a wide character with the
+blank it holds (`Table.spelledShadow`). -/
+@[expose]
+def Screener.spelledShadow {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with runs := Table.spelledShadow }
+
+/-- A wrong screener: one whose frames carry every row of the latest grid, changed or not
+(`Table.everyRow`). -/
+@[expose]
+def Screener.everyRow {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with frames := Table.everyRow }
+
+/-- A wrong screener: one whose frames carry only the first row that changed (`Table.firstRow`). -/
+@[expose]
+def Screener.firstRow {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with frames := Table.firstRow }
+
+/-- A wrong screener: one whose frames carry the rows that differ from the grid's, as though a
+frame of another size kept the grid's rows (`Table.keepsRows`). -/
+@[expose]
+def Screener.keepsRows {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with frames := Table.keepsRows }
+
+/-- **Subscriptions are exact**, of what `serve` shows of a terminal, `Sc` (`Screener`), whose
+`render` gives the screens of the terminals `live` admits, as `capture` prints them
+(`screenText`), whose rows `rowCount` counts and `getRow` gives, whose cursor `cursorPos` places
+and their modes (`getModes`) show or hide, and whose title is `windowTitle`, which `textChar` makes
+clean, with the lines its `line` gives of rows as `capture` prints them (`rowText`); of the
+connection that starts in `init`, whose states read as `phase`, `subscription`, the records it last
+`told` its subscriber, the `latest` records and `watching`, whose transition is `step` and whose
+results are what `serve` gives as JSON, `J.result` (`Serve.Json`), where the command line `C` gives
+the answer of what an attach found and an answer's code, `Sc.paint` frames a screen an attach
+shows, `feed` decodes what a daemon sends as an attach client decodes it and `Sc.changes` gives a
+screen's updates; of the logs `Sc.push` keeps; of what linger, as a remote host's client, `R`
+(`RemoteClient`), relays of a host's attach (`R.relay`) and the params it writes for keys
+(`R.keys`); of a table's grids, which `Sc.grid` gives of terminals whose columns `colCount` counts,
+of the runs `Sc.runs` draws of a row, where `utf8s` writes scalars in UTF-8 and `trim` drops
+trailing blanks, and of the frames `Sc.frames` gives; and of serve-table 1's peer,
 whose start for a session's name is `peerStart`, whose states read as `peerReadOnly`,
 `peerVersion` and `peerEnded`, which reads the pane's controls as `reader` reads them and whose
 transition is `peerStep`. A live terminal's screen is a line per row, each with the row's text as
@@ -3713,41 +3837,39 @@ and counts the ones before them that it dropped. -/
 def SubscriptionsExact {V σ π : Type} (live : V → Prop) (screenText : V → List UInt8)
     (rowCount : V → Nat) (getRow : V → Nat → Terminal.Vt.Row) (cursorPos : V → Nat × Nat)
     (getModes : V → Terminal.Vt.Modes) (windowTitle : V → String) (textChar : Char → Char)
-    (rowText : Terminal.Vt.Row → List UInt8) (render : V → Screen) (lineOf : Terminal.Vt.Row → Line)
-    (init : σ) (phase : σ → Phase) (subscription : σ → Option Id)
-    (told latest : σ → Option (List Record)) (watching : σ → Id → Option Watch)
-    (step : σ → Event → σ × List Effect) (J : Json) (C : Cli) (paint : List UInt8 → List UInt8)
+    (rowText : Terminal.Vt.Row → List UInt8) (init : σ) (phase : σ → Phase)
+    (subscription : σ → Option Id) (told latest : σ → Option (List Record))
+    (watching : σ → Id → Option Watch) (step : σ → Event → σ × List Effect) (J : Json) (C : Cli)
+    (Sc : Screener V)
     (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
-    (screenChanges : Screen → Screen → Screen.Update) (push : {α : Type} → Nat → Log α → α → Log α)
-    (relay : Id → Value → List Session.Wire.Msg) (keys : Id → List UInt8 → Value)
-    (colCount : V → Nat) (utf8s : List Char → List UInt8) (trim : List Char → List Char)
-    (runs : Terminal.Vt.Row → List Table.Span) (grid : V → Table.Grid)
-    (frames : Nat → Option Table.Grid → Table.Grid → Table.Frame)
-    (peerStart : String → Bool → π × List Table.Peer.Effect) (peerReadOnly : π → Bool)
-    (peerVersion : π → Nat) (peerEnded : π → Bool) (reader : FromValue Table.Peer.Control)
+    (R : RemoteClient) (colCount : V → Nat) (utf8s : List Char → List UInt8)
+    (trim : List Char → List Char) (peerStart : String → Bool → π × List Table.Peer.Effect)
+    (peerReadOnly : π → Bool) (peerVersion : π → Nat) (peerEnded : π → Bool)
+    (reader : FromValue Table.Peer.Control)
     (peerStep : π → Table.Peer.Event → π × List Table.Peer.Effect) : Prop :=
   (∀ (v : V) (row : Terminal.Vt.Row),
       live v →
-        ((render v).lines.map fun line => line.text ++ [0x0A]).flatten = screenText v ∧
-          (render v).lines = (List.range (rowCount v)).map (fun y => lineOf (getRow v y)) ∧
-          (lineOf row).text = rowText row ∧
-          Span.expand (lineOf row).spans = Line.pens row ∧
-          Span.Compact (lineOf row).spans ∧
-          (render v).cursor =
+        ((Sc.render v).lines.map fun line => line.text ++ [0x0A]).flatten = screenText v ∧
+          (Sc.render v).lines = (List.range (rowCount v)).map (fun y => Sc.line (getRow v y)) ∧
+          (Sc.line row).text = rowText row ∧
+          Span.expand (Sc.line row).spans = Line.pens row ∧
+          Span.Compact (Sc.line row).spans ∧
+          (Sc.render v).cursor =
             { x := (cursorPos v).1, y := (cursorPos v).2, visible := (getModes v).cursorVisible } ∧
-          (render v).title = (windowTitle v).map textChar) ∧
-    Table.OneRenderer live rowCount colCount getRow utf8s trim rowText render runs grid frames ∧
+          (Sc.render v).title = (windowTitle v).map textChar) ∧
+    Table.OneRenderer live rowCount colCount getRow utf8s trim rowText Sc.render Sc.runs Sc.grid
+      Sc.frames ∧
     Reached init step
       (fun s =>
         ∀ version,
           phase s = .ready version →
             (∀ id pending screen left, HistoryLog watching step J.result s id pending screen left) ∧
               (∀ id dec pending bytes screen found said,
-                AttachStream watching step J.result C.answer C.code paint feed s id dec pending
+                AttachStream watching step J.result C.answer C.code Sc.paint feed s id dec pending
                   bytes screen found said) ∧
               (∀ id was now screen left,
-                ScreenTable watching step J.result screenChanges s id was now screen left) ∧
-              TableFollows watching step J.result C.answer C.code frames s ∧
+                ScreenTable watching step J.result Sc.changes s id was now screen left) ∧
+              TableFollows watching step J.result C.answer C.code Sc.frames s ∧
               ControlsReach watching step J.result s ∧
               ∀ id was now,
                 subscription s = some id →
@@ -3777,12 +3899,12 @@ def SubscriptionsExact {V σ π : Type} (live : V → Prop) (screenText : V → 
                         subscription (step s (.sampled rows)).1 = some id ∧
                         told (step s (.sampled rows)).1 = some was ∧
                         latest (step s (.sampled rows)).1 = some rows) ∧
-    (∀ id stream typed, Remote.Relays relay keys id stream typed) ∧
+    (∀ id stream typed, Remote.Relays R.relay R.keys id stream typed) ∧
     Table.Peer.Projects peerStart peerReadOnly peerVersion peerEnded reader peerStep ∧
     ∀ {α : Type} (cap : Nat) (entries : List α),
-      (entries.foldl (push cap) {}).tail = entries.drop (entries.length - cap) ∧
-        (entries.foldl (push cap) {}).dropped = entries.length - cap ∧
-        (entries.foldl (push cap) {}).tail.length + (entries.foldl (push cap) {}).dropped =
+      (entries.foldl (Sc.push cap) {}).tail = entries.drop (entries.length - cap) ∧
+        (entries.foldl (Sc.push cap) {}).dropped = entries.length - cap ∧
+        (entries.foldl (Sc.push cap) {}).tail.length + (entries.foldl (Sc.push cap) {}).dropped =
           entries.length
 
 end Linger.App.Serve

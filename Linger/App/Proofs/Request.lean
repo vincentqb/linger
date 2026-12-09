@@ -12,6 +12,8 @@ import all Linger.App.Proofs.Hosts
 import all Linger.App.Proofs.Serve
 import Linger.App.CoreCode.Json
 import all Linger.App.Proofs.Json
+import Linger.App.CoreCode.RemoteClient
+import all Linger.App.Proofs.RemoteClient
 
 /-! # A call names one request and gets one answer
 
@@ -27,18 +29,13 @@ namespace Linger.App.Serve
 
 open ExactJSON (Value FromValue)
 variable {σ : Type} {J : Json} {C : Cli} {init : σ} {phase : σ → Phase} {client : σ → String}
-  {step : σ → Event → σ × List Effect}
-  {call : Api.Request → String → List UInt8 → Option (String × Value)}
-  {heard : List Value → UInt32 → Remote.Heard} {found : Os.Answer → Shows → Api.Found}
-  {said : String → Shows → List String} {rows : String → List Record → List Record}
-  {T : Linger.Target.Targets}
+  {step : σ → Event → σ × List Effect} {R : RemoteClient} {T : Linger.Target.Targets}
 
 /-- **`serve_renders_api`, which `one_request` replaced**: of any parts that name one request, a
 call reads as the request its words parse as, with its input, exactly when it carries that input,
 its method names the request's operation, and a result says the answer's name and code and what
 the request shows. -/
-theorem OneRequest.serve_renders_api
-    (h : OneRequest J C init phase client step call heard found said rows T) (c : Call)
+theorem OneRequest.serve_renders_api (h : OneRequest J C init phase client step R T) (c : Call)
     (request : Api.Request) (bytes : List UInt8) (f : Api.Found) (shows : Shows) :
     (J.request? c = .ok (request, bytes) ↔ C.parse c.words = some request ∧ c.input = some bytes) ∧
       (J.request? c = .ok (request, bytes) →
@@ -53,9 +50,8 @@ theorem OneRequest.serve_renders_api
 request, at every state a connection holds, it performs each request as its client, whose name
 only an `initialize` in a fresh connection that takes its clean name changes, and an `initialize`
 with a name that is not clean is refused with invalid params and changes nothing. -/
-theorem OneRequest.serve_performs_as_client
-    (h : OneRequest J C init phase client step call heard found said rows T) (evs : List Event)
-    (ev : Event) :
+theorem OneRequest.serve_performs_as_client (h : OneRequest J C init phase client step R T)
+    (evs : List Event) (ev : Event) :
     (∀ (asker : Asker) (method : String) (request : Api.Request) (input : List UInt8)
         (who : String),
         Effect.perform asker method request input who ∈ (step (reach init step evs) ev).2 →
@@ -86,24 +82,22 @@ theorem OneRequest.serve_performs_as_client
 
 /-- **`remote_rows_exact`, which `one_request` replaced**: of any parts that name one request, a
 host's rows are what its `sessions/list` returns. -/
-theorem OneRequest.remote_rows_exact
-    (h : OneRequest J C init phase client step call heard found said rows T) (host : String)
+theorem OneRequest.remote_rows_exact (h : OneRequest J C init phase client step R T) (host : String)
     (messages : List Value) (status : UInt32) (records : List Record) :
-    Remote.Rows heard rows T.accept C.code host messages status records :=
+    Remote.Rows R.heard R.rows T.accept C.code host messages status records :=
   h.2.2.2.2.2.1 host messages status records
 
 /-- **`remote_exact`, which `one_request` replaced**: of any parts that name one request, a remote
 call is exact and runs `linger serve` after its transport's command, and so, under the world claim
 that the transport delivers bytes exactly or runs nothing, the bytes it writes arrive as they are
 or not at all. -/
-theorem OneRequest.remote_exact
-    (h : OneRequest J C init phase client step call heard found said rows T) (request : Api.Request)
-    (name : String) (input : List UInt8) (messages : List Value) (status : UInt32)
-    (replied : Os.Answer) (shows : Shows) (host : String) (t : Linger.Target.Remote.Transport)
-    (carry : List String → List UInt8 → Option (List UInt8))
+theorem OneRequest.remote_exact (h : OneRequest J C init phase client step R T)
+    (request : Api.Request) (name : String) (input : List UInt8) (messages : List Value)
+    (status : UInt32) (replied : Os.Answer) (shows : Shows) (host : String)
+    (t : Linger.Target.Remote.Transport) (carry : List String → List UInt8 → Option (List UInt8))
     (delivers : Linger.Target.Remote.Transport.Delivers carry t) (bytes : List UInt8) :
-    Remote.Exact call J.reader J.request? heard C.code found C.answer said T.scrub request name
-        input messages status replied shows host ∧
+    Remote.Exact R.call J.reader J.request? R.heard C.code R.found C.answer R.said T.scrub request
+        name input messages status replied shows host ∧
       T.argv t = t.command ++ ["linger", "serve"] ∧
       (carry (T.argv t) bytes = none ∨ carry (T.argv t) bytes = some bytes) := by
   refine ⟨h.2.2.2.2.1 request name input messages status replied shows host, h.2.2.2.2.2.2 t, ?_⟩
@@ -167,9 +161,9 @@ theorem reach_cleanHandshake :
 
 /-- linger's calls name one request and get one answer. -/
 theorem one_request_holds :
-    OneRequest json cli State.init State.phase State.client step Remote.call Remote.heard
-      Remote.found Remote.said Remote.rows Linger.Target.impl := by
-  rw [OneRequest, cli_parse, cli_answer, cli_code, json_request?, json_result, json_reader]
+    OneRequest json cli State.init State.phase State.client step remote Linger.Target.impl := by
+  rw [OneRequest, cli_parse, cli_answer, cli_code, json_request?, json_result, json_reader,
+    remote_call, remote_heard, remote_found, remote_said, remote_rows]
   exact
     ⟨Call.request?_iff, fun _ _ _ => Call.request?_op, result_eq, fun _ ev =>
       ⟨performs_client _ ev, client_after _ ev,
