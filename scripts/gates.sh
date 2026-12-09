@@ -479,7 +479,7 @@ import_closure packages/os/Os/CoreSpec.lean ''
 import_closure packages/os/Os/CoreCode/Wait.lean ''
 import_closure packages/os/Os/CoreCode/Listen.lean 'public import Os.CoreSpec;'
 import_closure Linger/App/CoreCode/Entry.lean 'public import Linger.App.CoreSpec;'
-import_closure Linger/App/CoreSpec.lean 'public import Linger.Os.CoreSpec;public import Linger.Session.CoreSpec;public import Linger.Display.CoreSpec;public import ExactJSON.Value;public import ExactJSONRPC.Spec;'
+import_closure Linger/App/CoreSpec.lean 'public import Linger.Os.CoreSpec;public import Linger.Session.CoreSpec;public import Linger.Display.CoreSpec;public import Linger.Import.CoreSpec;public import ExactJSON.Value;public import ExactJSONRPC.Spec;'
 import_closure Linger/Target/CoreCode/Name.lean 'import Linger.Target.CoreSpec;'
 import_closure Linger/Target/CoreCode/Remote.lean 'import Linger.Target.CoreCode.Name;public import Linger.Target.CoreSpec;'
 import_closure Linger/Display/CoreCode/Title.lean 'import Linger.Target.CoreCode.Name;'
@@ -948,7 +948,7 @@ done
   || fail "an attach or a table parts other than as its connection ends, its saved screen is shown, its daemon hung up on it or a relay on it fails"
 # An attach, writable or watching, goes only to a daemon that says in an info answer on the
 # attach's own connection, within the one-shot reply budget, that it speaks this version's
-# protocol (`admits_level`); the chooser runs `linger attach`. Linger.Session.Suites.Attach checks
+# protocol (`formats_round_trip`); the chooser runs `linger attach`. Linger.Session.Suites.Attach checks
 # the refusals against older daemons' answers and against silence, which is refused once the
 # budget passed. A daemon that hangs up, or says its session ended, before it says what it is, or
 # that closes the attach before it lets it in (`Client.Outcome.unanswered`), having sent it
@@ -979,7 +979,7 @@ printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])Answer[.]legend[.]map [(]" +" 
   || fail "linger --help no longer lists the exit statuses from Answer.legend"
 # The session inventory the listing, the prompt summary and the importer share. Every info answer
 # it reads, an attach's, a watch's and a listing's, it reads as this linger names its fields
-# (`older_info_wire`), as a watch's later answers are read.
+# (`formats_round_trip`), as a watch's later answers are read.
 inventory_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)"
 printf '%s\n' "$serve_code" | CG_RE='(^|[[:space:]])[|] _ => none return Linger[.]Session[.]Wire[.]named fields([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "a watch reads an info answer's fields otherwise than as Wire.named names them"
@@ -1679,7 +1679,7 @@ printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])match Linger[.]Session[.]Names
 # A start takes a name only by Start.result (`start_one_owner`), as Start.plan says, decided before
 # the program's start, by the command and again by the daemon holding the name, and never loads a
 # checkpoint; a resume runs only a saved session's program, by Start.resumePlan, or nothing. Every other
-# daemon starts from what the name's checkpoint holds as `Recovery.decide` says (`recovery_exact`),
+# daemon starts from what the name's checkpoint holds as `Recovery.decide` says (`resume_restores`),
 # holding the name: a refusal starts nothing over a checkpoint that does not decode, and the
 # command's daemon, the offline readers and an attach whose daemon refused all ask it of the
 # file's bytes. Linger.Session.Suites.Resume writes damaged checkpoints at a saved session's path.
@@ -1816,8 +1816,8 @@ done
 # A name's end record and a session's checkpoint, a daemon's or an imported one, are replaced
 # whole and durably (`Os.Shell.replaceFile`): a temporary sibling made private, written and
 # flushed, renamed over the file, and the directory flushed, the protocol the world claims
-# `Record.Kept` (`record_answer`) and `Disk.Durable` (`fault_contained`) take the file system to
-# honor. The agent suite reads records after their sessions end, the resume suite reads both
+# `Record.Kept` (`record_answer`, `formats_round_trip`) and `Disk.Durable`
+# (`crash_costs_last_save`, `fault_contained`) take the file system to honor. The agent suite reads records after their sessions end, the resume suite reads both
 # after a daemon killed while it saves, and the interop suite reads an imported checkpoint.
 record_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Record.lean)"
 for tie in \
@@ -2002,7 +2002,7 @@ done
 # The checkpoint hooks are `IO`, so no theorem sees them use the proved codec: write the
 # session's terminal and record fields, read through the observers the headline theorems name,
 # through `saveBytes` (`saveBytes_eq`), replacing the file whole and durably, and hand the file's
-# bytes to `Recovery.decide`, which decodes them with `loadBytes` (`recovery_exact`).
+# bytes to `Recovery.decide`, which decodes them with `loadBytes` (`resume_restores`).
 resume_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Resume.lean)"
 for tie in \
   'let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] let bytes := saveBytes ck Os[.]Shell[.]replaceFile path bytes' \

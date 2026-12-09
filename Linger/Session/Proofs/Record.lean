@@ -2,6 +2,7 @@ module
 
 import all Linger.Session.CoreCode.Record
 import all Linger.Session.CoreCode.Wire
+import Linger.Session.WorldSpec
 
 /-! # A name's end record
 
@@ -80,6 +81,14 @@ theorem answer_isSome (file : Option (List UInt8)) : (answer file).isSome = file
   | some bytes =>
     simp only [answer]
     split <;> rfl
+
+/-- **A name's end record reads back as its answer** (`ReadsBack`) on a file system that keeps
+what linger saves whole (`Kept`): an ended program's record as its outcome, a saved session's as
+its signal, a running session's as an ending linger did not see, and any file as some answer. -/
+theorem reads_back {afterSave : List UInt8 → Option (List UInt8)} (kept : Kept afterSave) :
+    ReadsBack encode answer afterSave := fun o n seen file => by
+  rw [kept, kept, kept]
+  exact ⟨answer_ended o, answer_saved n, answer_running seen, answer_isSome file⟩
 
 /-- A reader that does not hold the name hears what one that holds it would, whenever it hears
 anything. -/

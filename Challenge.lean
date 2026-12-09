@@ -500,40 +500,6 @@ theorem queue_exact_rejects_uncut :
             Buf.owedLen Buf.writeFrom reads := by
   sorry
 
-theorem decode_encode_chunked (ms : List Wire.Msg) (fits : ∀ m ∈ ms, m.Fits)
-    (chunks : List (List UInt8)) (cut : chunks.flatten = ms.flatMap Wire.encode) :
-    Wire.feedAll Wire.Decoder.feed {} chunks = ({ buf := [], errored := false }, ms) := by sorry
-
-@[kills decode_encode_chunked]
-theorem decode_encode_chunked_rejects_silence :
-    ¬∀ (ms : List Wire.Msg),
-        (∀ m ∈ ms, m.Fits) →
-          ∀ (chunks : List (List UInt8)),
-            chunks.flatten = ms.flatMap (fun (_ : Wire.Msg) => ([] : List UInt8)) →
-              Wire.feedAll Wire.Decoder.feed {} chunks = ({ buf := [], errored := false }, ms) := by
-  sorry
-
-@[witness decode_encode_chunked]
-theorem decode_encode_chunked_applies :
-    ∃ (ms : List Session.Wire.Msg) (_ : ∀ (m : Session.Wire.Msg), m ∈ ms → m.Fits) (chunks :
-      List (List UInt8)), chunks.flatten = List.flatMap Session.Wire.encode ms := by
-  sorry
-
-theorem inputFrames_exact (bytes : List UInt8) :
-    ∃ chunks : List (List UInt8),
-      Wire.inputFrames bytes = chunks.map Wire.Msg.input ∧
-        chunks.flatten = bytes ∧ ∀ m ∈ Wire.inputFrames bytes, m.Fits := by
-  sorry
-
-@[kills inputFrames_exact]
-theorem inputFrames_exact_rejects_one :
-    ¬∀ (bytes : List UInt8),
-        ∃ chunks : List (List UInt8),
-          (fun (bytes : List UInt8) => [Wire.Msg.input bytes]) bytes = chunks.map Wire.Msg.input ∧
-            chunks.flatten = bytes ∧
-            ∀ m ∈ (fun (bytes : List UInt8) => [Wire.Msg.input bytes]) bytes, m.Fits := by
-  sorry
-
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant)
     {s : Claim.State} (reached : Claim.Reachable grant Claim.enters s) {a b resource : Nat}
     {left right : Claim.Lease} (ha : s.active a = some left) (hb : s.active b = some right)
@@ -3140,48 +3106,24 @@ theorem visit_result_rejects_resume :
                 (if readOnly then [.show] else [.resume]) := by
   sorry
 
-theorem record_answer (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave)
-    (o : Outcome) (n : UInt8) (seen : Option Seen) (file : Option (List UInt8)) :
-    Record.answer (afterSave (Record.encode (.ended o))) = some (.program o) ∧
-      Record.answer (afterSave (Record.encode (.saved n))) = some (.saved n) ∧
-      Record.answer (afterSave (Record.encode (.running seen))) = some (.program .unknown) ∧
-      (Record.answer file).isSome = file.isSome := by
+theorem record_answer (afterSave : List UInt8 → Option (List UInt8))
+    (kept : Record.Kept afterSave) : Record.ReadsBack Record.encode Record.answer afterSave := by
   sorry
 
 @[kills record_answer]
 theorem record_answer_rejects_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          ∀ (o : Outcome) (n : UInt8) (seen : Option Seen) (file : Option (List UInt8)),
-            (fun (_ : Option (List UInt8)) => some (Ending.program .unknown))
-                  (afterSave (Record.encode (.ended o))) =
-                some (.program o) ∧
-              (fun (_ : Option (List UInt8)) => some (Ending.program .unknown))
-                  (afterSave (Record.encode (.saved n))) =
-                some (.saved n) ∧
-              (fun (_ : Option (List UInt8)) => some (Ending.program .unknown))
-                  (afterSave (Record.encode (.running seen))) =
-                some (.program .unknown) ∧
-              ((fun (_ : Option (List UInt8)) => some (Ending.program .unknown)) file).isSome =
-                file.isSome := by
+          Record.ReadsBack Record.encode
+            (fun (_ : Option (List UInt8)) => some (Ending.program .unknown)) afterSave := by
   sorry
 
 @[kills record_answer]
 theorem record_answer_rejects_running :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          ∀ (o : Outcome) (n : UInt8) (seen : Option Seen) (file : Option (List UInt8)),
-            Record.answer
-                  (afterSave ((fun (_ : Record) => Record.encode (.running none)) (.ended o))) =
-                some (.program o) ∧
-              Record.answer
-                  (afterSave ((fun (_ : Record) => Record.encode (.running none)) (.saved n))) =
-                some (.saved n) ∧
-              Record.answer
-                  (afterSave
-                    ((fun (_ : Record) => Record.encode (.running none)) (.running seen))) =
-                some (.program .unknown) ∧
-              (Record.answer file).isSome = file.isSome := by
+          Record.ReadsBack (fun (_ : Record) => Record.encode (.running none)) Record.answer
+            afterSave := by
   sorry
 
 theorem wait_ending (deadline heldSince : Option Nat) (now : Nat) (e : Ending) :
@@ -3365,64 +3307,6 @@ theorem endingFields_injective_rejects_silence :
           Session.endingFields (.program o) =
             (fun (_ : Outcome) => ([] : List (String × String))) o) ∧
         ∀ e₁ e₂, Session.endingFields e₁ = Session.endingFields e₂ → e₁ = e₂) := by
-  sorry
-
-theorem infoFields_wire (s : State) : ("wire", toString Wire.protocol) ∈ Session.infoFields s := by
-  sorry
-
-@[kills infoFields_wire]
-theorem infoFields_wire_rejects_empty :
-    ¬∀ (s : State),
-        ("wire", toString Wire.protocol) ∈
-          (fun (_ : State) => ([] : List (String × String))) s := by
-  sorry
-
-theorem admits_level (level : Option Nat) :
-    Wire.admits level = true ↔ level = some Wire.protocol := by sorry
-
-@[kills admits_level]
-theorem admits_level_rejects_any :
-    ¬∀ (level : Option Nat),
-        (fun (_ : Option Nat) => true) level = true ↔ level = some Wire.protocol := by
-  sorry
-
-theorem older_info_wire (fields : List (String × String)) :
-    (Wire.named fields).lookup "protocol" = none ∧
-      (Wire.named fields).lookup "wire" = (fields.lookup "wire").or (fields.lookup "protocol") ∧
-      ∀ key,
-        key ≠ "wire" → key ≠ "protocol" → (Wire.named fields).lookup key = fields.lookup key := by
-  sorry
-
-@[kills older_info_wire]
-theorem older_info_wire_rejects_unread :
-    ¬∀ (fields : List (String × String)),
-        ((fun (fields : List (String × String)) => fields) fields).lookup "protocol" = none ∧
-          ((fun (fields : List (String × String)) => fields) fields).lookup "wire" =
-            (fields.lookup "wire").or (fields.lookup "protocol") ∧
-          ∀ key,
-            key ≠ "wire" →
-              key ≠ "protocol" →
-              ((fun (fields : List (String × String)) => fields) fields).lookup key =
-                fields.lookup key := by
-  sorry
-
-@[kills older_info_wire]
-theorem older_info_wire_rejects_dropped :
-    ¬∀ (fields : List (String × String)),
-        ((fun (fields : List (String × String)) => fields.filter (·.1 != "protocol")) fields).lookup
-              "protocol" =
-            none ∧
-          ((fun (fields : List (String × String)) => fields.filter (·.1 != "protocol"))
-                  fields).lookup
-              "wire" =
-            (fields.lookup "wire").or (fields.lookup "protocol") ∧
-          ∀ key,
-            key ≠ "wire" →
-              key ≠ "protocol" →
-              ((fun (fields : List (String × String)) => fields.filter (·.1 != "protocol"))
-                      fields).lookup
-                  key =
-                fields.lookup key := by
   sorry
 
 theorem daemon_performs_model {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
@@ -3620,29 +3504,6 @@ theorem upgrade_keeps_rejects_unconnected :
                       ((fun (w : Handoff.World) => [w.listenFd, w.ptyFd]) w)).2.2 := by
   sorry
 
-theorem handoff_versioned (s : State) (w : Handoff.World) (v : Nat) (rest : List UInt8) :
-    Handoff.version ∈ Handoff.formats ∧
-      (Handoff.encode s w).take (Handoff.header Handoff.version).length =
-        Handoff.header Handoff.version ∧
-      (v ∉ Handoff.formats → v < 256 → Handoff.decode (Handoff.header v ++ rest) = none) := by
-  sorry
-
-@[kills handoff_versioned]
-theorem handoff_versioned_rejects_unread :
-    ¬∀ (s : State) (w : Handoff.World) (v : Nat) (rest : List UInt8),
-        Handoff.version ∈ Handoff.formats ∧
-          (Handoff.encode s w).take (Handoff.header Handoff.version).length =
-            Handoff.header Handoff.version ∧
-          (v ∉ Handoff.formats →
-            v < 256 →
-            (fun (bytes : List UInt8) =>
-                  Handoff.decode
-                    (Handoff.header Handoff.version ++
-                      bytes.drop (Handoff.header Handoff.version).length))
-                (Handoff.header v ++ rest) =
-              none) := by
-  sorry
-
 theorem upgrade_probes (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool) :
     Upgrade.takes bytes = (Handoff.load bytes).isSome ∧
       (Upgrade.proceeds reported taken = true ↔
@@ -3761,231 +3622,174 @@ theorem attach_upgrades_rejects_watcher :
                   (Handover.Daemon.ofInfo info).build) := by
   sorry
 
-theorem loadBytes_saveBytes_live (c : Checkpoint.Ckpt Vt.Vt)
-    (h :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Checkpoint.Decoded Checkpoint.loadBytes) c.vt) :
-    Checkpoint.loadBytes (Checkpoint.saveBytes c) = some { c with vt := c.vt.quiesce } := by sorry
-
-@[kills loadBytes_saveBytes_live]
-theorem loadBytes_saveBytes_live_rejects_refusal :
-    ¬∀ (c : Checkpoint.Ckpt Vt.Vt),
-        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-            (Checkpoint.Decoded (fun _ => none : ByteArray → Option (Checkpoint.Ckpt Vt.Vt))) c.vt →
-          (fun _ => none : ByteArray → Option (Checkpoint.Ckpt Vt.Vt)) (Checkpoint.saveBytes c) =
-            some { c with vt := c.vt.quiesce } := by
+theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
+    (kept : Record.Kept afterSave) :
+    Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits Wire.named
+      State.boot Handoff.load Session.step Session.infoFields Handoff.encode Handoff.decode
+      Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+      Vt.Vt.Decodable Record.encode Record.answer afterSave := by
   sorry
 
-@[witness loadBytes_saveBytes_live]
-theorem loadBytes_saveBytes_live_applies :
-    ∃ (c : Session.Checkpoint.Ckpt Vt.Vt),
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes) c.vt := by
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_silence :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip (fun (_ : Wire.Msg) => ([] : List UInt8)) Wire.Decoder.feed
+            Wire.inputFrames Wire.admits Wire.named State.boot Handoff.load Session.step
+            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
+            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Record.encode Record.answer afterSave := by
   sorry
 
-theorem resume_restores (c : Checkpoint.Ckpt Vt.Vt)
-    (h :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Checkpoint.Decoded Checkpoint.loadBytes) c.vt)
-    (metaKv : List (String × String)) :
-    (State.boot (bootVt ((Checkpoint.loadBytes (Checkpoint.saveBytes c)).map (·.vt)))
-            (((Checkpoint.loadBytes (Checkpoint.saveBytes c)).map (·.fields)).getD [])
-            metaKv).terminal =
-        c.vt.quiesce ∧
-      (State.boot (bootVt ((Checkpoint.loadBytes (Checkpoint.saveBytes c)).map (·.vt)))
-            (((Checkpoint.loadBytes (Checkpoint.saveBytes c)).map (·.fields)).getD [])
-            metaKv).fieldList =
-        (c.fields.filter (recordField ·.1)).take maxFields := by
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_one :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed
+            (fun (bytes : List UInt8) => [Wire.Msg.input bytes]) Wire.admits Wire.named State.boot
+            Handoff.load Session.step Session.infoFields Handoff.encode Handoff.decode
+            Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_any :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames
+            (fun (_ : Option Nat) => true) Wire.named State.boot Handoff.load Session.step
+            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
+            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Record.encode Record.answer afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_unread :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
+            (fun (fields : List (String × String)) => fields) State.boot Handoff.load Session.step
+            Session.infoFields Handoff.encode Handoff.decode Checkpoint.saveBytes
+            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Record.encode Record.answer afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_dropped :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
+            (fun (fields : List (String × String)) => fields.filter (·.1 != "protocol")) State.boot
+            Handoff.load Session.step Session.infoFields Handoff.encode Handoff.decode
+            Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_empty :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
+            Wire.named State.boot Handoff.load Session.step
+            (fun (_ : State) => ([] : List (String × String))) Handoff.encode Handoff.decode
+            Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_unversioned :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
+            Wire.named State.boot Handoff.load Session.step Session.infoFields Handoff.encode
+            (fun (bytes : List UInt8) =>
+              Handoff.decode
+                (Handoff.header Handoff.version ++
+                  bytes.drop (Handoff.header Handoff.version).length))
+            Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_refusal :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
+            Wire.named State.boot Handoff.load Session.step Session.infoFields Handoff.encode
+            Handoff.decode Checkpoint.saveBytes
+            (fun (_ : ByteArray) => (none : Option (Checkpoint.Ckpt Vt.Vt))) Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_fixed :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
+            Wire.named State.boot Handoff.load Session.step Session.infoFields Handoff.encode
+            Handoff.decode
+            (fun (_ : Checkpoint.Ckpt Vt.Vt) => Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "x", []⟩)
+            Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Record.encode Record.answer afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_stored :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
+            Wire.named State.boot Handoff.load Session.step Session.infoFields Handoff.encode
+            Handoff.decode Checkpoint.saveBytes
+            (fun (b : ByteArray) =>
+              (Checkpoint.loadBytes b).map fun (c : Checkpoint.Ckpt Vt.Vt) =>
+                (⟨c.vt, c.cwd, c.fields.filter (·.1 != "description")⟩ : Checkpoint.Ckpt Vt.Vt))
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Record.encode
+            Record.answer afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_current :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Wire.encode Wire.Decoder.feed Wire.inputFrames Wire.admits
+            Wire.named State.boot Handoff.load Session.step Session.infoFields Handoff.encode
+            Handoff.decode Checkpoint.saveBytes
+            (fun (b : ByteArray) => Checkpoint.loadBytes (b.set! 4 5)) Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Record.encode Record.answer afterSave := by
+  sorry
+
+theorem resume_restores :
+    App.ResumeRestores Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
+      Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
+      State.fieldList Import.Resurrect.checkpoint := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_fresh :
-    ¬∀ (c : Checkpoint.Ckpt Vt.Vt),
-        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-            (Checkpoint.Decoded Checkpoint.loadBytes) c.vt →
-          ∀ (metaKv : List (String × String)),
-            (State.boot
-                    ((fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1)
-                      ((Checkpoint.loadBytes (Checkpoint.saveBytes c)).map (·.vt)))
-                    (((Checkpoint.loadBytes (Checkpoint.saveBytes c)).map (·.fields)).getD [])
-                    metaKv).terminal =
-                c.vt.quiesce ∧
-              (State.boot
-                    ((fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1)
-                      ((Checkpoint.loadBytes (Checkpoint.saveBytes c)).map (·.vt)))
-                    (((Checkpoint.loadBytes (Checkpoint.saveBytes c)).map (·.fields)).getD [])
-                    metaKv).fieldList =
-                (c.fields.filter (recordField ·.1)).take maxFields := by
+    ¬App.ResumeRestores Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot
+        (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1) State.terminal State.fieldList
+        Import.Resurrect.checkpoint := by
   sorry
 
-@[witness resume_restores]
-theorem resume_restores_applies :
-    ∃ (c : Session.Checkpoint.Ckpt Vt.Vt),
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes) c.vt := by
-  sorry
-
-theorem loadBytes_resave {b : ByteArray} {c : Checkpoint.Ckpt Vt.Vt}
-    (h : Checkpoint.loadBytes b = some c) :
-    Checkpoint.loadBytes (Checkpoint.saveBytes c) = some c := by sorry
-
-@[kills loadBytes_resave]
-theorem loadBytes_resave_rejects_fixed :
-    ¬∀ {b : ByteArray} {c : Checkpoint.Ckpt Vt.Vt},
-        Checkpoint.loadBytes b = some c →
-          Checkpoint.loadBytes
-              ((fun (_ : Checkpoint.Ckpt Vt.Vt) => Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "x", []⟩)
-                c) =
-            some c := by
-  sorry
-
-@[witness loadBytes_resave]
-theorem loadBytes_resave_applies :
-    ∃ (b : ByteArray) (c : Session.Checkpoint.Ckpt Vt.Vt),
-      Session.Checkpoint.loadBytes b = some c := by
-  sorry
-
-theorem recovery_exact (create : Bool) (file : Option ByteArray) :
-    App.Recovery.decide create file =
-      (file.map fun bytes =>
-            ((Checkpoint.loadBytes bytes).map App.Recovery.resume).getD (.refuse .notDone)).getD
-        (if create then .fresh else .refuse .notFound) := by
-  sorry
-
-@[kills recovery_exact]
-theorem recovery_exact_rejects_missing :
-    ¬∀ (create : Bool) (file : Option ByteArray),
+@[kills resume_restores]
+theorem resume_restores_rejects_missing :
+    ¬App.ResumeRestores
         (fun (create : Bool) (file : Option ByteArray) =>
-              ((file.bind Checkpoint.loadBytes).map App.Recovery.resume).getD
-                (if create then App.Recovery.fresh else .refuse .notFound))
-            create file =
-          (file.map fun bytes =>
-                ((Checkpoint.loadBytes bytes).map App.Recovery.resume).getD (.refuse .notDone)).getD
-            (if create then .fresh else .refuse .notFound) := by
+          ((file.bind Checkpoint.loadBytes).map App.Recovery.resume).getD
+            (if create then App.Recovery.fresh else .refuse .notFound))
+        Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+        Import.Resurrect.checkpoint := by
   sorry
 
-theorem checkpoint_metadata (pane : Import.Resurrect.Pane) (contents : Option String) :
-    (Import.Resurrect.checkpoint pane contents).cwd = pane.dir ∧
-      (Import.Resurrect.checkpoint pane contents).fields.lookup "tmux.command" =
-        some pane.details.command ∧
-      (Import.Resurrect.checkpoint pane contents).fields.lookup "tmux.saved-command" =
-        some pane.details.savedCommand ∧
-      (Import.Resurrect.checkpoint pane contents).fields.lookup "tmux.capture" =
-        some (if contents.isSome then "saved" else "none") := by
-  sorry
-
-@[kills checkpoint_metadata]
-theorem checkpoint_metadata_rejects_blank :
-    ¬∀ (pane : Import.Resurrect.Pane) (contents : Option String),
-        ((fun (_ : Import.Resurrect.Pane) (_ : Option String) =>
-                  (⟨Vt.Vt.init 1 1, "", []⟩ : Checkpoint.Ckpt Vt.Vt))
-                pane contents).cwd =
-            pane.dir ∧
-          ((fun (_ : Import.Resurrect.Pane) (_ : Option String) =>
-                    (⟨Vt.Vt.init 1 1, "", []⟩ : Checkpoint.Ckpt Vt.Vt))
-                  pane contents).fields.lookup
-              "tmux.command" =
-            some pane.details.command ∧
-          ((fun (_ : Import.Resurrect.Pane) (_ : Option String) =>
-                    (⟨Vt.Vt.init 1 1, "", []⟩ : Checkpoint.Ckpt Vt.Vt))
-                  pane contents).fields.lookup
-              "tmux.saved-command" =
-            some pane.details.savedCommand ∧
-          ((fun (_ : Import.Resurrect.Pane) (_ : Option String) =>
-                    (⟨Vt.Vt.init 1 1, "", []⟩ : Checkpoint.Ckpt Vt.Vt))
-                  pane contents).fields.lookup
-              "tmux.capture" =
-            some (if contents.isSome then "saved" else "none") := by
-  sorry
-
-theorem older_record_described (c : Checkpoint.Ckpt Vt.Vt)
-    (h :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Checkpoint.Decoded Checkpoint.loadBytes) c.vt)
-    (undescribed : c.fields.lookup "description" = none) (old : ByteArray)
-    (format3 :
-      old.data.toList =
-        [0x4C, 0x4E, 0x47, 0x52, 3] ++ (Checkpoint.saveBytes c).data.toList.drop 5) :
-    Checkpoint.loadBytes old =
-      some
-        { c with
-          vt := c.vt.quiesce,
-          fields :=
-            c.fields.filter (·.1 != "started_by") ++ Checkpoint.importDescription c.fields } := by
-  sorry
-
-@[kills older_record_described]
-theorem older_record_described_rejects_stored :
-    ¬∀ (c : Checkpoint.Ckpt Vt.Vt),
-        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-            (Checkpoint.Decoded
-              (fun (b : ByteArray) =>
-                (Checkpoint.loadBytes b).map fun (c : Checkpoint.Ckpt Vt.Vt) =>
-                  (⟨c.vt, c.cwd, c.fields.filter (·.1 != "description")⟩ : Checkpoint.Ckpt Vt.Vt)))
-            c.vt →
-          c.fields.lookup "description" = none →
-          ∀ (old : ByteArray),
-            old.data.toList =
-                [0x4C, 0x4E, 0x47, 0x52, 3] ++ (Checkpoint.saveBytes c).data.toList.drop 5 →
-              (fun (b : ByteArray) =>
-                    (Checkpoint.loadBytes b).map fun (c : Checkpoint.Ckpt Vt.Vt) =>
-                      (⟨c.vt, c.cwd, c.fields.filter (·.1 != "description")⟩ :
-                        Checkpoint.Ckpt Vt.Vt))
-                  old =
-                some
-                  { c with
-                    vt := c.vt.quiesce,
-                    fields :=
-                      c.fields.filter (·.1 != "started_by") ++
-                        Checkpoint.importDescription c.fields } := by
-  sorry
-
-@[witness older_record_described]
-theorem older_record_described_applies :
-    ∃ (c : Session.Checkpoint.Ckpt Vt.Vt) (_ :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes) c.vt)
-      (_ : List.lookup "description" c.fields = none) (old : ByteArray),
-      old.data.toList =
-        [76, 78, 71, 82, 3] ++ List.drop 5 (Session.Checkpoint.saveBytes c).data.toList := by
-  sorry
-
-theorem older_record_unstarted (c : Checkpoint.Ckpt Vt.Vt)
-    (h :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Checkpoint.Decoded Checkpoint.loadBytes) c.vt)
-    (old : ByteArray)
-    (format4 :
-      old.data.toList =
-        [0x4C, 0x4E, 0x47, 0x52, 4] ++ (Checkpoint.saveBytes c).data.toList.drop 5) :
-    Checkpoint.loadBytes old =
-      some
-        { c with
-          vt := c.vt.quiesce, fields := c.fields.filter (·.1 != "started_by") } := by
-  sorry
-
-@[kills older_record_unstarted]
-theorem older_record_unstarted_rejects_current :
-    ¬∀ (c : Checkpoint.Ckpt Vt.Vt),
-        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-            (Checkpoint.Decoded (fun (b : ByteArray) => Checkpoint.loadBytes (b.set! 4 5))) c.vt →
-          ∀ (old : ByteArray),
-            old.data.toList =
-                [0x4C, 0x4E, 0x47, 0x52, 4] ++ (Checkpoint.saveBytes c).data.toList.drop 5 →
-              (fun (b : ByteArray) => Checkpoint.loadBytes (b.set! 4 5)) old =
-                some
-                  { c with
-                    vt := c.vt.quiesce, fields := c.fields.filter (·.1 != "started_by") } := by
-  sorry
-
-@[witness older_record_unstarted]
-theorem older_record_unstarted_applies :
-    ∃ (c : Session.Checkpoint.Ckpt Vt.Vt) (_ :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes) c.vt)
-      (old : ByteArray),
-      old.data.toList =
-        [76, 78, 71, 82, 4] ++ List.drop 5 (Session.Checkpoint.saveBytes c).data.toList := by
+@[kills resume_restores]
+theorem resume_restores_rejects_blank :
+    ¬App.ResumeRestores Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
+        State.terminal State.fieldList
+        (fun (_ : Import.Resurrect.Pane) (_ : Option String) =>
+          (⟨Vt.Vt.init 1 1, "", []⟩ : Checkpoint.Ckpt Vt.Vt)) := by
   sorry
 
 theorem infoText_text (s : State) :
@@ -4416,6 +4220,40 @@ theorem start_answer_true_rejects_proceed :
 theorem start_answer_true_applies :
     ∃ (r : Session.Start.Request),
       Session.Start.Reachable Session.Start.proceeds Session.Start.answer r := by
+  sorry
+
+theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
+    (durable : Disk.Durable afterCrash) :
+    App.CrashCostsLastSave Recovery.decide Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+      Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList
+      State.nextTick afterCrash := by
+  sorry
+
+@[kills crash_costs_last_save]
+theorem crash_costs_last_save_rejects_fresh :
+    ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
+        Disk.Durable afterCrash →
+          App.CrashCostsLastSave (fun _ _ => .fresh) Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal
+            State.fieldList State.nextTick afterCrash := by
+  sorry
+
+@[kills crash_costs_last_save]
+theorem crash_costs_last_save_rejects_unsaved :
+    ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
+        Disk.Durable afterCrash →
+          App.CrashCostsLastSave Recovery.decide Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.without Effect.saves Session.step)
+            State.boot State.terminal State.fieldList State.nextTick afterCrash := by
+  sorry
+
+@[kills crash_costs_last_save]
+theorem crash_costs_last_save_rejects_never :
+    ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
+        Disk.Durable afterCrash →
+          App.CrashCostsLastSave Recovery.decide Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal
+            State.fieldList (fun _ => none) afterCrash := by
   sorry
 
 theorem fault_contained (f : Fault)

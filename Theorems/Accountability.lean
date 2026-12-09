@@ -659,32 +659,15 @@ theorem visit_result_rejects_resume :
   have shown := (h some (fun _ => rfl) false .unknown 0 none).1
   simp at shown
 
-theorem record_answer (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave)
-    (o : Outcome) (n : UInt8) (seen : Option Seen) (file : Option (List UInt8)) :
-    Record.answer (afterSave (Record.encode (.ended o))) = some (.program o) ∧
-      Record.answer (afterSave (Record.encode (.saved n))) = some (.saved n) ∧
-      Record.answer (afterSave (Record.encode (.running seen))) = some (.program .unknown) ∧
-      (Record.answer file).isSome = file.isSome := by
-  rw [kept, kept, kept]
-  exact
-    ⟨Record.answer_ended o, Record.answer_saved n, Record.answer_running seen,
-      Record.answer_isSome file⟩
+theorem record_answer (afterSave : List UInt8 → Option (List UInt8))
+    (kept : Record.Kept afterSave) :
+    Record.ReadsBack Record.encode Record.answer afterSave := Record.reads_back kept
 
 theorem record_answer_rejects_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          ∀ (o : Outcome) (n : UInt8) (seen : Option Seen) (file : Option (List UInt8)),
-            (fun (_ : Option (List UInt8)) => some (Ending.program .unknown))
-                  (afterSave (Record.encode (.ended o))) =
-                some (.program o) ∧
-              (fun (_ : Option (List UInt8)) => some (Ending.program .unknown))
-                  (afterSave (Record.encode (.saved n))) =
-                some (.saved n) ∧
-              (fun (_ : Option (List UInt8)) => some (Ending.program .unknown))
-                  (afterSave (Record.encode (.running seen))) =
-                some (.program .unknown) ∧
-              ((fun (_ : Option (List UInt8)) => some (Ending.program .unknown)) file).isSome =
-                file.isSome := by
+          Record.ReadsBack Record.encode
+            (fun (_ : Option (List UInt8)) => some (Ending.program .unknown)) afterSave := by
   intro h
   -- a file system that keeps every record whole, as the claim says
   exact absurd (h some (fun _ => rfl) (.exited 0) 15 none none).1 (by simp)
@@ -692,18 +675,8 @@ theorem record_answer_rejects_unknown :
 theorem record_answer_rejects_running :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          ∀ (o : Outcome) (n : UInt8) (seen : Option Seen) (file : Option (List UInt8)),
-            Record.answer
-                  (afterSave ((fun (_ : Record) => Record.encode (.running none)) (.ended o))) =
-                some (.program o) ∧
-              Record.answer
-                  (afterSave ((fun (_ : Record) => Record.encode (.running none)) (.saved n))) =
-                some (.saved n) ∧
-              Record.answer
-                  (afterSave
-                    ((fun (_ : Record) => Record.encode (.running none)) (.running seen))) =
-                some (.program .unknown) ∧
-              (Record.answer file).isSome = file.isSome := by
+          Record.ReadsBack (fun (_ : Record) => Record.encode (.running none)) Record.answer
+            afterSave := by
   intro h
   -- a daemon whose end records all say its program still runs, as one that a signal killed left
   have ended := (h some (fun _ => rfl) (.exited 0) 15 none none).1
@@ -918,67 +891,6 @@ theorem endingFields_injective_rejects_silence :
   -- a listing of end records that reports no ending at all
   exact
     Session.outcomeFields_ne_nil (.exited 0) ((Session.endingFields_program _).symm.trans (h.1 _))
-
-theorem infoFields_wire (s : State) :
-    ("wire", toString Wire.protocol) ∈ Session.infoFields s := (Session.infoFields_wire s).1
-
-theorem infoFields_wire_rejects_empty :
-    ¬∀ (s : State),
-        ("wire", toString Wire.protocol) ∈
-          (fun (_ : State) => ([] : List (String × String))) s := by
-  intro h
-  exact absurd (h (State.boot (Vt.Vt.init 1 1) [] [])) (by simp)
-
-theorem admits_level (level : Option Nat) :
-    Wire.admits level = true ↔ level = some Wire.protocol := Wire.admits_iff level
-
-theorem admits_level_rejects_any :
-    ¬∀ (level : Option Nat),
-        (fun (_ : Option Nat) => true) level = true ↔ level = some Wire.protocol := by
-  intro h
-  cases (h none).1 rfl
-
-theorem older_info_wire (fields : List (String × String)) :
-    (Wire.named fields).lookup "protocol" = none ∧
-      (Wire.named fields).lookup "wire" = (fields.lookup "wire").or (fields.lookup "protocol") ∧
-      ∀ key, key ≠ "wire" → key ≠ "protocol" → (Wire.named fields).lookup key = fields.lookup key :=
-  Wire.named_reads fields
-
-theorem older_info_wire_rejects_unread :
-    ¬∀ (fields : List (String × String)),
-        ((fun (fields : List (String × String)) => fields) fields).lookup "protocol" = none ∧
-          ((fun (fields : List (String × String)) => fields) fields).lookup "wire" =
-            (fields.lookup "wire").or (fields.lookup "protocol") ∧
-          ∀ key,
-            key ≠ "wire" →
-              key ≠ "protocol" →
-              ((fun (fields : List (String × String)) => fields) fields).lookup key =
-                fields.lookup key := by
-  intro h
-  -- a reader that leaves an older daemon's field as it was still reads `protocol`
-  have k := (h [("protocol", "4")]).1
-  simp at k
-
-theorem older_info_wire_rejects_dropped :
-    ¬∀ (fields : List (String × String)),
-        ((fun (fields : List (String × String)) => fields.filter (·.1 != "protocol")) fields).lookup
-              "protocol" =
-            none ∧
-          ((fun (fields : List (String × String)) => fields.filter (·.1 != "protocol"))
-                  fields).lookup
-              "wire" =
-            (fields.lookup "wire").or (fields.lookup "protocol") ∧
-          ∀ key,
-            key ≠ "wire" →
-              key ≠ "protocol" →
-              ((fun (fields : List (String × String)) => fields.filter (·.1 != "protocol"))
-                      fields).lookup
-                  key =
-                fields.lookup key := by
-  intro h
-  -- a reader that drops an older daemon's `protocol` reads no wire level of it
-  have k := (h [("protocol", "4")]).2.1
-  simp at k
 
 theorem daemon_performs_model {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
     (execute : State → World → (eff : Effect Replay.Plan) → m (World × Driver.Reply eff))

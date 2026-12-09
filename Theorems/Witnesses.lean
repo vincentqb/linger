@@ -54,11 +54,6 @@ namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
 
-theorem decode_encode_chunked_applies :
-    ∃ (ms : List Session.Wire.Msg) (_ : ∀ (m : Session.Wire.Msg), m ∈ ms → m.Fits) (chunks :
-      List (List UInt8)), chunks.flatten = List.flatMap Session.Wire.encode ms :=
-  ⟨[], by simp, [], rfl⟩
-
 theorem one_owner_applies :
     ∃ (grant : Session.Claim.State → Nat → Nat → Bool) (_ : Session.Claim.Exclusive grant) (s :
       Session.Claim.State), Session.Claim.Reachable grant Session.Claim.enters s :=
@@ -282,49 +277,6 @@ theorem handoff_carries_applies :
     { listenFd := 0, ptyFd := 0, childPid := 0, signals := (0, 0), locks := [], conns := [],
       ptyIn := [], login := false, asker := 0 },
     .init 1 1, Vt.quiesce_of_quiet rfl⟩
-
-theorem loadBytes_saveBytes_live_applies :
-    ∃ (c : Session.Checkpoint.Ckpt Vt.Vt),
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes)
-        c.vt := ⟨⟨Vt.Vt.init 1 1, "", []⟩, .init 1 1⟩
-
-theorem resume_restores_applies :
-    ∃ (c : Session.Checkpoint.Ckpt Vt.Vt),
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes)
-        c.vt := ⟨⟨Vt.Vt.init 1 1, "", []⟩, .init 1 1⟩
-
-theorem loadBytes_resave_applies :
-    ∃ (b : ByteArray) (c : Session.Checkpoint.Ckpt Vt.Vt),
-      Session.Checkpoint.loadBytes b = some c :=
-  ⟨_, _,
-    Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩
-      (Checkpoint.live_of_decoded (.init 1 1))⟩
-
-theorem older_record_described_applies :
-    ∃ (c : Session.Checkpoint.Ckpt Vt.Vt) (_ :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes) c.vt)
-      (_ : List.lookup "description" c.fields = none) (old : ByteArray),
-      old.data.toList =
-        [76, 78, 71, 82, 3] ++ List.drop 5 (Session.Checkpoint.saveBytes c).data.toList :=
-  ⟨⟨Vt.Vt.init 1 1, "", []⟩, .init 1 1, rfl,
-    ⟨([0x4C, 0x4E, 0x47, 0x52, 3] ++
-          (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩).data.toList.drop 5).toArray⟩,
-    by simp⟩
-
-theorem older_record_unstarted_applies :
-    ∃ (c : Session.Checkpoint.Ckpt Vt.Vt) (_ :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Session.Checkpoint.Decoded Session.Checkpoint.loadBytes) c.vt)
-      (old : ByteArray),
-      old.data.toList =
-        [76, 78, 71, 82, 4] ++ List.drop 5 (Session.Checkpoint.saveBytes c).data.toList :=
-  ⟨⟨Vt.Vt.init 1 1, "", []⟩, .init 1 1,
-    ⟨([0x4C, 0x4E, 0x47, 0x52, 4] ++
-          (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩).data.toList.drop 5).toArray⟩,
-    by simp⟩
 
 theorem changed_exactly_applies :
     ∃ (s : App.Serve.State) (version : String) (id : App.Serve.Id) (told : List App.Serve.Record)

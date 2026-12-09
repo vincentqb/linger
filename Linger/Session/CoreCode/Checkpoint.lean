@@ -32,8 +32,8 @@ Serializes the resumable part of a session — screen, scrollback,
 cursor, pen, modes, title, record fields, and working directory — to bytes
 and back. The parser state is reset on load.
 
-The checkpoint round trip, which recovery rests on (`loadBytes_saveBytes_live`,
-`Challenge.lean` part 7):
+The checkpoint round trip, which recovery rests on (`formats_round_trip`, `Challenge.lean`
+part 7):
 * The default `read* ∘ write*` round-trips **unconditionally** — every length is
   encoded as an arbitrary-precision little-endian `Nat`, so there is
   no "fits in u32" side condition anywhere.
@@ -71,7 +71,7 @@ Version 5 keeps version 4's layout and changes what the labels mean once more: t
 fields gain `started_by`, the name the session's starter gave (`Start.started`), which only a
 version 5 record holds as that. A label `started_by` in an earlier record is one a person set while
 labels were generic, which never named a starter, so it reads as no field (`readFields`,
-`older_record_unstarted`). A daemon that resumes such a record saves version 5, without it.
+`formats_round_trip`). A daemon that resumes such a record saves version 5, without it.
 -/
 
 namespace Linger.Session.Checkpoint

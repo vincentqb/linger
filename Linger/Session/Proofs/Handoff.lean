@@ -9,7 +9,7 @@ public import Linger.Session.CoreSpec
 
 /-! # The handoff round trip
 
-The headlines `handoff_carries`, `handoff_versioned` and `upgrade_probes` (`Challenge.lean`,
+The headlines `handoff_carries`, `formats_round_trip` and `upgrade_probes` (`Challenge.lean`,
 part 7) rest on `decode_encode`, `encode_header`, `decode_unknown`, `takes_eq` and `proceeds_iff`
 below. Each field codec inverts its writer whatever follows it (`RT`), as the checkpoint's do;
 the terminal's inverts its writer for a terminal a live session can hold whose parser is quiet,

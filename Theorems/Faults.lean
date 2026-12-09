@@ -121,12 +121,8 @@ theorem reachableOut_bound {cap : Nat} {b : Buf.Buf}
 
 theorem crash_resumes (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) (create synced : Bool) (old new : Checkpoint.Ckpt Vt.Vt)
-    (hold :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Checkpoint.Decoded Checkpoint.loadBytes) old.vt)
-    (hnew :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Checkpoint.Decoded Checkpoint.loadBytes) new.vt) :
+    (hold : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable old.vt)
+    (hnew : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable new.vt) :
     ∃ c,
       App.Recovery.decide create
             (afterCrash (some (Checkpoint.saveBytes old)) (Checkpoint.saveBytes new) synced) =
@@ -134,14 +130,12 @@ theorem crash_resumes (afterCrash : Option ByteArray → ByteArray → Bool → 
         (c = { new with vt := new.vt.quiesce } ∨
           synced = false ∧ c = { old with vt := old.vt.quiesce }) := by
   have resumes (c : Checkpoint.Ckpt Vt.Vt)
-    (h :
-      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        (Checkpoint.Decoded Checkpoint.loadBytes) c.vt) :
+    (h : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable c.vt) :
     App.Recovery.decide create (some (Checkpoint.saveBytes c)) =
       .resume { c with vt := c.vt.quiesce } := by
     rw [App.Recovery.recovery_exact create _]
     simp only [Option.map_some, Option.getD_some]
-    rw [Checkpoint.loadBytes_saveBytes_live c (Checkpoint.live_of_decoded h)]
+    rw [Checkpoint.loadBytes_saveBytes_live c h]
     rfl
   obtain ⟨kept, torn⟩ := durable (some (Checkpoint.saveBytes old)) (Checkpoint.saveBytes new)
   cases synced with
@@ -219,6 +213,74 @@ private theorem keeps_new :
     Disk.Durable (fun (_ : Option ByteArray) (new : ByteArray) (_ : Bool) => some new) := fun _ _ =>
   ⟨rfl, .inr rfl⟩
 
+theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
+    (durable : Disk.Durable afterCrash) :
+    App.CrashCostsLastSave App.Recovery.decide Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed
+      Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal
+      State.fieldList State.nextTick afterCrash := ⟨crash_resumes afterCrash durable, unsaved_due⟩
+
+theorem crash_costs_last_save_rejects_fresh :
+    ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
+        Disk.Durable afterCrash →
+          App.CrashCostsLastSave (fun _ _ => .fresh) Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal
+            State.fieldList State.nextTick afterCrash := by
+  intro h
+  -- a command that starts a new session whatever the checkpoint's path holds
+  obtain ⟨_, fresh, -⟩ :=
+    (h _ keeps_new).1 true true ⟨Vt.Vt.init 1 1, "", []⟩ ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
+      (.init 1 1)
+  cases fresh
+
+/-- A booted session's first printed byte changes its terminal: the cursor moves. -/
+private theorem printed_moves :
+    (Session.step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut [0x41])).1.terminal ≠
+      (State.boot (Vt.Vt.init 2 1) [] []).terminal := by
+  intro same
+  have printed :
+    (Session.step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut [0x41])).1.terminal =
+      (Vt.Vt.init 2 1).feed [0x41] :=
+    Session.step_ptyOut_vt _ _
+  have moved : ((Vt.Vt.init 2 1).feed [0x41]).cursorPos = (1, 0) := by decide +kernel
+  have home : (Vt.Vt.init 2 1).cursorPos = (0, 0) := by decide +kernel
+  have := congrArg Vt.Vt.cursorPos same
+  change
+    ((Session.step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut [0x41])).1.terminal).cursorPos =
+      (State.boot (Vt.Vt.init 2 1) [] []).terminal.cursorPos at this
+  rw [printed, moved] at this
+  exact absurd (this.trans home) (by decide)
+
+theorem crash_costs_last_save_rejects_unsaved :
+    ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
+        Disk.Durable afterCrash →
+          App.CrashCostsLastSave App.Recovery.decide Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.without Effect.saves Session.step)
+            State.boot State.terminal State.fieldList State.nextTick afterCrash := by
+  intro h
+  -- a daemon that saves no checkpoint, so a printed screen is never saved
+  obtain ⟨due, -, -, saved⟩ :=
+    (h _ keeps_new).2 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) (.inl printed_moves)
+      (by simp [Session.trace, Session.without, Effect.saves])
+  have kept := saved due (Nat.le_refl _)
+  simp [Session.without, Effect.saves] at kept
+
+theorem crash_costs_last_save_rejects_never :
+    ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
+        Disk.Durable afterCrash →
+          App.CrashCostsLastSave App.Recovery.decide Checkpoint.saveBytes Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal
+            State.fieldList (fun _ => none) afterCrash := by
+  intro h
+  -- a session that never asks to be woken, so the tick that saves a printed screen never comes
+  have quiet :
+    Effect.checkpoint ∉ (Session.step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut [0x41])).2 := by
+    rw [Session.step_ptyOut_effects]
+    simp [Session.broadcast, Session.State.boot]
+  obtain ⟨_, -, ⟨_, asleep, -⟩, -⟩ :=
+    (h _ keeps_new).2 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) (.inl printed_moves)
+      (by simpa [Session.trace] using quiet)
+  cases asleep
+
 theorem fault_contained (f : App.Fault)
     (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :
@@ -230,7 +292,9 @@ theorem fault_contained (f : App.Fault)
       Status.classify App.Capture.phases App.Capture.plan Offloop.ask Offloop.done afterCrash f
       f.cost := by
   cases f
-  · exact ⟨crash_resumes afterCrash durable, unsaved_due⟩
+  · refine App.CrashCostsLastSave.mono ?_ (crash_costs_last_save afterCrash durable)
+    rintro _ ⟨_, _, loaded, rfl⟩
+    exact Checkpoint.loadBytes_live loaded
   · intro s id
     obtain ⟨frame, -⟩ := Session.step_closed_frame s id
     refine ⟨?_, ?_, ?_, Session.closed_effects s id⟩ <;> rw [frame] <;> rfl
@@ -286,26 +350,12 @@ theorem fault_contained_rejects_never :
             Offloop.ask Offloop.done afterCrash f f.cost := by
   intro h
   obtain ⟨-, unsaved⟩ := h .daemonCrash _ keeps_new
-  have printed :
-    (Session.step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut [0x41])).1.terminal =
-      (Vt.Vt.init 2 1).feed [0x41] :=
-    Session.step_ptyOut_vt _ _
-  have moved : ((Vt.Vt.init 2 1).feed [0x41]).cursorPos = (1, 0) := by decide +kernel
-  have home : (Vt.Vt.init 2 1).cursorPos = (0, 0) := by decide +kernel
   have quiet :
     Effect.checkpoint ∉ (Session.step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut [0x41])).2 := by
     rw [Session.step_ptyOut_effects]
     simp [Session.broadcast, Session.State.boot]
   obtain ⟨_, -, ⟨_, asleep, -⟩, -⟩ :=
-    unsaved (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41])
-      (.inl fun same => by
-        have := congrArg Vt.Vt.cursorPos same
-        change
-          ((Session.step (State.boot (Vt.Vt.init 2 1) [] [])
-                  (.ptyOut [0x41])).1.terminal).cursorPos =
-            (State.boot (Vt.Vt.init 2 1) [] []).terminal.cursorPos at this
-        rw [printed, moved] at this
-        exact absurd (this.trans home) (by decide))
+    unsaved (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) (.inl printed_moves)
       (by simpa [Session.trace] using quiet)
   cases asleep
 

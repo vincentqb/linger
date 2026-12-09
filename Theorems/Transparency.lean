@@ -137,38 +137,4 @@ theorem queue_exact_rejects_uncut :
           Buf.QueueExact Buf.Buf.empty Buf.bufOffer (Buf.uncut Buf.bufEnqueue) Buf.bufAdvance
             Buf.owedLen Buf.writeFrom reads := Buf.queue_exact_rejects_uncut_holds
 
-theorem decode_encode_chunked (ms : List Wire.Msg) (fits : ∀ m ∈ ms, m.Fits)
-    (chunks : List (List UInt8)) (cut : chunks.flatten = ms.flatMap Wire.encode) :
-    Wire.feedAll Wire.Decoder.feed {} chunks = ({ buf := [], errored := false }, ms) := by
-  rw [Wire.feedAll_feed]
-  exact Wire.decode_encode_chunked ms (fun m hm => Wire.fits_wf m (fits m hm)) chunks cut
-
-theorem decode_encode_chunked_rejects_silence :
-    ¬∀ (ms : List Wire.Msg),
-        (∀ m ∈ ms, m.Fits) →
-          ∀ (chunks : List (List UInt8)),
-            chunks.flatten = ms.flatMap (fun (_ : Wire.Msg) => ([] : List UInt8)) →
-              Wire.feedAll Wire.Decoder.feed {} chunks = ({ buf := [], errored := false }, ms) := by
-  intro h
-  have read := h [.done] (by simp [Wire.Msg.Fits]) [] (by simp)
-  exact absurd (congrArg Prod.snd read) (by simp [Wire.feedAll])
-
-theorem inputFrames_exact (bytes : List UInt8) :
-    ∃ chunks : List (List UInt8),
-      Wire.inputFrames bytes = chunks.map Wire.Msg.input ∧
-        chunks.flatten = bytes ∧ ∀ m ∈ Wire.inputFrames bytes, m.Fits :=
-  Wire.inputFrames_exact bytes
-
-theorem inputFrames_exact_rejects_one :
-    ¬∀ (bytes : List UInt8),
-        ∃ chunks : List (List UInt8),
-          (fun (bytes : List UInt8) => [Wire.Msg.input bytes]) bytes = chunks.map Wire.Msg.input ∧
-            chunks.flatten = bytes ∧
-            ∀ m ∈ (fun (bytes : List UInt8) => [Wire.Msg.input bytes]) bytes, m.Fits := by
-  intro h
-  obtain ⟨_, _, _, fits⟩ := h (List.replicate (Wire.maxPayload + 1) 0)
-  have whole := fits _ (List.mem_singleton_self _)
-  simp only [Wire.Msg.Fits, List.length_replicate] at whole
-  omega
-
 end Linger

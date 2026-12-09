@@ -1314,7 +1314,7 @@ def previousDaemon (socketPath readyPath stopPath : String) : IO UInt32 := do
     Os.Shell.close lfd
 
 /-- A daemon a linger from before 242 started names its wire level `protocol`, which this linger
-reads as its `wire` (`older_info_wire`): its record carries `wire`, a JSON integer, and no
+reads as its `wire` (`formats_round_trip`): its record carries `wire`, a JSON integer, and no
 `protocol`, and a read-only attach and a `session/screen` watch of it show its screen. -/
 private def previousChecks (e : Env) (p : Peer) : IO Unit := do
   let name := "previous"

@@ -3,6 +3,7 @@ module
 public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec
 public import Linger.Display.CoreSpec
+public import Linger.Import.CoreSpec
 public import ExactJSON.Value
 public import ExactJSONRPC.Spec
 
@@ -15,8 +16,9 @@ session model and one row of the command table, an operation's one command, what
 does with a name's saved session and what an attach to it does, what `wait` hears on each look
 at a name and does next, what `kill` hears on each look at a name once a daemon has taken its
 request and does next, and the steps of `capture` of a saved session, which of them hold the
-name's locks and which wait on a party outside linger, and what a daemon's `info` answer says
-that decides whether an attach hands the daemon over to the attaching binary. What a command
+name's locks and which wait on a party outside linger, what a resume restores and what a crash
+costs a session, and what a daemon's `info` answer says that decides whether an attach hands the
+daemon over to the attaching binary. What a command
 answers is the operating system's vocabulary, `Linger.Os.Answer`, which the selector answers in
 too. -/
 
@@ -3263,6 +3265,52 @@ end Linger.App.Serve
 
 namespace Linger.App
 
+/-! ## What a resume restores -/
+
+/-- **A saved checkpoint resumes to its screen and the fields it may keep**, given how a command
+decides what to do with the bytes at a name's checkpoint path (`decide`), how a checkpoint is
+written (`saveBytes`) and read (`loadBytes`), the terminal's operations and the states its
+decoder's door admits (`decodable`), how a session boots, the terminal a resume boots from of what
+loads (`bootVt`), the terminal and the record fields a session holds, and the checkpoint an import
+makes of a tmux pane: a checkpoint saved of a terminal a session can hold resumes, through the
+terminal `bootVt` chooses of what loads, to that terminal with its parser state forgotten and to
+the record fields it may keep, whatever metadata the resume gives it; a command resumes the
+checkpoint at the name's path whenever one loads there, refuses bytes that do not load as not
+done, and with no file starts a new session when it may and answers that there is none when it
+may not; and an adopted tmux pane resumes in its directory, its record naming its command, its
+saved command and whether its screen was saved. -/
+@[expose, reducible]
+def ResumeRestores {V S : Type}
+    (decide : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V))
+    (saveBytes : Session.Checkpoint.Ckpt V → ByteArray)
+    (loadBytes : ByteArray → Option (Session.Checkpoint.Ckpt V)) (init : Nat → Nat → V)
+    (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (quiesce : V → V)
+    (decodable : V → Prop) (boot : V → List (String × String) → List (String × String) → S)
+    (bootVt : Option V → V) (terminal : S → V) (fieldList : S → List (String × String))
+    (checkpoint : Import.Resurrect.Pane → Option String → Session.Checkpoint.Ckpt V) : Prop :=
+  (∀ (c : Session.Checkpoint.Ckpt V),
+      Terminal.Vt.Live init feed resize quiesce decodable c.vt →
+        ∀ (metaKv : List (String × String)),
+          terminal
+                (boot (bootVt ((loadBytes (saveBytes c)).map (·.vt)))
+                  (((loadBytes (saveBytes c)).map (·.fields)).getD []) metaKv) =
+              quiesce c.vt ∧
+            fieldList
+                (boot (bootVt ((loadBytes (saveBytes c)).map (·.vt)))
+                  (((loadBytes (saveBytes c)).map (·.fields)).getD []) metaKv) =
+              (c.fields.filter (Session.recordField ·.1)).take Session.maxFields) ∧
+    (∀ (create : Bool) (file : Option ByteArray),
+      decide create file =
+        (file.map fun bytes => ((loadBytes bytes).map Recovery.resume).getD (.refuse .notDone)).getD
+          (if create then .fresh else .refuse .notFound)) ∧
+    ∀ (pane : Import.Resurrect.Pane) (contents : Option String),
+      (checkpoint pane contents).cwd = pane.dir ∧
+        (checkpoint pane contents).fields.lookup "tmux.command" = some pane.details.command ∧
+        (checkpoint pane contents).fields.lookup "tmux.saved-command" =
+          some pane.details.savedCommand ∧
+        (checkpoint pane contents).fields.lookup "tmux.capture" =
+          some (if contents.isSome then "saved" else "none")
+
 /-! ## Faults and what they may cost -/
 
 /-- A fault linger contains: one of its own processes fails, or a party it talks to stops
@@ -3314,24 +3362,76 @@ def Fault.exitsOnClose {S P : Type} (step : S → Session.Event → S × List (S
   | .closed id => ((step s (.closed id)).1, (step s (.closed id)).2 ++ [.exit])
   | ev => step s ev
 
+/-- **A crash costs its session back to its last save**, given how a command decides what to do
+with the bytes at a name's checkpoint path (`decide`), how a checkpoint is written, the
+terminal's operations and the states its decoder's door admits (`decodable`), how a session steps
+and boots, the terminal and the record fields it holds and when it asks to be woken
+(`nextTick`), where `afterCrash` is what a crash leaves at a checkpoint's path, as
+`Session.Disk.Durable` speaks of it: resuming after a crash while linger replaced a checkpoint of a
+terminal a session can hold with another gives back the new one, or, when the crash came before
+its flushes returned, the old one, each with its parser state forgotten, never a fresh session;
+and a booted session's change to its terminal or its record that no save after it holds is saved
+by every tick from a due time on, at most `ckptIntervalMs` after the time the events before the
+change tell (`Session.clock`), and the session asks to be woken by then. -/
+@[expose, reducible]
+def CrashCostsLastSave {V S P : Type}
+    (decide : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V))
+    (saveBytes : Session.Checkpoint.Ckpt V → ByteArray) (init : Nat → Nat → V)
+    (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (quiesce : V → V)
+    (decodable : V → Prop) (step : S → Session.Event → S × List (Session.Effect P))
+    (boot : V → List (String × String) → List (String × String) → S) (terminal : S → V)
+    (fieldList : S → List (String × String)) (nextTick : S → Option Nat)
+    (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray) : Prop :=
+  (∀ (create synced : Bool) (old new : Session.Checkpoint.Ckpt V),
+      Terminal.Vt.Live init feed resize quiesce decodable old.vt →
+        Terminal.Vt.Live init feed resize quiesce decodable new.vt →
+        ∃ c,
+          decide create (afterCrash (some (saveBytes old)) (saveBytes new) synced) = .resume c ∧
+            (c = { new with vt := quiesce new.vt } ∨
+              synced = false ∧ c = { old with vt := quiesce old.vt })) ∧
+    ∀ (vt : V) (fields metaKv : List (String × String)) (pre post : List Session.Event)
+      (ev : Session.Event),
+      terminal (step (Session.trace step (boot vt fields metaKv) pre).1 ev).1 ≠
+            terminal (Session.trace step (boot vt fields metaKv) pre).1 ∨
+          fieldList (step (Session.trace step (boot vt fields metaKv) pre).1 ev).1 ≠
+            fieldList (Session.trace step (boot vt fields metaKv) pre).1 →
+        Session.Effect.checkpoint ∉
+          (Session.trace step (Session.trace step (boot vt fields metaKv) pre).1 (ev :: post)).2 →
+        ∃ due,
+          due ≤ Session.clock pre + Session.ckptIntervalMs ∧
+            (∃ wake,
+              nextTick
+                    (Session.trace step (Session.trace step (boot vt fields metaKv) pre).1
+                        (ev :: post)).1 =
+                  some wake ∧
+                wake ≤ due) ∧
+            ∀ now,
+              due ≤ now →
+                Session.Effect.checkpoint ∈
+                  (step
+                      (Session.trace step (Session.trace step (boot vt fields metaKv) pre).1
+                          (ev :: post)).1
+                      (.tick now)).2
+
 /-- **A fault costs at most its own session or client, plus a declared bound elsewhere**, of the
 program whose parts these are, where `afterCrash` is what a crash leaves at a checkpoint's path, as
 `Session.Disk.Durable` speaks of it: a fault at its own cost (`Fault.cost`) is contained when the
 claims that bound it hold, and a fault at another cost is not, so the claim fixes each cost. A
-daemon that crashes costs its own session back to its last save: resuming gives back the last save
-whose flushes returned, or the one then running, never a fresh session, and a session asks for a
-save within `ckptIntervalMs` of every change no save holds, by the clock its ticks give it. A client
-that dies costs its own client: its connection's end drops it alone from the roster, keeps the
-terminal and the record, and asks for no more than a save and the report that the program lost
-focus. A client that floods its session or stops reading costs its own client: the pty's input queue
-and every client's output queue the daemon keeps owe at most their caps; `serve` holds what it last
-told a subscriber and the latest records, never a queue, and its free writer brings the subscriber's
-view to the latest; and a log keeps its last entries, at most its cap, and counts the ones it
-dropped. A daemon that does not answer costs its own row, a live socket that sent nothing, which
-reads `?` with no attention, and a remote host that does not answer its own record, an observation
-with no answer, which reads the same. Optional work costs no session or client: a capture holds the
-name's locks only while it loads and renders, and the writes a daemon does off its loop coalesce,
-the last asked for the last to start. -/
+daemon that crashes costs its own session back to its last save (`CrashCostsLastSave`, of the
+terminals a session can hold when the decoder's door admits what `loadBytes` returns): resuming
+gives back the last save whose flushes returned, or the one then running, never a fresh session,
+and a session asks for a save within `ckptIntervalMs` of every change no save holds, by the clock
+its ticks give it. A client that dies costs its own client: its connection's end drops it alone from
+the roster, keeps the terminal and the record, and asks for no more than a save and the report that
+the program lost focus. A client that floods its session or stops reading costs its own client: the
+pty's input queue and every client's output queue the daemon keeps owe at most their caps; `serve`
+holds what it last told a subscriber and the latest records, never a queue, and its free writer
+brings the subscriber's view to the latest; and a log keeps its last entries, at most its cap, and
+counts the ones it dropped. A daemon that does not answer costs its own row, a live socket that sent
+nothing, which reads `?` with no attention, and a remote host that does not answer its own record,
+an observation with no answer, which reads the same. Optional work costs no session or client: a
+capture holds the name's locks only while it loads and renders, and the writes a daemon does off its
+loop coalesce, the last asked for the last to start. -/
 @[expose]
 def Fault.Contained {V S P B σ : Type}
     (decide : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V))
@@ -3354,36 +3454,8 @@ def Fault.Contained {V S P B σ : Type}
     (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray) :
     Fault → Fault.Cost → Prop
   | .daemonCrash, .session =>
-    (∀ (create synced : Bool) (old new : Session.Checkpoint.Ckpt V),
-        Terminal.Vt.Live init feed resize quiesce (Session.Checkpoint.Decoded loadBytes) old.vt →
-          Terminal.Vt.Live init feed resize quiesce (Session.Checkpoint.Decoded loadBytes) new.vt →
-          ∃ c,
-            decide create (afterCrash (some (saveBytes old)) (saveBytes new) synced) = .resume c ∧
-              (c = { new with vt := quiesce new.vt } ∨
-                synced = false ∧ c = { old with vt := quiesce old.vt })) ∧
-      ∀ (vt : V) (fields metaKv : List (String × String)) (pre post : List Session.Event)
-        (ev : Session.Event),
-        terminal (step (Session.trace step (boot vt fields metaKv) pre).1 ev).1 ≠
-              terminal (Session.trace step (boot vt fields metaKv) pre).1 ∨
-            fieldList (step (Session.trace step (boot vt fields metaKv) pre).1 ev).1 ≠
-              fieldList (Session.trace step (boot vt fields metaKv) pre).1 →
-          Session.Effect.checkpoint ∉
-            (Session.trace step (Session.trace step (boot vt fields metaKv) pre).1 (ev :: post)).2 →
-          ∃ due,
-            due ≤ Session.clock pre + Session.ckptIntervalMs ∧
-              (∃ wake,
-                nextTick
-                      (Session.trace step (Session.trace step (boot vt fields metaKv) pre).1
-                          (ev :: post)).1 =
-                    some wake ∧
-                  wake ≤ due) ∧
-              ∀ now,
-                due ≤ now →
-                  Session.Effect.checkpoint ∈
-                    (step
-                        (Session.trace step (Session.trace step (boot vt fields metaKv) pre).1
-                            (ev :: post)).1
-                        (.tick now)).2
+    CrashCostsLastSave decide saveBytes init feed resize quiesce
+      (Session.Checkpoint.Decoded loadBytes) step boot terminal fieldList nextTick afterCrash
   | .clientDeath, .client =>
     ∀ (s : S) (id : Nat),
       roster (step s (.closed id)).1 = (roster s).filter (·.id != id) ∧

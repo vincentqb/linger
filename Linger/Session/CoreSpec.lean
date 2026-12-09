@@ -7,21 +7,21 @@ public section
 
 /-! # What session headlines are stated in
 
-The values a session exchanges with its clients and its runtime (messages, client records,
-events and effects, and the end record a name keeps), what a command answers for each way a
-session ends, what a session hears of its shell's commands from the shell's marks, the caps its
-state keeps and how long its changes may go unsaved, the time its
-events tell it, and predicates over the session's operations, which they take as parameters:
-which messages fit a frame or look at the session, and what a decoder reads from
-a chunked stream, the bounds a state
-keeps, the events a session handles when every effect succeeds, where the state a daemon runs
-comes from and the states it reaches, what a session does as an event ends it, what a connection
-may do after its messages and the sizes a read owes the pty, what changes the screen and what
-reaches the program, the reachable states and histories of the daemon's byte queues, and a model
-of how daemons and offline readers claim a session's resources, and the names that lead to
-sessions' IDs; and the wrong transitions, decision, drivers, queues, renames, start and
-resolution the kills put in place of the program's. Bodies are exposed: each definition here is its own specification. What the headlines
-assume of the world, the effect executor's answers among it, is in `Linger.Session.WorldSpec`. -/
+The values a session exchanges with its clients and its runtime (messages, client records, events
+and effects, and the end record a name keeps), what a command answers for each way a session ends,
+what a session hears of its shell's commands from the shell's marks, the caps its state keeps and
+how long its changes may go unsaved, the time its events tell it, and predicates over the session's
+operations, which they take as parameters: which messages fit a frame or look at the session, and
+what a decoder reads from a chunked stream, the bounds a state keeps, what every format linger
+writes reads back as, the events a session handles when every effect succeeds, where the state a
+daemon runs comes from and the states it reaches, what a session does as an event ends it, what a
+connection may do after its messages and the sizes a read owes the pty, what changes the screen and
+what reaches the program, the reachable states and histories of the daemon's byte queues, and a
+model of how daemons and offline readers claim a session's resources, and the names that lead to
+sessions' IDs; and the wrong transitions, decision, drivers, queues, renames, start and resolution
+the kills put in place of the program's. Bodies are exposed: each definition here is its own
+specification. What the headlines assume of the world, the effect executor's answers among it, is in
+`Linger.Session.WorldSpec`. -/
 
 namespace Linger.Session
 
@@ -2252,6 +2252,108 @@ def formats : List Nat := [1, 2, 3, 4]
 def header (v : Nat) : List UInt8 := magic ++ [UInt8.ofNat v]
 
 end Linger.Session.Handoff
+
+namespace Linger.Session
+
+/-! ## What every format linger writes reads back -/
+
+/-- **A name's end record reads back as its answer**, given how linger writes a record
+(`encode`) and reads the file at a record's path (`answer`), where `afterSave` is what a reader
+finds once linger saved a record, as `Record.Kept` speaks of it: an ended program's record reads
+as its outcome, a saved session's as the signal that stopped its daemon, and a running session's
+as an ending linger did not see; and a file reads as some answer exactly when there is one. -/
+@[expose, reducible]
+def Record.ReadsBack (encode : Record → List UInt8) (answer : Option (List UInt8) → Option Ending)
+    (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
+  ∀ (o : Outcome) (n : UInt8) (seen : Option Seen) (file : Option (List UInt8)),
+    answer (afterSave (encode (.ended o))) = some (.program o) ∧
+      answer (afterSave (encode (.saved n))) = some (.saved n) ∧
+      answer (afterSave (encode (.running seen))) = some (.program .unknown) ∧
+      (answer file).isSome = file.isSome
+
+/-- **Every format linger writes reads back to what it wrote, and names its version**, given how
+a session's messages are framed (`encode`) and read from a stream (`feed`), how typed bytes are
+framed (`inputFrames`), which protocol levels an attach admits (`admits`) and how the fields of
+an older daemon's `info` answer read (`named`); how a session boots, loads a handoff and steps,
+and the fields its `info` answer lists (`infoFields`); how a handoff is written
+(`handoffEncode`) and read (`handoffDecode`); how a checkpoint is written (`saveBytes`) and read
+(`loadBytes`), given the terminal's operations and the states its decoder's door admits
+(`decodable`); and how a name's end record is written and read, where `afterSave` is what a
+reader finds once linger saved one. Messages that fit their frames read back exactly, however
+the stream is cut into chunks; typed bytes go as `input` messages that fit, carrying them
+exactly and in order; an attach admits exactly this version's protocol; an older daemon's
+fields read under this version's names, its `protocol` as `wire` and every other field as it
+was; at every state a daemon runs, its `info` answer lists the wire's protocol and a handoff it
+writes begins with this version's header, and a handoff of a format this version does not read
+decodes to nothing; a checkpoint of a terminal a session can hold reads back with its parser
+state forgotten; every checkpoint that loads holds a terminal the door admits, and saves and
+loads again exactly; a record of format 3 or 4, the older layouts, reads as it meant then: its
+labels with no starter, and, for format 3 with no description, the description a tmux import
+gives; and a name's end record reads back as its answer (`Record.ReadsBack`). -/
+@[expose, reducible]
+def FormatsRoundTrip {V S W Plan : Type} (encode : Wire.Msg → List UInt8)
+    (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (inputFrames : List UInt8 → List Wire.Msg) (admits : Option Nat → Bool)
+    (named : List (String × String) → List (String × String))
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
+    (infoFields : S → List (String × String)) (handoffEncode : S → W → List UInt8)
+    (handoffDecode : List UInt8 → Option (S × W)) (saveBytes : Checkpoint.Ckpt V → ByteArray)
+    (loadBytes : ByteArray → Option (Checkpoint.Ckpt V)) (init : Nat → Nat → V)
+    (vtFeed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (quiesce : V → V)
+    (decodable : V → Prop) (recordEncode : Record → List UInt8)
+    (recordAnswer : Option (List UInt8) → Option Ending)
+    (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
+  (∀ (ms : List Wire.Msg),
+      (∀ m ∈ ms, m.Fits) →
+        ∀ (chunks : List (List UInt8)),
+          chunks.flatten = ms.flatMap encode →
+            Wire.feedAll feed {} chunks = ({ buf := [], errored := false }, ms)) ∧
+    (∀ (bytes : List UInt8),
+      ∃ chunks : List (List UInt8),
+        inputFrames bytes = chunks.map Wire.Msg.input ∧
+          chunks.flatten = bytes ∧ ∀ m ∈ inputFrames bytes, m.Fits) ∧
+    (∀ (level : Option Nat), admits level = true ↔ level = some Wire.protocol) ∧
+    (∀ (fields : List (String × String)),
+      (named fields).lookup "protocol" = none ∧
+        (named fields).lookup "wire" = (fields.lookup "wire").or (fields.lookup "protocol") ∧
+        ∀ key, key ≠ "wire" → key ≠ "protocol" → (named fields).lookup key = fields.lookup key) ∧
+    (∀ (o : Origin V) (pre : List Event) (s : S),
+      reach boot load step o pre = some s →
+        ("wire", toString Wire.protocol) ∈ infoFields s ∧
+          ∀ (w : W),
+            (handoffEncode s w).take (Handoff.header Handoff.version).length =
+              Handoff.header Handoff.version) ∧
+    (∀ (v : Nat) (rest : List UInt8),
+      v ∉ Handoff.formats → v < 256 → handoffDecode (Handoff.header v ++ rest) = none) ∧
+    (∀ (c : Checkpoint.Ckpt V),
+      Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
+        loadBytes (saveBytes c) = some { c with vt := quiesce c.vt }) ∧
+    (∀ (b : ByteArray) (c : Checkpoint.Ckpt V),
+      loadBytes b = some c → decodable c.vt ∧ loadBytes (saveBytes c) = some c) ∧
+    (∀ (c : Checkpoint.Ckpt V),
+      Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
+        c.fields.lookup "description" = none →
+        ∀ (old : ByteArray),
+          old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 3] ++ (saveBytes c).data.toList.drop 5 →
+            loadBytes old =
+              some
+                { c with
+                  vt := quiesce c.vt,
+                  fields :=
+                    c.fields.filter (·.1 != "started_by") ++
+                      Checkpoint.importDescription c.fields }) ∧
+    (∀ (c : Checkpoint.Ckpt V),
+      Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
+        ∀ (old : ByteArray),
+          old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 4] ++ (saveBytes c).data.toList.drop 5 →
+            loadBytes old =
+              some
+                { c with
+                  vt := quiesce c.vt, fields := c.fields.filter (·.1 != "started_by") }) ∧
+    Record.ReadsBack recordEncode recordAnswer afterSave
+
+end Linger.Session
 
 namespace Linger.Session.Upgrade
 

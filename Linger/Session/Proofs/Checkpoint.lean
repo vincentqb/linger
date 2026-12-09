@@ -8,6 +8,7 @@ import all Terminal.CoreCode.Vt
 -- than forging a `Vt`. `import all` because those declarations are
 -- module-private, as the `Vt` seal forces.
 import all Terminal.Proofs.Vt
+import Linger.Session.Proofs.Machine
 
 -- A `module` with no `public section`, so every declaration here is module-private, as it
 -- must be: a public statement may not mention a private field, `load_save_exact` mentions
@@ -16,9 +17,9 @@ import all Terminal.Proofs.Vt
 
 /-! # The reboot-resume codec theorems
 
-The headlines `loadBytes_saveBytes_live` and `loadBytes_resave` (Challenge.lean, part 7) rest
-on the theorems of those names below, the byte-array forms (see "What the runtime calls") of
-`load_save_live` and `load_resave`. A
+The headline `formats_round_trip` (Challenge.lean, part 7) rests on `loadBytes_saveBytes_live`,
+`loadBytes_resave` and `loadBytes_decodable` below, the byte-array forms (see "What the runtime
+calls") of `load_save_live`, `load_resave` and `load_decodable`. A
 checkpoint round-trips modulo `Vt.quiesce`; the round trip is exact when the parser is
 already quiescent (`load_save_exact`), as every decoded checkpoint's is, since the codec
 deliberately forgets partial escape sequences. Totality of `load` on arbitrary bytes is by
@@ -649,11 +650,11 @@ theorem rVtV2_live (v : Vt) (h : LiveReachableVt v) (rest : List UInt8) :
     Option.map_some]
   rfl
 
-/-- Every accepted byte string reaches the checked constructor and starts with
-an empty parser. The reader chain is destructured once here; safety, shape and
-reachability below are projections of this acceptance result. -/
-theorem rVt_accepted {version : Nat} {l : List UInt8} {v : Vt} {rest : List UInt8}
-    (h : rVt version l = some (v, rest)) : LiveReachableVt v ∧ v.quiesce = v := by
+/-- Every accepted byte string reaches the checked constructor, so the decoder's door admits
+what it returns, and starts with an empty parser. The reader chain is destructured once here;
+the door's acceptance, safety, shape and reachability below are projections of this result. -/
+theorem rVt_decodable {version : Nat} {l : List UInt8} {v : Vt} {rest : List UInt8}
+    (h : rVt version l = some (v, rest)) : v.Decodable ∧ v.quiesce = v := by
   simp only [rVt, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨_, -, _, -, h⟩ := h
   split at h
@@ -664,13 +665,18 @@ theorem rVt_accepted {version : Nat} {l : List UInt8} {v : Vt} {rest : List UInt
       hw, he⟩ :=
     h
   simp only [Option.some.injEq, Prod.mk.injEq] at he
-  have hlive : LiveReachableVt w := Live.ofDecoded (Vt.decodable_of_ofDecoded hw)
   have hquiet : w.quiesce = w := by
     unfold Vt.ofDecoded at hw
     split at hw
     · cases hw; rfl
     · contradiction
-  exact he.1 ▸ ⟨hlive, hquiet⟩
+  exact he.1 ▸ ⟨Vt.decodable_of_ofDecoded hw, hquiet⟩
+
+/-- Every accepted byte string holds a state a live session can hold, through the resume rung,
+and starts with an empty parser. -/
+theorem rVt_accepted {version : Nat} {l : List UInt8} {v : Vt} {rest : List UInt8}
+    (h : rVt version l = some (v, rest)) : LiveReachableVt v ∧ v.quiesce = v :=
+  ⟨.ofDecoded (rVt_decodable h).1, (rVt_decodable h).2⟩
 
 /-- **Nothing bad is ever decoded, from any bytes at all.** Not "from bytes `save`
 wrote" — from an arbitrary `List UInt8`, which is what a checkpoint file is: the
@@ -739,18 +745,24 @@ theorem stripMagic_v2 (p : List UInt8) : stripMagic (magicV2 ++ p) = some (2, p)
 /-- Format version 1's tag is the legacy one. -/
 theorem stripMagic_legacy (p : List UInt8) : stripMagic (legacyMagic ++ p) = some (1, p) := rfl
 
-/-- Acceptance at the file boundary preserves the checked state and parser
+/-- Acceptance at the file boundary preserves the door's acceptance and the parser
 reset established by `rVt`. This applies to any bytes, including encodings that
 were not produced by `save`. -/
-theorem load_accepted {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) :
-    LiveReachableVt c.vt ∧ c.vt.quiesce = c.vt := by
+theorem load_decodable {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) :
+    c.vt.Decodable ∧ c.vt.quiesce = c.vt := by
   simp only [load, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨⟨_, _⟩, -, ⟨vt, _⟩, hvt, _, -, _, -, h⟩ := h
   split at h
   · simp only [Option.some.injEq] at h
     subst h
-    exact rVt_accepted hvt
+    exact rVt_decodable hvt
   · exact absurd h (by simp)
+
+/-- Acceptance at the file boundary preserves the checked state and parser reset established by
+`rVt`. -/
+theorem load_accepted {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) :
+    LiveReachableVt c.vt ∧ c.vt.quiesce = c.vt :=
+  ⟨.ofDecoded (load_decodable h).1, (load_decodable h).2⟩
 
 /-- **The top-level no-forge claim**, and the one the runtime is entitled to lean on: a
 checkpoint that loads at all loads to a `Good` screen, so the `clampDim` the daemon applies
@@ -1300,8 +1312,8 @@ theorem loadBytes_eq (b : ByteArray) : loadBytes b = load b.data.toList := by
 
 The runtime writes with `saveBytes` and reads with `loadBytes`; `saveBytes_eq` and
 `loadBytes_eq` carry `load_save_live`, `load_resave` and `load_live` over to them below.
-The headlines `loadBytes_saveBytes_live` and `loadBytes_resave` (Challenge.lean, part 7) rest on
-the first two, and `Session.liveReachableVt_resumeVt` rests on `loadBytes_live`. -/
+The headline `formats_round_trip` (Challenge.lean, part 7) rests on the first two and on
+`loadBytes_decodable`, and `Session.liveReachableVt_resumeVt` rests on `loadBytes_live`. -/
 
 /-- What `saveBytes` writes of a live state, `loadBytes` reads back with its parser quiesced. -/
 theorem loadBytes_saveBytes_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
@@ -1441,23 +1453,21 @@ theorem loadBytes_resave {b : ByteArray} {c : Ckpt Vt.Vt} (h : loadBytes b = som
   rw [loadBytes_eq, saveBytes_eq]
   exact load_resave (by rwa [loadBytes_eq] at h)
 
+/-- **Every file `loadBytes` accepts holds a terminal the decoder's door admits**: D10's bridge
+from `Decoded loadBytes` to `Vt.Decodable`, which `formats_round_trip` states. -/
+theorem loadBytes_decodable {b : ByteArray} {c : Ckpt Vt.Vt} (h : loadBytes b = some c) :
+    c.vt.Decodable := (load_decodable (by rwa [loadBytes_eq] at h)).1
+
 /-- Every file `loadBytes` accepts holds a state a live session can hold. -/
 theorem loadBytes_live {b : ByteArray} {c : Ckpt Vt.Vt} (h : loadBytes b = some c) :
-    LiveReachableVt c.vt := load_live (by rwa [loadBytes_eq] at h)
+    LiveReachableVt c.vt := .ofDecoded (loadBytes_decodable h)
 
 /-- A terminal a session can hold, where the decoder's door admits what `loadBytes` returns, is
-one where it admits every decodable state: the headline theorems' premise, from the one the
-component theorems take. -/
+one where it admits every decodable state: the premise of the headlines `formats_round_trip`
+took the place of, from the one the component theorems take. -/
 theorem live_of_decoded {v : Vt.Vt}
-    (h : Live Vt.init Vt.feed Vt.resize Vt.quiesce (Decoded loadBytes) v) : LiveReachableVt v := by
-  induction h with
-  | init cols rows => exact .init cols rows
-  | feed _ bytes ih => exact .feed ih bytes
-  | resize _ cols rows ih => exact .resize ih cols rows
-  | quiesce _ ih => exact .quiesce ih
-  | ofDecoded h =>
-    obtain ⟨_, _, loaded, rfl⟩ := h
-    exact loadBytes_live loaded
+    (h : Live Vt.init Vt.feed Vt.resize Vt.quiesce (Decoded loadBytes) v) : LiveReachableVt v :=
+  Session.live_mono (fun _ ⟨_, _, loaded, same⟩ => same ▸ loadBytes_live loaded) h
 
 /-- Every decodable terminal is one `loadBytes` returns: the terminal of its own saved
 checkpoint, since the decoder's door leaves no partial parser state to forget. -/
@@ -1475,13 +1485,7 @@ theorem decoded_of_decodable {v : Vt.Vt} (h : v.Decodable) : Decoded loadBytes v
 /-- The terminals a session can hold are the same whether the decoder's door admits what
 `loadBytes` returns or every decodable state. -/
 theorem live_decoded_iff {v : Vt.Vt} :
-    Live Vt.init Vt.feed Vt.resize Vt.quiesce (Decoded loadBytes) v ↔ LiveReachableVt v := by
-  refine ⟨live_of_decoded, fun h => ?_⟩
-  induction h with
-  | init cols rows => exact .init cols rows
-  | feed _ bytes ih => exact .feed ih bytes
-  | resize _ cols rows ih => exact .resize ih cols rows
-  | quiesce _ ih => exact .quiesce ih
-  | ofDecoded h => exact .ofDecoded (decoded_of_decodable h)
+    Live Vt.init Vt.feed Vt.resize Vt.quiesce (Decoded loadBytes) v ↔ LiveReachableVt v :=
+  ⟨live_of_decoded, Session.live_mono fun _ h => .ofDecoded (decoded_of_decodable h)⟩
 
 end Linger.Session.Checkpoint

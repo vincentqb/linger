@@ -2005,6 +2005,156 @@ theorem poll_wakes {pollTimeout : Nat → List Nat → Int32}
       Int32.toInt_ofNat_of_lt small] at waited
     exact ⟨due, rfl, by omega⟩
 
+/-! ## What every format reads back
+
+The terminals a session can hold depend on its decoder's door only through the `ofDecoded` rung,
+and a machine whose formats read back admits at its door every terminal its checkpoint reader
+returns, so the terminals a session can hold when the door admits what the reader returns
+(`Checkpoint.Decoded`) are among those it can hold under the door itself. The headlines
+`formats_round_trip` took the place of are derived from it below, at every state the machine
+reaches. -/
+
+/-- **The terminals a session can hold grow with its door**: a terminal a session can hold when
+its decoder's door admits `p` is one it can hold under `q`, when every state `p` admits is one it
+can hold under `q`, since only the `ofDecoded` rung reads the door. -/
+theorem live_mono {V : Type} {init : Nat → Nat → V} {feed : V → List UInt8 → V}
+    {resize : V → Nat → Nat → V} {quiesce : V → V} {p q : V → Prop}
+    (admitted : ∀ v, p v → Terminal.Vt.Live init feed resize quiesce q v) {v : V}
+    (h : Terminal.Vt.Live init feed resize quiesce p v) :
+    Terminal.Vt.Live init feed resize quiesce q v := by
+  induction h with
+  | init cols rows => exact .init cols rows
+  | feed _ bytes ih => exact .feed ih bytes
+  | resize _ cols rows ih => exact .resize ih cols rows
+  | quiesce _ ih => exact .quiesce ih
+  | ofDecoded h => exact admitted _ h
+
+namespace FormatsRoundTrip
+
+variable {V S W Plan : Type} {encode : Wire.Msg → List UInt8}
+  {feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg}
+  {inputFrames : List UInt8 → List Wire.Msg} {admits : Option Nat → Bool}
+  {named : List (String × String) → List (String × String)}
+  {boot : V → List (String × String) → List (String × String) → S}
+  {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
+  {infoFields : S → List (String × String)} {handoffEncode : S → W → List UInt8}
+  {handoffDecode : List UInt8 → Option (S × W)} {saveBytes : Checkpoint.Ckpt V → ByteArray}
+  {loadBytes : ByteArray → Option (Checkpoint.Ckpt V)} {init : Nat → Nat → V}
+  {vtFeed : V → List UInt8 → V} {resize : V → Nat → Nat → V} {quiesce : V → V}
+  {decodable : V → Prop} {recordEncode : Record → List UInt8}
+  {recordAnswer : Option (List UInt8) → Option Ending}
+  {afterSave : List UInt8 → Option (List UInt8)}
+
+/-- **Every checkpoint that loads holds a terminal the door admits**, as the formats' round trip
+states it, which `loadBytes_decodable` proves of the checkpoint codec. -/
+theorem decodable_of_loaded
+    (h :
+      FormatsRoundTrip encode feed inputFrames admits named boot load step infoFields handoffEncode
+        handoffDecode saveBytes loadBytes init vtFeed resize quiesce decodable recordEncode
+        recordAnswer afterSave)
+    {b : ByteArray} {c : Checkpoint.Ckpt V} (loaded : loadBytes b = some c) : decodable c.vt :=
+  (h.2.2.2.2.2.2.2.1 b c loaded).1
+
+/-- **A terminal a session can hold when the door admits what `loadBytes` returns is one it can
+hold under the door itself**, of a machine whose formats read back. -/
+theorem live_of_decoded
+    (h :
+      FormatsRoundTrip encode feed inputFrames admits named boot load step infoFields handoffEncode
+        handoffDecode saveBytes loadBytes init vtFeed resize quiesce decodable recordEncode
+        recordAnswer afterSave)
+    {v : V} (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded loadBytes) v) :
+    Terminal.Vt.Live init vtFeed resize quiesce decodable v :=
+  live_mono (fun _ ⟨_, _, loaded, same⟩ => .ofDecoded (same ▸ h.decodable_of_loaded loaded)) live
+
+/-- **A daemon's `info` answer lists the wire's protocol**, at every state a machine whose formats
+read back reaches, which `Session.infoFields_wire` proves of every state of the session's
+machine. -/
+theorem infoFields_wire
+    (h :
+      FormatsRoundTrip encode feed inputFrames admits named boot load step infoFields handoffEncode
+        handoffDecode saveBytes loadBytes init vtFeed resize quiesce decodable recordEncode
+        recordAnswer afterSave)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) :
+    ("wire", toString Wire.protocol) ∈ infoFields s := (h.2.2.2.2.1 o pre s reached).1
+
+/-- **A handoff names its format**, at every state a machine whose formats read back reaches:
+this version reads the format it writes, a handoff it writes begins with that format's header,
+and one of a format it does not read decodes to nothing. -/
+theorem handoff_versioned
+    (h :
+      FormatsRoundTrip encode feed inputFrames admits named boot load step infoFields handoffEncode
+        handoffDecode saveBytes loadBytes init vtFeed resize quiesce decodable recordEncode
+        recordAnswer afterSave)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (w : W) (v : Nat) (rest : List UInt8) :
+    Handoff.version ∈ Handoff.formats ∧
+      (handoffEncode s w).take (Handoff.header Handoff.version).length =
+        Handoff.header Handoff.version ∧
+      (v ∉ Handoff.formats → v < 256 → handoffDecode (Handoff.header v ++ rest) = none) :=
+  ⟨by decide, (h.2.2.2.2.1 o pre s reached).2 w, h.2.2.2.2.2.1 v rest⟩
+
+/-- **A checkpoint of a terminal a session can hold reads back with its parser state
+forgotten**, where the door admits what `loadBytes` returns, of a machine whose formats read
+back. -/
+theorem loadBytes_saveBytes_live
+    (h :
+      FormatsRoundTrip encode feed inputFrames admits named boot load step infoFields handoffEncode
+        handoffDecode saveBytes loadBytes init vtFeed resize quiesce decodable recordEncode
+        recordAnswer afterSave)
+    (c : Checkpoint.Ckpt V)
+    (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded loadBytes) c.vt) :
+    loadBytes (saveBytes c) = some { c with vt := quiesce c.vt } :=
+  h.2.2.2.2.2.2.1 c (h.live_of_decoded live)
+
+/-- **A checkpoint that loads saves and loads again exactly**, of a machine whose formats read
+back. -/
+theorem loadBytes_resave
+    (h :
+      FormatsRoundTrip encode feed inputFrames admits named boot load step infoFields handoffEncode
+        handoffDecode saveBytes loadBytes init vtFeed resize quiesce decodable recordEncode
+        recordAnswer afterSave)
+    {b : ByteArray} {c : Checkpoint.Ckpt V} (loaded : loadBytes b = some c) :
+    loadBytes (saveBytes c) = some c := (h.2.2.2.2.2.2.2.1 b c loaded).2
+
+/-- **A record of format 3 with no description reads as it meant then**, where the door admits
+what `loadBytes` returns, of a machine whose formats read back: its labels with no starter and
+the description a tmux import gives. -/
+theorem older_record_described
+    (h :
+      FormatsRoundTrip encode feed inputFrames admits named boot load step infoFields handoffEncode
+        handoffDecode saveBytes loadBytes init vtFeed resize quiesce decodable recordEncode
+        recordAnswer afterSave)
+    (c : Checkpoint.Ckpt V)
+    (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded loadBytes) c.vt)
+    (undescribed : c.fields.lookup "description" = none) (old : ByteArray)
+    (format3 : old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 3] ++ (saveBytes c).data.toList.drop 5) :
+    loadBytes old =
+      some
+        { c with
+          vt := quiesce c.vt,
+          fields :=
+            c.fields.filter (·.1 != "started_by") ++ Checkpoint.importDescription c.fields } :=
+  h.2.2.2.2.2.2.2.2.1 c (h.live_of_decoded live) undescribed old format3
+
+/-- **A record of format 4 reads as it meant then**, where the door admits what `loadBytes`
+returns, of a machine whose formats read back: its labels with no starter. -/
+theorem older_record_unstarted
+    (h :
+      FormatsRoundTrip encode feed inputFrames admits named boot load step infoFields handoffEncode
+        handoffDecode saveBytes loadBytes init vtFeed resize quiesce decodable recordEncode
+        recordAnswer afterSave)
+    (c : Checkpoint.Ckpt V)
+    (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded loadBytes) c.vt)
+    (old : ByteArray)
+    (format4 : old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 4] ++ (saveBytes c).data.toList.drop 5) :
+    loadBytes old =
+      some
+        { c with
+          vt := quiesce c.vt, fields := c.fields.filter (·.1 != "started_by") } :=
+  h.2.2.2.2.2.2.2.2.2.1 c (h.live_of_decoded live) old format4
+
+end FormatsRoundTrip
+
 end Linger.Session
 
 namespace Linger.Session.Buf
