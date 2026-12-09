@@ -6,7 +6,6 @@ public import Linger.App.CoreCode.Serve
 public import Linger.App.CoreCode.Codec
 public import Linger.Display.CoreCode.View
 public import Linger.Import.CoreCode.Resurrect
-public import Linger.Selector.CoreCode.Picker
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Claim
@@ -116,29 +115,6 @@ theorem input_unrecorded_applies :
       ∀ (ev : Session.Event), ev ∈ evs → Session.Framed Session.Wire.encode ev),
       Session.Typed Session.Wire.encode evs evs' :=
   ⟨.boot (Vt.Vt.init 1 1) [] [], [], [], by simp, .nil⟩
-
-theorem picker_attach_listed_applies :
-    ∃ (s : Selector.Picker.State) (key : Selector.Key) (target : String),
-      Selector.Picker.step s key = Selector.Picker.Outcome.attach target :=
-  ⟨{ candidates := ["s"] }, .accept, "s", rfl⟩
-
-theorem picker_create_new_applies :
-    ∃ (s : Selector.Picker.State) (key : Selector.Key) (target : String),
-      Selector.Picker.step s key = Selector.Picker.Outcome.create target :=
-  ⟨Selector.Picker.init [], .accept, _, Selector.Picker.step_init_empty⟩
-
-theorem picker_moves_cycle_applies :
-    ∃ (s : Selector.Picker.State) (n : Nat) (_ : Nat),
-      ∀ (i : Nat),
-        (∃ (next : Selector.Picker.State),
-            Selector.Picker.step
-                { candidates := s.candidates, query := s.query, cursor := i,
-                  allowCreate := s.allowCreate, descriptions := s.descriptions }
-                Selector.Key.accept =
-              Selector.Picker.Outcome.stay next) ↔
-          n ≤ i :=
-  ⟨{ candidates := [], allowCreate := false }, 0, 0, fun _ =>
-    ⟨fun _ => Nat.zero_le _, fun _ => ⟨_, rfl⟩⟩⟩
 
 theorem op_meaning_applies :
     ∃ (args : List String) (argv : List String) (request : App.Api.Request) (_ : App.Api.Found) (_ :

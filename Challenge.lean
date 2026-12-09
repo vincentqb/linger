@@ -1404,41 +1404,54 @@ theorem cells_sources_rejects_all :
                 info')[i]? := by
   sorry
 
-theorem picker_attach_listed (s : Selector.Picker.State) (key : Selector.Key) (target : String)
-    (h : Selector.Picker.step s key = .attach target) : target ∈ s.candidates := by sorry
-
-@[kills picker_attach_listed]
-theorem picker_attach_listed_rejects_fixed :
-    ¬∀ (s : Selector.Picker.State) (key : Selector.Key) (target : String),
-        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.attach "s") s
-              key =
-            .attach target →
-          target ∈ s.candidates := by
+theorem chooser_explicit :
+    Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+      Selector.Picker.matchCount View.hidden := by
   sorry
 
-@[witness picker_attach_listed]
-theorem picker_attach_listed_applies :
-    ∃ (s : Selector.Picker.State) (key : Selector.Key) (target : String),
-      Selector.Picker.step s key = Selector.Picker.Outcome.attach target := by
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_fixed :
+    ¬Selector.Picker.Explicit
+        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.attach "s")
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
   sorry
 
-theorem picker_create_new (s : Selector.Picker.State) (key : Selector.Key) (target : String)
-    (h : Selector.Picker.step s key = .create target) :
-    target ∉ s.candidates ∧ target ≠ "" ∧ Name.Accepted ((target.splitOn "@").headD "") := by sorry
-
-@[kills picker_create_new]
-theorem picker_create_new_rejects_empty :
-    ¬∀ (s : Selector.Picker.State) (key : Selector.Key) (target : String),
-        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.create "") s
-              key =
-            .create target →
-          target ∉ s.candidates ∧ target ≠ "" ∧ Name.Accepted ((target.splitOn "@").headD "") := by
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_empty :
+    ¬Selector.Picker.Explicit
+        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.create "")
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
   sorry
 
-@[witness picker_create_new]
-theorem picker_create_new_applies :
-    ∃ (s : Selector.Picker.State) (key : Selector.Key) (target : String),
-      Selector.Picker.step s key = Selector.Picker.Outcome.create target := by
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_any :
+    ¬Selector.Picker.Explicit
+        (Selector.Picker.createsAny Selector.Picker.step Selector.Picker.matchCount)
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_eof :
+    ¬Selector.Picker.Explicit (Selector.Picker.eofCancels Selector.Picker.step)
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_clamped :
+    ¬Selector.Picker.Explicit (Selector.Picker.clamped Selector.Picker.step) Selector.Picker.enter
+        Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_length :
+    ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        (fun (s : Selector.Picker.State) => s.query.length) View.hidden := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_short :
+    ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.matchCount (fun (_ : List String) => (1, [("a", 0)])) := by
   sorry
 
 theorem relist_keeps_rows (s : Selector.Picker.State) (resort : Bool) (ordered : List String)
@@ -1536,57 +1549,6 @@ theorem enter_returns_rejects_top :
                       candidates := ordered, descriptions := descriptions, cursor := 0 })
                   s shown focus ordered descriptions).cursor =
               0) := by
-  sorry
-
-theorem picker_eof_empty (s : Selector.Picker.State) :
-    Selector.Picker.step s .deleteCharEof = if s.query = "" then .cancel else .stay s := by sorry
-
-@[kills picker_eof_empty]
-theorem picker_eof_empty_rejects_cancel :
-    ¬∀ (s : Selector.Picker.State),
-        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.cancel) s
-            .deleteCharEof =
-          if s.query = "" then .cancel else .stay s := by
-  sorry
-
-theorem picker_moves_cycle (s : Selector.Picker.State) (n k : Nat)
-    (rows : ∀ i, (∃ next, Selector.Picker.step { s with cursor := i } .accept = .stay next) ↔ n ≤ i)
-    (row : s.cursor < n ∨ n = 0) :
-    Selector.Picker.press Selector.Picker.step s (List.replicate k .down) =
-        .stay (if n = 0 then s else { s with cursor := (s.cursor + k) % n }) ∧
-      Selector.Picker.press Selector.Picker.step s (List.replicate k .up) =
-        .stay (if n = 0 then s else { s with cursor := ((s.cursor - k : Int) % n).toNat }) := by
-  sorry
-
-@[kills picker_moves_cycle]
-theorem picker_moves_cycle_rejects_clamped :
-    ¬∀ (s : Selector.Picker.State) (n k : Nat),
-        (∀ i,
-            (∃ next,
-                Selector.Picker.clamped Selector.Picker.step { s with cursor := i } .accept =
-                  .stay next) ↔
-              n ≤ i) →
-          s.cursor < n ∨ n = 0 →
-          Selector.Picker.press (Selector.Picker.clamped Selector.Picker.step) s
-                (List.replicate k .down) =
-              .stay (if n = 0 then s else { s with cursor := (s.cursor + k) % n }) ∧
-            Selector.Picker.press (Selector.Picker.clamped Selector.Picker.step) s
-                (List.replicate k .up) =
-              .stay
-                (if n = 0 then s else { s with cursor := ((s.cursor - k : Int) % n).toNat }) := by
-  sorry
-
-@[witness picker_moves_cycle]
-theorem picker_moves_cycle_applies :
-    ∃ (s : Selector.Picker.State) (n : Nat) (_ : Nat),
-      ∀ (i : Nat),
-        (∃ (next : Selector.Picker.State),
-            Selector.Picker.step
-                { candidates := s.candidates, query := s.query, cursor := i,
-                  allowCreate := s.allowCreate, descriptions := s.descriptions }
-                Selector.Key.accept =
-              Selector.Picker.Outcome.stay next) ↔
-          n ≤ i := by
   sorry
 
 theorem route_exact (args : List String) : App.Entry.route args = App.Entry.Route.of args := by
@@ -4745,31 +4707,6 @@ theorem before_number_rejects_lexicographic :
           (∀ c, q.toList.head? = some c → c.isDigit = false) →
           (fun (a b : String) => decide (a < b)) (p ++ toString n ++ q) (p ++ toString m ++ q) =
             true := by
-  sorry
-
-theorem hidden_adds_up (targets : List String) :
-    (View.hidden targets).2 = [] ∨
-      ((View.hidden targets).2.map (·.2)).sum = (View.hidden targets).1 := by
-  sorry
-
-@[kills hidden_adds_up]
-theorem hidden_adds_up_rejects_short :
-    ¬∀ (targets : List String),
-        ((fun (_ : List String) => (1, [("a", 0)])) targets).2 = [] ∨
-          (((fun (_ : List String) => (1, [("a", 0)])) targets).2.map (·.2)).sum =
-            ((fun (_ : List String) => (1, [("a", 0)])) targets).1 := by
-  sorry
-
-theorem matchCount_push (s typed : Selector.Picker.State) (c : Char)
-    (push : typed = { s with query := s.query.push c }) :
-    Selector.Picker.matchCount typed ≤ Selector.Picker.matchCount s := by sorry
-
-@[kills matchCount_push]
-theorem matchCount_push_rejects_length :
-    ¬∀ (s typed : Selector.Picker.State) (c : Char),
-        typed = { s with query := s.query.push c } →
-          (fun (s : Selector.Picker.State) => s.query.length) typed ≤
-            (fun (s : Selector.Picker.State) => s.query.length) s := by
   sorry
 
 end Linger

@@ -2,6 +2,7 @@ module
 
 public import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreCode.Status
+public import Linger.Display.CoreCode.View
 public import Linger.Selector.CoreCode.Picker
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Claim
@@ -33,6 +34,7 @@ import all Linger.Display.Proofs.Status
 import all Linger.Display.Proofs.View
 import all Linger.Import.Proofs.Resurrect
 import all Linger.Selector.Proofs.Picker
+import all Linger.Selector.Proofs.Explicit
 import all Linger.Selector.Proofs.Fetch
 import all Linger.Display.Proofs.Title
 import all Linger.Os.Proofs.Answer
@@ -1157,33 +1159,54 @@ theorem cells_sources_rejects_all :
   have := h 0 [("x", "a")] [] (by decide)
   simp at this
 
-theorem picker_attach_listed (s : Selector.Picker.State) (key : Selector.Key) (target : String)
-    (h : Selector.Picker.step s key = .attach target) : target ∈ s.candidates :=
-  (Selector.Picker.step_attach_mem s key target h).1
+theorem chooser_explicit :
+    Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+      Selector.Picker.matchCount View.hidden := Selector.Picker.explicit_holds
 
-theorem picker_attach_listed_rejects_fixed :
-    ¬∀ (s : Selector.Picker.State) (key : Selector.Key) (target : String),
-        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.attach "s") s
-              key =
-            .attach target →
-          target ∈ s.candidates := by
+theorem chooser_explicit_rejects_fixed :
+    ¬Selector.Picker.Explicit
+        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.attach "s")
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
   intro h
-  exact absurd (h { candidates := [] } .accept "s" rfl) (by simp)
+  -- the state a visit opens in lists nothing, so an attach is to no listed target
+  exact absurd ((h.1 true [] _ rfl).1 .accept "s" rfl) (by simp [Selector.Picker.opening])
 
-theorem picker_create_new (s : Selector.Picker.State) (key : Selector.Key) (target : String)
-    (h : Selector.Picker.step s key = .create target) :
-    target ∉ s.candidates ∧ target ≠ "" ∧ Name.Accepted ((target.splitOn "@").headD "") := by
-  obtain ⟨-, absent, nonempty, valid, -⟩ := Selector.Picker.step_create_valid s key target h
-  exact ⟨absent, nonempty, valid⟩
+theorem chooser_explicit_rejects_empty :
+    ¬Selector.Picker.Explicit
+        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.create "")
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden :=
+  fun h => ((h.1 true [] _ rfl).2.1 .accept "" rfl).2.2.2.1 rfl
 
-theorem picker_create_new_rejects_empty :
-    ¬∀ (s : Selector.Picker.State) (key : Selector.Key) (target : String),
-        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.create "") s
-              key =
-            .create target →
-          target ∉ s.candidates ∧ target ≠ "" ∧ Name.Accepted ((target.splitOn "@").headD "") := by
+theorem chooser_explicit_rejects_any :
+    ¬Selector.Picker.Explicit
+        (Selector.Picker.createsAny Selector.Picker.step Selector.Picker.matchCount)
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden :=
+  -- entered with one row, the cursor on it, an Enter that creates from any row creates `main`
+  Selector.Picker.createsAny_not_explicit View.hidden
+
+theorem chooser_explicit_rejects_eof :
+    ¬Selector.Picker.Explicit (Selector.Picker.eofCancels Selector.Picker.step)
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden :=
+  -- a Ctrl-D that ended the visit whatever the query held would end one with a query typed
+  Selector.Picker.eofCancels_not_explicit View.hidden
+
+theorem chooser_explicit_rejects_clamped :
+    ¬Selector.Picker.Explicit (Selector.Picker.clamped Selector.Picker.step) Selector.Picker.enter
+        Selector.Picker.relist Selector.Picker.matchCount View.hidden :=
+  -- of two rows, the second selected, a clamped down stays there, where the cycle selects the first
+  Selector.Picker.clamped_not_explicit View.hidden
+
+theorem chooser_explicit_rejects_length :
+    ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        (fun (s : Selector.Picker.State) => s.query.length) View.hidden := by
   intro h
-  exact absurd (h { candidates := [] } .accept "" rfl).2.1 (by simp)
+  exact absurd ((h.1 true [] _ rfl).2.2.2.2 'a') (by simp [Selector.Picker.opening])
+
+theorem chooser_explicit_rejects_short :
+    ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.matchCount (fun (_ : List String) => (1, [("a", 0)])) := by
+  intro h
+  exact absurd (h.2 []) (by simp)
 
 theorem relist_keeps_rows (s : Selector.Picker.State) (resort : Bool) (ordered : List String)
     (descriptions : List (String × String)) :
@@ -1283,45 +1306,5 @@ theorem enter_returns_rejects_top :
   intro h
   have chosen := (h { candidates := [] } [] (some "b") ["a", "b"] []).2.2.1 "b" rfl rfl (by simp)
   exact absurd chosen (by decide)
-
-theorem picker_eof_empty (s : Selector.Picker.State) :
-    Selector.Picker.step s .deleteCharEof = if s.query = "" then .cancel else .stay s :=
-  Selector.Picker.step_deleteCharEof s
-
-theorem picker_eof_empty_rejects_cancel :
-    ¬∀ (s : Selector.Picker.State),
-        (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.cancel) s
-            .deleteCharEof =
-          if s.query = "" then .cancel else .stay s := by
-  intro h
-  -- a Ctrl-D that cancelled whatever the query held would end a visit with a query typed
-  have typed := h { candidates := [], query := "a" }
-  simp at typed
-
-theorem picker_moves_cycle (s : Selector.Picker.State) (n k : Nat)
-    (rows : ∀ i, (∃ next, Selector.Picker.step { s with cursor := i } .accept = .stay next) ↔ n ≤ i)
-    (row : s.cursor < n ∨ n = 0) :
-    Selector.Picker.press Selector.Picker.step s (List.replicate k .down) =
-        .stay (if n = 0 then s else { s with cursor := (s.cursor + k) % n }) ∧
-      Selector.Picker.press Selector.Picker.step s (List.replicate k .up) =
-        .stay (if n = 0 then s else { s with cursor := ((s.cursor - k : Int) % n).toNat }) :=
-  Selector.Picker.moves_cycle s n k rows row
-
-theorem picker_moves_cycle_rejects_clamped :
-    ¬∀ (s : Selector.Picker.State) (n k : Nat),
-        (∀ i,
-            (∃ next,
-                Selector.Picker.clamped Selector.Picker.step { s with cursor := i } .accept =
-                  .stay next) ↔
-              n ≤ i) →
-          s.cursor < n ∨ n = 0 →
-          Selector.Picker.press (Selector.Picker.clamped Selector.Picker.step) s
-                (List.replicate k .down) =
-              .stay (if n = 0 then s else { s with cursor := (s.cursor + k) % n }) ∧
-            Selector.Picker.press (Selector.Picker.clamped Selector.Picker.step) s
-                (List.replicate k .up) =
-              .stay (if n = 0 then s else { s with cursor := ((s.cursor - k : Int) % n).toNat }) :=
-  -- of two rows, the second selected, a clamped down stays there, where the cycle selects the first
-  Selector.Picker.clamped_not_cycle
 
 end Linger

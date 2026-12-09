@@ -4,7 +4,6 @@ public import Linger.Display.CoreCode.Alert
 public import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreCode.Status
 public import Linger.Display.CoreCode.View
-public import Linger.Selector.CoreCode.Picker
 public import Linger.Display.CoreCode.Title
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreSpec
@@ -678,32 +677,5 @@ theorem before_number_rejects_lexicographic :
     absurd wrong
       (by
         simp only [decide_eq_true_eq, ← String.toList_lt_toList_iff]; decide)
-
-theorem hidden_adds_up (targets : List String) :
-    (View.hidden targets).2 = [] ∨
-      ((View.hidden targets).2.map (·.2)).sum = (View.hidden targets).1 :=
-  View.hidden_adds_up targets
-
-theorem hidden_adds_up_rejects_short :
-    ¬∀ (targets : List String),
-        ((fun (_ : List String) => (1, [("a", 0)])) targets).2 = [] ∨
-          (((fun (_ : List String) => (1, [("a", 0)])) targets).2.map (·.2)).sum =
-            ((fun (_ : List String) => (1, [("a", 0)])) targets).1 := by
-  intro h
-  exact absurd (h []) (by simp)
-
-theorem matchCount_push (s typed : Selector.Picker.State) (c : Char)
-    (push : typed = { s with query := s.query.push c }) :
-    Selector.Picker.matchCount typed ≤ Selector.Picker.matchCount s := by
-  rw [push]
-  exact Selector.Picker.matchCount_push s c
-
-theorem matchCount_push_rejects_length :
-    ¬∀ (s typed : Selector.Picker.State) (c : Char),
-        typed = { s with query := s.query.push c } →
-          (fun (s : Selector.Picker.State) => s.query.length) typed ≤
-            (fun (s : Selector.Picker.State) => s.query.length) s := by
-  intro h
-  exact absurd (h { candidates := [] } _ 'a' rfl) (by simp)
 
 end Linger
