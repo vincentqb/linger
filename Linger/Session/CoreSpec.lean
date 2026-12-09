@@ -1373,8 +1373,8 @@ def forgetsProgress {S P : Type} (step : S → Event → S × List (Effect P)) (
   | ev => step s ev
 
 /-- A wrong transition: `step` with each effect `drop` picks removed, its states unchanged. The
-headlines about program output and about an attach's repaint are shown to reject it, without
-output frames and without repaints. -/
+headline that clients see the screen is shown to reject it, without output frames and without
+repaints. -/
 @[expose]
 def without {S E Plan : Type} (drop : Effect Plan → Bool) (step : S → E → S × List (Effect Plan))
     (s : S) (ev : E) : S × List (Effect Plan) := ((step s ev).1, (step s ev).2.filter (!drop ·))
@@ -1640,6 +1640,130 @@ def unanswering {S Plan : Type} (step : S → Event → S × List (Effect Plan))
     Event → S × List (Effect Plan)
   | .ptyOut chunk => ((step s (.ptyOut chunk)).1, (step s (.ptyOut chunk)).2.filter (·.pty?.isNone))
   | ev => step s ev
+
+/-! ## What clients see of the screen -/
+
+/-- **The pty's resizes and the repaints a read's messages ask**, in order, read from the record
+`c` of the connection `id` that sent them, among the records `roster` the session held as the
+read began, with `fresh` whether the connection attached in this read, `answered` whether a
+request of the read was answered, and `size` and `v` the terminal's size and screen: at each
+message, the new size the size rule gives it, if any (`Size.ask`), as a resize of the pty, then,
+at the message that attaches the connection, the repaint (`start`) of the screen as that size
+leaves it (`resize`), to that connection; and nothing after a message that ends what its read
+does. -/
+@[expose]
+def Repaint.msgs {V Plan : Type} (resize : V → Nat → Nat → V) (start : V → Plan)
+    (roster : List Client) (id : Nat) :
+    Client → Bool → Bool → Nat × Nat → V → List Wire.Msg → List (Effect Plan)
+  | _, _, _, _, _, [] => []
+  | c, fresh, answered, size, v, m :: rest =>
+    match Size.ask roster c fresh answered size m with
+    | none => []
+    | some (next, c', fresh', answered') =>
+      next.toList.map (fun size => Effect.resizePty (UInt32.ofNat size.1) (UInt32.ofNat size.2)) ++
+        (if !c.attached && c'.attached then
+          [Effect.replay id (start (next.elim v fun size => resize v size.1 size.2))]
+        else []) ++
+        Repaint.msgs resize start roster id c' fresh' answered' (next.getD size)
+          (next.elim v fun size => resize v size.1 size.2) rest
+
+/-- **The pty's resizes and the repaints owed at an event**, in order, at a state whose records
+`client?` finds and whose connections are `roster`, with a terminal whose size is `size` and whose
+screen is `v`: at a read from a connection the state holds a record of, whose frames decode, what
+its messages ask (`Repaint.msgs`), read through `feed` from its record's decoder; none at any
+other event. -/
+@[expose]
+def Repaint.owed {V Plan : Type} (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (resize : V → Nat → Nat → V) (start : V → Plan) (client? : Nat → Option Client)
+    (roster : List Client) (size : Nat × Nat) (v : V) : Event → List (Effect Plan)
+  | .bytes id chunk =>
+    match client? id with
+    | none => []
+    | some c =>
+      if (feed c.decoder chunk).1.errored then []
+      else Repaint.msgs resize start roster id c false false size v (feed c.decoder chunk).2
+  | _ => []
+
+/-- Whether a read `chunk` begins with an attach, from the connection whose record `c` the
+session holds: the connection is not attached, its frames decode, through `feed` from the record's
+decoder, without failing, and the first message they decode is an attach. -/
+@[expose]
+def Repaint.first (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (c : Option Client) (chunk : List UInt8) : Bool :=
+  c.any fun c =>
+    !c.attached && !(feed c.decoder chunk).1.errored &&
+      (feed c.decoder chunk).2.head?.any fun
+        | .attach .. => true
+        | _ => false
+
+/-- Whether effects ask nothing before their first repaint but the pty's resizes, then writes of
+the focus-in report (`focusIn`) to the program's terminal. -/
+@[expose]
+def Repaint.leads {Plan : Type} (effs : List (Effect Plan)) : Bool :=
+  ((effs.takeWhile (!·.replays)).dropWhile (·.resizes)).all (·.pty? == some focusIn)
+
+/-- **The bytes an event releases to the attached connections**, from the screen and the scanner
+`m` before it: at a chunk of output, the visible bytes the mediation `mediate` gives of it; at an
+ending, those the scanner held, which `finish` releases; no bytes at any other event but a read,
+of which it says nothing (`none`), since a read's output frames answer its own connection's
+captures. -/
+@[expose]
+def Output.released {V : Type}
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
+    (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan)
+    (m : V × Terminal.Mediation.Scan) : Event → Option (List UInt8)
+  | .ptyOut chunk => some (mediate m.1 m.2 chunk).visible
+  | .childExited _ | .stopped _ | .signal _ => some (finish m.2).1
+  | .bytes _ _ => none
+  | _ => some []
+
+/-- **Bytes sent to the attached connections** among the records `roster`, as the effects `effs`:
+the same output frames to each attached connection, in roster order, whose payloads give the
+bytes, in order, each nonempty and at most 64 KiB. -/
+@[expose]
+def Output.Sent {Plan : Type} (roster : List Client) (bytes : List UInt8)
+    (effs : List (Effect Plan)) : Prop :=
+  ∃ frames : List (List UInt8),
+    effs =
+        (roster.filter (·.attached)).flatMap
+          (fun c => frames.map fun frame => Effect.send c.id (.output frame)) ∧
+      frames.flatten = bytes ∧ ∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536
+
+/-- **Clients see the screen** (`clients_see_screen`), of a machine, how it boots, how it loads a
+handoff and its transition, whose records `client?` finds and whose connections are `roster`,
+whose screen and scanner `screen` and `scanner` observe, with a terminal of `cols` columns and
+`rows` rows that `resize` resizes, the mediation `mediate`, which `finish` ends, the repaint
+`start` of a screen and the frame decoder `feed`: at every state the machine reaches, each event
+asks the pty's resizes and the repaints `Repaint.owed` gives, in order, so that an attach is
+answered by a repaint of the screen as its size leaves it, to its connection alone; a read whose
+first message attaches its connection (`Repaint.first`) asks nothing before that repaint but the
+pty's resize and the focus-in report, in that order (`Repaint.leads`); a chunk of output asks
+nothing but writes to the program's terminal and output frames; at every event but a read, the
+output frames are the bytes the event releases (`Output.released`), the same frames to each
+attached connection, in roster order, in frames that fit (`Output.Sent`); and a read's output
+frames go to its own connection alone. -/
+@[expose, reducible]
+def ClientsSeeScreen {V S W Plan : Type}
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
+    (client? : S → Nat → Option Client) (roster : S → List Client) (screen : S → V)
+    (scanner : S → Terminal.Mediation.Scan) (cols rows : V → Nat) (resize : V → Nat → Nat → V)
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
+    (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan)
+    (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) : Prop :=
+  ∀ (o : Origin V) (pre : List Event) (s : S),
+    reach boot load step o pre = some s →
+      ∀ (ev : Event) (id : Nat) (chunk : List UInt8),
+        (step s ev).2.filter (fun e => e.resizes || e.replays) =
+            Repaint.owed feed resize start (client? s) (roster s) (cols (screen s), rows (screen s))
+              (screen s) ev ∧
+          (Repaint.first feed (client? s id) chunk = true →
+            Repaint.leads (step s (.bytes id chunk)).2 = true) ∧
+          (step s (.ptyOut chunk)).2.all (fun e => e.pty?.isSome || e.isOutput) = true ∧
+          (∀ bytes,
+            Output.released mediate finish (screen s, scanner s) ev = some bytes →
+              Output.Sent (roster s) bytes ((step s ev).2.filter Effect.isOutput)) ∧
+          ((step s (.bytes id chunk)).2.filter Effect.isOutput).all (Effect.only id) = true
 
 /-- The session bounds, read through a state's client roster, record fields and pty scanner: the
 roster and the fields within their caps, every client's frame decoder healthy and

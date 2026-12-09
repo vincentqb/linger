@@ -71,90 +71,24 @@ namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
 
-theorem step_attach_repaint (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {mode : Mode} {cols rows : UInt32} (hc : s.client? id = some c)
-    (fresh : c.attached = false) (read : c.decoder.feed chunk = (dec, [.attach mode cols rows]))
-    (healthy : dec.errored = false) :
-    ∃ pty after,
-      (Session.step s (.bytes id chunk)).2 =
-          pty ++
-            Effect.replay id (Replay.start (Session.step s (.bytes id chunk)).1.terminal) :: after ∧
-        ∀ eff ∈ pty, (∃ bytes, eff = .writePty bytes) ∨ ∃ cols rows, eff = .resizePty cols rows :=
-  Session.step_attach_repaint s id chunk hc fresh read healthy
+theorem clients_see_screen :
+    ClientsSeeScreen State.boot Handoff.load Session.step State.client? State.roster State.terminal
+      State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
+      Replay.start Wire.Decoder.feed :=
+  Session.clients_see_screen_holds Handoff.load fun _ _ _ loaded =>
+    (Handoff.load_valid loaded).2.2.2.1
 
-theorem step_attach_repaint_rejects_blank :
-    ¬∀ (s : State) (id : Nat) (chunk : List UInt8) {c : Client} {dec : Wire.Decoder} {mode : Mode}
-        {cols rows : UInt32},
-        s.client? id = some c →
-          c.attached = false →
-          c.decoder.feed chunk = (dec, [.attach mode cols rows]) →
-          dec.errored = false →
-          ∃ pty after,
-            (Session.without Effect.replays Session.step s (.bytes id chunk)).2 =
-                pty ++
-                  Effect.replay id
-                      (Replay.start
-                        (Session.without Effect.replays Session.step s
-                            (.bytes id chunk)).1.terminal) ::
-                    after ∧
-              ∀ eff ∈ pty,
-                (∃ bytes, eff = .writePty bytes) ∨ ∃ cols rows, eff = .resizePty cols rows := by
-  intro h
-  obtain ⟨joined, -⟩ := Session.connected_client_witness
-  obtain ⟨pty, after, effects, -⟩ :=
-    @h (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 1
-      (Wire.encode (.attach .writable 80 24)) { id := 1 } {} .writable 80 24 joined rfl
-      (Session.feed_encode_fresh _ trivial) rfl
-  have repainted := List.mem_iff_append.mpr ⟨pty, after, effects⟩
-  simp [Session.without, Effect.replays] at repainted
+theorem clients_see_screen_rejects_blank :
+    ¬ClientsSeeScreen State.boot Handoff.load (Session.without Effect.replays Session.step)
+        State.client? State.roster State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Wire.Decoder.feed :=
+  Session.clients_see_screen_rejects_blank_holds Handoff.load
 
-theorem step_output_delivered (s : State) (chunk : List UInt8) :
-    (Session.step s (.ptyOut chunk)).1.terminal = s.terminal.feed chunk ∧
-      ∃ answers frames : List (List UInt8),
-        (Session.step s (.ptyOut chunk)).2 =
-            answers.map Effect.writePty ++
-              (s.roster.filter (·.attached)).flatMap
-                (fun c => frames.map fun frame => Effect.send c.id (.output frame)) ∧
-          answers.flatten = (Mediation.feed s.terminal s.scanner chunk).replies ∧
-          frames.flatten = (Mediation.feed s.terminal s.scanner chunk).visible ∧
-          ∀ frame ∈ frames,
-            frame ≠ [] ∧ frame.length ≤ 65536 := Session.step_ptyOut_delivered s chunk
-
-theorem step_output_delivered_rejects_drop :
-    ¬∀ (s : State) (chunk : List UInt8),
-        (Session.without Effect.rendered Session.step s (.ptyOut chunk)).1.terminal =
-            s.terminal.feed chunk ∧
-          ∃ answers frames : List (List UInt8),
-            (Session.without Effect.rendered Session.step s (.ptyOut chunk)).2 =
-                answers.map Effect.writePty ++
-                  (s.roster.filter (·.attached)).flatMap
-                    (fun c => frames.map fun frame => Effect.send c.id (.output frame)) ∧
-              answers.flatten = (Mediation.feed s.terminal s.scanner chunk).replies ∧
-              frames.flatten = (Mediation.feed s.terminal s.scanner chunk).visible ∧
-              ∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536 := by
-  intro h
-  obtain ⟨⟨c, joined, attached⟩, plain⟩ := Session.attached_output_witness
-  obtain ⟨-, answers, frames, effects, -, released, -⟩ :=
-    h
-      (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] [])
-          [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1
-      [0x41]
-  rw [plain] at released
-  obtain ⟨frame, framed⟩ : ∃ frame, frame ∈ frames := by
-    cases frames with
-    | nil => simp at released
-    | cons first _ => exact ⟨first, List.mem_cons_self⟩
-  have member :
-    (Effect.send c.id (.output frame) : Effect Replay.Plan) ∈
-      frames.map fun frame => Effect.send c.id (.output frame) :=
-    List.mem_map_of_mem framed
-  have sent :=
-    List.mem_append_right (answers.map Effect.writePty)
-      ((List.mem_flatMap (f := fun c : Client =>
-            frames.map fun frame => (Effect.send c.id (.output frame) : Effect Replay.Plan))).mpr
-        ⟨c, List.mem_filter.mpr ⟨joined, attached⟩, member⟩)
-  rw [← effects] at sent
-  simp [Session.without, Effect.rendered] at sent
+theorem clients_see_screen_rejects_drop :
+    ¬ClientsSeeScreen State.boot Handoff.load (Session.without Effect.rendered Session.step)
+        State.client? State.roster State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Wire.Decoder.feed :=
+  Session.clients_see_screen_rejects_drop_holds Handoff.load
 
 theorem screen_is_output :
     ScreenIsOutput State.boot Handoff.load Session.step State.terminal State.scanner Vt.Vt.feed

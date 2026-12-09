@@ -1649,6 +1649,297 @@ theorem attach_focus
 
 end HearsExactly
 
+/-! ## What clients see of the screen
+
+`clients_see_screen` took the place of the headlines that an attach repaints and that output is
+delivered; each is derived here at every state a machine that meets it reaches, the first with
+`screen_is_output` and the second with it and `program_hears_exactly`. -/
+
+/-- A size the size rule gives is one a `UInt32` holds: it is clamped. -/
+theorem Size.next_clamped {size : Nat × Nat} {cols rows : UInt32} {sz : Nat × Nat}
+    (hs : Size.next size cols rows = some sz) :
+    (UInt32.ofNat sz.1).toNat = sz.1 ∧ (UInt32.ofNat sz.2).toNat = sz.2 := by
+  simp only [Size.next] at hs
+  split at hs
+  · cases hs
+  · cases hs
+    simp only [Terminal.Vt.clampDim]
+    constructor <;>
+      exact
+        UInt32.toNat_ofNat_of_lt'
+          (by
+            simp only [UInt32.size]; omega)
+
+/-- The resize of the pty at a size the size rule gives asks the pty that size. -/
+theorem Size.resized {Plan : Type} {size : Nat × Nat} {next : Option (Nat × Nat)}
+    (h : next = none ∨ ∃ cols rows : UInt32, Size.next size cols rows = next) :
+    (next.toList.map fun size : Nat × Nat =>
+            (Effect.resizePty (UInt32.ofNat size.1) (UInt32.ofNat size.2) : Effect Plan)).filterMap
+        Effect.ptySize =
+      next.toList := by
+  cases next with
+  | none => rfl
+  | some sz =>
+    rcases h with h | ⟨cols, rows, h⟩
+    · cases h
+    · obtain ⟨e1, e2⟩ := Size.next_clamped h
+      simp [Effect.ptySize, e1, e2]
+
+/-- An attach of a connection not yet attached attaches its record, at a size the size rule
+gives or at none. -/
+theorem Size.ask_attach {roster : List Client} {c : Client} {fresh answered : Bool}
+    {size : Nat × Nat} {mode : Mode} {w h' : UInt32} {next : Option (Nat × Nat)} {c' : Client}
+    {fresh' answered' : Bool} (un : c.attached = false)
+    (h :
+      Size.ask roster c fresh answered size (.attach mode w h') =
+        some (next, c', fresh', answered')) :
+    (next = none ∨ ∃ cols rows : UInt32, Size.next size cols rows = next) ∧ c'.attached = true := by
+  simp only [Size.ask, un, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+  obtain ⟨hn, rfl, -⟩ := h
+  refine ⟨?_, rfl⟩
+  subst hn
+  split
+  · exact .inr ⟨_, _, rfl⟩
+  · exact .inl rfl
+
+/-- Effects whose pty resizes and repaints are some resizes, then one repaint `r`, are effects
+before that repaint that repaint nothing and resize as those resizes do, the repaint, then effects
+that neither resize nor repaint. -/
+theorem Effect.split_repaint {Plan : Type} {r : Effect Plan} (hr : r.replays = true) :
+    ∀ {effs sizes : List (Effect Plan)},
+      sizes.all (!·.replays) = true →
+        effs.filter (fun e => e.resizes || e.replays) = sizes ++ [r] →
+        ∃ pty after,
+          effs = pty ++ r :: after ∧
+            pty.all (!·.replays) = true ∧
+            pty.filter (·.resizes) = sizes ∧ after.all (fun e => !e.resizes && !e.replays) = true
+  | [], sizes, _, h => by
+    have := congrArg List.length h
+    simp at this
+  | e :: rest, sizes, quiet, h => by
+    by_cases he : e.replays = true
+    · have kept : (e.resizes || e.replays) = true := by simp [he]
+      rw [List.filter_cons_of_pos (p := fun e : Effect Plan => e.resizes || e.replays) kept] at h
+      cases sizes with
+      | nil =>
+        obtain ⟨rfl, none⟩ := List.cons.inj h
+        refine ⟨[], rest, rfl, rfl, rfl, ?_⟩
+        rw [List.all_eq_true]
+        intro x mem
+        have out : x ∉ rest.filter (fun e => e.resizes || e.replays) := by simp [none]
+        simpa [List.mem_filter, mem] using out
+      | cons x more =>
+        obtain ⟨rfl, -⟩ := List.cons.inj h
+        simp [he] at quiet
+    · by_cases hs : e.resizes = true
+      · have kept : (e.resizes || e.replays) = true := by simp [hs]
+        rw [List.filter_cons_of_pos (p := fun e : Effect Plan => e.resizes || e.replays) kept] at h
+        cases sizes with
+        | nil =>
+          obtain ⟨rfl, -⟩ := List.cons.inj h
+          exact absurd hr he
+        | cons x more =>
+          obtain ⟨rfl, tail⟩ := List.cons.inj h
+          simp only [List.all_cons, Bool.and_eq_true] at quiet
+          obtain ⟨pty, after, split, pq, ps, quiet'⟩ := Effect.split_repaint hr quiet.2 tail
+          refine
+            ⟨e :: pty, after, by
+              rw [split]; rfl, ?_, ?_, quiet'⟩
+          · simp [he, pq]
+          · rw [List.filter_cons_of_pos hs, ps]
+      · have dropped : ¬(e.resizes || e.replays) = true := by simp [he, hs]
+        rw [List.filter_cons_of_neg (p := fun e : Effect Plan => e.resizes || e.replays)
+            dropped] at h
+        obtain ⟨pty, after, split, pq, ps, quiet'⟩ := Effect.split_repaint hr quiet h
+        refine
+          ⟨e :: pty, after, by
+            rw [split]; rfl, ?_, ?_, quiet'⟩
+        · simp [he, pq]
+        · rw [List.filter_cons_of_neg hs, ps]
+
+/-- The sizes effects ask the pty are those their pty resizes ask. -/
+theorem Effect.ptySize_filter {Plan : Type} (effs : List (Effect Plan)) :
+    effs.filterMap Effect.ptySize = (effs.filter (·.resizes)).filterMap Effect.ptySize := by
+  induction effs with
+  | nil => rfl
+  | cons e rest ih =>
+    cases e
+    case resizePty cols rows => exact congrArg (_ :: ·) ih
+    all_goals exact ih
+
+/-- Effects whose writes to the program's terminal lead them, and which are only those writes
+and output frames, are those writes, then those frames. -/
+theorem Effect.leads_split {Plan : Type} :
+    ∀ {effs : List (Effect Plan)},
+      Effect.ptyLeads effs = true →
+        effs.all (fun e => e.pty?.isSome || e.isOutput) = true →
+        effs = (effs.filterMap Effect.pty?).map Effect.writePty ++ effs.filter Effect.isOutput
+  | [], _, _ => rfl
+  | e :: rest, leads, only => by
+    cases hw : e.pty? with
+    | some bytes =>
+      have he : e = .writePty bytes := by cases e <;> simp_all [Effect.pty?]
+      subst he
+      have leads' : Effect.ptyLeads rest = true := leads
+      have only' : rest.all (fun e => e.pty?.isSome || e.isOutput) = true := by
+        simp only [List.all_cons, Bool.and_eq_true] at only
+        exact only.2
+      conv =>
+        lhs; rw [Effect.leads_split leads' only']
+      simp [Effect.pty?, Effect.isOutput]
+    | none =>
+      have quiet : (e :: rest).all (·.pty?.isNone) = true := by
+        have : Effect.ptyLeads (e :: rest) = ((e :: rest).all (·.pty?.isNone)) := by
+          simp [Effect.ptyLeads, hw]
+        rw [← this]
+        exact leads
+      have outputs : ∀ x ∈ e :: rest, x.isOutput = true := by
+        intro x mem
+        have a := List.all_eq_true.mp only x mem
+        have b := List.all_eq_true.mp quiet x mem
+        cases hx : x.pty? <;> simp_all
+      have none' : (e :: rest).filterMap Effect.pty? = [] := by
+        rw [List.filterMap_eq_nil_iff]
+        intro x mem
+        have b := List.all_eq_true.mp quiet x mem
+        simpa using b
+      rw [none', List.filter_eq_self.mpr outputs]
+      rfl
+
+namespace ClientsSeeScreen
+
+variable {V S W Plan : Type} {boot : V → List (String × String) → List (String × String) → S}
+  {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
+  {client? : S → Nat → Option Client} {roster : S → List Client} {screen : S → V}
+  {scanner : S → Terminal.Mediation.Scan} {cols rows : V → Nat} {resize : V → Nat → Nat → V}
+  {mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V}
+  {finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan} {start : V → Plan}
+  {feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg}
+
+/-- **An attach repaints, the headline `clients_see_screen` replaced, which `step_attach_repaint`
+proves of the session's machine**: at every state the machine reaches, a read that completes
+exactly one attach, from a connection not yet attached, streams it the repaint of the screen as
+the read leaves it, and only the pty's resizes and writes to the program's terminal come
+first. -/
+theorem attach_repaint {vfeed : V → List UInt8 → V}
+    (screened : ScreenIsOutput boot load step screen scanner vfeed resize mediate)
+    (h :
+      ClientsSeeScreen boot load step client? roster screen scanner cols rows resize mediate finish
+        start feed)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    {id : Nat} {chunk : List UInt8} {c : Client} {dec : Wire.Decoder} {mode : Mode} {w h' : UInt32}
+    (hc : client? s id = some c) (fresh : c.attached = false)
+    (read : feed c.decoder chunk = (dec, [.attach mode w h'])) (healthy : dec.errored = false) :
+    ∃ pty after,
+      (step s (.bytes id chunk)).2 =
+          pty ++ Effect.replay id (start (screen (step s (.bytes id chunk)).1)) :: after ∧
+        ∀ eff ∈ pty,
+          (∃ bytes, eff = .writePty bytes) ∨ ∃ cols rows, eff = .resizePty cols rows := by
+  obtain ⟨owed, leads, -, -, -⟩ := h o pre s reached (.bytes id chunk) id chunk
+  have first : Repaint.first feed (client? s id) chunk = true := by
+    simp [Repaint.first, hc, fresh, read, healthy]
+  have led := leads first
+  cases hask :
+    Size.ask (roster s) c false false (cols (screen s), rows (screen s)) (.attach mode w h') with
+  | none => simp [Size.ask, fresh] at hask
+  | some a =>
+    obtain ⟨next, c', fresh', answered'⟩ := a
+    obtain ⟨asked, attached⟩ := Size.ask_attach fresh hask
+    have attaches : (!c.attached && c'.attached) = true := by simp [fresh, attached]
+    have shown :
+      (step s (.bytes id chunk)).2.filter (fun e => e.resizes || e.replays) =
+        next.toList.map
+            (fun size : Nat × Nat =>
+              Effect.resizePty (UInt32.ofNat size.1) (UInt32.ofNat size.2)) ++
+          [Effect.replay id
+              (start (next.elim (screen s) fun size => resize (screen s) size.1 size.2))] := by
+      rw [owed]
+      simp only [Repaint.owed, hc, read, healthy, Bool.false_eq_true, ↓reduceIte, Repaint.msgs,
+        hask, attaches, List.append_nil]
+    obtain ⟨pty, after, split, pq, ps, quiet⟩ :=
+      Effect.split_repaint (r :=
+        Effect.replay id (start (next.elim (screen s) fun size => resize (screen s) size.1 size.2)))
+        rfl (by simp [Effect.replays]) shown
+    have sizes : (step s (.bytes id chunk)).2.filterMap Effect.ptySize = next.toList := by
+      have none_after : after.filter (·.resizes) = [] :=
+        List.filter_eq_nil_iff.mpr fun e mem => by
+          have := List.all_eq_true.mp quiet e mem
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at this
+          simp [this.1]
+      rw [Effect.ptySize_filter, split, List.filter_append,
+        List.filter_cons_of_neg (by simp [Effect.resizes]), none_after, List.append_nil, ps]
+      exact Size.resized asked
+    have after_screen :
+      screen (step s (.bytes id chunk)).1 =
+        next.elim (screen s) fun size => resize (screen s) size.1 size.2 := by
+      have e := congrArg Prod.fst (ScreenIsOutput.at_state screened reached (.bytes id chunk))
+      simp only [Mediated.after, sizes] at e
+      rw [e]
+      cases next <;> rfl
+    refine
+      ⟨pty, after, by
+        rw [after_screen]; exact split, ?_⟩
+    intro eff mem
+    have taken : (step s (.bytes id chunk)).2.takeWhile (!·.replays) = pty := by
+      rw [split, List.takeWhile_append_of_pos fun x hx => List.all_eq_true.mp pq x hx]
+      simp [Effect.replays]
+    simp only [Repaint.leads, taken] at led
+    cases hs : eff.resizes
+    · left
+      have kept : eff ∈ pty.dropWhile (·.resizes) := by
+        rw [← List.takeWhile_append_dropWhile (p := (·.resizes)) (l := pty), List.mem_append] at mem
+        refine mem.resolve_left fun m => ?_
+        have := List.all_eq_true.mp List.all_takeWhile eff m
+        simp [hs] at this
+      have := List.all_eq_true.mp led eff kept
+      cases eff <;> simp_all [Effect.pty?]
+    · right
+      cases eff <;> simp_all [Effect.resizes]
+
+/-- **Output is delivered, the headline `clients_see_screen` replaced, which
+`step_ptyOut_delivered` proves of the session's machine**: at every state the machine reaches, a
+chunk of output feeds the screen exactly that chunk, writes the program the answers its queries
+ask, then sends every attached connection, in roster order, the same frames, whose payloads are
+the bytes the mediation releases, each nonempty and at most 64 KiB, and asks nothing else. -/
+theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Terminal.Vt.Modes}
+    (screened : ScreenIsOutput boot load step screen scanner vfeed resize mediate)
+    (hears : HearsExactly boot load step client? roster screen scanner modes mediate feed)
+    (h :
+      ClientsSeeScreen boot load step client? roster screen scanner cols rows resize mediate finish
+        start feed)
+    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
+    (chunk : List UInt8) :
+    screen (step s (.ptyOut chunk)).1 = vfeed (screen s) chunk ∧
+      ∃ answers frames : List (List UInt8),
+        (step s (.ptyOut chunk)).2 =
+            answers.map Effect.writePty ++
+              ((roster s).filter (·.attached)).flatMap
+                (fun c => frames.map fun frame => Effect.send c.id (.output frame)) ∧
+          answers.flatten = (mediate (screen s) (scanner s) chunk).replies ∧
+          frames.flatten = (mediate (screen s) (scanner s) chunk).visible ∧
+          ∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536 := by
+  refine ⟨congrArg Prod.fst (ScreenIsOutput.at_state screened reached (.ptyOut chunk)), ?_⟩
+  obtain ⟨-, -, only, sent, -⟩ := h o pre s reached (.ptyOut chunk) 0 chunk
+  obtain ⟨frames, delivered, whole, fit⟩ := sent _ rfl
+  have writes := HearsExactly.at_state hears reached (.ptyOut chunk)
+  have leads : Effect.ptyLeads (step s (.ptyOut chunk)).2 = true := by
+    have k := (hears o pre (.ptyOut chunk) 0 chunk).2
+    rw [reached] at k
+    simp only [Option.all_some, Bool.and_eq_true] at k
+    exact k.1
+  refine ⟨(step s (.ptyOut chunk)).2.filterMap Effect.pty?, frames, ?_, ?_, whole, fit⟩
+  · conv =>
+      lhs; rw [Effect.leads_split leads only]
+    rw [delivered]
+  · rw [writes]
+    simp only [Hears.owed]
+    split
+    · rename_i none
+      simpa using (List.isEmpty_iff.mp none).symm
+    · simp
+
+end ClientsSeeScreen
+
 end Linger.Session
 
 namespace Linger.Session.Buf

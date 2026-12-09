@@ -5,7 +5,6 @@ import all Linger.Session.Proofs.Ending
 import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Session
 import Linger.Session.Proofs.Machine
-public import Linger.Session.CoreSpec
 
 /-! # Only a writer changes the session, and the pty has the size the size rule gives it
 

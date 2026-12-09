@@ -54,14 +54,6 @@ namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
 
-theorem step_attach_repaint_applies :
-    ∃ (s : Session.State) (id : Nat) (chunk : List UInt8) (c : Session.Client) (dec :
-      Session.Wire.Decoder) (mode : Session.Mode) (cols : UInt32) (rows : UInt32) (_ :
-      s.client? id = some c) (_ : c.attached = false),
-      c.decoder.feed chunk = (dec, [Session.Wire.Msg.attach mode cols rows]) :=
-  ⟨_, 1, Wire.encode (.attach .writable 80 24), { id := 1 }, {}, .writable, 80, 24,
-    Session.connected_client_witness.1, rfl, Session.feed_encode_fresh _ trivial⟩
-
 theorem decode_encode_chunked_applies :
     ∃ (ms : List Session.Wire.Msg) (_ : ∀ (m : Session.Wire.Msg), m ∈ ms → m.Fits) (chunks :
       List (List UInt8)), chunks.flatten = List.flatMap Session.Wire.encode ms :=
