@@ -541,3 +541,235 @@ def withSelf (previous : Option (List (String × Attention))) (current : List (S
   | some before => (current.filter fun row => row.2 == .asked && !before.contains row).map (·.1)
 
 end Linger.Display.Alert
+
+/-! ## linger's statuses and listings
+
+What linger shows of a session's status is one bundle, linger's statuses (`Statuses`), which
+`status_declared` and `listing_exact` state, and how it lists sessions, orders their rows and their
+names, counts what a chooser leaves out, titles a terminal and alerts is another, linger's listings
+(`Listings`), which those two, `writes_clean`, `views_stable` and `chooser_explicit` state. Each
+wrong bundle below is linger's with one field changed, the part a kill puts in place of linger's. -/
+
+namespace Linger.Display
+
+/-- linger's statuses: how a row's status is classified from what linger observes of it, the
+glyphs of its two columns, the legend, the attention summary, and the words porcelain gives each
+attention and state and the attention and state each word names. -/
+structure Statuses where
+  /-- A row's status, classified from what linger observes of its session. -/
+  classify : Status.Obs → Status.Status
+  /-- An attention's glyph, in a listing's first column. -/
+  mark : Status.Attention → Char
+  /-- A state's glyph, in a listing's second column. -/
+  icon : Status.State → Char
+  /-- The legend: a line for each glyph, under its column's heading. -/
+  legend : List String
+  /-- The attention summary: the asks and the unread, each counted with its mark. -/
+  summary : List Status.Attention → String
+  /-- The word porcelain gives an attention. -/
+  attentionName : Status.Attention → String
+  /-- The attention a porcelain word names. -/
+  ofAttentionName : String → Status.Attention
+  /-- The word porcelain gives a state. -/
+  name : Status.State → String
+  /-- The state a porcelain word names. -/
+  ofName : String → Status.State
+
+/-- linger's listings: a row's fields and its status, a terminal listing, a row's text, columns,
+cells, caption and program, `ls --porcelain`'s text, the order of a listing's rows and of names,
+the rows a chooser leaves out, a terminal's title, the sessions an alert names and a
+notification. It lives in `Type 1`, since its order of rows takes rows of any type. -/
+structure Listings : Type 1 where
+  /-- A row's fields, of its socket's name and its session's `info` answer. -/
+  rowFields : String → List (String × String) → List (String × String)
+  /-- The status a listing shows of a row. -/
+  rowStatus : Listing.Row → Status.Status
+  /-- A terminal listing's bytes, of whether it colors, the terminal's width, if known, and its
+  rows. -/
+  terminalListing : Bool → Option Nat → List (List (String × String)) → List UInt8
+  /-- A row's text, within a width, if any, in a layout. -/
+  rowText : Option Nat → Listing.Layout → List (String × String) → List Char
+  /-- A row's columns in a layout. -/
+  columns : Listing.Layout → List (String × String) → List (List Char)
+  /-- A row's cells after its name. -/
+  cells : List (String × String) → List String
+  /-- A row's caption. -/
+  caption : List (String × String) → String
+  /-- A row's foreground program. -/
+  program : List (String × String) → String
+  /-- `ls --porcelain`'s text of a listing's rows. -/
+  porcelain : List (List (String × String)) → String
+  /-- A listing's rows in order, by each one's status. -/
+  sort : {α : Type} → (α → Status.Status) → List α → List α
+  /-- Whether one name comes before another. -/
+  before : String → String → Bool
+  /-- The count of the targets a chooser leaves out, and the counts it names. -/
+  hidden : List String → Nat × List (String × Nat)
+  /-- A terminal's title, of its session, its application's title, the attention summary and the
+  title's capacity. -/
+  compose : String → String → String → Nat → String
+  /-- The sessions an alert names, of the earlier listing's attentions, if any, the current
+  one's and one's own session. -/
+  announce :
+    Option (List (String × Status.Attention)) →
+      List (String × Status.Attention) → String → List String
+  /-- A notification's bytes, of a session's name and its notice. -/
+  notification : String → String → List UInt8
+
+/-- Wrong statuses: `S`, but every row classified idle with no attention. The headline that a
+status is the classification the legend's predicates state is shown to reject them. -/
+@[expose]
+def Statuses.allIdle (S : Statuses) : Statuses :=
+  { S with classify := fun _ => { attention := .none, state := .idle } }
+
+/-- Wrong statuses: `S`, but a row classified as if no bell or notification had asked
+(`Status.lumped`). The headline that a status is the classification the legend's predicates state
+is shown to reject them. -/
+@[expose]
+def Statuses.lumped (S : Statuses) : Statuses := { S with classify := Status.lumped S.classify }
+
+/-- Wrong statuses: `S`, but a row classified by the single glyph before a row had two columns
+(`Status.single`). The headlines that a status is the classification the legend's predicates
+state, and that each attention and state is the status of some observation, are shown to reject
+them. -/
+@[expose]
+def Statuses.single (S : Statuses) : Statuses := { S with classify := Status.single S.classify }
+
+/-- Wrong statuses: `S`, but `?` the icon of every state. The headline that each state has one
+icon is shown to reject them. -/
+@[expose]
+def Statuses.unknownIcon (S : Statuses) : Statuses := { S with icon := fun _ => '?' }
+
+/-- Wrong statuses: `S`, but a summary that is the count of the attentions. The headline that the
+summary counts the asks and the unread with their marks is shown to reject them. -/
+@[expose]
+def Statuses.counting (S : Statuses) : Statuses :=
+  { S with summary := fun all => toString all.length }
+
+/-- Wrong listings: `L`, but every row shown unknown with no attention. The headline that a saved
+session reads as its ending is shown to reject them. -/
+@[expose]
+def Listings.unknownRows (L : Listings) : Listings :=
+  { L with rowStatus := fun _ => { attention := .none, state := .unknown } }
+
+/-- Wrong listings: `L`, but every row shown idle with no attention. The headline that a daemon
+that does not answer reads `?` is shown to reject them. -/
+@[expose]
+def Listings.idleRows (L : Listings) : Listings :=
+  { L with rowStatus := fun _ => { attention := .none, state := .idle } }
+
+/-- Wrong listings: `L`, but a row's fields the session's answer as it came. The headline that a
+row's fields name its socket is shown to reject them. -/
+@[expose]
+def Listings.asReplied (L : Listings) : Listings := { L with rowFields := fun _ info => info }
+
+/-- Wrong listings: `L`, but a row's text every value of its fields. The headline that a row's
+text reads only the keys a listing shows is shown to reject them. -/
+@[expose]
+def Listings.everyField (L : Listings) : Listings :=
+  { L with rowText := fun _ _ info => info.flatMap fun kv => kv.2.toList }
+
+/-- Wrong listings: `L`, but a caption that is always the description. The headline that the
+caption is the title, else the status text, else the description is shown to reject them. -/
+@[expose]
+def Listings.described (L : Listings) : Listings :=
+  { L with caption := fun info => (info.lookup "description").getD "" }
+
+/-- Wrong listings: `L`, but a row's text its columns before its name, by `S`'s glyphs, its name,
+each of its characters as `textChar` shows it, and an ellipsis, whatever its width. The headline
+that a row's text is no wider than its width is shown to reject them. -/
+@[expose]
+def Listings.overflowing (S : Statuses) (textChar : Char → Char) (L : Listings) : Listings :=
+  { L with
+    rowText := fun _ _ info =>
+      S.mark (S.ofAttentionName ((info.lookup "attention").getD "")) ::
+        ' ' ::
+        S.icon (S.ofName ((info.lookup "status").getD "")) ::
+        ' ' :: (((info.lookup "name").getD "").toList.map textChar ++ ['…', '…', '…']) }
+
+/-- Wrong listings: `L`, but a row's values joined in one column. The headline that a row's
+columns lay out its text is shown to reject them. -/
+@[expose]
+def Listings.joined (L : Listings) : Listings :=
+  { L with columns := fun _ info => [(String.intercalate " " (info.map (·.2))).toList] }
+
+/-- Wrong listings: `L`, but a row's values in one cell. The headline that a cell reads only its
+sources is shown to reject them. -/
+@[expose]
+def Listings.oneCell (L : Listings) : Listings :=
+  { L with cells := fun info => [String.join (info.map (·.2))] }
+
+/-- Wrong listings: `L`, but porcelain as tab-separated values (`Listing.tsv`). The headline that
+porcelain is the records, one JSON line each, is shown to reject them. -/
+@[expose]
+def Listings.tsv (L : Listings) : Listings := { L with porcelain := Listing.tsv }
+
+/-- Wrong listings: `L`, but a row's text an escape. The headline that a row's text is printable
+is shown to reject them. -/
+@[expose]
+def Listings.escapedRow (L : Listings) : Listings := { L with rowText := fun _ _ _ => ['\x1b'] }
+
+/-- Wrong listings: `L`, but a terminal listing that resets the terminal. The headline that a
+listing is clean is shown to reject them. -/
+@[expose]
+def Listings.resetting (L : Listings) : Listings :=
+  { L with terminalListing := fun _ _ _ => [0x1B, 0x63] }
+
+/-- Wrong listings: `L`, but a title that begins with the attention summary. The headline that a
+title keeps its end for the summary is shown to reject them. -/
+@[expose]
+def Listings.summaryFirst (L : Listings) : Listings :=
+  { L with compose := fun session application summary _ => summary ++ session ++ application }
+
+/-- Wrong listings: `L`, but alerts for every session that asks in each sample
+(`Alert.everySample`). The headline that an alert fires once per change into asking is shown to
+reject them. -/
+@[expose]
+def Listings.everySample (L : Listings) : Listings := { L with announce := Alert.everySample }
+
+/-- Wrong listings: `L`, but alerts that name one's own session too (`Alert.withSelf`). The
+headline that an alert never names one's own session is shown to reject them. -/
+@[expose]
+def Listings.withSelf (L : Listings) : Listings := { L with announce := Alert.withSelf }
+
+/-- Wrong listings: `L`, but rows as they arrived (`View.arrival`). The headline that a sort puts
+the rows that need attention first is shown to reject them. -/
+@[expose]
+def Listings.arrival (L : Listings) : Listings := { L with sort := View.arrival }
+
+/-- Wrong listings: `L`, but rows by activity, a working session's before a quiet one's
+(`View.byActivity`). The headline that a sort keeps each row's place when no row's attention
+changed and every live row stays live is shown to reject them. -/
+@[expose]
+def Listings.byActivity (L : Listings) : Listings := { L with sort := View.byActivity }
+
+/-- Wrong listings: `L`, but rows that ended above the live ones of their attention
+(`View.doneAboveLive`). The headline that no row that ended sits above a live one of its attention
+is shown to reject them. -/
+@[expose]
+def Listings.doneAboveLive (L : Listings) : Listings := { L with sort := View.doneAboveLive }
+
+/-- Wrong listings: `L`, but ended rows above those a resume runs again (`View.endedAboveSaved`).
+The headline that a sort orders the rows by attention, then by lifecycle, is shown to reject
+them. -/
+@[expose]
+def Listings.endedAboveSaved (L : Listings) : Listings := { L with sort := View.endedAboveSaved }
+
+/-- Wrong listings: `L`, but no name before another. The headline that names compare as a strict
+total order is shown to reject them. -/
+@[expose]
+def Listings.unordered (L : Listings) : Listings := { L with before := fun _ _ => false }
+
+/-- Wrong listings: `L`, but names compared character by character. The headline that names
+compare reading numbers by value is shown to reject them. -/
+@[expose]
+def Listings.lexicographic (L : Listings) : Listings :=
+  { L with before := fun a b => decide (a < b) }
+
+/-- Wrong listings: `L`, but one target left out of any targets, under a count that names none.
+The headline that the count of the targets left out is the sum of the counts it names is shown to
+reject them. -/
+@[expose]
+def Listings.shortHidden (L : Listings) : Listings := { L with hidden := fun _ => (1, [("a", 0)]) }
+
+end Linger.Display

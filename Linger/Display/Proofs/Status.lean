@@ -307,3 +307,48 @@ theorem attention_counted (attentions : List Attention) (a : Attention) :
     exact ⟨_, (attentionCounts_mem attentions a _).mpr ⟨hc.mpr hs, rfl, hn⟩⟩
 
 end Linger.Display.Status
+
+/-! ## linger's statuses
+
+Each field of linger's statuses, `Linger.Display.status`, is the function of its name, by which
+simp reads the bundle. -/
+
+namespace Linger.Display
+
+/-- linger's statuses classify a row as `Status.classify` does. -/
+@[simp]
+theorem status_classify : status.classify = Status.classify := rfl
+
+/-- linger's statuses mark an attention as `Status.mark` does. -/
+@[simp]
+theorem status_mark : status.mark = Status.mark := rfl
+
+/-- linger's statuses give a state its icon as `Status.icon` does. -/
+@[simp]
+theorem status_icon : status.icon = Status.icon := rfl
+
+/-- linger's statuses hold the legend `Status.legend`. -/
+@[simp]
+theorem status_legend : status.legend = Status.legend := rfl
+
+/-- linger's statuses summarize attentions as `Status.summary` does. -/
+@[simp]
+theorem status_summary : status.summary = Status.summary := rfl
+
+/-- linger's statuses name an attention as `Status.attentionName` does. -/
+@[simp]
+theorem status_attentionName : status.attentionName = Status.attentionName := rfl
+
+/-- linger's statuses read an attention as `Status.ofAttentionName` does. -/
+@[simp]
+theorem status_ofAttentionName : status.ofAttentionName = Status.ofAttentionName := rfl
+
+/-- linger's statuses name a state as `Status.name` does. -/
+@[simp]
+theorem status_name : status.name = Status.name := rfl
+
+/-- linger's statuses read a state as `Status.ofName` does. -/
+@[simp]
+theorem status_ofName : status.ofName = Status.ofName := rfl
+
+end Linger.Display

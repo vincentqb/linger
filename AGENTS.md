@@ -66,7 +66,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
 - `Linger/Target/`: session names, remote targets and the transports that reach their hosts, one
   bundle, `Linger.Target.impl`, of the spec's `Targets` (`CoreCode/Remote.lean`), and the world
   claim of transports.
-- `Linger/Display/`: session status, titles and listings, and a session's record, which
+- `Linger/Display/`: session status, one bundle, `Linger.Display.status`, of the spec's
+  `Statuses` (`CoreCode/Status.lean`), titles and listings, one bundle, `Linger.Display.listing`,
+  of the spec's `Listings` (`CoreCode/Listing.lean`), and a session's record, which
   `ls --porcelain` prints and `sessions/list` returns: its fields by key, each a flag, a count or
   text (`CoreSpec.lean`).
 - `Linger/Terminal/Suites/`: live suites of the VT toolkit as linger runs it.

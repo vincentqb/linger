@@ -200,19 +200,20 @@ def createsAny (step : State → Key → Outcome) (matchCount : State → Nat) (
   | key => step s key
 
 /-- **The chooser does only what one asks of it**, given how it steps on a key, enters with its
-first listing, lists its rows again, counts the rows its query matches and counts the rows it
-leaves out: at every state a visit reaches (`Reached`), it attaches only to a listed target; it
-creates only on Enter with the cursor on its create row, the row past those its query matches, and
-only a target that is not listed, not empty, and a name a command takes (`Target.Name.Accepted`)
-before any `@`; Ctrl-D ends the visit on an empty query and otherwise leaves the state as it is;
-every other key but Enter and the cancel key keeps the visit going, as fzf's keys do; up and down
-move around the rows as a cycle; and typing a character never makes the query match more rows; and
-the count of the rows left out is the sum of the counts it names, when it names any. -/
+first listing, lists its rows again and counts the rows its query matches, and listings
+(`Linger.Display.Listings`), whose `hidden` counts the rows it leaves out: at every state a visit
+reaches (`Reached`), it attaches only to a listed target; it creates only on Enter with the cursor
+on its create row, the row past those its query matches, and only a target that is not listed, not
+empty, and a name a command takes (`Target.Name.Accepted`) before any `@`; Ctrl-D ends the visit on
+an empty query and otherwise leaves the state as it is; every other key but Enter and the cancel key
+keeps the visit going, as fzf's keys do; up and down move around the rows as a cycle; and typing a
+character never makes the query match more rows; and the count of the rows left out is the sum of
+the counts it names, when it names any. -/
 @[expose, reducible]
 def Explicit (step : State → Key → Outcome)
     (enter : State → List String → Option String → List String → List (String × String) → State)
     (relist : State → Bool → List String → List (String × String) → State)
-    (matchCount : State → Nat) (hidden : List String → Nat × List (String × Nat)) : Prop :=
+    (matchCount : State → Nat) (L : Linger.Display.Listings) : Prop :=
   Reached step enter relist
       (fun s =>
         (∀ key target, step s key = .attach target → target ∈ s.candidates) ∧
@@ -235,6 +236,7 @@ def Explicit (step : State → Key → Outcome)
                   .stay
                     (if n = 0 then s else { s with cursor := ((s.cursor - k : Int) % n).toNat })) ∧
           ∀ c, matchCount { s with query := s.query.push c } ≤ matchCount s) ∧
-    ∀ targets, (hidden targets).2 = [] ∨ ((hidden targets).2.map (·.2)).sum = (hidden targets).1
+    ∀ targets,
+      (L.hidden targets).2 = [] ∨ ((L.hidden targets).2.map (·.2)).sum = (L.hidden targets).1
 
 end Linger.Selector.Picker

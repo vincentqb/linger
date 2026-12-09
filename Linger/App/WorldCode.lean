@@ -4,7 +4,6 @@ import Os.WorldCode
 import Linger.Os.CoreCode.Env
 import Linger.Target.CoreCode.Remote
 import Linger.Display.CoreCode.Listing
-import Linger.Display.CoreCode.View
 import Linger.Os.CoreCode.Answer
 public import Linger.Os.CoreSpec
 public import Linger.App.WorldCode.Api
@@ -46,13 +45,13 @@ own (`Answer.legend`). -/
 private def helpFooter : String :=
   let glyphs :=
     String.intercalate " "
-      (Linger.Display.Status.counted.map fun a => String.singleton (Linger.Display.Status.mark a))
+      (Linger.Display.Status.counted.map fun a => String.singleton (Linger.Display.status.mark a))
   String.intercalate "\n"
     (["",
         s!"{Linger.App.Commands.helpOption} shows this; {Linger.App.Commands.versionOption} \
           prints the version and state paths",
         ""] ++
-      Linger.Display.Status.legend.map
+      Linger.Display.status.legend.map
         (fun line => if line == "Attention" || line == "State" then line else "  " ++ line) ++
       [s!"Titles and ls --summary count {glyphs}", "",
         "Exit statuses: the program's own, when the command waits for it to end; 128+N when",
@@ -93,7 +92,7 @@ private def humanWidth : IO (Option Nat) := do
 the terminal listing. -/
 private def printRows (porcelain : Bool) (rows : List (List (String × String))) : IO Unit := do
   if porcelain then
-    IO.print (Linger.Display.Listing.porcelain rows)
+    IO.print (Linger.Display.listing.porcelain rows)
   else
     -- The selector consumes these same row pieces. Only the status badge has
     -- a palette style, and only where `Env.withColor` allows color. What asks for
@@ -110,12 +109,12 @@ private def printRows (porcelain : Bool) (rows : List (List (String × String)))
             | none, some host => ("name", "@" ++ host) :: info
             | _, _ => info).filter
           fun kv => (Linger.App.Fields.table.map Linger.App.Fields.Field.key).contains kv.1
-    let ordered := Linger.Display.View.sort Linger.Display.Listing.statusOf named
+    let ordered := Linger.Display.listing.sort Linger.Display.Listing.statusOf named
     let width ← humanWidth
     let home ← accountHome
     writeAll stdoutFd
         (ByteArray.mk
-          (Linger.Display.Listing.terminalListing withColor width
+          (Linger.Display.listing.terminalListing withColor width
               (ordered.map (Linger.Display.Listing.atHome home))).toArray)
 
 /-- Write what a request shows to standard output: a capture's bytes; a listing's records, a

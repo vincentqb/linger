@@ -2,6 +2,9 @@ module
 
 public import Linger.Display.CoreSpec
 import Linger.Display.CoreCode.Status
+import Linger.Display.CoreCode.View
+import Linger.Display.CoreCode.Title
+import Linger.Display.CoreCode.Alert
 import ExactJSON.Codec
 import Terminal.CoreCode.Render
 import Terminal.CoreCode.Vt
@@ -395,3 +398,28 @@ def porcelain (rows : List (List (String × String))) : String :=
   ExactJSON.encodeLines (records rows).toArray
 
 end Linger.Display.Listing
+
+namespace Linger.Display
+
+/-- linger's listings, the bundle `listing_exact`, `status_declared`, `writes_clean`,
+`views_stable` and `chooser_explicit` state: each field is the function of its name here or in
+`Linger/Display/CoreCode/View.lean`, `Title.lean` and `Alert.lean`, which the pure code calls by
+that name and the `WorldCode` modules through the bundle. -/
+def listing : Listings where
+  rowFields := Listing.rowFields
+  rowStatus := Listing.rowStatus
+  terminalListing := Listing.terminalListing
+  rowText := Listing.rowText
+  columns := Listing.columns
+  cells := Listing.cells
+  caption := Listing.caption
+  program := Listing.program
+  porcelain := Listing.porcelain
+  sort := View.sort
+  before := View.before
+  hidden := View.hidden
+  compose := Title.compose
+  announce := Alert.announce
+  notification := Alert.notification
+
+end Linger.Display

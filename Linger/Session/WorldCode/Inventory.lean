@@ -275,10 +275,10 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
   -- a description an older linger saved says what the session was called until it was renamed:
   -- a session whose name is not its ID shows none
   let liveRow := fun (listed : Paths.Listed) name info =>
-    Linger.Display.Listing.rowFields name
+    Linger.Display.listing.rowFields name
         (if listed.name == name then info else info.filter (·.1 != "description")) ++
       ("state", "live") ::
-        Linger.Display.Listing.statusFields (Linger.Display.Listing.rowStatus (.live info))
+        Linger.Display.Listing.statusFields (Linger.Display.listing.rowStatus (.live info))
   let mut confirmedLive : List String := []
   let mut rows : List (List (String × String)) := []
   let mut asked := sockets
@@ -292,9 +292,9 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
           Linger.Display.Listing.Row.published seen.progress seen.running seen.unseen seen.asks
         rows :=
           rows ++
-            [Linger.Display.Listing.rowFields name
+            [Linger.Display.listing.rowFields name
                 (("state", "live") ::
-                  Linger.Display.Listing.statusFields (Linger.Display.Listing.rowStatus row))]
+                  Linger.Display.Listing.statusFields (Linger.Display.listing.rowStatus row))]
       | none =>
         asked := asked.push (listed, name)
   let infos ← queryInfos (asked.map (·.1)) deadline stopAt.isSome
@@ -319,9 +319,9 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
         catch _ =>
           pure none
       let savedFields := fun (row : Linger.Display.Listing.Row) extra =>
-        Linger.Display.Listing.rowFields name
+        Linger.Display.listing.rowFields name
           (("state", "resumable") ::
-              Linger.Display.Listing.statusFields (Linger.Display.Listing.rowStatus row) ++
+              Linger.Display.Listing.statusFields (Linger.Display.listing.rowStatus row) ++
             extra)
       rows :=
         rows ++

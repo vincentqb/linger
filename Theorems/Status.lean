@@ -1,11 +1,8 @@
 module
 
 public import Linger.App.CoreSpec
-public import Linger.Display.CoreCode.Alert
 public import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreCode.Status
-public import Linger.Display.CoreCode.View
-public import Linger.Display.CoreCode.Title
 public import Linger.Session.CoreCode
 public import Linger.Selector.CoreCode.Fetch
 public import Linger.Selector.CoreCode.Picker
@@ -76,24 +73,17 @@ namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
 
-theorem status_declared :
-    App.StatusDeclared Status.classify Status.mark Status.icon Status.legend Status.summary
-      Status.attentionName Status.ofAttentionName Status.name Status.ofName Listing.rowStatus :=
+theorem status_declared : App.StatusDeclared Display.status Display.listing :=
   App.status_declared_holds
 
 theorem status_declared_rejects_idle :
-    ¬App.StatusDeclared
-        (fun (_ : Status.Obs) => ({ attention := .none, state := .idle } : Status.Status))
-        Status.mark Status.icon Status.legend Status.summary Status.attentionName
-        Status.ofAttentionName Status.name Status.ofName Listing.rowStatus := by
+    ¬App.StatusDeclared (Display.Statuses.allIdle Display.status) Display.listing := by
   -- a classifier that reads every row idle reads one whose daemon did not answer as idle
   intro h
   exact absurd ((h.1 { known := false } ⟨.none, .unknown⟩).mpr ⟨⟨rfl, rfl⟩, rfl⟩) (by decide)
 
 theorem status_declared_rejects_lumped :
-    ¬App.StatusDeclared (Status.lumped Status.classify) Status.mark Status.icon Status.legend
-        Status.summary Status.attentionName Status.ofAttentionName Status.name Status.ofName
-        Listing.rowStatus := by
+    ¬App.StatusDeclared (Display.Statuses.lumped Display.status) Display.listing := by
   -- the rule before asks never reads a bell or a notification since the last look as asking
   intro h
   have := (App.StatusDeclared.attention_iff h { asks := true } .asked).mpr rfl
@@ -101,9 +91,7 @@ theorem status_declared_rejects_lumped :
   decide
 
 theorem status_declared_rejects_single :
-    ¬App.StatusDeclared (Status.single Status.classify) Status.mark Status.icon Status.legend
-        Status.summary Status.attentionName Status.ofAttentionName Status.name Status.ofName
-        Listing.rowStatus := by
+    ¬App.StatusDeclared (Display.Statuses.single Display.status) Display.listing := by
   -- one glyph hides a running program's work behind its ask
   intro h
   exact
@@ -113,36 +101,30 @@ theorem status_declared_rejects_single :
       (by decide)
 
 theorem status_declared_rejects_unknown_icon :
-    ¬App.StatusDeclared Status.classify Status.mark (fun (_ : Status.State) => '?') Status.legend
-        Status.summary Status.attentionName Status.ofAttentionName Status.name Status.ofName
-        Listing.rowStatus := by
+    ¬App.StatusDeclared (Display.Statuses.unknownIcon Display.status) Display.listing := by
   -- one icon for every state
   intro h
   cases (h.2.2.1 .unknown .idle).mp rfl
 
 theorem status_declared_rejects_count :
-    ¬App.StatusDeclared Status.classify Status.mark Status.icon Status.legend
-        (fun (all : List Status.Attention) => toString all.length) Status.attentionName
-        Status.ofAttentionName Status.name Status.ofName Listing.rowStatus := by
+    ¬App.StatusDeclared (Display.Statuses.counting Display.status) Display.listing := by
   -- a count of every attention, the blank among them, is no summary of the asks and the unread
   intro h
-  exact absurd (h.2.2.2.2.2.2.2.2.1 []) (by simp)
+  exact absurd (h.2.2.2.2.2.2.2.2.1 []) (by simp [Display.Statuses.counting])
 
 theorem status_declared_rejects_unknown_rows :
-    ¬App.StatusDeclared Status.classify Status.mark Status.icon Status.legend Status.summary
-        Status.attentionName Status.ofAttentionName Status.name Status.ofName
-        (fun (_ : Listing.Row) => ({ attention := .none, state := .unknown } : Status.Status)) := by
+    ¬App.StatusDeclared Display.status (Display.Listings.unknownRows Display.listing) := by
   -- a listing that reads every row unknown reads a saved session's ending as nothing
   intro h
-  exact absurd (h.2.2.2.2.2.2.2.2.2.1 0 default).1 (by simp [Status.Is, Status.Attention.Is])
+  exact
+    absurd (h.2.2.2.2.2.2.2.2.2.1 0 default).1
+      (by simp [Display.Listings.unknownRows, Status.Is, Status.Attention.Is])
 
 theorem status_declared_rejects_idle_rows :
-    ¬App.StatusDeclared Status.classify Status.mark Status.icon Status.legend Status.summary
-        Status.attentionName Status.ofAttentionName Status.name Status.ofName
-        (fun (_ : Listing.Row) => ({ attention := .none, state := .idle } : Status.Status)) := by
+    ¬App.StatusDeclared Display.status (Display.Listings.idleRows Display.listing) := by
   -- a listing that reads every row idle reads a daemon that sent nothing as idle, not `?`
   intro h
-  exact absurd h.2.2.2.2.2.2.2.2.2.2 (by simp)
+  exact absurd h.2.2.2.2.2.2.2.2.2.2 (by simp [Display.Listings.idleRows])
 
 theorem views_stable :
     App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
@@ -156,7 +138,7 @@ theorem views_stable :
           (Vt.stick v).top = 0 ∧
           (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
       Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-      State.seen Title.compose Alert.announce View.sort View.before := App.views_stable_holds
+      State.seen Display.listing := App.views_stable_holds
 
 theorem views_stable_rejects_resort :
     ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter
@@ -174,7 +156,7 @@ theorem views_stable_rejects_resort :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.sort View.before := by
+        State.seen Display.listing := by
   -- a visit lists `a` and `b`, then lists them again as `b` and `a`, unsorted
   intro h
   have kept := (h.1 false [.relist false ["a", "b"] []] _ rfl false ["b", "a"] []).1
@@ -197,7 +179,7 @@ theorem views_stable_rejects_top :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.sort View.before := by
+        State.seen Display.listing := by
   -- a visit that returns to `b` among `a` and `b` would land on `a`
   intro h
   have chosen := (h.2.1 false [] _ rfl [] (some "b") ["a", "b"] []).2.2.1 "b" rfl rfl (by simp)
@@ -218,7 +200,7 @@ theorem views_stable_rejects_full :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.sort View.before := by
+        State.seen Display.listing := by
   -- two equal frames would cost the full repaint's clear, where the update writes nothing
   intro h
   have init :=
@@ -250,8 +232,8 @@ theorem views_stable_rejects_polling :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount
-        (fun (_ : Bool) (_ : Selector.Picker.Event) => true) Session.step State.seen Title.compose
-        Alert.announce View.sort View.before := by
+        (fun (_ : Bool) (_ : Selector.Picker.Event) => true) Session.step State.seen
+        Display.listing := by
   -- a chooser that fetched remote rows for every listing would fetch them for its second
   intro h
   have second := (h.2.2.2.1 [.list]).mp rfl
@@ -269,8 +251,7 @@ theorem views_stable_rejects_window :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        (Seen.windowed Session.infoFields State.seen) Title.compose Alert.announce View.sort
-        View.before := by
+        (Seen.windowed Session.infoFields State.seen) Display.listing := by
   -- by the window, a program that wrote reads working once a tick records when
   intro h
   have := congrArg Seen.running (h.2.2.2.2.1 Session.wroteUnticked [0])
@@ -290,9 +271,7 @@ theorem views_stable_rejects_first :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen
-        (fun (session application summary : String) (_ : Nat) => summary ++ session ++ application)
-        Alert.announce View.sort View.before := by
+        State.seen (Display.Listings.summaryFirst Display.listing) := by
   intro h
   exact absurd (h.2.2.2.2.2.1 "" "" "x" 0) (by decide)
 
@@ -308,10 +287,10 @@ theorem views_stable_rejects_every_sample :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.everySample View.sort View.before := by
+        State.seen (Display.Listings.everySample Display.listing) := by
   intro h
   have := (h.2.2.2.2.2.2.1 [] [("b", .asked)] "a" "b").1
-  simp [Alert.everySample] at this
+  simp [Display.Listings.everySample, Alert.everySample] at this
 
 theorem views_stable_rejects_self :
     ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
@@ -325,9 +304,11 @@ theorem views_stable_rejects_self :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.withSelf View.sort View.before := by
+        State.seen (Display.Listings.withSelf Display.listing) := by
   intro h
-  have := ((h.2.2.2.2.2.2.1 [] [("a", .asked)] "a" "a").2.1).mp (by simp [Alert.withSelf])
+  have :=
+    ((h.2.2.2.2.2.2.1 [] [("a", .asked)] "a" "a").2.1).mp
+      (by simp [Display.Listings.withSelf, Alert.withSelf])
   exact this.1 rfl
 
 theorem views_stable_rejects_arrival :
@@ -342,7 +323,7 @@ theorem views_stable_rejects_arrival :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.arrival View.before := by
+        State.seen (Display.Listings.arrival Display.listing) := by
   intro h
   obtain ⟨-, first, rest, split, front, back⟩ :=
     h.2.2.2.2.2.2.2.1 id
@@ -351,7 +332,7 @@ theorem views_stable_rejects_arrival :
   | [],
     split =>
     have whole : rest = [⟨.none, .idle⟩, ⟨.unread, .idle⟩] := by
-      simpa [View.arrival] using split.symm
+      simpa [Display.Listings.arrival, View.arrival] using split.symm
     exact absurd (back ⟨.unread, .idle⟩ (by simp [whole])) (by decide)
   | a :: _, split =>
     have head : a = ⟨.none, .idle⟩ := (List.cons.inj split).1.symm
@@ -369,7 +350,7 @@ theorem views_stable_rejects_activity :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.byActivity View.before := by
+        State.seen (Display.Listings.byActivity Display.listing) := by
   intro h
   have kept :=
     h.2.2.2.2.2.2.2.2.1 (α := Bool) (fun b => ⟨.none, if b then .working else .idle⟩)
@@ -388,7 +369,7 @@ theorem views_stable_rejects_done_above :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.doneAboveLive View.before := by
+        State.seen (Display.Listings.doneAboveLive Display.listing) := by
   intro h
   exact
     h.2.2.2.2.2.2.2.2.2.1
@@ -407,7 +388,7 @@ theorem views_stable_rejects_ended_above_saved :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.endedAboveSaved View.before := by
+        State.seen (Display.Listings.endedAboveSaved Display.listing) := by
   intro h
   have :=
     (h.2.2.2.2.2.2.2.2.2.2.1 (α := Status.Status) id (fun _ _ => True)
@@ -427,9 +408,11 @@ theorem views_stable_rejects_none :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.sort (fun (_ _ : String) => false) := by
+        State.seen (Display.Listings.unordered Display.listing) := by
   intro h
-  exact absurd ((h.2.2.2.2.2.2.2.2.2.2.2.1 "a" "b" "a").2.2 (by decide)) (by simp)
+  exact
+    absurd ((h.2.2.2.2.2.2.2.2.2.2.2.1 "a" "b" "a").2.2 (by decide))
+      (by simp [Display.Listings.unordered])
 
 theorem views_stable_rejects_lexicographic :
     ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
@@ -443,13 +426,13 @@ theorem views_stable_rejects_lexicographic :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.sort
-        (fun (a b : String) => decide (a < b)) := by
+        State.seen (Display.Listings.lexicographic Display.listing) := by
   intro h
   have wrong := h.2.2.2.2.2.2.2.2.2.2.2.2 "p" "" 2 10 (by decide) (by decide) (by decide)
   exact
     absurd wrong
       (by
-        simp only [decide_eq_true_eq, ← String.toList_lt_toList_iff]; decide)
+        simp only [Display.Listings.lexicographic, decide_eq_true_eq, ← String.toList_lt_toList_iff]
+        decide)
 
 end Linger

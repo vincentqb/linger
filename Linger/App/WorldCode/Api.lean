@@ -32,7 +32,6 @@ import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Build
 import Std.Async.Signal
 import Linger.Display.CoreCode.Status
-import Linger.Display.CoreCode.Alert
 import Linger.Session.CoreCode.Names
 public import Linger.Target.CoreSpec
 
@@ -777,7 +776,7 @@ gives and an attached title shows, computed in the calling process. A daemon who
 says what it saw is not asked. -/
 private def summaryText : IO String := do
   let rows ← localRows (some ((← monotonicMs) + 250)) (statusOnly := true)
-  return Linger.Display.Status.summary
+  return Linger.Display.status.summary
       (rows.map fun info => (Linger.Display.Listing.statusOf info).attention)
 
 /-- One attention sample for a client attached to `own`: the summary `summaryText` gives, each
@@ -790,7 +789,7 @@ private def attentionSample (own : String)
   let statuses :=
     rows.map fun info =>
       ((info.lookup "name").getD "", (Linger.Display.Listing.statusOf info).attention)
-  let announced := Linger.Display.Alert.announce previous statuses own
+  let announced := Linger.Display.listing.announce previous statuses own
   let told ←
     if announced.isEmpty then
       pure []
@@ -798,9 +797,9 @@ private def attentionSample (own : String)
       localRows (some ((← monotonicMs) + 250)) (only := some announced)
   let alerts :=
     announced.map fun name =>
-      Linger.Display.Alert.notification name
+      Linger.Display.listing.notification name
         (((told.find? (·.lookup "name" == some name)).bind (·.lookup "notice")).getD "")
-  return { summary := Linger.Display.Status.summary (statuses.map (·.2)), statuses, alerts }
+  return { summary := Linger.Display.status.summary (statuses.map (·.2)), statuses, alerts }
 
 /-- What an attach finds that tells how a session ended, as its daemon reported it: its
 program's ending, or `saved` with the signal for a session a signal to its daemon saved; an older
@@ -1049,7 +1048,7 @@ private def visitOffline (env : Env) (s : Names.Ref) (readOnly : Bool) :
         return (steps, record, ← Resume.readCkpt s.id)
   if steps == [.resume] then
     return .ok none
-  let status := Linger.Display.Listing.rowStatus (savedRow record).1
+  let status := Linger.Display.listing.rowStatus (savedRow record).1
   match Linger.App.Recovery.decide false file, file with
   | .resume ck, some shown =>
     return .ok (← runVisit env s shown ck.vt status steps)
@@ -1234,7 +1233,7 @@ private def cmdList (env : Env) (porcelain : Bool)
         rows ++
           [("host", host) ::
               Linger.Display.Listing.statusFields
-                (Linger.Display.Status.classify { known := false })]
+                (Linger.Display.status.classify { known := false })]
     | some (.records records) =>
       rows := rows ++ (Serve.Remote.rows host records).map Linger.Display.Listing.Record.fields
     | some .refused =>
@@ -1243,7 +1242,7 @@ private def cmdList (env : Env) (porcelain : Bool)
         rows ++
           [("host", host) ::
                 Linger.Display.Listing.statusFields
-                  (Linger.Display.Status.classify { known := false }) ++
+                  (Linger.Display.status.classify { known := false }) ++
               [("reason", remoteRefusal host)]]
     | some .unwelcomed =>
       say env (remoteUnwelcomed host)
@@ -1251,7 +1250,7 @@ private def cmdList (env : Env) (porcelain : Bool)
         rows ++
           [("host", host) ::
                 Linger.Display.Listing.statusFields
-                  (Linger.Display.Status.classify { known := false }) ++
+                  (Linger.Display.status.classify { known := false }) ++
               [("reason", remoteUnwelcomed host)]]
   let records : Linger.Session.Records :=
     { sockets := (← Paths.listSocketNames).map (·.name),

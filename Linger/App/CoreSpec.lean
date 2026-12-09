@@ -3984,10 +3984,11 @@ def FieldsFromOwners {V S H P : Type} (table : List Fields.Field)
 
 /-! ## What a status declares -/
 
-/-- **A status is what its legend declares** (`status_declared`), given how a row's status is
-classified from what it observes, the marks and icons of its two columns, the legend, the
-summary, the words porcelain gives each attention and state and reads back, and how a listing
-reads a row's status: a status is the classification the legend's predicates state
+/-- **A status is what its legend declares** (`status_declared`), given statuses
+(`Display.Statuses`), which classify a row's status from what it observes and hold the marks and
+icons of its two columns, the legend, the summary and the words porcelain gives each attention and
+state and reads back, and listings (`Display.Listings`), whose `rowStatus` reads a row's status: a
+status is the classification the legend's predicates state
 (`Display.Status.Is`), so its attention depends only on asks and unseen lines and its state only
 on the lifecycle; each attention has one mark and each state one icon, no mark is an icon, and no
 attention marks a blank; each state's and each attention's word reads back as it; the legend
@@ -3996,47 +3997,41 @@ the asks and the unread with their marks; a saved session reads as its ending, a
 through its peer's words, as saved once the peer says its program ended; and a daemon that does
 not answer, a live socket that sent nothing, reads `?` with no attention. -/
 @[expose, reducible]
-def StatusDeclared (classify : Display.Status.Obs → Display.Status.Status)
-    (mark : Display.Status.Attention → Char) (icon : Display.Status.State → Char)
-    (legend : List String) (summary : List Display.Status.Attention → String)
-    (attentionName : Display.Status.Attention → String)
-    (ofAttentionName : String → Display.Status.Attention) (name : Display.Status.State → String)
-    (ofName : String → Display.Status.State)
-    (rowStatus : Display.Listing.Row → Display.Status.Status) : Prop :=
+def StatusDeclared (S : Display.Statuses) (L : Display.Listings) : Prop :=
   (∀ (o : Display.Status.Obs) (st : Display.Status.Status),
-      classify o = st ↔ Display.Status.Is st o) ∧
-    (∀ a b, mark a = mark b ↔ a = b) ∧
-    (∀ x y, icon x = icon y ↔ x = y) ∧
-    (∀ a x, mark a ≠ icon x) ∧
-    mark .none = ' ' ∧
-    (∀ x, ofName (name x) = x) ∧
-    (∀ a, ofAttentionName (attentionName a) = a) ∧
+      S.classify o = st ↔ Display.Status.Is st o) ∧
+    (∀ a b, S.mark a = S.mark b ↔ a = b) ∧
+    (∀ x y, S.icon x = S.icon y ↔ x = y) ∧
+    (∀ a x, S.mark a ≠ S.icon x) ∧
+    S.mark .none = ' ' ∧
+    (∀ x, S.ofName (S.name x) = x) ∧
+    (∀ a, S.ofAttentionName (S.attentionName a) = a) ∧
     (∃ marks states,
-      legend = "Attention" :: marks ++ "State" :: states ∧
+      S.legend = "Attention" :: marks ++ "State" :: states ∧
         (∀ a : Display.Status.Attention,
-          a ≠ .none → (marks.map fun line => line.toList.head?).count (some (mark a)) = 1) ∧
+          a ≠ .none → (marks.map fun line => line.toList.head?).count (some (S.mark a)) = 1) ∧
         (∀ line ∈ marks,
-          ∃ a : Display.Status.Attention, a ≠ .none ∧ line.toList.head? = some (mark a)) ∧
-        (∀ x, (states.map fun line => line.toList.head?).count (some (icon x)) = 1) ∧
-        ∀ line ∈ states, ∃ x, line.toList.head? = some (icon x)) ∧
+          ∃ a : Display.Status.Attention, a ≠ .none ∧ line.toList.head? = some (S.mark a)) ∧
+        (∀ x, (states.map fun line => line.toList.head?).count (some (S.icon x)) = 1) ∧
+        ∀ line ∈ states, ∃ x, line.toList.head? = some (S.icon x)) ∧
     (∀ attentions : List Display.Status.Attention,
-      summary attentions =
+      S.summary attentions =
         String.intercalate " "
           ((if attentions.count .asked = 0 then []
-            else [(toString (attentions.count .asked)).push (mark .asked)]) ++
+            else [(toString (attentions.count .asked)).push (S.mark .asked)]) ++
             (if attentions.count .unread = 0 then []
-            else [(toString (attentions.count .unread)).push (mark .unread)]))) ∧
+            else [(toString (attentions.count .unread)).push (S.mark .unread)]))) ∧
     (∀ (status : Nat) (st : Display.Status.Status),
-      Display.Status.Is (rowStatus (.ended status))
+      Display.Status.Is (L.rowStatus (.ended status))
           { daemonUp := false, exit := some status, unseen := true } ∧
         (∃ o : Display.Status.Obs,
           o.known = true ∧
             o.daemonUp = false ∧
             Display.Status.Is
-              (rowStatus (.remote false (attentionName st.attention) (name st.state))) o) ∧
+              (L.rowStatus (.remote false (S.attentionName st.attention) (S.name st.state))) o) ∧
         (st.state = .exitedOk ∨ st.state = .exitedBad →
-          rowStatus (.remote false (attentionName st.attention) (name st.state)) = st)) ∧
-    rowStatus (.live []) = ⟨.none, .unknown⟩
+          L.rowStatus (.remote false (S.attentionName st.attention) (S.name st.state)) = st)) ∧
+    L.rowStatus (.live []) = ⟨.none, .unknown⟩
 
 end Linger.App
 
@@ -4178,25 +4173,22 @@ namespace Linger.App
 
 /-! ## What linger writes to a terminal -/
 
-/-- **Everything linger writes to a terminal is clean text** (`Display.Clean`), given how a
-listing lays out a row and prints its rows, the records `serve` and `ls --porcelain` give, and a
-notification; how a session boots, loads a handoff and steps, and what its `info` replies say; how
-the chooser steps on a key, enters with its first listing, lists its rows again and paints them,
-and the sequences with which it takes the terminal and gives it back; and how the terminal toolkit
-writes a title, a title's update, a screen's text, its history and the sequence that leaves it: a
-row's text is printable (`Display.Printable`), and a listing and a notification are clean; each key
-and field of a record is printable, so of the characters JSON escapes it holds only the line and
-paragraph separators; at every state a daemon runs, its `info` reply is the UTF-8 of tabs,
-newlines and printable characters; at every state a chooser holds (`Selector.Picker.Reached`),
-each frame and each of its rows is clean, and so is an update to clean rows; and so are the
-chooser's two sequences, titles and their updates, a screen's text, its history and the leave
-sequence. -/
+/-- **Everything linger writes to a terminal is clean text** (`Display.Clean`), given listings
+(`Display.Listings`), which lay out a row, print rows and write a notification, and the records
+`serve` and `ls --porcelain` give; how a session boots, loads a handoff and steps, and what its
+`info` replies say; how the chooser steps on a key, enters with its first listing, lists its rows
+again and paints them, and the sequences with which it takes the terminal and gives it back; and how
+the terminal toolkit writes a title, a title's update, a screen's text, its history and the sequence
+that leaves it: a row's text is printable (`Display.Printable`), and a listing and a notification
+are clean; each key and field of a record is printable, so of the characters JSON escapes it holds
+only the line and paragraph separators; at every state a daemon runs, its `info` reply is the UTF-8
+of tabs, newlines and printable characters; at every state a chooser holds
+(`Selector.Picker.Reached`), each frame and each of its rows is clean, and so is an update to clean
+rows; and so are the chooser's two sequences, titles and their updates, a screen's text, its history
+and the leave sequence. -/
 @[expose, reducible]
-def WritesClean {V S W F : Type}
-    (rowText : Option Nat → Display.Listing.Layout → List (String × String) → List Char)
-    (terminalListing : Bool → Option Nat → List (List (String × String)) → List UInt8)
+def WritesClean {V S W F : Type} (L : Display.Listings)
     (records : List (List (String × String)) → List Serve.Record)
-    (notification : String → String → List UInt8)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Session.Event → S × List F)
     (infoText : S → List UInt8)
@@ -4218,12 +4210,12 @@ def WritesClean {V S W F : Type}
     (update : List (List UInt8) → List (List UInt8) → List UInt8) (enterAnsi exitAnsi : List UInt8)
     (titleAnsi : String → List UInt8) (titleUpdate : V → String → List UInt8)
     (screenText history : V → List UInt8) (leaveAnsi : List UInt8) : Prop :=
-  (∀ width layout info, ∀ c ∈ rowText width layout info, Display.Printable c) ∧
-    (∀ withColor width rows, Display.Clean (terminalListing withColor width rows)) ∧
+  (∀ width layout info, ∀ c ∈ L.rowText width layout info, Display.Printable c) ∧
+    (∀ withColor width rows, Display.Clean (L.terminalListing withColor width rows)) ∧
     (∀ rows record (key : String) (field : Display.Listing.Field),
       record ∈ records rows →
         record[key]? = some field → ∀ c ∈ key.toList ++ field.render.toList, Display.Printable c) ∧
-    (∀ name notice, Display.Clean (notification name notice)) ∧
+    (∀ name notice, Display.Clean (L.notification name notice)) ∧
     (∀ (o : Session.Origin V) pre s,
       Session.reach boot load step o pre = some s →
         ∃ cs : List Char,
@@ -4330,13 +4322,15 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
 
 /-! ## What each listing shows -/
 
-/-- **Each listing shows exactly its records' fields**, given a row's fields of a session's `info`
-answer and its socket's name, a row's text, its caption and its program, the attention marks, the
-status icons and the names they read back from, the character a listing shows for one it may not
-print and each character's width, a row's columns and cells, the records `serve` gives and `ls
---porcelain`'s text, the JSON lines that hold them, the chooser's reading of that text and the
-fields it shows for a target, linger's targets, whose `targetValid` says which words are targets, a
-pane's dismissal and the panes a listing shows, and the status of an observation: a row's fields name its socket; a row's text reads
+/-- **Each listing shows exactly its records' fields**, given listings (`Display.Listings`), which
+give a row's fields of a session's `info` answer and its socket's name, a row's text, its caption,
+its program, its columns and its cells, and `ls --porcelain`'s text; statuses
+(`Display.Statuses`), which hold the attention marks, the status icons and the names they read back
+from, and classify an observation; the character a listing shows for one it may not print and each
+character's width; the records `serve` gives, the JSON lines that hold them, the chooser's reading
+of that text and the fields it shows for a target; linger's targets, whose `targetValid` says which
+words are targets; and a pane's dismissal and the panes a listing shows: a row's fields name its
+socket; a row's text reads
 only the keys a listing shows (`Display.Listing.sources`), begins with its attention mark, its
 status icon and its name, and is no wider than its width, or the four columns before its name and
 the name; its columns lay out its text, padded with blanks, each as wide as the layout's span when
@@ -4349,65 +4343,58 @@ target and no two are the same; a pane's dismissal records the pane's end and to
 checkpoint, entry or notification socket, so that a later listing that keeps that end does not show
 the pane; and each attention and state is the status of some observation. -/
 @[expose, reducible]
-def ListingExact (rowFields : String → List (String × String) → List (String × String))
-    (rowText : Option Nat → Display.Listing.Layout → List (String × String) → List Char)
-    (caption program : List (String × String) → String) (mark : Display.Status.Attention → Char)
-    (icon : Display.Status.State → Char) (ofAttentionName : String → Display.Status.Attention)
-    (ofName : String → Display.Status.State) (textChar : Char → Char) (charWidth : Char → Nat)
-    (columns : Display.Listing.Layout → List (String × String) → List (List Char))
-    (cells : List (String × String) → List String)
-    (records : List (List (String × String)) → List Serve.Record)
-    (porcelain : List (List (String × String)) → String) (encodeLines : Array Serve.Record → String)
+def ListingExact (L : Display.Listings) (S : Display.Statuses) (textChar : Char → Char)
+    (charWidth : Char → Nat) (records : List (List (String × String)) → List Serve.Record)
+    (encodeLines : Array Serve.Record → String)
     (parseSnapshot : String → Except String Selector.Picker.Snapshot)
     (rowOf : Selector.Picker.Snapshot → String → List (String × String)) (T : Target.Targets)
     (dismiss : Session.Records → String → Session.Records)
-    (listed : Session.Records → List Import.Resurrect.Pane → List Import.Resurrect.Pane)
-    (classify : Display.Status.Obs → Display.Status.Status) : Prop :=
-  (∀ socketName info, (rowFields socketName info).lookup "name" = some socketName) ∧
+    (listed : Session.Records → List Import.Resurrect.Pane → List Import.Resurrect.Pane) : Prop :=
+  (∀ socketName info, (L.rowFields socketName info).lookup "name" = some socketName) ∧
     (∀ width layout info info',
       (∀ key ∈ Display.Listing.sources, info.lookup key = info'.lookup key) →
-        rowText width layout info = rowText width layout info') ∧
+        L.rowText width layout info = L.rowText width layout info') ∧
     (∀ info : List (String × String),
-      ((info.lookup "title").getD "" ≠ "" → caption info = (info.lookup "title").getD "") ∧
+      ((info.lookup "title").getD "" ≠ "" → L.caption info = (info.lookup "title").getD "") ∧
         ((info.lookup "title").getD "" = "" →
           (info.lookup "status_text").getD "" ≠ "" →
-          caption info = (info.lookup "status_text").getD "") ∧
+          L.caption info = (info.lookup "status_text").getD "") ∧
         ((info.lookup "title").getD "" = "" →
           (info.lookup "status_text").getD "" = "" →
-          caption info = (info.lookup "description").getD "") ∧
-        (program info = "" ∨
-          ¬(Display.Listing.command (program info)).toList <:+: (caption info).toList)) ∧
+          L.caption info = (info.lookup "description").getD "") ∧
+        (L.program info = "" ∨
+          ¬(Display.Listing.command (L.program info)).toList <:+: (L.caption info).toList)) ∧
     (∀ width layout (info : List (String × String)),
-      (mark (ofAttentionName ((info.lookup "attention").getD "")) ::
+      (S.mark (S.ofAttentionName ((info.lookup "attention").getD "")) ::
             ' ' ::
-            icon (ofName ((info.lookup "status").getD "")) ::
+            S.icon (S.ofName ((info.lookup "status").getD "")) ::
             ' ' :: ((info.lookup "name").getD "").toList.map textChar <+:
-          rowText width layout info) ∧
+          L.rowText width layout info) ∧
         ∀ w,
           width = some w →
-            ((rowText width layout info).map charWidth).sum ≤
+            ((L.rowText width layout info).map charWidth).sum ≤
               max w (4 + (((info.lookup "name").getD "").toList.map charWidth).sum)) ∧
     (∀ (layout : Display.Listing.Layout) (info : List (String × String)),
       (∃ blanks : List Char,
           (∀ c ∈ blanks, c = ' ') ∧
-            (columns layout info).flatten = rowText none layout info ++ blanks) ∧
+            (L.columns layout info).flatten = L.rowText none layout info ++ blanks) ∧
         ((((info.lookup "name").getD "").toList.map charWidth).sum ≤ layout.nameCol →
-          (columns layout info).map (fun part => (part.map charWidth).sum) = layout.spans)) ∧
+          (L.columns layout info).map (fun part => (part.map charWidth).sum) = layout.spans)) ∧
     (∀ i (info info' : List (String × String)),
       (∀ key ∈ Display.Listing.cellSources.getD i [], info.lookup key = info'.lookup key) →
-        (cells info)[i]? = (cells info')[i]?) ∧
+        (L.cells info)[i]? = (L.cells info')[i]?) ∧
     (∀ rows,
       records rows =
           rows.map
             (fun row =>
               Display.Listing.Record.ofRow
                 (row.map fun field => (field.1.map textChar, field.2.map textChar))) ∧
-        porcelain rows = encodeLines (records rows).toArray) ∧
+        L.porcelain rows = encodeLines (records rows).toArray) ∧
     (∀ rows,
       (∀ record ∈ records rows, T.targetValid (Serve.Record.key record) = true) →
         ((records rows).map Serve.Record.key).Nodup →
         ∃ snapshot,
-          parseSnapshot (porcelain rows) = .ok snapshot ∧
+          parseSnapshot (L.porcelain rows) = .ok snapshot ∧
             snapshot.candidates = (records rows).map Serve.Record.key ∧
             ∀ record ∈ records rows,
               rowOf snapshot (Serve.Record.key record) = Display.Listing.Record.fields record) ∧
@@ -4421,19 +4408,20 @@ def ListingExact (rowFields : String → List (String × String) → List (Strin
           (∀ name,
             name ∈ (dismiss saved pane.name).endings ↔ name = pane.name ∨ name ∈ saved.endings) ∧
           pane ∉ listed later panes) ∧
-    (∀ a s, ∃ o, classify o = { attention := a, state := s }) ∧
+    (∀ a s, ∃ o, S.classify o = { attention := a, state := s }) ∧
     ∀ (layout : Display.Listing.Layout) (info : List (String × String)),
-      (columns layout info).take 2 =
-        [[mark (ofAttentionName ((info.lookup "attention").getD "")), ' '],
-          [icon (ofName ((info.lookup "status").getD "")), ' ']]
+      (L.columns layout info).take 2 =
+        [[S.mark (S.ofAttentionName ((info.lookup "attention").getD "")), ' '],
+          [S.icon (S.ofName ((info.lookup "status").getD "")), ' ']]
 
 /-! ## Views that change only when their meaning does -/
 
 /-- **Each view changes only when its meaning does**, given the chooser's step, its entry with a
 first listing and its relisting, its frames, their rows and the update between two of them, the
 terminals it draws on (`ready`), how such a terminal takes bytes and shows a row and its size, when
-the chooser's listings query remote hosts, a session's step and the status it has seen, a title's
-composition, the alerts a listing gives, the sort of a listing's rows and the order of names: at
+the chooser's listings query remote hosts, a session's step and the status it has seen, and
+listings (`Display.Listings`), which compose a title, give the alerts of a listing, sort its rows
+and order names: at
 every state a chooser holds, a relisting keeps the order of the rows still listed and adds the new
 ones after them, unless it resorts, and keeps the query, taking the descriptions it is given, and
 entering keeps the order shown, adds the new rows after it and keeps the query, with the cursor on
@@ -4469,12 +4457,7 @@ def ViewsStable {T Row S F : Type}
     (update : List (List UInt8) → List (List UInt8) → List UInt8) (ready : T → Prop)
     (feed : T → List UInt8 → T) (getRow : T → Nat → Row) (colCount rowCount : T → Nat)
     (fetch : Bool → Selector.Picker.Event → Bool) (sessionStep : S → Session.Event → S × List F)
-    (seen : S → Session.Seen) (compose : String → String → String → Nat → String)
-    (announce :
-      Option (List (String × Display.Status.Attention)) →
-        List (String × Display.Status.Attention) → String → List String)
-    (sort : {α : Type} → (α → Display.Status.Status) → List α → List α)
-    (before : String → String → Bool) : Prop :=
+    (seen : S → Session.Seen) (L : Display.Listings) : Prop :=
   Selector.Picker.Reached step enter relist
       (fun s =>
         ∀ resort ordered descriptions,
@@ -4545,21 +4528,21 @@ def ViewsStable {T Row S F : Type}
     (∀ (s : S) (times : List Nat),
       seen (Session.trace sessionStep s (times.map Session.Event.tick)).1 = seen s) ∧
     (∀ (session application summary : String) (capacity : Nat),
-      compose session application summary capacity =
-        compose session application ""
+      L.compose session application summary capacity =
+        L.compose session application ""
             (capacity - (if summary.isEmpty then "" else " · " ++ summary).length) ++
           (if summary.isEmpty then "" else " · " ++ summary)) ∧
     (∀ (previous current : List (String × Display.Status.Attention)) (own name : String),
-      announce none current own = [] ∧
-        (name ∈ announce (some previous) current own ↔
+      L.announce none current own = [] ∧
+        (name ∈ L.announce (some previous) current own ↔
           name ≠ own ∧
             (name, Display.Status.Attention.asked) ∈ current ∧
             (name, Display.Status.Attention.asked) ∉ previous) ∧
-        ((current.map (·.1)).Nodup → (announce (some previous) current own).Nodup)) ∧
+        ((current.map (·.1)).Nodup → (L.announce (some previous) current own).Nodup)) ∧
     (∀ {α : Type} (status : α → Display.Status.Status) (rows : List α),
-      (sort status rows).Perm rows ∧
+      (L.sort status rows).Perm rows ∧
         ∃ first rest,
-          sort status rows = first ++ rest ∧
+          L.sort status rows = first ++ rest ∧
             (∀ x ∈ first, (status x).attention ≠ .none) ∧
             ∀ x ∈ rest, (status x).attention = .none) ∧
     (∀ {α : Type} (status status' : α → Display.Status.Status) (rows : List α),
@@ -4572,9 +4555,9 @@ def ViewsStable {T Row S F : Type}
               ((status' x).state = .working ∨
                 (status' x).state = .paused ∨
                 (status' x).state = .errored ∨ (status' x).state = .idle)) →
-        sort status rows = sort status' rows) ∧
+        L.sort status rows = L.sort status' rows) ∧
     (∀ {α : Type} (status : α → Display.Status.Status) (rows first rest : List α),
-      sort status rows = first ++ rest →
+      L.sort status rows = first ++ rest →
         ∀ x ∈ first,
           ((status x).state = .exitedOk ∨
               (status x).state = .exitedBad ∨ (status x).state = .resumable) →
@@ -4585,8 +4568,8 @@ def ViewsStable {T Row S F : Type}
                     (status y).state = .paused ∨ (status y).state = .idle)) ∧
     (∀ {α : Type} (status : α → Display.Status.Status) (earlier : α → α → Prop) (rows : List α),
       rows.Pairwise earlier →
-        (sort status rows).Perm rows ∧
-          (sort status rows).Pairwise fun a b =>
+        (L.sort status rows).Perm rows ∧
+          (L.sort status rows).Pairwise fun a b =>
             Display.View.needs (status a).attention < Display.View.needs (status b).attention ∨
               Display.View.needs (status a).attention = Display.View.needs (status b).attention ∧
                 (Display.View.lifecycle (status a).state < Display.View.lifecycle (status b).state ∨
@@ -4594,13 +4577,13 @@ def ViewsStable {T Row S F : Type}
                       Display.View.lifecycle (status b).state ∧
                     earlier a b)) ∧
     (∀ a b c : String,
-      before a a = false ∧
-        (before a b = true → before b c = true → before a c = true) ∧
-        (a ≠ b → before a b = true ∨ before b a = true)) ∧
+      L.before a a = false ∧
+        (L.before a b = true → L.before b c = true → L.before a c = true) ∧
+        (a ≠ b → L.before a b = true ∨ L.before b a = true)) ∧
     ∀ (p q : String) (n m : Nat),
       n < m →
         (∀ c, p.toList.getLast? = some c → c.isDigit = false) →
         (∀ c, q.toList.head? = some c → c.isDigit = false) →
-        before (p ++ toString n ++ q) (p ++ toString m ++ q) = true
+        L.before (p ++ toString n ++ q) (p ++ toString m ++ q) = true
 
 end Linger.App

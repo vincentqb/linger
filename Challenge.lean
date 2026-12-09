@@ -155,59 +155,9 @@ def Linger.Target.impl : Target.Targets := sorry
 
 def Linger.Os.env : Os.Env.Policy := sorry
 
-def Linger.Display.Status.classify : Status.Obs → Status.Status := sorry
+def Linger.Display.status : Display.Statuses := sorry
 
-def Linger.Display.Status.mark : Status.Attention → Char := sorry
-
-def Linger.Display.Status.icon : Status.State → Char := sorry
-
-def Linger.Display.Status.legend : List String := sorry
-
-def Linger.Display.Status.summary : List Status.Attention → String := sorry
-
-def Linger.Display.Status.attentionName : Status.Attention → String := sorry
-
-def Linger.Display.Status.ofAttentionName : String → Status.Attention := sorry
-
-def Linger.Display.Status.name : Status.State → String := sorry
-
-def Linger.Display.Status.ofName : String → Status.State := sorry
-
-def Linger.Display.Listing.rowFields : String → List (String × String) → List (String × String) :=
-  sorry
-
-def Linger.Display.Listing.rowStatus : Listing.Row → Status.Status := sorry
-
-def Linger.Display.Listing.terminalListing :
-    Bool → Option Nat → List (List (String × String)) → List UInt8 := sorry
-
-def Linger.Display.Listing.rowText :
-    Option Nat → Listing.Layout → List (String × String) → List Char := sorry
-
-def Linger.Display.Listing.columns : Listing.Layout → List (String × String) → List (List Char) :=
-  sorry
-
-def Linger.Display.Listing.cells : List (String × String) → List String := sorry
-
-def Linger.Display.Listing.caption : List (String × String) → String := sorry
-
-def Linger.Display.Listing.program : List (String × String) → String := sorry
-
-def Linger.Display.Listing.porcelain : List (List (String × String)) → String := sorry
-
-def Linger.Display.View.sort {α : Type} : (α → Status.Status) → List α → List α := sorry
-
-def Linger.Display.View.before : String → String → Bool := sorry
-
-def Linger.Display.View.hidden : List String → Nat × List (String × Nat) := sorry
-
-def Linger.Display.Title.compose : String → String → String → Nat → String := sorry
-
-def Linger.Display.Alert.announce :
-    Option (List (String × Status.Attention)) →
-      List (String × Status.Attention) → String → List String := sorry
-
-def Linger.Display.Alert.notification : String → String → List UInt8 := sorry
+def Linger.Display.listing : Display.Listings := sorry
 
 def Linger.Session.Build.number : Nat := sorry
 
@@ -942,176 +892,152 @@ theorem input_unrecorded_applies :
   sorry
 
 theorem listing_exact :
-    App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
-      Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-      Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-      ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-      Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+    App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+      App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
+      Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
+      Import.Resurrect.listed := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_reply :
-    ¬App.ListingExact (fun (_ : String) (info : List (String × String)) => info) Listing.rowText
-        Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
-        Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
-        App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss Import.Resurrect.listed
-        Status.classify := by
+    ¬App.ListingExact (Display.Listings.asReplied Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_every_field :
-    ¬App.ListingExact Listing.rowFields
-        (fun (_ : Option Nat) (_ : Listing.Layout) (info : List (String × String)) =>
-          info.flatMap fun kv => kv.2.toList)
-        Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
-        Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
-        App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss Import.Resurrect.listed
-        Status.classify := by
+    ¬App.ListingExact (Display.Listings.everyField Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_described :
-    ¬App.ListingExact Listing.rowFields Listing.rowText
-        (fun (info : List (String × String)) => (info.lookup "description").getD "") Listing.program
-        Status.mark Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+    ¬App.ListingExact (Display.Listings.described Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_overflow :
-    ¬App.ListingExact Listing.rowFields
-        (fun (_ : Option Nat) (_ : Listing.Layout) (info : List (String × String)) =>
-          Status.mark (Status.ofAttentionName ((info.lookup "attention").getD "")) ::
-            ' ' ::
-            Status.icon (Status.ofName ((info.lookup "status").getD "")) ::
-            ' ' ::
-            (((info.lookup "name").getD "").toList.map Terminal.Render.textChar ++ ['…', '…', '…']))
-        Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
-        Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
-        App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss Import.Resurrect.listed
-        Status.classify := by
+    ¬App.ListingExact
+        (Display.Listings.overflowing Display.status Terminal.Render.textChar Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records
+        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_join :
-    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
-        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-        Terminal.Vt.charWidth
-        (fun (_ : Listing.Layout) (info : List (String × String)) =>
-          [(String.intercalate " " (info.map (·.2))).toList])
-        Listing.cells App.Serve.records Listing.porcelain ExactJSON.encodeLines
+    ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
         Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+        Import.Resurrect.dismiss Import.Resurrect.listed := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_all :
-    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
-        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-        Terminal.Vt.charWidth Listing.columns
-        (fun (info : List (String × String)) => [String.join (info.map (·.2))]) App.Serve.records
-        Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss Import.Resurrect.listed
-        Status.classify := by
+    ¬App.ListingExact (Display.Listings.oneCell Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_tsv :
-    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
-        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.tsv
-        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+    ¬App.ListingExact (Display.Listings.tsv Display.listing) Display.status Terminal.Render.textChar
+        Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
+        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
+        Import.Resurrect.listed := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_own :
-    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
-        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-        ExactJSON.encodeLines Selector.Picker.ownList Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.records ExactJSON.encodeLines Selector.Picker.ownList Selector.Picker.Snapshot.row
+        Target.impl Import.Resurrect.dismiss Import.Resurrect.listed := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_memory :
-    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
-        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        (fun (records : Session.Records) (_ : String) => records) Import.Resurrect.listed
-        Status.classify := by
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
+        Selector.Picker.Snapshot.row Target.impl
+        (fun (records : Session.Records) (_ : String) => records) Import.Resurrect.listed := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_single :
-    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
-        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed (Status.single Status.classify) := by
+    ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed := by
   sorry
 
 theorem chooser_explicit :
     Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-      Selector.Picker.matchCount View.hidden := by
+      Selector.Picker.matchCount Display.listing := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_fixed :
     ¬Selector.Picker.Explicit
         (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.attach "s")
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+        Display.listing := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_empty :
     ¬Selector.Picker.Explicit
         (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.create "")
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+        Display.listing := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_any :
     ¬Selector.Picker.Explicit
         (Selector.Picker.createsAny Selector.Picker.step Selector.Picker.matchCount)
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+        Display.listing := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_eof :
     ¬Selector.Picker.Explicit (Selector.Picker.eofCancels Selector.Picker.step)
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+        Display.listing := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_cancel :
     ¬Selector.Picker.Explicit
         (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.cancel)
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+        Display.listing := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_clamped :
     ¬Selector.Picker.Explicit (Selector.Picker.clamped Selector.Picker.step) Selector.Picker.enter
-        Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
+        Selector.Picker.relist Selector.Picker.matchCount Display.listing := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_length :
     ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        (fun (s : Selector.Picker.State) => s.query.length) View.hidden := by
+        (fun (s : Selector.Picker.State) => s.query.length) Display.listing := by
   sorry
 
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_short :
     ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.matchCount (fun (_ : List String) => (1, [("a", 0)])) := by
+        Selector.Picker.matchCount (Display.Listings.shortHidden Display.listing) := by
   sorry
 
 theorem user_alone :
@@ -2864,20 +2790,17 @@ theorem resume_restores_rejects_checkpoint_only :
   sorry
 
 theorem writes_clean :
-    App.WritesClean Listing.rowText Listing.terminalListing App.Serve.records Alert.notification
-      State.boot Handoff.load Session.step Session.infoText Selector.Picker.step
-      Selector.Picker.enter Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
-      Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi Terminal.Title.ansi
-      Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
-      Terminal.Render.leaveAnsi := by
+    App.WritesClean Display.listing App.Serve.records State.boot Handoff.load Session.step
+      Session.infoText Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+      Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+      Selector.Picker.enterAnsi Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
+      Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_escaped_row :
-    ¬App.WritesClean
-        (fun (_ : Option Nat) (_ : Listing.Layout) (_ : List (String × String)) => ['\x1b'])
-        Listing.terminalListing App.Serve.records Alert.notification State.boot Handoff.load
-        Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
+    ¬App.WritesClean (Display.Listings.escapedRow Display.listing) App.Serve.records State.boot
+        Handoff.load Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
         Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
         Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
         Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
@@ -2886,35 +2809,33 @@ theorem writes_clean_rejects_escaped_row :
 
 @[kills writes_clean]
 theorem writes_clean_rejects_reset :
-    ¬App.WritesClean Listing.rowText
-        (fun (_ : Bool) (_ : Option Nat) (_ : List (List (String × String))) =>
-          ([0x1B, 0x63] : List UInt8))
-        App.Serve.records Alert.notification State.boot Handoff.load Session.step Session.infoText
-        Selector.Picker.step Selector.Picker.enter Selector.Picker.relist Selector.Picker.frame
-        Selector.Picker.frameRows Selector.Picker.update Selector.Picker.enterAnsi
-        Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+    ¬App.WritesClean (Display.Listings.resetting Display.listing) App.Serve.records State.boot
+        Handoff.load Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
+        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
+        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
+        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Terminal.Render.leaveAnsi := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_raw :
-    ¬App.WritesClean Listing.rowText Listing.terminalListing
-        (fun (rows : List (List (String × String))) => rows.map Listing.Record.ofRow)
-        Alert.notification State.boot Handoff.load Session.step Session.infoText
-        Selector.Picker.step Selector.Picker.enter Selector.Picker.relist Selector.Picker.frame
-        Selector.Picker.frameRows Selector.Picker.update Selector.Picker.enterAnsi
-        Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+    ¬App.WritesClean Display.listing
+        (fun (rows : List (List (String × String))) => rows.map Listing.Record.ofRow) State.boot
+        Handoff.load Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
+        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
+        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
+        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Terminal.Render.leaveAnsi := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_escaped_info :
-    ¬App.WritesClean Listing.rowText Listing.terminalListing App.Serve.records Alert.notification
-        State.boot Handoff.load Session.step (fun (_ : State) => ([0x1B] : List UInt8))
-        Selector.Picker.step Selector.Picker.enter Selector.Picker.relist Selector.Picker.frame
-        Selector.Picker.frameRows Selector.Picker.update Selector.Picker.enterAnsi
-        Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+    ¬App.WritesClean Display.listing App.Serve.records State.boot Handoff.load Session.step
+        (fun (_ : State) => ([0x1B] : List UInt8)) Selector.Picker.step Selector.Picker.enter
+        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
+        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
+        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Terminal.Render.leaveAnsi := by
   sorry
 
 theorem signals_standard : App.Signals.Standard Os.Answer.code Start.failureStatus Os.env := by
@@ -2990,60 +2911,35 @@ theorem crash_costs_last_save_rejects_never :
             (fun _ => none) afterCrash := by
   sorry
 
-theorem status_declared :
-    App.StatusDeclared Status.classify Status.mark Status.icon Status.legend Status.summary
-      Status.attentionName Status.ofAttentionName Status.name Status.ofName Listing.rowStatus := by
-  sorry
+theorem status_declared : App.StatusDeclared Display.status Display.listing := by sorry
 
 @[kills status_declared]
 theorem status_declared_rejects_idle :
-    ¬App.StatusDeclared
-        (fun (_ : Status.Obs) => ({ attention := .none, state := .idle } : Status.Status))
-        Status.mark Status.icon Status.legend Status.summary Status.attentionName
-        Status.ofAttentionName Status.name Status.ofName Listing.rowStatus := by
-  sorry
+    ¬App.StatusDeclared (Display.Statuses.allIdle Display.status) Display.listing := by sorry
 
 @[kills status_declared]
 theorem status_declared_rejects_lumped :
-    ¬App.StatusDeclared (Status.lumped Status.classify) Status.mark Status.icon Status.legend
-        Status.summary Status.attentionName Status.ofAttentionName Status.name Status.ofName
-        Listing.rowStatus := by
-  sorry
+    ¬App.StatusDeclared (Display.Statuses.lumped Display.status) Display.listing := by sorry
 
 @[kills status_declared]
 theorem status_declared_rejects_single :
-    ¬App.StatusDeclared (Status.single Status.classify) Status.mark Status.icon Status.legend
-        Status.summary Status.attentionName Status.ofAttentionName Status.name Status.ofName
-        Listing.rowStatus := by
-  sorry
+    ¬App.StatusDeclared (Display.Statuses.single Display.status) Display.listing := by sorry
 
 @[kills status_declared]
 theorem status_declared_rejects_unknown_icon :
-    ¬App.StatusDeclared Status.classify Status.mark (fun (_ : Status.State) => '?') Status.legend
-        Status.summary Status.attentionName Status.ofAttentionName Status.name Status.ofName
-        Listing.rowStatus := by
-  sorry
+    ¬App.StatusDeclared (Display.Statuses.unknownIcon Display.status) Display.listing := by sorry
 
 @[kills status_declared]
 theorem status_declared_rejects_count :
-    ¬App.StatusDeclared Status.classify Status.mark Status.icon Status.legend
-        (fun (all : List Status.Attention) => toString all.length) Status.attentionName
-        Status.ofAttentionName Status.name Status.ofName Listing.rowStatus := by
-  sorry
+    ¬App.StatusDeclared (Display.Statuses.counting Display.status) Display.listing := by sorry
 
 @[kills status_declared]
 theorem status_declared_rejects_unknown_rows :
-    ¬App.StatusDeclared Status.classify Status.mark Status.icon Status.legend Status.summary
-        Status.attentionName Status.ofAttentionName Status.name Status.ofName
-        (fun (_ : Listing.Row) => ({ attention := .none, state := .unknown } : Status.Status)) := by
-  sorry
+    ¬App.StatusDeclared Display.status (Display.Listings.unknownRows Display.listing) := by sorry
 
 @[kills status_declared]
 theorem status_declared_rejects_idle_rows :
-    ¬App.StatusDeclared Status.classify Status.mark Status.icon Status.legend Status.summary
-        Status.attentionName Status.ofAttentionName Status.name Status.ofName
-        (fun (_ : Listing.Row) => ({ attention := .none, state := .idle } : Status.Status)) := by
-  sorry
+    ¬App.StatusDeclared Display.status (Display.Listings.idleRows Display.listing) := by sorry
 
 theorem views_stable :
     App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
@@ -3057,7 +2953,7 @@ theorem views_stable :
           (Vt.stick v).top = 0 ∧
           (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
       Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-      State.seen Title.compose Alert.announce View.sort View.before := by
+      State.seen Display.listing := by
   sorry
 
 @[kills views_stable]
@@ -3077,7 +2973,7 @@ theorem views_stable_rejects_resort :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.sort View.before := by
+        State.seen Display.listing := by
   sorry
 
 @[kills views_stable]
@@ -3098,7 +2994,7 @@ theorem views_stable_rejects_top :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.sort View.before := by
+        State.seen Display.listing := by
   sorry
 
 @[kills views_stable]
@@ -3117,7 +3013,7 @@ theorem views_stable_rejects_full :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.sort View.before := by
+        State.seen Display.listing := by
   sorry
 
 @[kills views_stable]
@@ -3133,8 +3029,8 @@ theorem views_stable_rejects_polling :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount
-        (fun (_ : Bool) (_ : Selector.Picker.Event) => true) Session.step State.seen Title.compose
-        Alert.announce View.sort View.before := by
+        (fun (_ : Bool) (_ : Selector.Picker.Event) => true) Session.step State.seen
+        Display.listing := by
   sorry
 
 @[kills views_stable]
@@ -3150,8 +3046,7 @@ theorem views_stable_rejects_window :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        (Seen.windowed Session.infoFields State.seen) Title.compose Alert.announce View.sort
-        View.before := by
+        (Seen.windowed Session.infoFields State.seen) Display.listing := by
   sorry
 
 @[kills views_stable]
@@ -3167,9 +3062,7 @@ theorem views_stable_rejects_first :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen
-        (fun (session application summary : String) (_ : Nat) => summary ++ session ++ application)
-        Alert.announce View.sort View.before := by
+        State.seen (Display.Listings.summaryFirst Display.listing) := by
   sorry
 
 @[kills views_stable]
@@ -3185,7 +3078,7 @@ theorem views_stable_rejects_every_sample :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.everySample View.sort View.before := by
+        State.seen (Display.Listings.everySample Display.listing) := by
   sorry
 
 @[kills views_stable]
@@ -3201,7 +3094,7 @@ theorem views_stable_rejects_self :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.withSelf View.sort View.before := by
+        State.seen (Display.Listings.withSelf Display.listing) := by
   sorry
 
 @[kills views_stable]
@@ -3217,7 +3110,7 @@ theorem views_stable_rejects_arrival :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.arrival View.before := by
+        State.seen (Display.Listings.arrival Display.listing) := by
   sorry
 
 @[kills views_stable]
@@ -3233,7 +3126,7 @@ theorem views_stable_rejects_activity :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.byActivity View.before := by
+        State.seen (Display.Listings.byActivity Display.listing) := by
   sorry
 
 @[kills views_stable]
@@ -3249,7 +3142,7 @@ theorem views_stable_rejects_done_above :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.doneAboveLive View.before := by
+        State.seen (Display.Listings.doneAboveLive Display.listing) := by
   sorry
 
 @[kills views_stable]
@@ -3265,7 +3158,7 @@ theorem views_stable_rejects_ended_above_saved :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.endedAboveSaved View.before := by
+        State.seen (Display.Listings.endedAboveSaved Display.listing) := by
   sorry
 
 @[kills views_stable]
@@ -3281,7 +3174,7 @@ theorem views_stable_rejects_none :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.sort (fun (_ _ : String) => false) := by
+        State.seen (Display.Listings.unordered Display.listing) := by
   sorry
 
 @[kills views_stable]
@@ -3297,8 +3190,7 @@ theorem views_stable_rejects_lexicographic :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
-        State.seen Title.compose Alert.announce View.sort
-        (fun (a b : String) => decide (a < b)) := by
+        State.seen (Display.Listings.lexicographic Display.listing) := by
   sorry
 
 end Linger

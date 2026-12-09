@@ -7,7 +7,6 @@ public import Linger.Target.CoreCode.Remote
 public import Linger.App.CoreCode.Fields
 public import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreCode.Status
-public import Linger.Display.CoreCode.View
 public import Linger.Selector.CoreCode.Picker
 public import Linger.Session.CoreCode
 public import Os.WorldSpec
@@ -661,95 +660,70 @@ theorem render_table_head (members : List (String × ExactJSON.Value)) :
   rfl
 
 theorem listing_exact :
-    App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
-      Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-      Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-      ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-      Target.impl Import.Resurrect.dismiss Import.Resurrect.listed
-      Status.classify := App.listing_exact_holds
+    App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+      App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
+      Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
+      Import.Resurrect.listed := App.listing_exact_holds
 
 theorem listing_exact_rejects_reply :
-    ¬App.ListingExact (fun (_ : String) (info : List (String × String)) => info) Listing.rowText
-        Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
-        Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
-        App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
-        Import.Resurrect.listed Status.classify := fun h =>
-  absurd (h.1 "s" []) (by simp)
+    ¬App.ListingExact (Display.Listings.asReplied Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed := fun h =>
+  absurd (h.1 "s" []) (by simp [Display.Listings.asReplied])
 
 theorem listing_exact_rejects_every_field :
-    ¬App.ListingExact Listing.rowFields
-        (fun (_ : Option Nat) (_ : Listing.Layout) (info : List (String × String)) =>
-          info.flatMap fun kv => kv.2.toList)
-        Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
-        Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
-        App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
-        Import.Resurrect.listed Status.classify := by
+    ¬App.ListingExact (Display.Listings.everyField Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed := by
   intro h
   have :=
     h.2.1 none {} [("label.k", "a")] [("label.k", "b")] (by simp [Listing.sources, List.lookup])
-  simp at this
+  simp [Display.Listings.everyField] at this
 
 theorem listing_exact_rejects_described :
-    ¬App.ListingExact Listing.rowFields Listing.rowText
-        (fun (info : List (String × String)) => (info.lookup "description").getD "") Listing.program
-        Status.mark Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-        Target.impl Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+    ¬App.ListingExact (Display.Listings.described Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed := by
   intro h
   have := (h.2.2.1 [("description", "d"), ("title", "t")]).1 (by simp [List.lookup])
-  simp [List.lookup] at this
+  simp [Display.Listings.described, List.lookup] at this
 
 theorem listing_exact_rejects_overflow :
-    ¬App.ListingExact Listing.rowFields
-        (fun (_ : Option Nat) (_ : Listing.Layout) (info : List (String × String)) =>
-          Status.mark (Status.ofAttentionName ((info.lookup "attention").getD "")) ::
-            ' ' ::
-            Status.icon (Status.ofName ((info.lookup "status").getD "")) ::
-            ' ' ::
-            (((info.lookup "name").getD "").toList.map Terminal.Render.textChar ++ ['…', '…', '…']))
-        Listing.caption Listing.program Status.mark Status.icon Status.ofAttentionName Status.ofName
-        Terminal.Render.textChar Terminal.Vt.charWidth Listing.columns Listing.cells
-        App.Serve.records Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
-        Import.Resurrect.listed Status.classify := by
+    ¬App.ListingExact
+        (Display.Listings.overflowing Display.status Terminal.Render.textChar Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records
+        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed := by
   intro h
   have := (h.2.2.2.1 (some 0) {} []).2 0 rfl
   exact absurd this (by decide)
 
 theorem listing_exact_rejects_join :
-    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
-        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-        Terminal.Vt.charWidth
-        (fun (_ : Listing.Layout) (info : List (String × String)) =>
-          [(String.intercalate " " (info.map (·.2))).toList])
-        Listing.cells App.Serve.records Listing.porcelain ExactJSON.encodeLines
+    ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
         Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
-        Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+        Import.Resurrect.dismiss Import.Resurrect.listed := by
   intro h
   have := (h.2.2.2.2.1 {} []).2 (by decide)
-  simp [Listing.Layout.spans] at this
+  simp [Display.Listings.joined, Listing.Layout.spans] at this
 
 theorem listing_exact_rejects_all :
-    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
-        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-        Terminal.Vt.charWidth Listing.columns
-        (fun (info : List (String × String)) => [String.join (info.map (·.2))]) App.Serve.records
-        Listing.porcelain ExactJSON.encodeLines Selector.Picker.parseSnapshot
-        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
-        Import.Resurrect.listed Status.classify := by
+    ¬App.ListingExact (Display.Listings.oneCell Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed := by
   intro h
   have := h.2.2.2.2.2.1 0 [("x", "a")] [] (by decide)
-  simp at this
+  simp [Display.Listings.oneCell] at this
 
 theorem listing_exact_rejects_tsv :
-    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
-        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.tsv
-        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-        Target.impl Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+    ¬App.ListingExact (Display.Listings.tsv Display.listing) Display.status Terminal.Render.textChar
+        Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
+        Selector.Picker.Snapshot.row Target.impl Import.Resurrect.dismiss
+        Import.Resurrect.listed := by
   intro h
   -- a session `a`'s porcelain opens with `{`, where the tab-separated block opens with `name`
   have same :=
@@ -773,14 +747,12 @@ theorem listing_exact_rejects_tsv :
   rw [ExactJSON.encodeLines_eq, ExactJSON.renderLines_eq, lines] at same
   simp only [List.map_cons, List.map_nil, String.join_cons, String.join_nil, String.append_empty,
     String.toList_append, List.head?_append, opens, Option.some_or] at same
-  simp [Listing.tsv] at same
+  simp [Display.Listings.tsv, Listing.tsv] at same
 
 theorem listing_exact_rejects_own :
-    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
-        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-        ExactJSON.encodeLines Selector.Picker.ownList Selector.Picker.Snapshot.row
-        Target.impl Import.Resurrect.dismiss Import.Resurrect.listed Status.classify := by
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.records ExactJSON.encodeLines Selector.Picker.ownList Selector.Picker.Snapshot.row
+        Target.impl Import.Resurrect.dismiss Import.Resurrect.listed := by
   intro h
   -- a chooser that read a list of its own would show a session `mine` where the listing shows none
   obtain ⟨snapshot, read, names, -⟩ :=
@@ -791,12 +763,10 @@ theorem listing_exact_rejects_own :
   simp [App.Serve.records, Linger.Display.Listing.records] at names
 
 theorem listing_exact_rejects_memory :
-    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
-        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-        Target.impl (fun (records : Session.Records) (_ : String) => records)
-        Import.Resurrect.listed Status.classify := by
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.records ExactJSON.encodeLines Selector.Picker.parseSnapshot
+        Selector.Picker.Snapshot.row Target.impl
+        (fun (records : Session.Records) (_ : String) => records) Import.Resurrect.listed := by
   intro h
   have :=
     ((h.2.2.2.2.2.2.2.2.1 ⟨[], [], [], [], [], []⟩ ⟨[], [], [], [], [], []⟩
@@ -806,15 +776,13 @@ theorem listing_exact_rejects_memory :
   simp at this
 
 theorem listing_exact_rejects_single :
-    ¬App.ListingExact Listing.rowFields Listing.rowText Listing.caption Listing.program Status.mark
-        Status.icon Status.ofAttentionName Status.ofName Terminal.Render.textChar
-        Terminal.Vt.charWidth Listing.columns Listing.cells App.Serve.records Listing.porcelain
-        ExactJSON.encodeLines Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row
-        Target.impl Import.Resurrect.dismiss Import.Resurrect.listed
-        (Status.single Status.classify) := by
+    ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.records ExactJSON.encodeLines
+        Selector.Picker.parseSnapshot Selector.Picker.Snapshot.row Target.impl
+        Import.Resurrect.dismiss Import.Resurrect.listed := by
   intro h
   obtain ⟨o, ho⟩ := h.2.2.2.2.2.2.2.2.2.1 .asked .working
-  simp only [Status.single] at ho
+  simp only [Display.Statuses.single, Status.single] at ho
   split at ho
   · split at ho
     · simp at ho
@@ -825,12 +793,13 @@ theorem listing_exact_rejects_single :
 
 theorem chooser_explicit :
     Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-      Selector.Picker.matchCount View.hidden := Selector.Picker.explicit_holds
+      Selector.Picker.matchCount Display.listing := Selector.Picker.explicit_holds
 
 theorem chooser_explicit_rejects_fixed :
     ¬Selector.Picker.Explicit
         (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.attach "s")
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+        Display.listing := by
   intro h
   -- the state a visit opens in lists nothing, so an attach is to no listed target
   exact absurd ((h.1 true [] _ rfl).1 .accept "s" rfl) (by simp [Selector.Picker.opening])
@@ -838,26 +807,30 @@ theorem chooser_explicit_rejects_fixed :
 theorem chooser_explicit_rejects_empty :
     ¬Selector.Picker.Explicit
         (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.create "")
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden :=
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+        Display.listing :=
   fun h => ((h.1 true [] _ rfl).2.1 .accept "" rfl).2.2.2.1 rfl
 
 theorem chooser_explicit_rejects_any :
     ¬Selector.Picker.Explicit
         (Selector.Picker.createsAny Selector.Picker.step Selector.Picker.matchCount)
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden :=
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+        Display.listing :=
   -- entered with one row, the cursor on it, an Enter that creates from any row creates `main`
-  Selector.Picker.createsAny_not_explicit View.hidden
+  Selector.Picker.createsAny_not_explicit Display.listing
 
 theorem chooser_explicit_rejects_eof :
     ¬Selector.Picker.Explicit (Selector.Picker.eofCancels Selector.Picker.step)
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden :=
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+        Display.listing :=
   -- a Ctrl-D that ended the visit whatever the query held would end one with a query typed
-  Selector.Picker.eofCancels_not_explicit View.hidden
+  Selector.Picker.eofCancels_not_explicit Display.listing
 
 theorem chooser_explicit_rejects_cancel :
     ¬Selector.Picker.Explicit
         (fun (_ : Selector.Picker.State) (_ : Selector.Key) => Selector.Picker.Outcome.cancel)
-        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount View.hidden := by
+        Selector.Picker.enter Selector.Picker.relist Selector.Picker.matchCount
+        Display.listing := by
   -- a chooser that cancels on every key would end the visit it opens on an up
   intro h
   have up := (h.1 true [] _ rfl).2.2.2.1 .up
@@ -865,21 +838,21 @@ theorem chooser_explicit_rejects_cancel :
 
 theorem chooser_explicit_rejects_clamped :
     ¬Selector.Picker.Explicit (Selector.Picker.clamped Selector.Picker.step) Selector.Picker.enter
-        Selector.Picker.relist Selector.Picker.matchCount View.hidden :=
+        Selector.Picker.relist Selector.Picker.matchCount Display.listing :=
   -- of two rows, the second selected, a clamped down stays there, where the cycle selects the first
-  Selector.Picker.clamped_not_explicit View.hidden
+  Selector.Picker.clamped_not_explicit Display.listing
 
 theorem chooser_explicit_rejects_length :
     ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        (fun (s : Selector.Picker.State) => s.query.length) View.hidden := by
+        (fun (s : Selector.Picker.State) => s.query.length) Display.listing := by
   intro h
   exact absurd ((h.1 true [] _ rfl).2.2.2.2.2 'a') (by simp [Selector.Picker.opening])
 
 theorem chooser_explicit_rejects_short :
     ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.matchCount (fun (_ : List String) => (1, [("a", 0)])) := by
+        Selector.Picker.matchCount (Display.Listings.shortHidden Display.listing) := by
   intro h
-  exact absurd (h.2 []) (by simp)
+  exact absurd (h.2 []) (by simp [Display.Listings.shortHidden])
 
 theorem user_alone :
     Os.env.dirMode = 0o700 ∧ Os.env.fileMode = 0o600 ∧

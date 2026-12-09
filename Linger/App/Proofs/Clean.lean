@@ -29,11 +29,8 @@ public section
 
 namespace Linger.App
 
-variable {V S W F : Type}
-  {rowText : Option Nat → Display.Listing.Layout → List (String × String) → List Char}
-  {terminalListing : Bool → Option Nat → List (List (String × String)) → List UInt8}
+variable {V S W F : Type} {L : Display.Listings}
   {records : List (List (String × String)) → List Serve.Record}
-  {notification : String → String → List UInt8}
   {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Session.Event → S × List F}
   {infoText : S → List UInt8}
@@ -60,20 +57,18 @@ variable {V S W F : Type}
 listing row's text is printable. -/
 theorem WritesClean.rowText_clean
     (h :
-      WritesClean rowText terminalListing records notification boot load step infoText pick enter
-        relist frame frameRows update enterAnsi exitAnsi titleAnsi titleUpdate screenText history
-        leaveAnsi)
+      WritesClean L records boot load step infoText pick enter relist frame frameRows update
+        enterAnsi exitAnsi titleAnsi titleUpdate screenText history leaveAnsi)
     (width : Option Nat) (layout : Display.Listing.Layout) (info : List (String × String)) :
-    ∀ c ∈ rowText width layout info, Display.Printable c := h.1 width layout info
+    ∀ c ∈ L.rowText width layout info, Display.Printable c := h.1 width layout info
 
 /-- **`records_clean`, which `writes_clean` replaced**: of any parts that write clean text, each
 key and field of the records `serve` and `ls --porcelain` give is printable, so of the characters
 ExactJSON escapes (`ExactJSON.mustEscape`) it holds only the line and paragraph separators. -/
 theorem WritesClean.records_clean
     (h :
-      WritesClean rowText terminalListing records notification boot load step infoText pick enter
-        relist frame frameRows update enterAnsi exitAnsi titleAnsi titleUpdate screenText history
-        leaveAnsi)
+      WritesClean L records boot load step infoText pick enter relist frame frameRows update
+        enterAnsi exitAnsi titleAnsi titleUpdate screenText history leaveAnsi)
     (rows : List (List (String × String))) (record : Serve.Record) (key : String)
     (field : Display.Listing.Field) (listed : record ∈ records rows)
     (held : record[key]? = some field) :
@@ -88,9 +83,8 @@ every state a daemon runs, its `info` reply is the UTF-8 of tabs, newlines and p
 characters. -/
 theorem WritesClean.infoText_text
     (h :
-      WritesClean rowText terminalListing records notification boot load step infoText pick enter
-        relist frame frameRows update enterAnsi exitAnsi titleAnsi titleUpdate screenText history
-        leaveAnsi)
+      WritesClean L records boot load step infoText pick enter relist frame frameRows update
+        enterAnsi exitAnsi titleAnsi titleUpdate screenText history leaveAnsi)
     {o : Session.Origin V} {pre : List Session.Event} {s : S}
     (reached : Session.reach boot load step o pre = some s) :
     ∃ cs : List Char,
@@ -162,8 +156,7 @@ theorem writes_clean :
 /-- **linger writes clean text**: its parts meet `WritesClean`, each at every state, the chooser's
 and the daemon's among them. -/
 theorem writes_clean_holds :
-    WritesClean Display.Listing.rowText Display.Listing.terminalListing Serve.records
-      Display.Alert.notification Session.State.boot Session.Handoff.load Session.step
+    WritesClean Display.listing Serve.records Session.State.boot Session.Handoff.load Session.step
       Session.infoText Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
       Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
       Selector.Picker.enterAnsi Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update

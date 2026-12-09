@@ -2,7 +2,6 @@ module
 
 public import Linger.App.CoreSpec
 public import Linger.App.CoreCode.Serve
-public import Linger.Display.CoreCode.Alert
 public import Linger.Display.CoreCode.Listing
 public import Linger.Selector.CoreCode.Picker
 public import Linger.Os.CoreCode.Answer
@@ -82,46 +81,41 @@ namespace Linger
 open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem writes_clean :
-    App.WritesClean Listing.rowText Listing.terminalListing App.Serve.records Alert.notification
-      State.boot Handoff.load Session.step Session.infoText Selector.Picker.step
-      Selector.Picker.enter Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
-      Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi Terminal.Title.ansi
-      Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
-      Terminal.Render.leaveAnsi := App.writes_clean_holds
+    App.WritesClean Display.listing App.Serve.records State.boot Handoff.load Session.step
+      Session.infoText Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+      Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+      Selector.Picker.enterAnsi Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
+      Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
+  App.writes_clean_holds
 
 theorem writes_clean_rejects_escaped_row :
-    ¬App.WritesClean
-        (fun (_ : Option Nat) (_ : Listing.Layout) (_ : List (String × String)) => ['\x1b'])
-        Listing.terminalListing App.Serve.records Alert.notification State.boot Handoff.load
-        Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
+    ¬App.WritesClean (Display.Listings.escapedRow Display.listing) App.Serve.records State.boot
+        Handoff.load Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
         Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
         Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
         Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
         Terminal.Render.leaveAnsi := by
   intro h
-  have := h.1 none {} [] '\x1b' (by simp)
+  have := h.1 none {} [] '\x1b' (by simp [Display.Listings.escapedRow])
   simp [Display.Printable] at this
 
 theorem writes_clean_rejects_reset :
-    ¬App.WritesClean Listing.rowText
-        (fun (_ : Bool) (_ : Option Nat) (_ : List (List (String × String))) =>
-          ([0x1B, 0x63] : List UInt8))
-        App.Serve.records Alert.notification State.boot Handoff.load Session.step
-        Session.infoText Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
-        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
-        Selector.Picker.enterAnsi Selector.Picker.exitAnsi Terminal.Title.ansi
-        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
-        Terminal.Render.leaveAnsi :=
-  fun h => Display.not_clean_reset (h.2.1 true none [])
+    ¬App.WritesClean (Display.Listings.resetting Display.listing) App.Serve.records State.boot
+        Handoff.load Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
+        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
+        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
+        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Terminal.Render.leaveAnsi := fun h =>
+  Display.not_clean_reset (h.2.1 true none [])
 
 theorem writes_clean_rejects_raw :
-    ¬App.WritesClean Listing.rowText Listing.terminalListing
-        (fun (rows : List (List (String × String))) => rows.map Listing.Record.ofRow)
-        Alert.notification State.boot Handoff.load Session.step Session.infoText
-        Selector.Picker.step Selector.Picker.enter Selector.Picker.relist Selector.Picker.frame
-        Selector.Picker.frameRows Selector.Picker.update Selector.Picker.enterAnsi
-        Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+    ¬App.WritesClean Display.listing
+        (fun (rows : List (List (String × String))) => rows.map Listing.Record.ofRow) State.boot
+        Handoff.load Session.step Session.infoText Selector.Picker.step Selector.Picker.enter
+        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
+        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
+        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Terminal.Render.leaveAnsi := by
   intro h
   -- a name with an escape character would reach the encoder as the escape it is
   have :=
@@ -136,12 +130,12 @@ theorem writes_clean_rejects_raw :
         simp only [Display.Printable]; decide)
 
 theorem writes_clean_rejects_escaped_info :
-    ¬App.WritesClean Listing.rowText Listing.terminalListing App.Serve.records Alert.notification
-        State.boot Handoff.load Session.step (fun (_ : State) => ([0x1B] : List UInt8))
-        Selector.Picker.step Selector.Picker.enter Selector.Picker.relist Selector.Picker.frame
-        Selector.Picker.frameRows Selector.Picker.update Selector.Picker.enterAnsi
-        Selector.Picker.exitAnsi Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+    ¬App.WritesClean Display.listing App.Serve.records State.boot Handoff.load Session.step
+        (fun (_ : State) => ([0x1B] : List UInt8)) Selector.Picker.step Selector.Picker.enter
+        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
+        Selector.Picker.update Selector.Picker.enterAnsi Selector.Picker.exitAnsi
+        Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+        Terminal.Render.leaveAnsi := by
   intro h
   -- the state a session boots in, before any event, is one a daemon runs
   obtain ⟨cs, text, safe⟩ :=

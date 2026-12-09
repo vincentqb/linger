@@ -7,7 +7,7 @@ import Linger.Selector.CoreCode.Picker
 import Os.WorldCode
 import Terminal.CoreCode.Title
 import Os.WorldCode.Command
-import Linger.Display.CoreCode.View
+import Linger.Display.CoreCode.Listing
 import Std.Data.HashMap.Basic
 import Linger.Display.CoreCode.Status
 import Linger.Selector.CoreCode.Key
@@ -49,9 +49,9 @@ private def statusesOf (snapshot : Linger.Selector.Picker.Snapshot) :
         if !statuses.contains target then
           statuses :=
             statuses.insert target
-              { state := Linger.Display.Status.ofName ((record.lookup "status").getD "")
+              { state := Linger.Display.status.ofName ((record.lookup "status").getD "")
                 attention :=
-                  Linger.Display.Status.ofAttentionName ((record.lookup "attention").getD "") }
+                  Linger.Display.status.ofAttentionName ((record.lookup "attention").getD "") }
     return statuses
 
 /-- Own raw mode and at most one listing for one selection visit. Keys always
@@ -158,7 +158,7 @@ def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option 
           dirty := true
           state :=
             Linger.Selector.Picker.relist state true
-              (Linger.Display.View.sort (statuses.getD · default) state.candidates)
+              (Linger.Display.listing.sort (statuses.getD · default) state.candidates)
               state.descriptions
           snapshot := snapshot.keepColumns none
           sortNext := true
@@ -188,7 +188,7 @@ def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option 
         -- were, so they never move under the person (`Picker.Snapshot.keepColumns`)
         let incomingStatuses := statusesOf incoming
         let ordered :=
-          Linger.Display.View.sort (incomingStatuses.getD · default) incoming.candidates
+          Linger.Display.listing.sort (incomingStatuses.getD · default) incoming.candidates
         let next :=
           if loaded then Linger.Selector.Picker.relist state sorting ordered incoming.descriptions
           else Linger.Selector.Picker.enter state left focus ordered incoming.descriptions

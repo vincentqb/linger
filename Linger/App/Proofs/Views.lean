@@ -10,6 +10,7 @@ import Linger.Session.CoreCode
 import Linger.Selector.Proofs.Fetch
 import Linger.Selector.Proofs.Repaint
 import all Linger.Display.Proofs.Alert
+import all Linger.Display.Proofs.Listing
 import all Linger.Display.Proofs.Title
 import all Linger.Display.Proofs.View
 import all Linger.Selector.Proofs.Picker
@@ -43,13 +44,8 @@ variable {T Row S F : Type} {step : Selector.Picker.State → Selector.Key → S
   {update : List (List UInt8) → List (List UInt8) → List UInt8} {ready : T → Prop}
   {feed : T → List UInt8 → T} {getRow : T → Nat → Row} {colCount rowCount : T → Nat}
   {fetch : Bool → Selector.Picker.Event → Bool} {sessionStep : S → Session.Event → S × List F}
-  {seen : S → Session.Seen} {compose : String → String → String → Nat → String}
-  {announce :
-    Option (List (String × Display.Status.Attention)) →
-      List (String × Display.Status.Attention) → String → List String}
-  {sort : {α : Type} → (α → Display.Status.Status) → List α → List α}
-  {before : String → String → Bool} {allowCreate : Bool} {ops : List Selector.Picker.Op}
-  {s : Selector.Picker.State}
+  {seen : S → Session.Seen} {L : Display.Listings} {allowCreate : Bool}
+  {ops : List Selector.Picker.Op} {s : Selector.Picker.State}
 
 /-- **`relist_keeps_rows`, which `views_stable` replaced**: of any views that change only when
 their meaning does, at every state a visit reaches, a relisting keeps the order of the rows still
@@ -58,7 +54,7 @@ descriptions it is given. -/
 theorem ViewsStable.relist_keeps_rows
     (h :
       ViewsStable step enter relist frame frameRows update ready feed getRow colCount rowCount fetch
-        sessionStep seen compose announce sort before)
+        sessionStep seen L)
     (reached :
       Selector.Picker.visit step enter relist (Selector.Picker.opening allowCreate) ops = .stay s)
     (resort : Bool) (ordered : List String) (descriptions : List (String × String)) :
@@ -78,7 +74,7 @@ listed, and on the first row otherwise. -/
 theorem ViewsStable.enter_returns
     (h :
       ViewsStable step enter relist frame frameRows update ready feed getRow colCount rowCount fetch
-        sessionStep seen compose announce sort before)
+        sessionStep seen L)
     (reached :
       Selector.Picker.visit step enter relist (Selector.Picker.opening allowCreate) ops = .stay s)
     (shown : List String) (focus : Option String) (ordered : List String)
@@ -104,7 +100,7 @@ two frames share as it was, and costs, for each row that differs, a cursor move 
 theorem ViewsStable.picker_repaints_changes
     (h :
       ViewsStable step enter relist frame frameRows update ready feed getRow colCount rowCount fetch
-        sessionStep seen compose announce sort before)
+        sessionStep seen L)
     {createA createB : Bool} {opsA opsB : List Selector.Picker.Op} {sa sb : Selector.Picker.State}
     (reachedA :
       Selector.Picker.visit step enter relist (Selector.Picker.opening createA) opsA = .stay sa)
@@ -147,7 +143,7 @@ no listing came before it, or a refresh key came after the last one. -/
 theorem ViewsStable.fetch_follows_events
     (h :
       ViewsStable step enter relist frame frameRows update ready feed getRow colCount rowCount fetch
-        sessionStep seen compose announce sort before)
+        sessionStep seen L)
     (events : List Selector.Picker.Event) :
     Selector.Picker.due fetch events = true ↔
       (∀ e ∈ events, e.isKey = true) ∨
@@ -159,7 +155,7 @@ their meaning does, any run of ticks leaves the status a session has seen as it 
 theorem ViewsStable.status_clockless
     (h :
       ViewsStable step enter relist frame frameRows update ready feed getRow colCount rowCount fetch
-        sessionStep seen compose announce sort before)
+        sessionStep seen L)
     (s : S) (times : List Nat) :
     seen (Session.trace sessionStep s (times.map Session.Event.tick)).1 = seen s :=
   h.2.2.2.2.1 s times
@@ -170,10 +166,10 @@ summary leaves, then the summary. -/
 theorem ViewsStable.compose_attention_last
     (h :
       ViewsStable step enter relist frame frameRows update ready feed getRow colCount rowCount fetch
-        sessionStep seen compose announce sort before)
+        sessionStep seen L)
     (session application summary : String) (capacity : Nat) :
-    compose session application summary capacity =
-      compose session application ""
+    L.compose session application summary capacity =
+      L.compose session application ""
           (capacity - (if summary.isEmpty then "" else " · " ++ summary).length) ++
         (if summary.isEmpty then "" else " · " ++ summary) :=
   h.2.2.2.2.2.1 session application summary capacity
@@ -184,14 +180,14 @@ session other than one's own that came to ask since it, once. -/
 theorem ViewsStable.announce_changes
     (h :
       ViewsStable step enter relist frame frameRows update ready feed getRow colCount rowCount fetch
-        sessionStep seen compose announce sort before)
+        sessionStep seen L)
     (previous current : List (String × Display.Status.Attention)) (own name : String) :
-    announce none current own = [] ∧
-      (name ∈ announce (some previous) current own ↔
+    L.announce none current own = [] ∧
+      (name ∈ L.announce (some previous) current own ↔
         name ≠ own ∧
           (name, Display.Status.Attention.asked) ∈ current ∧
           (name, Display.Status.Attention.asked) ∉ previous) ∧
-      ((current.map (·.1)).Nodup → (announce (some previous) current own).Nodup) :=
+      ((current.map (·.1)).Nodup → (L.announce (some previous) current own).Nodup) :=
   h.2.2.2.2.2.2.1 previous current own name
 
 /-- **`sort_attention_first`, which `views_stable` replaced**: of any views that change only when
@@ -199,11 +195,11 @@ their meaning does, a sort keeps the rows and puts those that need attention fir
 theorem ViewsStable.sort_attention_first
     (h :
       ViewsStable step enter relist frame frameRows update ready feed getRow colCount rowCount fetch
-        sessionStep seen compose announce sort before)
+        sessionStep seen L)
     {α : Type} (status : α → Display.Status.Status) (rows : List α) :
-    (sort status rows).Perm rows ∧
+    (L.sort status rows).Perm rows ∧
       ∃ first rest,
-        sort status rows = first ++ rest ∧
+        L.sort status rows = first ++ rest ∧
           (∀ x ∈ first, (status x).attention ≠ .none) ∧ ∀ x ∈ rest, (status x).attention = .none :=
   h.2.2.2.2.2.2.2.1 status rows
 
@@ -213,7 +209,7 @@ that changed stays live. -/
 theorem ViewsStable.sort_keeps_place
     (h :
       ViewsStable step enter relist frame frameRows update ready feed getRow colCount rowCount fetch
-        sessionStep seen compose announce sort before)
+        sessionStep seen L)
     {α : Type} (status status' : α → Display.Status.Status) (rows : List α)
     (same :
       ∀ x ∈ rows,
@@ -224,7 +220,7 @@ theorem ViewsStable.sort_keeps_place
             ((status' x).state = .working ∨
               (status' x).state = .paused ∨
               (status' x).state = .errored ∨ (status' x).state = .idle)) :
-    sort status rows = sort status' rows := h.2.2.2.2.2.2.2.2.1 status status' rows same
+    L.sort status rows = L.sort status' rows := h.2.2.2.2.2.2.2.2.1 status status' rows same
 
 /-- **`sort_live_above_done`, which `views_stable` replaced**: of any views that change only when
 their meaning does, a sort puts no row that ended or can only be resumed above a live one of its
@@ -232,9 +228,9 @@ attention. -/
 theorem ViewsStable.sort_live_above_done
     (h :
       ViewsStable step enter relist frame frameRows update ready feed getRow colCount rowCount fetch
-        sessionStep seen compose announce sort before)
+        sessionStep seen L)
     {α : Type} (status : α → Display.Status.Status) (rows first rest : List α)
-    (split : sort status rows = first ++ rest) (x : α) (above : x ∈ first)
+    (split : L.sort status rows = first ++ rest) (x : α) (above : x ∈ first)
     (ended :
       (status x).state = .exitedOk ∨ (status x).state = .exitedBad ∨ (status x).state = .resumable)
     (y : α) (below : y ∈ rest) (same : (status y).attention = (status x).attention) :
@@ -248,11 +244,11 @@ listed. -/
 theorem ViewsStable.sort_two_keys
     (h :
       ViewsStable step enter relist frame frameRows update ready feed getRow colCount rowCount fetch
-        sessionStep seen compose announce sort before)
+        sessionStep seen L)
     {α : Type} (status : α → Display.Status.Status) (earlier : α → α → Prop) (rows : List α)
     (listed : rows.Pairwise earlier) :
-    (sort status rows).Perm rows ∧
-      (sort status rows).Pairwise fun a b =>
+    (L.sort status rows).Perm rows ∧
+      (L.sort status rows).Pairwise fun a b =>
         Display.View.needs (status a).attention < Display.View.needs (status b).attention ∨
           Display.View.needs (status a).attention = Display.View.needs (status b).attention ∧
             (Display.View.lifecycle (status a).state < Display.View.lifecycle (status b).state ∨
@@ -264,22 +260,22 @@ meaning does, names compare as a strict total order. -/
 theorem ViewsStable.before_total
     (h :
       ViewsStable step enter relist frame frameRows update ready feed getRow colCount rowCount fetch
-        sessionStep seen compose announce sort before)
+        sessionStep seen L)
     (a b c : String) :
-    before a a = false ∧
-      (before a b = true → before b c = true → before a c = true) ∧
-      (a ≠ b → before a b = true ∨ before b a = true) := h.2.2.2.2.2.2.2.2.2.2.2.1 a b c
+    L.before a a = false ∧
+      (L.before a b = true → L.before b c = true → L.before a c = true) ∧
+      (a ≠ b → L.before a b = true ∨ L.before b a = true) := h.2.2.2.2.2.2.2.2.2.2.2.1 a b c
 
 /-- **`before_number`, which `views_stable` replaced**: of any views that change only when their
 meaning does, names that differ only in a number compare by its value. -/
 theorem ViewsStable.before_number
     (h :
       ViewsStable step enter relist frame frameRows update ready feed getRow colCount rowCount fetch
-        sessionStep seen compose announce sort before)
+        sessionStep seen L)
     (p q : String) (n m : Nat) (smaller : n < m)
     (hp : ∀ c, p.toList.getLast? = some c → c.isDigit = false)
     (hq : ∀ c, q.toList.head? = some c → c.isDigit = false) :
-    before (p ++ toString n ++ q) (p ++ toString m ++ q) = true :=
+    L.before (p ++ toString n ++ q) (p ++ toString m ++ q) = true :=
   h.2.2.2.2.2.2.2.2.2.2.2.2 p q n m smaller hp hq
 
 end Linger.App
@@ -304,8 +300,7 @@ theorem views_stable_holds :
           (Terminal.Vt.stick v).bot = v.rowCount - 1 ∧
           (Terminal.Vt.stick v).g0 = false ∧ (Terminal.Vt.stick v).g1 = false)
       Terminal.Vt.Vt.feed Terminal.Vt.Vt.getRow Terminal.Vt.Vt.colCount Terminal.Vt.Vt.rowCount
-      Selector.Picker.fetch Session.step Session.State.seen Display.Title.compose
-      Display.Alert.announce Display.View.sort Display.View.before :=
+      Selector.Picker.fetch Session.step Session.State.seen Display.listing :=
   ⟨fun _ _ s _ resort ordered descriptions =>
     Selector.Picker.relist_rows s resort ordered descriptions,
     fun _ _ s _ shown focus ordered descriptions =>

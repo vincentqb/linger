@@ -251,18 +251,9 @@ theorem step_owned
     (h :
       FieldsFromOwners table boot load step fieldList infoFields owned seen terminal scanner roster
         client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
-    {classify : Display.Status.Obs → Display.Status.Status} {mark : Display.Status.Attention → Char}
-    {icon : Display.Status.State → Char} {legend : List String}
-    {summary : List Display.Status.Attention → String}
-    {attentionName : Display.Status.Attention → String}
-    {ofAttentionName : String → Display.Status.Attention} {name : Display.Status.State → String}
-    {ofName : String → Display.Status.State}
-    {rowStatus : Display.Listing.Row → Display.Status.Status}
-    (d :
-      StatusDeclared classify mark icon legend summary attentionName ofAttentionName name ofName
-        rowStatus)
-    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    (ev : Event) :
+    {statuses : Display.Statuses} {listings : Display.Listings}
+    (d : StatusDeclared statuses listings) {o : Origin V} {pre : List Event} {s : S}
+    (reached : reach boot load step o pre = some s) (ev : Event) :
     (∀ chunk,
         ev = .ptyOut chunk →
           owned (step s ev).1 =
@@ -288,7 +279,7 @@ theorem step_owned
         (∀ ob, ev ≠ .observed ob) →
         (∀ id chunk, ev ≠ .bytes id chunk) →
         (∀ d, ev ≠ .notified d) → owned (step s ev).1 = owned s) ∧
-      ((classify
+      ((statuses.classify
               { progress := (seen s).progress, running := (seen s).running,
                 unseen := (seen s).unseen, asks := (seen s).asks }).attention =
           .asked ↔
@@ -306,20 +297,12 @@ theorem working_declared
     (h :
       FieldsFromOwners table boot load step fieldList infoFields owned seen terminal scanner roster
         client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
-    {classify : Display.Status.Obs → Display.Status.Status} {mark : Display.Status.Attention → Char}
-    {icon : Display.Status.State → Char} {legend : List String}
-    {summary : List Display.Status.Attention → String}
-    {attentionName : Display.Status.Attention → String}
-    {ofAttentionName : String → Display.Status.Attention} {name : Display.Status.State → String}
-    {ofName : String → Display.Status.State}
-    {rowStatus : Display.Listing.Row → Display.Status.Status}
-    (d :
-      StatusDeclared classify mark icon legend summary attentionName ofAttentionName name ofName
-        rowStatus)
-    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) :
+    {statuses : Display.Statuses} {listings : Display.Listings}
+    (d : StatusDeclared statuses listings) {o : Origin V} {pre : List Event} {s : S}
+    (reached : reach boot load step o pre = some s) :
     (seen s).progress = (owned s).progress ∧
       (seen s).running = (owned s).commands.running.isSome ∧
-      ((classify
+      ((statuses.classify
               { progress := (seen s).progress, running := (seen s).running,
                 unseen := (seen s).unseen, asks := (seen s).asks }).state =
           .working ↔
@@ -339,35 +322,26 @@ theorem progress_status
     (h :
       FieldsFromOwners table boot load step fieldList infoFields owned seen terminal scanner roster
         client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
-    {classify : Display.Status.Obs → Display.Status.Status} {mark : Display.Status.Attention → Char}
-    {icon : Display.Status.State → Char} {legend : List String}
-    {summary : List Display.Status.Attention → String}
-    {attentionName : Display.Status.Attention → String}
-    {ofAttentionName : String → Display.Status.Attention} {name : Display.Status.State → String}
-    {ofName : String → Display.Status.State}
-    {rowStatus : Display.Listing.Row → Display.Status.Status}
-    (d :
-      StatusDeclared classify mark icon legend summary attentionName ofAttentionName name ofName
-        rowStatus)
-    {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    (ev : Event) :
+    {statuses : Display.Statuses} {listings : Display.Listings}
+    (d : StatusDeclared statuses listings) {o : Origin V} {pre : List Event} {s : S}
+    (reached : reach boot load step o pre = some s) (ev : Event) :
     (∀ chunk,
         ev = .ptyOut chunk →
           (seen (step s ev).1).progress =
             ((mediate (terminal s) (scanner s) chunk).progress).getD (seen s).progress) ∧
       ((∀ chunk, ev ≠ .ptyOut chunk) → (seen (step s ev).1).progress = (seen s).progress) ∧
       (((seen s).progress = some .error →
-          (classify
+          (statuses.classify
                 { progress := (seen s).progress, running := (seen s).running,
                   unseen := (seen s).unseen, asks := (seen s).asks }).state =
             .errored) ∧
         ((seen s).progress = some .paused →
-          (classify
+          (statuses.classify
                 { progress := (seen s).progress, running := (seen s).running,
                   unseen := (seen s).unseen, asks := (seen s).asks }).state =
             .paused) ∧
         ((seen s).progress = some .normal ∨ (seen s).progress = some .indeterminate →
-          (classify
+          (statuses.classify
                 { progress := (seen s).progress, running := (seen s).running,
                   unseen := (seen s).unseen, asks := (seen s).asks }).state =
             .working)) := by

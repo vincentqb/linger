@@ -2,6 +2,9 @@ module
 
 import all Linger.Display.CoreCode.Listing
 import all Linger.Display.CoreCode.Status
+import Linger.Display.CoreCode.View
+import Linger.Display.CoreCode.Title
+import Linger.Display.CoreCode.Alert
 -- The proof layer is module-private, so `utf8s_no_ctl` arrives through `import all`.
 import all Terminal.Proofs.Render
 import all Linger.Display.Proofs.Status
@@ -623,3 +626,73 @@ theorem terminalListing_plain_printable (width : Option Nat)
     · exact Or.inr (by simpa using h)
 
 end Linger.Display.Listing
+
+/-! ## linger's listings
+
+Each field of linger's listings, `Linger.Display.listing`, is the function of its name, by which
+simp reads the bundle. -/
+
+namespace Linger.Display
+
+/-- linger's listings give a row's fields as `Listing.rowFields` does. -/
+@[simp]
+theorem listing_rowFields : listing.rowFields = Listing.rowFields := rfl
+
+/-- linger's listings show a row's status as `Listing.rowStatus` does. -/
+@[simp]
+theorem listing_rowStatus : listing.rowStatus = Listing.rowStatus := rfl
+
+/-- linger's listings print a terminal listing as `Listing.terminalListing` does. -/
+@[simp]
+theorem listing_terminalListing : listing.terminalListing = Listing.terminalListing := rfl
+
+/-- linger's listings lay out a row's text as `Listing.rowText` does. -/
+@[simp]
+theorem listing_rowText : listing.rowText = Listing.rowText := rfl
+
+/-- linger's listings lay out a row's columns as `Listing.columns` does. -/
+@[simp]
+theorem listing_columns : listing.columns = Listing.columns := rfl
+
+/-- linger's listings give a row's cells as `Listing.cells` does. -/
+@[simp]
+theorem listing_cells : listing.cells = Listing.cells := rfl
+
+/-- linger's listings give a row's caption as `Listing.caption` does. -/
+@[simp]
+theorem listing_caption : listing.caption = Listing.caption := rfl
+
+/-- linger's listings give a row's program as `Listing.program` does. -/
+@[simp]
+theorem listing_program : listing.program = Listing.program := rfl
+
+/-- linger's listings print porcelain as `Listing.porcelain` does. -/
+@[simp]
+theorem listing_porcelain : listing.porcelain = Listing.porcelain := rfl
+
+/-- linger's listings order rows as `View.sort` does. -/
+@[simp]
+theorem listing_sort {α : Type} :
+    (listing.sort : (α → Status.Status) → List α → List α) = View.sort := rfl
+
+/-- linger's listings order names as `View.before` does. -/
+@[simp]
+theorem listing_before : listing.before = View.before := rfl
+
+/-- linger's listings count what a chooser leaves out as `View.hidden` does. -/
+@[simp]
+theorem listing_hidden : listing.hidden = View.hidden := rfl
+
+/-- linger's listings compose a title as `Title.compose` does. -/
+@[simp]
+theorem listing_compose : listing.compose = Title.compose := rfl
+
+/-- linger's listings name the sessions an alert names as `Alert.announce` does. -/
+@[simp]
+theorem listing_announce : listing.announce = Alert.announce := rfl
+
+/-- linger's listings write a notification as `Alert.notification` does. -/
+@[simp]
+theorem listing_notification : listing.notification = Alert.notification := rfl
+
+end Linger.Display

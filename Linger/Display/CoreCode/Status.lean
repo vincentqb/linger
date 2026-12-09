@@ -183,3 +183,21 @@ def legend : List String :=
     "State" :: legendOrder.map fun st => s!"{icon st}  {seen st}"
 
 end Linger.Display.Status
+
+namespace Linger.Display
+
+/-- linger's statuses, the bundle `status_declared` and `listing_exact` state: each field is the
+function of its name above, which the pure code calls by that name and the `WorldCode` modules
+through the bundle. -/
+def status : Statuses where
+  classify := Status.classify
+  mark := Status.mark
+  icon := Status.icon
+  legend := Status.legend
+  summary := Status.summary
+  attentionName := Status.attentionName
+  ofAttentionName := Status.ofAttentionName
+  name := Status.name
+  ofName := Status.ofName
+
+end Linger.Display

@@ -9,7 +9,7 @@ import Terminal.CoreCode.Replay
 import Terminal.CoreCode.Title
 import Terminal.CoreCode.Render
 import Linger.Target.CoreCode.Remote
-import Linger.Display.CoreCode.Title
+import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreSpec
 import Linger.Display.CoreCode.Status
 import Linger.Session.WorldCode.Paths
@@ -248,8 +248,8 @@ def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Displ
                 writeAll stdoutFd (ByteArray.mk bytes.toArray)
               repaint := next
           let title :=
-            Linger.Display.Title.compose name view.windowTitle
-              (String.singleton (Linger.Display.Status.icon status.state)) Terminal.Title.maxChars
+            Linger.Display.listing.compose name view.windowTitle
+              (String.singleton (Linger.Display.status.icon status.state)) Terminal.Title.maxChars
           writeAll stdoutFd (ByteArray.mk (Terminal.Title.update view title).toArray)
           lastSize := some size
         let ready ← poll fds events 200
@@ -331,7 +331,7 @@ private def converse (name : String) (fd : UInt32)
                     alerts := (alerts ++ sampled.alerts).take alertCap
                     pure sampled.summary
                   | .error _ =>
-                    pure (String.singleton (Linger.Display.Status.icon .unknown))
+                    pure (String.singleton (Linger.Display.status.icon .unknown))
                 titleDirty := titleDirty || fresh != summary
                 summary := fresh
                 nextSummary := (← monotonicMs) + 1000
@@ -397,7 +397,7 @@ private def converse (name : String) (fd : UInt32)
                       pure ()
             if receivedOutput && titleDirty && !leaving then
               let title :=
-                Linger.Display.Title.compose name observer.windowTitle summary
+                Linger.Display.listing.compose name observer.windowTitle summary
                   Terminal.Title.maxChars
               let bytes := Terminal.Title.update observer title
               if !bytes.isEmpty then
