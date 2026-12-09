@@ -67,8 +67,28 @@ private def context : IO (System.FilePath × String) := do
     | none =>
       throw (IO.userError "could not determine the account home directory")
 
-/-- Query an existing server only. A missing tmux or server leaves default
-discovery available. Poll for one second, then force-retire the owned process group. -/
+/-- How long each command the import runs may take, the query of a running tmux server and each
+read of the capture archive: a hang bound, past which the import retires the command and says
+that it timed out. Generous, as linger's other waits on another program are
+(`Linger.Session.Shell.Client.replySilenceMs`, `Linger.Session.Shell.Daemon.probeMs`), since a
+loaded host slows a command's answer without changing it, and only a hang may change what linger
+reads. -/
+def commandMs : Nat := 10000
+
+/-- What the command `pending` holds wrote, once it has ended, looking every 10 ms for at most
+`commandMs`; past that, the error that `what` timed out. Its owner retires it either way. -/
+private def ended (pending : IO.Ref (Option Command.Job)) (what : String) : IO IO.Process.Output :=
+  do
+  let deadline := (← Os.Shell.monotonicMs) + commandMs
+  repeat
+    if let some output← Command.poll pending then
+      return output
+    unless ← Os.Shell.nap deadline 10 do
+      break
+  throw (IO.userError s!"{what} timed out")
+
+/-- Query an existing server only. A missing tmux or server leaves default discovery available.
+Wait for its answer for at most `commandMs`, then force-retire the owned process group. -/
 private def configuredDirectory : IO (Option String) := do
   let pending ← IO.mkRef (none : Option Command.Job)
   try
@@ -81,16 +101,11 @@ private def configuredDirectory : IO (Option String) := do
       | error =>
         throw error
     pending.set (some job)
-    let deadline := (← Os.Shell.monotonicMs) + 1000
-    repeat
-      if let some output← Command.poll pending then
-        if output.exitCode != 0 then
-          return none
-        let dir := (output.stdout.dropSuffix "\n").toString
-        return if dir.isEmpty then none else some dir
-      unless ← Os.Shell.nap deadline 10 do
-        break
-    throw (IO.userError "tmux configuration query timed out")
+    let output ← ended pending "tmux configuration query"
+    if output.exitCode != 0 then
+      return none
+    let dir := (output.stdout.dropSuffix "\n").toString
+    return if dir.isEmpty then none else some dir
   finally
     Command.stop pending
 
@@ -156,21 +171,16 @@ private def latestSave (save : System.FilePath) : IO Bool := do
   | error =>
     throw error
 
-/-- No archive extraction writes files. Both tar operations stream bounded output
-through an owned process group, with a five-second deadline and unconditional cleanup. -/
+/-- No archive extraction writes files. Both tar operations stream bounded output through an owned
+process group, for at most `commandMs`, with unconditional cleanup. -/
 private def archiveOutput (args : Array String) (limit : Nat) : IO String := do
   let pending ← IO.mkRef (none : Option Command.Job)
   try
     pending.set (some (← Command.startLimited "tar" args limit))
-    let deadline := (← Os.Shell.monotonicMs) + 5000
-    repeat
-      if let some output← Command.poll pending then
-        unless output.exitCode == 0 do
-          throw (IO.userError s!"could not read pane capture archive: {output.stderr}")
-        return output.stdout
-      unless ← Os.Shell.nap deadline 10 do
-        break
-    throw (IO.userError "pane capture archive timed out")
+    let output ← ended pending "pane capture archive"
+    unless output.exitCode == 0 do
+      throw (IO.userError s!"could not read pane capture archive: {output.stderr}")
+    return output.stdout
   finally
     Command.stop pending
 

@@ -316,6 +316,12 @@ def paneLine (session window pane dir command : String) : String :=
         ":" ++ command] ++
     "\n"
 
+/-- How long the fixture's tmux takes to answer its query when `LINGER_TMUX_WAIT` is `slow`, a
+multiple of 100 ms: longer than the second the import once waited for the answer, and far inside
+the import's hang bound (`Linger.Import.Shell.commandMs`), so that a slow answer is one a loaded
+host gives. -/
+def slowMs : Nat := 1500
+
 /-- Only this fixture's tmux can answer discovery. Restricted-PATH checks may
 override PATH, so an empty private socket directory and unset TMUX also isolate
 any accidentally reached system executable from the user's servers. -/
@@ -338,6 +344,10 @@ if [ "$LINGER_TMUX_WAIT" = 1 ]; then
         -- past `hangMs`, so a command that waited for this query, rather than retiring it, would
         -- outlast its check's ceiling
         s!"    exec /bin/sleep {2 * hangMs / 1000}\n" ++
+        r#"fi
+if [ "$LINGER_TMUX_WAIT" = slow ]; then
+"# ++
+        s!"    /bin/sleep {slowMs / 1000}.{slowMs % 1000 / 100}\n" ++
         r#"fi
 printf '%s\n' "$LINGER_TMUX_DIRECTORY"
 exit "$LINGER_TMUX_RC"

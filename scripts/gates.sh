@@ -761,17 +761,19 @@ for tie in \
   'let some member := contentMember pane [|] throw [(]IO[.]userError "invalid pane capture identity"[)] checkArchive archive match archive[.]members[.]filter [(]· == member[)] with' \
   'let text ← archiveOutput #[[]"-xOzf", archive[.]path[.]toString, "--", member[]] Linger[.]Import[.]impl[.]captureLimit checkArchive archive return some text' \
   'metadata[.]type == [.]file && metadata[.]modified == archive[.]modified && metadata[.]byteSize == archive[.]byteSize && [(]← latestSave archive[.]save[)]' \
-  'pending[.]set [(]some [(]← Command[.]startLimited "tar" args limit[)][)] let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] 5000' \
-  'throw [(]IO[.]userError "pane capture archive timed out"[)] finally Command[.]stop pending'; do
+  'pending[.]set [(]some [(]← Command[.]startLimited "tar" args limit[)][)] let output ← ended pending "pane capture archive"' \
+  'return output[.]stdout finally Command[.]stop pending'; do
   flat_has "$import_code" "$tie" \
     || fail "a pane's capture lost its bounded reader or frozen archive: $tie"
 done
-# Configuration lookup has one polling deadline and an owned subprocess.
-# Cleanup force-retires that group. readSave resolves the current symlink target each time.
+# Configuration lookup and each archive read wait for an owned subprocess through one wait, for at
+# most the hang bound `commandMs`, past which it says what timed out. Cleanup force-retires that
+# group. readSave resolves the current symlink target each time.
 for tie in \
   'Command[.]start "tmux" #[[]"show-options", "-gqv", "@resurrect-dir"[]]' \
-  'let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] 1000 repeat' \
-  'unless ← Os[.]Shell[.]nap deadline 10 do break throw [(]IO[.]userError "tmux configuration query timed out"[)]' \
+  'pending[.]set [(]some job[)] let output ← ended pending "tmux configuration query"' \
+  'def commandMs : Nat := 10000' \
+  'let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] commandMs repeat if let some output[[:space:]]*← Command[.]poll pending then return output unless ← Os[.]Shell[.]nap deadline 10 do break throw [(]IO[.]userError s!"[{]what[}] timed out"[)]' \
   'finally Command[.]stop pending' \
   'let path ← if let some dir[[:space:]]*← configuredDirectory then' \
   'let path := System[.]FilePath[.]mk path return if path[.]isAbsolute then path else origin / path' \
@@ -2551,7 +2553,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     bytes wait for its subscriber, the writer's sending them; a table, its attach's connection
 #     as an attach's and its mirror's as a watch's; and each line's look at every attach's
 #     connection, whether its daemon hung up on it, which does not wait.
-#   Import/WorldCode: tmux's configuration and a pane archive, every 10 ms for at most 1 s and 5 s.
+#   Import/WorldCode: tmux's configuration and each read of a pane archive, every 10 ms for at most
+#     commandMs (10 s).
 #   packages/os, Os/WorldCode: `nap` and `pause`, the only sleeps; a full write's wait for its
 #     descriptor to take more (`writeAll`), with no deadline, on its reader, as a blocking
 #     write's; Os/WorldCode/Command: a stopped command's output, every 5 ms for its grace period.
@@ -2593,7 +2596,6 @@ Linger/App/WorldCode/Serve.lean: let _ ← poll #[fd] #[POLLIN] (-1)
 Linger/App/WorldCode/Serve.lean: let revents ← poll #[fd] #[POLLIN] 0
 Linger/App/WorldCode/Serve.lean: let _ ← poll fds (fds.map fun _ => POLLIN) (-1)
 Linger/App/WorldCode/Serve.lean: let revents ← poll fds (if now.opened then #[POLLIN, 0, POLLIN] else #[POLLIN, 0]) (-1)
-Linger/Import/WorldCode.lean: unless ← Os.Shell.nap deadline 10 do
 Linger/Import/WorldCode.lean: unless ← Os.Shell.nap deadline 10 do
 Linger/Selector/WorldCode.lean: let ready ← poll fds events 50
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLIN] silenceMs

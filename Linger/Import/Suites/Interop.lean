@@ -25,7 +25,7 @@ production codec, and the crash check also exercises an actual last detach.
 namespace Linger.Import.Suites.Interop
 
 open Verify.Harness
-open Linger.Import.Suites.Recipes (paneLine tmuxFixtureEnv sourceNames)
+open Linger.Import.Suites.Recipes (paneLine tmuxFixtureEnv sourceNames slowMs)
 open Linger.Session.Checkpoint
 
 private def process (args : IO.Process.SpawnArgs) (ms : Nat := hangMs) :
@@ -646,6 +646,90 @@ private def discoveryTimeout (f : Fixture) : IO Bool := do
       has err "tmux configuration query timed out" &&
       (← f.queries) == queryCall
 
+/-- Run linger while the fixture's tmux answers its query after `slowMs`: what the command gave,
+and how long it took, at least `slowMs` for a command that asked tmux. -/
+private def Fixture.slowCli (f : Fixture) (args : Array String) :
+    IO ((UInt32 × String × String) × Nat) := do
+  let start ← Os.Shell.monotonicMs
+  let result ← f.cli args #[("LINGER_TMUX_WAIT", some "slow")]
+  return (result, (← Os.Shell.monotonicMs) - start)
+
+/-- The latest save of two panes of one window, `Slow window`, in `first dir`, `Slow_window`, and
+`second dir`, `Slow_window-2`: its text and the first pane's directory. -/
+private def Fixture.slowSave (f : Fixture) : IO (String × System.FilePath) := do
+  let first := f.root / "first dir"
+  let second := f.root / "second dir"
+  IO.FS.createDirAll first
+  IO.FS.createDirAll second
+  let text :=
+    "window\tslow\t1\t:Slow window\n" ++ paneLine "slow" "1" "0" first.toString "" ++
+      paneLine "slow" "1" "1" second.toString ""
+  f.writeSave text
+  return (text, first)
+
+/-- A tmux that answers its query after `slowMs`, later than the second the import once waited for
+it, changes nothing `ls` lists: the save's panes, saying nothing on standard error. Load slows an
+answer; it never changes what the answer is. -/
+private def slowListing (f : Fixture) : IO Bool := do
+  let (text, _) ← f.slowSave
+  let ((rc, out, err), took) ← f.slowCli #["ls", "--porcelain"]
+  let slow ← f.holds (took ≥ slowMs) s!"ls asked tmux and ended in {took} ms"
+  let listed ← f.holds (rc == 0 && err.isEmpty) s!"ls answered {rc}: {err}"
+  return slow && listed && f.rowsMatch text out ["Slow_window", "Slow_window-2"] &&
+      (← f.queries) == queryCall
+
+/-- A tmux that answers its query after `slowMs` changes nothing a resume of a saved pane runs: the
+pane's fresh shell, in its directory. -/
+private def slowResume (f : Fixture) : IO Bool := do
+  let (_, first) ← f.slowSave
+  let ((rc, _, err), took) ← f.slowCli #["resume", "Slow_window"]
+  let slow ← f.holds (took ≥ slowMs) s!"the resume asked tmux and ended in {took} ms"
+  let resumed ← f.holds (rc == 0 && err.isEmpty) s!"the resume answered {rc}: {err}"
+  -- a resume that failed started no program to look for
+  let here ←
+    if resumed then
+      f.cwdIs "Slow_window" first
+    else
+      pure false
+  return slow && resumed && here
+
+/-- A tmux that answers its query after `slowMs` changes nothing an attach of a saved pane attaches
+to: the pane's fresh shell, described by its window's name, in its directory, which the attach
+draws. -/
+private def slowAttach (f : Fixture) : IO Bool := do
+  let (_, first) ← f.slowSave
+  let start ← Os.Shell.monotonicMs
+  let client ←
+    f.env.spawnEnv
+        (#[s!"HOME={f.root}/home", s!"XDG_DATA_HOME={f.root}/data", "LINGER_TMUX_WAIT=slow"] ++
+          f.tmuxEnv.filterMap fun (k, v) => v.map (s!"{k}={·}"))
+        #["attach", "Slow_window"]
+  try
+    -- an attach that failed ends before it draws, so this returns at once
+    let drawn ← client.awaitFrame "the attach of Slow_window to draw"
+    let took := (← Os.Shell.monotonicMs) - start
+    let attached ← f.holds drawn "the attach of Slow_window ended before it drew"
+    let slow ← f.holds (took ≥ slowMs) s!"the attach asked tmux and drew in {took} ms"
+    -- a session started in the pane's place has no window's name, and runs elsewhere
+    let description ←
+      if drawn then
+        f.info "Slow_window" "description"
+      else
+        pure none
+    let saved ←
+      f.holds (description == some "Slow window")
+          s!"the attach attached to a session described {description}, not the saved pane"
+    let here ←
+      if saved then
+        f.cwdIs "Slow_window" first
+      else
+        pure false
+    client.detach
+    let _ ← client.reap
+    return attached && slow && saved && here
+  finally
+    client.bye (sendDetach := false)
+
 private def sourceInvalid (f : Fixture) (kind : String) : IO Bool := do
   let valid := paneLine "mustnot" "1" "0" (f.root / "home").toString ""
   let text :=
@@ -1010,11 +1094,15 @@ private def captureImport (f : Fixture) : IO Bool := do
   let archiveBytes ← readBytes archive
   let (listed, catalog, listError) ← f.cli #["ls", "--porcelain"]
   let (rc, _, err) ← f.importText text
-  unless
-    rc == 0 && err.isEmpty && listed == 0 && listError.isEmpty &&
-      f.rowsMatch text catalog ["Build_window", "Build_window-2"] &&
-      (← f.cwdIs "Build_window-2" first) &&
-      (← f.cwdIs "Build_window" second) do
+  let resumed ← f.holds (rc == 0 && err.isEmpty) s!"the resume answered {rc}: {err}"
+  let listedOk ← f.holds (listed == 0 && listError.isEmpty) s!"ls answered {listed}: {listError}"
+  let rows ←
+    f.holds (f.rowsMatch text catalog ["Build_window", "Build_window-2"])
+        s!"ls listed {catalog.quote}"
+  -- a resume that failed started no program to look for
+  unless resumed && listedOk && rows do
+    return false
+  unless (← f.cwdIs "Build_window-2" first) && (← f.cwdIs "Build_window" second) do
     return false
   let firstPid ← f.pid "Build_window-2"
   let secondPid ← f.pid "Build_window"
@@ -1062,6 +1150,58 @@ private def captureImport (f : Fixture) : IO Bool := do
       (repeatedHistory.splitOn "Saved foreground command: ").length == 2 &&
       (← readBytes f.latest) == savedBytes &&
       (← readBytes archive) == archiveBytes
+
+/-- How long the slow `tar` takes to extract a pane's capture (`Fixture.slowTar`), a multiple of
+100 ms: longer than the five seconds the import once waited for it, and inside the import's hang
+bound (`Linger.Import.Shell.commandMs`), so that a slow answer is one a loaded host gives. -/
+private def slowTarMs : Nat := 5500
+
+/-- PATH with a directory first whose `tar` extracts a member, `-xOzf`, after `slowTarMs`, and runs
+the `tar` the suite's PATH finds for the rest, at once. -/
+private def Fixture.slowTar (f : Fixture) : IO String := do
+  let search := (← IO.getEnv "PATH").getD "/usr/bin:/bin"
+  let found ← (search.splitOn ":").findM? fun dir => (System.FilePath.mk dir / "tar").pathExists
+  let some dir := found | throw (IO.userError "no tar on PATH")
+  let bin := f.root / "slow-tar-bin"
+  IO.FS.createDirAll bin
+  IO.FS.writeFile (bin / "tar")
+      (r#"#!/bin/sh
+if [ "$1" = -xOzf ]; then
+"# ++
+        s!"    /bin/sleep {slowTarMs / 1000}.{slowTarMs % 1000 / 100}\nfi\n" ++
+        s!"exec '{System.FilePath.mk dir / "tar"}' \"$@\"\n")
+  Os.Shell.chmod (bin / "tar").toString 0o700
+  let path := ((f.tmuxEnv.find? (·.1 == "PATH")).bind (·.2)).getD search
+  return s!"{bin}:{path}"
+
+/-- A `tar` that extracts a pane's capture after `slowTarMs`, later than the five seconds the import
+once waited for it, changes nothing a resume of the pane reads: its fresh shell, in its directory,
+with its capture in its history. -/
+private def slowCapture (f : Fixture) : IO Bool := do
+  let dir := f.root / "captured dir"
+  IO.FS.createDirAll dir
+  f.writeSave ("window\ttar\t1\t:Tar window\n" ++ paneLine "tar" "1" "0" dir.toString "")
+  discard <| f.archive [("pane-tar:1.0", "slow tar screen\n".toUTF8)]
+  let path ← f.slowTar
+  let start ← Os.Shell.monotonicMs
+  let (rc, _, err) ← f.cli #["resume", "Tar_window"] #[("PATH", some path)]
+  let took := (← Os.Shell.monotonicMs) - start
+  let slow ← f.holds (took ≥ slowTarMs) s!"the resume read the capture in {took} ms"
+  let resumed ← f.holds (rc == 0 && err.isEmpty) s!"the resume answered {rc}: {err}"
+  -- a resume that failed started no program to look for
+  let here ←
+    if resumed then
+      f.cwdIs "Tar_window" dir
+    else
+      pure false
+  let captured ←
+    if here then
+      do
+        let (_, history, _) ← f.cli #["capture", "--history", "Tar_window"]
+        f.holds (has history "slow tar screen") s!"the pane's history was {history.quote}"
+    else
+      pure false
+  return slow && resumed && here && captured
 
 private def emptyCapture (f : Fixture) : IO Bool := do
   let text :=
@@ -1334,9 +1474,15 @@ def runWith (binary : String) : IO UInt32 := do
         ("a conventional directory with no last lists no pane, without scanning history", fun f =>
           missingDiscovery f false),
         ("tmux discovery times out, and the listing still lists the sessions", discoveryTimeout),
+        ("ls lists a save's panes when tmux answers its query slowly", slowListing),
+        ("a resume of a saved pane runs it in its directory when tmux answers its query slowly",
+          slowResume),
+        ("an attach of a saved pane attaches to it in its directory when tmux answers its query slowly",
+          slowAttach),
         ("resume keeps independent pane contents, layout, metadata and fresh shells; a second resume preserves them",
           captureImport),
         ("empty captures remain distinct from missing pane captures", emptyCapture),
+        ("a resume of a captured pane reads its capture when tar extracts it slowly", slowCapture),
         ("bounded command stdout overflow drains the pipe and releases ownership", fun f =>
           boundedCommand f false),
         ("bounded command stderr overflow drains the pipe and releases ownership", fun f =>
