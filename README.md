@@ -262,6 +262,11 @@ as `ls NAME --porcelain` reports in `build`, or reports no build, and can hand i
 a daemon that refuses keeps running, and the attach says why on one line before it attaches. A
 read-only attach, `ls`, the chooser and `capture` never upgrade.
 
+Before a daemon replaces its image, it writes the session down for the new binary and asks that
+binary whether it takes it, by the binary's own reading of what was written; on anything but a
+yes within ten seconds it removes what it wrote, keeps running and says why. A linger that
+predates the question never answers yes, so no session moves onto one.
+
 ## Names
 
 `linger rename old new` gives a session a new name; its program, terminal, clients, waiters and

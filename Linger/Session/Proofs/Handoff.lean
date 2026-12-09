@@ -10,10 +10,10 @@ public import Linger.Session.CoreSpec
 /-! # The handoff round trip
 
 The headlines `handoff_carries`, `handoff_versioned` and `upgrade_probes` (`Challenge.lean`,
-part 7) rest on `decode_encode`, `encode_header`, `decode_unknown` and `proceeds_iff` below. Each
-field codec inverts its writer whatever follows it (`RT`), as the checkpoint's do; the terminal's
-inverts its writer for a terminal a live session can hold whose parser is quiet, since the
-checkpoint codec it goes through forgets a partial sequence.
+part 7) rest on `decode_encode`, `encode_header`, `decode_unknown`, `takes_eq` and `proceeds_iff`
+below. Each field codec inverts its writer whatever follows it (`RT`), as the checkpoint's do;
+the terminal's inverts its writer for a terminal a live session can hold whose parser is quiet,
+since the checkpoint codec it goes through forgets a partial sequence.
 
 What a new image takes is `load`: `decode`, then a refusal of a session no daemon hands over
 (`valid`), whose checks are twins of the invariants every state a daemon runs keeps
@@ -332,13 +332,25 @@ theorem decode_unknown (v : Nat) (rest : List UInt8) (unknown : v ∉ formats) (
 theorem fds_kept (w : World) : ∀ fd ∈ w.fds, fd ∈ kept w := fun _ h => by
   simpa [kept, World.fds] using h
 
+/-- No image loads an empty handoff: it begins with no format. -/
+theorem load_nil : load [] = none := rfl
+
 end Linger.Session.Handoff
 
 namespace Linger.Session.Upgrade
 
-/-- A daemon hands its session over exactly when the probe named the format it writes. -/
-theorem proceeds_iff (reported : Option (List Nat)) :
-    proceeds reported = true ↔ ∃ formats, reported = some formats ∧ Handoff.version ∈ formats := by
-  cases reported <;> simp [proceeds]
+/-- A binary answers that it takes a handoff exactly when its own load resumes a session from it. -/
+theorem takes_eq (bytes : List UInt8) : takes bytes = (Handoff.load bytes).isSome := rfl
+
+/-- A daemon hands its session over exactly when the probe named the format it writes and the
+binary, asked about the handoff written for it, answered that it takes it. -/
+theorem proceeds_iff (reported : Option (List Nat)) (taken : Option Bool) :
+    proceeds reported taken = true ↔
+      (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧ taken = some true := by
+  cases reported <;> cases taken <;> simp [proceeds]
+
+/-- A daemon reads the answer a binary printed as the binary gave it. -/
+theorem readTakes_takesLine (took : Bool) : readTakes (takesLine took) = some took := by
+  cases took <;> simp [readTakes, takesLine]
 
 end Linger.Session.Upgrade

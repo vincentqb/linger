@@ -16,8 +16,10 @@ the client attached across the upgrade receives every line once, in order, from 
 parent on the same terminal; a waiter keeps waiting and hears the real ending; keystrokes reach
 a program after it as before. The upgrade's target is a second copy of the built binary, so
 the daemon's image is seen to change. A target that names no format this version writes,
-cannot be run, or fails leaves the daemon serving, as it was (`upgrade_probes`), and a daemon
-whose `info` names no handoff format is reported as started by an older linger, never asked.
+cannot be run, or fails leaves the daemon serving, as it was (`upgrade_probes`), as does one that
+names it but, asked before the exec whether it takes the handoff written for it, does not answer
+yes, though the suite's would end the program if it ran; and a daemon whose `info` names no
+handoff format is reported as started by an older linger, never asked.
 
 A writable attach by a binary of a higher build hands the daemon over to that binary first
 (`attach_upgrades`). The suite makes a binary of build 0 by rewriting the digits of the built
@@ -337,6 +339,34 @@ def run : IO UInt32 :=
           imageAfter.all (· == next))
         s!"a target that names no format this one writes, fails or cannot be run is refused, \
           and the daemon serves on as it was ({refusals})"
+    -- a target that names this format but does not take the handoff written for it, or does not
+    -- know the question, as an older linger does not, is refused before the exec: run as the
+    -- upgraded image, each would end the program
+    let takeless (answer : String) : String :=
+      "#!/bin/sh\ncase \" $* \" in\n" ++ s!"*' __handoff-takes '*) {answer} ;;\n" ++
+        "*' __upgraded '*) for a; do pid=$a; done; kill -9 \"$pid\" ;;\n" ++
+        s!"*) exec '{next}' \"$@\" ;;\nesac\n"
+    let declines := s!"{e.dir}/declines"
+    IO.FS.writeFile declines (takeless "echo no")
+    let unasked := s!"{e.dir}/unasked"
+    IO.FS.writeFile unasked (takeless "echo 'linger: unknown command' >&2; exit 2")
+    let mut declined : List (Option String) := []
+    for script in [declines, unasked] do
+      discard <| IO.Process.output { cmd := "chmod", args := #["+x", script] }
+      declined := declined ++ [← askUpgrade socket script]
+    let since := (ticks (String.fromUTF8? (← seen.get) |>.getD "")).getLast?.map (·.1)
+    let running ←
+      client.awaitText seen (ms := hangMs) fun b =>
+          (ticks (String.fromUTF8? b |>.getD "")).any (·.1 ≥ (since.getD 0) + 5)
+    expect
+        (declined.all (·.any (fun why => has why "take" && has why "keeps running")) && running &&
+          consecutive ((ticks (String.fromUTF8? (← seen.get) |>.getD "")).map (·.1)) &&
+          (← e.info "u" "pid") == pidBefore &&
+          (← e.daemonPid "u") == daemonBefore &&
+          (← imageOf (daemonBefore.getD 0)).all (· == next) &&
+          !(← System.FilePath.pathExists s!"{e.dir}/logs/u.handoff"))
+        s!"a target that names this format but does not answer that it takes the handoff is \
+          refused before the exec, its handoff removed, and the program runs on ({declined})"
     -- a daemon an older linger started is never asked: it listens before `upgrade` runs, and
     -- answers every connection, the attached client's looks among them
     let oldSocket := s!"{e.dir}/old.sock"

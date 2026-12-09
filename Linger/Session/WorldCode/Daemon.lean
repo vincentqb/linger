@@ -992,15 +992,13 @@ private def refuse (rt : Rt) (id : Nat) (why : String) : IO Rt := do
 /-- How long a probe of the binary an upgrade names may take to answer. -/
 def probeMs : Nat := 10000
 
-/-- The handoff formats the binary at `exe` reads, as it prints them when run as
-`exe __handoff-formats` (`Upgrade.readFormats`) within `probeMs`, or why it named none: it cannot
-be run, it did not answer in time, which ends it, it failed, or it printed no list of formats. -/
-private def probe (exe : String) : IO (Except String (List Nat)) := do
+/-- What the binary at `exe`, run with `args` and no input, printed, when it ended with status 0
+within `probeMs`, or why it gave no answer: it cannot be run, it did not answer in time, which
+ends it, or it failed. -/
+private def probe (exe : String) (args : Array String) : IO (Except String String) := do
   let child ←
     try
-      IO.Process.spawn
-          { cmd := exe, args := #["__handoff-formats"], stdin := .null, stdout := .piped,
-            stderr := .null }
+      IO.Process.spawn { cmd := exe, args, stdin := .null, stdout := .piped, stderr := .null }
     catch err =>
       return .error s!"cannot be run: {err}"
   let printed ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
@@ -1026,11 +1024,16 @@ private def probe (exe : String) : IO (Except String (List Nat)) := do
     | .error _ => ""
   if code != 0 then
     return .error s!"answered with status {code}"
-  match Linger.Session.Upgrade.readFormats text with
-  | some formats =>
-    return .ok formats
-  | none =>
-    return .error "names no handoff format"
+  return .ok text
+
+/-- Why the binary an upgrade names does not get the session, asked whether it takes the handoff
+written for it: its answer `asked`, which the daemon read as `taken`, was no, was neither yes nor
+no, or was none. -/
+private def untaken (asked : Except String String) (taken : Option Bool) : String :=
+  match asked, taken with
+  | .error why, _ => s!"{why} when asked whether it takes the session's handoff"
+  | .ok _, some false => "does not take the session's handoff"
+  | .ok _, _ => "answers neither yes nor no whether it takes the session's handoff"
 
 /-- Every byte the daemon still owes connection `c`, in order and framed as it would send them:
 its backlog, the rest of its repaint, then what follows the repaint. -/
@@ -1068,10 +1071,14 @@ private def upgradeBlocked (rt : Rt) : Option String :=
 
 /-- Replace this daemon's image with the binary at `exe`, which carries the session over, for
 connection `asker`, as `Effect.upgrade` asks. The binary must name the handoff format this one
-writes when probed (`Upgrade.proceeds`). The daemon then waits for its saves and its record
-write, saves its checkpoint, which a new image that cannot take the handoff leaves to resume,
-writes the handoff (`Handoff.encode`) and execs the binary as `__upgraded id handoff pid`,
-keeping its listener, its pty, its signal pipe, its locks and every connection open
+writes when run as `__handoff-formats` (`Upgrade.readFormats`). The daemon then waits for its
+saves and its record write, saves its checkpoint, which a new image that still cannot take the
+handoff leaves to resume, and writes the handoff (`Handoff.encode`). It then asks the binary, run
+as `__handoff-takes handoff`, whether it takes the handoff, which the binary judges by its own
+load (`Upgrade.takes`): the very bytes it would resume from, since the daemon steps nothing
+before the exec. On any answer but yes within `probeMs` it removes the handoff and keeps its
+image (`Upgrade.proceeds`); on a yes it execs the binary as `__upgraded id handoff pid`, keeping
+its listener, its pty, its signal pipe, its locks and every connection open
 (`Os.Shell.execImage`). It closes nothing first. It returns only when it does not replace its
 image, with why, and the daemon carries on from the state it kept. -/
 private def upgradeTo (id : String) (login : Bool) (rt : Rt) (asker : Nat) (exe : List UInt8) :
@@ -1086,12 +1093,17 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt) (asker : Nat) (exe 
     (rt.signals,
       rt.signalWrite) | return (rt, "the daemon hears its program's end on a timer, and cannot hand that over")
   let formats ←
-    match ← probe exe with
+    match ← probe exe #["__handoff-formats"] with
     | .error why =>
       return (rt, s!"{exe} {why}, so the session keeps running")
-    | .ok formats =>
-      pure formats
-  unless Linger.Session.Upgrade.proceeds (some formats) do
+    | .ok text =>
+      match Linger.Session.Upgrade.readFormats text with
+      | some formats =>
+        pure formats
+      | none =>
+        return (rt, s!"{exe} names no handoff format, so the session keeps running")
+  -- the first refusal, which spares the saves and the handoff
+  unless formats.contains Linger.Session.Handoff.version do
     let why :=
       s!"{exe} reads handoff formats {formats}, not format {Linger.Session.Handoff.version}, so \
         the session keeps running"
@@ -1114,6 +1126,14 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt) (asker : Nat) (exe 
     IO.FS.writeBinFile path (ByteArray.mk (Linger.Session.Handoff.encode rt.st world).toArray)
   catch err =>
     return (rt, s!"writing the handoff failed: {err}, so the session keeps running")
+  let asked ← probe exe #["__handoff-takes", path]
+  let taken := asked.toOption.bind Linger.Session.Upgrade.readTakes
+  unless Linger.Session.Upgrade.proceeds (some formats) taken do
+    try
+      IO.FS.removeFile path
+    catch _ =>
+      pure ()
+    return (rt, s!"{exe} {untaken asked taken}, so the session keeps running")
   -- the exec keeps every descriptor the handoff names (`upgrade_keeps`)
   let keep := ((Linger.Session.Handoff.kept world).map UInt32.ofNat).toArray
   try

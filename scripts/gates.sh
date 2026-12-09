@@ -1704,6 +1704,24 @@ code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]Linger[.]Session
   || fail "an upgraded image takes its handoff other than through Handoff.load"
 ! code_grep '(^|[^[:alnum:]_])Handoff[.]decode([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' \
   || fail "a program module decodes a handoff itself: take it through Handoff.load, which refuses a session no daemon hands over"
+# A daemon replaces its image only with a binary that takes the handoff written for it
+# (`upgrade_probes`): `upgradeTo` writes the handoff, runs the binary as `__handoff-takes PATH`,
+# decides by `Upgrade.proceeds` on both probes' answers and, on any answer but yes, removes the
+# handoff and keeps its image, all before its one exec; the route answers by the binary's own load
+# (`Upgrade.takes`). Linger.Session.Suites.Upgrade refuses a target that declines and one that
+# does not know the question.
+for tie in \
+  'IO[.]FS[.]writeBinFile path [(]ByteArray[.]mk [(]Linger[.]Session[.]Handoff[.]encode rt[.]st world[)][.]toArray[)] catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]Upgrade[.]readTakes unless Linger[.]Session[.]Upgrade[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]Handoff[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
+  printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+    || fail "a daemon execs a new image before that binary takes the handoff written for it: $tie"
+done
+[ "$(code_count '(^|[^[:alnum:]_])execImage([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*')" -eq 1 ] \
+  || fail "a program module execs an image other than where an upgrade asks the binary first"
+for tie in \
+  '[|] [[]"__handoff-takes", path[]] => let bytes := [(]← IO[.]FS[.]readBinFile path[)][.]toList IO[.]print [(]Linger[.]Session[.]Upgrade[.]takesLine [(]Linger[.]Session[.]Upgrade[.]takes bytes[)][)] return [.]done'; do
+  printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+    || fail "a binary answers whether it takes a handoff other than by its own load: $tie"
+done
 # A request's answer is true (`start_answer_true`). The command makes the request's ticket before
 # it begins the daemon. The daemon takes it once, before its first report and at the commit point
 # just before its socket listens, and starts nothing when the command took it (`Start.proceeds`);
@@ -2334,7 +2352,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     10 ms; the loop, until an event or a deadline; the final drain, at most drainTimeoutMs
 #     (3 s); stopping a program, in 10 ms steps for at most 2 s, and the rest of its session, in
 #     50 ms steps for at most 2 s; a held startup claim, every 10 ms for at most claimWaitMs (1 s);
-#     the probe of the binary an upgrade names, every 10 ms for at most probeMs (10 s).
+#     each probe of the binary an upgrade names, whether it reads the handoff's format and whether
+#     it takes the handoff, every 10 ms for at most probeMs (10 s).
 #   Session/WorldCode/Inventory: an info reply, until the request's deadline, then reads of what
 #     waits, at most the reply's cap and a frame more: replySilenceMs (10 s) for the one an attach
 #     asks for its daemon's protocol level.

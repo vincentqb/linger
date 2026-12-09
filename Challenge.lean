@@ -313,7 +313,9 @@ def Linger.Session.Handoff.load : List UInt8 → Option (State × Handoff.World)
 
 def Linger.Session.Handoff.kept : Handoff.World → List Nat := sorry
 
-def Linger.Session.Upgrade.proceeds : Option (List Nat) → Bool := sorry
+def Linger.Session.Upgrade.takes : List UInt8 → Bool := sorry
+
+def Linger.Session.Upgrade.proceeds : Option (List Nat) → Option Bool → Bool := sorry
 
 def Linger.Session.Start.plan : (live saved : Bool) → Start.Plan := sorry
 
@@ -3692,16 +3694,37 @@ theorem handoff_versioned_rejects_unread :
               none) := by
   sorry
 
-theorem upgrade_probes (reported : Option (List Nat)) :
-    Upgrade.proceeds reported = true ↔
-      ∃ formats, reported = some formats ∧ Handoff.version ∈ formats := by
+theorem upgrade_probes (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool) :
+    Upgrade.takes bytes = (Handoff.load bytes).isSome ∧
+      (Upgrade.proceeds reported taken = true ↔
+        (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧ taken = some true) := by
   sorry
 
 @[kills upgrade_probes]
 theorem upgrade_probes_rejects_unprobed :
-    ¬∀ (reported : Option (List Nat)),
-        (fun (_ : Option (List Nat)) => true) reported = true ↔
-          ∃ formats, reported = some formats ∧ Handoff.version ∈ formats := by
+    ¬∀ (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool),
+        Upgrade.takes bytes = (Handoff.load bytes).isSome ∧
+          ((fun (_ : Option (List Nat)) (_ : Option Bool) => true) reported taken = true ↔
+            (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧
+              taken = some true) := by
+  sorry
+
+@[kills upgrade_probes]
+theorem upgrade_probes_rejects_unasked :
+    ¬∀ (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool),
+        Upgrade.takes bytes = (Handoff.load bytes).isSome ∧
+          (Upgrade.skipsTake Upgrade.proceeds reported taken = true ↔
+            (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧
+              taken = some true) := by
+  sorry
+
+@[kills upgrade_probes]
+theorem upgrade_probes_rejects_credulous :
+    ¬∀ (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool),
+        Upgrade.takesAll bytes = (Handoff.load bytes).isSome ∧
+          (Upgrade.proceeds reported taken = true ↔
+            (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧
+              taken = some true) := by
   sorry
 
 theorem attach_upgrades (mode : Mode) (b : Nat) (info : List (String × String)) (took : Bool) :

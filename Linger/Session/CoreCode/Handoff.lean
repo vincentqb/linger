@@ -19,10 +19,12 @@ rebuilt. The terminal goes through the checkpoint codec, which keeps every field
 keeps but its partial parser state, so a daemon hands its session over only while its parser is
 quiet (`Vt.quiet`); every other field is written here, and the round trip is exact
 (`decode_encode`). A handoff begins with its format (`Handoff.header`): a binary decodes the
-formats it lists (`Handoff.formats`) and refuses any other (`decode_unknown`), and a daemon hands
-its session only to a binary whose probe lists the format it writes (`Upgrade.proceeds`). The new
-image resumes only from a session a daemon hands over (`load`): one within the bounds every state
-keeps, unended, quiescent, and holding its connections as a boot's trace holds them. -/
+formats it lists (`Handoff.formats`) and refuses any other (`decode_unknown`). The new image
+resumes only from a session a daemon hands over (`load`): one within the bounds every state
+keeps, unended, quiescent, and holding its connections as a boot's trace holds them. A daemon
+hands its session only to a binary whose probe lists the format it writes and which, asked about
+the handoff written for it, answers that it takes it, its own `load` resuming a session from it
+(`Upgrade.takes`, `Upgrade.proceeds`). -/
 
 namespace Linger.Session.Handoff
 
@@ -398,10 +400,16 @@ end Linger.Session.Handoff
 
 namespace Linger.Session.Upgrade
 
-/-- Whether a daemon hands its session to a binary whose probe reported `reported`, the formats
-it reads, `none` when it gave no such answer: exactly when it reads the format this version
-writes (`proceeds_iff`). -/
-def proceeds (reported : Option (List Nat)) : Bool := reported.any (·.contains Handoff.version)
+/-- Whether this binary takes the handoff `bytes` over: whether its load resumes a session from
+them (`Handoff.load`), as it answers a daemon that asks it before the exec (`takesLine`). -/
+def takes (bytes : List UInt8) : Bool := (Handoff.load bytes).isSome
+
+/-- Whether a daemon hands its session to a binary whose probes answered `reported`, the formats
+it reads, and `taken`, whether it takes the handoff written for it, each `none` when it gave no
+such answer: exactly when it reads the format this version writes and answered that it takes the
+handoff (`proceeds_iff`). -/
+def proceeds (reported : Option (List Nat)) (taken : Option Bool) : Bool :=
+  reported.any (·.contains Handoff.version) && taken == some true
 
 /-- What a binary's probe prints: the formats it reads, in order, separated by spaces. -/
 def formatsText : String := " ".intercalate (Handoff.formats.map toString)
@@ -411,5 +419,15 @@ or another word. -/
 def readFormats (text : String) : Option (List Nat) :=
   let words := (text.split Char.isWhitespace).toStringList.filter (!·.isEmpty)
   if words.isEmpty then none else words.mapM String.toNat?
+
+/-- What a binary asked whether it takes a handoff prints for its answer `took`: the line `yes`
+or the line `no`. -/
+def takesLine (took : Bool) : String := if took then "yes\n" else "no\n"
+
+/-- The answer a binary asked whether it takes a handoff printed: `some true` for exactly the line
+`yes`, `some false` for exactly the line `no`, and `none` for any other text
+(`readTakes_takesLine`). -/
+def readTakes (text : String) : Option Bool :=
+  if text = takesLine true then some true else if text = takesLine false then some false else none
 
 end Linger.Session.Upgrade

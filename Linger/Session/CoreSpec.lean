@@ -2074,6 +2074,23 @@ def header (v : Nat) : List UInt8 := magic ++ [UInt8.ofNat v]
 
 end Linger.Session.Handoff
 
+namespace Linger.Session.Upgrade
+
+/-- A wrong answer to whether a binary takes a handoff: yes to any bytes, those no image loads
+included. The headline that the take probe answers by the binary's own load is shown to reject
+it. -/
+@[expose]
+def takesAll (_ : List UInt8) : Bool := true
+
+/-- A wrong decision: `proceeds` as though the binary had answered that it takes the handoff,
+whatever it answered, so it hands the session over on the formats alone. The headline that an
+upgrade proceeds only on both probes' yes is shown to reject it. -/
+@[expose]
+def skipsTake (proceeds : Option (List Nat) → Option Bool → Bool) (reported : Option (List Nat))
+    (_ : Option Bool) : Bool := proceeds reported (some true)
+
+end Linger.Session.Upgrade
+
 /-! ## The daemon's byte queues
 
 A queue starts empty and moves only through the given operations, so each predicate covers

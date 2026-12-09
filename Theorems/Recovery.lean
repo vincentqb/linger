@@ -164,18 +164,43 @@ theorem handoff_versioned_rejects_unread :
   rw [dropped, whole, Handoff.decode_encode _ _ (.init 1 1) init_quiet] at refused
   cases refused
 
-theorem upgrade_probes (reported : Option (List Nat)) :
-    Upgrade.proceeds reported = true ↔
-      ∃ formats, reported = some formats ∧ Handoff.version ∈ formats :=
-  Upgrade.proceeds_iff reported
+theorem upgrade_probes (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool) :
+    Upgrade.takes bytes = (Handoff.load bytes).isSome ∧
+      (Upgrade.proceeds reported taken = true ↔
+        (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧ taken = some true) :=
+  ⟨Upgrade.takes_eq bytes, Upgrade.proceeds_iff reported taken⟩
 
 theorem upgrade_probes_rejects_unprobed :
-    ¬∀ (reported : Option (List Nat)),
-        (fun (_ : Option (List Nat)) => true) reported = true ↔
-          ∃ formats, reported = some formats ∧ Handoff.version ∈ formats := by
+    ¬∀ (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool),
+        Upgrade.takes bytes = (Handoff.load bytes).isSome ∧
+          ((fun (_ : Option (List Nat)) (_ : Option Bool) => true) reported taken = true ↔
+            (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧
+              taken = some true) := by
   intro h
-  obtain ⟨_, none_some, _⟩ := (h none).1 rfl
+  obtain ⟨⟨_, none_some, _⟩, _⟩ := (h [] none none).2.1 rfl
   cases none_some
+
+theorem upgrade_probes_rejects_unasked :
+    ¬∀ (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool),
+        Upgrade.takes bytes = (Handoff.load bytes).isSome ∧
+          (Upgrade.skipsTake Upgrade.proceeds reported taken = true ↔
+            (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧
+              taken = some true) := by
+  intro h
+  have formatsAlone : Upgrade.skipsTake Upgrade.proceeds (some [Handoff.version]) none = true :=
+    (Upgrade.proceeds_iff (some [Handoff.version]) (some true)).2 ⟨⟨_, rfl, by simp⟩, rfl⟩
+  obtain ⟨_, none_true⟩ := (h [] (some [Handoff.version]) none).2.1 formatsAlone
+  cases none_true
+
+theorem upgrade_probes_rejects_credulous :
+    ¬∀ (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool),
+        Upgrade.takesAll bytes = (Handoff.load bytes).isSome ∧
+          (Upgrade.proceeds reported taken = true ↔
+            (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧
+              taken = some true) := by
+  intro h
+  have empty := (h [] none none).1
+  simp [Upgrade.takesAll, Handoff.load_nil] at empty
 
 theorem attach_upgrades (mode : Mode) (b : Nat) (info : List (String × String)) (took : Bool) :
     (App.Handover.plan mode b info = .handOver ↔
