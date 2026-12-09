@@ -2193,6 +2193,19 @@ def Responses {σ : Type} (step : σ → Event → σ × List Effect) (s : σ)
               (step acc.1 (.answered (.call ticket) (results ticket).1 (results ticket).2)).2))
       ((step s (.received read)).1, responses (step s (.received read)).2)).2
 
+/-- **The state a connection reaches**: the state it holds after hearing `evs`, in order, from its
+first state `init`, given its transition `step`. -/
+@[expose]
+def reach {σ : Type} (init : σ) (step : σ → Event → σ × List Effect) (evs : List Event) : σ :=
+  evs.foldl (fun s ev => (step s ev).1) init
+
+/-- **The states a connection holds**: `p` holds of every state it reaches from its first state
+`init` (`reach`), whatever it hears, given its transition `step`. `serve` starts in `init` and steps
+each event it hears in turn, so every state it holds is one of these. -/
+@[expose, reducible]
+def Reached {σ : Type} (init : σ) (step : σ → Event → σ × List Effect) (p : σ → Prop) : Prop :=
+  ∀ evs, p (reach init step evs)
+
 /-- What `serve` can do, as `initialize`'s result says: the methods it answers and the
 notifications it may send. -/
 structure Abilities where
@@ -2427,6 +2440,59 @@ def Negotiated {σ : Type} (reader : FromValue Method) (init : σ) (phase : σ �
         (watching s id).isSome →
         ev = .received (.ok (request other "sessions/unsubscribe" (Subscription.json ⟨id⟩))) →
         watching (step s ev).1 id = none
+
+/-- **`serve` speaks JSON-RPC 2.0**, given how it reads a method's call and a line, JSON's reader
+of any spelling, nested at most a depth deep, its first state, how its states read as a phase, a
+subscription and watches, its transition, its results, linger's version and this binary's build:
+it reads methods lawfully (`ExactJSON.LawfulValue`); it reads a line's JSON text in any spelling,
+nested at most `Listing.depth` deep; and at every state it holds (`Reached`), a line that holds no
+call it reads gets the response JSON-RPC gives it (`respondIn`) and changes nothing; a line that
+opens no subscription gets, once the requests it performs answered, one at a time in any order, the
+response JSON-RPC gives it with an answer for each of its calls, the results of those requests
+among them, in order; it negotiates before it acts and notifies only subscriptions open
+(`Negotiated`); and before its handshake, `initialize`, a request of its own with a version it
+speaks and a clean client name, gets the welcome that names that version, linger's version and
+this build. -/
+@[expose, reducible]
+def IsJsonRpc {σ : Type} (reader : FromValue Method)
+    (readLine : ByteArray → Except ExactJSON.ReadError Value)
+    (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value) (init : σ) (phase : σ → Phase)
+    (subscription : σ → Option Id) (watching : σ → Id → Option Watch)
+    (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value)
+    (versionNumber : String) (build : Nat) : Prop :=
+  @ExactJSON.LawfulValue Method ⟨Method.json⟩ reader ∧
+    readLine = valueRead Linger.Display.Listing.depth ∧
+    Reached init step
+      (fun s =>
+        ∀ read,
+          Calls reader read = [] →
+            step s (.received read) = (s, (respondIn reader read []).toList.map Effect.respond)) ∧
+    Reached init step
+      (fun s =>
+        ∀ read (results : Nat → Api.Found × Shows) (order : List Nat),
+          (∀ id method request input client,
+              Effect.perform (.stream id) method request input client ∉
+                (step s (.received read)).2) →
+            order.Perm (tickets (step s (.received read)).2) →
+            ∃ answers : List (Except ExactJSON.RPC.Error Value),
+              answers.length = (Calls reader read).length ∧
+                ((tickets (step s (.received read)).2).map fun ticket =>
+                      (.ok (result (results ticket).1 (results ticket).2) :
+                        Except ExactJSON.RPC.Error Value)).Sublist
+                  answers ∧
+                Responses step s read results order = (respondIn reader read answers).toList) ∧
+    Reached init step
+      (fun s => ∀ ev, Negotiated reader init phase subscription watching step s ev) ∧
+    Reached init step
+      (fun s =>
+        ∀ id (asked : Initialize),
+          phase s = .fresh →
+            asked.protocolVersion ∈ versions →
+            ClientName asked.clientInfo.name →
+            (step s (.received (.ok (request id "initialize" asked.json)))).2 =
+              [.respond
+                  (ExactJSON.RPC.response id
+                    (.ok (welcome asked.protocolVersion versionNumber build)))])
 
 /-- **A screen's table is exact**, of the connection whose states read as `watching`, whose
 transition is `step`, whose results are `result` and whose updates are `changes`, at `s` for the

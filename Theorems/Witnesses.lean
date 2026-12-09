@@ -1,7 +1,6 @@
 module
 
 public import Linger.App.CoreCode.Serve
-public import Linger.App.CoreCode.Codec
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Claim
@@ -110,38 +109,6 @@ theorem input_unrecorded_applies :
       ∀ (ev : Session.Event), ev ∈ evs → Session.Framed Session.Wire.encode ev),
       Session.Typed Session.Wire.encode evs evs' :=
   ⟨.boot (Vt.Vt.init 1 1) [] [], [], [], by simp, .nil⟩
-
-theorem serve_refuses_unread_applies :
-    ∃ (_ : App.Serve.State) (read : Except ExactJSON.ReadError ExactJSON.Value),
-      App.Serve.Calls App.Serve.Method.reader read = [] :=
-  -- a line that is no JSON text holds no call
-  ⟨App.Serve.State.init, .error ⟨0, "x"⟩, App.Serve.Calls_error _ _⟩
-
-theorem serve_responds_applies :
-    ∃ (s : App.Serve.State) (read : Except ExactJSON.ReadError ExactJSON.Value) (_ :
-      Nat → App.Api.Found × App.Serve.Shows) (order : List Nat) (_ :
-      ∀ (id : App.Serve.Id) (method : String) (request : App.Api.Request) (input : List UInt8)
-        (client : String),
-        App.Serve.Effect.perform (.stream id) method request input client ∉
-          (App.Serve.step s (.received read)).2),
-      order.Perm (App.Serve.tickets (App.Serve.step s (.received read)).2) := by
-  -- a line that is no JSON text performs nothing
-  have stepped := App.Serve.refuses_unread App.Serve.State.init (.error ⟨0, "x"⟩) rfl
-  rw [App.Serve.respondIn_error] at stepped
-  refine ⟨App.Serve.State.init, .error ⟨0, "x"⟩, fun _ => (.done, {}), [], ?_, ?_⟩
-  · intro id method request input client held
-    rw [stepped] at held
-    simp at held
-  · rw [stepped]
-    simp [App.Serve.tickets]
-
-theorem version_one_source_applies :
-    ∃ (s : App.Serve.State) (_ : App.Serve.Id) (_ : App.Serve.Initialize),
-      s.phase = App.Serve.Phase.fresh :=
-  ⟨App.Serve.State.init, .integer 1,
-    { capabilities? := none, clientInfo := { name := "leanvim", version? := none },
-      protocolVersion := "1" },
-    rfl⟩
 
 theorem history_log_exact_applies :
     ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : App.Serve.Log App.Serve.Line)

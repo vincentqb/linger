@@ -19,6 +19,7 @@ public import Terminal.CoreCode.Render
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Cli
+import all Linger.App.Proofs.JsonRpc
 import all Linger.App.Proofs.Capture
 import all Linger.App.Proofs.Commands
 import all Linger.App.Proofs.Entry
@@ -209,16 +210,16 @@ theorem serve_renders_api_rejects_outside :
   have := (h (.kill ⟨"x"⟩) .serve [] .missing {}).2.2
   simp [App.Serve.Result.json, App.Serve.answerName, App.Api.answer, App.Api.Found.answer] at this
 
-theorem methods_read :
-    @ExactJSON.LawfulValue App.Serve.Method ⟨App.Serve.Method.json⟩ App.Serve.Method.reader :=
-  App.Serve.Method.reader_lawful
+theorem serve_is_jsonrpc :
+    App.Serve.IsJsonRpc App.Serve.Method.reader App.Serve.readLine ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching App.Serve.step App.Serve.result Terminal.Mediation.versionNumber Session.Build.number :=
+  App.Serve.is_jsonrpc_holds
 
-theorem methods_read_rejects_crossed :
-    ¬@ExactJSON.LawfulValue App.Serve.Method ⟨App.Serve.Method.json⟩
-        (App.Serve.Method.crossed App.Serve.Method.reader) := by
-  intro lawful
+theorem serve_is_jsonrpc_rejects_crossed :
+    ¬App.Serve.IsJsonRpc (App.Serve.Method.crossed App.Serve.Method.reader) App.Serve.readLine ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching App.Serve.step App.Serve.result Terminal.Mediation.versionNumber Session.Build.number := by
+  intro h
   -- a reader that crosses `session/detach x` to `session/kill x` does not read detach's object as
   -- detach
+  have lawful := h.1
   have own :=
     (lawful.fromValue_iff (.«session/detach» (some "x") none)
           (App.Serve.Method.json (.«session/detach» (some "x") none))).mpr
@@ -243,79 +244,27 @@ theorem methods_read_rejects_crossed :
   rw [crossed] at own
   cases own
 
-theorem serve_reads_any_spelling (bytes : ByteArray) :
-    App.Serve.readLine bytes = ExactJSON.Value.read Listing.depth bytes :=
-  App.Serve.readLine_eq bytes
-
-theorem serve_reads_any_spelling_rejects_strict :
-    ¬∀ (bytes : ByteArray),
-        (fun (bytes : ByteArray) => ExactJSON.Value.readCanonical Listing.depth bytes) bytes =
-          ExactJSON.Value.read Listing.depth bytes := by
+theorem serve_is_jsonrpc_rejects_strict :
+    ¬App.Serve.IsJsonRpc App.Serve.Method.reader (fun (bytes : ByteArray) => ExactJSON.Value.readCanonical Listing.depth bytes) ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching App.Serve.step App.Serve.result Terminal.Mediation.versionNumber Session.Build.number := by
   intro h
   -- ` 1`, a space before the integer 1, is JSON that is not canonical: a strict reader refuses it
-  have spelled := h " 1".toUTF8
-  dsimp only at spelled
+  have spelled := congrFun h.2.1 " 1".toUTF8
   have strict := App.Serve.readCanonical_spaced_one
   rw [spelled, App.Serve.read_spaced_one] at strict
   cases strict
 
-theorem serve_refuses_unread (s : App.Serve.State)
-    (read : Except ExactJSON.ReadError ExactJSON.Value)
-    (none : App.Serve.Calls App.Serve.Method.reader read = []) :
-    App.Serve.step s (.received read) =
-      (s,
-        (App.Serve.respondIn App.Serve.Method.reader read []).toList.map
-          App.Serve.Effect.respond) := App.Serve.refuses_unread s read none
-
-theorem serve_refuses_unread_rejects_dataless :
-    ¬∀ (s : App.Serve.State) (read : Except ExactJSON.ReadError ExactJSON.Value),
-        App.Serve.Calls App.Serve.Method.reader read = [] →
-          App.Serve.dataless App.Serve.step s (.received read) =
-            (s,
-              (App.Serve.respondIn App.Serve.Method.reader read []).toList.map
-                App.Serve.Effect.respond) := by
+theorem serve_is_jsonrpc_rejects_dataless :
+    ¬App.Serve.IsJsonRpc App.Serve.Method.reader App.Serve.readLine ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.dataless App.Serve.step) App.Serve.result Terminal.Mediation.versionNumber Session.Build.number := by
   intro h
   -- a text that is no JSON gets the parse error with its data, where reading stopped and why
-  have := h App.Serve.State.init (.error ⟨0, "x"⟩) (App.Serve.Calls_error _ _)
+  have := h.2.2.1 [] (.error ⟨0, "x"⟩) (App.Serve.Calls_error _ _)
+  simp only [App.Serve.reach, List.foldl_nil] at this
   rw [App.Serve.respondIn_error] at this
   simp [App.Serve.dataless, ExactJSON.RPC.response, ExactJSON.RPC.Error.value,
     ExactJSON.RPC.parseError] at this
 
-theorem serve_responds (s : App.Serve.State) (read : Except ExactJSON.ReadError ExactJSON.Value)
-    (results : Nat → App.Api.Found × App.Serve.Shows) (order : List Nat)
-    (asks :
-      ∀ (id : App.Serve.Id) (method : String) (request : App.Api.Request) (input : List UInt8)
-        (client : String),
-        App.Serve.Effect.perform (.stream id) method request input client ∉
-          (App.Serve.step s (.received read)).2)
-    (answering : order.Perm (App.Serve.tickets (App.Serve.step s (.received read)).2)) :
-    ∃ answers : List (Except ExactJSON.RPC.Error ExactJSON.Value),
-      answers.length = (App.Serve.Calls App.Serve.Method.reader read).length ∧
-        ((App.Serve.tickets (App.Serve.step s (.received read)).2).map fun ticket =>
-              (.ok (App.Serve.result (results ticket).1 (results ticket).2) :
-                Except ExactJSON.RPC.Error ExactJSON.Value)).Sublist
-          answers ∧
-        App.Serve.Responses App.Serve.step s read results order =
-          (App.Serve.respondIn App.Serve.Method.reader read answers).toList :=
-  App.Serve.responds s read results order asks answering
-
-theorem serve_responds_rejects_one_by_one :
-    ¬∀ (s : App.Serve.State) (read : Except ExactJSON.ReadError ExactJSON.Value)
-        (results : Nat → App.Api.Found × App.Serve.Shows) (order : List Nat),
-        (∀ (id : App.Serve.Id) (method : String) (request : App.Api.Request) (input : List UInt8)
-            (client : String),
-            App.Serve.Effect.perform (.stream id) method request input client ∉
-              (App.Serve.oneByOne App.Serve.step s (.received read)).2) →
-          order.Perm (App.Serve.tickets (App.Serve.oneByOne App.Serve.step s (.received read)).2) →
-          ∃ answers : List (Except ExactJSON.RPC.Error ExactJSON.Value),
-            answers.length = (App.Serve.Calls App.Serve.Method.reader read).length ∧
-              ((App.Serve.tickets (App.Serve.oneByOne App.Serve.step s (.received read)).2).map
-                    fun ticket =>
-                    (.ok (App.Serve.result (results ticket).1 (results ticket).2) :
-                      Except ExactJSON.RPC.Error ExactJSON.Value)).Sublist
-                answers ∧
-              App.Serve.Responses (App.Serve.oneByOne App.Serve.step) s read results order =
-                (App.Serve.respondIn App.Serve.Method.reader read answers).toList := by
+theorem serve_is_jsonrpc_rejects_one_by_one :
+    ¬App.Serve.IsJsonRpc App.Serve.Method.reader App.Serve.readLine ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.oneByOne App.Serve.step) App.Serve.result Terminal.Mediation.versionNumber Session.Build.number := by
   intro h
   -- a batch of two values that are no requests gets one array of two errors, where answering
   -- each as a line of its own writes two responses
@@ -339,8 +288,10 @@ theorem serve_responds_rejects_one_by_one :
         [.respond (ExactJSON.RPC.response .null (.error ExactJSON.RPC.invalidRequest)),
           .respond (ExactJSON.RPC.response .null (.error ExactJSON.RPC.invalidRequest))]) := by
     simp [App.Serve.oneByOne, one]
+  have responds := h.2.2.2.1 []
+  simp only [App.Serve.reach, List.foldl_nil] at responds
   obtain ⟨answers, -, -, same⟩ :=
-    h App.Serve.State.init (.ok (.array #[.integer 1, .integer 2])) (fun _ => (.done, {})) []
+    responds (.ok (.array #[.integer 1, .integer 2])) (fun _ => (.done, {})) []
       (fun _ _ _ _ _ held => by
         rw [stepped] at held
         simp at held)
@@ -355,21 +306,13 @@ theorem serve_responds_rejects_one_by_one :
   simp at counted
   omega
 
-theorem serve_negotiated (s : App.Serve.State) (ev : App.Serve.Event) :
-    App.Serve.Negotiated App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
-      App.Serve.State.subscription App.Serve.State.watching App.Serve.step s ev :=
-  App.Serve.negotiated s ev
-
-theorem serve_negotiated_rejects_eager :
-    ¬∀ (s : App.Serve.State) (ev : App.Serve.Event),
-        App.Serve.Negotiated App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
-          App.Serve.State.subscription App.Serve.State.watching (App.Serve.eager App.Serve.step) s
-          ev := by
+theorem serve_is_jsonrpc_rejects_eager :
+    ¬App.Serve.IsJsonRpc App.Serve.Method.reader App.Serve.readLine ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.eager App.Serve.step) App.Serve.result Terminal.Mediation.versionNumber Session.Build.number := by
   intro h
   -- a fresh connection would answer `sessions/list` before its handshake
   have heard :=
-    h App.Serve.State.init
-      (.received (.ok (App.Serve.request (.integer 1) "sessions/list" (.table #[]))))
+    h.2.2.2.2.1 [] (.received (.ok (App.Serve.request (.integer 1) "sessions/list" (.table #[]))))
+  simp only [App.Serve.reach, List.foldl_nil] at heard
   unfold App.Serve.Negotiated at heard
   have negotiating :=
     heard.2.1 (fun _ ready => by simp [App.Serve.State.init, App.Serve.State.phase] at ready)
@@ -378,64 +321,18 @@ theorem serve_negotiated_rejects_eager :
   simp [App.Serve.Effect.Negotiating, App.Serve.results_response, App.Serve.welcome,
     App.Serve.Welcome.json] at this
 
-theorem serve_negotiated_rejects_chatty :
-    ¬∀ (s : App.Serve.State) (ev : App.Serve.Event),
-        App.Serve.Negotiated App.Serve.Method.reader App.Serve.State.init App.Serve.State.phase
-          App.Serve.State.subscription App.Serve.State.watching (App.Serve.chatty App.Serve.step) s
-          ev := by
+theorem serve_is_jsonrpc_rejects_chatty :
+    ¬App.Serve.IsJsonRpc App.Serve.Method.reader App.Serve.readLine ExactJSON.Value.read App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription App.Serve.State.watching (App.Serve.chatty App.Serve.step) App.Serve.result Terminal.Mediation.versionNumber Session.Build.number := by
   intro h
-  -- a ready connection with no subscription open would notify each time its writer is free
-  have heard := h ({ stage := .ready "1" } : App.Serve.StateRec) .writable
+  -- a connection with no subscription open would notify when its writer is free
+  have heard := h.2.2.2.2.1 [] .writable
+  simp only [App.Serve.reach, List.foldl_nil] at heard
   unfold App.Serve.Negotiated at heard
   have :=
     heard.2.2.2.2.2.1 (.notify "sessions/changed" (.table #[])) (by simp [App.Serve.chatty])
       "sessions/changed" (.table #[]) rfl
   obtain ⟨id, names, -⟩ := this
   simp [App.Serve.member?] at names
-
-theorem version_one_source (s : App.Serve.State) (id : App.Serve.Id) (asked : App.Serve.Initialize)
-    (fresh : s.phase = .fresh) (spoken : asked.protocolVersion ∈ App.Serve.versions)
-    (named : App.Serve.ClientName asked.clientInfo.name) :
-    App.Commands.versionLine =
-        "linger " ++ Terminal.Mediation.versionNumber ++ " build " ++
-          toString Session.Build.number ++
-          " serve " ++
-          App.Serve.protocolVersion ∧
-      (App.Serve.step s (.received (.ok (App.Serve.request id "initialize" asked.json)))).2 =
-        [.respond
-            (ExactJSON.RPC.response id
-              (.ok
-                (App.Serve.welcome asked.protocolVersion Terminal.Mediation.versionNumber
-                  Session.Build.number)))] :=
-  ⟨App.Commands.versionLine_eq, App.Serve.step_initialize s id asked fresh spoken named⟩
-
-theorem version_one_source_rejects_hardcoded :
-    ¬∀ (s : App.Serve.State) (id : App.Serve.Id) (asked : App.Serve.Initialize),
-        s.phase = .fresh →
-          asked.protocolVersion ∈ App.Serve.versions →
-          App.Serve.ClientName asked.clientInfo.name →
-          "linger " ++ Terminal.Mediation.versionNumber ++ " build " ++ toString (241 : Nat) ++
-                " serve " ++
-                App.Serve.protocolVersion =
-              "linger " ++ Terminal.Mediation.versionNumber ++ " build " ++
-                toString Session.Build.number ++
-                " serve " ++
-                App.Serve.protocolVersion ∧
-            (App.Serve.step s (.received (.ok (App.Serve.request id "initialize" asked.json)))).2 =
-              [.respond
-                  (ExactJSON.RPC.response id
-                    (.ok
-                      (App.Serve.welcome asked.protocolVersion Terminal.Mediation.versionNumber
-                        Session.Build.number)))] := by
-  intro h
-  -- a line that writes its build by hand names build 241, which this binary is not
-  exact
-    App.Commands.hardcoded_ne
-      (h App.Serve.State.init (.integer 1)
-          { capabilities? := none, clientInfo := { name := "leanvim", version? := none },
-            protocolVersion := "1" }
-          App.Serve.init_phase (by simp [App.Serve.versions, App.Serve.protocolVersion])
-          App.Serve.clientName_leanvim).1
 
 theorem serve_performs_as_client (s : App.Serve.State) (ev : App.Serve.Event) :
     (∀ (asker : App.Serve.Asker) (method : String) (request : App.Api.Request) (input : List UInt8)

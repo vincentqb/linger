@@ -58,7 +58,7 @@ def versionOption : String := "--version"
 
 /-- **What `--version` says linger is**, its first line: `linger`, its version, which sessions see
 as `TERM_PROGRAM_VERSION`, `build` and this binary's build, and `serve` and the protocol version
-`serve` speaks, each from its one definition (`version_one_source`). -/
+`serve` speaks, each from its one definition (`cli_one_meaning`). -/
 def versionLine : String :=
   "linger " ++ Terminal.Mediation.versionNumber ++ " build " ++
     toString Linger.Session.Build.number ++

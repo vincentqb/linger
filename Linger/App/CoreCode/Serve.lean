@@ -858,8 +858,8 @@ def unwatched (s : State) (id : Id) (found : Api.Found) (said : Log String) : St
 
 /-- **What a connection does with an event.** Before it is ready it writes nothing but responses
 whose only results are `initialize`'s, and performs nothing, and it sends `sessions/changed` only
-to the open subscription (`serve_negotiated`); each line is answered as JSON-RPC answers it, once
-the requests it performed answered (`serve_responds`); a listing's records replace the latest it
+to the open subscription (`serve_is_jsonrpc`); each line is answered as JSON-RPC answers it, once
+the requests it performed answered (`serve_is_jsonrpc`); a listing's records replace the latest it
 holds and send nothing, and each time the writer is free it sends the records that differ from
 those it last told the subscriber, and the keys that went, when any do (`changed_exactly`,
 `table_converges`); a read of an attach's connection keeps what an attach client would write of it

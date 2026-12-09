@@ -3006,8 +3006,9 @@ theorem unsubscribe_closes_watch (s : State) (id other : Id) (version : String)
   change (readyCall _ _ s (.«sessions/unsubscribe» id)).1.watching id = none
   simp only [readyCall, unsubscribe, held, or_true, ↓reduceIte, dropWatch_watching]
 
-/-- **`serve_negotiated`**: the handshake comes first and alone, each request of its own is
-answered, and a notification goes only to the subscription it names. -/
+/-- **A connection negotiates before it acts** (`serve_is_jsonrpc`): the handshake comes first and
+alone, each request of its own is answered, and a notification goes only to the subscription it
+names. -/
 theorem negotiated (s : State) (ev : Event) :
     Negotiated Method.reader State.init State.phase State.subscription State.watching step s ev :=
   ⟨init_phase, unready_negotiating s ev, ready_after s ev,
