@@ -2,6 +2,10 @@ module
 
 public import Linger.Session.CoreSpec
 public import Linger.App.CoreSpec
+public import Os.WorldSpec
+public import Linger.Session.CoreCode.Names
+public import Linger.Target.CoreCode.Name
+public import Linger.Target.CoreCode.Remote
 public import Linger.Session.WorldSpec
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Session.CoreCode.Claim
@@ -45,6 +49,7 @@ import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Start
 import all Linger.Session.Proofs.Asked
 import all Linger.App.Proofs.Owner
+import all Linger.App.Proofs.Names
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreCode.Start
 import all Terminal.CoreCode.Vt
@@ -69,6 +74,149 @@ public section
 namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
+
+theorem names_one_to_one
+    (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
+    (noReplace : Os.Place.NoReplace placed) :
+    App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename Names.Rename.plan
+      Names.call Names.entryFile Names.entryName Name.check Name.accept Remote.targetValid
+      Remote.targetArgs Remote.checkHosts := App.names_one_to_one_holds placed noReplace
+
+theorem names_one_to_one_rejects_stale :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolveStale Names.nameOf Names.claim Names.rename
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
+            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+  intro h
+  -- `x` renamed `y`: the stale resolution still reaches it by `x`
+  have wf : Names.Wf [("y", "x")] := by simp [Names.Wf]
+  have :=
+    ((h App.placeNew App.placeNew_noReplace).1 [("y", "x")] wf "x" "y" "x").1 (by decide)
+      (by decide)
+  exact absurd this (by decide)
+
+theorem names_one_to_one_rejects_reid :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.renameReid
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
+            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+  intro h
+  have valid : Name.check "a" = some "a" :=
+    (Name.check_eq_some_iff "a" "a").mpr
+      ⟨rfl, by
+        unfold Name.Valid; decide⟩
+  have found : Names.resolve [] "a" = some "a" := by rw [Names.resolve_nil, valid]
+  have moved :=
+    ((h App.placeNew App.placeNew_noReplace).2.2.1 [] (by simp [Names.Wf]) "a" "b" "a" found
+        (by decide) (by decide)).2.1
+  have : Names.resolve (Names.renameReid [] "a" "b" "a") "b" = some "b" := by
+    simp [Names.renameReid, Names.resolve]
+  rw [this] at moved
+  exact absurd moved (by decide)
+
+theorem names_one_to_one_rejects_self :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claimSelf Names.rename
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
+            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+  intro h
+  -- `n` renamed `x`, so `n` leads nowhere; a start that took `n` for the ID would share it
+  have unnamed : Names.resolve [("x", "n")] "n" = none := by simp [Names.resolve, List.lookup_cons]
+  have fresh : Names.Fresh ".a" := ⟨['a'], rfl, by simp, by decide⟩
+  have :=
+    ((h App.placeNew App.placeNew_noReplace).2.2.2.1 [("x", "n")] (by simp [Names.Wf]) "n" ".a"
+        unnamed fresh (by decide)).2.1
+  simp [Names.claimSelf, Names.resolve] at this
+
+theorem names_one_to_one_rejects_bare :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOfBare Names.claim Names.rename
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
+            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+  intro h
+  rcases (h App.placeNew App.placeNew_noReplace).2.2.2.2.1 [] ".a" ".a" rfl with mem | checked
+  · simp at mem
+  · have := ((Name.check_eq_some_iff ".a" ".a").mp checked).2
+    exact absurd this.2.2.2 (by decide)
+
+theorem names_one_to_one_rejects_move :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
+            (fun (_ _ _ _ : Bool) => Names.Rename.Plan.move) Names.call Names.entryFile
+            Names.entryName Name.check Name.accept Remote.targetValid Remote.targetArgs
+            Remote.checkHosts := by
+  intro h
+  have := (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.1 false true false false
+  simp [Names.Rename.planOf] at this
+
+theorem names_one_to_one_rejects_replace :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
+            Names.Rename.plan (fun (_ : Names.Op) => Names.Call.replace) Names.entryFile
+            Names.entryName Name.check Name.accept Remote.targetValid Remote.targetArgs
+            Remote.checkHosts := by
+  intro h
+  have :=
+    ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.1 .create .create
+        (fun p => if p = "s" then some 0 else none) "s" "s" "d" 0
+        (fun p =>
+          if p = "d" then (if "s" = "s" then some 0 else none)
+          else if p = "s" then none else (if p = "s" then some 0 else none))
+        (by simp) rfl).2
+  simp [Names.Call.run] at this
+
+theorem names_one_to_one_rejects_keyed :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.keyed
+            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+  intro h
+  have :=
+    ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.1 "a b" "a b").1.mpr
+      ⟨rfl, .inl ((Name.usable_iff _).mp (by decide))⟩
+  revert this
+  decide
+
+theorem names_one_to_one_rejects_any_name :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
+            Names.Rename.plan Names.call Names.entryFile Names.entryName (fun s => some s)
+            Name.accept Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+  intro h
+  exact
+    absurd (((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.1 "" "").mp rfl).2.1
+      (by simp)
+
+theorem names_one_to_one_rejects_any_target :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
+            (fun (_ : String) => true) Remote.targetArgs Remote.checkHosts := by
+  intro h
+  have := (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2 ""
+  simp [Remote.validOf] at this
+
+theorem names_one_to_one_rejects_any_hosts :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
+            Remote.targetValid Remote.targetArgs
+            (fun (hosts : List String) => (.ok hosts : Except String (List String))) := by
+  intro h
+  have twice :=
+    (((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.1 ["a", "a"] ["a", "a"]).mp
+        rfl).2.1
+  simp at twice
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
     App.OneOwner grant Claim.enters Start.plan Start.result Start.proceeds Start.answer

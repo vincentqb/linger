@@ -11,8 +11,9 @@ public section
 `check` accepts exactly names that `sanitize` would leave unchanged.
 Accepted names are nonempty, short, made only of `okChar`s (no `/`,
 NUL or controls), and do not begin with a dot. Invalid names are
-rejected without manufacturing another session's identity. `check_eq_some_iff` and
-`check_no_alias` below prove the headlines of those names (`Challenge.lean`, part 3).
+rejected without manufacturing another session's identity. `check_eq_some_iff` below proves
+what the headline `names_one_to_one` (`Challenge.lean`, part 4) states of `check`, and
+`check_no_alias` that no two names check as one.
 -/
 
 namespace Linger.Target.Name

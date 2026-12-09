@@ -2813,4 +2813,15 @@ inductive Plan where
   | move
   deriving DecidableEq, Repr
 
+/-- What `rename` does, from whether the new name is valid, whether a live or saved session has
+the old name, whether its daemon was started by an older linger, and whether a live or saved
+session has the new name: it refuses an invalid new name, a missing old one, a new one taken and
+a daemon that keeps no name but its ID, in that order, and otherwise moves the name. -/
+@[expose]
+def planOf (valid oldHeld older newHeld : Bool) : Plan :=
+  if !valid then .refuse .invalid
+  else
+    if !oldHeld then .refuse .missing
+    else if newHeld then .refuse .taken else if older then .refuse .older else .move
+
 end Linger.Session.Names.Rename

@@ -1,10 +1,8 @@
 module
 
 public import Linger.App.CoreCode.Serve
-public import Linger.Session.CoreCode.Names
 public import Linger.Session.CoreCode.Wire
 public import Linger.Session.CoreSpec
-public import Os.WorldSpec
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Serve
@@ -39,58 +37,6 @@ public section
 namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
-
-theorem rename_moves_applies :
-    ∃ (t : Session.Names.Table) (_ : Session.Names.Wf t) (old : String) (_ : String) (id : String),
-      Session.Names.resolve t old = some id := by
-  have valid : Name.check "a" = some "a" :=
-    (Name.check_eq_some_iff "a" "a").mpr
-      ⟨rfl, by
-        unfold Name.Valid; decide⟩
-  exact ⟨[], by simp [Names.Wf], "a", "b", "a", by rw [Names.resolve_nil, valid]⟩
-
-theorem claim_fresh_applies :
-    ∃ (t : Session.Names.Table) (_ : Session.Names.Wf t) (name : String) (_ : String),
-      Session.Names.resolve t name = none :=
-  ⟨[("x", "n")], by simp [Names.Wf], "n", ".a", by simp [Names.resolve, List.lookup_cons]⟩
-
-theorem nameOf_shown_applies :
-    ∃ (t : Session.Names.Table) (id : String) (name : String),
-      Session.Names.nameOf t id = some name :=
-  have valid : Name.check "a" = some "a" :=
-    (Name.check_eq_some_iff "a" "a").mpr
-      ⟨rfl, by
-        unfold Name.Valid; decide⟩
-  ⟨[], "a", "a", by simp [Names.nameOf, valid]⟩
-
-theorem one_name_applies :
-    ∃ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)) (_ :
-      Os.Place.NoReplace placed) (first : Session.Names.Op) (_ : Session.Names.Op) (names :
-      String → Option Nat) (src : String) (_ : String) (dst : String) (file : Nat) (_ :
-      names src = some file) (after : String → Option Nat),
-      Session.Names.Call.run placed (Session.Names.call first) names src dst = some after := by
-  -- an operating system that places a name only where none is
-  let placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat) :=
-    fun rename names src dst =>
-    if (names dst).isSome ∨ src = dst then none
-    else
-      some fun p =>
-        if p = dst then names src
-        else if p = src then (if rename then none else names src) else names p
-  have noReplace : Os.Place.NoReplace placed := by
-    intro rename names src dst
-    refine ⟨fun taken => by simp [placed, taken], fun after placedOk => ?_⟩
-    simp only [placed] at placedOk
-    split at placedOk
-    · cases placedOk
-    · rename_i free
-      cases placedOk
-      have ne : src ≠ dst := fun e => free (Or.inr e)
-      refine ⟨ne, by simp, by simp [ne], fun other h1 h2 => by simp [h1, h2]⟩
-  refine
-    ⟨placed, noReplace, .create, .create, fun p => if p = "s" then some 0 else none, "s", "s", "d",
-      0, by simp, ?_⟩
-  simp [Names.Call.run, Names.call, placed]
 
 theorem input_unrecorded_applies :
     ∃ (_ : Session.Origin Vt.Vt) (evs : List Session.Event) (evs' : List Session.Event) (_ :

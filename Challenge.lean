@@ -505,158 +505,6 @@ theorem queue_exact_rejects_uncut :
             Buf.owedLen Buf.writeFrom reads := by
   sorry
 
-theorem names_one_to_one (t : Names.Table) (wf : Names.Wf t) (a b id : String) :
-    (Names.resolve t a = some id → Names.resolve t b = some id → a = b) ∧
-      (Names.resolve t a = some id ↔ Names.nameOf t id = some a) ∧
-      Names.resolve [] a = Name.check a := by
-  sorry
-
-@[kills names_one_to_one]
-theorem names_one_to_one_rejects_stale :
-    ¬∀ (t : Names.Table),
-        Names.Wf t →
-          ∀ (a b id : String),
-            (Names.resolveStale t a = some id → Names.resolveStale t b = some id → a = b) ∧
-              (Names.resolveStale t a = some id ↔ Names.nameOf t id = some a) ∧
-              Names.resolveStale [] a = Name.check a := by
-  sorry
-
-theorem rename_moves (t : Names.Table) (wf : Names.Wf t) (old new id : String)
-    (found : Names.resolve t old = some id) (free : t.lookup new = none) (other : old ≠ new) :
-    Names.Wf (Names.rename t old new id) ∧
-      Names.resolve (Names.rename t old new id) new = some id ∧
-      Names.resolve (Names.rename t old new id) old ≠ some id ∧
-      ∀ n, n ≠ old → n ≠ new → Names.resolve (Names.rename t old new id) n = Names.resolve t n := by
-  sorry
-
-@[kills rename_moves]
-theorem rename_moves_rejects_reid :
-    ¬∀ (t : Names.Table),
-        Names.Wf t →
-          ∀ (old new id : String),
-            Names.resolve t old = some id →
-              t.lookup new = none →
-              old ≠ new →
-              Names.Wf (Names.renameReid t old new id) ∧
-                Names.resolve (Names.renameReid t old new id) new = some id ∧
-                Names.resolve (Names.renameReid t old new id) old ≠ some id ∧
-                ∀ n,
-                  n ≠ old →
-                    n ≠ new →
-                    Names.resolve (Names.renameReid t old new id) n = Names.resolve t n := by
-  sorry
-
-@[witness rename_moves]
-theorem rename_moves_applies :
-    ∃ (t : Session.Names.Table) (_ : Session.Names.Wf t) (old : String) (_ : String) (id : String),
-      Session.Names.resolve t old = some id := by
-  sorry
-
-theorem claim_fresh (t : Names.Table) (wf : Names.Wf t) (name id : String)
-    (unnamed : Names.resolve t name = none) (fresh : Names.Fresh id) (unused : id ∉ t.map (·.2)) :
-    Names.Wf (Names.claim t name id) ∧
-      Names.resolve (Names.claim t name id) name = some id ∧
-      ∀ n, n ≠ name → Names.resolve (Names.claim t name id) n = Names.resolve t n := by
-  sorry
-
-@[kills claim_fresh]
-theorem claim_fresh_rejects_self :
-    ¬∀ (t : Names.Table),
-        Names.Wf t →
-          ∀ (name id : String),
-            Names.resolve t name = none →
-              Names.Fresh id →
-              id ∉ t.map (·.2) →
-              Names.Wf (Names.claimSelf t name id) ∧
-                Names.resolve (Names.claimSelf t name id) name = some id ∧
-                ∀ n,
-                  n ≠ name → Names.resolve (Names.claimSelf t name id) n = Names.resolve t n := by
-  sorry
-
-@[witness claim_fresh]
-theorem claim_fresh_applies :
-    ∃ (t : Session.Names.Table) (_ : Session.Names.Wf t) (name : String) (_ : String),
-      Session.Names.resolve t name = none := by
-  sorry
-
-theorem nameOf_shown (t : Names.Table) (id name : String) (shown : Names.nameOf t id = some name) :
-    (name, id) ∈ t ∨ Name.check id = some name := by sorry
-
-@[kills nameOf_shown]
-theorem nameOf_shown_rejects_bare :
-    ¬∀ (t : Names.Table) (id name : String),
-        Names.nameOfBare t id = some name → (name, id) ∈ t ∨ Name.check id = some name := by
-  sorry
-
-@[witness nameOf_shown]
-theorem nameOf_shown_applies :
-    ∃ (t : Session.Names.Table) (id : String) (name : String),
-      Session.Names.nameOf t id = some name := by
-  sorry
-
-theorem rename_plan (valid oldHeld older newHeld : Bool) :
-    (Names.Rename.plan valid oldHeld older newHeld = .move ↔
-        valid = true ∧ oldHeld = true ∧ newHeld = false ∧ older = false) ∧
-      (Names.Rename.plan valid oldHeld older newHeld = .refuse .invalid ↔ valid = false) ∧
-      (Names.Rename.plan valid oldHeld older newHeld = .refuse .missing ↔
-        valid = true ∧ oldHeld = false) ∧
-      (Names.Rename.plan valid oldHeld older newHeld = .refuse .taken ↔
-        valid = true ∧ oldHeld = true ∧ newHeld = true) ∧
-      (Names.Rename.plan valid oldHeld older newHeld = .refuse .older ↔
-        valid = true ∧ oldHeld = true ∧ newHeld = false ∧ older = true) := by
-  sorry
-
-@[kills rename_plan]
-theorem rename_plan_rejects_move :
-    ¬∀ (valid oldHeld older newHeld : Bool),
-        ((fun (_ _ _ _ : Bool) => Names.Rename.Plan.move) valid oldHeld older newHeld = .move ↔
-            valid = true ∧ oldHeld = true ∧ newHeld = false ∧ older = false) ∧
-          ((fun (_ _ _ _ : Bool) => Names.Rename.Plan.move) valid oldHeld older newHeld =
-              .refuse .invalid ↔
-            valid = false) ∧
-          ((fun (_ _ _ _ : Bool) => Names.Rename.Plan.move) valid oldHeld older newHeld =
-              .refuse .missing ↔
-            valid = true ∧ oldHeld = false) ∧
-          ((fun (_ _ _ _ : Bool) => Names.Rename.Plan.move) valid oldHeld older newHeld =
-              .refuse .taken ↔
-            valid = true ∧ oldHeld = true ∧ newHeld = true) ∧
-          ((fun (_ _ _ _ : Bool) => Names.Rename.Plan.move) valid oldHeld older newHeld =
-              .refuse .older ↔
-            valid = true ∧ oldHeld = true ∧ newHeld = false ∧ older = true) := by
-  sorry
-
-theorem one_name
-    (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
-    (noReplace : Os.Place.NoReplace placed) (first second : Names.Op) (names : String → Option Nat)
-    (src src' dst : String) (file : Nat) (named : names src = some file)
-    {after : String → Option Nat}
-    (placedFirst : (Names.call first).run placed names src dst = some after) :
-    after dst = some file ∧ (Names.call second).run placed after src' dst = none := by sorry
-
-@[kills one_name]
-theorem one_name_rejects_replace :
-    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
-        Os.Place.NoReplace placed →
-          ∀ (first second : Names.Op) (names : String → Option Nat) (src src' dst : String)
-            (file : Nat),
-            names src = some file →
-              ∀ {after : String → Option Nat},
-                ((fun (_ : Names.Op) => Names.Call.replace) first).run placed names src dst =
-                    some after →
-                  after dst = some file ∧
-                    ((fun (_ : Names.Op) => Names.Call.replace) second).run placed after src' dst =
-                      none := by
-  sorry
-
-@[witness one_name]
-theorem one_name_applies :
-    ∃ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)) (_ :
-      Os.Place.NoReplace placed) (first : Session.Names.Op) (_ : Session.Names.Op) (names :
-      String → Option Nat) (src : String) (_ : String) (dst : String) (file : Nat) (_ :
-      names src = some file) (after : String → Option Nat),
-      Session.Names.Call.run placed (Session.Names.call first) names src dst = some after := by
-  sorry
-
 theorem fields_from_owners (reportedFg seenFg : UInt32 → Option Foreground)
     (foreground : Pty.Foreground reportedFg seenFg) (reportedEcho setEcho : UInt32 → Option Bool)
     (echo : Pty.Echo reportedEcho setEcho) (received : Nat → List (List UInt8) → List (List UInt8))
@@ -1661,43 +1509,105 @@ theorem subscriptions_exact_rejects_undecoded :
         App.Serve.Log.push Serve.Remote.undecoded App.Serve.Remote.keys := by
   sorry
 
-theorem names_round_trip (s name : String) :
-    (Name.accept s = some name ↔ name = s ∧ Name.Accepted s) ∧
-      (Name.Usable name →
-        Remote.targetArgs ["--", name] = some (name, []) ∧
-          Names.entryName (Names.entryFile name) = some name) ∧
-      Name.accept "build · ✓ tests" = some "build · ✓ tests" := by
+theorem names_one_to_one
+    (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
+    (noReplace : Os.Place.NoReplace placed) :
+    App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename Names.Rename.plan
+      Names.call Names.entryFile Names.entryName Name.check Name.accept Remote.targetValid
+      Remote.targetArgs Remote.checkHosts := by
   sorry
 
-@[kills names_round_trip]
-theorem names_round_trip_rejects_keyed :
-    ¬∀ (s name : String),
-        (Name.keyed s = some name ↔ name = s ∧ Name.Accepted s) ∧
-          (Name.Usable name →
-            Remote.targetArgs ["--", name] = some (name, []) ∧
-              Names.entryName (Names.entryFile name) = some name) ∧
-          Name.keyed "build · ✓ tests" = some "build · ✓ tests" := by
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_stale :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolveStale Names.nameOf Names.claim Names.rename
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
+            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
   sorry
 
-theorem check_eq_some_iff (s result : String) :
-    Name.check s = some result ↔ result = s ∧ Name.Valid s := by sorry
-
-@[kills check_eq_some_iff]
-theorem check_eq_some_iff_rejects_any :
-    ¬∀ (s result : String), (fun s => some s) s = some result ↔ result = s ∧ Name.Valid s := by
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_reid :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.renameReid
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
+            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
   sorry
 
-theorem checkHosts_ok_iff (hosts result : List String) :
-    Remote.checkHosts hosts = .ok result ↔
-      result = hosts ∧ hosts.Nodup ∧ ∀ x ∈ hosts, Remote.hostClean x = true := by
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_self :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claimSelf Names.rename
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
+            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
   sorry
 
-@[kills checkHosts_ok_iff]
-theorem checkHosts_ok_iff_rejects_any :
-    ¬∀ (hosts result : List String),
-        (fun (hosts : List String) => (.ok hosts : Except String (List String))) hosts =
-            .ok result ↔
-          result = hosts ∧ hosts.Nodup ∧ ∀ x ∈ hosts, Remote.hostClean x = true := by
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_bare :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOfBare Names.claim Names.rename
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
+            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_move :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
+            (fun (_ _ _ _ : Bool) => Names.Rename.Plan.move) Names.call Names.entryFile
+            Names.entryName Name.check Name.accept Remote.targetValid Remote.targetArgs
+            Remote.checkHosts := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_replace :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
+            Names.Rename.plan (fun (_ : Names.Op) => Names.Call.replace) Names.entryFile
+            Names.entryName Name.check Name.accept Remote.targetValid Remote.targetArgs
+            Remote.checkHosts := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_keyed :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.keyed
+            Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_any_name :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
+            Names.Rename.plan Names.call Names.entryFile Names.entryName (fun s => some s)
+            Name.accept Remote.targetValid Remote.targetArgs Remote.checkHosts := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_any_target :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
+            (fun (_ : String) => true) Remote.targetArgs Remote.checkHosts := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_any_hosts :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Names.resolve Names.nameOf Names.claim Names.rename
+            Names.Rename.plan Names.call Names.entryFile Names.entryName Name.check Name.accept
+            Remote.targetValid Remote.targetArgs
+            (fun (hosts : List String) => (.ok hosts : Except String (List String))) := by
   sorry
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :

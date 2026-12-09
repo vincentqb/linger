@@ -3695,6 +3695,80 @@ def AnswersTrue (encode : Session.Record → List UInt8)
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
     ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂
 
+/-! ## Names and sessions -/
+
+/-- **Names and sessions are one to one** (`names_one_to_one`), given how the operating system
+places a name (`placed`, which the world claim `Os.Place.NoReplace` constrains), of how a name
+leads to an ID through the names table (`resolve`) and an ID to its name (`nameOf`), how a start
+claims a name and a rename moves one, `rename`'s plan, the call that places an entry, a name's
+entry file and the name it holds, how a name is checked and accepted, the one target grammar, how
+a command's target is read from its words and how a list of hosts is checked: in a table linger
+keeps (`Session.Names.Wf`), two names that lead to one ID are one, and a name leads to an ID
+exactly when the ID shows as that name; with no entries every name leads to its check; a rename of
+a name to a free one keeps the table one linger keeps, leads the new name to the session's ID and
+the old one elsewhere, and leaves every other name; a start's claim of an unnamed name for a fresh
+ID unused in the table does too, the name then leading to the ID; a name an ID shows as is its
+entry's, or the ID itself, checked; a rename plans as `Session.Names.Rename.planOf` says; of two
+placements of a name, once the first places a file the name holds it and the second fails; a name
+is accepted exactly as itself, clean text or a key, a usable name reads back from a command's
+target words and from its entry file, and clean text with spaces and symbols is a name; a name
+checks exactly as itself, when it is a key; a list of hosts checks exactly as itself, when no host
+repeats and each is clean; and a target is valid exactly by the one target grammar
+(`Target.Remote.validOf`). -/
+@[expose, reducible]
+def NamesOneToOne
+    (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
+    (resolve nameOf : Session.Names.Table → String → Option String)
+    (claim : Session.Names.Table → String → String → Session.Names.Table)
+    (rename : Session.Names.Table → String → String → String → Session.Names.Table)
+    (plan : Bool → Bool → Bool → Bool → Session.Names.Rename.Plan)
+    (call : Session.Names.Op → Session.Names.Call) (entryFile : String → String)
+    (entryName check accept : String → Option String) (targetValid : String → Bool)
+    (targetArgs : List String → Option (String × List String))
+    (checkHosts : List String → Except String (List String)) : Prop :=
+  (∀ t,
+      Session.Names.Wf t →
+        ∀ a b id,
+          (resolve t a = some id → resolve t b = some id → a = b) ∧
+            (resolve t a = some id ↔ nameOf t id = some a)) ∧
+    (∀ a, resolve [] a = check a) ∧
+    (∀ t,
+      Session.Names.Wf t →
+        ∀ old new id,
+          resolve t old = some id →
+            t.lookup new = none →
+            old ≠ new →
+            Session.Names.Wf (rename t old new id) ∧
+              resolve (rename t old new id) new = some id ∧
+              resolve (rename t old new id) old ≠ some id ∧
+              ∀ n, n ≠ old → n ≠ new → resolve (rename t old new id) n = resolve t n) ∧
+    (∀ t,
+      Session.Names.Wf t →
+        ∀ name id,
+          resolve t name = none →
+            Session.Names.Fresh id →
+            id ∉ t.map (·.2) →
+            Session.Names.Wf (claim t name id) ∧
+              resolve (claim t name id) name = some id ∧
+              ∀ n, n ≠ name → resolve (claim t name id) n = resolve t n) ∧
+    (∀ t id name, nameOf t id = some name → (name, id) ∈ t ∨ check id = some name) ∧
+    (∀ valid oldHeld older newHeld,
+      plan valid oldHeld older newHeld = Session.Names.Rename.planOf valid oldHeld older newHeld) ∧
+    (∀ first second names src src' dst file after,
+      names src = some file →
+        (call first).run placed names src dst = some after →
+        after dst = some file ∧ (call second).run placed after src' dst = none) ∧
+    (∀ s name,
+      (accept s = some name ↔ name = s ∧ Target.Name.Accepted s) ∧
+        (Target.Name.Usable name →
+          targetArgs ["--", name] = some (name, []) ∧ entryName (entryFile name) = some name)) ∧
+    accept "build · ✓ tests" = some "build · ✓ tests" ∧
+    (∀ s result, check s = some result ↔ result = s ∧ Target.Name.Valid s) ∧
+    (∀ hosts result,
+      checkHosts hosts = .ok result ↔
+        result = hosts ∧ hosts.Nodup ∧ ∀ x ∈ hosts, Target.Remote.hostClean x = true) ∧
+    ∀ target, targetValid target = Target.Remote.validOf accept target
+
 /-! ## Who owns a session -/
 
 /-- **A session has at most one owner** (`one_owner`), given which lock attempts the operating

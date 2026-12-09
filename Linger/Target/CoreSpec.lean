@@ -76,6 +76,14 @@ did not ask for. -/
 @[expose] def hostClean (h : String) : Bool :=
   h.toList.all (fun c => c.toNat ≥ 32 && (c.toNat < 127 || c.toNat ≥ 160))
 
+/-- The one target grammar, of command arguments, listed targets and a selector's creation, over
+how a name is accepted (`accept`): a target is a word, clean as a host is, whose part before its
+first `@` is an accepted name, and whose part after it, when it has one, is not empty. -/
+@[expose] def validOf (accept : String → Option String) (target : String) : Bool :=
+  !target.isEmpty && (accept ((target.splitOn "@").headD "")).isSome && hostClean target &&
+    ((target.splitOn "@").tail.isEmpty ||
+      !(String.intercalate "@" (target.splitOn "@").tail).isEmpty)
+
 /-- How linger reaches a host: the command that runs linger there, as the words a command line
 holds before `linger`, and what it does is the transport's. -/
 structure Transport where

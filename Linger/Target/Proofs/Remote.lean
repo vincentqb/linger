@@ -12,8 +12,8 @@ public section
 A target splits at its first `@` into a name, accepted without rewriting, and a host kept verbatim,
 with the grammar commands and interactive creation share; a host's `serve` runs with exactly its
 transport's command and `linger serve`; a remotes line that is only a host reaches it with ssh; and
-`checkHosts` refuses a host list with a duplicate or a control character, which the headline
-`checkHosts_ok_iff` (`Challenge.lean`, part 3) rests on.
+`checkHosts` refuses a host list with a duplicate or a control character, as the headline
+`names_one_to_one` (`Challenge.lean`, part 4) states.
 -/
 
 namespace Linger.Target.Remote

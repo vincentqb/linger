@@ -6,7 +6,6 @@ public import Linger.App.CoreCode.Entry
 public import Linger.App.CoreCode.Serve
 public import Linger.App.CoreCode.Codec
 public import Linger.Os.CoreCode.Answer
-public import Linger.Session.CoreCode.Names
 public import Linger.Session.CoreSpec
 public import Linger.Target.CoreCode.Name
 public import Linger.Target.CoreCode.Remote
@@ -611,49 +610,5 @@ theorem subscriptions_exact_rejects_undecoded :
       App.Serve.Remote.undecoded App.Serve.Remote.keys := by
   intro h
   exact App.Serve.Remote.relays_rejects_undecoded h.2.2.1
-
-theorem names_round_trip (s name : String) :
-    (Name.accept s = some name ↔ name = s ∧ Name.Accepted s) ∧
-      (Name.Usable name →
-        Remote.targetArgs ["--", name] = some (name, []) ∧
-          Names.entryName (Names.entryFile name) = some name) ∧
-      Name.accept "build · ✓ tests" = some "build · ✓ tests" :=
-  ⟨Name.accept_eq_some_iff s name, fun usable =>
-    ⟨Remote.targetArgs_separated name [], Names.entryName_entryFile name usable⟩,
-    (Name.accept_eq_some_iff _ _).mpr ⟨rfl, .inl ((Name.usable_iff _).mp (by decide))⟩⟩
-
-theorem names_round_trip_rejects_keyed :
-    ¬∀ (s name : String),
-        (Name.keyed s = some name ↔ name = s ∧ Name.Accepted s) ∧
-          (Name.Usable name →
-            Remote.targetArgs ["--", name] = some (name, []) ∧
-              Names.entryName (Names.entryFile name) = some name) ∧
-          Name.keyed "build · ✓ tests" = some "build · ✓ tests" := by
-  intro h
-  have := (h "a b" "a b").1.mpr ⟨rfl, .inl ((Name.usable_iff _).mp (by decide))⟩
-  revert this
-  decide
-
-theorem check_eq_some_iff (s result : String) :
-    Name.check s = some result ↔ result = s ∧ Name.Valid s := Name.check_eq_some_iff s result
-
-theorem check_eq_some_iff_rejects_any :
-    ¬∀ (s result : String), (fun s => some s) s = some result ↔ result = s ∧ Name.Valid s := by
-  intro h
-  exact absurd ((h "" "").mp rfl).2.1 (by simp)
-
-theorem checkHosts_ok_iff (hosts result : List String) :
-    Remote.checkHosts hosts = .ok result ↔
-      result = hosts ∧ hosts.Nodup ∧ ∀ x ∈ hosts, Remote.hostClean x = true :=
-  Remote.checkHosts_ok_iff hosts result
-
-theorem checkHosts_ok_iff_rejects_any :
-    ¬∀ (hosts result : List String),
-        (fun (hosts : List String) => (.ok hosts : Except String (List String))) hosts =
-            .ok result ↔
-          result = hosts ∧ hosts.Nodup ∧ ∀ x ∈ hosts, Remote.hostClean x = true := by
-  intro h
-  have twice := ((h ["a", "a"] ["a", "a"]).mp rfl).2.1
-  simp at twice
 
 end Linger
