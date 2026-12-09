@@ -65,6 +65,10 @@ code_grep() {                                # code_grep <ere> <pathspec>...
   CG_RE="$cg_re" awk "$CODE_AWK" $cg_files /dev/null
 }
 code_count() { code_grep "$@" | awk 'END { print NR + 0 }'; }   # -> a number
+flat_has() {                                 # flat_has <code> <ere>: 0 when <code>, a module
+  # flattened to one line, holds <ere> between blanks or its ends, outside backticks
+  printf '%s\n' "$1" | CG_RE="(^|[[:space:]])$2([[:space:]]|$)" awk "$CODE_AWK" >/dev/null
+}
 
 # The proofs, read from the tree: linger's `Theorems/` and each component's `Proofs/`, and each
 # package's `Proofs` and `Solution`. Deliberate word splitting below: no tracked path in this tree
@@ -504,21 +508,21 @@ done
 # function of that name, so that the pure code that calls one by its name runs the field they
 # state, as the call sites the ties below pin to the bundle do.
 wire_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Wire.lean)"
-printf '%s\n' "$wire_code" | CG_RE='(^|[[:space:]])def wire : Wire[.]Codec where encode := Wire[.]encode feed := Wire[.]Decoder[.]feed inputFrames := Wire[.]inputFrames admits := Wire[.]admits named := Wire[.]named[[:space:]]+end Linger[.]Session([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$wire_code" 'def wire : Wire[.]Codec where encode := Wire[.]encode feed := Wire[.]Decoder[.]feed inputFrames := Wire[.]inputFrames admits := Wire[.]admits named := Wire[.]named[[:space:]]+end Linger[.]Session' \
   || fail "a field of Linger.Session.wire, the codec the headlines state, is not the wire module's function of its name"
 # What linger keeps on disk is one bundle, `Linger.Session.store`, the store `formats_round_trip`,
 # `answers_true`, `resume_restores` and `crash_costs_last_save` state: each of its fields is the
 # checkpoint or record module's function of that name, so that the pure code that calls one by
 # its name runs the field they state, as the call sites the ties below pin to the bundle do.
 store_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Checkpoint.lean)"
-printf '%s\n' "$store_code" | CG_RE='(^|[[:space:]])public def store : Checkpoint[.]Store Terminal[.]Vt[.]Vt where save := Checkpoint[.]saveBytes load := Checkpoint[.]loadBytes writeRecord := Record[.]encode readRecord := Record[.]answer[[:space:]]+end Linger[.]Session([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$store_code" 'public def store : Checkpoint[.]Store Terminal[.]Vt[.]Vt where save := Checkpoint[.]saveBytes load := Checkpoint[.]loadBytes writeRecord := Record[.]encode readRecord := Record[.]answer[[:space:]]+end Linger[.]Session' \
   || fail "a field of Linger.Session.store, the store the headlines state, is not the checkpoint or record module's function of its name"
 # The daemon's byte queue is one bundle, `Linger.Session.queue`, the queue `queue_exact` states:
 # each of its fields is the queue module's function of that name, so that the pure code that
 # calls one by its name runs the field it states, as the runtime, which the gate after the
 # runtime's byte buffers holds to the bundle, does.
 queue_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Buf.lean)"
-printf '%s\n' "$queue_code" | CG_RE='(^|[[:space:]])def queue : Buf[.]Queue where B := Buf[.]Buf empty := Buf[.]Buf[.]empty offer := Buf[.]bufOffer enqueue := Buf[.]bufEnqueue advance := Buf[.]bufAdvance owed := Buf[.]owedLen pending := Buf[.]writeFrom[[:space:]]+end Linger[.]Session([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$queue_code" 'def queue : Buf[.]Queue where B := Buf[.]Buf empty := Buf[.]Buf[.]empty offer := Buf[.]bufOffer enqueue := Buf[.]bufEnqueue advance := Buf[.]bufAdvance owed := Buf[.]owedLen pending := Buf[.]writeFrom[[:space:]]+end Linger[.]Session' \
   || fail "a field of Linger.Session.queue, the queue queue_exact states, is not the queue module's function of its name"
 # What the program shows of a status is one bundle, `Linger.Display.status`, and how it lists
 # sessions another, `Linger.Display.listing`, the bundles `status_declared`, `listing_exact`,
@@ -526,10 +530,10 @@ printf '%s\n' "$queue_code" | CG_RE='(^|[[:space:]])def queue : Buf[.]Queue wher
 # name, so that the pure code that calls one by its name runs the field they state, as the call
 # sites the ties below pin to the bundles do.
 status_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Display/CoreCode/Status.lean)"
-printf '%s\n' "$status_code" | CG_RE='(^|[[:space:]])def status : Statuses where classify := Status[.]classify mark := Status[.]mark icon := Status[.]icon legend := Status[.]legend summary := Status[.]summary attentionName := Status[.]attentionName ofAttentionName := Status[.]ofAttentionName name := Status[.]name ofName := Status[.]ofName[[:space:]]+end Linger[.]Display([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$status_code" 'def status : Statuses where classify := Status[.]classify mark := Status[.]mark icon := Status[.]icon legend := Status[.]legend summary := Status[.]summary attentionName := Status[.]attentionName ofAttentionName := Status[.]ofAttentionName name := Status[.]name ofName := Status[.]ofName[[:space:]]+end Linger[.]Display' \
   || fail "a field of Linger.Display.status, the statuses the headlines state, is not the status module's function of its name"
 listing_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Display/CoreCode/Listing.lean)"
-printf '%s\n' "$listing_code" | CG_RE='(^|[[:space:]])def listing : Listings where rowFields := Listing[.]rowFields rowStatus := Listing[.]rowStatus terminalListing := Listing[.]terminalListing rowText := Listing[.]rowText columns := Listing[.]columns cells := Listing[.]cells caption := Listing[.]caption program := Listing[.]program porcelain := Listing[.]porcelain sort := View[.]sort before := View[.]before hidden := View[.]hidden compose := Title[.]compose announce := Alert[.]announce notification := Alert[.]notification[[:space:]]+end Linger[.]Display([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$listing_code" 'def listing : Listings where rowFields := Listing[.]rowFields rowStatus := Listing[.]rowStatus terminalListing := Listing[.]terminalListing rowText := Listing[.]rowText columns := Listing[.]columns cells := Listing[.]cells caption := Listing[.]caption program := Listing[.]program porcelain := Listing[.]porcelain sort := View[.]sort before := View[.]before hidden := View[.]hidden compose := Title[.]compose announce := Alert[.]announce notification := Alert[.]notification[[:space:]]+end Linger[.]Display' \
   || fail "a field of Linger.Display.listing, the listings the headlines state, is not the function of its name"
 # What linger lists, writes and leaves of a tmux-resurrect save's panes is one bundle,
 # `Linger.Import.impl`, the import `answers_true`, `bounded`, `listing_exact`, `one_owner` and
@@ -537,14 +541,14 @@ printf '%s\n' "$listing_code" | CG_RE='(^|[[:space:]])def listing : Listings whe
 # pure code that calls one by its name runs the field they state, as the call sites the ties below
 # pin to the bundle do.
 importer_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Import/CoreCode/Resurrect.lean)"
-printf '%s\n' "$importer_code" | CG_RE='(^|[[:space:]])def impl : Importer Terminal[.]Vt[.]Vt where listed := Resurrect[.]listed adopt := Resurrect[.]adopt dismiss := Resurrect[.]dismiss dismissal := Resurrect[.]dismissal captureLimit := Resurrect[.]captureLimit captureBytes := Resurrect[.]captureBytes checkpoint := Resurrect[.]checkpoint[[:space:]]+end Linger[.]Import([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$importer_code" 'def impl : Importer Terminal[.]Vt[.]Vt where listed := Resurrect[.]listed adopt := Resurrect[.]adopt dismiss := Resurrect[.]dismiss dismissal := Resurrect[.]dismissal captureLimit := Resurrect[.]captureLimit captureBytes := Resurrect[.]captureBytes checkpoint := Resurrect[.]checkpoint[[:space:]]+end Linger[.]Import' \
   || fail "a field of Linger.Import.impl, the import the headlines state, is not the import module's function of its name"
 # The chooser is one bundle, `Linger.Selector.impl`, the chooser `chooser_explicit`,
 # `writes_clean`, `views_stable` and `listing_exact` state: each field is the picker's function of
 # its name, so that the pure code that calls one by its name runs the field they state, as the
 # chooser's runtime, which the ties below pin to the bundle, does.
 selector_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Selector/CoreCode/Picker.lean)"
-printf '%s\n' "$selector_code" | CG_RE='(^|[[:space:]])def impl : Machine where step := Picker[.]step enter := Picker[.]enter relist := Picker[.]relist matchCount := Picker[.]matchCount frame := Picker[.]frame frameRows := Picker[.]frameRows update := Picker[.]update fetch := Picker[.]fetch enterAnsi := Picker[.]enterAnsi exitAnsi := Picker[.]exitAnsi parseSnapshot := Picker[.]parseSnapshot row := Picker[.]Snapshot[.]row[[:space:]]+end Linger[.]Selector([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$selector_code" 'def impl : Machine where step := Picker[.]step enter := Picker[.]enter relist := Picker[.]relist matchCount := Picker[.]matchCount frame := Picker[.]frame frameRows := Picker[.]frameRows update := Picker[.]update fetch := Picker[.]fetch enterAnsi := Picker[.]enterAnsi exitAnsi := Picker[.]exitAnsi parseSnapshot := Picker[.]parseSnapshot row := Picker[.]Snapshot[.]row[[:space:]]+end Linger[.]Selector' \
   || fail "a field of Linger.Selector.impl, the chooser the headlines state, is not the picker's function of its name"
 # What the command line is, where a command line goes, its commands and their help, the requests
 # it makes, the transitions they take, what they answer and say, the fields a record holds, each
@@ -554,14 +558,14 @@ printf '%s\n' "$selector_code" | CG_RE='(^|[[:space:]])def impl : Machine where 
 # that the pure code that calls one by its name runs the field they state, as the call sites the
 # ties below pin to the bundle do.
 cli_bundle_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/CoreCode/Cli.lean)"
-printf '%s\n' "$cli_bundle_code" | CG_RE='(^|[[:space:]])def cli : Cli where route := Entry[.]route table := Commands[.]table lookup := Commands[.]lookup helpLine := Commands[.]helpLine helpLines := Commands[.]helpLines versionLine := Commands[.]versionLine parse := Api[.]parse plan := Api[.]plan answer := Api[.]answer render := Api[.]Said[.]render fields := Fields[.]table code := Linger[.]Os[.]Answer[.]code build := Linger[.]Session[.]Build[.]number[[:space:]]+end Linger[.]App([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$cli_bundle_code" 'def cli : Cli where route := Entry[.]route table := Commands[.]table lookup := Commands[.]lookup helpLine := Commands[.]helpLine helpLines := Commands[.]helpLines versionLine := Commands[.]versionLine parse := Api[.]parse plan := Api[.]plan answer := Api[.]answer render := Api[.]Said[.]render fields := Fields[.]table code := Linger[.]Os[.]Answer[.]code build := Linger[.]Session[.]Build[.]number[[:space:]]+end Linger[.]App' \
   || fail "a field of Linger.App.cli, the command line the headlines state, is not the function of its name"
 # The names directory is one bundle, `Linger.Session.names`, the directory `names_one_to_one` and
 # `one_owner` state: each field is the function of its name in the names and claim modules, so that
 # the pure code that calls one by its name runs the field they state, as the runtime, which the ties
 # below pin to the bundle, does.
 names_dir_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode/Names.lean)"
-printf '%s\n' "$names_dir_code" | CG_RE='(^|[[:space:]])def names : Names[.]Directory where resolve := Names[.]resolve nameOf := Names[.]nameOf claim := Names[.]claim rename := Names[.]rename renamePlan := Names[.]Rename[.]plan call := Names[.]call entryFile := Names[.]entryFile entryName := Names[.]entryName enters := Claim[.]enters release := Locks[.]release[[:space:]]+end Linger[.]Session([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$names_dir_code" 'def names : Names[.]Directory where resolve := Names[.]resolve nameOf := Names[.]nameOf claim := Names[.]claim rename := Names[.]rename renamePlan := Names[.]Rename[.]plan call := Names[.]call entryFile := Names[.]entryFile entryName := Names[.]entryName enters := Claim[.]enters release := Locks[.]release[[:space:]]+end Linger[.]Session' \
   || fail "a field of Linger.Session.names, the names directory the headlines state, is not the function of its name"
 # What linger's commands decide as a daemon answers them, how long `wait` and `kill` look at a held
 # name and what each does after a look, what a command does with a name no live session holds and
@@ -572,7 +576,7 @@ printf '%s\n' "$names_dir_code" | CG_RE='(^|[[:space:]])def names : Names[.]Dire
 # that the pure code that calls one by its name runs the field they state, as the call sites the
 # ties below pin to the bundle do.
 client_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/CoreCode/Client.lean)"
-printf '%s\n' "$client_code" | CG_RE='(^|[[:space:]])def client : Client[.]Policy Terminal[.]Vt[.]Vt where heldNameMs := Wait[.]heldNameMs wait := Wait[.]decide kill := Kill[.]decide recover := Recovery[.]decide visit := Recovery[.]visit capture := Capture[.]plan phases := Capture[.]phases shows := Capture[.]shows handover := Handover[.]plan[[:space:]]+end Linger[.]App([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$client_code" 'def client : Client[.]Policy Terminal[.]Vt[.]Vt where heldNameMs := Wait[.]heldNameMs wait := Wait[.]decide kill := Kill[.]decide recover := Recovery[.]decide visit := Recovery[.]visit capture := Capture[.]plan phases := Capture[.]phases shows := Capture[.]shows handover := Handover[.]plan[[:space:]]+end Linger[.]App' \
   || fail "a field of Linger.App.client, the client the headlines state, is not the function of its name"
 # What a session's daemon listens on is spelled in the os package's endpoints alone.
 import_closure Linger/Session/CoreCode/Sockets.lean 'public import Os.CoreSpec;'
@@ -716,7 +720,7 @@ for tie in \
   '[|] [.]selector readOnly => Linger[.]Selector[.]Shell[.]run [(]← IO[.]appPath[)][.]toString Linger[.]Session[.]Shell[.]Names[.]nameOf readOnly' \
   '[|] [.]session argv => Linger[.]App[.]Shell[.]main source Linger[.]App[.]Serve[.]Shell[.]run Linger[.]App[.]Serve[.]Shell[.]table argv' \
   'catch e => IO[.]eprintln s!"linger: [{]e[}]" pure [.]notDone if let [.]stopped signal := answer then try Os[.]Shell[.]raiseSignal signal catch _ => pure [(][)] return Linger[.]App[.]cli[.]code answer'; do
-  printf '%s\n' "$entry_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$entry_code" "$tie" \
     || fail "entry point bypassed its proved route or fixed IO boundary: $tie"
 done
 [ "$(code_count '(^|[^[:alnum:]_.])return([^[:alnum:]_]|$)' Linger/App/WorldCode/Main.lean)" -eq 1 ] \
@@ -803,7 +807,7 @@ for tie in \
   'Paths[.]withSessionLock name do let records ← recordsOf name if records[.]holds name then return false' \
   'for ended in [(]Linger[.]Import[.]impl[.]dismiss records name[)][.]endings do unless records[.]endings[.]contains ended do Record[.]save ended Linger[.]Import[.]impl[.]dismissal return true' \
   'let panes := panes[.]map fun pane => if pane[.]dir[.]isEmpty [|][|] [(]System[.]FilePath[.]mk pane[.]dir[)][.]isAbsolute then pane else [{] pane with dir := [(]origin / pane[.]dir[)][.]toString [}] return some [{] path, panes := named [(]panes[.]map [(]preparePane content panes[)][)] [}]'; do
-  printf '%s\n' "$import_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$import_code" "$tie" \
     || fail "the save reader lost its proved listing, adoption, dismissal or export: $tie"
 done
 # Captures belong to the adjacent latest save only. Freeze their revision across
@@ -817,7 +821,7 @@ for tie in \
   'metadata[.]type == [.]file && metadata[.]modified == archive[.]modified && metadata[.]byteSize == archive[.]byteSize && [(]← latestSave archive[.]save[)]' \
   'pending[.]set [(]some [(]← Command[.]startLimited "tar" args limit[)][)] let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] 5000' \
   'throw [(]IO[.]userError "pane capture archive timed out"[)] finally Command[.]stop pending'; do
-  printf '%s\n' "$import_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$import_code" "$tie" \
     || fail "a pane's capture lost its bounded reader or frozen archive: $tie"
 done
 # Configuration lookup has one polling deadline and an owned subprocess.
@@ -830,7 +834,7 @@ for tie in \
   'let path ← if let some dir[[:space:]]*← configuredDirectory then' \
   'let path := System[.]FilePath[.]mk path return if path[.]isAbsolute then path else origin / path' \
   'let path ← IO[.]FS[.]realPath save let content ← IO[.]FS[.]readFile path'; do
-  printf '%s\n' "$import_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$import_code" "$tie" \
     || fail "tmux discovery lost its polling deadline or child cleanup: $tie"
 done
 
@@ -889,7 +893,7 @@ for tie in \
   'IO Linger[.]Os[.]Answer := watching handbackSignals Linger[.]Os[.]Answer[.]stopped fun stops => do let mut left : List String := [[][]] let mut focus ← [(]Linger[.]Os[.]Env[.]inSession [(]← IO[.]getEnv "LINGER_SESSION"[)][)][.]bindM nameOf while true do' \
   'discard child[.]wait if let some signal[[:space:]]*← stops[.]came then return [.]stopped signal return [.]done' \
   'def attachArgs [(]target : String[)] [(]readOnly : Bool := false[)] : Array String := [(]"attach" :: [(]if readOnly then [[]"--read-only"[]] else [[][]][)] [+][+] [[]"--", target[]][)][.]toArray'; do
-  printf '%s\n' "$picker_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$picker_code" "$tie" \
     || fail "manager lost its selection, refresh, process ownership or attach contract: $tie"
 done
 # Work follows events (views_stable): no clock decides a remote query. Whether a listing
@@ -918,7 +922,7 @@ for tie in \
   'private def retireGroup [(]job : Job[)] : IO Unit := do try job[.]child[.]kill catch err => match err with [|] [.]permissionDenied [.][.] [|] [.]noSuchThing [.][.] => Os[.]Shell[.]kill job[.]child[.]pid 9 [|] _ => throw err try discard <[|] Os[.]Shell[.]signalGroup job[.]child[.]pid 9 catch _ => pure [(][)]' \
   'IO[.]Process[.]spawn [{] cmd := executable, args, stdin := [.]piped, stdout := [.]piped, stderr := [.]piped, setsid := isolated [}] let [(]stdin, child[)] ← spawned[.]takeStdin let stderr ← IO[.]asTask [(]readLimited child[.]stderr [(]64 [*] 1024[)][)] Task[.]Priority[.]dedicated return [{] child, input := ← IO[.]mkRef [(]some stdin[)], stderr, isolated [}]' \
   'def Talk[.]stop [(]t : Talk[)] : IO Unit := do t[.]hangUp try if t[.]isolated then try discard <[|] Os[.]Shell[.]signalGroup t[.]child[.]pid 9 catch _ => pure [(][)] t[.]child[.]kill catch _ => pure [(][)] try discard t[.]child[.]wait catch _ => pure [(][)]'; do
-  printf '%s\n' "$command_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$command_code" "$tie" \
     || fail "owned command lost its process or pipe lifetime contract: $tie"
 done
 
@@ -940,7 +944,7 @@ for tie in \
   'match ← connectUpsert env s cmd with [|] [.]ok fd => attachSpoken env s fd mode' \
   'if args = [[]"--summary"[]] then some [.]summary' \
   'if porcelain then IO[.]print [(]Linger[.]Display[.]listing[.]porcelain rows[)] else'; do
-  printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$cli_code" "$tie" \
     || fail "listing or prompt bypassed its shared policy: $tie"
 done
 # `serve` sends a listing's records as `Serve.json` gives them, the records `ls --porcelain`
@@ -950,7 +954,7 @@ for tie in \
   '[|] [.]rows _ rows => [{] base with records[?] := some [(]Linger[.]App[.]Serve[.]json[.]records rows[)] [}]' \
   'discard <[|] stepShared [(][.]opened id [(]Linger[.]App[.]Serve[.]json[.]records rows[)][)]' \
   'discard <[|] conn[.]atomically [(]stepShared [(][.]sampled [(]Linger[.]App[.]Serve[.]json[.]records rows[)][)][)]'; do
-  printf '%s\n' "$serve_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$serve_code" "$tie" \
     || fail "serve sends a listing's records other than as Serve.json gives them: $tie"
 done
 # A watch's look is the screen its mirror renders and the rows that left it, each through the one
@@ -970,11 +974,11 @@ for tie in \
   'let shown := paint [(]← repaintOf vt[)]' \
   'discard <[|] stepShared [(][.]read id shown[)]' \
   'let [(]fed, kept[)] := feedLeaving mirror live left'; do
-  printf '%s\n' "$serve_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$serve_code" "$tie" \
     || fail "a watch looks or attaches otherwise than through its renderer and its checked connection: $tie"
 done
 tie='let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "wire"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then if let [.]ok fields := heard then return some [(]fd, fields[)] close fd'
-printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+flat_has "$cli_code" "$tie" \
   || fail "a watch's connection bypasses its daemon's protocol level (wire.admits): $tie"
 [ "$(code_count 'Client[.]sendMsg fd [(][.]attach' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
   || fail "a watch attaches outside followOn, whose connection Api.watch checked, or an attach outside converseOn, whose connection attachHeard admitted"
@@ -987,7 +991,7 @@ printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$COD
 # `serve-table` writes only the lines its peer's step gives (`Table.Peer.step`, `table_controls`),
 # the hello first, and hands its machine only the asks the step gives.
 tie='private def finalScreen [(]s : Names[.]Ref[)] : IO [(]Option Terminal[.]Vt[.]Vt[)] := do let file ← try Resume[.]readFinal s[.]id catch _ => pure none match Linger[.]App[.]client[.]recover false file with [|] [.]resume ck => return some ck[.]vt [|] _ => return none'
-printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+flat_has "$cli_code" "$tie" \
   || fail "a table parts with a screen other than the name's final screen, which an ending daemon writes before it tells anyone, such as a checkpoint it deletes after: $tie"
 for tie in \
   'let onAttached : IO Unit := do gate[.]atomically do let [(]_, held[)] ← get set [(]true, [(]none : Option Table[.]Grid[)][)] if let some grid := held then tableLook conn wake id opened grid if let some watched := mirror then conn[.]atomically [(]modify fun s => [{] s with following := s[.]following [+] 1 [}][)] let looks : IO Unit := do try discard <[|] follow conn id false [(]fun vt _ => tableLook conn wake id opened [(]Table[.]render vt[)][)] watched' \
@@ -1007,7 +1011,7 @@ for tie in \
   'let fds := if now[.]opened then #[[]woken, stdoutFd, stdinFd[]] else #[[]woken, stdoutFd[]] let revents ← poll fds [(]if now[.]opened then #[[]POLLIN, 0, POLLIN[]] else #[[]POLLIN, 0[]][)] [(]-1[)]' \
   'if [(]revents[[]1[]][?][.]getD 0[)] &&& [(]POLLERR [|][|][|] POLLHUP[)] != 0 then lost[.]set true break if now[.]opened && [(]revents[[]2[]][?][.]getD 0[)] != 0 then match ← read stdinFd 65536 with' \
   'let [(]next, effects[)] := Table[.]Peer[.]step [(]← get[)] [(][.]pane line[.]read[)] set next tell effects return Table[.]Peer[.]asks effects'; do
-  printf '%s\n' "$serve_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$serve_code" "$tie" \
     || fail "a table looks other than through the one renderer, or serve-table writes other than its peer's step gives: $tie"
 done
 [ "$(code_count 'tableLook conn wake id opened' Linger/App/WorldCode/Serve.lean)" -eq 3 ] \
@@ -1033,7 +1037,7 @@ for tie in \
   'discard <[|] stepShared [(][.]read id shown[)] discard <[|] stepShared [(][.]parted id none[)]' \
   'let [(]outbox, held[)] := if relays[.]isEmpty then [(]shared[.]outbox [+][+] sent, shared[.]held[)] else [(]shared[.]outbox, shared[.]held [+][+] sent[)]' \
   'm[.]conn[.]atomically [(]modify fun s => [{] s with relaying := s[.]relaying[.]erase fd [}][)] m[.]wake[.]notifyAll m[.]conn[.]atomically [(]modify fun s => [{] s with outbox := s[.]outbox [+][+] s[.]held, held := [[][]] [}][)]'; do
-  printf '%s\n' "$serve_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$serve_code" "$tie" \
     || fail "a control's answer can say what did not happen: $tie"
 done
 [ "$(code_count 'stepShared [(][.]parted' Linger/App/WorldCode/Serve.lean)" -eq 5 ] \
@@ -1052,12 +1056,12 @@ for tie in \
   'private def hearInfo [(]fd : UInt32[)] : IO [(]Except IO[.]Error [(]List [(]String × String[)][)] × Bool[)] := do let stopAt := [(]← monotonicMs[)] [+] Client[.]replySilenceMs[.]toNatClampNeg let heard ← [(]Inventory[.]readInfo fd [(]some stopAt[)][)][.]toBaseIO return [(]heard, stopAt ≤ [(]← monotonicMs[)][)]' \
   'let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "wire"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then let outcome ← match env[.]tty with [|] some tty => tty[.]attach name fd mode [(]some mirror[)] [|] none => Client[.]attach name fd [(]attentionSample name[)] [(]mode == [.]readOnly[)] if let [.]unanswered := outcome then return [.]error s!"session .[{]name[}]. closed the attach before it let it in" return [.]ok [(][.]ok outcome[)] close fd match heard, level with [|] [.]error why, _ => let unsaid := s!"session .[{]name[}]. did not say which wire level it speaks [(][{]why[}][)]" if !silent then return [.]error unsaid say env unsaid' \
   'match attached with [|] [.]ok result => return ← attachEnded env s[.]name result [|] [.]error why => let now ← monotonicMs let first := heldSince[.]getD now heldSince := some first let mut looking := true while looking do if first [+] Linger[.]App[.]client[.]heldNameMs ≤ [(]← monotonicMs[)] then say env why return ← attachEnded env s[.]name [(][.]error [.]refused[)] if ← nameFree s then looking := false else match ← Client[.]connect s[.]id with [|] some fd => close fd looking := false [|] none => discard <[|] nap [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] 20'; do
-  printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$cli_code" "$tie" \
     || fail "an attach bypasses its daemon's protocol level (wire.admits): $tie"
 done
 # An attach whose daemon closes the connection before it sent anything was never let in, for the
 # attach client and for `serve`'s attaches and tables alike (`Client.Outcome.unanswered`).
-printf '%s\n' "$serve_code" | CG_RE='(^|[[:space:]])let some bytes := chunk [|] return if heard then [.]lost "connection lost" else [.]unanswered heard := true([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$serve_code" 'let some bytes := chunk [|] return if heard then [.]lost "connection lost" else [.]unanswered heard := true' \
   && code_grep 'result := if heard then [.]lost "connection lost" else [.]unanswered' Linger/Session/WorldCode/Client.lean >/dev/null \
   && [ "$(code_count 'heard := true' Linger/Session/WorldCode/Client.lean)" -eq 1 ] \
   || fail "an attach whose daemon closed the connection before it sent anything is taken for a lost connection"
@@ -1068,13 +1072,13 @@ printf '%s\n' "$serve_code" | CG_RE='(^|[[:space:]])let some bytes := chunk [|] 
   || fail "Client.attach is called outside attachHeard, which first asks the daemon's protocol level, and remoteAttach, on its bridge"
 # `linger --help` lists the exit statuses from the vocabulary every command answers in
 # (`code_documented`), one line per answer of linger's own.
-printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])Answer[.]legend[.]map [(]" +" [+][+] ·[)][)]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$cli_code" 'Answer[.]legend[.]map [(]" +" [+][+] ·[)][)]' \
   || fail "linger --help no longer lists the exit statuses from Answer.legend"
 # The session inventory the listing, the prompt summary and the importer share. Every info answer
 # it reads, an attach's, a watch's and a listing's, it reads as this linger names its fields
 # (`formats_round_trip`), as a watch's later answers are read.
 inventory_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)"
-printf '%s\n' "$serve_code" | CG_RE='(^|[[:space:]])[|] _ => none return Linger[.]Session[.]wire[.]named fields([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$serve_code" '[|] _ => none return Linger[.]Session[.]wire[.]named fields' \
   || fail "a watch reads an info answer's fields otherwise than as wire.named names them"
 for tie in \
   '[|] _ => throw [(]IO[.]userError "invalid info record"[)] return Linger[.]Session[.]wire[.]named fields' \
@@ -1086,7 +1090,7 @@ for tie in \
   'let infos ← queryInfos [(]asked[.]map [(]·[.]1[)][)] deadline stopAt[.]isSome' \
   'let free ← try listed[.]withLock [(]pure true[)] catch _ => pure false return if free then none else some seen' \
   'for [(][(]listed, name[)], result[)] in asked[.]zip infos do match result with [|] some info => confirmedLive := confirmedLive [+][+] [[]listed[.]name[]] rows := rows [+][+] [[]liveRow listed name [(]info[.]toOption[.]getD [[][]][)][]] [|] none => if ![(]← removeStaleSocket listed[)] then'; do
-  printf '%s\n' "$inventory_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$inventory_code" "$tie" \
     || fail "listing or prompt bypassed its shared policy: $tie"
 done
 # Environment policies decide unset and empty values for every input. The runtime
@@ -1095,9 +1099,9 @@ done
 # (remotesFile_eq_none_iff): a fallback such as world-writable `/tmp` would let another
 # account choose them, and a suite cannot create `/tmp/.config`. The remotes file's lines mean
 # what `Remote.config` reads them as, or refuse the whole file, and `remoteConfig` alone reads it.
-printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])match Linger[.]Os[.]Env[.]remotesFile [(]← IO[.]getEnv "HOME"[)] with [|] none => pure [[][]] [|] some path => if ← System[.]FilePath[.]pathExists path then pure [(][(]← IO[.]FS[.]readFile path[)][.]splitOn([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$cli_code" 'match Linger[.]Os[.]Env[.]remotesFile [(]← IO[.]getEnv "HOME"[)] with [|] none => pure [[][]] [|] some path => if ← System[.]FilePath[.]pathExists path then pure [(][(]← IO[.]FS[.]readFile path[)][.]splitOn' \
   || fail "remote configuration bypasses Env.remotesFile, which reads no file for an unset or empty HOME"
-printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])else pure [[][]] match Linger[.]Target[.]Remote[.]config lines with [|] [.]ok config => return config [|] [.]error e => throw [(]IO[.]userError e[)]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$cli_code" 'else pure [[][]] match Linger[.]Target[.]Remote[.]config lines with [|] [.]ok config => return config [|] [.]error e => throw [(]IO[.]userError e[)]' \
   || fail "remote configuration bypasses Remote.config, which reads each line of the remotes file as one meaning"
 [ "$(code_count 'Env[.]remotesFile' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/Os/CoreCode/Env.lean')" -eq 1 ] \
   || fail "the remotes file is read outside remoteConfig, which reads it through Env.remotesFile and Remote.config"
@@ -1112,7 +1116,7 @@ done
 # empty and `dumb`, and `ls` redirected, listing a saved session and a saved tmux pane.
 color_read='let withColor := Linger[.]Os[.]Env[.]withColor [(]← [(]← IO[.]getStdout[)][.]isTty[)] [(]← IO[.]getEnv "NO_COLOR"[)] [(]← IO[.]getEnv "TERM"[)]'
 for code in "$cli_code" "$picker_code"; do
-  printf '%s\n' "$code" | CG_RE="(^|[[:space:]])$color_read([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$code" "$color_read" \
     || fail "ls or the chooser colors its output outside Env.withColor: $color_read"
 done
 for var in NO_COLOR TERM; do
@@ -1141,14 +1145,14 @@ for tie in \
   'for [(]index, pending[)] in ← jobs[.]get do try if let some output[[:space:]]*← Command[.]finish pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)] catch _ => pure [(][)] pure outputs' \
   'finally for [(]_, pending[)] in ← jobs[.]get do try Command[.]stop pending catch _ => pure [(][)] for [(]waiter, _[)] in ← signals[.]get do waiter[.]stop if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Os[.]Shell[.]Watched[)][.]came then return [.]error signal return [.]ok listed' \
   'let task ← IO[.]asTask localRows Task[.]Priority[.]dedicated try let remote ← listRemotes env[.]client remotes[.]toArray let locals ← IO[.]ofExcept [(]← IO[.]wait task[)] pure [(]locals, remote[)] finally discard <[|] IO[.]wait task'; do
-  printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$cli_code" "$tie" \
     || fail "discovery lost its bounded task or process ownership: $tie"
 done
 for tie in \
   'while next < names[.]size && [(]← pending[.]get[)][.]size < localQueryLimit && [(]← monotonicMs[)] < deadline do' \
   'let some listed := names[[]index[]][?] [|] break let task ← IO[.]asTask [(]queryWith [(]connectListed listed ·[)] [(]some deadline[)] retainUnavailable[)] Task[.]Priority[.]dedicated' \
   'finally for [(]_, task[)] in ← pending[.]get do discard <[|] IO[.]wait task'; do
-  printf '%s\n' "$inventory_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$inventory_code" "$tie" \
     || fail "discovery lost its bounded task or process ownership: $tie"
 done
 code_grep '^[[:space:]]+let r ← unixConnect path nonblocking$' Linger/Session/WorldCode/Client.lean >/dev/null \
@@ -1170,7 +1174,7 @@ for tie in \
   'try writeAll stdoutFd [(]ByteArray[.]mk Terminal[.]Render[.]leaveAnsi[.]toArray[)] finally termRestore stdinFd saved return result finally close fd' \
   'if !alerts[.]isEmpty && observer[.]atBoundary && !leaving then for alert in alerts do writeAll stdoutFd [(]ByteArray[.]mk alert[.]toArray[)] alerts := [[][]]' \
   'def attach [(]name : String[)] [(]fd : UInt32[)] [(]sample : Option [(]List [(]String × Linger[.]Display[.]Status[.]Attention[)][)] → IO Sample[)] [(]readOnly : Bool := false[)] : IO Outcome := do let pending ← IO[.]mkRef [(]none : Option [(]Task [(]Except IO[.]Error Sample[)][)][)] try converse name fd sample readOnly pending finally if let some task[[:space:]]*← pending[.]get then discard <[|] IO[.]wait task'; do
-  printf '%s\n' "$client_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$client_code" "$tie" \
     || fail "attached title lost its observer, sampler or handback contract: $tie"
 done
 # SIGTERM, SIGHUP and SIGINT (`Os.Shell.handbackSignals`) end an attach, and a view of a saved
@@ -1182,7 +1186,7 @@ for tie in \
   'let revs ← poll #[[]stdinFd, fd[]] #[[]POLLIN, POLLIN[]] 200 if let some signal[[:space:]]*← stops[.]came then result := [.]stopped signal leaving := true continue' \
   'IO Outcome := watching handbackSignals Outcome[.]stopped fun stops => do let saved ← termRaw stdinFd try' \
   'let ready ← poll fds events 200 if let some signal[[:space:]]*← stops[.]came then return [.]stopped signal'; do
-  printf '%s\n' "$client_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$client_code" "$tie" \
     || fail "an attached client ends on a signal other than as a detach does: $tie"
 done
 ! code_grep 'IO[.]Process|Command[.]|spawnDetached|spawnPty|appPath' Linger/Session/WorldCode/Client.lean \
@@ -1509,22 +1513,22 @@ code_grep '^[[:space:]]+rt ← drainConns rt$' 'Linger/Session/WorldCode/Daemon.
 # the fd, then forgets that transport alone.
 # Linger.Session.Suites.Robust closes an unread reply and requires the original shell to run again.
 daemon_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon.lean)"
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])let received ← try read c[.]fd 65536 catch _ => pure none match received with [|] some bs => if bs[.]size > 0 then events := events [+][+] [[][.]bytes c[.]fd[.]toNat bs[.]toList[]] [|] none => rt ← rt[.]closeConn c[.]fd events := events [+][+] [[][.]closed c[.]fd[.]toNat[]]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" 'let received ← try read c[.]fd 65536 catch _ => pure none match received with [|] some bs => if bs[.]size > 0 then events := events [+][+] [[][.]bytes c[.]fd[.]toNat bs[.]toList[]] [|] none => rt ← rt[.]closeConn c[.]fd events := events [+][+] [[][.]closed c[.]fd[.]toNat[]]' \
   || fail "client read errors must close only that peer through the proved transition"
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])def Rt[.]closeConn [(]rt : Rt[)] [(]fd : UInt32[)] : IO Rt := do close fd return [{] rt with conns := rt[.]conns[.]filter [(]·[.]fd != fd[)] [}]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" 'def Rt[.]closeConn [(]rt : Rt[)] [(]fd : UInt32[)] : IO Rt := do close fd return [{] rt with conns := rt[.]conns[.]filter [(]·[.]fd != fd[)] [}]' \
   || fail "Rt.closeConn must close the fd before it forgets only that connection"
 # A round reads at most `Notify.perRound` of the program's notifications, each one datagram of at
 # most `Notify.cap` bytes, and steps each as one `notified` event, which the daemon makes nowhere
 # else: a program that floods its socket holds up a round by that many reads at most. No headline
 # can state it, since the step steps every event it is given.
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])for _ in List[.]range Linger[.]Session[.]Notify[.]perRound do match ← read fd [(]USize[.]ofNat Linger[.]Session[.]Notify[.]cap[)] with [|] some bs => if bs[.]isEmpty then break events := events [+][+] [[][.]notified bs[.]toList[]]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" 'for _ in List[.]range Linger[.]Session[.]Notify[.]perRound do match ← read fd [(]USize[.]ofNat Linger[.]Session[.]Notify[.]cap[)] with [|] some bs => if bs[.]isEmpty then break events := events [+][+] [[][.]notified bs[.]toList[]]' \
   || fail "a round reads more notifications than Notify.perRound, or more of one than Notify.cap"
 [ "$(code_count '[.]notified([^[:alnum:]_]|$)' 'Linger/*/WorldCode/*.lean')" -eq 1 ] \
   || fail "a notified event comes from outside a round's bounded notification reads"
 # A session runs exactly the program and words it was given (`Start.programOf`, the
 # `runs_what_was_asked` headline), and without a command Env.shellOf's program, which an unset or
 # empty SHELL makes sh (shellOf_absent). Linger.Session.Suites.Agent creates sessions with both.
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])let [(]prog, args[)] := Start[.]programOf [(]Linger[.]Os[.]Env[.]shellOf [(]← IO[.]getEnv "SHELL"[)][)] argv([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" 'let [(]prog, args[)] := Start[.]programOf [(]Linger[.]Os[.]Env[.]shellOf [(]← IO[.]getEnv "SHELL"[)][)] argv' \
   || fail "a session's program bypasses Start.programOf or Env.shellOf"
 # The program reads the session's variables as `Start.environment` sets them, its notification
 # socket's path among them, of the daemon's own environment's names, which it reads once for the start (`start_runs`, over
@@ -1542,7 +1546,7 @@ for tie in \
   'private def failureOf : SpawnFailure → Linger[.]Session[.]Spawn[.]Failure [|] [.]directory why => [.]directory why [|] [.]notFound why => [.]notFound why [|] [.]notRunnable why => [.]notRunnable why' \
   'if let [.]error reported := spawned then putBack let failure := failureOf reported' \
   'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Start[.]started client let st := State[.]boot vt0 fields [(]Start[.]metadata name [(]toString pid[)] [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)][)]'; do
-  printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$daemon_code" "$tie" \
     || fail "a session starts outside Start.environment, Start.reset, Start.failureStatus, Start.metadata or Start.started: $tie"
 done
 # A session's end sends its program's process group, at once, and the rest of its terminal
@@ -1559,7 +1563,7 @@ for tie in \
   'private def endSession [(]pid : UInt32[)] : IO Unit := endAll pid [(]pure true[)]' \
   'private def stopProgram [(]rt : Rt[)] : IO Outcome := do let outcome ← match rt[.]ending with [|] some outcome => pure outcome [|] none => stopChild rt[.]childPid try endSession rt[.]childPid catch err => report s!"[^"]*" return outcome' \
   'try endSession pid catch err => report s!"[^"]*" try record[.]save [(][.]ended outcome[)]'; do
-  printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$daemon_code" "$tie" \
     || fail "a session's processes end other than by Session.ending: $tie"
 done
 # A kill reaches the same ending as a program's own end (`stops_exactly`,
@@ -1567,7 +1571,7 @@ done
 # the driver hands back to the session as `.stopped`, as the model's `Driver.feedback` says and
 # `daemon_performs_model` holds the driver to; every other ending asks for the stop first
 # (`step_ending_order`), and its answer goes unheard, since the ending stops the driver.
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])[|] [.]stopProgram => do let outcome ← stopProgram rt return [(][{] rt with ending := some outcome [}], outcome[)]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" '[|] [.]stopProgram => do let outcome ← stopProgram rt return [(][{] rt with ending := some outcome [}], outcome[)]' \
   || fail "the daemon stops a program other than by Session.ending, or keeps how it ended from the session"
 code_grep '^[[:space:]]+[|] [.]stopProgram, outcome => [[][.]stopped outcome[]]$' 'Linger/Session/CoreSpec.lean' > /dev/null \
   || fail "the driver no longer hands a stopped program's end back to the session"
@@ -1581,13 +1585,13 @@ for tie in \
   'if watchEnd && revs[[]2[]]! &&& [(]POLLIN [|][|][|] POLLHUP [|][|][|] POLLERR[)] != 0 then asked := true if let [.]ok [(]some bytes[)][[:space:]]*← [(]read [(]rt[.]signals[.]getD closedFd[)] 65536[)][.]toBaseIO then heard := bytes[.]toList' \
   'match Linger[.]Session[.]stopOf heard with [|] some [(]signal, true[)] => events := events [+][+] [.]signal signal :: ended [|] some [(]signal, false[)] => events := events [+][+] ended [+][+] [[][.]signal signal[]] [|] none => events := events [+][+] ended return [(]rt, events[)]' \
   '[|] [.]record r => do return [(][{] rt with final := some r [}], [(][)][)]'; do
-  printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$daemon_code" "$tie" \
     || fail "a stop signal ends a daemon other than as the session's event, or its end record is not the session's: $tie"
 done
 # A daemon's checkpoint saves and record writes start on a thread of their own, as
 # `Session.Offloop.ask` decides (`bounded`): while one runs, a later one waits in place
 # of any that waited, so a slow disk holds up no answer and writes never queue.
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])def Offloop[.]ask [(]w : Offloop[)] [(]write : IO Unit[)] : IO Offloop := do match Linger[.]Session[.]Offloop[.]ask w write with [|] [(]w, none[)] => return w [|] [(]w, some write[)] => return [{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" 'def Offloop[.]ask [(]w : Offloop[)] [(]write : IO Unit[)] : IO Offloop := do match Linger[.]Session[.]Offloop[.]ask w write with [|] [(]w, none[)] => return w [|] [(]w, some write[)] => return [{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}]' \
   || fail "an off-loop write starts other than as Session.Offloop.ask decides, on a thread of its own"
 # Every wait sleeps through `Os.Shell.nap`, as `Os.Wait.next` decides (`wait_ends`, over the world
 # claim `Wait.Lasts`, which its check tests): at least 1 ms and at most its step, never past its
@@ -1611,25 +1615,25 @@ code_grep '^[[:space:]]+match Os[.]Wait[.]next deadline step [(]← monotonicMs[
 # A resume runs in its saved directory, else in a nonempty HOME, else nowhere
 # (resumeDir_absent): the daemon reads HOME for it into Env.resumeDir, and the resume suite
 # runs it with HOME unset and empty.
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])match Linger[.]Os[.]Env[.]resumeDir [(]← IO[.]getEnv "HOME"[)] dir [(]← System[.]FilePath[.]isDir dir[)] with([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" 'match Linger[.]Os[.]Env[.]resumeDir [(]← IO[.]getEnv "HOME"[)] dir [(]← System[.]FilePath[.]isDir dir[)] with' \
   || fail "a resume chooses its directory outside Env.resumeDir"
 
 # Descriptor exhaustion must suspend admission without stopping existing work.
 # The live fixture exhausts real descriptors; gates pin the retry and fd cleanup.
 code_grep '^def acceptRetryMs : Nat := [1-9][0-9]*$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "admission retry must wait a positive duration"
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])if let some retryAt := rt[.]acceptAfter then if now < retryAt then deadlines := retryAt :: deadlines([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" 'if let some retryAt := rt[.]acceptAfter then if now < retryAt then deadlines := retryAt :: deadlines' \
   || fail "admission retry no longer bounds the next poll deadline"
 code_grep '^[[:space:]]+rt := [{] rt with acceptAfter := some [(][(]← monotonicMs[)] [+] acceptRetryMs[)] [}]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "admission failures must renew their retry deadline"
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])try setNonblock fd catch err => close fd throw err([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" 'try setNonblock fd catch err => close fd throw err' \
   || fail "failed client setup must release its accepted descriptor"
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])rt := [{] rt with conns := rt[.]conns [+][+] [[][{] fd [}][]], acceptAfter := none [}]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" 'rt := [{] rt with conns := rt[.]conns [+][+] [[][{] fd [}][]], acceptAfter := none [}]' \
   || fail "successful admission must clear the failure latch"
 
 # Recovery diagnostics must not throw a second IO error. The robust suite
 # injects both the operation failure and a failing stderr write.
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])def report [(]message : String[)] : IO Unit := do try IO[.]eprintln message catch _ => pure [(][)]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" 'def report [(]message : String[)] : IO Unit := do try IO[.]eprintln message catch _ => pure [(][)]' \
   || fail "daemon diagnostics must contain write failures"
 [ "$(code_count 'IO[.]eprintln|IO[.]eprint|IO[.]getStderr' 'Linger/Session/WorldCode/Daemon.lean')" -eq 1 ] \
   || fail "daemon diagnostics must go through the non-throwing reporter"
@@ -1644,14 +1648,14 @@ code_grep '^private def perform [(]st : State[)] [(]rt : Rt[)] : [(]eff : Effect
 # the world claim `Driver.Responds`, which its check and the delivery suite test): `BaseIO` has no error to
 # raise, and an error `perform` raises all the same is reported and answered as its effect's
 # failure.
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])private def executeEffect [(]st : State[)] [(]rt : Rt[)] [(]eff : Effect Plan[)] : BaseIO [(]Rt × Driver[.]Reply eff[)] := [(]perform st rt eff[)][.]catchExceptions fun err => do discard <[|] [(]report s!"[^"]*"[)][.]toBaseIO failed rt eff([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" 'private def executeEffect [(]st : State[)] [(]rt : Rt[)] [(]eff : Effect Plan[)] : BaseIO [(]Rt × Driver[.]Reply eff[)] := [(]perform st rt eff[)][.]catchExceptions fun err => do discard <[|] [(]report s!"[^"]*"[)][.]toBaseIO failed rt eff' \
   || fail "the driver's effect executor must answer every effect with its reply and raise nothing"
 for tie in \
   '[|] [.]checkpoint => do return [(][{] rt with saves := ← rt[.]saves[.]ask [(]rt[.]saveCkpt st[)] [}], false[)]' \
   'match Linger[.]Session[.]Offloop[.]done w with [|] [(]w, some write[)] => return [(][{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}], some ended[)]' \
   'let seen := rt[.]st[.]seen if rt[.]published == some seen then return rt let records ← rt[.]records[.]ask [(]rt[.]saveRecord [(][.]running [(]some seen[)][)][)]' \
   'rt ← flushPty rt if !rt[.]exiting then rt ← publish rt latest[.]set rt'; do
-  printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$daemon_code" "$tie" \
     || fail "checkpoint and record writes must carry the driver's current state, on a thread of their own: $tie"
 done
 
@@ -1688,7 +1692,7 @@ for tie in \
   '[|] [.]rename target _, [.]rename new => withTarget env request target fun name => reply [(]cmdRename env new name[)]' \
   '[|] [.]capture history target, [.]ask m => withSession env request target fun s => cmdRead env s m [(]if history then Terminal[.]Render[.]history else Terminal[.]Render[.]screenText[)]' \
   '[|] [.]resize target _ _, [.]ask m => withSession env request target fun s => reply [(]requireLive env s m[)]'; do
-  printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$cli_code" "$tie" \
     || fail "session command bypassed the common exact target boundary: $tie"
 done
 # A command line reaches its operation only through its request (`cli_one_meaning`): the session CLI
@@ -1701,7 +1705,7 @@ for tie in \
   'let reply ← Linger[.]App[.]Api[.]perform env request render request reply[.]shown return Linger[.]App[.]cli[.]answer reply[.]found' \
   'def parse : List String → Option Request [|] word :: args => [(]Commands[.]lookup word[)][.]bind fun command => parseOp command[.]op args [|] [[][]] => none' \
   'Paths[.]withDirs env[.]dirs do try match request, Linger[.]App[.]cli[.]plan request with'; do
-  printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$cli_code" "$tie" \
     || fail "the session CLI no longer reaches its operation through Linger.App.cli's parse and plan and Api.perform: $tie"
 done
 ! code_grep '^[[:space:]]*[|] [[]?"[a-z][a-z-]*"' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean \
@@ -1729,7 +1733,7 @@ for tie in \
   'match flagged "--history" args with [|] [(]history, some [(]target, [[][]][)][)] => some [(][.]capture history target[)]' \
   'match flagged "--read-only" args with [|] [(]readOnly, some [(]target, [[][]][)][)] => some [(][.]serveTable readOnly target[)]' \
   '[|] [.]serveTable _ target, [.]attach mode _ => match env[.]table with [|] some peer => reply [(]peer target [(]mode == [.]readOnly[)][)]'; do
-  printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$cli_code" "$tie" \
     || fail "command transport lost exact targets, its call, stdin or terminal ownership: $tie"
 done
 # A host's `serve` runs with its transport's command and `linger serve`, and nothing else; a one-shot
@@ -1752,7 +1756,7 @@ for tie in \
   'for line in opening do discard <[|] talk[.]say line let [(]ours, theirs[)] ← socketPair' \
   'bridgeWith transport terminal client [[][]] "session/output" [(]fun message => pure [(]Serve[.]Remote[.]relay [(][.]integer 2[)] message[)][)] [(]Serve[.]Remote[.]up [(][.]integer 2[)] name command[)]' \
   'bridgeWith transport terminal client [[]Serve[.]Remote[.]tabling name readOnly[]] "session/table/changed" [(]fun message => do let [(]grid, frames[)] := Serve[.]Remote[.]tableRelay [(][.]integer 2[)] [(]← held[.]get[)] message if let some grid := grid then held[.]set [(]some grid[)] grids grid return frames[)] [(]Serve[.]Remote[.]tableUp [(][.]integer 2[)][)]'; do
-  printf '%s\n' "$remote_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$remote_code" "$tie" \
     || fail "a remote command bypassed its host's serve, its call or its bridge: $tie"
 done
 # Reaching a host is the transport's (`Transport.Delivers`): the program names ssh only as the
@@ -1792,7 +1796,7 @@ for tie in \
   'def withSessionLockRetrying [{]α : Type[}] [(]name : String[)] [(]retry : IO Bool[)] [(]action : IO α[)] : IO α := do withOwnership [(]← lockPath name[)] [(]stateLockPath name[)] retry false [(]release name[)] fun _ => action' \
   'def withSessionLockHeld [{]α : Type[}] [(]name : String[)] [(]retry : IO Bool[)] [(]action : List UInt32 → IO α[)] : IO α := do withOwnership [(]← lockPath name[)] [(]stateLockPath name[)] retry false [(]release name[)] action' \
   'def withSessionLock [{]α : Type[}] [(]name : String[)] [(]action : IO α[)] : IO α := withSessionLockRetrying name [(]pure false[)] action'; do
-  printf '%s\n' "$paths_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$paths_code" "$tie" \
     || fail "session paths or lifetime locking bypassed their contract: $tie"
 done
 # A listing row takes its name from the names table for the socket filename's ID (`listing_exact`,
@@ -1801,7 +1805,7 @@ for tie in \
   'private def listNames [(]dir suffix : String[)] : IO [(]List Listed[)] := do ensureDir dir return [(]← System[.]FilePath[.]readDir dir[)][.]toList[.]filterMap fun e => [(][(]e[.]fileName[.]dropSuffix[?] suffix[)][.]map [(]·[.]toString[)][)][.]bind fun key => if Linger[.]Session[.]Names[.]validKey key then some ⟨key⟩ else none' \
   'def listSocketNames : IO [(]List Listed[)] := do listNames [(]← socketDir[)] Linger[.]Session[.]socketSuffix' \
   'def listCkptNames : IO [(]List Listed[)] := do listNames [(]← stateDir[)] "[.]ckpt"'; do
-  printf '%s\n' "$paths_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$paths_code" "$tie" \
     || fail "session listing must check every directory entry with Names.validKey: $tie"
 done
 # A lock file is deleted only by its holder, through `Os.Shell.unlinkHeld`, which deletes it only
@@ -1810,9 +1814,9 @@ done
   || fail "lock path construction and acquisition must delete a lock file only through Os.Shell.unlinkHeld"
 [ "$(code_count 'Os[.]Shell[.]unlinkHeld' Linger/Session/WorldCode/Paths.lean)" -eq 2 ] \
   || fail "a lock file is deleted other than by its holder as withOwnership lets each lock go"
-printf '%s\n' "$client_code" | CG_RE='(^|[[:space:]])try Paths[.]checkSpelling path return some fd catch err => close fd throw err([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$client_code" 'try Paths[.]checkSpelling path return some fd catch err => close fd throw err' \
   || fail "successful connects must reject case-folded aliases and close on failure"
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])IO Unit := do let deadline := [(]← monotonicMs[)] [+] claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" 'IO Unit := do let deadline := [(]← monotonicMs[)] [+] claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
   || fail "daemon recovery and lifetime must execute inside both ownership locks, once the name still leads to the ID"
 # What linger keeps and listens on is its user's alone (`user_alone`): the directories it keeps
 # its sessions in are `Linger.Os.Env.dirMode` and every file it writes there
@@ -1844,7 +1848,7 @@ access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|floc
   fail "a file or a directory linger makes takes a mode other than Linger.Os.Env.fileMode or Linger.Os.Env.dirMode (user_alone)"; }
 [ "$(code_count '(^|[^[:alnum:]_])makeDirs?([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 1 ] \
-  && printf '%s\n' "$paths_code" | CG_RE='(^|[[:space:]])def ensureDir [(]d : String[)] : IO Unit := do Os[.]Shell[.]makeDirs Linger[.]Os[.]Env[.]dirMode d([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  && flat_has "$paths_code" 'def ensureDir [(]d : String[)] : IO Unit := do Os[.]Shell[.]makeDirs Linger[.]Os[.]Env[.]dirMode d' \
   || fail "a directory linger keeps its sessions in is made other than by Paths.ensureDir, with Linger.Os.Env.dirMode (user_alone)"
 ! code_grep '(^|[^[:alnum:]_])(IO[.]FS[.](writeFile|writeBinFile|createDir|createDirAll|withFile|Handle[.]mk|createTempFile|withTempFile|createTempDir|withTempDir)|setAccessRights|chmod)([^[:alnum:]_]|$)' \
     'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
@@ -1864,7 +1868,7 @@ for tie in \
   'let listenFd ← unixListen sockPath let notifyPath ← Paths[.]notifyPath id let notifyFd ← bindNotify notifyPath' \
   'let listenFd := UInt32[.]ofNat w[.]listenFd let notifyPath ← Paths[.]notifyPath id let notifyFd ← bindNotify notifyPath' \
   'try return some [(]← dgramBind path[)]'; do
-  printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$daemon_code" "$tie" \
     || fail "a session's daemon listens on a socket other than the two Session.listens lists (user_alone): $tie"
 done
 ! code_grep '"[^"]*[.](sock|notify)"' 'Linger/*.lean' ':!Linger/Session/CoreCode/Sockets.lean' ':!Linger/*/Suites/*' \
@@ -1876,13 +1880,13 @@ done
 # replacing. `rename` decides by its `renamePlan` (`rename_plan`) from what it read holding the
 # names lock.
 names_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Names.lean)"
-printf '%s\n' "$names_code" | CG_RE='(^|[[:space:]])private def place [(]op : Linger[.]Session[.]Names[.]Op[)] [(]src dst : String[)] : IO Bool := do match Linger[.]Session[.]names[.]call op with [|] [.]link => Os[.]Shell[.]linkNew src dst [|] [.]renameNew => Os[.]Shell[.]renameNew src dst [|] [.]replace => throw([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$names_code" 'private def place [(]op : Linger[.]Session[.]Names[.]Op[)] [(]src dst : String[)] : IO Bool := do match Linger[.]Session[.]names[.]call op with [|] [.]link => Os[.]Shell[.]linkNew src dst [|] [.]renameNew => Os[.]Shell[.]renameNew src dst [|] [.]replace => throw' \
   || fail "a session's name is placed other than through Linger.Session.names.call, which never replaces one"
 [ "$(code_count 'Os[.]Shell[.](linkNew|renameNew)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
   || fail "a link or a rename that may not replace is made outside Names.place"
-printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])let outcome ← Names[.]withLock do let table ← Names[.]load let oldId := Linger[.]Session[.]names[.]resolve table old let newId := if valid then Linger[.]Session[.]names[.]resolve table new else none([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$cli_code" 'let outcome ← Names[.]withLock do let table ← Names[.]load let oldId := Linger[.]Session[.]names[.]resolve table old let newId := if valid then Linger[.]Session[.]names[.]resolve table new else none' \
   || fail "rename reads the names other than holding the names lock"
-printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])match Linger[.]Session[.]names[.]renamePlan valid oldHeld [(]older[.]getD false[)] newHeld, oldId with([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld [(]older[.]getD false[)] newHeld, oldId with' \
   || fail "rename decides other than by Linger.Session.names.renamePlan"
 # The runtime calls the names directory's parts through the bundle `names_one_to_one` and
 # `one_owner` state, `Linger.Session.names`, as the ties above pin, and none by the name the bundle
@@ -1901,17 +1905,17 @@ for tie in \
   'if let some req := start then let saved ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath id[)] if resume then match Start[.]resumePlan live saved with' \
   '[|] [.]resume => pure [(][)] else if let [.]held plan := Start[.]result live saved none then req[.]tell [(]if plan == [.]saved then [.]saved else [.]running[)] return if live then throw' \
   'let recovered ← if start[.]isSome && !resume then pure [(][.]ok none[)] else recover !resume if let [.]error [(]status, why[)] := recovered then match start with [|] some req => req[.]tell [(][.]failed status why[.]toUTF8[.]toList[)] [|] none => report s!"linger: session .[{]name[}]. did not start: [{]why[}]" return let saved := recovered[.]toOption[.]join'; do
-  printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$daemon_code" "$tie" \
     || fail "a start took a name outside Start.result, or a resume started anything but a saved session: $tie"
 done
-printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])let saved ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath s[.]id[)] if let [.]held plan := Linger[.]Session[.]Start[.]result live saved none then startRefused env s [(]plan == [.]saved[)] else let report ← Paths[.]startReportPath s[.]id([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$cli_code" 'let saved ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath s[.]id[)] if let [.]held plan := Linger[.]Session[.]Start[.]result live saved none then startRefused env s [(]plan == [.]saved[)] else let report ← Paths[.]startReportPath s[.]id' \
   || fail "start began a daemon for a name other than as Start.result decides"
 [ "$(code_count 'Start[.](plan|result)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' ':!Linger/*/CoreSpec.lean' ':!Linger/Session/CoreCode/Start.lean')" -eq 2 ] \
   || fail "a start is decided outside the command's and the daemon's Start.result"
 for tie in \
   'private def recoverFor [(]s : Names[.]Ref[)] [(]create : Bool[)] : IO Daemon[.]Recovered := do match Linger[.]App[.]client[.]recover create [(]← Resume[.]readCkpt s[.]id[)] with [|] [.]fresh => return [.]ok none [|] [.]resume ck => return [.]ok [(]some [(]ck[.]vt, ck[.]cwd, ck[.]fields[)][)] [|] [.]refuse answer =>' \
   'match Linger[.]App[.]client[.]recover true file with [|] [.]refuse answer => return some answer'; do
-  printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$cli_code" "$tie" \
     || fail "a command started from a checkpoint other than as Linger.App.client.recover says: $tie"
 done
 [ "$(code_count '[(]recoverFor [{] name, id [}][)]' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
@@ -1939,14 +1943,14 @@ code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]Linger[.]Session
 # does not know the question.
 for tie in \
   'let handoff ← match Linger[.]Session[.]Handoff[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)] try Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk handoff[.]toArray[)] catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]Upgrade[.]readTakes unless Linger[.]Session[.]Upgrade[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]Handoff[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
-  printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$daemon_code" "$tie" \
     || fail "a daemon execs a new image before that binary takes the handoff written for it: $tie"
 done
 [ "$(code_count '(^|[^[:alnum:]_])execImage([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*')" -eq 1 ] \
   || fail "a program module execs an image other than where an upgrade asks the binary first"
 for tie in \
   '[|] [[]"__handoff-takes", path[]] => let bytes := [(]← IO[.]FS[.]readBinFile path[)][.]toList IO[.]print [(]Linger[.]Session[.]Upgrade[.]takesLine [(]Linger[.]Session[.]Upgrade[.]takes bytes[)][)] return [.]done'; do
-  printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$cli_code" "$tie" \
     || fail "a binary answers whether it takes a handoff other than by its own load: $tie"
 done
 # A request's answer is true (`start_answer_true`). The command makes the request's ticket before
@@ -1957,7 +1961,7 @@ done
 # runs only by `Start.answer`. Linger.Session.Suites.Resume checks both sides.
 for tie in \
   'if let some req := start then unless Start[.]proceeds [(]← req[.]take[)] do return let listenFd ← unixListen sockPath'; do
-  printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$daemon_code" "$tie" \
     || fail "a daemon reached its commit point without taking its request's ticket: $tie"
 done
 [ "$(code_count 'req[.]take|Start[.]proceeds|unixListen' Linger/Session/WorldCode/Daemon.lean)" -eq 2 ] \
@@ -1971,7 +1975,7 @@ for tie in \
   'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] match Linger[.]Session[.]Start[.]answer [(]waited matches [.]took _[)] runs, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
   'let pid ← beginRequest env report log [(][[]"__start", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] argv[)] startStatus env s log [(]← awaitReport pid report[)]' \
   'let pid ← beginRequest env report log [[]"__resume", report, s[.]id, s[.]name, cwd, env[.]client[]] resumeStatus env s log [(]← awaitReport pid report[)]'; do
-  printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$cli_code" "$tie" \
     || fail "start or resume answered without its request's ticket: $tie"
 done
 [ "$(code_count 'takeTicket report' Linger/App/WorldCode/Api.lean)" -eq 4 ] \
@@ -1986,7 +1990,7 @@ done
 # both free logs no wait.
 code_grep '^private def claimWaitMs : Nat := [1-9][0-9]*$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "the startup claim must wait a positive, fixed time"
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])if [(]← monotonicMs[)] ≥ deadline then return false let live ← unixConnect sockPath if live ≥ 0 then close live[.]toUInt64[.]toUInt32 return false([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" 'if [(]← monotonicMs[)] ≥ deadline then return false let live ← unixConnect sockPath if live ≥ 0 then close live[.]toUInt64[.]toUInt32 return false' \
   || fail "the startup claim must stop at its deadline and when a live daemon answers"
 retrying="$(code_grep '(^|[^[:alnum:]_])with(Session)?Lock(Retrying|Held)([^[:alnum:]_]|$)' 'Linger/*' \
   | awk -F: '$1 != "Linger/Session/WorldCode/Paths.lean" { print $1 }')"
@@ -1999,7 +2003,7 @@ for tie in \
   'let putFinalBack : IO Unit := do try record[.]restoreFinal previousFinal catch err => report' \
   'let putBack : IO Unit := do try record[.]restore previous finally putFinalBack record[.]restoreFinal none try record[.]save [(][.]running none[)] catch err => putFinalBack throw err let spawned ← try trySpawnPty' \
   'catch err => putBack throw err if let [.]error reported := spawned then'; do
-  printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$daemon_code" "$tie" \
     || fail "daemon resource cleanup escaped its ownership lifetime: $tie"
 done
 # A program that ends by itself leaves the name its final screen (`step_final_screen`): the daemon
@@ -2008,16 +2012,16 @@ done
 # only once every effect of the step is performed. Every daemon a command begins, and every one
 # that adopts an upgraded image, keeps the command's final screen. The attach suite captures
 # sessions as their programs end and after a kill.
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])[|] [.]finalScreen => do try rt[.]saveFinal st catch err =>([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" '[|] [.]finalScreen => do try rt[.]saveFinal st catch err =>' \
   || fail "the daemon no longer saves the stepped state as the final screen when the step asks"
 [ "$(code_count 'saveFinal := record[.]saveFinal' Linger/Session/WorldCode/Daemon.lean)" -eq 2 ] \
   || fail "a daemon serves without the final screen of its record file"
 # A live session has left no final screen, so a daemon that takes over an upgraded session removes
 # one under its ID, which an older linger that began the session left.
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])try record[.]restoreFinal none catch err => report s!"linger: removing an earlier session.s final screen failed: [{]err[}]" let listenFd := UInt32[.]ofNat w[.]listenFd([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$daemon_code" 'try record[.]restoreFinal none catch err => report s!"linger: removing an earlier session.s final screen failed: [{]err[}]" let listenFd := UInt32[.]ofNat w[.]listenFd' \
   || fail "a daemon that takes over an upgraded session keeps an earlier session's final screen"
 tie='private def recordFile [(]name : String[)] : Daemon[.]RecordFile := [{] load := Record[.]load name, save := Record[.]save name, restore := Record[.]restore name, loadFinal := Resume[.]readFinal name, saveFinal := Resume[.]saveFinal name, restoreFinal := Resume[.]restoreFinal name [}]'
-printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+flat_has "$cli_code" "$tie" \
   || fail "a daemon's record file does not keep the name's final screen: $tie"
 # A kill of a saved session discards its final screen with its checkpoint, so a capture then
 # finds no session.
@@ -2029,7 +2033,7 @@ for tie in \
   'private def dropSaved [(]name : String[)] : IO Bool := do let final ← Resume[.]dropFinal name if ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath name[)] then Resume[.]dropCkpt name return true return final' \
   'discard <[|] discardSaved s[.]id return found' \
   'let placed ← place if placed then discard <[|] Resume[.]dropFinal free return placed'; do
-  printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$cli_code" "$tie" \
     || fail "a kill or a rename no longer discards the name's final screen: $tie"
 done
 # A name's end record and a session's checkpoint, a daemon's or an imported one, are replaced
@@ -2042,15 +2046,15 @@ record_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Reco
 for tie in \
   'def save [(]name : String[)] [(]record : Linger[.]Session[.]Record[)] : IO Unit := do Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]recordPath name[)] [(]ByteArray[.]mk [(]Linger[.]Session[.]store[.]writeRecord record[)][.]toArray[)]' \
   '[|] some bytes => Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk bytes[.]toArray[)]'; do
-  printf '%s\n' "$record_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$record_code" "$tie" \
     || fail "an end record is written other than whole and durably, through Os.Shell.replaceFile: $tie"
 done
 # A command reads a name's end record as `answers_true` states it, through the store's
 # `readRecord`.
-printf '%s\n' "$cli_code" | CG_RE='(^|[[:space:]])return [.]recorded [(]Linger[.]Session[.]store[.]readRecord [(]← IO[.]ofExcept loaded[)][)]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$cli_code" 'return [.]recorded [(]Linger[.]Session[.]store[.]readRecord [(]← IO[.]ofExcept loaded[)][)]' \
   || fail "a command reads a name's end record otherwise than through the store's readRecord (answers_true)"
 os_shell_code="$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode.lean)"
-printf '%s\n' "$os_shell_code" | CG_RE='(^|[[:space:]])def replaceFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] : IO Unit := do let tmp := path [+][+] "[.]tmp" writeFile mode tmp bytes let _ ← fsyncPath tmp IO[.]FS[.]rename tmp path let dir := [(][(]System[.]FilePath[.]mk path[)][.]parent[.]map [(]·[.]toString[)][)][.]getD "" let _ ← fsyncPath [(]if dir[.]isEmpty then "[.]" else dir[)] [(]directory := true[)]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$os_shell_code" 'def replaceFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] : IO Unit := do let tmp := path [+][+] "[.]tmp" writeFile mode tmp bytes let _ ← fsyncPath tmp IO[.]FS[.]rename tmp path let dir := [(][(]System[.]FilePath[.]mk path[)][.]parent[.]map [(]·[.]toString[)][)][.]getD "" let _ ← fsyncPath [(]if dir[.]isEmpty then "[.]" else dir[)] [(]directory := true[)]' \
   || fail "Os.Shell.replaceFile no longer gives its temporary file its mode before a byte goes in and flushes it before its rename and the directory after it"
 # Each writer of the os package gives what it makes exactly the mode it is passed (`user_alone`):
 # a file is opened by `writeFile`'s binding, which makes it with the mode and then sets it before a
@@ -2063,7 +2067,7 @@ for tie in \
   'def createFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] : IO Bool := do let tmp := s!"[{]path[}][.][{]← IO[.]Process[.]getPID[}]-[{]← IO[.]rand 0 0xFFFFFFFF[}][.]new" writeFile mode tmp bytes [(]fresh := true[)]' \
   'let fd ← Boundary[.]flock path mode' \
   'Boundary[.]spawnDetached prog args logPath logMode'; do
-  printf '%s\n' "$os_shell_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$os_shell_code" "$tie" \
     || fail "an os writer makes a file or a directory other than with exactly the mode it is passed: $tie"
 done
 [ "$(code_count 'IO[.]FS[.]rename' 'Linger/Session/WorldCode/*')" -eq 0 ] \
@@ -2093,17 +2097,17 @@ for tie in \
   'if mode == [.]readOnly then match ← Client[.]connect s[.]id with [|] some fd => attachSpoken env s fd mode [|] none => match ← visitOffline env s true with' \
   'let [(]steps, record, file[)] ← Paths[.]withSessionLock s[.]id do let record ← [(]Record[.]load s[.]id[)][.]toBaseIO let steps := Linger[.]App[.]client[.]visit readOnly record[.]toOption[.]join if steps == [[][.]resume[]] then return [(]steps, record, none[)] return [(]steps, record, ← Resume[.]readCkpt s[.]id[)]' \
   'Paths[.]withSessionLock s[.]id do if [(]← Resume[.]readCkpt s[.]id[)][.]map [(]·[.]data[)] == some shown[.]data then Resume[.]dropCkpt s[.]id'; do
-  printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$cli_code" "$tie" \
     || fail "offline reading or listing bypassed ownership: $tie"
 done
 tie='let record ← try listed[.]withSessionLock [(]some <[$]> [(]Record[.]loadListed listed[)][.]toBaseIO[)] catch _ => pure none'
-printf '%s\n' "$inventory_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+flat_has "$inventory_code" "$tie" \
   || fail "offline reading or listing bypassed ownership: $tie"
 # What a capture of a saved session shows is `Capture.shows`'s to decide (`resume_restores`): the
 # render step hands it the bytes the load step read, renders the terminal it names and says why
 # there is none as it says, and the attach and agent suites capture ended sessions.
 tie='[|] [.]render => let [(]saved, final[)] ← files[.]get match Linger[.]App[.]client[.]shows saved final with [|] [.]screen vt => shown[.]set [(][.]session [(]render vt[)][)] [|] [.]missing => shown[.]set [(][.]refusal [.]missing [(]← refusalText s [.]notFound[)][)] [|] [.]damaged [.]checkpoint => shown[.]set [(][.]refusal [.]refused [(]← refusalText s [.]notDone[)][)] [|] [.]damaged [.]finalScreen => shown[.]set [(][.]refusal [.]refused s!"session'
-printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+flat_has "$cli_code" "$tie" \
   || fail "an offline capture shows other than what Linger.App.client.shows decides of what it read: $tie"
 # Saved viewing consumes the bounded, faithful replay cursor. The original
 # snapshot survives every resize, and the immutable load precedes terminal IO.
@@ -2113,7 +2117,7 @@ for tie in \
   'let view := if snapshot[.]colCount == cols && snapshot[.]rowCount == rows then snapshot else snapshot[.]resize cols rows let mut repaint := Terminal[.]Replay[.]start view repeat match Terminal[.]Replay[.]next 65536 repaint with [|] none => break [|] some [(]bytes, next[)] => if !bytes[.]isEmpty then writeAll stdoutFd [(]ByteArray[.]mk bytes[.]toArray[)] repaint := next' \
   'let title := Linger[.]Display[.]listing[.]compose name view[.]windowTitle [(]String[.]singleton [(]Linger[.]Display[.]status[.]icon status[.]state[)][)] Terminal[.]Title[.]maxChars writeAll stdoutFd [(]ByteArray[.]mk [(]Terminal[.]Title[.]update view title[)][.]toArray[)]' \
   'if [(]splitDetach bytes true[)][.]2 then return [.]detached return [.]detached finally try writeAll stdoutFd [(]ByteArray[.]mk Terminal[.]Render[.]leaveAnsi[.]toArray[)] finally termRestore stdinFd saved'; do
-  printf '%s\n' "$client_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$client_code" "$tie" \
     || fail "saved viewer bypassed bounded replay, snapshot preservation or terminal ownership: $tie"
 done
 printf '%s\n' "$import_code" | CG_RE='(^|[[:space:]])if row[.]lookup "state" == some "resumable" then let some id[[:space:]]*← Names[.]resolve name [|] throw [(]IO[.]userError s!"could not read checkpoint for session: [{]name[}]"[)] Paths[.]withSessionLock id do let some saved := [(]← Resume[.]readCkpt id[)][.]bind Linger[.]Session[.]store[.]load [|] throw' awk "$CODE_AWK" >/dev/null \
@@ -2160,7 +2164,7 @@ code_grep '^[[:space:]]+let mode : Linger[.]Session[.]Mode := if readOnly then [
 # The detach key follows Env.detachEnabled: always in a read-only view, whose saved
 # form passes that value, true, directly (detachEnabled_readOnly), and for writable
 # attach only while LINGER_NO_DETACH_KEY is unset. Linger.Session.Suites.Watch and Linger.Session.Suites.Attach observe both.
-printf '%s\n' "$client_code" | CG_RE='(^|[[:space:]])let detachEnabled := Linger[.]Os[.]Env[.]detachEnabled readOnly [(]← IO[.]getEnv "LINGER_NO_DETACH_KEY"[)]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+flat_has "$client_code" 'let detachEnabled := Linger[.]Os[.]Env[.]detachEnabled readOnly [(]← IO[.]getEnv "LINGER_NO_DETACH_KEY"[)]' \
   || fail "attach bypasses Env.detachEnabled, which keeps the detach key in read-only views"
 code_grep '^[[:space:]]+let [(]out, detach[)] := splitDetach bs detachEnabled$' Linger/Session/WorldCode/Client.lean >/dev/null \
   || fail "attach no longer splits input with its detach policy"
@@ -2252,7 +2256,7 @@ for tie in \
   'let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] let bytes := Linger[.]Session[.]store[.]save ck Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path bytes' \
   'if ![(]← System[.]FilePath[.]pathExists path[)] then return none try return some [(]← IO[.]FS[.]readBinFile path[)]' \
   'def saveFinal [(]name : String[)] [(]st : State[)] : IO Unit := do let cwd := [(]st[.]metaKv[.]lookup "start_dir"[)][.]getD "" let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]finalPath name[)] [(]Linger[.]Session[.]store[.]save ck[)]'; do
-  printf '%s\n' "$resume_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$resume_code" "$tie" \
     || fail "checkpoint hooks bypassed the proved codec: $tie"
 done
 
@@ -2702,12 +2706,12 @@ packages/os/Os/WorldCode.lean: def stdoutFd : UInt32 := 1'
   || fail "the program's terminal writes changed; name each here with whose bytes it writes:
 $term_writes"
 tie='[|] [.]output payload [|] [.]infoReply payload => sink [(]ByteArray[.]mk payload[.]toArray[)]'
-printf '%s\n' "$client_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+flat_has "$client_code" "$tie" \
   || fail "a one-shot reply is written other than as the daemon's frames: $tie"
 # What an attach writes of a read is `Wire.shown` of the read's messages, the bytes a `serve` attach
 # streams to its subscriber (`subscriptions_exact`).
 tie='let shown := Linger[.]Session[.]Wire[.]shown msgs if !shown[.]isEmpty then writeAll stdoutFd [(]ByteArray[.]mk shown[.]toArray[)]'
-printf '%s\n' "$client_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+flat_has "$client_code" "$tie" \
   || fail "an attach writes otherwise than Wire.shown of the messages a read brings: $tie"
 # The Lean API writes nothing to standard output or standard error (`Linger.App.Api`): what a
 # command says goes to its caller's `Env.say`, and what it shows is returned, which the command
@@ -2757,7 +2761,7 @@ printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Cl
 for tie in \
   'let mirror : Watched := [{] name := s[.]name, connect := watchConnect [{] env with say := fun _ => pure [(][)] [}] s final := finalScreen s [}] let [(]heard, silent[)] ← hearInfo fd match heard with [|] [.]ok fields => if Linger[.]App[.]client[.]handover mode Linger[.]App[.]cli[.]build fields == [.]handOver then close fd if let some why[[:space:]]*← handOver env s then say env s!"kept the older daemon: [{]why[}]" match ← Client[.]connect s[.]id with [|] some fd => let [(]heard, silent[)] ← hearInfo fd attachHeard env s[.]name fd mode mirror heard silent' \
   'let request := Msg[.]upgrade env[.]exe[.]toUTF8[.]toList match ← Client[.]oneShot s[.]id request unshown [(]silenceMs := upgradeWaitMs[)] with [|] some [.]done => return none'; do
-  printf '%s\n' "$cli_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+  flat_has "$cli_code" "$tie" \
     || fail "an attach hands its daemon over other than as Linger.App.client.handover decides: $tie"
 done
 [ "$(code_count 'Msg[.]upgrade' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 2 ] \
