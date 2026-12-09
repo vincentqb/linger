@@ -63,10 +63,13 @@ import all Linger.Session.Proofs.Session
 import Linger.Session.Proofs.Machine
 import all Linger.Session.Proofs.Start
 import all Linger.Session.Proofs.Wire
+import Linger.Session.Proofs.Sockets
 public import Linger.Session.CoreCode.Handoff
 public import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Wire
 public import Linger.Session.CoreCode.Start
+public import Linger.Session.CoreCode.Sockets
+public import Linger.Os.CoreCode.Env
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.History
@@ -877,5 +880,29 @@ theorem chooser_explicit_rejects_short :
         Selector.Picker.matchCount (fun (_ : List String) => (1, [("a", 0)])) := by
   intro h
   exact absurd (h.2 []) (by simp)
+
+theorem user_alone :
+    Os.Env.dirMode = 0o700 ∧ Os.Env.fileMode = 0o600 ∧
+      ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true :=
+  ⟨Os.Env.dirMode_eq, Os.Env.fileMode_eq, Session.listens_unix⟩
+
+theorem user_alone_rejects_shared_dirs :
+    ¬((0o755 : UInt32) = 0o700 ∧ Os.Env.fileMode = 0o600 ∧
+        ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true) :=
+  fun h => absurd h.1 (by decide)
+
+theorem user_alone_rejects_shared_files :
+    ¬(Os.Env.dirMode = 0o700 ∧ (0o644 : UInt32) = 0o600 ∧
+        ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true) :=
+  fun h => absurd h.2.1 (by decide)
+
+theorem user_alone_rejects_tcp :
+    ¬(Os.Env.dirMode = 0o700 ∧ Os.Env.fileMode = 0o600 ∧
+        ∀ (dir id : String),
+          (Session.listensTcp Session.listens dir id).all (·.port.isNone) = true) := by
+  -- a daemon that listened on TCP port 8080 besides would listen on an IP port
+  intro h
+  have tcp := h.2.2 "" ""
+  simp [Session.listensTcp, Os.Listen.Endpoint.port] at tcp
 
 end Linger

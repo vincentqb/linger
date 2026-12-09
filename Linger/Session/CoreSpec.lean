@@ -1,6 +1,7 @@
 module
 
 public import Linger.Os.CoreSpec
+public import Os.CoreSpec
 public import Terminal.CoreSpec
 
 public section
@@ -18,8 +19,8 @@ daemon runs comes from and the states it reaches, what a session does as an even
 connection may do after its messages and the sizes a read owes the pty, what changes the screen and
 what reaches the program, the reachable states and histories of the daemon's byte queues, and a
 model of how daemons and offline readers claim a session's resources, and the names that lead to
-sessions' IDs; and the wrong transitions, decision, drivers, queues, renames, start and resolution
-the kills put in place of the program's. Bodies are exposed: each definition here is its own
+sessions' IDs; and the wrong transitions, decision, drivers, queues, renames, start, resolution and
+sockets the kills put in place of the program's. Bodies are exposed: each definition here is its own
 specification. What the headlines assume of the world, the effect executor's answers among it, is in
 `Linger.Session.WorldSpec`. -/
 
@@ -2825,3 +2826,14 @@ def planOf (valid oldHeld older newHeld : Bool) : Plan :=
     else if newHeld then .refuse .taken else if older then .refuse .older else .move
 
 end Linger.Session.Names.Rename
+
+namespace Linger.Session
+
+/-- A wrong part for what a session's daemon listens on: the sockets `listens` lists, and TCP port
+8080 besides, as a daemon that served its session over the network would listen on. The headline
+that linger listens on no IP port rejects it. -/
+@[expose]
+def listensTcp (listens : String → String → List Os.Listen.Endpoint) (dir id : String) :
+    List Os.Listen.Endpoint := listens dir id ++ [.tcp 8080]
+
+end Linger.Session

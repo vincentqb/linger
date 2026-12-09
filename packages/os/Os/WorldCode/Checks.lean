@@ -126,7 +126,7 @@ public def checkLockTells : IO Unit := do
   try
     let path := (dir / "check.lock").toString
     for round in [0:16] do
-      let first ← Os.Shell.flock path
+      let first ← Os.Shell.flock 0o600 path
       unless first ≥ 0 do
         throw (IO.userError s!"round {round}: a fresh lock file was not granted")
       let held := first.toUInt64.toUInt32
@@ -136,7 +136,7 @@ public def checkLockTells : IO Unit := do
         Os.Shell.unlinkHeld held path
         if ← Os.Shell.namesHeld held path then
           throw (IO.userError s!"round {round}: a deleted lock file reads as the path's")
-        let second ← Os.Shell.flock path
+        let second ← Os.Shell.flock 0o600 path
         unless second ≥ 0 do
           throw (IO.userError s!"round {round}: the path's new file was not granted")
         let fresh := second.toUInt64.toUInt32
@@ -147,7 +147,7 @@ public def checkLockTells : IO Unit := do
                   s!"round {round}: a file created after a delete reads as the held one")
           unless ← Os.Shell.namesHeld fresh path do
             throw (IO.userError s!"round {round}: the path's new file reads as another")
-          let third ← Os.Shell.flock path
+          let third ← Os.Shell.flock 0o600 path
           if third ≥ 0 then
             Os.Shell.close third.toUInt64.toUInt32
             throw (IO.userError s!"round {round}: a second lock of a held path was granted")

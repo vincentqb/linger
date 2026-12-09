@@ -1148,7 +1148,7 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt) (asker : Nat) (exe 
     | none =>
       return (rt, "the handoff would lose part of the session, so the session keeps running")
   try
-    IO.FS.writeBinFile path (ByteArray.mk handoff.toArray)
+    Os.Shell.writeFile Linger.Os.Env.fileMode path (ByteArray.mk handoff.toArray)
   catch err =>
     return (rt, s!"writing the handoff failed: {err}, so the session keeps running")
   let asked ← probe exe #["__handoff-takes", path]

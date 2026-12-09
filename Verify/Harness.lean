@@ -1136,7 +1136,7 @@ def heldLocks (dir : System.FilePath) : IO (List System.FilePath) := do
   let mut held := []
   for (path, type) in ← entriesBelow dir do
     if type == .file && path.extension == some "lock" then
-      let fd ← Os.Shell.flock path.toString
+      let fd ← Os.Shell.flock 0o600 path.toString
       if fd < 0 then
         held := path :: held
       else

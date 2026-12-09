@@ -60,8 +60,8 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   claims; then `Proofs/`, `Tests/` (elaboration-time unit tests) and `Suites/` (executable
   suites).
 - `Linger/Os/`: the answers every command gives (`CoreSpec.lean`, `CoreCode/Answer.lean`),
-  linger's environment policies (`CoreCode/Env.lean`) and the shim's smoke tests
-  (`Suites/Shim.lean`, `./lake exe lingertest`).
+  linger's environment policies and the modes of the directories and files it keeps
+  (`CoreCode/Env.lean`), and the shim's smoke tests (`Suites/Shim.lean`, `./lake exe lingertest`).
 - `Linger/Target/`: session names, remote targets and the transports that reach their hosts, and
   the world claim of transports.
 - `Linger/Display/`: session status, titles and listings, and a session's record, which
@@ -69,9 +69,10 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   text (`CoreSpec.lean`).
 - `Linger/Terminal/Suites/`: live suites of the VT toolkit as linger runs it.
 - `Linger/Session/`: the session machine (`CoreCode.lean`), its effect `Driver`, `Wire` format,
-  `Buf` queues, `Checkpoint`s, the `Handoff` an upgrade carries to the daemon's new image and the
-  `Names` that lead to sessions' IDs (`CoreCode/`); `WorldCode/` holds the daemon, the attach
-  client, checkpoint files, state paths, keyed by ID, and the names directory.
+  `Buf` queues, `Checkpoint`s, the `Handoff` an upgrade carries to the daemon's new image, the
+  `Names` that lead to sessions' IDs and the `Sockets` a daemon listens on (`CoreCode/`);
+  `WorldCode/` holds the daemon, the attach client, checkpoint files, state paths, keyed by ID,
+  and the names directory.
 - `Linger/Selector/`: interactive selection: `Key` bindings of the `input` package's keys and
   the `Picker`, which ranks names with the `fuzzy` package; `WorldCode.lean` runs the picker on
   a terminal.

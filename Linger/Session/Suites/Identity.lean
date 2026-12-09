@@ -43,7 +43,7 @@ names does, and only once, however often it runs. Throws, holding nothing, when 
 private def holdLocks (e : Env) (name : String) : IO (IO Unit) := do
   IO.FS.createDirAll s!"{e.dir}/.locks"
   let paths := [s!"{e.dir}/{name}.lock", s!"{e.dir}/.locks/{name}.lock"]
-  let held ← paths.mapM flock
+  let held ← paths.mapM (flock 0o600)
   let released ← IO.mkRef false
   let release : IO Unit := do
     unless ← released.get do
@@ -347,7 +347,7 @@ private def lockChecks (e : Env) : IO Unit := do
   for name in ["stale", "held"] do
     IO.FS.writeFile s!"{e.dir}/{name}.lock" ""
     IO.FS.writeFile s!"{e.dir}/.locks/{name}.lock" ""
-  let fd ← flock s!"{e.dir}/held.lock"
+  let fd ← flock 0o600 s!"{e.dir}/held.lock"
   unless fd ≥ 0 do
     throw (IO.userError "fixture lock unavailable: held")
   try
@@ -445,7 +445,7 @@ def run : IO UInt32 :=
           "case variants never resolve to an existing live or saved session"
       IO.FS.createDirAll s!"{e.dir}/.locks"
       for lock in [s!"{e.dir}/saved.lock", s!"{e.dir}/.locks/saved.lock"] do
-        let fd ← flock lock
+        let fd ← flock 0o600 lock
         unless fd ≥ 0 do
           throw (IO.userError s!"fixture lock unavailable: {lock}")
         try

@@ -12,6 +12,7 @@ import Linger.Target.CoreCode.Name
 import Terminal.CoreCode.Render
 import Linger.Display.CoreCode.Listing
 import Linger.Os.CoreCode.Answer
+import Linger.Os.CoreCode.Env
 import Linger.App.CoreCode.Capture
 public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec
@@ -196,7 +197,7 @@ listen; `connectUpsert` waits for the socket. -/
 private def spawnDaemon (env : Env) (s : Names.Ref) (cwd : String) (cmd : List String) :
     IO UInt32 := do
   let log ← Paths.logPath s.id
-  spawnDetached env.exe
+  spawnDetached Linger.Os.Env.fileMode env.exe
       ((← Paths.childArgs) ++ ["__daemon", s.id, s.name, cwd, env.client] ++ cmd).toArray log
 
 /-- How long `connectUpsert` waits for the socket whether or not the daemon it spawned
@@ -262,7 +263,7 @@ private def recoverFor (s : Names.Ref) (create : Bool) : IO Daemon.Recovered := 
 
 /-- Write what the daemon did to the report `start` named, whole, through a temporary sibling. -/
 private def writeReport (path : String) (report : Linger.Session.Start.Report) : IO Unit := do
-  IO.FS.writeBinFile s!"{path}.tmp" (ByteArray.mk report.encode.toArray)
+  Os.Shell.writeFile Linger.Os.Env.fileMode s!"{path}.tmp" (ByteArray.mk report.encode.toArray)
   IO.FS.rename s!"{path}.tmp" path
 
 /-- The ticket of the request whose report is at `report`. The command makes it before it begins
@@ -371,9 +372,9 @@ private def awaitReport (pid : UInt32) (report : String) : IO Waited := do
 /-- Make the ticket of the request at `report`, then begin its daemon, `Env.exe` with `args` in
 this namespace (`Paths.childArgs`); a daemon that could not begin leaves no ticket. -/
 private def beginRequest (env : Env) (report log : String) (args : List String) : IO UInt32 := do
-  IO.FS.withFile (ticketPath report) .writeNew fun _ => pure ()
+  Os.Shell.writeFile Linger.Os.Env.fileMode (ticketPath report) ByteArray.empty (fresh := true)
   try
-    spawnDetached env.exe ((← Paths.childArgs) ++ args).toArray log
+    spawnDetached Linger.Os.Env.fileMode env.exe ((← Paths.childArgs) ++ args).toArray log
   catch err =>
     discard <| takeTicket report
     throw err

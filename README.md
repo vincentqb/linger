@@ -17,7 +17,9 @@ Press **Ctrl-\\** to detach; run the same command to reattach.
 `linger --help` lists commands, the statuses a session shows and the exit codes.
 `linger --version` prints, on its first line, what linger is, as `linger 0.1.0 build N serve 1`:
 its version, its build, the step of linger's history it was built at, and the protocol version
-its `serve` speaks; then the socket and state directories it uses.
+its `serve` speaks; then the socket and state directories it uses. linger keeps them its user's
+alone: every directory it makes there is 0700 and every file it writes there 0600, whatever the
+umask, and a session's daemon listens on two Unix sockets in the socket directory and on no IP port.
 [Configuration recipes](recipes/README.md).
 
 ## Command endings

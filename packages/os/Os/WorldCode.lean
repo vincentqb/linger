@@ -271,9 +271,10 @@ def namesHeld (fd : UInt32) (path : String) : IO Bool := do
   checkCString "namesHeld path" path
   Boundary.namesHeld fd path
 
-/-- The exclusive non-blocking lock of the lock file at `path`, created 0600 if missing: `≥ 0` is
-the held fd (close-on-exec) of the file the path names, `-1` means another process holds it, and
-other open or lock failures throw. Chosen over an `O_EXCL`/`mkdir` lock because the kernel
+/-- The exclusive non-blocking lock of the lock file at `path`, created with the mode `mode` if
+missing and given exactly that mode, as `writeFile` gives one: `≥ 0` is the held fd
+(close-on-exec) of the file the path names, `-1` means another process holds it, and other open,
+mode or lock failures throw. Chosen over an `O_EXCL`/`mkdir` lock because the kernel
 releases it when the holder dies — no staleness timeout to invent, nothing left behind by a
 SIGKILL or a power cut. The kernel locks a file, not a path, and a holder may delete the lock
 file (`unlinkHeld`), so once it holds a file's lock this checks that the path still names that
@@ -282,10 +283,10 @@ file (`namesHeld`), and locks the path's file again when not, as `Os.Lock.next` 
 while a process holds the lock of the file the path names, no other process deletes or replaces
 it, since only a holder deletes it, so no two processes hold the lock of the file a path names.
 Keep the fd open for the lifetime of the lock. -/
-def flock (path : String) : IO Int64 := do
+def flock (mode : UInt32) (path : String) : IO Int64 := do
   checkCString "flock path" path
   for attempt in [0:Os.Lock.attempts] do
-    let fd ← Boundary.flock path
+    let fd ← Boundary.flock path mode
     if fd < 0 then
       return fd
     let held := fd.toUInt64.toUInt32
@@ -349,33 +350,71 @@ def fsyncPath (path : String) (directory : Bool := false) : IO Bool := do
   checkCString "fsyncPath path" path
   Boundary.fsyncPath path directory
 
-/-- Replace the file at `path` with `bytes`, whole and durably, readable by its owner alone:
-write them to the temporary sibling `path ++ ".tmp"`, made 0600 before a byte goes in, flush it
-(`fsyncPath`), rename it over `path` and flush the directory that holds them. A crash leaves the
-old file or the new one at `path`, never part of either, and the new one once this returns, as
-far as the device keeps what it flushed; on a file system that cannot flush a directory, as far
-as it keeps the rename. A failure throws; one before the rename leaves `path` as it was. -/
-def replaceFile (path : String) (bytes : ByteArray) : IO Unit := do
+/-- Write `bytes` as the whole of the file at `path`, with exactly the mode `mode`, through the one
+descriptor that opens it: open(2) creates the file with that mode, which the umask may narrow and
+never widen, so it is never open to more than `mode` allows, or empties the one there, and
+fchmod(2) then gives it the mode whole, before a byte goes in (`writeAll`); with `fresh`, only
+where no file is, and one already there throws and keeps its mode and its bytes. Not durable: a
+crash may leave part of the bytes, which `replaceFile` never does. -/
+def writeFile (mode : UInt32) (path : String) (bytes : ByteArray) (fresh : Bool := false) :
+    IO Unit := do
+  checkCString "writeFile path" path
+  let fd ← Boundary.openFile path mode fresh
+  try
+    writeAll fd bytes
+  finally
+    close fd
+
+/-- Make the directory at `path` with exactly the mode `mode`: mkdir(2) makes it with that mode,
+which the umask may narrow and never widen, and chmod(2) then gives it the mode whole. `true`
+once made; `false` when something is already there, which keeps its mode. -/
+def makeDir (mode : UInt32) (path : String) : IO Bool := do
+  checkCString "makeDir path" path
+  Boundary.makeDir path mode
+
+/-- Make the directory at `path` and each missing one above it, each with exactly the mode `mode`
+(`makeDir`), so none is ever open to more than `mode` allows, as the XDG base directory
+specification asks of a directory it names that is missing, and give `path` itself exactly
+`mode` whether this made it or it was there. A directory already there above `path` keeps its
+mode, and a file in the place of one throws. -/
+def makeDirs (mode : UInt32) (path : String) : IO Unit := do
+  checkCString "makeDirs path" path
+  unless ← System.FilePath.isDir path do
+    let mut above := if path.startsWith "/" then "/" else ""
+    for part in path.splitOn "/" do
+      if part.isEmpty then
+        continue
+      above := if above.isEmpty || above == "/" then above ++ part else above ++ "/" ++ part
+      unless ← System.FilePath.isDir above do
+        unless ← makeDir mode above do
+          unless ← System.FilePath.isDir above do
+            throw (IO.userError s!"makeDirs: {above} is not a directory")
+  IO.Prim.setAccessRights path mode
+
+/-- Replace the file at `path` with `bytes`, whole and durably, with exactly the mode `mode`:
+write them to the temporary sibling `path ++ ".tmp"`, made with that mode before a byte goes in
+(`writeFile`), flush it (`fsyncPath`), rename it over `path` and flush the directory that holds
+them. A crash leaves the old file or the new one at `path`, never part of either, and the new one
+once this returns, as far as the device keeps what it flushed; on a file system that cannot flush
+a directory, as far as it keeps the rename. A failure throws; one before the rename leaves `path`
+as it was. -/
+def replaceFile (mode : UInt32) (path : String) (bytes : ByteArray) : IO Unit := do
   let tmp := path ++ ".tmp"
-  IO.FS.withFile tmp .write fun handle => do
-      IO.Prim.setAccessRights tmp 0o600
-      handle.write bytes
+  writeFile mode tmp bytes
   let _ ← fsyncPath tmp
   IO.FS.rename tmp path
   let dir := ((System.FilePath.mk path).parent.map (·.toString)).getD ""
   let _ ← fsyncPath (if dir.isEmpty then "." else dir) (directory := true)
 
-/-- Create the file at `path` holding `bytes`, whole and durably, readable by its owner alone,
+/-- Create the file at `path` holding `bytes`, whole and durably, with exactly the mode `mode`,
 only where no file is: write them to a temporary sibling that names this process and a random
-number, made 0600 before a byte goes in, flush it (`fsyncPath`), link it at `path`, which the
-file system refuses when a file is there, remove the sibling and flush the directory. `true`
-once created; `false` when a file was at `path`, which stays as it was. Any other failure throws
-and leaves `path` as it was. -/
-def createFile (path : String) (bytes : ByteArray) : IO Bool := do
+number, made with that mode before a byte goes in (`writeFile`), flush it (`fsyncPath`), link it
+at `path`, which the file system refuses when a file is there, remove the sibling and flush the
+directory. `true` once created; `false` when a file was at `path`, which stays as it was. Any
+other failure throws and leaves `path` as it was. -/
+def createFile (mode : UInt32) (path : String) (bytes : ByteArray) : IO Bool := do
   let tmp := s!"{path}.{← IO.Process.getPID}-{← IO.rand 0 0xFFFFFFFF}.new"
-  IO.FS.withFile tmp .writeNew fun handle => do
-      IO.Prim.setAccessRights tmp 0o600
-      handle.write bytes
+  writeFile mode tmp bytes (fresh := true)
   let link : IO Bool := do
     let _ ← fsyncPath tmp
     match ← (IO.FS.hardLink tmp path).toBaseIO with
@@ -400,17 +439,19 @@ def createFile (path : String) (bytes : ByteArray) : IO Bool := do
   return linked
 
 /-- Double-fork + setsid + exec, with stdin on /dev/null and stdout and stderr appended
-to `logPath` (created 0600), or on /dev/null when it is empty, every signal at its default
+to `logPath`, created with the mode `logMode` if missing and given exactly that mode, as
+`writeFile` gives one, or on /dev/null when it is empty, every signal at its default
 action but SIGHUP, which it ignores, none blocked and no other descriptor open, so the program
 holds nothing the command that started this process left open. Returns the program's pid
 once it is exec'd and the intermediate child is reaped: no zombie, and not our child.
 
 Setup and exec failures in the child reach us as an error rather than a silently dead
 daemon: the C side reports them over the same close-on-exec pipe `spawnPty` uses. -/
-def spawnDetached (prog : String) (args : Array String) (logPath : String) : IO UInt32 := do
+def spawnDetached (logMode : UInt32) (prog : String) (args : Array String) (logPath : String) :
+    IO UInt32 := do
   checkCommand "spawnDetached" prog args
   checkCString "spawnDetached log path" logPath
-  Boundary.spawnDetached prog args logPath
+  Boundary.spawnDetached prog args logPath logMode
 
 /-- POSIX reads `0` as "every process in my group" and a negative `pid_t` as a
 process group, so the process bindings take a proof that the pid is neither, which this check

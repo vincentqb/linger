@@ -2,6 +2,8 @@ module
 
 public import Verify.Harness
 import Linger.App.WorldCode.Api
+import Linger.Os.CoreCode.Env
+import Linger.Session.CoreCode.Sockets
 
 public section
 
@@ -14,7 +16,9 @@ and kills it, and gets typed results back, what each found and what it shows, wh
 nothing to either stream and tells what it says only to the caller. While the session runs, the
 processes of linger's namespace, the caller's and the daemon's, listen on the session's socket and
 are bound to its notifications' socket, and on nothing else, no IP port. A remote target with no
-transport passed is refused, and no transport runs. -/
+transport passed is refused, and no transport runs. Under a umask that takes nothing away, every
+directory of a namespace is `Linger.Os.Env.dirMode` and every file linger writes there
+`Linger.Os.Env.fileMode`. -/
 
 namespace Linger.App.Suites.Api
 
@@ -29,6 +33,17 @@ private def tell (report : String) (key value : String) : IO Unit := do
 /-- Whether `bytes`, as text, holds `text`. -/
 private def shows (bytes : ByteArray) (text : String) : Bool :=
   (String.fromUTF8? bytes).any (·.contains text)
+
+/-- An endpoint as the probe tells it. -/
+private def endpoint : Os.Listen.Endpoint → String
+  | .unix path true => s!"stream {path}"
+  | .unix path false => s!"dgram {path}"
+  | .tcp port => s!"tcp {port}"
+  | .udp port => s!"udp {port}"
+
+/-- Endpoints as the probe tells them, in order, so that two sets compare as their texts. -/
+private def endpoints (all : List Os.Listen.Endpoint) : String :=
+  " | ".intercalate ((all.map endpoint).toArray.qsort (· < ·)).toList
 
 /-- The probe: the API's calls in the namespace `dir`, with the linger executable `bin`, telling
 what each found in `report`; run with both standard streams on pipes and an environment that
@@ -47,13 +62,7 @@ def probe (args : List String) : IO UInt32 := do
         return shows (← Linger.App.Api.capture env "api").2 "api-ready"
   tell report "ready" (if ready then "true" else s!"not within {hangMs} ms")
   -- what linger's processes of the namespace listen on: the probe's and the session's daemon's
-  let listening :=
-    (← Linger.App.Api.listening env).map fun
-      | .unix path true => s!"stream {path}"
-      | .unix path false => s!"dgram {path}"
-      | .tcp port => s!"tcp {port}"
-      | .udp port => s!"udp {port}"
-  tell report "listening" (" | ".intercalate (listening.toArray.qsort (· < ·)).toList)
+  tell report "listening" (endpoints (← Linger.App.Api.listening env))
   -- while the program runs, its record says who started it
   let early ← Linger.App.Api.list env (.named true ["api"])
   match early.shown with
@@ -128,7 +137,7 @@ private def apiChecks (e : Env) : IO Unit := do
         (← System.FilePath.readDir wrong).isEmpty)
       s!"start finds done, in the namespace the caller names and not LINGER_DIR's ({said "start"}, \
         ready {said "ready"})"
-  expect (said "listening" == some s!"dgram {e.dir}/api.notify | stream {e.dir}/api.sock")
+  expect (said "listening" == some (endpoints (Linger.Session.listens e.dir "api")))
       s!"linger's processes listen on the session's socket and its notifications' alone, on no \
         IP port ({said "listening"})"
   expect
@@ -164,11 +173,47 @@ private def apiChecks (e : Env) : IO Unit := do
       s!"a remote target with no transport passed is refused, and no transport runs \
         ({said "remote"})"
 
+/-- `mode` in octal digits, as `find -perm` reads a mode. -/
+private def octal (mode : UInt32) : String := String.ofList (Nat.toDigits 8 mode.toNat)
+
+/-- Under a umask that takes nothing away, so that each mode is the one linger gives, a file left
+to the umask being 0666 and a directory 0777: a session started, renamed, a second one started
+under the first one's name, which a fresh ID then holds, and waited for leave every directory of
+their namespace `Linger.Os.Env.dirMode` and every file linger wrote there `Linger.Os.Env.fileMode`,
+the names' entries and the fresh ID's lock among them. -/
+private def accessChecks (e : Env) : IO Unit := do
+  let dir := s!"{e.dir}/access"
+  let cli (args : Array String) : IO UInt32 := do
+    let out ←
+      IO.Process.output
+          { cmd := "/bin/sh", args := #["-c", "umask 0; exec \"$0\" \"$@\"", e.bin] ++ args,
+            env := e.procEnv ++ #[("LINGER_DIR", some dir)] }
+    return out.exitCode
+  let started ← cli #["start", "first", "/bin/sh", "-c", "sleep 30"]
+  let renamed ← cli #["rename", "first", "moved"]
+  let again ← cli #["start", "first", "/bin/sh", "-c", "exit 0"]
+  let waited ← cli #["wait", "first"]
+  -- a file a daemon removes as `find` reads its directory is reported on standard error alone
+  let found ←
+    IO.Process.output
+        { cmd := "find",
+          args :=
+            #[dir, "(", "(", "-type", "d", "!", "-perm", octal Linger.Os.Env.dirMode, ")", "-o",
+              "(", "-type", "f", "!", "-perm", octal Linger.Os.Env.fileMode, ")", ")", "-print"] }
+  let moved ← System.FilePath.pathExists s!"{dir}/names/moved"
+  expect
+      (started == 0 && renamed == 0 && again == 0 && waited == 0 && moved && found.stdout.isEmpty)
+      s!"linger makes each directory {octal Linger.Os.Env.dirMode} and writes each file \
+        {octal Linger.Os.Env.fileMode}, whatever the umask (start {started}, rename {renamed}, \
+        start {again}, wait {waited}, entry {moved}; other modes: \
+        {" ".intercalate (((found.stdout.splitOn "\n").filter (!·.isEmpty)).map (·.replace dir "."))})"
+
 /-- The suite. -/
 def run :
     IO UInt32 := Env.suite "api" fun e => do
     try
       apiChecks e
+      accessChecks e
     finally
       e.endSessions
 

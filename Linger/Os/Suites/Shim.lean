@@ -337,7 +337,7 @@ def testSpawnFailures : IO Unit := do
       (← throws (spawnPty 80 24 "" "sh" #["-c", "exit 0"] #["=value"]))
   IO.FS.withTempDir fun dir => do
       check "spawnDetached reports a failed exec"
-          (← throws (spawnDetached "linger-no-such-program-42" #[] s!"{dir}/log"))
+          (← throws (spawnDetached 0o600 "linger-no-such-program-42" #[] s!"{dir}/log"))
       -- `execvp`'s ENOEXEC fallback: an executable file that is not an executable image
       -- (no shebang) is handed to the shell. The rewrite from `execvp` to `execve` dropped
       -- it, silently narrowing `linger attach <name> <cmd>` for exactly those files, and
@@ -453,10 +453,12 @@ def closedStdioProbe (kind logPath : String) : IO UInt32 := do
       do
         pure (resultIs (← ptyResult "" "/bin/sh" #["-c", "echo closed-pty"]) "closed-pty")
     else if kind == "detached-error" then
-      throws (spawnDetached "/linger-test-no-such-program" #[] "")
+      throws (spawnDetached 0o600 "/linger-test-no-such-program" #[] "")
     else
       orFalse do
-          discard (spawnDetached "/bin/sh" #["-c", "echo closed-out; echo closed-err >&2"] logPath)
+          discard
+              (spawnDetached 0o600 "/bin/sh" #["-c", "echo closed-out; echo closed-err >&2"]
+                logPath)
           return true
   let mut closed := true
   for fd in #[0, 1, 2] do
@@ -555,23 +557,23 @@ def testCStringInputs : IO Unit :=
     check "flock rejects a NUL path"
         (←
           throws do
-              let fd ← flock ((dir / "lock").toString ++ suffix)
+              let fd ← flock 0o600 ((dir / "lock").toString ++ suffix)
               if fd ≥ 0 then
                 Os.Shell.close fd.toUInt64.toUInt32)
     let lockPath := (dir / "protocol.lock").toString
-    let first ← flock lockPath
+    let first ← flock 0o600 lockPath
     if first ≥ 0 then
       let held := first.toUInt64.toUInt32
       try
         check "namesHeld rejects a NUL path" (← throws (namesHeld held (lockPath ++ suffix)))
         let named ← namesHeld held lockPath
         unlinkHeld held lockPath
-        let second ← flock lockPath
+        let second ← flock 0o600 lockPath
         let fresh := second.toUInt64.toUInt32
         check
             "a lock file its holder deleted is locked afresh at its path, which names the new one alone"
             (named && second ≥ 0 && !(← namesHeld held lockPath) && (← namesHeld fresh lockPath) &&
-              (← flock lockPath) < 0)
+              (← flock 0o600 lockPath) < 0)
         if second ≥ 0 then
           unlinkHeld fresh lockPath
           Os.Shell.close fresh
@@ -585,12 +587,17 @@ def testCStringInputs : IO Unit :=
         ((← throws (linkNew file ((dir / "linked").toString ++ suffix))) &&
           (← throws (renameNew (file ++ suffix) (dir / "renamed").toString)))
     check "chmod rejects a NUL path" (← throws (chmod (file ++ suffix) 0o600))
+    check "writeFile, makeDir and makeDirs reject a NUL path"
+        ((← throws (writeFile 0o600 (file ++ suffix) ByteArray.empty)) &&
+          (← throws (makeDir 0o700 ((dir / "made").toString ++ suffix))) &&
+          (← throws (makeDirs 0o700 ((dir / "made").toString ++ suffix))))
     check "fsyncPath rejects a NUL path" (← throws (fsyncPath (file ++ suffix)))
     for (kind, prog, args, logPath) in
       #[("program", "/bin/sh" ++ suffix, #["-c", "exit 0"], ""),
         ("argument", "/bin/sh", #["-c", "exit 0" ++ suffix], ""),
         ("log path", "/bin/sh", #["-c", "exit 0"], (dir / "log").toString ++ suffix)] do
-      check s!"spawnDetached rejects NUL in {kind}" (← throws (spawnDetached prog args logPath))
+      check s!"spawnDetached rejects NUL in {kind}"
+          (← throws (spawnDetached 0o600 prog args logPath))
 
 /-- `fsyncPath` flushes a file and a directory, opens each as what it is asked to flush and
 refuses a FIFO at once; and `replaceFile` leaves the new bytes at the path, whole, and no
@@ -608,8 +615,8 @@ def testDurable : IO Unit :=
     let target := (dir / "target").toString
     let replaced ←
       orFalse do
-          replaceFile target "first".toUTF8
-          replaceFile target "second".toUTF8
+          replaceFile 0o600 target "first".toUTF8
+          replaceFile 0o600 target "second".toUTF8
           return (← IO.FS.readBinFile target).toList == "second".toUTF8.toList &&
               !(← System.FilePath.pathExists (target ++ ".tmp"))
     check "replaceFile leaves the new bytes whole and no temporary sibling" replaced
@@ -650,6 +657,96 @@ def testPlace : IO Unit :=
         ((← linkNew (at_ "a") (at_ "c")) && (← read "a") == some "a" && (← read "c") == some "a")
     check "renameNew onto a free name moves the name"
         ((← renameNew (at_ "c") (at_ "d")) && (← read "c") == none && (← read "d") == some "a")
+
+/-- The probe of `testModes`, run under a umask that takes every permission away: make in `dir`,
+with each of the writers, a file or a directory with a mode no default gives, and write over the
+file and give the directory its parent left there. `0` once each did, and a fresh file was
+refused where one is. -/
+def modesProbe (dir : String) : IO UInt32 := do
+  try
+    makeDirs 0o750 s!"{dir}/made/deep"
+    makeDirs 0o750 s!"{dir}/kept"
+    writeFile 0o640 s!"{dir}/kept.file" "written over".toUTF8
+    writeFile 0o640 s!"{dir}/made/written" "written".toUTF8
+    writeFile 0o640 s!"{dir}/made/fresh" "fresh".toUTF8 (fresh := true)
+    replaceFile 0o640 s!"{dir}/made/replaced" "replaced".toUTF8
+    let created ← createFile 0o640 s!"{dir}/made/created" "created".toUTF8
+    let fd ← flock 0o640 s!"{dir}/made/locked"
+    if fd ≥ 0 then
+      Os.Shell.close fd.toUInt64.toUInt32
+    discard <| spawnDetached 0o640 "/bin/sh" #["-c", "exit 0"] s!"{dir}/made/logged"
+    let refused ← throws (writeFile 0o600 s!"{dir}/made/fresh" "again".toUTF8 (fresh := true))
+    return if created && fd ≥ 0 && refused then 0 else 1
+  catch err =>
+    IO.eprintln s!"modes probe: {err}"
+    return 1
+
+/-- Each writer gives what it makes exactly the mode it is passed, whatever the umask takes away,
+a file it writes over and a directory already at its path included, so no umask narrows a mode
+linger sets, as the api suite shows none widens one (`user_alone`): the probe runs with the umask
+0777, under which a file or a directory made with no mode set after it would have none. -/
+def testModes : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    IO.FS.createDir (dir / "kept")
+    chmod (dir / "kept").toString 0o755
+    IO.FS.writeFile (dir / "kept.file") "kept"
+    chmod (dir / "kept.file").toString 0o604
+    let probe ←
+      IO.Process.output
+          { cmd := "/bin/sh",
+            args :=
+              #["-c", "umask 777; exec \"$0\" --modes \"$1\"", (← IO.appPath).toString,
+                dir.toString] }
+    let made := ["made", "kept", "kept.file"].map fun (name : String) => (dir / name).toString
+    let find (test : Array String) :=
+      IO.Process.output { cmd := "find", args := made.toArray ++ test ++ #["-print"] }
+    let all ← find #[]
+    let other ←
+      find
+          #["(", "(", "-type", "d", "!", "-perm", "750", ")", "-o", "(", "-type", "f", "!", "-perm",
+            "640", ")", ")"]
+    let names :=
+      ["made", "made/deep", "made/written", "made/fresh", "made/replaced", "made/created",
+        "made/locked", "made/logged", "kept", "kept.file"]
+    let listed := ((all.stdout.splitOn "\n").filter (!·.isEmpty)).toArray.qsort (· < ·)
+    unless other.stdout.isEmpty do
+      IO.eprint s!"other modes:\n{other.stdout}"
+    check "each writer gives what it makes exactly the mode it is passed, whatever the umask"
+        (probe.exitCode == 0 && all.exitCode == 0 && other.exitCode == 0 &&
+          listed ==
+            (names.map fun (name : String) => (dir / name).toString).toArray.qsort (· < ·) &&
+          other.stdout.isEmpty)
+
+/-- `writeFile` writes through the one descriptor it opens: a FIFO's reader, which reads until
+the writer closes, gets every byte, and the write returns once it has them, as a checkpoint's
+save that a disk held up finishes once the disk takes it. A write that opened the path again
+after it closed would leave the reader nothing and wait for another. -/
+def testWriteOnce : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let fifo := (dir / "fifo").toString
+    let out := (dir / "out").toString
+    let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
+    let reader ←
+      IO.Process.spawn
+          { cmd := "/bin/sh", args := #["-c", "exec cat \"$1\" > \"$2\"", "sh", fifo, out],
+            stdin := .null, stdout := .null, stderr := .null }
+    let write ← IO.asTask (writeFile 0o600 fifo "whole".toUTF8) Task.Priority.dedicated
+    let deadline := (← monotonicMs) + hangMs
+    while !(← IO.hasFinished write) && (← monotonicMs) < deadline do
+      IO.sleep 20
+    let finished ← IO.hasFinished write
+    unless finished do
+      -- a second reader lets a write that waits on its path again go
+      let late ←
+        IO.Process.spawn
+            { cmd := "/bin/sh", args := #["-c", "exec cat \"$1\" > /dev/null", "sh", fifo],
+              stdin := .null, stdout := .null, stderr := .null }
+      discard <| late.wait
+    let wrote := (← IO.wait write) matches .ok ()
+    discard <| reader.wait
+    let got ← IO.FS.readFile out
+    check "writeFile gives a FIFO's one reader every byte, through the descriptor it opens"
+        (made.exitCode == 0 && finished && wrote && got == "whole")
 
 /-- What Lean's runtime answers where a binding did: `getuid` is the real user id, as `id -ru`
 prints it, and, where `/proc` holds this process's environment, `environNames` is the name of each
@@ -753,7 +850,7 @@ keep, which it unmarked for the exec, closes on exec again, so a program the pro
 does not inherit it. -/
 def testExecFails : IO Unit := do
   IO.FS.withTempDir fun dir => do
-      let held ← flock (dir / "kept.lock").toString
+      let held ← flock 0o600 (dir / "kept.lock").toString
       let fd := held.toUInt64.toUInt32
       try
         let failed ← throws (execImage (dir / "missing").toString #["probe"] #[fd])
@@ -804,8 +901,11 @@ def testWaits : IO Unit := do
 public def main (args : List String) : IO UInt32 := do
   if let ["--closed-stdio", kind, logPath] := args then
     return ← closedStdioProbe kind logPath
+  if let ["--modes", dir] := args then
+    return ← modesProbe dir
   if let ["--detached-path-child", logPath] := args then
-    return if (← throws (spawnDetached "detached-plain" #["two words", ""] logPath)) then 1 else 0
+    return if (← throws (spawnDetached 0o600 "detached-plain" #["two words", ""] logPath)) then 1
+      else 0
   testPtyEcho
   testPtyEnvAndInput
   testUnixSocket
@@ -827,6 +927,8 @@ public def main (args : List String) : IO UInt32 := do
   testDeepCwd
   testDurable
   testPlace
+  testModes
+  testWriteOnce
   testRuntimeAnswers
   testWaits
   testExecFails

@@ -1,5 +1,6 @@
 module
 
+import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode
 import Linger.Session.WorldCode.Paths
@@ -44,7 +45,7 @@ def saver (name : String) : IO (State → IO Unit) := do
     let cwd := if known.isEmpty then (st.metaKv.lookup "start_dir").getD "" else known
     let ck : Ckpt Terminal.Vt.Vt := { vt := st.terminal, cwd, fields := st.fieldList }
     let bytes := saveBytes ck
-    Os.Shell.replaceFile path bytes
+    Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes
 
 /-- Delete the session's checkpoint if it exists; a missing file is not an error. -/
 def dropCkpt (name : String) : IO Unit := do
@@ -79,7 +80,7 @@ remains to read. -/
 def saveFinal (name : String) (st : State) : IO Unit := do
   let cwd := (st.metaKv.lookup "start_dir").getD ""
   let ck : Ckpt Terminal.Vt.Vt := { vt := st.terminal, cwd, fields := st.fieldList }
-  Os.Shell.replaceFile (← Paths.finalPath name) (saveBytes ck)
+  Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.finalPath name) (saveBytes ck)
 
 /-- The bytes of the name's final screen, `none` when there is none; one that exists and cannot be
 read throws. -/
@@ -105,7 +106,7 @@ def dropFinal (name : String) : IO Bool := do
 /-- Put back the bytes `readFinal` gave, whole, or remove the final screen when it gave none. -/
 def restoreFinal (name : String) : Option ByteArray → IO Unit
   | some bytes => do
-    Os.Shell.replaceFile (← Paths.finalPath name) bytes
+    Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.finalPath name) bytes
   | none => discard <| dropFinal name
 
 end Linger.Session.Shell.Resume

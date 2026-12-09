@@ -83,4 +83,10 @@ theorem env_defaults (home flag : Option String) (shell dir saved : String) (nam
     ⟨detachEnabled_readOnly flag, detachEnabled_writable flag⟩, resumeDir_saved home saved,
     resumeDir_home set saved, (resumeDir_absent saved).1, (resumeDir_absent saved).2⟩
 
+/-- The directories linger keeps its sessions in are their owner's alone (`user_alone`). -/
+theorem dirMode_eq : dirMode = 0o700 := rfl
+
+/-- The files linger writes in those directories are their owner's alone (`user_alone`). -/
+theorem fileMode_eq : fileMode = 0o600 := rfl
+
 end Linger.Os.Env

@@ -76,7 +76,13 @@ private opaque socketPair : IO UInt64
 private opaque accept (fd : UInt32) : IO Int64
 
 @[extern "linger_flock"]
-private opaque flock (path : @& String) : IO Int64
+private opaque flock (path : @& String) (mode : UInt32) : IO Int64
+
+@[extern "linger_open_file"]
+private opaque openFile (path : @& String) (mode : UInt32) (fresh : Bool) : IO UInt32
+
+@[extern "linger_make_dir"]
+private opaque makeDir (path : @& String) (mode : UInt32) : IO Bool
 
 @[extern "linger_rename_new"]
 private opaque renameNew (src dst : @& String) : IO Bool
@@ -88,8 +94,8 @@ private opaque namesHeld (fd : UInt32) (path : @& String) : IO Bool
 private opaque fsyncPath (path : @& String) (directory : Bool) : IO Bool
 
 @[extern "linger_spawn_detached"]
-private opaque spawnDetached (prog : @& String) (args : @& Array String) (logPath : @& String) :
-    IO UInt32
+private opaque spawnDetached (prog : @& String) (args : @& Array String) (logPath : @& String)
+    (logMode : UInt32) : IO UInt32
 
 @[extern "linger_kill"]
 private opaque kill (pid sig : UInt32) (valid : 0 < pid ∧ pid ≤ 0x7FFFFFFF) : IO Unit

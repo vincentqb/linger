@@ -278,7 +278,7 @@ before it wrote `host.started`, and the kernel lets a lock go when its holder en
 def discoveryEnded (root host : String) : IO Bool := do
   unless ← System.FilePath.pathExists s!"{root}/{host}.started" do
     return false
-  let fd ← Os.Shell.flock s!"{root}/{host}.lock"
+  let fd ← Os.Shell.flock 0o600 s!"{root}/{host}.lock"
   if fd < 0 then
     return false
   Os.Shell.close fd.toUInt64.toUInt32
@@ -295,7 +295,7 @@ listing's deadline precedes. -/
 def discoverySsh (root : String) (args : List String) : IO UInt32 := do
   let some host := ((args.dropWhile (· != "--")).drop 1).head? | return 2
   -- held until this process ends, when the kernel lets it go
-  if (← Os.Shell.flock s!"{root}/{host}.lock") < 0 then
+  if (← Os.Shell.flock 0o600 s!"{root}/{host}.lock") < 0 then
     return 1
   let quickDone ← System.FilePath.pathExists s!"{root}/quick.done"
   IO.FS.writeFile s!"{root}/{host}.started" (if quickDone then "after quick" else "")

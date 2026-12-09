@@ -529,7 +529,8 @@ def heldClaim (e : Env) : IO Unit := do
   try
     saveSession e name longHistory
     IO.FS.createDirAll s!"{e.dir}/.locks"
-    let locks ← [s!"{e.dir}/{name}.lock", s!"{e.dir}/.locks/{name}.lock"].mapM Os.Shell.flock
+    let locks ←
+      [s!"{e.dir}/{name}.lock", s!"{e.dir}/.locks/{name}.lock"].mapM (Os.Shell.flock 0o600)
     let released ← IO.mkRef false
     let release : IO Unit := do
       unless ← released.get do
@@ -741,7 +742,7 @@ def run : IO UInt32 :=
     -- which is the property the file's existence only hints at. On the failing
     -- branch it returns a held fd, which must be closed or THIS process would own
     -- the name for the rest of the suite.
-    let lockFd ← Os.Shell.flock s!"{e.dir}/{claim}.lock"
+    let lockFd ← Os.Shell.flock 0o600 s!"{e.dir}/{claim}.lock"
     if lockFd ≥ 0 then
       Os.Shell.close (UInt32.ofNat lockFd.toNatClampNeg)
     expect (locks.contains s!"{claim}.lock" && lockFd == -1)
@@ -812,7 +813,7 @@ def run : IO UInt32 :=
     -- ── 4. a held ownership lock makes a failed connect non-stale ─────────────
     let heldName := "lock-held"
     let heldSocket := s!"{e.dir}/{heldName}.sock"
-    let heldLock ← Os.Shell.flock s!"{e.dir}/{heldName}.lock"
+    let heldLock ← Os.Shell.flock 0o600 s!"{e.dir}/{heldName}.lock"
     if heldLock < 0 then
       throw (IO.userError "could not acquire lock-held test lock")
     IO.FS.writeFile heldSocket "not-a-socket" -- failed connect while the name is owned

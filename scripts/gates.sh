@@ -484,6 +484,8 @@ import_closure Linger/Target/CoreCode/Name.lean 'import Linger.Target.CoreSpec;'
 import_closure Linger/Target/CoreCode/Remote.lean 'import Linger.Target.CoreCode.Name;public import Linger.Target.CoreSpec;'
 import_closure Linger/Display/CoreCode/Title.lean 'import Linger.Target.CoreCode.Name;'
 import_closure Linger/Os/CoreCode/Env.lean ''
+# What a session's daemon listens on is spelled in the os package's endpoints alone.
+import_closure Linger/Session/CoreCode/Sockets.lean 'public import Os.CoreSpec;'
 # The answers every command gives sit in the bottom layer and depend on nothing above it.
 import_closure Linger/Os/CoreSpec.lean ''
 import_closure Linger/Os/CoreCode/Answer.lean 'public import Linger.Os.CoreSpec;'
@@ -502,7 +504,7 @@ shell_all="$(module_imports '*.lean' | awk -F: "$IMPORT_AWK"'
   printf '%s\n' "$shell_all" >&2
   fail "import all Os.WorldCode grants the private bindings of Os.WorldSpec: import it plainly"; }
 import_closure packages/os/Os/WorldCode/Command.lean 'import Os.WorldCode;'
-import_closure Linger/Import/WorldCode.lean 'public import Linger.Os.CoreSpec;public import Linger.Session.CoreSpec;import Linger.Import.CoreCode.Resurrect;import Linger.Session.CoreCode.Checkpoint;import Os.WorldCode;import Linger.Display.CoreCode.View;import Linger.Session.WorldCode.Paths;import Linger.Session.WorldCode.Names;import Linger.Session.WorldCode.Resume;import Linger.Session.WorldCode.Record;import Linger.Session.WorldCode.Inventory;import Os.WorldCode.Command;import Std.Async.System;'
+import_closure Linger/Import/WorldCode.lean 'public import Linger.Os.CoreSpec;public import Linger.Session.CoreSpec;import Linger.Import.CoreCode.Resurrect;import Linger.Os.CoreCode.Env;import Linger.Session.CoreCode.Checkpoint;import Os.WorldCode;import Linger.Display.CoreCode.View;import Linger.Session.WorldCode.Paths;import Linger.Session.WorldCode.Names;import Linger.Session.WorldCode.Resume;import Linger.Session.WorldCode.Record;import Linger.Session.WorldCode.Inventory;import Os.WorldCode.Command;import Std.Async.System;'
 import_closure Linger/Selector/WorldCode.lean \
   'public import Linger.Selector.CoreSpec;public import Linger.Os.CoreSpec;import Linger.Os.CoreCode.Answer;import Linger.Selector.CoreCode.Picker;import Os.WorldCode;import Terminal.CoreCode.Title;import Os.WorldCode.Command;import Linger.Display.CoreCode.View;import Std.Data.HashMap.Basic;import Linger.Display.CoreCode.Status;import Linger.Selector.CoreCode.Key;import Linger.Selector.CoreCode.Fetch;import Input.CoreCode;import Linger.Os.CoreCode.Env;'
 import_closure Linger/App/WorldCode/Main.lean \
@@ -702,12 +704,12 @@ import_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Import/WorldCode.lean)
 # Adopting a pane only writes: it names no command that would start a session's program.
 ! code_grep '"(resume|start)"' Linger/Import/WorldCode.lean \
   || fail "the save reader starts a program; an attach of a pane writes its checkpoint only"
-! code_grep '(IO[.]FS[.](writeFile|writeBinFile|removeFile|removeDir|removeDirAll|rename|createDir|createDirAll|hardLink|withFile|Handle[.]mk)|Os[.]Shell[.](replaceFile|chmod)|setAccessRights)' Linger/Import/WorldCode.lean \
+! code_grep '(IO[.]FS[.](writeFile|writeBinFile|removeFile|removeDir|removeDirAll|rename|createDir|createDirAll|hardLink|withFile|Handle[.]mk)|Os[.]Shell[.](replaceFile|writeFile|makeDirs?|chmod)|setAccessRights)' Linger/Import/WorldCode.lean \
   || fail "the save reader names a call that writes, moves or deletes a file; it writes only a checkpoint (Os.Shell.createFile) and an end record (Record.save)"
 for tie in \
   'def exportSave : IO String := do IO[.]ofExcept [(]renderSave [(]← snapshot[)][)]' \
   'let some [(]_, panes[)] ← latest [|] return [[][]] return [(]Linger[.]Display[.]View[.]byName [(]·[.]name[)] [(]listed records panes[)][)][.]map sourceRow' \
-  'let contents ← capturedPane [(]← readArchive save[)] pane Paths[.]withSessionLock name do match Linger[.]Import[.]Resurrect[.]adopt [(]← recordsOf name[)] pane contents with [|] none => return [.]recorded [|] some ck => if ← Os[.]Shell[.]createFile [(]← Paths[.]ckptPath name[)] [(]Linger[.]Session[.]Checkpoint[.]saveBytes ck[)] then return [.]written return [.]recorded' \
+  'let contents ← capturedPane [(]← readArchive save[)] pane Paths[.]withSessionLock name do match Linger[.]Import[.]Resurrect[.]adopt [(]← recordsOf name[)] pane contents with [|] none => return [.]recorded [|] some ck => if ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]ckptPath name[)] [(]Linger[.]Session[.]Checkpoint[.]saveBytes ck[)] then return [.]written return [.]recorded' \
   'Paths[.]withSessionLock name do let records ← recordsOf name if records[.]holds name then return false' \
   'for ended in [(]Linger[.]Import[.]Resurrect[.]dismiss records name[)][.]endings do unless records[.]endings[.]contains ended do Record[.]save ended dismissal return true' \
   'let panes := panes[.]map fun pane => if pane[.]dir[.]isEmpty [|][|] [(]System[.]FilePath[.]mk pane[.]dir[)][.]isAbsolute then pane else [{] pane with dir := [(]origin / pane[.]dir[)][.]toString [}] return some [{] path, panes := named [(]panes[.]map [(]preparePane content panes[)][)] [}]'; do
@@ -1235,7 +1237,12 @@ code_grep "$VT_ALL_RE" '*.lean' \
 # process's words and directory stay bindings until Lean sends a signal and reads a link itself:
 # a child that does them for linger can deliver a signal after linger gave it up, and a path's
 # lookup can block on a mount that stopped answering, which readlink(2) of `/proc` never does.
-SHIM_CAP=36
+# 38: a file and a directory made with exactly the mode linger passes, by open(2) and mkdir(2)
+# with the mode, which the umask may narrow and never widen, and then fchmod(2) and chmod(2), so
+# that what linger keeps its sessions in is its user's alone at every instant, whatever the umask
+# (`user_alone`); Lean core makes a file or a directory only with the mode the umask leaves of
+# 0666 or 0777, open to everyone the umask lets in until a later chmod by path.
+SHIM_CAP=38
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"
@@ -1254,6 +1261,38 @@ shim_sockets="$(code_grep '(^|[^[:alnum:]_])(socket|socketpair)[[:space:]]*[(]' 
   fail "the shim makes a socket that is not a Unix one: linger listens on no IP port"; }
 ! code_grep 'AF_INET|PF_INET|getaddrinfo|gethostbyname' packages/os/c/shim.c \
   || fail "the shim names an IP address family or resolves a host name: linger listens on no IP port"
+# The shim makes a file or a directory only with the mode Lean passes it, and then gives it that
+# mode whole, so that the umask neither widens nor narrows a mode linger sets (`user_alone`): each
+# open that may create a file names a parameter as its mode and is followed by fchmod(2) of one,
+# each mkdir(2) likewise by chmod(2), and nothing sets the umask, which is the process's own. The
+# smoke tests make each kind under the umask 0777. Comments are left out: they make nothing.
+shim_code="$(awk '
+  { line = $0; out = ""
+    while (line != "") {
+      if (comment) {
+        i = index(line, "*/")
+        if (i == 0) line = ""; else { line = substr(line, i + 2); comment = 0 }
+      } else {
+        i = index(line, "/*")
+        if (i == 0) { out = out line; line = "" }
+        else { out = out substr(line, 1, i - 1) " "; line = substr(line, i + 2); comment = 1 }
+      } }
+    $0 = out; $1 = $1; if ($0 != "") printf "%s ", $0 }' packages/os/c/shim.c)"
+shim_modes="$(printf '%s' "$shim_code" | awk 'BEGIN { RS = ";" }
+  /O_CREAT/ { creates++
+    if ($0 !~ /O_CREAT[^;]*, [(]mode_t[)][a-z_]+[)]/) { print "  a mode of its own: " $0; bad = 1 } }
+  /(^|[^[:alnum:]_])fchmod[(]fd, [(]mode_t[)][a-z_]+[)]/ { fchmods++ }
+  /(^|[^[:alnum:]_])mkdir[(]/ { mkdirs++
+    if ($0 !~ /mkdir[(][a-z_]+, [(]mode_t[)][a-z_]+[)]/) { print "  a mode of its own: " $0; bad = 1 } }
+  /(^|[^[:alnum:]_])chmod[(][a-z_]+, [(]mode_t[)][a-z_]+[)]/ { chmods++ }
+  /(^|[^[:alnum:]_])umask[[:space:]]*[(]/ { print "  the umask set: " $0; bad = 1 }
+  END {
+    if (creates == 0 || mkdirs == 0 || creates != fchmods || mkdirs != chmods) {
+      print "  " creates + 0 " opens that create, " fchmods + 0 " fchmods, " mkdirs + 0 " mkdirs, " chmods + 0 " chmods"
+      bad = 1 }
+    exit bad }')" || {
+  printf '%s\n' "$shim_modes" >&2
+  fail "the shim makes a file or a directory other than with exactly the mode Lean passes it, whatever the umask (user_alone)"; }
 ip_imports="$(module_imports '*.lean' ':!*/WorldCode/Checks.lean' | awk -F: "$IMPORT_AWK"'
   { mod = import_mod($3) }
   mod ~ /^Std([.](Async|Internal|Internal[.]UV))?$/ \
@@ -1625,17 +1664,20 @@ paths_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Paths
 for tie in \
   'if Linger[.]Session[.]Names[.]validKey key then return key throw' \
   'if listed then return s!"[{]dir[}]/[{]name[}][{]suffix[}]" let name ← checkName name ensureDir dir let path := s!"[{]dir[}]/[{]name[}][{]suffix[}]" checkSpelling path return path' \  'def namedPath [(]dir name suffix : String[)] : IO String := pathIn dir name suffix false' \
-  'def socketPath [(]name : String[)] : IO String := do namedPath [(]← socketDir[)] name "[.]sock"' \
+  'private def socketIn [(]name : String[)] [(]stream listed : Bool[)] : IO String := do let dir ← socketDir if listed then return Linger[.]Session[.]listenPath dir name stream let name ← checkName name ensureDir dir let path := Linger[.]Session[.]listenPath dir name stream checkSpelling path return path' \
+  'def socketPath [(]name : String[)] : IO String := socketIn name true false' \
+  'def Listed[.]socketPath [(]n : Listed[)] : IO String := socketIn n[.]name true true' \
   'def ckptPath [(]name : String[)] : IO String := do namedPath [(]← stateDir[)] name "[.]ckpt"' \
   'def lockPath [(]name : String[)] : IO String := do namedPath [(]← socketDir[)] name "[.]lock"' \
   'def stateLockPath [(]name : String[)] : IO String := do namedPath [(][(]← stateDir[)] [+][+] "/[.]locks"[)] name "[.]lock"' \
   'def logPath [(]name : String[)] : IO String := do namedPath [(][(]← stateDir[)] [+][+] "/logs"[)] name "[.]log"' \
-  'def acquire [(]path : String[)] [(]retry : IO Bool[)] [(]listed : Bool[)] : IO [(]Option UInt32[)] := do let mut fd ← Os[.]Shell[.]flock path while fd < 0 do unless ← retry do break fd ← Os[.]Shell[.]flock path if fd < 0 then return none let held := fd[.]toUInt64[.]toUInt32 unless listed do try checkSpelling path catch err => Os[.]Shell[.]close held throw err return some held' \
+  'def acquire [(]path : String[)] [(]retry : IO Bool[)] [(]listed : Bool[)] : IO [(]Option UInt32[)] := do let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode path while fd < 0 do unless ← retry do break fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode path if fd < 0 then return none let held := fd[.]toUInt64[.]toUInt32 unless listed do try checkSpelling path catch err => Os[.]Shell[.]close held throw err return some held' \
   'def withLockRetrying [{]α : Type[}] [(]path : String[)] [(]retry : IO Bool[)] [(]action : IO α[)] [(]listed : Bool := false[)] : IO α := do let some fd ← acquire path retry listed [|] throw [(]IO[.]userError s!"session is owned by another process [(][{]path[}][)]"[)] try action finally Os[.]Shell[.]close fd' \
   'def withOwnership [{]α : Type[}] [(]socket : String[)] [(]checkpoint : IO String[)] [(]retry : IO Bool[)] [(]listed : Bool[)] [(]release : IO Bool[)] [(]action : List UInt32 → IO α[)] : IO α := do let held ← acquire socket retry listed try let [(]state, refused[)] ← match held with [|] none => pure [(]none, socket[)] [|] some _ => do let path ← checkpoint pure [(]← acquire path retry listed, path[)] try unless Claim[.]enters held[.]isSome state[.]isSome do throw [(]IO[.]userError s!"session is owned by another process [(][{]refused[}][)]"[)] action [(]held[.]toList [+][+] state[.]toList[)] finally if let some fd := state then try if ← release then Os[.]Shell[.]unlinkHeld fd refused finally Os[.]Shell[.]close fd finally if let some fd := held then try if ← release then Os[.]Shell[.]unlinkHeld fd socket finally Os[.]Shell[.]close fd' \
   'def Listed[.]withLock [{]α : Type[}] [(]n : Listed[)] [(]action : IO α[)] : IO α := do withLockRetrying [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]pure false[)] action [(]listed := true[)]' \
-  'def Listed[.]withSessionLock [{]α : Type[}] [(]n : Listed[)] [(]action : IO α[)] : IO α := do withOwnership [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]do let locks := [(]← stateDir[)] [+][+] "/[.]locks" ensureDir locks pathIn locks n[.]name "[.]lock" true[)] [(]pure false[)] true [(]do lockFilesGo n[.]name [(]← pathIn [(]← socketDir[)] n[.]name "[.]sock" true[)] [(]← pathIn [(]← socketDir[)] n[.]name "[.]notify" true[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]ckpt" true[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]end" true[)][)] fun _ => action' \
-  'def notifyPath [(]name : String[)] : IO String := do namedPath [(]← socketDir[)] name "[.]notify"' \
+  'def Listed[.]withSessionLock [{]α : Type[}] [(]n : Listed[)] [(]action : IO α[)] : IO α := do withOwnership [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]do let locks := [(]← stateDir[)] [+][+] "/[.]locks" ensureDir locks pathIn locks n[.]name "[.]lock" true[)] [(]pure false[)] true [(]do lockFilesGo n[.]name [(]← n[.]socketPath[)] [(]← n[.]notifyPath[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]ckpt" true[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]end" true[)][)] fun _ => action' \
+  'def notifyPath [(]name : String[)] : IO String := socketIn name false false' \
+  'def Listed[.]notifyPath [(]n : Listed[)] : IO String := socketIn n[.]name false true' \
   'def lockFilesGo [(]name socket notify checkpoint ending : String[)] : IO Bool := do let only := fun [(]present : Bool[)] => if present then [[]name[]] else [[][]] let records : Linger[.]Session[.]Records := [{] sockets := only [(]← System[.]FilePath[.]pathExists socket[)], notifies := only [(]← System[.]FilePath[.]pathExists notify[)], checkpoints := only [(]← System[.]FilePath[.]pathExists checkpoint[)], endings := only [(]← System[.]FilePath[.]pathExists ending[)], entries := only [(]← entryLeadsTo name[)], locks := [[]name[]] [}] return ![(]Linger[.]Session[.]Locks[.]release records name[)][.]locks[.]contains name' \
   'def withLock [{]α : Type[}] [(]path : String[)] [(]action : IO α[)] : IO α := withLockRetrying path [(]pure false[)] action' \
   'def withSessionLockRetrying [{]α : Type[}] [(]name : String[)] [(]retry : IO Bool[)] [(]action : IO α[)] : IO α := do withOwnership [(]← lockPath name[)] [(]stateLockPath name[)] retry false [(]release name[)] fun _ => action' \
@@ -1648,7 +1690,7 @@ done
 # `Names.nameOf`), so both listings pass every directory entry through the exact ID check.
 for tie in \
   'private def listNames [(]dir suffix : String[)] : IO [(]List Listed[)] := do ensureDir dir return [(]← System[.]FilePath[.]readDir dir[)][.]toList[.]filterMap fun e => [(][(]e[.]fileName[.]dropSuffix[?] suffix[)][.]map [(]·[.]toString[)][)][.]bind fun key => if Linger[.]Session[.]Names[.]validKey key then some ⟨key⟩ else none' \
-  'def listSocketNames : IO [(]List Listed[)] := do listNames [(]← socketDir[)] "[.]sock"' \
+  'def listSocketNames : IO [(]List Listed[)] := do listNames [(]← socketDir[)] Linger[.]Session[.]socketSuffix' \
   'def listCkptNames : IO [(]List Listed[)] := do listNames [(]← stateDir[)] "[.]ckpt"'; do
   printf '%s\n' "$paths_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "session listing must check every directory entry with Names.validKey: $tie"
@@ -1663,6 +1705,60 @@ printf '%s\n' "$client_code" | CG_RE='(^|[[:space:]])try Paths[.]checkSpelling p
   || fail "successful connects must reject case-folded aliases and close on failure"
 printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])IO Unit := do let deadline := [(]← monotonicMs[)] [+] claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "daemon recovery and lifetime must execute inside both ownership locks, once the name still leads to the ID"
+# What linger keeps and listens on is its user's alone (`user_alone`): the directories it keeps
+# its sessions in are `Linger.Os.Env.dirMode` and every file it writes there
+# `Linger.Os.Env.fileMode`, whatever the umask, and a session's daemon listens on the two Unix
+# sockets `Session.listens` lists. The api suite runs linger under a umask that takes nothing away
+# and finds no other mode in its directories, and the smoke tests run each writer under one that
+# takes everything away. These tie what runs to the parts: each writer of the os package takes the
+# mode it gives first, and the program passes `fileMode` to each writer of a file and `dirMode` to
+# the one of directories, in `Paths.ensureDir` alone, makes no file or directory and sets no mode
+# another way, and spells no mode outside `Linger.Os.Env`; and its daemon binds only the two
+# sockets `Paths` names by `Session.listenPath`, which reads `listens`, whose names no other
+# program module spells.
+access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|flock|spawnDetached|makeDirs?)([^[:alnum:]_]|$)' \
+    'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
+    ':!Linger/*/WorldCode/Checks.lean' \
+  | awk '{ text = $0; sub(/^[^:]*:[0-9]*:/, "", text); code = ""
+      while ((i = index(text, "`")) > 0) {
+        j = index(substr(text, i + 1), "`")
+        if (j == 0) break
+        code = code substr(text, 1, i - 1) " "; text = substr(text, i + j + 1) }
+      code = code text
+      gsub(/(Os[.]Shell[.])?(replaceFile|createFile|writeFile|flock|spawnDetached) Linger[.]Os[.]Env[.]fileMode([^[:alnum:]_]|$)/, " ", code)
+      gsub(/Os[.]Shell[.]makeDirs Linger[.]Os[.]Env[.]dirMode([^[:alnum:]_]|$)/, " ", code)
+      if (code ~ /(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|flock|spawnDetached|makeDirs?)([^[:alnum:]_]|$)/)
+        print "  " $0 }')"
+[ -z "$access_bad" ] || {
+  printf '%s\n' "$access_bad" >&2
+  fail "a file or a directory linger makes takes a mode other than Linger.Os.Env.fileMode or Linger.Os.Env.dirMode (user_alone)"; }
+[ "$(code_count '(^|[^[:alnum:]_])makeDirs?([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 1 ] \
+  && printf '%s\n' "$paths_code" | CG_RE='(^|[[:space:]])def ensureDir [(]d : String[)] : IO Unit := do Os[.]Shell[.]makeDirs Linger[.]Os[.]Env[.]dirMode d([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a directory linger keeps its sessions in is made other than by Paths.ensureDir, with Linger.Os.Env.dirMode (user_alone)"
+! code_grep '(^|[^[:alnum:]_])(IO[.]FS[.](writeFile|writeBinFile|createDir|createDirAll|withFile|Handle[.]mk|createTempFile|withTempFile|createTempDir|withTempDir)|setAccessRights|chmod)([^[:alnum:]_]|$)' \
+    'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
+    ':!Linger/*/WorldCode/Checks.lean' \
+  || fail "the program makes a file or a directory, or sets a mode, other than through the os package's writers, which take the mode Linger.Os.Env gives (user_alone)"
+! code_grep '(^|[^[:alnum:]_])0o[0-7]' 'Linger/*.lean' ':!Linger/Os/CoreCode/Env.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
+  || fail "a mode is spelled outside Linger.Os.Env, whose modes user_alone states"
+[ "$(code_count '(^|[^[:alnum:]_])(unixListen|dgramBind)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
+  || fail "the program binds a socket other than the two of a session's daemon, which Session.listens lists (user_alone)"
+[ "$(code_count '(^|[^[:alnum:]_])bindNotify([^[:alnum:]_]|$)' Linger/Session/WorldCode/Daemon.lean)" -eq 3 ] \
+  || fail "a session's daemon binds its notifications' socket other than at the path Paths.notifyPath gives (user_alone)"
+for tie in \
+  'let sockPath ← Paths[.]socketPath id let r ← unixConnect sockPath' \
+  'let listenFd ← unixListen sockPath let notifyPath ← Paths[.]notifyPath id let notifyFd ← bindNotify notifyPath' \
+  'let listenFd := UInt32[.]ofNat w[.]listenFd let notifyPath ← Paths[.]notifyPath id let notifyFd ← bindNotify notifyPath' \
+  'try return some [(]← dgramBind path[)]'; do
+  printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+    || fail "a session's daemon listens on a socket other than the two Session.listens lists (user_alone): $tie"
+done
+! code_grep '"[^"]*[.](sock|notify)"' 'Linger/*.lean' ':!Linger/Session/CoreCode/Sockets.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
+  || fail "a program module spells a session's socket itself: Paths names each by Session.listenPath, which reads Session.listens (user_alone)"
 # A session's name is placed only where none is (`one_name`, `Os.Place.NoReplace`): every entry and
 # every fresh ID's lock is placed through `Names.call`, which never replaces a name, and nothing
 # else in the session library links or renames without replacing. `rename` decides by
@@ -1724,7 +1820,7 @@ code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]Linger[.]Session
 # (`Upgrade.takes`). Linger.Session.Suites.Upgrade refuses a target that declines and one that
 # does not know the question.
 for tie in \
-  'let handoff ← match Linger[.]Session[.]Handoff[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)] try IO[.]FS[.]writeBinFile path [(]ByteArray[.]mk handoff[.]toArray[)] catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]Upgrade[.]readTakes unless Linger[.]Session[.]Upgrade[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]Handoff[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
+  'let handoff ← match Linger[.]Session[.]Handoff[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)] try Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk handoff[.]toArray[)] catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]Upgrade[.]readTakes unless Linger[.]Session[.]Upgrade[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]Handoff[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
   printf '%s\n' "$daemon_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "a daemon execs a new image before that binary takes the handoff written for it: $tie"
 done
@@ -1751,7 +1847,7 @@ done
 for tie in \
   'private def takeTicket [(]report : String[)] : IO Bool := do try IO[.]FS[.]removeFile [(]ticketPath report[)] return true catch _ => return false' \
   'let take : IO Bool := do if let some held← took[.]get then return held let held ← takeTicket report took[.]set [(]some held[)] return held let tell [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do if ← take then writeReport report r return [{] take, tell [}]' \
-  'IO[.]FS[.]withFile [(]ticketPath report[)] [.]writeNew fun _ => pure [(][)] try spawnDetached env[.]exe [(][(]← Paths[.]childArgs[)] [+][+] args[)][.]toArray log catch err => discard <[|] takeTicket report throw err' \
+  'Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode [(]ticketPath report[)] ByteArray[.]empty [(]fresh := true[)] try spawnDetached Linger[.]Os[.]Env[.]fileMode env[.]exe [(][(]← Paths[.]childArgs[)] [+][+] args[)][.]toArray log catch err => discard <[|] takeTicket report throw err' \
   'if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else pause 10' \
   'match Linger[.]Session[.]Start[.]answer [(]waited matches [.]took _[)] [(]waited matches [.]told [(]some [.]started[)][)], waited with [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
   'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] match Linger[.]Session[.]Start[.]answer [(]waited matches [.]took _[)] runs, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
@@ -1826,14 +1922,28 @@ done
 # after a daemon killed while it saves, and the interop suite reads an imported checkpoint.
 record_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Record.lean)"
 for tie in \
-  'def save [(]name : String[)] [(]record : Linger[.]Session[.]Record[)] : IO Unit := do Os[.]Shell[.]replaceFile [(]← Paths[.]recordPath name[)] [(]ByteArray[.]mk [(]Linger[.]Session[.]Record[.]encode record[)][.]toArray[)]' \
-  '[|] some bytes => Os[.]Shell[.]replaceFile path [(]ByteArray[.]mk bytes[.]toArray[)]'; do
+  'def save [(]name : String[)] [(]record : Linger[.]Session[.]Record[)] : IO Unit := do Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]recordPath name[)] [(]ByteArray[.]mk [(]Linger[.]Session[.]Record[.]encode record[)][.]toArray[)]' \
+  '[|] some bytes => Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk bytes[.]toArray[)]'; do
   printf '%s\n' "$record_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "an end record is written other than whole and durably, through Os.Shell.replaceFile: $tie"
 done
 os_shell_code="$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode.lean)"
-printf '%s\n' "$os_shell_code" | CG_RE='(^|[[:space:]])def replaceFile [(]path : String[)] [(]bytes : ByteArray[)] : IO Unit := do let tmp := path [+][+] "[.]tmp" IO[.]FS[.]withFile tmp [.]write fun handle => do IO[.]Prim[.]setAccessRights tmp 0o600 handle[.]write bytes let _ ← fsyncPath tmp IO[.]FS[.]rename tmp path let dir := [(][(]System[.]FilePath[.]mk path[)][.]parent[.]map [(]·[.]toString[)][)][.]getD "" let _ ← fsyncPath [(]if dir[.]isEmpty then "[.]" else dir[)] [(]directory := true[)]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
-  || fail "Os.Shell.replaceFile no longer makes its temporary file private and flushes it before its rename and the directory after it"
+printf '%s\n' "$os_shell_code" | CG_RE='(^|[[:space:]])def replaceFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] : IO Unit := do let tmp := path [+][+] "[.]tmp" writeFile mode tmp bytes let _ ← fsyncPath tmp IO[.]FS[.]rename tmp path let dir := [(][(]System[.]FilePath[.]mk path[)][.]parent[.]map [(]·[.]toString[)][)][.]getD "" let _ ← fsyncPath [(]if dir[.]isEmpty then "[.]" else dir[)] [(]directory := true[)]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "Os.Shell.replaceFile no longer gives its temporary file its mode before a byte goes in and flushes it before its rename and the directory after it"
+# Each writer of the os package gives what it makes exactly the mode it is passed (`user_alone`):
+# a file is opened by `writeFile`'s binding, which makes it with the mode and then sets it before a
+# byte goes in, and written through that one descriptor, a directory by `makeDir`'s, which makes it
+# with the mode and then sets it, and a lock file and a daemon's log by bindings that do the same.
+for tie in \
+  'def writeFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] [(]fresh : Bool := false[)] : IO Unit := do checkCString "writeFile path" path let fd ← Boundary[.]openFile path mode fresh try writeAll fd bytes finally close fd' \
+  'def makeDir [(]mode : UInt32[)] [(]path : String[)] : IO Bool := do checkCString "makeDir path" path Boundary[.]makeDir path mode' \
+  'unless ← System[.]FilePath[.]isDir above do unless ← makeDir mode above do unless ← System[.]FilePath[.]isDir above do throw [(]IO[.]userError s!"makeDirs: [{]above[}] is not a directory"[)] IO[.]Prim[.]setAccessRights path mode' \
+  'def createFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] : IO Bool := do let tmp := s!"[{]path[}][.][{]← IO[.]Process[.]getPID[}]-[{]← IO[.]rand 0 0xFFFFFFFF[}][.]new" writeFile mode tmp bytes [(]fresh := true[)]' \
+  'let fd ← Boundary[.]flock path mode' \
+  'Boundary[.]spawnDetached prog args logPath logMode'; do
+  printf '%s\n' "$os_shell_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
+    || fail "an os writer makes a file or a directory other than with exactly the mode it is passed: $tie"
+done
 [ "$(code_count 'IO[.]FS[.]rename' 'Linger/Session/WorldCode/*')" -eq 0 ] \
   || fail "a session file is renamed into place outside Os.Shell.replaceFile, which flushes it"
 # `capture` of a saved session takes the steps of `Capture.plan` (`bounded`) in the phases
@@ -2017,9 +2127,9 @@ done
 # bytes to `Recovery.decide`, which decodes them with `loadBytes` (`resume_restores`).
 resume_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Resume.lean)"
 for tie in \
-  'let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] let bytes := saveBytes ck Os[.]Shell[.]replaceFile path bytes' \
+  'let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] let bytes := saveBytes ck Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path bytes' \
   'if ![(]← System[.]FilePath[.]pathExists path[)] then return none try return some [(]← IO[.]FS[.]readBinFile path[)]' \
-  'def saveFinal [(]name : String[)] [(]st : State[)] : IO Unit := do let cwd := [(]st[.]metaKv[.]lookup "start_dir"[)][.]getD "" let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] Os[.]Shell[.]replaceFile [(]← Paths[.]finalPath name[)] [(]saveBytes ck[)]'; do
+  'def saveFinal [(]name : String[)] [(]st : State[)] : IO Unit := do let cwd := [(]st[.]metaKv[.]lookup "start_dir"[)][.]getD "" let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]finalPath name[)] [(]saveBytes ck[)]'; do
   printf '%s\n' "$resume_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "checkpoint hooks bypassed the proved codec: $tie"
 done
@@ -2489,7 +2599,7 @@ api_streams="$(code_grep '(stdoutFd|stderrFd|IO[.]e?print|getStdout|getStderr|ge
 [ -z "$api_streams" ] \
   || fail "the Lean API writes to a standard stream, runs a process of its own or reads the environment: $api_streams"
 # No other way to write bytes to standard output: no literal descriptor, and no stream write in
-# the program, whose files `Os.Shell.replaceFile` writes. A stream write is a call on a value,
+# the program, whose files the os package's writers write. A stream write is a call on a value,
 # `handle.write`; a match arm `| .write` names a step or a decision.
 ! code_grep '(writeAll|write) (Os[.]Shell[.])?[0-9]' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
@@ -2497,7 +2607,7 @@ api_streams="$(code_grep '(stdoutFd|stderrFd|IO[.]e?print|getStdout|getStderr|ge
 ! code_grep '[[:alnum:]_)][.]write[[:space:](]' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
     ':!Linger/*/WorldCode/Checks.lean' \
-  || fail "a stream write could reach standard output: write files through Os.Shell.replaceFile"
+  || fail "a stream write could reach standard output: write files through Os.Shell.replaceFile or Os.Shell.writeFile"
 # One command table: help prints it and every usage error quotes its command's row, so no usage
 # text is written anywhere else.
 ! code_grep '"usage: linger' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean \

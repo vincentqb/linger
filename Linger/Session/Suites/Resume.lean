@@ -188,7 +188,7 @@ private def directoryChecks (e : Env) : IO Unit := do
 
 /-- Whether no process holds the lock at `path`: `flock` takes it, and lets it go at once. -/
 private def lockFree (path : String) : IO Bool := do
-  let fd ← Os.Shell.flock path
+  let fd ← Os.Shell.flock 0o600 path
   if fd < 0 then
     return false
   Os.Shell.close fd.toUInt64.toUInt32

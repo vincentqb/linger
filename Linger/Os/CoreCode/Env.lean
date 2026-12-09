@@ -8,7 +8,9 @@ The runtime reads SHELL, LINGER_NO_DETACH_KEY, the chooser's LINGER_SESSION, the
 file's HOME and a resume's HOME once each, and NO_COLOR and TERM once for each listing that may
 color, those of `ls` and the chooser's, and passes the result here, so what an unset or empty value means
 is a pure decision with a theorem (`Linger/Os/Proofs/Env.lean`). The suites run the program with
-both.
+both. The modes linger gives the directories it keeps sessions in and the files it writes there
+are fixed here too, since no value of the environment changes them, the umask included
+(`user_alone`).
 -/
 
 namespace Linger.Os.Env
@@ -53,5 +55,13 @@ def withColor (terminal : Bool) (noColor term : Option String) : Bool :=
 when it is set and not empty; none when it is unset or empty, since an empty word names no
 session. -/
 def inSession (value : Option String) : Option String := value.filter (!·.isEmpty)
+
+/-- The mode of each directory linger keeps its sessions in: its owner reads, writes and enters
+it, and no one else does anything (`user_alone`). -/
+def dirMode : UInt32 := 0o700
+
+/-- The mode of each file linger writes in those directories: its owner reads and writes it, and
+no one else does anything (`user_alone`). -/
+def fileMode : UInt32 := 0o600
 
 end Linger.Os.Env

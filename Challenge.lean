@@ -175,6 +175,10 @@ def Linger.Os.Env.resumeDir : Option String → String → Bool → Option Strin
 
 def Linger.Os.Env.withColor : Bool → Option String → Option String → Bool := sorry
 
+def Linger.Os.Env.dirMode : UInt32 := sorry
+
+def Linger.Os.Env.fileMode : UInt32 := sorry
+
 def Linger.Display.Status.classify : Status.Obs → Status.Status := sorry
 
 def Linger.Display.Status.mark : Status.Attention → Char := sorry
@@ -279,6 +283,8 @@ def Linger.Session.infoFields : State → List (String × String) := sorry
 def Linger.Session.outcomeFields : Outcome → List (String × String) := sorry
 
 def Linger.Session.endingFields : Ending → List (String × String) := sorry
+
+def Linger.Session.listens : String → String → List Os.Listen.Endpoint := sorry
 
 def Linger.Session.Wire.encode : Wire.Msg → List UInt8 := sorry
 
@@ -1150,6 +1156,34 @@ theorem chooser_explicit_rejects_length :
 theorem chooser_explicit_rejects_short :
     ¬Selector.Picker.Explicit Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
         Selector.Picker.matchCount (fun (_ : List String) => (1, [("a", 0)])) := by
+  sorry
+
+theorem user_alone :
+    Os.Env.dirMode = 0o700 ∧
+      Os.Env.fileMode = 0o600 ∧
+      ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true := by
+  sorry
+
+@[kills user_alone]
+theorem user_alone_rejects_shared_dirs :
+    ¬((0o755 : UInt32) = 0o700 ∧
+        Os.Env.fileMode = 0o600 ∧
+        ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true) := by
+  sorry
+
+@[kills user_alone]
+theorem user_alone_rejects_shared_files :
+    ¬(Os.Env.dirMode = 0o700 ∧
+        (0o644 : UInt32) = 0o600 ∧
+        ∀ (dir id : String), (Session.listens dir id).all (·.port.isNone) = true) := by
+  sorry
+
+@[kills user_alone]
+theorem user_alone_rejects_tcp :
+    ¬(Os.Env.dirMode = 0o700 ∧
+        Os.Env.fileMode = 0o600 ∧
+        ∀ (dir id : String),
+          (Session.listensTcp Session.listens dir id).all (·.port.isNone) = true) := by
   sorry
 
 theorem cli_one_meaning :

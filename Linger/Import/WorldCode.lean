@@ -3,6 +3,7 @@ module
 public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec
 import Linger.Import.CoreCode.Resurrect
+import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Checkpoint
 import Os.WorldCode
 import Linger.Display.CoreCode.View
@@ -290,7 +291,7 @@ def adopt (name : String) : IO Adopted := do
       | some ck =>
         if
             ←
-              Os.Shell.createFile (← Paths.ckptPath name)
+              Os.Shell.createFile Linger.Os.Env.fileMode (← Paths.ckptPath name)
                   (Linger.Session.Checkpoint.saveBytes ck) then
           return .written
         return .recorded

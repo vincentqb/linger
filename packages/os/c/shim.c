@@ -824,9 +824,10 @@ LEAN_EXPORT lean_obj_res linger_peer_pid(uint32_t fd) {
     return lean_io_result_mk_ok(lean_box_uint64((uint64_t)out));
 }
 
-/* linger_flock : @& String -> IO Int64
- * Exclusive, non-blocking lock on the file at `path` (created 0600). Returns
- * the held fd (>= 0) or -1 if someone else holds it.
+/* linger_flock : @& String -> UInt32 -> IO Int64
+ * Exclusive, non-blocking lock on the file at `path`, created with the mode
+ * `mode` if missing and given exactly that mode (fchmod), as linger_open_file
+ * gives one. Returns the held fd (>= 0) or -1 if someone else holds it.
  *
  * flock, not an O_EXCL/mkdir lock file: the kernel releases it when the
  * holder dies or the fd closes, so a SIGKILLed or power-cut daemon
@@ -836,9 +837,14 @@ LEAN_EXPORT lean_obj_res linger_peer_pid(uint32_t fd) {
  * the file, after which another process creates and locks a fresh one, so
  * a caller that wants the path's lock checks, once it holds this one, that
  * the path still names the file it locked (linger_names_held). */
-LEAN_EXPORT lean_obj_res linger_flock(b_lean_obj_arg path) {
-    int fd = open(lean_string_cstr(path), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+LEAN_EXPORT lean_obj_res linger_flock(b_lean_obj_arg path, uint32_t mode) {
+    int fd = open(lean_string_cstr(path), O_RDWR | O_CREAT | O_CLOEXEC, (mode_t)mode);
     if (fd < 0) return io_err("open(lockfile)");
+    if (fchmod(fd, (mode_t)mode) < 0) {
+        int e = errno;
+        close(fd);
+        return io_err_code("fchmod(lockfile)", e);
+    }
     int r;
     do { r = flock(fd, LOCK_EX | LOCK_NB); } while (r < 0 && errno == EINTR);
     if (r < 0) {
@@ -863,6 +869,48 @@ LEAN_EXPORT lean_obj_res linger_names_held(uint32_t fd, b_lean_obj_arg path) {
     }
     int same = held.st_dev == named.st_dev && held.st_ino == named.st_ino;
     return lean_io_result_mk_ok(lean_box(same ? 1 : 0));
+}
+
+/* -------------------------------------------------------------------- */
+/* files and directories with a mode                                     */
+
+/* linger_open_file : @& String -> UInt32 -> Bool -> IO UInt32
+ * The file at `path`, open for writing and empty, with exactly the mode
+ * `mode`: open(2) creates it with that mode, which the umask may narrow and
+ * never widen, so it is never open to more than `mode` allows, or empties the
+ * one there, and fchmod(2) then gives it the mode whole, before a byte goes
+ * in. With `fresh`, O_EXCL: a file already there is an error (EEXIST), and
+ * keeps its mode and its bytes. Returns the fd (close-on-exec), which the
+ * caller writes and closes, so what it writes reaches the file this opened, a
+ * FIFO's reader included. EINTR is retried: an open of a FIFO waits for its
+ * reader. */
+LEAN_EXPORT lean_obj_res linger_open_file(b_lean_obj_arg path, uint32_t mode, uint8_t fresh) {
+    int fd;
+    do {
+        fd = open(lean_string_cstr(path),
+                  O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | (fresh ? O_EXCL : 0), (mode_t)mode);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) return io_err("open(file)");
+    if (fchmod(fd, (mode_t)mode) < 0) {
+        int e = errno;
+        close(fd);
+        return io_err_code("fchmod(file)", e);
+    }
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)fd));
+}
+
+/* linger_make_dir : @& String -> UInt32 -> IO Bool
+ * mkdir(2) at `path` with the mode `mode`, which the umask may narrow and
+ * never widen, then chmod(2) to give it the mode whole: true once made; false
+ * when something is already there (EEXIST), which keeps its mode. */
+LEAN_EXPORT lean_obj_res linger_make_dir(b_lean_obj_arg path, uint32_t mode) {
+    const char *p = lean_string_cstr(path);
+    if (mkdir(p, (mode_t)mode) < 0) {
+        if (errno == EEXIST) return lean_io_result_mk_ok(lean_box(0));
+        return io_err("mkdir");
+    }
+    if (chmod(p, (mode_t)mode) < 0) return io_err("chmod(dir)");
+    return lean_io_result_mk_ok(lean_box(1));
 }
 
 /* -------------------------------------------------------------------- */
@@ -926,14 +974,15 @@ LEAN_EXPORT lean_obj_res linger_rename_new(b_lean_obj_arg src, b_lean_obj_arg ds
 /* -------------------------------------------------------------------- */
 /* processes                                                             */
 
-/* linger_spawn_detached : @& String -> @& Array String -> @& String -> IO UInt32
+/* linger_spawn_detached : @& String -> @& Array String -> @& String -> UInt32 -> IO UInt32
  * Double-fork + setsid; grandchild execve's with PATH lookup and stdio on logPath
- * (append, 0600; /dev/null if logPath == ""), every signal at its default action but
+ * (append, created with the mode `log_mode` and given exactly that mode, as
+ * linger_open_file gives one; /dev/null if logPath == ""), every signal at its default action but
  * SIGHUP, ignored, none blocked and no descriptor from 3 up (spawn_reset). No zombie
  * remains. Returns the grandchild's pid, which the intermediate child writes before it
  * exits. */
 LEAN_EXPORT lean_obj_res linger_spawn_detached(b_lean_obj_arg prog, b_lean_obj_arg args,
-                                            b_lean_obj_arg log_path) {
+                                            b_lean_obj_arg log_path, uint32_t log_mode) {
     size_t nargs = lean_array_size(args);
     char **argv = exec_argv(prog, args);
     if (!argv) return io_err("calloc");
@@ -987,9 +1036,11 @@ LEAN_EXPORT lean_obj_res linger_spawn_detached(b_lean_obj_arg prog, b_lean_obj_a
         if (devnull < 0) spawn_fail(errPipe[1], "open(/dev/null)", errno);
         if (dup2(devnull, 0) < 0) spawn_fail(errPipe[1], "dup2(stdin)", errno);
         if (devnull > 0) close(devnull);
-        int fd = logp[0] ? open(logp, O_WRONLY | O_CREAT | O_APPEND, 0600)
+        int fd = logp[0] ? open(logp, O_WRONLY | O_CREAT | O_APPEND, (mode_t)log_mode)
                          : open("/dev/null", O_WRONLY);
         if (fd < 0) spawn_fail(errPipe[1], "open(log)", errno);
+        if (logp[0] && fchmod(fd, (mode_t)log_mode) < 0)
+            spawn_fail(errPipe[1], "fchmod(log)", errno);
         if (dup2(fd, 1) < 0 || dup2(fd, 2) < 0) spawn_fail(errPipe[1], "dup2(stdout)", errno);
         if (fd > 2) close(fd);
         spawn_reset(1, 1, 1, errPipe[1], limit);

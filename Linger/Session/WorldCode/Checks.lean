@@ -1,6 +1,7 @@
 module
 
 public import Linger.Session.WorldSpec
+import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode
 import Linger.Session.WorldCode.Daemon
 import Os.WorldCode
@@ -89,13 +90,13 @@ public def checkRecordKept : IO Unit := do
       let path := (dir / "name.record").toString
       for size in [0, 1, 4095, 4096, 65537, 1048576] do
         let bytes := (List.range size).map fun i => (i * 7 + size).toUInt8
-        replaceFile path (ByteArray.mk bytes.toArray)
+        replaceFile Linger.Os.Env.fileMode path (ByteArray.mk bytes.toArray)
         let read := (← IO.FS.readBinFile path).toList
         unless read == bytes do
           refute s!"a record of {size} bytes read back as {read.length} bytes"
       -- version `v` is `4096 + 97 * v` bytes, each `v`: a reader can tell any part or mix from it
       let version (v : Nat) := ByteArray.mk (List.replicate (4096 + 97 * v) v.toUInt8).toArray
-      replaceFile path (version 0)
+      replaceFile Linger.Os.Env.fileMode path (version 0)
       let saved ← IO.mkRef false
       let reader ←
         IO.asTask do
@@ -112,7 +113,7 @@ public def checkRecordKept : IO Unit := do
                 break
             return torn
       for v in List.range 64 do
-        replaceFile path (version (v + 1))
+        replaceFile Linger.Os.Env.fileMode path (version (v + 1))
       saved.set true
       -- a reader the hang guard outlasts is told to stop, which it heeds between two reads
       let stopped ←
@@ -139,9 +140,9 @@ public def checkDiskDurable : IO Unit := do
       let path := (dir / "name.ckpt").toString
       for (old, new) in [(none, 0), (some 1, 70000), (some 70000, 3)] do
         if let some size := old then
-          replaceFile path (ByteArray.mk (List.replicate size 1).toArray)
+          replaceFile Linger.Os.Env.fileMode path (ByteArray.mk (List.replicate size 1).toArray)
         let bytes := (List.range new).map fun i => (i * 13 + 5).toUInt8
-        replaceFile path (ByteArray.mk bytes.toArray)
+        replaceFile Linger.Os.Env.fileMode path (ByteArray.mk bytes.toArray)
         let read := (← IO.FS.readBinFile path).toList
         unless read == bytes do
           refute s!"a replaced file of {new} bytes read back as {read.length} bytes"
@@ -517,16 +518,16 @@ it go, the next does. -/
 public def checkClaimExclusive : IO Unit := do
   IO.FS.withTempDir fun dir => do
       let path := (dir / "name.lock").toString
-      let first ← flock path
+      let first ← flock Linger.Os.Env.fileMode path
       unless first ≥ 0 do
         refute s!"a free lock file's lock was refused ({first})"
-      let second ← flock path
+      let second ← flock Linger.Os.Env.fileMode path
       if second ≥ 0 then
         close second.toUInt64.toUInt32
         close first.toUInt64.toUInt32
         refute "two opens of one lock file held its lock at once"
       close first.toUInt64.toUInt32
-      let third ← flock path
+      let third ← flock Linger.Os.Env.fileMode path
       unless third ≥ 0 do
         refute s!"a lock file's lock was refused once its holder let it go ({third})"
       close third.toUInt64.toUInt32

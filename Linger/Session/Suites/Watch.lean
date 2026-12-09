@@ -67,7 +67,7 @@ def checkpointChecks (e : Env) : IO Unit := do
           !(← System.FilePath.pathExists s!"{e.dir}/saved.sock"))
         "saved viewing discards input without changing the checkpoint or starting a daemon"
     for lock in [s!"{e.dir}/saved.lock", s!"{e.dir}/.locks/saved.lock"] do
-      let fd ← Os.Shell.flock lock
+      let fd ← Os.Shell.flock 0o600 lock
       expect (fd ≥ 0) "saved viewing releases ownership after loading"
       if fd ≥ 0 then
         Os.Shell.close fd.toUInt64.toUInt32
@@ -142,7 +142,7 @@ def checkpointChecks (e : Env) : IO Unit := do
     finally
       unsized.bye
   for lock in [s!"{e.dir}/saved.lock", s!"{e.dir}/.locks/saved.lock"] do
-    let fd ← Os.Shell.flock lock
+    let fd ← Os.Shell.flock 0o600 lock
     unless fd ≥ 0 do
       throw (IO.userError s!"fixture lock unavailable: {lock}")
     try

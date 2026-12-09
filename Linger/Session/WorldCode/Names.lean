@@ -1,5 +1,6 @@
 module
 
+import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Names
 import Linger.Session.WorldCode.Paths
 import Linger.Target.CoreCode.Name
@@ -109,7 +110,7 @@ private def mint : IO String := do
   let locks := (← Paths.stateDir) ++ "/.locks"
   Paths.ensureDir locks
   let tmp := s!"{locks}/.claim-{← Os.Shell.getpid}-{(← IO.monoNanosNow)}"
-  IO.FS.writeFile tmp ""
+  Os.Shell.writeFile Linger.Os.Env.fileMode tmp ByteArray.empty
   try
     for _ in [0:8] do
       let bytes ← IO.getRandomBytes 8
@@ -132,7 +133,7 @@ name (`Names.call .create`): `false` when the name already has an entry, which s
 def create (name id : String) : IO Bool := do
   let path ← entryPath name
   let tmp := s!"{← namesDir}/.new-{← Os.Shell.getpid}-{(← IO.monoNanosNow)}"
-  IO.FS.writeFile tmp id
+  Os.Shell.writeFile Linger.Os.Env.fileMode tmp id.toUTF8
   try
     place .create tmp path
   finally
@@ -179,11 +180,11 @@ def withLock {α : Type} (action : IO α) : IO α := do
   Paths.ensureDir dir
   let path := s!"{dir}/.lock"
   let deadline := (← Os.Shell.monotonicMs) + 1000
-  let mut fd ← Os.Shell.flock path
+  let mut fd ← Os.Shell.flock Linger.Os.Env.fileMode path
   while fd < 0 do
     unless ← Os.Shell.nap deadline 10 do
       break
-    fd ← Os.Shell.flock path
+    fd ← Os.Shell.flock Linger.Os.Env.fileMode path
   if fd < 0 then
     throw (IO.userError "the names are being changed by another rename")
   let held := fd.toUInt64.toUInt32

@@ -1,7 +1,9 @@
 module
 
+import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Claim
 import Linger.Session.CoreCode.Names
+import Linger.Session.CoreCode.Sockets
 import Os.WorldCode
 import Linger.Target.CoreCode.Name
 import Linger.Target.CoreSpec
@@ -102,10 +104,10 @@ def childArgs : IO (List String) := do
   | none =>
     return []
 
-/-- Create `d` and any missing parents, then restrict `d` itself to its owner (0700). -/
+/-- Make `d` and any missing directory above it, each its owner's alone
+(`Linger.Os.Env.dirMode`), and give `d` that mode whether it was there or not. -/
 def ensureDir (d : String) : IO Unit := do
-  IO.FS.createDirAll d
-  Os.Shell.chmod d 0o700
+  Os.Shell.makeDirs Linger.Os.Env.dirMode d
 
 /-- The accepted names, as every diagnostic and help text states it. -/
 def nameRule : String :=
@@ -160,18 +162,30 @@ private def pathIn (dir name suffix : String) (listed : Bool) : IO String := do
 `ensureDir` and rejecting an existing entry spelled differently (`checkSpelling`). -/
 private def namedPath (dir name suffix : String) : IO String := pathIn dir name suffix false
 
+/-- The socket of the session `name` that takes connections when `stream`, and the datagram one
+otherwise, as `Session.listens` lists them in `socketDir` (`Session.listenPath`), so that the
+daemon listens on what it lists and nothing else. A name a listing read is taken as spelled, as
+`pathIn` takes one; any other must pass `checkName`, and then `checkSpelling` after `ensureDir`
+creates the directory. -/
+private def socketIn (name : String) (stream listed : Bool) : IO String := do
+  let dir ← socketDir
+  if listed then
+    return Linger.Session.listenPath dir name stream
+  let name ← checkName name
+  ensureDir dir
+  let path := Linger.Session.listenPath dir name stream
+  checkSpelling path
+  return path
+
 /-- The session's socket, `<name>.sock` in `socketDir`. -/
-def socketPath (name : String) : IO String := do
-  namedPath (← socketDir) name ".sock"
+def socketPath (name : String) : IO String := socketIn name true false
 
 /-- The socket the session's daemon reads its program's `sd_notify` notifications from,
 `<name>.notify` in `socketDir`, which its program's `NOTIFY_SOCKET` names. -/
-def notifyPath (name : String) : IO String := do
-  namedPath (← socketDir) name ".notify"
+def notifyPath (name : String) : IO String := socketIn name false false
 
 /-- The notification socket of a session a listing named. -/
-def Listed.notifyPath (n : Listed) : IO String := do
-  pathIn (← socketDir) n.name ".notify" true
+def Listed.notifyPath (n : Listed) : IO String := socketIn n.name false true
 
 /-- The session's checkpoint, `<name>.ckpt` in `stateDir`. -/
 def ckptPath (name : String) : IO String := do
@@ -212,8 +226,7 @@ def handoffPath (name : String) : IO String := do
   namedPath ((← stateDir) ++ "/logs") name ".handoff"
 
 /-- The socket of a session a listing named. -/
-def Listed.socketPath (n : Listed) : IO String := do
-  pathIn (← socketDir) n.name ".sock" true
+def Listed.socketPath (n : Listed) : IO String := socketIn n.name true true
 
 /-- The end record of a session a listing named. -/
 def Listed.recordPath (n : Listed) : IO String := do
@@ -223,11 +236,11 @@ def Listed.recordPath (n : Listed) : IO String := do
 is tried again while `retry`, asked only after a failed attempt, holds. Recheck spelling after
 the atomic acquisition unless a listing read the name, letting the lock go when that fails. -/
 private def acquire (path : String) (retry : IO Bool) (listed : Bool) : IO (Option UInt32) := do
-  let mut fd ← Os.Shell.flock path
+  let mut fd ← Os.Shell.flock Linger.Os.Env.fileMode path
   while fd < 0 do
     unless ← retry do
       break
-    fd ← Os.Shell.flock path
+    fd ← Os.Shell.flock Linger.Os.Env.fileMode path
   if fd < 0 then
     return none
   let held := fd.toUInt64.toUInt32
@@ -355,8 +368,7 @@ def Listed.withSessionLock {α : Type} (n : Listed) (action : IO α) : IO α := 
         pathIn locks n.name ".lock" true)
       (pure false) true
       (do
-        lockFilesGo n.name (← pathIn (← socketDir) n.name ".sock" true)
-            (← pathIn (← socketDir) n.name ".notify" true)
+        lockFilesGo n.name (← n.socketPath) (← n.notifyPath)
             (← pathIn (← stateDir) n.name ".ckpt" true) (← pathIn (← stateDir) n.name ".end" true))
       fun _ => action
 
@@ -369,7 +381,7 @@ private def listNames (dir suffix : String) : IO (List Listed) := do
 
 /-- Session IDs present as sockets, live or stale. -/
 def listSocketNames : IO (List Listed) := do
-  listNames (← socketDir) ".sock"
+  listNames (← socketDir) Linger.Session.socketSuffix
 
 /-- Checkpoint IDs (resumable sessions after a reboot). -/
 def listCkptNames : IO (List Listed) := do
