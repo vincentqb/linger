@@ -7,6 +7,8 @@ public import Linger.Session.CoreCode
 public import Linger.Selector.CoreCode.Fetch
 public import Linger.Selector.CoreCode.Picker
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreCode.Machine
+public import Linger.App.CoreSpec.Session
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
@@ -127,7 +129,7 @@ theorem status_declared_rejects_idle_rows :
   exact absurd h.2.2.2.2.2.2.2.2.2.2 (by simp [Display.Listings.idleRows])
 
 theorem views_stable :
-    App.ViewsStable Selector.impl
+    App.ViewsStable.of Selector.impl
       (fun v : Vt.Vt =>
         Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
           v.atBoundary = true ∧
@@ -136,10 +138,10 @@ theorem views_stable :
           v.getModes.origin = false ∧
           (Vt.stick v).top = 0 ∧
           (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-      Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
-      Display.listing := App.views_stable_holds
+      Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
+  App.views_stable_holds
 
-theorem views_stable_rejects_resort :
+private theorem views_stable_rejects_resort_parts :
     ¬App.ViewsStable (Selector.Machine.resorting Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -156,7 +158,20 @@ theorem views_stable_rejects_resort :
   have kept := (h.1 false [.relist false ["a", "b"] []] _ rfl false ["b", "a"] []).1
   exact absurd kept (by decide)
 
-theorem views_stable_rejects_top :
+theorem views_stable_rejects_resort :
+    ¬App.ViewsStable.of (Selector.Machine.resorting Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
+  views_stable_rejects_resort_parts
+
+private theorem views_stable_rejects_top_parts :
     ¬App.ViewsStable (Selector.Machine.toTop Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -173,7 +188,20 @@ theorem views_stable_rejects_top :
   have chosen := (h.2.1 false [] _ rfl [] (some "b") ["a", "b"] []).2.2.1 "b" rfl rfl (by simp)
   exact absurd chosen (by decide)
 
-theorem views_stable_rejects_full :
+theorem views_stable_rejects_top :
+    ¬App.ViewsStable.of (Selector.Machine.toTop Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
+  views_stable_rejects_top_parts
+
+private theorem views_stable_rejects_full_parts :
     ¬App.ViewsStable (Selector.Machine.repaintsAll Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -204,7 +232,20 @@ theorem views_stable_rejects_full :
     List.length_cons, List.length_nil] at bound
   omega
 
-theorem views_stable_rejects_polling :
+theorem views_stable_rejects_full :
+    ¬App.ViewsStable.of (Selector.Machine.repaintsAll Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
+  views_stable_rejects_full_parts
+
+private theorem views_stable_rejects_polling_parts :
     ¬App.ViewsStable (Selector.Machine.polling Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -221,7 +262,20 @@ theorem views_stable_rejects_polling :
   have second := (h.2.2.2.1 [.list]).mp rfl
   simp at second
 
-theorem views_stable_rejects_window :
+theorem views_stable_rejects_polling :
+    ¬App.ViewsStable.of (Selector.Machine.polling Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
+  views_stable_rejects_polling_parts
+
+private theorem views_stable_rejects_window_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -240,7 +294,11 @@ theorem views_stable_rejects_window :
   rw [Session.windowed_ticked, Session.windowed_unticked] at this
   cases this
 
-theorem views_stable_rejects_first :
+theorem views_stable_rejects_window :
+    ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount (Session.Machine.windowed Session.impl) Display.listing :=
+  views_stable_rejects_window_parts
+
+private theorem views_stable_rejects_first_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -255,7 +313,11 @@ theorem views_stable_rejects_first :
   intro h
   exact absurd (h.2.2.2.2.2.1 "" "" "x" 0) (by decide)
 
-theorem views_stable_rejects_every_sample :
+theorem views_stable_rejects_first :
+    ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl (Display.Listings.summaryFirst Display.listing) :=
+  views_stable_rejects_first_parts
+
+private theorem views_stable_rejects_every_sample_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -271,7 +333,11 @@ theorem views_stable_rejects_every_sample :
   have := (h.2.2.2.2.2.2.1 [] [("b", .asked)] "a" "b").1
   simp [Display.Listings.everySample, Alert.everySample] at this
 
-theorem views_stable_rejects_self :
+theorem views_stable_rejects_every_sample :
+    ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl (Display.Listings.everySample Display.listing) :=
+  views_stable_rejects_every_sample_parts
+
+private theorem views_stable_rejects_self_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -289,7 +355,11 @@ theorem views_stable_rejects_self :
       (by simp [Display.Listings.withSelf, Alert.withSelf])
   exact this.1 rfl
 
-theorem views_stable_rejects_arrival :
+theorem views_stable_rejects_self :
+    ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl (Display.Listings.withSelf Display.listing) :=
+  views_stable_rejects_self_parts
+
+private theorem views_stable_rejects_arrival_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -315,7 +385,11 @@ theorem views_stable_rejects_arrival :
     have head : a = ⟨.none, .idle⟩ := (List.cons.inj split).1.symm
     exact absurd (front a (by simp)) (by simp [head])
 
-theorem views_stable_rejects_activity :
+theorem views_stable_rejects_arrival :
+    ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl (Display.Listings.arrival Display.listing) :=
+  views_stable_rejects_arrival_parts
+
+private theorem views_stable_rejects_activity_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -333,7 +407,11 @@ theorem views_stable_rejects_activity :
       (fun b => ⟨.none, if b then .idle else .working⟩) [false, true] fun x _ => by cases x <;> simp
   exact absurd kept (by decide)
 
-theorem views_stable_rejects_done_above :
+theorem views_stable_rejects_activity :
+    ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl (Display.Listings.byActivity Display.listing) :=
+  views_stable_rejects_activity_parts
+
+private theorem views_stable_rejects_done_above_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -351,7 +429,11 @@ theorem views_stable_rejects_done_above :
       (fun b : Bool => (⟨.none, if b then .exitedOk else .working⟩ : Status.Status)) [true, false]
       [true] [false] (by decide) true (by simp) (by simp) false (by simp) rfl (by simp)
 
-theorem views_stable_rejects_ended_above_saved :
+theorem views_stable_rejects_done_above :
+    ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl (Display.Listings.doneAboveLive Display.listing) :=
+  views_stable_rejects_done_above_parts
+
+private theorem views_stable_rejects_ended_above_saved_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -370,7 +452,11 @@ theorem views_stable_rejects_ended_above_saved :
   revert this
   decide
 
-theorem views_stable_rejects_none :
+theorem views_stable_rejects_ended_above_saved :
+    ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl (Display.Listings.endedAboveSaved Display.listing) :=
+  views_stable_rejects_ended_above_saved_parts
+
+private theorem views_stable_rejects_none_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -387,7 +473,11 @@ theorem views_stable_rejects_none :
     absurd ((h.2.2.2.2.2.2.2.2.2.2.2.1 "a" "b" "a").2.2 (by decide))
       (by simp [Display.Listings.unordered])
 
-theorem views_stable_rejects_lexicographic :
+theorem views_stable_rejects_none :
+    ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl (Display.Listings.unordered Display.listing) :=
+  views_stable_rejects_none_parts
+
+private theorem views_stable_rejects_lexicographic_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -406,5 +496,9 @@ theorem views_stable_rejects_lexicographic :
       (by
         simp only [Display.Listings.lexicographic, decide_eq_true_eq, ← String.toList_lt_toList_iff]
         decide)
+
+theorem views_stable_rejects_lexicographic :
+    ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl (Display.Listings.lexicographic Display.listing) :=
+  views_stable_rejects_lexicographic_parts
 
 end Linger

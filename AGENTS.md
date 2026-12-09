@@ -72,7 +72,8 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `ls --porcelain` prints and `sessions/list` returns: its fields by key, each a flag, a count or
   text (`CoreSpec.lean`).
 - `Linger/Terminal/Suites/`: live suites of the VT toolkit as linger runs it.
-- `Linger/Session/`: the session machine (`CoreCode.lean`), its effect `Driver`, one bundle,
+- `Linger/Session/`: the session machine (`CoreCode.lean`), one bundle, `Linger.Session.impl`, of
+  the spec's `Machine` (`CoreCode/Machine.lean`), its effect `Driver`, one bundle,
   `Linger.Session.drive`, the `Wire` format, whose codec is one bundle, `Linger.Session.wire`,
   `Buf` queues, one bundle, `Linger.Session.queue`, `Checkpoint`s and end `Record`s, whose store
   is one bundle, `Linger.Session.store`, the `Handoff` an upgrade carries to the daemon's new
@@ -102,7 +103,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `Serve.Json` (`CoreCode/Json.lean`), what it shows of a screen, one bundle,
   `Linger.App.Serve.screen`, of the spec's `Serve.Screener` (`CoreCode/Screener.lean`), and
   serve-table 1's peer, one bundle, `Linger.App.Serve.peer`, of the spec's
-  `Serve.Table.Peer.Machine` (`CoreCode/Peer.lean`), and `WorldCode/Serve.lean` its executor.
+  `Serve.Table.Peer.Machine` (`CoreCode/Peer.lean`), and `WorldCode/Serve.lean` its executor;
+  `CoreSpec/Session.lean` states the predicates of `CoreSpec.lean` that read a session of a
+  `Session.Machine`, over its fields.
 - `Challenge.lean`: the program parts headline theorems name, declared as holes, and the
   headline theorems and their kills, stated with `sorry`. It imports only `CoreSpec` and
   `WorldSpec` modules and the packages' modules, and the build writes `comparator.json` from it

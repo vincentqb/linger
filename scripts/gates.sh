@@ -1496,7 +1496,7 @@ for tie in \
   'req[.]tell [(][.]failed [(]Linger[.]Session[.]process[.]failureStatus failure[)] why[.]toUTF8[.]toList[)]' \
   'private def failureOf : SpawnFailure → Linger[.]Session[.]Spawn[.]Failure [|] [.]directory why => [.]directory why [|] [.]notFound why => [.]notFound why [|] [.]notRunnable why => [.]notRunnable why' \
   'if let [.]error reported := spawned then putBack let failure := failureOf reported' \
-  'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Linger[.]Session[.]process[.]started client let st := State[.]boot vt0 fields [(]Linger[.]Session[.]process[.]metadata name [(]toString pid[)] [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)][)]'; do
+  'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Linger[.]Session[.]process[.]started client let st := Session[.]impl[.]boot vt0 fields [(]Linger[.]Session[.]process[.]metadata name [(]toString pid[)] [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)][)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session starts outside the process's environment, reset, failureStatus, metadata or started: $tie"
 done
@@ -1592,7 +1592,7 @@ flat_has "$daemon_code" 'def report [(]message : String[)] : IO Unit := do try I
 
 # The shared driver proves feedback order, termination and invariant preservation.
 # Its IO adapter must forward the actual state and retain the returned state/exit.
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])def pump [(]rt : Rt[)] [(]evs : List Event[)] : BaseIO Rt := do let result ← Session[.]drive[.]run Session[.]step executeEffect [{] st := rt[.]st, world := rt, exiting := rt[.]exiting [}] evs return [{] result[.]world with st := result[.]st, exiting := result[.]exiting [}]' awk "$CODE_AWK" >/dev/null \
+printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])def pump [(]rt : Rt[)] [(]evs : List Event[)] : BaseIO Rt := do let result ← Session[.]drive[.]run Session[.]impl[.]step executeEffect [{] st := rt[.]st, world := rt, exiting := rt[.]exiting [}] evs return [{] result[.]world with st := result[.]st, exiting := result[.]exiting [}]' awk "$CODE_AWK" >/dev/null \
   || fail "daemon pump must use the proved driver with its actual state and exit flag"
 code_grep '^private def perform [(]st : State[)] [(]rt : Rt[)] : [(]eff : Effect Plan[)] → IO [(]Rt × Driver[.]Reply eff[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "effect interpreter must implement the driver's dependent reply type"
@@ -1605,7 +1605,7 @@ flat_has "$daemon_code" 'private def executeEffect [(]st : State[)] [(]rt : Rt[)
 for tie in \
   '[|] [.]checkpoint => do return [(][{] rt with saves := ← rt[.]saves[.]ask [(]rt[.]saveCkpt st[)] [}], false[)]' \
   'match Linger[.]Session[.]process[.]done w with [|] [(]w, some write[)] => return [(][{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}], some ended[)]' \
-  'let seen := rt[.]st[.]seen if rt[.]published == some seen then return rt let records ← rt[.]records[.]ask [(]rt[.]saveRecord [(][.]running [(]some seen[)][)][)]' \
+  'let seen := Session[.]impl[.]status rt[.]st if rt[.]published == some seen then return rt let records ← rt[.]records[.]ask [(]rt[.]saveRecord [(][.]running [(]some seen[)][)][)]' \
   'rt ← flushPty rt if !rt[.]exiting then rt ← publish rt latest[.]set rt'; do
   flat_has "$daemon_code" "$tie" \
     || fail "checkpoint and record writes must carry the driver's current state, on a thread of their own: $tie"
@@ -1875,18 +1875,20 @@ done
   || fail "every daemon a command begins, for attach, start and resume, recovers through recoverFor"
 ! code_grep '(^|[^[:alnum:]_])(loadBytes|store[.]load)([^[:alnum:]_]|$)' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/Session/WorldCode/Resume.lean \
   || fail "a command decodes a checkpoint itself: ask Linger.App.client.recover, which never takes bytes that do not decode for no checkpoint"
-# An upgraded image resumes only from a session a daemon hands over (`Handoff.load`, `load_valid`),
-# which the `ending_protocol` headline reaches every handed origin through: `adopt` takes the
-# handoff through it, and no program module decodes a handoff itself.
+# An upgraded image resumes only from a session a daemon hands over (`Handoff.load`, the session
+# machine's `load`, `load_valid`), which the `ending_protocol` headline reaches every handed origin
+# through: `adopt` takes the handoff through `Linger.Session.impl`'s `load`, and no program module
+# decodes a handoff itself, by the codec's name or by the field the session machine names it as,
+# which only the machine's bundle, `Linger/Session/CoreCode/Machine.lean`, writes.
 # Linger.Session.Tests.Handoff refuses what no daemon hands over.
-code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]Linger[.]Session[.]Handoff[.]load ·[.]toList[)] [|]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
-  || fail "an upgraded image takes its handoff other than through Handoff.load"
-! code_grep '(^|[^[:alnum:]_])Handoff[.]decode([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' \
-  || fail "a program module decodes a handoff itself: take it through Handoff.load, which refuses a session no daemon hands over"
-# A daemon writes only the handoff `Handoff.save` gives (`upgrade_continues`): no program module
-# encodes one itself.
-! code_grep '(^|[^[:alnum:]_])Handoff[.]encode([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' \
-  || fail "a program module encodes a handoff itself: write the one Handoff.save gives, which refuses a session the handoff would lose part of"
+code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]Session[.]impl[.]load ·[.]toList[)] [|]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "an upgraded image takes its handoff other than through the session machine's load, Handoff.load"
+! code_grep '(^|[^[:alnum:]_])(Handoff|impl)[.]decode([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' ':!Linger/Session/CoreCode/Machine.lean' \
+  || fail "a program module decodes a handoff itself: take it through the session machine's load, Handoff.load, which refuses a session no daemon hands over"
+# A daemon writes only the handoff `Handoff.save`, the session machine's `save`, gives
+# (`upgrade_continues`): no program module encodes one itself, by either name.
+! code_grep '(^|[^[:alnum:]_])(Handoff|impl)[.]encode([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' ':!Linger/Session/CoreCode/Machine.lean' \
+  || fail "a program module encodes a handoff itself: write the one the session machine's save, Handoff.save, gives, which refuses a session the handoff would lose part of"
 # A daemon writes only the handoff `Handoff.save` gives, which refuses a session it would lose
 # part of, and replaces its image only with a binary that takes the handoff written for it
 # (`upgrade_continues`): `upgradeTo` writes the handoff, runs the binary as `__handoff-takes PATH`,
@@ -1895,7 +1897,7 @@ code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]Linger[.]Session
 # route answers by the binary's own load (the process's `takes`). Linger.Session.Suites.Upgrade
 # refuses a target that declines and one that does not know the question.
 for tie in \
-  'let handoff ← match Linger[.]Session[.]Handoff[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)] try Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk handoff[.]toArray[)] catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]Upgrade[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
+  'let handoff ← match Session[.]impl[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)] try Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk handoff[.]toArray[)] catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]Upgrade[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a daemon execs a new image before that binary takes the handoff written for it: $tie"
 done
@@ -1939,6 +1941,14 @@ done
 # lets start.
 ! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|pollTimeout|Start[.](plan|result|programOf|proceeds|answer|environment|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of the session's process by its name: call it through Linger.Session.process, the process the headlines state"
+# The runtime calls each part of the session machine through the bundle the headlines state,
+# `Linger.Session.impl`, as the ties above pin, and none by the name the bundle is built of: not by
+# its qualified name, not bare in the session's shells, whose namespace reaches the free ones, and
+# not on a state, `st`, as a field or method of `State`.
+{ ! code_grep '(^|[^[:alnum:]_])((Linger[.])?Session[.](step|infoText|infoFields|outcomeFields|endingFields|bootVt)|State[.](boot|client[?]|terminal|roster|fieldList|scanner|seen|owned|nextTick)|Handoff[.](load|save|encode|decode))([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  && ! code_grep '(^|[(,[]|:=|::|[+][+]|<[|]|[|]>|←|=>|(^|[[:space:]])(then|else|do|return|pure))[[:space:]]*(step|infoText|infoFields|outcomeFields|endingFields|bootVt)[[:space:]]+[[:alnum:]_(.]' 'Linger/Session/WorldCode/*' \
+  && ! code_grep '(^|[^[:alnum:]_])st[.](client[?]|terminal|roster|fieldList|scanner|seen|owned|nextTick)([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*'; } \
+  || fail "a runtime shell calls a part of the session machine by its name: call it through Linger.Session.impl, the machine the headlines state"
 # An offline reader holds both locks briefly, while it loads and renders, so the daemon's
 # startup claim retries a held lock for a bounded, positive time, and stops at once when a live
 # daemon answers on the socket. A retry is asked only after a failed attempt. Every other
@@ -2099,10 +2109,10 @@ code_grep '^[[:space:]]+let now ← monotonicMs$' 'Linger/Session/WorldCode/Daem
 code_grep "^[[:space:]]+rt ← pump rt' [(]events [+][+] [[][.]tick now[]][)]$" 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "the daemon no longer forwards the monotonic value to the proved tick"
 
-# The daemon boots from Session.bootVt, the term the resume theorems quantify over:
-# `resume_restores` (Challenge.lean, part 7) states the resume over `bootVt` itself.
-code_grep '^[[:space:]]+let vt0 := Linger[.]Session[.]bootVt [(]restore[.]map [(]·[.]1[)][)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
-  || fail "Daemon.serve no longer boots from Session.bootVt, which resume_restores covers"
+# The daemon boots from the session machine's `bootVt`, the term the resume theorems quantify
+# over: `resume_restores` (Challenge.lean, part 7) states the resume over `Session.impl`'s `bootVt`.
+code_grep '^[[:space:]]+let vt0 := Session[.]impl[.]bootVt [(]restore[.]map [(]·[.]1[)][)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "Daemon.serve no longer boots from Session.impl.bootVt, which resume_restores covers"
 
 # Read-only attachment's client-side guards. Read-only
 # is enforced DAEMON-side: the attach carries the mode, `onMsg .attach` records it
@@ -2212,9 +2222,9 @@ done
 # file's bytes to `Recovery.decide`, which decodes them with `loadBytes` (`resume_restores`).
 resume_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Resume.lean)"
 for tie in \
-  'let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] let bytes := Linger[.]Session[.]store[.]save ck Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path bytes' \
+  'let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := Session[.]impl[.]terminal st, cwd, fields := Session[.]impl[.]fieldList st [}] let bytes := Linger[.]Session[.]store[.]save ck Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path bytes' \
   'if ![(]← System[.]FilePath[.]pathExists path[)] then return none try return some [(]← IO[.]FS[.]readBinFile path[)]' \
-  'def saveFinal [(]name : String[)] [(]st : State[)] : IO Unit := do let cwd := [(]st[.]metaKv[.]lookup "start_dir"[)][.]getD "" let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := st[.]terminal, cwd, fields := st[.]fieldList [}] Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]finalPath name[)] [(]Linger[.]Session[.]store[.]save ck[)]'; do
+  'def saveFinal [(]name : String[)] [(]st : State[)] : IO Unit := do let cwd := [(]st[.]metaKv[.]lookup "start_dir"[)][.]getD "" let ck : Ckpt Terminal[.]Vt[.]Vt := [{] vt := Session[.]impl[.]terminal st, cwd, fields := Session[.]impl[.]fieldList st [}] Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]finalPath name[)] [(]Linger[.]Session[.]store[.]save ck[)]'; do
   flat_has "$resume_code" "$tie" \
     || fail "checkpoint hooks bypassed the proved codec: $tie"
 done

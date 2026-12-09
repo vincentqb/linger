@@ -1,6 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.Session
 public import Linger.Display.CoreSpec
 public import Linger.Import.CoreSpec
 public import Linger.Os.CoreSpec
@@ -63,54 +64,15 @@ def Linger.Display.status : Display.Statuses := sorry
 
 def Linger.Display.listing : Display.Listings := sorry
 
-def Linger.Session.State : Type := sorry
-
-def Linger.Session.State.boot : Vt.Vt → List (String × String) → List (String × String) → State :=
-  sorry
+def Linger.Session.impl : Session.Machine Vt.Vt Replay.Plan := sorry
 
 def Linger.Session.process : Session.Process := sorry
 
-def Linger.Session.step : State → Event → State × List (Effect Replay.Plan) := sorry
-
-def Linger.Session.State.client? : State → Nat → Option Client := sorry
-
-def Linger.Session.State.terminal : State → Vt.Vt := sorry
-
-def Linger.Session.State.roster : State → List Client := sorry
-
-def Linger.Session.State.fieldList : State → List (String × String) := sorry
-
-def Linger.Session.State.scanner : State → Mediation.Scan := sorry
-
-def Linger.Session.State.seen : State → Seen := sorry
-
-def Linger.Session.State.owned : State → Owned := sorry
-
-def Linger.Session.State.nextTick : State → Option Nat := sorry
-
-def Linger.Session.infoText : State → List UInt8 := sorry
-
-def Linger.Session.infoFields : State → List (String × String) := sorry
-
-def Linger.Session.outcomeFields : Outcome → List (String × String) := sorry
-
-def Linger.Session.endingFields : Ending → List (String × String) := sorry
-
 def Linger.Session.wire : Wire.Codec := sorry
-
-def Linger.Session.bootVt : Option Vt.Vt → Vt.Vt := sorry
 
 def Linger.Session.drive : Session.Driver := sorry
 
 def Linger.Session.store : Checkpoint.Store Vt.Vt := sorry
-
-def Linger.Session.Handoff.encode : State → Handoff.World → List UInt8 := sorry
-
-def Linger.Session.Handoff.decode : List UInt8 → Option (State × Handoff.World) := sorry
-
-def Linger.Session.Handoff.load : List UInt8 → Option (State × Handoff.World) := sorry
-
-def Linger.Session.Handoff.save : State → Handoff.World → Option (List UInt8) := sorry
 
 def Linger.Session.names : Names.Directory := sorry
 
@@ -123,51 +85,46 @@ def Linger.Import.impl : Import.Importer Vt.Vt := sorry
 namespace Linger
 
 theorem clients_see_screen :
-    ClientsSeeScreen State.boot Handoff.load Session.step State.client? State.roster State.terminal
-      State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
-      Replay.start Session.wire.feed := by
+    ClientsSeeScreen.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
+      Mediation.finish Replay.start Session.wire.feed := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_blank :
-    ¬ClientsSeeScreen State.boot Handoff.load (Session.without Effect.replays Session.step)
-        State.client? State.roster State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Session.wire.feed := by
+    ¬ClientsSeeScreen.of (Session.Machine.without Effect.replays Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
+        Session.wire.feed := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_drop :
-    ¬ClientsSeeScreen State.boot Handoff.load (Session.without Effect.rendered Session.step)
-        State.client? State.roster State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Session.wire.feed := by
+    ¬ClientsSeeScreen.of (Session.Machine.without Effect.rendered Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
+        Session.wire.feed := by
   sorry
 
 theorem screen_is_output :
-    ScreenIsOutput State.boot Handoff.load Session.step State.terminal State.scanner Vt.Vt.feed
-      Vt.Vt.resize Mediation.feed := by
-  sorry
+    ScreenIsOutput.of Session.impl Vt.Vt.feed Vt.Vt.resize Mediation.feed := by sorry
 
 @[kills screen_is_output]
 theorem screen_is_output_rejects_muted :
-    ¬ScreenIsOutput State.boot Handoff.load (mutesScreen Session.step) State.terminal State.scanner
-        Vt.Vt.feed Vt.Vt.resize Mediation.feed := by
+    ¬ScreenIsOutput.of (Session.Machine.mutesScreen Session.impl) Vt.Vt.feed Vt.Vt.resize
+        Mediation.feed := by
   sorry
 
 theorem program_hears_exactly :
-    HearsExactly State.boot Handoff.load Session.step State.client? State.roster State.terminal
-      State.scanner Vt.Vt.getModes Mediation.feed Session.wire.feed := by
-  sorry
+    HearsExactly.of Session.impl Vt.Vt.getModes Mediation.feed Session.wire.feed := by sorry
 
 @[kills program_hears_exactly]
 theorem program_hears_exactly_rejects_raw :
-    ¬HearsExactly State.boot Handoff.load (forwardsRaw Session.step) State.client? State.roster
-        State.terminal State.scanner Vt.Vt.getModes Mediation.feed Session.wire.feed := by
+    ¬HearsExactly.of (Session.Machine.forwardsRaw Session.impl) Vt.Vt.getModes Mediation.feed
+        Session.wire.feed := by
   sorry
 
 @[kills program_hears_exactly]
 theorem program_hears_exactly_rejects_unanswered :
-    ¬HearsExactly State.boot Handoff.load (unanswering Session.step) State.client? State.roster
-        State.terminal State.scanner Vt.Vt.getModes Mediation.feed Session.wire.feed := by
+    ¬HearsExactly.of (Session.Machine.unanswering Session.impl) Vt.Vt.getModes Mediation.feed
+        Session.wire.feed := by
   sorry
 
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
@@ -195,10 +152,8 @@ theorem fields_from_owners (reportedFg seenFg : UInt32 → Option Foreground)
     (foreground : Pty.Foreground reportedFg seenFg) (reportedEcho setEcho : UInt32 → Option Bool)
     (echo : Pty.Echo reportedEcho setEcho) (received : Nat → List (List UInt8) → List (List UInt8))
     (whole : Os.Dgram.Whole received) :
-    App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList
-      Session.infoFields State.owned State.seen State.terminal State.scanner State.roster
-      State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
-      reportedEcho setEcho received := by
+    App.FieldsFromOwners.of App.cli Session.impl Session.wire.feed Mediation.feed Vt.Vt.windowTitle
+      reportedFg seenFg reportedEcho setEcho received := by
   sorry
 
 @[kills fields_from_owners]
@@ -209,11 +164,9 @@ theorem fields_from_owners_rejects_named_twice :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners (App.Cli.namedTwice App.cli) State.boot Handoff.load
-                    Session.step State.fieldList Session.infoFields State.owned State.seen
-                    State.terminal State.scanner State.roster State.client? Session.wire.feed
-                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
-                    received := by
+                  App.FieldsFromOwners.of (App.Cli.namedTwice App.cli) Session.impl
+                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    reportedEcho setEcho received := by
   sorry
 
 @[kills fields_from_owners]
@@ -224,12 +177,9 @@ theorem fields_from_owners_rejects_reset :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load
-                    (fun (s : State) (_ : Event) =>
-                      (State.boot s.terminal [] [], ([] : List (Effect Replay.Plan))))
-                    State.fieldList Session.infoFields State.owned State.seen State.terminal
-                    State.scanner State.roster State.client? Session.wire.feed Mediation.feed
-                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners.of App.cli (Session.Machine.resets Session.impl)
+                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    reportedEcho setEcho received := by
   sorry
 
 @[kills fields_from_owners]
@@ -240,12 +190,10 @@ theorem fields_from_owners_rejects_reboot :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load
-                    (fun (_ : State) (_ : Event) =>
-                      (State.boot (Vt.Vt.init 1 1) [] [], ([] : List (Effect Replay.Plan))))
-                    State.fieldList Session.infoFields State.owned State.seen State.terminal
-                    State.scanner State.roster State.client? Session.wire.feed Mediation.feed
-                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners.of App.cli
+                    (Session.Machine.reboots (Vt.Vt.init 1 1) Session.impl) Session.wire.feed
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
   sorry
 
 @[kills fields_from_owners]
@@ -256,11 +204,9 @@ theorem fields_from_owners_rejects_rung :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load
-                    (fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) State.fieldList
-                    Session.infoFields State.owned State.seen State.terminal State.scanner
-                    State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle
-                    reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners.of App.cli (Session.Machine.rings Session.impl)
+                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    reportedEcho setEcho received := by
   sorry
 
 @[kills fields_from_owners]
@@ -271,9 +217,7 @@ theorem fields_from_owners_rejects_output :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load
-                    (Session.outputNotifies Session.step) State.fieldList Session.infoFields
-                    State.owned State.seen State.terminal State.scanner State.roster State.client?
+                  App.FieldsFromOwners.of App.cli (Session.Machine.outputNotifies Session.impl)
                     Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
                     reportedEcho setEcho received := by
   sorry
@@ -286,9 +230,7 @@ theorem fields_from_owners_rejects_forgotten :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load
-                    (Session.forgetsProgress Session.step) State.fieldList Session.infoFields
-                    State.owned State.seen State.terminal State.scanner State.roster State.client?
+                  App.FieldsFromOwners.of App.cli (Session.Machine.forgetsProgress Session.impl)
                     Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
                     reportedEcho setEcho received := by
   sorry
@@ -301,14 +243,10 @@ theorem fields_from_owners_rejects_rewritten :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load
-                    (Session.rewritten
-                      (fun (s : State) =>
-                        State.boot s.terminal (Session.process.started "attach") [])
-                      Session.step)
-                    State.fieldList Session.infoFields State.owned State.seen State.terminal
-                    State.scanner State.roster State.client? Session.wire.feed Mediation.feed
-                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners.of App.cli
+                    (Session.Machine.rewritten Session.process Session.impl) Session.wire.feed
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
   sorry
 
 @[kills fields_from_owners]
@@ -319,11 +257,9 @@ theorem fields_from_owners_rejects_unreported :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList
-                    (fun (_ : State) => ([] : List (String × String))) State.owned State.seen
-                    State.terminal State.scanner State.roster State.client? Session.wire.feed
-                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
-                    received := by
+                  App.FieldsFromOwners.of App.cli (Session.Machine.unreported Session.impl)
+                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    reportedEcho setEcho received := by
   sorry
 
 @[kills fields_from_owners]
@@ -334,9 +270,7 @@ theorem fields_from_owners_rejects_counted :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList
-                    (fun (s : State) => [("title", toString s.roster.length)]) State.owned
-                    State.seen State.terminal State.scanner State.roster State.client?
+                  App.FieldsFromOwners.of App.cli (Session.Machine.counted Session.impl)
                     Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
                     reportedEcho setEcho received := by
   sorry
@@ -349,11 +283,9 @@ theorem fields_from_owners_rejects_window :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList
-                    Session.infoFields State.owned (Seen.windowed Session.infoFields State.seen)
-                    State.terminal State.scanner State.roster State.client? Session.wire.feed
-                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
-                    received := by
+                  App.FieldsFromOwners.of App.cli (Session.Machine.windowed Session.impl)
+                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    reportedEcho setEcho received := by
   sorry
 
 @[kills fields_from_owners]
@@ -364,10 +296,9 @@ theorem fields_from_owners_rejects_error_working :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList
-                    Session.infoFields State.owned (Seen.errorWorks State.seen) State.terminal
-                    State.scanner State.roster State.client? Session.wire.feed Mediation.feed
-                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners.of App.cli (Session.Machine.errorWorks Session.impl)
+                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    reportedEcho setEcho received := by
   sorry
 
 @[kills fields_from_owners]
@@ -378,10 +309,9 @@ theorem fields_from_owners_rejects_pause_working :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList
-                    Session.infoFields State.owned (Seen.pauseWorks State.seen) State.terminal
-                    State.scanner State.roster State.client? Session.wire.feed Mediation.feed
-                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners.of App.cli (Session.Machine.pauseWorks Session.impl)
+                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    reportedEcho setEcho received := by
   sorry
 
 @[kills fields_from_owners]
@@ -392,255 +322,358 @@ theorem fields_from_owners_rejects_any_output :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList
-                    Session.infoFields State.owned (Seen.anyOutput Session.infoFields State.seen)
-                    State.terminal State.scanner State.roster State.client? Session.wire.feed
-                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
-                    received := by
+                  App.FieldsFromOwners.of App.cli (Session.Machine.anyOutput Session.impl)
+                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    reportedEcho setEcho received := by
   sorry
 
 theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat)
     (chunk : List UInt8) :
-    (Session.reach State.boot Handoff.load Session.step o pre).all
+    (Session.impl.reach o pre).all
           (fun s =>
-            (!Rights.inert (s.client? id) ||
-                (Session.step s (.bytes id chunk)).2.all (Effect.only id)) &&
-              (s.client? id).all
+            (!Rights.inert (Session.impl.client? s id) ||
+                (Session.impl.step s (.bytes id chunk)).2.all (Effect.only id)) &&
+              (Session.impl.client? s id).all
                 (fun c =>
                   !Unknown.only Session.wire.feed c chunk ||
-                    (Session.step s (.bytes id chunk)).2 ==
+                    (Session.impl.step s (.bytes id chunk)).2 ==
                       Unknown.refusals Session.wire.feed c id chunk) &&
-              ((Session.step s ev).1.client? id).map Rights.of ==
-                Rights.after Session.wire.feed s.client? s.roster.length ev id &&
-              (Session.step s ev).2.filterMap Effect.ptySize ==
-                Size.owed Session.wire.feed s.client? s.roster
-                  (s.terminal.colCount, s.terminal.rowCount) ev &&
-              ((Session.step s (.bytes id chunk)).1.terminal.colCount,
-                  (Session.step s (.bytes id chunk)).1.terminal.rowCount) ==
-                Size.after Session.wire.feed s.client? s.roster
-                  (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
+              (Session.impl.client? (Session.impl.step s ev).1 id).map Rights.of ==
+                Rights.after Session.wire.feed (Session.impl.client? s)
+                  (Session.impl.roster s).length ev id &&
+              (Session.impl.step s ev).2.filterMap Effect.ptySize ==
+                Size.owed Session.wire.feed (Session.impl.client? s) (Session.impl.roster s)
+                  ((Session.impl.terminal s).colCount, (Session.impl.terminal s).rowCount) ev &&
+              ((Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1).colCount,
+                  (Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1).rowCount) ==
+                Size.after Session.wire.feed (Session.impl.client? s) (Session.impl.roster s)
+                  ((Session.impl.terminal s).colCount, (Session.impl.terminal s).rowCount)
+                  (.bytes id chunk)) =
         true ∧
-      (Session.reach State.boot Handoff.load Session.step o (pre ++ [.bytes id chunk])).map
-          State.terminal =
-        (Session.reach State.boot Handoff.load Session.step o pre).map
+      (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.terminal =
+        (Session.impl.reach o pre).map
           (fun s =>
             bif
-                Rights.inert (s.client? id) ||
-                  (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
-              s.terminal
-            else (Session.step s (.bytes id chunk)).1.terminal) := by
+                Rights.inert (Session.impl.client? s id) ||
+                  (Session.impl.client? s id).any (Unknown.only Session.wire.feed · chunk) then
+              Session.impl.terminal s
+            else Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1) := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_kept :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
-        (Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o pre).all
+        ((Session.Machine.keepsInput Session.impl).reach o pre).all
               (fun s =>
-                (!Rights.inert (s.client? id) ||
-                    ((Session.keepsInput Session.step) s (.bytes id chunk)).2.all
+                (!Rights.inert ((Session.Machine.keepsInput Session.impl).client? s id) ||
+                    ((Session.Machine.keepsInput Session.impl).step s (.bytes id chunk)).2.all
                       (Effect.only id)) &&
-                  (s.client? id).all
+                  ((Session.Machine.keepsInput Session.impl).client? s id).all
                     (fun c =>
                       !Unknown.only Session.wire.feed c chunk ||
-                        ((Session.keepsInput Session.step) s (.bytes id chunk)).2 ==
+                        ((Session.Machine.keepsInput Session.impl).step s (.bytes id chunk)).2 ==
                           Unknown.refusals Session.wire.feed c id chunk) &&
-                  (((Session.keepsInput Session.step) s ev).1.client? id).map Rights.of ==
-                    Rights.after Session.wire.feed s.client? s.roster.length ev id &&
-                  ((Session.keepsInput Session.step) s ev).2.filterMap Effect.ptySize ==
-                    Size.owed Session.wire.feed s.client? s.roster
-                      (s.terminal.colCount, s.terminal.rowCount) ev &&
-                  (((Session.keepsInput Session.step) s (.bytes id chunk)).1.terminal.colCount,
-                      ((Session.keepsInput Session.step) s
-                          (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Session.wire.feed s.client? s.roster
-                      (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
+                  ((Session.Machine.keepsInput Session.impl).client?
+                          ((Session.Machine.keepsInput Session.impl).step s ev).1 id).map
+                      Rights.of ==
+                    Rights.after Session.wire.feed
+                      ((Session.Machine.keepsInput Session.impl).client? s)
+                      ((Session.Machine.keepsInput Session.impl).roster s).length ev id &&
+                  ((Session.Machine.keepsInput Session.impl).step s ev).2.filterMap
+                      Effect.ptySize ==
+                    Size.owed Session.wire.feed
+                      ((Session.Machine.keepsInput Session.impl).client? s)
+                      ((Session.Machine.keepsInput Session.impl).roster s)
+                      (((Session.Machine.keepsInput Session.impl).terminal s).colCount,
+                        ((Session.Machine.keepsInput Session.impl).terminal s).rowCount)
+                      ev &&
+                  (((Session.Machine.keepsInput Session.impl).terminal
+                          ((Session.Machine.keepsInput Session.impl).step s
+                              (.bytes id chunk)).1).colCount,
+                      ((Session.Machine.keepsInput Session.impl).terminal
+                          ((Session.Machine.keepsInput Session.impl).step s
+                              (.bytes id chunk)).1).rowCount) ==
+                    Size.after Session.wire.feed
+                      ((Session.Machine.keepsInput Session.impl).client? s)
+                      ((Session.Machine.keepsInput Session.impl).roster s)
+                      (((Session.Machine.keepsInput Session.impl).terminal s).colCount,
+                        ((Session.Machine.keepsInput Session.impl).terminal s).rowCount)
+                      (.bytes id chunk)) =
             true ∧
-          (Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o
-                  (pre ++ [.bytes id chunk])).map
-              State.terminal =
-            (Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o pre).map
+          ((Session.Machine.keepsInput Session.impl).reach o (pre ++ [.bytes id chunk])).map
+              (Session.Machine.keepsInput Session.impl).terminal =
+            ((Session.Machine.keepsInput Session.impl).reach o pre).map
               (fun s =>
                 bif
-                    Rights.inert (s.client? id) ||
-                      (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
-                  s.terminal
-                else ((Session.keepsInput Session.step) s (.bytes id chunk)).1.terminal) := by
+                    Rights.inert ((Session.Machine.keepsInput Session.impl).client? s id) ||
+                      ((Session.Machine.keepsInput Session.impl).client? s id).any
+                        (Unknown.only Session.wire.feed · chunk) then
+                  (Session.Machine.keepsInput Session.impl).terminal s
+                else
+                  (Session.Machine.keepsInput Session.impl).terminal
+                    ((Session.Machine.keepsInput Session.impl).step s (.bytes id chunk)).1) := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_watched :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
-        (Session.reach State.boot Handoff.load (Session.watcherSizes Session.wire.feed Session.step)
-                  o pre).all
+        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).reach o pre).all
               (fun s =>
-                (!Rights.inert (s.client? id) ||
-                    ((Session.watcherSizes Session.wire.feed Session.step) s
+                (!Rights.inert
+                        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s
+                          id) ||
+                    ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
                           (.bytes id chunk)).2.all
                       (Effect.only id)) &&
-                  (s.client? id).all
+                  ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s id).all
                     (fun c =>
                       !Unknown.only Session.wire.feed c chunk ||
-                        ((Session.watcherSizes Session.wire.feed Session.step) s
+                        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
                               (.bytes id chunk)).2 ==
                           Unknown.refusals Session.wire.feed c id chunk) &&
-                  (((Session.watcherSizes Session.wire.feed Session.step) s ev).1.client? id).map
+                  ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client?
+                          ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
+                              ev).1
+                          id).map
                       Rights.of ==
-                    Rights.after Session.wire.feed s.client? s.roster.length ev id &&
-                  ((Session.watcherSizes Session.wire.feed Session.step) s ev).2.filterMap
+                    Rights.after Session.wire.feed
+                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s)
+                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).roster
+                          s).length
+                      ev id &&
+                  ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
+                          ev).2.filterMap
                       Effect.ptySize ==
-                    Size.owed Session.wire.feed s.client? s.roster
-                      (s.terminal.colCount, s.terminal.rowCount) ev &&
-                  (((Session.watcherSizes Session.wire.feed Session.step) s
-                          (.bytes id chunk)).1.terminal.colCount,
-                      ((Session.watcherSizes Session.wire.feed Session.step) s
-                          (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Session.wire.feed s.client? s.roster
-                      (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
+                    Size.owed Session.wire.feed
+                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s)
+                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).roster s)
+                      (((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal
+                            s).colCount,
+                        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal
+                            s).rowCount)
+                      ev &&
+                  (((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal
+                          ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
+                              (.bytes id chunk)).1).colCount,
+                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal
+                          ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
+                              (.bytes id chunk)).1).rowCount) ==
+                    Size.after Session.wire.feed
+                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s)
+                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).roster s)
+                      (((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal
+                            s).colCount,
+                        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal
+                            s).rowCount)
+                      (.bytes id chunk)) =
             true ∧
-          (Session.reach State.boot Handoff.load
-                  (Session.watcherSizes Session.wire.feed Session.step) o
+          ((Session.Machine.watcherSizes Session.wire.feed Session.impl).reach o
                   (pre ++ [.bytes id chunk])).map
-              State.terminal =
-            (Session.reach State.boot Handoff.load
-                  (Session.watcherSizes Session.wire.feed Session.step) o pre).map
+              (Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal =
+            ((Session.Machine.watcherSizes Session.wire.feed Session.impl).reach o pre).map
               (fun s =>
                 bif
-                    Rights.inert (s.client? id) ||
-                      (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
-                  s.terminal
+                    Rights.inert
+                        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s
+                          id) ||
+                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s
+                            id).any
+                        (Unknown.only Session.wire.feed · chunk) then
+                  (Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal s
                 else
-                  ((Session.watcherSizes Session.wire.feed Session.step) s
-                      (.bytes id chunk)).1.terminal) := by
+                  (Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal
+                    ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
+                        (.bytes id chunk)).1) := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_unsized :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
-        (Session.reach State.boot Handoff.load (Session.without Effect.resizes Session.step) o
-                  pre).all
+        ((Session.Machine.without Effect.resizes Session.impl).reach o pre).all
               (fun s =>
-                (!Rights.inert (s.client? id) ||
-                    ((Session.without Effect.resizes Session.step) s (.bytes id chunk)).2.all
+                (!Rights.inert
+                        ((Session.Machine.without Effect.resizes Session.impl).client? s id) ||
+                    ((Session.Machine.without Effect.resizes Session.impl).step s
+                          (.bytes id chunk)).2.all
                       (Effect.only id)) &&
-                  (s.client? id).all
+                  ((Session.Machine.without Effect.resizes Session.impl).client? s id).all
                     (fun c =>
                       !Unknown.only Session.wire.feed c chunk ||
-                        ((Session.without Effect.resizes Session.step) s (.bytes id chunk)).2 ==
+                        ((Session.Machine.without Effect.resizes Session.impl).step s
+                              (.bytes id chunk)).2 ==
                           Unknown.refusals Session.wire.feed c id chunk) &&
-                  (((Session.without Effect.resizes Session.step) s ev).1.client? id).map
+                  ((Session.Machine.without Effect.resizes Session.impl).client?
+                          ((Session.Machine.without Effect.resizes Session.impl).step s ev).1
+                          id).map
                       Rights.of ==
-                    Rights.after Session.wire.feed s.client? s.roster.length ev id &&
-                  ((Session.without Effect.resizes Session.step) s ev).2.filterMap Effect.ptySize ==
-                    Size.owed Session.wire.feed s.client? s.roster
-                      (s.terminal.colCount, s.terminal.rowCount) ev &&
-                  (((Session.without Effect.resizes Session.step) s
-                          (.bytes id chunk)).1.terminal.colCount,
-                      ((Session.without Effect.resizes Session.step) s
-                          (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Session.wire.feed s.client? s.roster
-                      (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
+                    Rights.after Session.wire.feed
+                      ((Session.Machine.without Effect.resizes Session.impl).client? s)
+                      ((Session.Machine.without Effect.resizes Session.impl).roster s).length ev
+                      id &&
+                  ((Session.Machine.without Effect.resizes Session.impl).step s ev).2.filterMap
+                      Effect.ptySize ==
+                    Size.owed Session.wire.feed
+                      ((Session.Machine.without Effect.resizes Session.impl).client? s)
+                      ((Session.Machine.without Effect.resizes Session.impl).roster s)
+                      (((Session.Machine.without Effect.resizes Session.impl).terminal s).colCount,
+                        ((Session.Machine.without Effect.resizes Session.impl).terminal s).rowCount)
+                      ev &&
+                  (((Session.Machine.without Effect.resizes Session.impl).terminal
+                          ((Session.Machine.without Effect.resizes Session.impl).step s
+                              (.bytes id chunk)).1).colCount,
+                      ((Session.Machine.without Effect.resizes Session.impl).terminal
+                          ((Session.Machine.without Effect.resizes Session.impl).step s
+                              (.bytes id chunk)).1).rowCount) ==
+                    Size.after Session.wire.feed
+                      ((Session.Machine.without Effect.resizes Session.impl).client? s)
+                      ((Session.Machine.without Effect.resizes Session.impl).roster s)
+                      (((Session.Machine.without Effect.resizes Session.impl).terminal s).colCount,
+                        ((Session.Machine.without Effect.resizes Session.impl).terminal s).rowCount)
+                      (.bytes id chunk)) =
             true ∧
-          (Session.reach State.boot Handoff.load (Session.without Effect.resizes Session.step) o
+          ((Session.Machine.without Effect.resizes Session.impl).reach o
                   (pre ++ [.bytes id chunk])).map
-              State.terminal =
-            (Session.reach State.boot Handoff.load (Session.without Effect.resizes Session.step) o
-                  pre).map
+              (Session.Machine.without Effect.resizes Session.impl).terminal =
+            ((Session.Machine.without Effect.resizes Session.impl).reach o pre).map
               (fun s =>
                 bif
-                    Rights.inert (s.client? id) ||
-                      (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
-                  s.terminal
+                    Rights.inert
+                        ((Session.Machine.without Effect.resizes Session.impl).client? s id) ||
+                      ((Session.Machine.without Effect.resizes Session.impl).client? s id).any
+                        (Unknown.only Session.wire.feed · chunk) then
+                  (Session.Machine.without Effect.resizes Session.impl).terminal s
                 else
-                  ((Session.without Effect.resizes Session.step) s
-                      (.bytes id chunk)).1.terminal) := by
+                  (Session.Machine.without Effect.resizes Session.impl).terminal
+                    ((Session.Machine.without Effect.resizes Session.impl).step s
+                        (.bytes id chunk)).1) := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_moded :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
-        (Session.reach State.boot Handoff.load Session.step o pre).all
+        ((Session.Machine.watchesUnsized Session.impl).reach o pre).all
               (fun s =>
-                (!Rights.inert (Session.watchesUnsized State.client? s id) ||
-                    (Session.step s (.bytes id chunk)).2.all (Effect.only id)) &&
-                  (Session.watchesUnsized State.client? s id).all
+                (!Rights.inert ((Session.Machine.watchesUnsized Session.impl).client? s id) ||
+                    ((Session.Machine.watchesUnsized Session.impl).step s (.bytes id chunk)).2.all
+                      (Effect.only id)) &&
+                  ((Session.Machine.watchesUnsized Session.impl).client? s id).all
                     (fun c =>
                       !Unknown.only Session.wire.feed c chunk ||
-                        (Session.step s (.bytes id chunk)).2 ==
+                        ((Session.Machine.watchesUnsized Session.impl).step s
+                              (.bytes id chunk)).2 ==
                           Unknown.refusals Session.wire.feed c id chunk) &&
-                  (Session.watchesUnsized State.client? (Session.step s ev).1 id).map Rights.of ==
-                    Rights.after Session.wire.feed (Session.watchesUnsized State.client? s)
-                      s.roster.length ev id &&
-                  (Session.step s ev).2.filterMap Effect.ptySize ==
-                    Size.owed Session.wire.feed (Session.watchesUnsized State.client? s) s.roster
-                      (s.terminal.colCount, s.terminal.rowCount) ev &&
-                  ((Session.step s (.bytes id chunk)).1.terminal.colCount,
-                      (Session.step s (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Session.wire.feed (Session.watchesUnsized State.client? s) s.roster
-                      (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
+                  ((Session.Machine.watchesUnsized Session.impl).client?
+                          ((Session.Machine.watchesUnsized Session.impl).step s ev).1 id).map
+                      Rights.of ==
+                    Rights.after Session.wire.feed
+                      ((Session.Machine.watchesUnsized Session.impl).client? s)
+                      ((Session.Machine.watchesUnsized Session.impl).roster s).length ev id &&
+                  ((Session.Machine.watchesUnsized Session.impl).step s ev).2.filterMap
+                      Effect.ptySize ==
+                    Size.owed Session.wire.feed
+                      ((Session.Machine.watchesUnsized Session.impl).client? s)
+                      ((Session.Machine.watchesUnsized Session.impl).roster s)
+                      (((Session.Machine.watchesUnsized Session.impl).terminal s).colCount,
+                        ((Session.Machine.watchesUnsized Session.impl).terminal s).rowCount)
+                      ev &&
+                  (((Session.Machine.watchesUnsized Session.impl).terminal
+                          ((Session.Machine.watchesUnsized Session.impl).step s
+                              (.bytes id chunk)).1).colCount,
+                      ((Session.Machine.watchesUnsized Session.impl).terminal
+                          ((Session.Machine.watchesUnsized Session.impl).step s
+                              (.bytes id chunk)).1).rowCount) ==
+                    Size.after Session.wire.feed
+                      ((Session.Machine.watchesUnsized Session.impl).client? s)
+                      ((Session.Machine.watchesUnsized Session.impl).roster s)
+                      (((Session.Machine.watchesUnsized Session.impl).terminal s).colCount,
+                        ((Session.Machine.watchesUnsized Session.impl).terminal s).rowCount)
+                      (.bytes id chunk)) =
             true ∧
-          (Session.reach State.boot Handoff.load Session.step o (pre ++ [.bytes id chunk])).map
-              State.terminal =
-            (Session.reach State.boot Handoff.load Session.step o pre).map
+          ((Session.Machine.watchesUnsized Session.impl).reach o (pre ++ [.bytes id chunk])).map
+              (Session.Machine.watchesUnsized Session.impl).terminal =
+            ((Session.Machine.watchesUnsized Session.impl).reach o pre).map
               (fun s =>
                 bif
-                    Rights.inert (Session.watchesUnsized State.client? s id) ||
-                      (Session.watchesUnsized State.client? s id).any
+                    Rights.inert ((Session.Machine.watchesUnsized Session.impl).client? s id) ||
+                      ((Session.Machine.watchesUnsized Session.impl).client? s id).any
                         (Unknown.only Session.wire.feed · chunk) then
-                  s.terminal
-                else (Session.step s (.bytes id chunk)).1.terminal) := by
+                  (Session.Machine.watchesUnsized Session.impl).terminal s
+                else
+                  (Session.Machine.watchesUnsized Session.impl).terminal
+                    ((Session.Machine.watchesUnsized Session.impl).step s
+                        (.bytes id chunk)).1) := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_silent :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
-        (Session.reach State.boot Handoff.load (Session.without Effect.refuses Session.step) o
-                  pre).all
+        ((Session.Machine.without Effect.refuses Session.impl).reach o pre).all
               (fun s =>
-                (!Rights.inert (s.client? id) ||
-                    ((Session.without Effect.refuses Session.step) s (.bytes id chunk)).2.all
+                (!Rights.inert
+                        ((Session.Machine.without Effect.refuses Session.impl).client? s id) ||
+                    ((Session.Machine.without Effect.refuses Session.impl).step s
+                          (.bytes id chunk)).2.all
                       (Effect.only id)) &&
-                  (s.client? id).all
+                  ((Session.Machine.without Effect.refuses Session.impl).client? s id).all
                     (fun c =>
                       !Unknown.only Session.wire.feed c chunk ||
-                        ((Session.without Effect.refuses Session.step) s (.bytes id chunk)).2 ==
+                        ((Session.Machine.without Effect.refuses Session.impl).step s
+                              (.bytes id chunk)).2 ==
                           Unknown.refusals Session.wire.feed c id chunk) &&
-                  (((Session.without Effect.refuses Session.step) s ev).1.client? id).map
+                  ((Session.Machine.without Effect.refuses Session.impl).client?
+                          ((Session.Machine.without Effect.refuses Session.impl).step s ev).1
+                          id).map
                       Rights.of ==
-                    Rights.after Session.wire.feed s.client? s.roster.length ev id &&
-                  ((Session.without Effect.refuses Session.step) s ev).2.filterMap Effect.ptySize ==
-                    Size.owed Session.wire.feed s.client? s.roster
-                      (s.terminal.colCount, s.terminal.rowCount) ev &&
-                  (((Session.without Effect.refuses Session.step) s
-                          (.bytes id chunk)).1.terminal.colCount,
-                      ((Session.without Effect.refuses Session.step) s
-                          (.bytes id chunk)).1.terminal.rowCount) ==
-                    Size.after Session.wire.feed s.client? s.roster
-                      (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
+                    Rights.after Session.wire.feed
+                      ((Session.Machine.without Effect.refuses Session.impl).client? s)
+                      ((Session.Machine.without Effect.refuses Session.impl).roster s).length ev
+                      id &&
+                  ((Session.Machine.without Effect.refuses Session.impl).step s ev).2.filterMap
+                      Effect.ptySize ==
+                    Size.owed Session.wire.feed
+                      ((Session.Machine.without Effect.refuses Session.impl).client? s)
+                      ((Session.Machine.without Effect.refuses Session.impl).roster s)
+                      (((Session.Machine.without Effect.refuses Session.impl).terminal s).colCount,
+                        ((Session.Machine.without Effect.refuses Session.impl).terminal s).rowCount)
+                      ev &&
+                  (((Session.Machine.without Effect.refuses Session.impl).terminal
+                          ((Session.Machine.without Effect.refuses Session.impl).step s
+                              (.bytes id chunk)).1).colCount,
+                      ((Session.Machine.without Effect.refuses Session.impl).terminal
+                          ((Session.Machine.without Effect.refuses Session.impl).step s
+                              (.bytes id chunk)).1).rowCount) ==
+                    Size.after Session.wire.feed
+                      ((Session.Machine.without Effect.refuses Session.impl).client? s)
+                      ((Session.Machine.without Effect.refuses Session.impl).roster s)
+                      (((Session.Machine.without Effect.refuses Session.impl).terminal s).colCount,
+                        ((Session.Machine.without Effect.refuses Session.impl).terminal s).rowCount)
+                      (.bytes id chunk)) =
             true ∧
-          (Session.reach State.boot Handoff.load (Session.without Effect.refuses Session.step) o
+          ((Session.Machine.without Effect.refuses Session.impl).reach o
                   (pre ++ [.bytes id chunk])).map
-              State.terminal =
-            (Session.reach State.boot Handoff.load (Session.without Effect.refuses Session.step) o
-                  pre).map
+              (Session.Machine.without Effect.refuses Session.impl).terminal =
+            ((Session.Machine.without Effect.refuses Session.impl).reach o pre).map
               (fun s =>
                 bif
-                    Rights.inert (s.client? id) ||
-                      (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
-                  s.terminal
+                    Rights.inert
+                        ((Session.Machine.without Effect.refuses Session.impl).client? s id) ||
+                      ((Session.Machine.without Effect.refuses Session.impl).client? s id).any
+                        (Unknown.only Session.wire.feed · chunk) then
+                  (Session.Machine.without Effect.refuses Session.impl).terminal s
                 else
-                  ((Session.without Effect.refuses Session.step) s
-                      (.bytes id chunk)).1.terminal) := by
+                  (Session.Machine.without Effect.refuses Session.impl).terminal
+                    ((Session.Machine.without Effect.refuses Session.impl).step s
+                        (.bytes id chunk)).1) := by
   sorry
 
 theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event)
     (framed : ∀ ev ∈ evs, Framed Session.wire.encode ev)
     (typed : Typed Session.wire.encode evs evs') :
-    Session.reach State.boot Handoff.load Session.step o evs =
-        Session.reach State.boot Handoff.load Session.step o evs' ∧
-      (o.start State.boot Handoff.load).map
-          (fun s => (Session.trace Session.step s evs).2.map Effect.blind) =
-        (o.start State.boot Handoff.load).map
-          (fun s => (Session.trace Session.step s evs').2.map Effect.blind) := by
+    Session.impl.reach o evs = Session.impl.reach o evs' ∧
+      (Session.impl.start o).map
+          (fun s => (Session.trace Session.impl.step s evs).2.map Effect.blind) =
+        (Session.impl.start o).map
+          (fun s => (Session.trace Session.impl.step s evs').2.map Effect.blind) := by
   sorry
 
 @[kills input_unrecorded]
@@ -648,14 +681,16 @@ theorem input_unrecorded_rejects_kept :
     ¬∀ (o : Origin Vt.Vt) (evs evs' : List Event),
         (∀ ev ∈ evs, Framed Session.wire.encode ev) →
           Typed Session.wire.encode evs evs' →
-          Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o evs =
-              Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o evs' ∧
-            (o.start State.boot Handoff.load).map
+          (Session.Machine.keepsInput Session.impl).reach o evs =
+              (Session.Machine.keepsInput Session.impl).reach o evs' ∧
+            ((Session.Machine.keepsInput Session.impl).start o).map
                 (fun s =>
-                  (Session.trace (Session.keepsInput Session.step) s evs).2.map Effect.blind) =
-              (o.start State.boot Handoff.load).map
+                  (Session.trace (Session.Machine.keepsInput Session.impl).step s evs).2.map
+                    Effect.blind) =
+              ((Session.Machine.keepsInput Session.impl).start o).map
                 (fun s =>
-                  (Session.trace (Session.keepsInput Session.step) s evs').2.map Effect.blind) := by
+                  (Session.trace (Session.Machine.keepsInput Session.impl).step s evs').2.map
+                    Effect.blind) := by
   sorry
 
 @[witness input_unrecorded]
@@ -1352,19 +1387,17 @@ theorem runs_what_was_asked_rejects_silent :
 
 theorem ending_protocol (o : Origin Vt.Vt) (pre : List Event) (ev : Event) :
     ((ev.ends true).isSome = true →
-        (Session.reach State.boot Handoff.load Session.step o pre).map
-              (fun s => (Session.step s ev).2) =
-            (Session.reach State.boot Handoff.load Session.step o pre).map
-              (fun s => Ending.effects ev s.roster ((Session.step s ev).2.filter Effect.isOutput)) ∧
-          (Session.reach State.boot Handoff.load Session.step o (pre ++ [ev])).map State.terminal =
-            (Session.reach State.boot Handoff.load Session.step o pre).map State.terminal) ∧
+        (Session.impl.reach o pre).map (fun s => (Session.impl.step s ev).2) =
+            (Session.impl.reach o pre).map
+              (fun s =>
+                Ending.effects ev (Session.impl.roster s)
+                  ((Session.impl.step s ev).2.filter Effect.isOutput)) ∧
+          (Session.impl.reach o (pre ++ [ev])).map Session.impl.terminal =
+            (Session.impl.reach o pre).map Session.impl.terminal) ∧
       ((ev.ends true).isNone = true →
-        (Session.reach State.boot Handoff.load Session.step o pre).all
-              (fun s => (Session.step s ev).2.all (!·.final)) =
-            true ∧
+        (Session.impl.reach o pre).all (fun s => (Session.impl.step s ev).2.all (!·.final)) = true ∧
           ((∀ e ∈ pre, (e.ends true).isNone) →
-            (Session.reach State.boot Handoff.load Session.step o pre).all
-                (fun s => (Session.step s ev).2.all (!·.tells)) =
+            (Session.impl.reach o pre).all (fun s => (Session.impl.step s ev).2.all (!·.tells)) =
               true)) := by
   sorry
 
@@ -1372,27 +1405,26 @@ theorem ending_protocol (o : Origin Vt.Vt) (pre : List Event) (ev : Event) :
 theorem ending_protocol_rejects_recorded :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
-            (Session.reach State.boot Handoff.load (Session.recordsAlways Session.step) o pre).map
-                  (fun s => (Session.recordsAlways Session.step s ev).2) =
-                (Session.reach State.boot Handoff.load (Session.recordsAlways Session.step) o
-                      pre).map
+            ((Session.Machine.recordsAlways Session.impl).reach o pre).map
+                  (fun s => ((Session.Machine.recordsAlways Session.impl).step s ev).2) =
+                ((Session.Machine.recordsAlways Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev s.roster
-                      ((Session.recordsAlways Session.step s ev).2.filter Effect.isOutput)) ∧
-              (Session.reach State.boot Handoff.load (Session.recordsAlways Session.step) o
-                      (pre ++ [ev])).map
-                  State.terminal =
-                (Session.reach State.boot Handoff.load (Session.recordsAlways Session.step) o
-                      pre).map
-                  State.terminal) ∧
+                    Ending.effects ev ((Session.Machine.recordsAlways Session.impl).roster s)
+                      (((Session.Machine.recordsAlways Session.impl).step s ev).2.filter
+                        Effect.isOutput)) ∧
+              ((Session.Machine.recordsAlways Session.impl).reach o (pre ++ [ev])).map
+                  (Session.Machine.recordsAlways Session.impl).terminal =
+                ((Session.Machine.recordsAlways Session.impl).reach o pre).map
+                  (Session.Machine.recordsAlways Session.impl).terminal) ∧
           ((ev.ends true).isNone = true →
-            (Session.reach State.boot Handoff.load (Session.recordsAlways Session.step) o pre).all
-                  (fun s => (Session.recordsAlways Session.step s ev).2.all (!·.final)) =
+            ((Session.Machine.recordsAlways Session.impl).reach o pre).all
+                  (fun s =>
+                    ((Session.Machine.recordsAlways Session.impl).step s ev).2.all (!·.final)) =
                 true ∧
               ((∀ e ∈ pre, (e.ends true).isNone) →
-                (Session.reach State.boot Handoff.load (Session.recordsAlways Session.step) o
-                        pre).all
-                    (fun s => (Session.recordsAlways Session.step s ev).2.all (!·.tells)) =
+                ((Session.Machine.recordsAlways Session.impl).reach o pre).all
+                    (fun s =>
+                      ((Session.Machine.recordsAlways Session.impl).step s ev).2.all (!·.tells)) =
                   true)) := by
   sorry
 
@@ -1400,24 +1432,26 @@ theorem ending_protocol_rejects_recorded :
 theorem ending_protocol_rejects_told :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
-            (Session.reach State.boot Handoff.load (Session.tellsAlways Session.step) o pre).map
-                  (fun s => (Session.tellsAlways Session.step s ev).2) =
-                (Session.reach State.boot Handoff.load (Session.tellsAlways Session.step) o pre).map
+            ((Session.Machine.tellsAlways Session.impl).reach o pre).map
+                  (fun s => ((Session.Machine.tellsAlways Session.impl).step s ev).2) =
+                ((Session.Machine.tellsAlways Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev s.roster
-                      ((Session.tellsAlways Session.step s ev).2.filter Effect.isOutput)) ∧
-              (Session.reach State.boot Handoff.load (Session.tellsAlways Session.step) o
-                      (pre ++ [ev])).map
-                  State.terminal =
-                (Session.reach State.boot Handoff.load (Session.tellsAlways Session.step) o pre).map
-                  State.terminal) ∧
+                    Ending.effects ev ((Session.Machine.tellsAlways Session.impl).roster s)
+                      (((Session.Machine.tellsAlways Session.impl).step s ev).2.filter
+                        Effect.isOutput)) ∧
+              ((Session.Machine.tellsAlways Session.impl).reach o (pre ++ [ev])).map
+                  (Session.Machine.tellsAlways Session.impl).terminal =
+                ((Session.Machine.tellsAlways Session.impl).reach o pre).map
+                  (Session.Machine.tellsAlways Session.impl).terminal) ∧
           ((ev.ends true).isNone = true →
-            (Session.reach State.boot Handoff.load (Session.tellsAlways Session.step) o pre).all
-                  (fun s => (Session.tellsAlways Session.step s ev).2.all (!·.final)) =
+            ((Session.Machine.tellsAlways Session.impl).reach o pre).all
+                  (fun s =>
+                    ((Session.Machine.tellsAlways Session.impl).step s ev).2.all (!·.final)) =
                 true ∧
               ((∀ e ∈ pre, (e.ends true).isNone) →
-                (Session.reach State.boot Handoff.load (Session.tellsAlways Session.step) o pre).all
-                    (fun s => (Session.tellsAlways Session.step s ev).2.all (!·.tells)) =
+                ((Session.Machine.tellsAlways Session.impl).reach o pre).all
+                    (fun s =>
+                      ((Session.Machine.tellsAlways Session.impl).step s ev).2.all (!·.tells)) =
                   true)) := by
   sorry
 
@@ -1425,32 +1459,32 @@ theorem ending_protocol_rejects_told :
 theorem ending_protocol_rejects_dropped :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
-            (Session.reach State.boot Handoff.load
-                      (Session.without Effect.isFinalScreen Session.step) o pre).map
-                  (fun s => (Session.without Effect.isFinalScreen Session.step s ev).2) =
-                (Session.reach State.boot Handoff.load
-                      (Session.without Effect.isFinalScreen Session.step) o pre).map
+            ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev s.roster
-                      ((Session.without Effect.isFinalScreen Session.step s ev).2.filter
+                    ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2) =
+                ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map
+                  (fun s =>
+                    Ending.effects ev
+                      ((Session.Machine.without Effect.isFinalScreen Session.impl).roster s)
+                      (((Session.Machine.without Effect.isFinalScreen Session.impl).step s
+                            ev).2.filter
                         Effect.isOutput)) ∧
-              (Session.reach State.boot Handoff.load
-                      (Session.without Effect.isFinalScreen Session.step) o (pre ++ [ev])).map
-                  State.terminal =
-                (Session.reach State.boot Handoff.load
-                      (Session.without Effect.isFinalScreen Session.step) o pre).map
-                  State.terminal) ∧
+              ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o
+                      (pre ++ [ev])).map
+                  (Session.Machine.without Effect.isFinalScreen Session.impl).terminal =
+                ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map
+                  (Session.Machine.without Effect.isFinalScreen Session.impl).terminal) ∧
           ((ev.ends true).isNone = true →
-            (Session.reach State.boot Handoff.load
-                      (Session.without Effect.isFinalScreen Session.step) o pre).all
+            ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).all
                   (fun s =>
-                    (Session.without Effect.isFinalScreen Session.step s ev).2.all (!·.final)) =
+                    ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2.all
+                      (!·.final)) =
                 true ∧
               ((∀ e ∈ pre, (e.ends true).isNone) →
-                (Session.reach State.boot Handoff.load
-                        (Session.without Effect.isFinalScreen Session.step) o pre).all
+                ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).all
                     (fun s =>
-                      (Session.without Effect.isFinalScreen Session.step s ev).2.all (!·.tells)) =
+                      ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2.all
+                        (!·.tells)) =
                   true)) := by
   sorry
 
@@ -1458,29 +1492,28 @@ theorem ending_protocol_rejects_dropped :
 theorem ending_protocol_rejects_unstopped :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
-            (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step) o
-                      pre).map
-                  (fun s => (Session.without Effect.stops Session.step s ev).2) =
-                (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step) o
-                      pre).map
+            ((Session.Machine.without Effect.stops Session.impl).reach o pre).map
+                  (fun s => ((Session.Machine.without Effect.stops Session.impl).step s ev).2) =
+                ((Session.Machine.without Effect.stops Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev s.roster
-                      ((Session.without Effect.stops Session.step s ev).2.filter Effect.isOutput)) ∧
-              (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step) o
-                      (pre ++ [ev])).map
-                  State.terminal =
-                (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step) o
-                      pre).map
-                  State.terminal) ∧
+                    Ending.effects ev ((Session.Machine.without Effect.stops Session.impl).roster s)
+                      (((Session.Machine.without Effect.stops Session.impl).step s ev).2.filter
+                        Effect.isOutput)) ∧
+              ((Session.Machine.without Effect.stops Session.impl).reach o (pre ++ [ev])).map
+                  (Session.Machine.without Effect.stops Session.impl).terminal =
+                ((Session.Machine.without Effect.stops Session.impl).reach o pre).map
+                  (Session.Machine.without Effect.stops Session.impl).terminal) ∧
           ((ev.ends true).isNone = true →
-            (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step) o
-                      pre).all
-                  (fun s => (Session.without Effect.stops Session.step s ev).2.all (!·.final)) =
+            ((Session.Machine.without Effect.stops Session.impl).reach o pre).all
+                  (fun s =>
+                    ((Session.Machine.without Effect.stops Session.impl).step s ev).2.all
+                      (!·.final)) =
                 true ∧
               ((∀ e ∈ pre, (e.ends true).isNone) →
-                (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step) o
-                        pre).all
-                    (fun s => (Session.without Effect.stops Session.step s ev).2.all (!·.tells)) =
+                ((Session.Machine.without Effect.stops Session.impl).reach o pre).all
+                    (fun s =>
+                      ((Session.Machine.without Effect.stops Session.impl).step s ev).2.all
+                        (!·.tells)) =
                   true)) := by
   sorry
 
@@ -1488,29 +1521,28 @@ theorem ending_protocol_rejects_unstopped :
 theorem ending_protocol_rejects_unsaved :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
-            (Session.reach State.boot Handoff.load (Session.without Effect.saves Session.step) o
-                      pre).map
-                  (fun s => (Session.without Effect.saves Session.step s ev).2) =
-                (Session.reach State.boot Handoff.load (Session.without Effect.saves Session.step) o
-                      pre).map
+            ((Session.Machine.without Effect.saves Session.impl).reach o pre).map
+                  (fun s => ((Session.Machine.without Effect.saves Session.impl).step s ev).2) =
+                ((Session.Machine.without Effect.saves Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev s.roster
-                      ((Session.without Effect.saves Session.step s ev).2.filter Effect.isOutput)) ∧
-              (Session.reach State.boot Handoff.load (Session.without Effect.saves Session.step) o
-                      (pre ++ [ev])).map
-                  State.terminal =
-                (Session.reach State.boot Handoff.load (Session.without Effect.saves Session.step) o
-                      pre).map
-                  State.terminal) ∧
+                    Ending.effects ev ((Session.Machine.without Effect.saves Session.impl).roster s)
+                      (((Session.Machine.without Effect.saves Session.impl).step s ev).2.filter
+                        Effect.isOutput)) ∧
+              ((Session.Machine.without Effect.saves Session.impl).reach o (pre ++ [ev])).map
+                  (Session.Machine.without Effect.saves Session.impl).terminal =
+                ((Session.Machine.without Effect.saves Session.impl).reach o pre).map
+                  (Session.Machine.without Effect.saves Session.impl).terminal) ∧
           ((ev.ends true).isNone = true →
-            (Session.reach State.boot Handoff.load (Session.without Effect.saves Session.step) o
-                      pre).all
-                  (fun s => (Session.without Effect.saves Session.step s ev).2.all (!·.final)) =
+            ((Session.Machine.without Effect.saves Session.impl).reach o pre).all
+                  (fun s =>
+                    ((Session.Machine.without Effect.saves Session.impl).step s ev).2.all
+                      (!·.final)) =
                 true ∧
               ((∀ e ∈ pre, (e.ends true).isNone) →
-                (Session.reach State.boot Handoff.load (Session.without Effect.saves Session.step) o
-                        pre).all
-                    (fun s => (Session.without Effect.saves Session.step s ev).2.all (!·.tells)) =
+                ((Session.Machine.without Effect.saves Session.impl).reach o pre).all
+                    (fun s =>
+                      ((Session.Machine.without Effect.saves Session.impl).step s ev).2.all
+                        (!·.tells)) =
                   true)) := by
   sorry
 
@@ -1518,29 +1550,28 @@ theorem ending_protocol_rejects_unsaved :
 theorem ending_protocol_rejects_silent :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
-            (Session.reach State.boot Handoff.load (Session.without Effect.tells Session.step) o
-                      pre).map
-                  (fun s => (Session.without Effect.tells Session.step s ev).2) =
-                (Session.reach State.boot Handoff.load (Session.without Effect.tells Session.step) o
-                      pre).map
+            ((Session.Machine.without Effect.tells Session.impl).reach o pre).map
+                  (fun s => ((Session.Machine.without Effect.tells Session.impl).step s ev).2) =
+                ((Session.Machine.without Effect.tells Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev s.roster
-                      ((Session.without Effect.tells Session.step s ev).2.filter Effect.isOutput)) ∧
-              (Session.reach State.boot Handoff.load (Session.without Effect.tells Session.step) o
-                      (pre ++ [ev])).map
-                  State.terminal =
-                (Session.reach State.boot Handoff.load (Session.without Effect.tells Session.step) o
-                      pre).map
-                  State.terminal) ∧
+                    Ending.effects ev ((Session.Machine.without Effect.tells Session.impl).roster s)
+                      (((Session.Machine.without Effect.tells Session.impl).step s ev).2.filter
+                        Effect.isOutput)) ∧
+              ((Session.Machine.without Effect.tells Session.impl).reach o (pre ++ [ev])).map
+                  (Session.Machine.without Effect.tells Session.impl).terminal =
+                ((Session.Machine.without Effect.tells Session.impl).reach o pre).map
+                  (Session.Machine.without Effect.tells Session.impl).terminal) ∧
           ((ev.ends true).isNone = true →
-            (Session.reach State.boot Handoff.load (Session.without Effect.tells Session.step) o
-                      pre).all
-                  (fun s => (Session.without Effect.tells Session.step s ev).2.all (!·.final)) =
+            ((Session.Machine.without Effect.tells Session.impl).reach o pre).all
+                  (fun s =>
+                    ((Session.Machine.without Effect.tells Session.impl).step s ev).2.all
+                      (!·.final)) =
                 true ∧
               ((∀ e ∈ pre, (e.ends true).isNone) →
-                (Session.reach State.boot Handoff.load (Session.without Effect.tells Session.step) o
-                        pre).all
-                    (fun s => (Session.without Effect.tells Session.step s ev).2.all (!·.tells)) =
+                ((Session.Machine.without Effect.tells Session.impl).reach o pre).all
+                    (fun s =>
+                      ((Session.Machine.without Effect.tells Session.impl).step s ev).2.all
+                        (!·.tells)) =
                   true)) := by
   sorry
 
@@ -1548,24 +1579,26 @@ theorem ending_protocol_rejects_silent :
 theorem ending_protocol_rejects_hung_up :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
-            (Session.reach State.boot Handoff.load (Session.closesFirst Session.step) o pre).map
-                  (fun s => (Session.closesFirst Session.step s ev).2) =
-                (Session.reach State.boot Handoff.load (Session.closesFirst Session.step) o pre).map
+            ((Session.Machine.closesFirst Session.impl).reach o pre).map
+                  (fun s => ((Session.Machine.closesFirst Session.impl).step s ev).2) =
+                ((Session.Machine.closesFirst Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev s.roster
-                      ((Session.closesFirst Session.step s ev).2.filter Effect.isOutput)) ∧
-              (Session.reach State.boot Handoff.load (Session.closesFirst Session.step) o
-                      (pre ++ [ev])).map
-                  State.terminal =
-                (Session.reach State.boot Handoff.load (Session.closesFirst Session.step) o pre).map
-                  State.terminal) ∧
+                    Ending.effects ev ((Session.Machine.closesFirst Session.impl).roster s)
+                      (((Session.Machine.closesFirst Session.impl).step s ev).2.filter
+                        Effect.isOutput)) ∧
+              ((Session.Machine.closesFirst Session.impl).reach o (pre ++ [ev])).map
+                  (Session.Machine.closesFirst Session.impl).terminal =
+                ((Session.Machine.closesFirst Session.impl).reach o pre).map
+                  (Session.Machine.closesFirst Session.impl).terminal) ∧
           ((ev.ends true).isNone = true →
-            (Session.reach State.boot Handoff.load (Session.closesFirst Session.step) o pre).all
-                  (fun s => (Session.closesFirst Session.step s ev).2.all (!·.final)) =
+            ((Session.Machine.closesFirst Session.impl).reach o pre).all
+                  (fun s =>
+                    ((Session.Machine.closesFirst Session.impl).step s ev).2.all (!·.final)) =
                 true ∧
               ((∀ e ∈ pre, (e.ends true).isNone) →
-                (Session.reach State.boot Handoff.load (Session.closesFirst Session.step) o pre).all
-                    (fun s => (Session.closesFirst Session.step s ev).2.all (!·.tells)) =
+                ((Session.Machine.closesFirst Session.impl).reach o pre).all
+                    (fun s =>
+                      ((Session.Machine.closesFirst Session.impl).step s ev).2.all (!·.tells)) =
                   true)) := by
   sorry
 
@@ -1573,21 +1606,26 @@ theorem ending_protocol_rejects_hung_up :
 theorem ending_protocol_rejects_unvalidated :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
-            (Session.reach State.boot Handoff.decode Session.step o pre).map
-                  (fun s => (Session.step s ev).2) =
-                (Session.reach State.boot Handoff.decode Session.step o pre).map
+            ((Session.Machine.unvalidated Session.impl).reach o pre).map
+                  (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2) =
+                ((Session.Machine.unvalidated Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev s.roster ((Session.step s ev).2.filter Effect.isOutput)) ∧
-              (Session.reach State.boot Handoff.decode Session.step o (pre ++ [ev])).map
-                  State.terminal =
-                (Session.reach State.boot Handoff.decode Session.step o pre).map State.terminal) ∧
+                    Ending.effects ev ((Session.Machine.unvalidated Session.impl).roster s)
+                      (((Session.Machine.unvalidated Session.impl).step s ev).2.filter
+                        Effect.isOutput)) ∧
+              ((Session.Machine.unvalidated Session.impl).reach o (pre ++ [ev])).map
+                  (Session.Machine.unvalidated Session.impl).terminal =
+                ((Session.Machine.unvalidated Session.impl).reach o pre).map
+                  (Session.Machine.unvalidated Session.impl).terminal) ∧
           ((ev.ends true).isNone = true →
-            (Session.reach State.boot Handoff.decode Session.step o pre).all
-                  (fun s => (Session.step s ev).2.all (!·.final)) =
+            ((Session.Machine.unvalidated Session.impl).reach o pre).all
+                  (fun s =>
+                    ((Session.Machine.unvalidated Session.impl).step s ev).2.all (!·.final)) =
                 true ∧
               ((∀ e ∈ pre, (e.ends true).isNone) →
-                (Session.reach State.boot Handoff.decode Session.step o pre).all
-                    (fun s => (Session.step s ev).2.all (!·.tells)) =
+                ((Session.Machine.unvalidated Session.impl).reach o pre).all
+                    (fun s =>
+                      ((Session.Machine.unvalidated Session.impl).step s ev).2.all (!·.tells)) =
                   true)) := by
   sorry
 
@@ -1595,34 +1633,34 @@ theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : N
     (chunk : List UInt8) (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone)
     (member reaches : Nat → Nat → Bool) (group : Os.Signal.Group member reaches) (program : Nat)
     (alive : List Nat) (members : alive.all (member program) = true) :
-    (Session.reach State.boot Handoff.load Session.step o pre).all
+    (Session.impl.reach o pre).all
           (fun s =>
-            !((Session.step s ev).2.any Effect.stops) ||
-              ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
+            !((Session.impl.step s ev).2.any Effect.stops) ||
+              ((ev.ends true).isSome || ev.kills Session.wire.feed (Session.impl.client? s))) =
         true ∧
-      (Session.reach State.boot Handoff.load Session.step o pre).all
+      (Session.impl.reach o pre).all
           (fun s =>
-            (!((Session.step s ev).2.any Effect.saves) ||
-                (ev.isTick || ev.leaves Session.wire.feed s.client? || (ev.ends true).isSome)) &&
-              (!((Session.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
+            (!((Session.impl.step s ev).2.any Effect.saves) ||
+                (ev.isTick || ev.leaves Session.wire.feed (Session.impl.client? s) ||
+                  (ev.ends true).isSome)) &&
+              (!((Session.impl.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
         true ∧
-      (Session.reach State.boot Handoff.load Session.step o pre).all
+      (Session.impl.reach o pre).all
           (fun s =>
-            Kill.heeded Session.wire.feed (s.client? id) id chunk
-              (Session.step s (.bytes id chunk)).2) =
+            Kill.heeded Session.wire.feed (Session.impl.client? s id) id chunk
+              (Session.impl.step s (.bytes id chunk)).2) =
         true ∧
-      (Session.reach State.boot Handoff.load Session.step o (pre ++ [.bytes id chunk])).map
-          State.terminal =
-        (Session.reach State.boot Handoff.load Session.step o pre).map
+      (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.terminal =
+        (Session.impl.reach o pre).map
           (fun s =>
-            bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then s.terminal
-            else (Session.step s (.bytes id chunk)).1.terminal) ∧
-      (Session.reach State.boot Handoff.load Session.step o pre).all
-          (fun s => (Session.step s (.closed id)).2.all Effect.closeOnly) =
+            bif (Session.impl.client? s id).any (Kill.first Session.wire.feed · chunk) then
+              Session.impl.terminal s
+            else Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1) ∧
+      (Session.impl.reach o pre).all
+          (fun s => (Session.impl.step s (.closed id)).2.all Effect.closeOnly) =
         true ∧
-      (Session.reach State.boot Handoff.load Session.step o (pre ++ [.closed id])).map
-          State.terminal =
-        (Session.reach State.boot Handoff.load Session.step o pre).map State.terminal ∧
+      (Session.impl.reach o (pre ++ [.closed id])).map Session.impl.terminal =
+        (Session.impl.reach o pre).map Session.impl.terminal ∧
       (Session.process.ending.head?.map (·.signal)) = some 1 ∧
       Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
         [] := by
@@ -1637,46 +1675,54 @@ theorem stops_exactly_rejects_exits :
             Os.Signal.Group member reaches →
               ∀ (program : Nat) (alive : List Nat),
                 alive.all (member program) = true →
-                  (Session.reach State.boot Handoff.load (Session.killExits Session.step) o pre).all
+                  ((Session.Machine.killExits Session.impl).reach o pre).all
                         (fun s =>
-                          !((Session.killExits Session.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
+                          !(((Session.Machine.killExits Session.impl).step s ev).2.any
+                                Effect.stops) ||
+                            ((ev.ends true).isSome ||
+                              ev.kills Session.wire.feed
+                                ((Session.Machine.killExits Session.impl).client? s))) =
                       true ∧
-                    (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
-                            pre).all
+                    ((Session.Machine.killExits Session.impl).reach o pre).all
                         (fun s =>
-                          (!((Session.killExits Session.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves Session.wire.feed s.client? ||
+                          (!(((Session.Machine.killExits Session.impl).step s ev).2.any
+                                  Effect.saves) ||
+                              (ev.isTick ||
+                                ev.leaves Session.wire.feed
+                                  ((Session.Machine.killExits Session.impl).client? s) ||
                                 (ev.ends true).isSome)) &&
-                            (!((Session.killExits Session.step s ev).2.any Effect.drops) ||
+                            (!(((Session.Machine.killExits Session.impl).step s ev).2.any
+                                  Effect.drops) ||
                               (ev.ends true).isSome)) =
                       true ∧
-                    (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
-                            pre).all
+                    ((Session.Machine.killExits Session.impl).reach o pre).all
                         (fun s =>
-                          Kill.heeded Session.wire.feed (s.client? id) id chunk
-                            (Session.killExits Session.step s (.bytes id chunk)).2) =
+                          Kill.heeded Session.wire.feed
+                            ((Session.Machine.killExits Session.impl).client? s id) id chunk
+                            ((Session.Machine.killExits Session.impl).step s (.bytes id chunk)).2) =
                       true ∧
-                    (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
+                    ((Session.Machine.killExits Session.impl).reach o
                             (pre ++ [.bytes id chunk])).map
-                        State.terminal =
-                      (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
-                            pre).map
+                        (Session.Machine.killExits Session.impl).terminal =
+                      ((Session.Machine.killExits Session.impl).reach o pre).map
                         (fun s =>
-                          bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then
-                            s.terminal
-                          else (Session.killExits Session.step s (.bytes id chunk)).1.terminal) ∧
-                    (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
-                            pre).all
+                          bif
+                              ((Session.Machine.killExits Session.impl).client? s id).any
+                                (Kill.first Session.wire.feed · chunk) then
+                            (Session.Machine.killExits Session.impl).terminal s
+                          else
+                            (Session.Machine.killExits Session.impl).terminal
+                              ((Session.Machine.killExits Session.impl).step s
+                                  (.bytes id chunk)).1) ∧
+                    ((Session.Machine.killExits Session.impl).reach o pre).all
                         (fun s =>
-                          (Session.killExits Session.step s (.closed id)).2.all Effect.closeOnly) =
+                          ((Session.Machine.killExits Session.impl).step s (.closed id)).2.all
+                            Effect.closeOnly) =
                       true ∧
-                    (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
-                            (pre ++ [.closed id])).map
-                        State.terminal =
-                      (Session.reach State.boot Handoff.load (Session.killExits Session.step) o
-                            pre).map
-                        State.terminal ∧
+                    ((Session.Machine.killExits Session.impl).reach o (pre ++ [.closed id])).map
+                        (Session.Machine.killExits Session.impl).terminal =
+                      ((Session.Machine.killExits Session.impl).reach o pre).map
+                        (Session.Machine.killExits Session.impl).terminal ∧
                     (Session.process.ending.head?.map (·.signal)) = some 1 ∧
                     Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
                         alive =
@@ -1692,48 +1738,55 @@ theorem stops_exactly_rejects_closed :
             Os.Signal.Group member reaches →
               ∀ (program : Nat) (alive : List Nat),
                 alive.all (member program) = true →
-                  (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
-                            pre).all
+                  ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
                         (fun s =>
-                          !((Session.stopsOnClose Session.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
+                          !(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any
+                                Effect.stops) ||
+                            ((ev.ends true).isSome ||
+                              ev.kills Session.wire.feed
+                                ((Session.Machine.stopsOnClose Session.impl).client? s))) =
                       true ∧
-                    (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
-                            pre).all
+                    ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
                         (fun s =>
-                          (!((Session.stopsOnClose Session.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves Session.wire.feed s.client? ||
+                          (!(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any
+                                  Effect.saves) ||
+                              (ev.isTick ||
+                                ev.leaves Session.wire.feed
+                                  ((Session.Machine.stopsOnClose Session.impl).client? s) ||
                                 (ev.ends true).isSome)) &&
-                            (!((Session.stopsOnClose Session.step s ev).2.any Effect.drops) ||
+                            (!(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any
+                                  Effect.drops) ||
                               (ev.ends true).isSome)) =
                       true ∧
-                    (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
-                            pre).all
+                    ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
                         (fun s =>
-                          Kill.heeded Session.wire.feed (s.client? id) id chunk
-                            (Session.stopsOnClose Session.step s (.bytes id chunk)).2) =
+                          Kill.heeded Session.wire.feed
+                            ((Session.Machine.stopsOnClose Session.impl).client? s id) id chunk
+                            ((Session.Machine.stopsOnClose Session.impl).step s
+                                (.bytes id chunk)).2) =
                       true ∧
-                    (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
+                    ((Session.Machine.stopsOnClose Session.impl).reach o
                             (pre ++ [.bytes id chunk])).map
-                        State.terminal =
-                      (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
-                            pre).map
+                        (Session.Machine.stopsOnClose Session.impl).terminal =
+                      ((Session.Machine.stopsOnClose Session.impl).reach o pre).map
                         (fun s =>
-                          bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then
-                            s.terminal
-                          else (Session.stopsOnClose Session.step s (.bytes id chunk)).1.terminal) ∧
-                    (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
-                            pre).all
+                          bif
+                              ((Session.Machine.stopsOnClose Session.impl).client? s id).any
+                                (Kill.first Session.wire.feed · chunk) then
+                            (Session.Machine.stopsOnClose Session.impl).terminal s
+                          else
+                            (Session.Machine.stopsOnClose Session.impl).terminal
+                              ((Session.Machine.stopsOnClose Session.impl).step s
+                                  (.bytes id chunk)).1) ∧
+                    ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
                         (fun s =>
-                          (Session.stopsOnClose Session.step s (.closed id)).2.all
+                          ((Session.Machine.stopsOnClose Session.impl).step s (.closed id)).2.all
                             Effect.closeOnly) =
                       true ∧
-                    (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
-                            (pre ++ [.closed id])).map
-                        State.terminal =
-                      (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
-                            pre).map
-                        State.terminal ∧
+                    ((Session.Machine.stopsOnClose Session.impl).reach o (pre ++ [.closed id])).map
+                        (Session.Machine.stopsOnClose Session.impl).terminal =
+                      ((Session.Machine.stopsOnClose Session.impl).reach o pre).map
+                        (Session.Machine.stopsOnClose Session.impl).terminal ∧
                     (Session.process.ending.head?.map (·.signal)) = some 1 ∧
                     Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
                         alive =
@@ -1749,48 +1802,55 @@ theorem stops_exactly_rejects_exits_on_close :
             Os.Signal.Group member reaches →
               ∀ (program : Nat) (alive : List Nat),
                 alive.all (member program) = true →
-                  (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
-                            pre).all
+                  ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
                         (fun s =>
-                          !((Session.exitsOnClose Session.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
+                          !(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any
+                                Effect.stops) ||
+                            ((ev.ends true).isSome ||
+                              ev.kills Session.wire.feed
+                                ((Session.Machine.exitsOnClose Session.impl).client? s))) =
                       true ∧
-                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
-                            pre).all
+                    ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
                         (fun s =>
-                          (!((Session.exitsOnClose Session.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves Session.wire.feed s.client? ||
+                          (!(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any
+                                  Effect.saves) ||
+                              (ev.isTick ||
+                                ev.leaves Session.wire.feed
+                                  ((Session.Machine.exitsOnClose Session.impl).client? s) ||
                                 (ev.ends true).isSome)) &&
-                            (!((Session.exitsOnClose Session.step s ev).2.any Effect.drops) ||
+                            (!(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any
+                                  Effect.drops) ||
                               (ev.ends true).isSome)) =
                       true ∧
-                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
-                            pre).all
+                    ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
                         (fun s =>
-                          Kill.heeded Session.wire.feed (s.client? id) id chunk
-                            (Session.exitsOnClose Session.step s (.bytes id chunk)).2) =
+                          Kill.heeded Session.wire.feed
+                            ((Session.Machine.exitsOnClose Session.impl).client? s id) id chunk
+                            ((Session.Machine.exitsOnClose Session.impl).step s
+                                (.bytes id chunk)).2) =
                       true ∧
-                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                    ((Session.Machine.exitsOnClose Session.impl).reach o
                             (pre ++ [.bytes id chunk])).map
-                        State.terminal =
-                      (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
-                            pre).map
+                        (Session.Machine.exitsOnClose Session.impl).terminal =
+                      ((Session.Machine.exitsOnClose Session.impl).reach o pre).map
                         (fun s =>
-                          bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then
-                            s.terminal
-                          else (Session.exitsOnClose Session.step s (.bytes id chunk)).1.terminal) ∧
-                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
-                            pre).all
+                          bif
+                              ((Session.Machine.exitsOnClose Session.impl).client? s id).any
+                                (Kill.first Session.wire.feed · chunk) then
+                            (Session.Machine.exitsOnClose Session.impl).terminal s
+                          else
+                            (Session.Machine.exitsOnClose Session.impl).terminal
+                              ((Session.Machine.exitsOnClose Session.impl).step s
+                                  (.bytes id chunk)).1) ∧
+                    ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
                         (fun s =>
-                          (Session.exitsOnClose Session.step s (.closed id)).2.all
+                          ((Session.Machine.exitsOnClose Session.impl).step s (.closed id)).2.all
                             Effect.closeOnly) =
                       true ∧
-                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
-                            (pre ++ [.closed id])).map
-                        State.terminal =
-                      (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
-                            pre).map
-                        State.terminal ∧
+                    ((Session.Machine.exitsOnClose Session.impl).reach o (pre ++ [.closed id])).map
+                        (Session.Machine.exitsOnClose Session.impl).terminal =
+                      ((Session.Machine.exitsOnClose Session.impl).reach o pre).map
+                        (Session.Machine.exitsOnClose Session.impl).terminal ∧
                     (Session.process.ending.head?.map (·.signal)) = some 1 ∧
                     Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
                         alive =
@@ -1806,38 +1866,38 @@ theorem stops_exactly_rejects_pid :
             Os.Signal.Group member reaches →
               ∀ (program : Nat) (alive : List Nat),
                 alive.all (member program) = true →
-                  (Session.reach State.boot Handoff.load Session.step o pre).all
+                  (Session.impl.reach o pre).all
                         (fun s =>
-                          !((Session.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
+                          !((Session.impl.step s ev).2.any Effect.stops) ||
+                            ((ev.ends true).isSome ||
+                              ev.kills Session.wire.feed (Session.impl.client? s))) =
                       true ∧
-                    (Session.reach State.boot Handoff.load Session.step o pre).all
+                    (Session.impl.reach o pre).all
                         (fun s =>
-                          (!((Session.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves Session.wire.feed s.client? ||
+                          (!((Session.impl.step s ev).2.any Effect.saves) ||
+                              (ev.isTick || ev.leaves Session.wire.feed (Session.impl.client? s) ||
                                 (ev.ends true).isSome)) &&
-                            (!((Session.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
+                            (!((Session.impl.step s ev).2.any Effect.drops) ||
+                              (ev.ends true).isSome)) =
                       true ∧
-                    (Session.reach State.boot Handoff.load Session.step o pre).all
+                    (Session.impl.reach o pre).all
                         (fun s =>
-                          Kill.heeded Session.wire.feed (s.client? id) id chunk
-                            (Session.step s (.bytes id chunk)).2) =
+                          Kill.heeded Session.wire.feed (Session.impl.client? s id) id chunk
+                            (Session.impl.step s (.bytes id chunk)).2) =
                       true ∧
-                    (Session.reach State.boot Handoff.load Session.step o
-                            (pre ++ [.bytes id chunk])).map
-                        State.terminal =
-                      (Session.reach State.boot Handoff.load Session.step o pre).map
+                    (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.terminal =
+                      (Session.impl.reach o pre).map
                         (fun s =>
-                          bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then
-                            s.terminal
-                          else (Session.step s (.bytes id chunk)).1.terminal) ∧
-                    (Session.reach State.boot Handoff.load Session.step o pre).all
-                        (fun s => (Session.step s (.closed id)).2.all Effect.closeOnly) =
+                          bif
+                              (Session.impl.client? s id).any
+                                (Kill.first Session.wire.feed · chunk) then
+                            Session.impl.terminal s
+                          else Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1) ∧
+                    (Session.impl.reach o pre).all
+                        (fun s => (Session.impl.step s (.closed id)).2.all Effect.closeOnly) =
                       true ∧
-                    (Session.reach State.boot Handoff.load Session.step o (pre ++ [.closed id])).map
-                        State.terminal =
-                      (Session.reach State.boot Handoff.load Session.step o pre).map
-                        State.terminal ∧
+                    (Session.impl.reach o (pre ++ [.closed id])).map Session.impl.terminal =
+                      (Session.impl.reach o pre).map Session.impl.terminal ∧
                     ((Process.pidOnly Session.process).ending.head?.map (·.signal)) = some 1 ∧
                     (Process.pidOnly Session.process).ending.foldl
                         (Stop.survivors (Stop.reach program reaches) gone) alive =
@@ -1845,84 +1905,81 @@ theorem stops_exactly_rejects_pid :
   sorry
 
 theorem answers_true (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave) :
-    App.AnswersTrue Session.store Import.impl App.client Session.process Session.outcomeFields
-      Session.endingFields afterSave := by
+    App.AnswersTrue.of Session.store Import.impl App.client Session.process Session.impl
+      afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_hangup :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store (Import.Importer.hangsUp Import.impl) App.client
-            Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue.of Session.store (Import.Importer.hangsUp Import.impl) App.client
+            Session.process Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_resume :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.alwaysResumes App.client)
-            Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.alwaysResumes App.client)
+            Session.process Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue (Checkpoint.Store.unknowing Session.store) Import.impl App.client
-            Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue.of (Checkpoint.Store.unknowing Session.store) Import.impl App.client
+            Session.process Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_running :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client
-            Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue.of (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client
+            Session.process Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_failed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.waitFails App.client)
-            Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.waitFails App.client)
+            Session.process Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_drain :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl
+          App.AnswersTrue.of Session.store Import.impl
             (App.Client.drainOnly App.client Session.process.drainTimeoutMs) Session.process
-            Session.outcomeFields Session.endingFields afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_lock :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.byLock App.client) Session.process
-            Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.byLock App.client)
+            Session.process Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_saved_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl App.client Session.process Session.outcomeFields
-            (fun (e : Ending) =>
-              Session.endingFields (if e = .saved 15 then .program .unknown else e))
-            afterSave := by
+          App.AnswersTrue.of Session.store Import.impl App.client Session.process
+            (Session.Machine.savedUnknown Session.impl) afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_silence :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl App.client Session.process
-            (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields
-            afterSave := by
+          App.AnswersTrue.of Session.store Import.impl App.client Session.process
+            (Session.Machine.silent Session.impl) afterSave := by
   sorry
 
 theorem daemon_performs_model {S Plan : Type} (step : S → Event → S × List (Effect Plan))
@@ -1951,230 +2008,187 @@ theorem daemon_performs_model_rejects_restless :
           Driver.spec step execute r events := by
   sorry
 
-theorem bounded :
-    App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-      State.nextTick Session.process App.client Import.impl := by
-  sorry
+theorem bounded : App.Bounded.of Session.impl Session.process App.client Import.impl := by sorry
 
 @[kills bounded]
 theorem bounded_rejects_crowded :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client?
-        (fun (_ : State) => List.replicate (maxClients + 1) ({ id := 0 } : Client)) State.fieldList
-        State.nextTick Session.process App.client Import.impl := by
+    ¬App.Bounded.of (Session.Machine.crowded Session.impl) Session.process App.client
+        Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_overfull :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster
-        (fun st =>
-          if st.terminal.colCount = 80 then [] else List.replicate (maxFields + 1) ("", ""))
-        State.nextTick Session.process App.client Import.impl := by
+    ¬App.Bounded.of (Session.Machine.overfull Vt.Vt.colCount Session.impl) Session.process
+        App.client Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_oversize :
-    ¬App.Bounded State.boot Handoff.load
-        (fun (s : State) (_ : Event) =>
-          (s,
-            ([.send 0 (.output (List.replicate (Wire.maxPayload + 1) 0))] :
-              List (Effect Replay.Plan))))
-        State.client? State.roster State.fieldList State.nextTick Session.process App.client
+    ¬App.Bounded.of (Session.Machine.oversends Session.impl) Session.process App.client
         Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_twice :
-    ¬App.Bounded State.boot Handoff.load
-        (fun (s : State) (_ : Event) =>
-          (s, ([.resizePty 1 1, .resizePty 1 1] : List (Effect Replay.Plan))))
-        State.client? State.roster State.fieldList State.nextTick Session.process App.client
+    ¬App.Bounded.of (Session.Machine.resizesTwice Session.impl) Session.process App.client
         Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_poll :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        (fun (_ : State) => (some 0 : Option Nat)) Session.process App.client Import.impl := by
+    ¬App.Bounded.of (Session.Machine.polls Session.impl) Session.process App.client
+        Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_polling :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        State.nextTick (Process.polling Session.process) App.client Import.impl := by
+    ¬App.Bounded.of Session.impl (Process.polling Session.process) App.client Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_eager :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        State.nextTick (Process.eager Session.process) App.client Import.impl := by
-  sorry
+    ¬App.Bounded.of Session.impl (Process.eager Session.process) App.client Import.impl := by sorry
 
 @[kills bounded]
 theorem bounded_rejects_held :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        State.nextTick Session.process (App.Client.heldThrough App.client) Import.impl := by
+    ¬App.Bounded.of Session.impl Session.process (App.Client.heldThrough App.client)
+        Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_inside :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        State.nextTick Session.process (App.Client.writesInside App.client) Import.impl := by
+    ¬App.Bounded.of Session.impl Session.process (App.Client.writesInside App.client)
+        Import.impl := by
   sorry
 
 @[kills bounded]
 theorem bounded_rejects_unbounded :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-        State.nextTick Session.process App.client (Import.Importer.uncapped Import.impl) := by
+    ¬App.Bounded.of Session.impl Session.process App.client
+        (Import.Importer.uncapped Import.impl) := by
   sorry
 
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
     (keeps : Os.Exec.Keeps exec) :
-    App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-      Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal State.fieldList
-      Session.infoFields State.seen State.roster State.nextTick State.scanner Session.process
-      App.client exec := by
+    App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+      Vt.Vt.quiet Session.impl Session.process App.client exec := by
   sorry
 
 @[kills upgrade_continues]
 theorem upgrade_continues_rejects_rebuilt :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
-          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step
-            (fun (s : State) (w : Handoff.World) =>
-              Handoff.save (State.boot s.terminal s.fieldList []) w)
-            State.terminal State.fieldList Session.infoFields State.seen State.roster State.nextTick
-            State.scanner Session.process App.client exec := by
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet (Session.Machine.rebuilt Session.impl) Session.process App.client exec := by
   sorry
 
 @[kills upgrade_continues]
 theorem upgrade_continues_rejects_unconnected :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
-          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
-            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            (Process.dropsConns Session.process) App.client exec := by
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.dropsConns Session.process) App.client exec := by
   sorry
 
 @[kills upgrade_continues]
 theorem upgrade_continues_rejects_unprobed :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
-          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
-            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            (Process.unprobed Session.process) App.client exec := by
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.unprobed Session.process) App.client exec := by
   sorry
 
 @[kills upgrade_continues]
 theorem upgrade_continues_rejects_unasked :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
-          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
-            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            (Process.skipsTake Session.process) App.client exec := by
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.skipsTake Session.process) App.client exec := by
   sorry
 
 @[kills upgrade_continues]
 theorem upgrade_continues_rejects_credulous :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
-          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
-            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            (Process.takesAll Session.process) App.client exec := by
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.takesAll Session.process) App.client exec := by
   sorry
 
 @[kills upgrade_continues]
 theorem upgrade_continues_rejects_kept :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
-          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
-            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Session.process (App.Client.keeps App.client) exec := by
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.keeps App.client) exec := by
   sorry
 
 @[kills upgrade_continues]
 theorem upgrade_continues_rejects_equal :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
-          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
-            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Session.process (App.Client.anyBuild App.client) exec := by
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.anyBuild App.client) exec := by
   sorry
 
 @[kills upgrade_continues]
 theorem upgrade_continues_rejects_watcher :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
-          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
-            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
-            Session.process (App.Client.anyMode App.client) exec := by
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl Session.process (App.Client.anyMode App.client) exec := by
   sorry
 
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) :
-    Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step Session.infoFields
-      Handoff.encode Handoff.decode Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-      Vt.Vt.Decodable afterSave := by
+    Session.FormatsRoundTrip.of Session.wire Session.impl Session.store Vt.Vt.init Vt.Vt.feed
+      Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 @[kills formats_round_trip]
 theorem formats_round_trip_rejects_silence :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip (Wire.Codec.silent Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+          Session.FormatsRoundTrip.of (Wire.Codec.silent Session.wire) Session.impl Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 @[kills formats_round_trip]
 theorem formats_round_trip_rejects_one :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip (Wire.Codec.uncut Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+          Session.FormatsRoundTrip.of (Wire.Codec.uncut Session.wire) Session.impl Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 @[kills formats_round_trip]
 theorem formats_round_trip_rejects_any :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip (Wire.Codec.anyLevel Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+          Session.FormatsRoundTrip.of (Wire.Codec.anyLevel Session.wire) Session.impl Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 @[kills formats_round_trip]
 theorem formats_round_trip_rejects_unread :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip (Wire.Codec.asSent Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+          Session.FormatsRoundTrip.of (Wire.Codec.asSent Session.wire) Session.impl Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 @[kills formats_round_trip]
 theorem formats_round_trip_rejects_dropped :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip (Wire.Codec.dropsProtocol Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.encode Handoff.decode Session.store Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+          Session.FormatsRoundTrip.of (Wire.Codec.dropsProtocol Session.wire) Session.impl
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            afterSave := by
   sorry
 
 @[kills formats_round_trip]
 theorem formats_round_trip_rejects_empty :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            (fun (_ : State) => ([] : List (String × String))) Handoff.encode Handoff.decode
+          Session.FormatsRoundTrip.of Session.wire (Session.Machine.unreported Session.impl)
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             afterSave := by
   sorry
@@ -2183,12 +2197,7 @@ theorem formats_round_trip_rejects_empty :
 theorem formats_round_trip_rejects_unversioned :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.encode
-            (fun (bytes : List UInt8) =>
-              Handoff.decode
-                (Handoff.header Handoff.version ++
-                  bytes.drop (Handoff.header Handoff.version).length))
+          Session.FormatsRoundTrip.of Session.wire (Session.Machine.unversioned Session.impl)
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             afterSave := by
   sorry
@@ -2197,8 +2206,7 @@ theorem formats_round_trip_rejects_unversioned :
 theorem formats_round_trip_rejects_refusal :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.encode Handoff.decode
+          Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.refusing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
@@ -2207,8 +2215,7 @@ theorem formats_round_trip_rejects_refusal :
 theorem formats_round_trip_rejects_fixed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.encode Handoff.decode
+          Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.savesOnly Session.store ⟨Vt.Vt.init 1 1, "x", []⟩) Vt.Vt.init
             Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
@@ -2217,8 +2224,7 @@ theorem formats_round_trip_rejects_fixed :
 theorem formats_round_trip_rejects_stored :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.encode Handoff.decode
+          Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.forgetsDescription Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
@@ -2227,87 +2233,79 @@ theorem formats_round_trip_rejects_stored :
 theorem formats_round_trip_rejects_current :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.encode Handoff.decode
+          Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.versionBlind Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 theorem resume_restores :
-    App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-      Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList Import.impl := by
+    App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+      Vt.Vt.Decodable Session.impl Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_fresh :
-    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1) State.terminal
-        State.fieldList Import.impl := by
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable (Session.Machine.bootsBlank (Vt.Vt.init 1 1) Session.impl) Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_missing :
-    ¬App.ResumeRestores (App.Client.damagedAsMissing App.client Session.store) Session.store
-        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
-        State.terminal State.fieldList Import.impl := by
+    ¬App.ResumeRestores.of (App.Client.damagedAsMissing App.client Session.store) Session.store
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl
+        Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_blank :
-    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
-        (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) := by
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable Session.impl (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_final_first :
-    ¬App.ResumeRestores (App.Client.finalFirst App.client) Session.store Vt.Vt.init Vt.Vt.feed
-        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
-        State.fieldList Import.impl := by
+    ¬App.ResumeRestores.of (App.Client.finalFirst App.client) Session.store Vt.Vt.init Vt.Vt.feed
+        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_checkpoint_only :
-    ¬App.ResumeRestores (App.Client.checkpointOnly App.client) Session.store Vt.Vt.init Vt.Vt.feed
-        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
-        State.fieldList Import.impl := by
+    ¬App.ResumeRestores.of (App.Client.checkpointOnly App.client) Session.store Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl := by
   sorry
 
 theorem writes_clean :
-    App.WritesClean Display.listing App.Serve.json State.boot Handoff.load Session.step
-      Session.infoText Selector.impl Terminal.Title.ansi Terminal.Title.update
-      Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+    App.WritesClean.of Display.listing App.Serve.json Session.impl Selector.impl Terminal.Title.ansi
+      Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
+      Terminal.Render.leaveAnsi := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_escaped_row :
-    ¬App.WritesClean (Display.Listings.escapedRow Display.listing) App.Serve.json State.boot
-        Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
-        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
-        Terminal.Render.leaveAnsi := by
+    ¬App.WritesClean.of (Display.Listings.escapedRow Display.listing) App.Serve.json Session.impl
+        Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
+        Terminal.Render.history Terminal.Render.leaveAnsi := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_reset :
-    ¬App.WritesClean (Display.Listings.resetting Display.listing) App.Serve.json State.boot
-        Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
-        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
-        Terminal.Render.leaveAnsi := by
+    ¬App.WritesClean.of (Display.Listings.resetting Display.listing) App.Serve.json Session.impl
+        Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
+        Terminal.Render.history Terminal.Render.leaveAnsi := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_raw :
-    ¬App.WritesClean Display.listing (App.Serve.Json.raw App.Serve.json) State.boot Handoff.load
-        Session.step Session.infoText Selector.impl Terminal.Title.ansi Terminal.Title.update
-        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+    ¬App.WritesClean.of Display.listing (App.Serve.Json.raw App.Serve.json) Session.impl
+        Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
+        Terminal.Render.history Terminal.Render.leaveAnsi := by
   sorry
 
 @[kills writes_clean]
 theorem writes_clean_rejects_escaped_info :
-    ¬App.WritesClean Display.listing App.Serve.json State.boot Handoff.load Session.step
-        (fun (_ : State) => ([0x1B] : List UInt8)) Selector.impl Terminal.Title.ansi
-        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
-        Terminal.Render.leaveAnsi := by
+    ¬App.WritesClean.of Display.listing App.Serve.json (Session.Machine.escapedInfo Session.impl)
+        Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
+        Terminal.Render.history Terminal.Render.leaveAnsi := by
   sorry
 
 theorem signals_standard : App.Signals.Standard App.cli Session.process Os.env := by sorry
@@ -2346,36 +2344,33 @@ theorem signals_standard_rejects_gone :
 
 theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :
-    App.CrashCostsLastSave App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-      Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList State.nextTick
-      afterCrash := by
+    App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+      Vt.Vt.quiesce Vt.Vt.Decodable Session.impl afterCrash := by
   sorry
 
 @[kills crash_costs_last_save]
 theorem crash_costs_last_save_rejects_fresh :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave (App.Client.alwaysFresh App.client) Session.store Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot
-            State.terminal State.fieldList State.nextTick afterCrash := by
+          App.CrashCostsLastSave.of (App.Client.alwaysFresh App.client) Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl afterCrash := by
   sorry
 
 @[kills crash_costs_last_save]
 theorem crash_costs_last_save_rejects_unsaved :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.Decodable (Session.without Effect.saves Session.step) State.boot
-            State.terminal State.fieldList State.nextTick afterCrash := by
+          App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.without Effect.saves Session.impl)
+            afterCrash := by
   sorry
 
 @[kills crash_costs_last_save]
 theorem crash_costs_last_save_rejects_never :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
-          App.CrashCostsLastSave App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList
-            (fun _ => none) afterCrash := by
+          App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.neverWakes Session.impl) afterCrash := by
   sorry
 
 theorem status_declared : App.StatusDeclared Display.status Display.listing := by sorry
@@ -2409,7 +2404,7 @@ theorem status_declared_rejects_idle_rows :
     ¬App.StatusDeclared Display.status (Display.Listings.idleRows Display.listing) := by sorry
 
 theorem views_stable :
-    App.ViewsStable Selector.impl
+    App.ViewsStable.of Selector.impl
       (fun v : Vt.Vt =>
         Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
           v.atBoundary = true ∧
@@ -2418,13 +2413,12 @@ theorem views_stable :
           v.getModes.origin = false ∧
           (Vt.stick v).top = 0 ∧
           (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-      Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
-      Display.listing := by
+      Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_resort :
-    ¬App.ViewsStable (Selector.Machine.resorting Selector.impl)
+    ¬App.ViewsStable.of (Selector.Machine.resorting Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2433,13 +2427,12 @@ theorem views_stable_rejects_resort :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
-        Display.listing := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_top :
-    ¬App.ViewsStable (Selector.Machine.toTop Selector.impl)
+    ¬App.ViewsStable.of (Selector.Machine.toTop Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2448,13 +2441,12 @@ theorem views_stable_rejects_top :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
-        Display.listing := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_full :
-    ¬App.ViewsStable (Selector.Machine.repaintsAll Selector.impl)
+    ¬App.ViewsStable.of (Selector.Machine.repaintsAll Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2463,13 +2455,12 @@ theorem views_stable_rejects_full :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
-        Display.listing := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_polling :
-    ¬App.ViewsStable (Selector.Machine.polling Selector.impl)
+    ¬App.ViewsStable.of (Selector.Machine.polling Selector.impl)
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2478,13 +2469,12 @@ theorem views_stable_rejects_polling :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
-        Display.listing := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_window :
-    ¬App.ViewsStable Selector.impl
+    ¬App.ViewsStable.of Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2493,13 +2483,13 @@ theorem views_stable_rejects_window :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step
-        (Seen.windowed Session.infoFields State.seen) Display.listing := by
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount
+        (Session.Machine.windowed Session.impl) Display.listing := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_first :
-    ¬App.ViewsStable Selector.impl
+    ¬App.ViewsStable.of Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2508,13 +2498,13 @@ theorem views_stable_rejects_first :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
         (Display.Listings.summaryFirst Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_every_sample :
-    ¬App.ViewsStable Selector.impl
+    ¬App.ViewsStable.of Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2523,13 +2513,13 @@ theorem views_stable_rejects_every_sample :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
         (Display.Listings.everySample Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_self :
-    ¬App.ViewsStable Selector.impl
+    ¬App.ViewsStable.of Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2538,13 +2528,13 @@ theorem views_stable_rejects_self :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
         (Display.Listings.withSelf Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_arrival :
-    ¬App.ViewsStable Selector.impl
+    ¬App.ViewsStable.of Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2553,13 +2543,13 @@ theorem views_stable_rejects_arrival :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
         (Display.Listings.arrival Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_activity :
-    ¬App.ViewsStable Selector.impl
+    ¬App.ViewsStable.of Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2568,13 +2558,13 @@ theorem views_stable_rejects_activity :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
         (Display.Listings.byActivity Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_done_above :
-    ¬App.ViewsStable Selector.impl
+    ¬App.ViewsStable.of Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2583,13 +2573,13 @@ theorem views_stable_rejects_done_above :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
         (Display.Listings.doneAboveLive Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_ended_above_saved :
-    ¬App.ViewsStable Selector.impl
+    ¬App.ViewsStable.of Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2598,13 +2588,13 @@ theorem views_stable_rejects_ended_above_saved :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
         (Display.Listings.endedAboveSaved Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_none :
-    ¬App.ViewsStable Selector.impl
+    ¬App.ViewsStable.of Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2613,13 +2603,13 @@ theorem views_stable_rejects_none :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
         (Display.Listings.unordered Display.listing) := by
   sorry
 
 @[kills views_stable]
 theorem views_stable_rejects_lexicographic :
-    ¬App.ViewsStable Selector.impl
+    ¬App.ViewsStable.of Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
             v.atBoundary = true ∧
@@ -2628,7 +2618,7 @@ theorem views_stable_rejects_lexicographic :
             v.getModes.origin = false ∧
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
-        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
         (Display.Listings.lexicographic Display.listing) := by
   sorry
 

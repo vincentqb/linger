@@ -1,0 +1,92 @@
+module
+
+public import Linger.App.CoreSpec
+
+public section
+
+/-! # What the command-line headlines state of a session machine
+
+Each command-line headline over a session's parts states them of one session machine
+(`Linger.Session.Machine`): each predicate here passes the machine's parts to the predicate over
+them, which says what each part must do. -/
+
+namespace Linger.App
+
+/-- **Every command answers truly** (`AnswersTrue`), of a session machine `M`: the record fields a
+program's outcome and a session's ending give. -/
+@[expose, reducible]
+def AnswersTrue.of {V W Plan : Type} (store : Session.Checkpoint.Store V) (I : Import.Importer W)
+    (K : Client.Policy V) (P : Session.Process) (M : Session.Machine V Plan)
+    (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
+  AnswersTrue store I K P M.outcomeFields M.endingFields afterSave
+
+/-- **What linger bounds** (`Bounded`), of a session machine `M`: how it boots, loads a handoff and
+steps, its connections, its record fields and the tick it asks for. -/
+@[expose, reducible]
+def Bounded.of {V Plan : Type} (M : Session.Machine V Plan) (Q : Session.Process)
+    (K : Client.Policy V) (I : Import.Importer V) : Prop :=
+  Bounded M.boot M.load M.step M.client? M.roster M.fieldList M.wake Q K I
+
+/-- **A resume restores the session** (`ResumeRestores`), of a session machine `M`: how it boots,
+the terminal a boot starts from, and its terminal and record fields. -/
+@[expose, reducible]
+def ResumeRestores.of {V Plan : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
+    (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
+    (quiesce : V → V) (decodable : V → Prop) (M : Session.Machine V Plan) (I : Import.Importer V) :
+    Prop :=
+  ResumeRestores K store init feed resize quiesce decodable M.boot M.bootVt M.terminal M.fieldList I
+
+/-- **A crash costs only what came after the last save** (`CrashCostsLastSave`), of a session
+machine `M`: how it steps and boots, its terminal, its record fields and the tick it asks for. -/
+@[expose, reducible]
+def CrashCostsLastSave.of {V Plan : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
+    (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
+    (quiesce : V → V) (decodable : V → Prop) (M : Session.Machine V Plan)
+    (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray) : Prop :=
+  CrashCostsLastSave K store init feed resize quiesce decodable M.step M.boot M.terminal M.fieldList
+    M.wake afterCrash
+
+/-- **A session's fields come from their owners** (`FieldsFromOwners`), of a session machine `M`:
+how it boots, loads a handoff and steps, its record fields, the fields its `info` answer lists,
+what its owners told it, its status, its terminal, its scanner and its connections. -/
+@[expose, reducible]
+def FieldsFromOwners.of {V Plan : Type} (C : Cli) (M : Session.Machine V Plan)
+    (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
+    (windowTitle : V → String) (reportedFg seenFg : UInt32 → Option Session.Foreground)
+    (reportedEcho setEcho : UInt32 → Option Bool)
+    (received : Nat → List (List UInt8) → List (List UInt8)) : Prop :=
+  FieldsFromOwners C M.boot M.load M.step M.fieldList M.infoFields M.owned M.status M.terminal
+    M.scan M.roster M.client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho
+    received
+
+/-- **What linger writes to a terminal is clean text** (`WritesClean`), of a session machine `M`:
+how it boots, loads a handoff and steps, and the text its `info` answer carries. -/
+@[expose, reducible]
+def WritesClean.of {V Plan : Type} (L : Display.Listings) (J : Serve.Json)
+    (M : Session.Machine V Plan) (Sel : Selector.Machine) (titleAnsi : String → List UInt8)
+    (titleUpdate : V → String → List UInt8) (screenText history : V → List UInt8)
+    (leaveAnsi : List UInt8) : Prop :=
+  WritesClean L J M.boot M.load M.step M.infoText Sel titleAnsi titleUpdate screenText history
+    leaveAnsi
+
+/-- **An upgrade carries the session over** (`UpgradeContinues`), of a session machine `M`: how it
+boots, loads a handoff, steps and saves one, its terminal, its record fields, the fields its
+`info` answer lists, its status, its connections, the tick it asks for and its scanner. -/
+@[expose, reducible]
+def UpgradeContinues.of {V Plan : Type} (init : Nat → Nat → V) (feed : V → List UInt8 → V)
+    (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop) (quiet : V → Bool)
+    (M : Session.Machine V Plan) (P : Session.Process) (K : Client.Policy V)
+    (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
+  UpgradeContinues init feed resize quiesce decodable quiet M.boot M.load M.step M.save M.terminal
+    M.fieldList M.infoFields M.status M.roster M.wake M.scan P K exec
+
+/-- **A view changes only on an event that changes its meaning** (`ViewsStable`), of a session
+machine `M`: how it steps and its status. -/
+@[expose, reducible]
+def ViewsStable.of {T Row V Plan : Type} (Sel : Selector.Machine) (ready : T → Prop)
+    (feed : T → List UInt8 → T) (getRow : T → Nat → Row) (colCount rowCount : T → Nat)
+    (M : Session.Machine V Plan) (L : Display.Listings) : Prop :=
+  ViewsStable Sel ready feed getRow colCount rowCount M.step M.status L
+
+end Linger.App

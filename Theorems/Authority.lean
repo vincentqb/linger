@@ -12,6 +12,8 @@ public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Process
 public import Os.WorldSpec
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreCode.Machine
+public import Linger.App.CoreSpec.Session
 public import Linger.Session.WorldSpec
 public import Linger.Target.CoreSpec
 public import Terminal.CoreCode.Mediation
@@ -98,26 +100,35 @@ open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem fields_from_owners (reportedFg seenFg : UInt32 → Option Foreground)
     (foreground : Pty.Foreground reportedFg seenFg) (reportedEcho setEcho : UInt32 → Option Bool)
-    (echo : Pty.Echo reportedEcho setEcho)
-    (received : Nat → List (List UInt8) → List (List UInt8)) (whole : Os.Dgram.Whole received) :
-    App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    (echo : Pty.Echo reportedEcho setEcho) (received : Nat → List (List UInt8) → List (List UInt8))
+    (whole : Os.Dgram.Whole received) :
+    App.FieldsFromOwners.of App.cli Session.impl Session.wire.feed Mediation.feed Vt.Vt.windowTitle
+      reportedFg seenFg reportedEcho setEcho received :=
   App.fields_from_owners_holds foreground echo whole
 
-theorem fields_from_owners_rejects_named_twice :
+private theorem fields_from_owners_rejects_named_twice_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
           ∀ (reportedEcho setEcho : UInt32 → Option Bool),
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners (App.Cli.namedTwice App.cli) State.boot Handoff.load Session.step State.fieldList Session.infoFields State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners (App.Cli.namedTwice App.cli) State.boot Handoff.load
+                    Session.step State.fieldList Session.infoFields State.owned State.seen
+                    State.terminal State.scanner State.roster State.client? Session.wire.feed
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
   -- a table that names `status` twice lists one of the keys a listing reads under no row
   intro h
   have := (App.FieldsFromOwners.quiet h).2.1 "status" (by decide)
   revert this
   decide
 
-theorem fields_from_owners_rejects_reset :
+theorem fields_from_owners_rejects_named_twice :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of (App.Cli.namedTwice App.cli) Session.impl Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_named_twice_parts
+
+private theorem fields_from_owners_rejects_reset_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
           ∀ (reportedEcho setEcho : UInt32 → Option Bool),
@@ -138,7 +149,11 @@ theorem fields_from_owners_rejects_reset :
   rw [emptied, labelled] at kept
   simp [maxFields, recordField] at kept
 
-theorem fields_from_owners_rejects_reboot :
+theorem fields_from_owners_rejects_reset :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.resets Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_reset_parts
+
+private theorem fields_from_owners_rejects_reboot_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
           ∀ (reportedEcho setEcho : UInt32 → Option Bool),
@@ -160,7 +175,11 @@ theorem fields_from_owners_rejects_reboot :
   rw [booted, counted, Session.boot_metaKv] at named
   simp at named
 
-theorem fields_from_owners_rejects_rung :
+theorem fields_from_owners_rejects_reboot :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.reboots (Vt.Vt.init 1 1) Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_reboot_parts
+
+private theorem fields_from_owners_rejects_rung_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
           ∀ (reportedEcho setEcho : UInt32 → Option Bool),
@@ -180,7 +199,11 @@ theorem fields_from_owners_rejects_rung :
     cases this
   · cases hc
 
-theorem fields_from_owners_rejects_output :
+theorem fields_from_owners_rejects_rung :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.rings Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_rung_parts
+
+private theorem fields_from_owners_rejects_output_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
           ∀ (reportedEcho setEcho : UInt32 → Option Bool),
@@ -196,7 +219,11 @@ theorem fields_from_owners_rejects_output :
   rw [Session.outputNotifies_ready] at this
   cases this
 
-theorem fields_from_owners_rejects_forgotten :
+theorem fields_from_owners_rejects_output :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.outputNotifies Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_output_parts
+
+private theorem fields_from_owners_rejects_forgotten_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
           ∀ (reportedEcho setEcho : UInt32 → Option Bool),
@@ -220,7 +247,11 @@ theorem fields_from_owners_rejects_forgotten :
       fun _ _ _ _ _ _ _ => rfl] at heard
   exact Session.forgets_forgotError heard
 
-theorem fields_from_owners_rejects_rewritten :
+theorem fields_from_owners_rejects_forgotten :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.forgetsProgress Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_forgotten_parts
+
+private theorem fields_from_owners_rejects_rewritten_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
           ∀ (reportedEcho setEcho : UInt32 → Option Bool),
@@ -243,7 +274,11 @@ theorem fields_from_owners_rejects_rewritten :
   simp only [Session.trace, Session.rewritten, (Session.boot_observed _ _ _).2.2.2.2.1] at kept
   simp [Start.started, recordField, maxFields] at kept
 
-theorem fields_from_owners_rejects_unreported :
+theorem fields_from_owners_rejects_rewritten :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.rewritten Session.process Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_rewritten_parts
+
+private theorem fields_from_owners_rejects_unreported_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
           ∀ (reportedEcho setEcho : UInt32 → Option Bool),
@@ -262,7 +297,11 @@ theorem fields_from_owners_rejects_unreported :
       { nowMs := 0, wallS := 0, login := false, foreground := some shell } shell rfl rfl
   simp at missing
 
-theorem fields_from_owners_rejects_counted :
+theorem fields_from_owners_rejects_unreported :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.unreported Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_unreported_parts
+
+private theorem fields_from_owners_rejects_counted_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
           ∀ (reportedEcho setEcho : UInt32 → Option Bool),
@@ -284,7 +323,11 @@ theorem fields_from_owners_rejects_counted :
   simp [Session.trace, Session.step, State.roster, State.boot, App.Fields.owns, App.Fields.table,
     Session.maxClients]
 
-theorem fields_from_owners_rejects_window :
+theorem fields_from_owners_rejects_counted :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.counted Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_counted_parts
+
+private theorem fields_from_owners_rejects_window_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
           ∀ (reportedEcho setEcho : UInt32 → Option Bool),
@@ -304,7 +347,11 @@ theorem fields_from_owners_rejects_window :
   rw [Session.windowed_ticked, Session.ticked_declares_nothing] at this
   cases this
 
-theorem fields_from_owners_rejects_error_working :
+theorem fields_from_owners_rejects_window :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.windowed Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_window_parts
+
+private theorem fields_from_owners_rejects_error_working_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
           ∀ (reportedEcho setEcho : UInt32 → Option Bool),
@@ -318,7 +365,11 @@ theorem fields_from_owners_rejects_error_working :
     ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 2 1) [] [])
         [.ptyOut (Session.report 0x32)] Session.declaredError rfl).1
 
-theorem fields_from_owners_rejects_pause_working :
+theorem fields_from_owners_rejects_error_working :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.errorWorks Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_error_working_parts
+
+private theorem fields_from_owners_rejects_pause_working_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
           ∀ (reportedEcho setEcho : UInt32 → Option Bool),
@@ -332,7 +383,11 @@ theorem fields_from_owners_rejects_pause_working :
     ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 2 1) [] [])
         [.ptyOut (Session.report 0x34)] Session.declaredPause rfl).1
 
-theorem fields_from_owners_rejects_any_output :
+theorem fields_from_owners_rejects_pause_working :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.pauseWorks Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_pause_working_parts
+
+private theorem fields_from_owners_rejects_any_output_parts :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
         Pty.Foreground reportedFg seenFg →
           ∀ (reportedEcho setEcho : UInt32 → Option Bool),
@@ -348,40 +403,16 @@ theorem fields_from_owners_rejects_any_output :
   rw [Session.anyOutput_output, Session.anyOutput_boot, Session.feed_nil_lines] at this
   simp at this
 
-theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat)
-    (chunk : List UInt8) :
-    (Session.reach State.boot Handoff.load Session.step o pre).all
-          (fun s =>
-            (!Rights.inert (s.client? id) ||
-                (Session.step s (.bytes id chunk)).2.all (Effect.only id)) &&
-              (s.client? id).all
-                (fun c =>
-                  !Unknown.only Session.wire.feed c chunk ||
-                    (Session.step s (.bytes id chunk)).2 ==
-                      Unknown.refusals Session.wire.feed c id chunk) &&
-              ((Session.step s ev).1.client? id).map Rights.of ==
-                Rights.after Session.wire.feed s.client? s.roster.length ev id &&
-              (Session.step s ev).2.filterMap Effect.ptySize ==
-                Size.owed Session.wire.feed s.client? s.roster
-                  (s.terminal.colCount, s.terminal.rowCount) ev &&
-              ((Session.step s (.bytes id chunk)).1.terminal.colCount,
-                  (Session.step s (.bytes id chunk)).1.terminal.rowCount) ==
-                Size.after Session.wire.feed s.client? s.roster
-                  (s.terminal.colCount, s.terminal.rowCount) (.bytes id chunk)) =
-        true ∧
-      (Session.reach State.boot Handoff.load Session.step o (pre ++ [.bytes id chunk])).map
-          State.terminal =
-        (Session.reach State.boot Handoff.load Session.step o pre).map
-          (fun s =>
-            bif
-                Rights.inert (s.client? id) ||
-                  (s.client? id).any (Unknown.only Session.wire.feed · chunk) then
-              s.terminal
-            else (Session.step s (.bytes id chunk)).1.terminal) :=
+theorem fields_from_owners_rejects_any_output :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.anyOutput Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_any_output_parts
+
+theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8) :
+    (Session.impl.reach o pre).all (fun s => (!Rights.inert (Session.impl.client? s id) || (Session.impl.step s (.bytes id chunk)).2.all (Effect.only id)) && (Session.impl.client? s id).all (fun c => !Unknown.only Session.wire.feed c chunk || (Session.impl.step s (.bytes id chunk)).2 == Unknown.refusals Session.wire.feed c id chunk) && (Session.impl.client? (Session.impl.step s ev).1 id).map Rights.of == Rights.after Session.wire.feed (Session.impl.client? s) (Session.impl.roster s).length ev id && (Session.impl.step s ev).2.filterMap Effect.ptySize == Size.owed Session.wire.feed (Session.impl.client? s) (Session.impl.roster s) ((Session.impl.terminal s).colCount, (Session.impl.terminal s).rowCount) ev && ((Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1).colCount, (Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1).rowCount) == Size.after Session.wire.feed (Session.impl.client? s) (Session.impl.roster s) ((Session.impl.terminal s).colCount, (Session.impl.terminal s).rowCount) (.bytes id chunk)) = true ∧ (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.terminal = (Session.impl.reach o pre).map (fun s => bif Rights.inert (Session.impl.client? s id) || (Session.impl.client? s id).any (Unknown.only Session.wire.feed · chunk) then Session.impl.terminal s else Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1) :=
   Session.writers_only_holds Handoff.load (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.2.1)
     o pre ev id chunk
 
-theorem writers_only_rejects_kept :
+private theorem writers_only_rejects_kept_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
         (Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o pre).all
               (fun s =>
@@ -422,7 +453,11 @@ theorem writers_only_rejects_kept :
   revert shown
   decide +kernel
 
-theorem writers_only_rejects_watched :
+theorem writers_only_rejects_kept :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8), ((Session.Machine.keepsInput Session.impl).reach o pre).all (fun s => (!Rights.inert ((Session.Machine.keepsInput Session.impl).client? s id) || ((Session.Machine.keepsInput Session.impl).step s (.bytes id chunk)).2.all (Effect.only id)) && ((Session.Machine.keepsInput Session.impl).client? s id).all (fun c => !Unknown.only Session.wire.feed c chunk || ((Session.Machine.keepsInput Session.impl).step s (.bytes id chunk)).2 == Unknown.refusals Session.wire.feed c id chunk) && ((Session.Machine.keepsInput Session.impl).client? ((Session.Machine.keepsInput Session.impl).step s ev).1 id).map Rights.of == Rights.after Session.wire.feed ((Session.Machine.keepsInput Session.impl).client? s) ((Session.Machine.keepsInput Session.impl).roster s).length ev id && ((Session.Machine.keepsInput Session.impl).step s ev).2.filterMap Effect.ptySize == Size.owed Session.wire.feed ((Session.Machine.keepsInput Session.impl).client? s) ((Session.Machine.keepsInput Session.impl).roster s) (((Session.Machine.keepsInput Session.impl).terminal s).colCount, ((Session.Machine.keepsInput Session.impl).terminal s).rowCount) ev && (((Session.Machine.keepsInput Session.impl).terminal ((Session.Machine.keepsInput Session.impl).step s (.bytes id chunk)).1).colCount, ((Session.Machine.keepsInput Session.impl).terminal ((Session.Machine.keepsInput Session.impl).step s (.bytes id chunk)).1).rowCount) == Size.after Session.wire.feed ((Session.Machine.keepsInput Session.impl).client? s) ((Session.Machine.keepsInput Session.impl).roster s) (((Session.Machine.keepsInput Session.impl).terminal s).colCount, ((Session.Machine.keepsInput Session.impl).terminal s).rowCount) (.bytes id chunk)) = true ∧ ((Session.Machine.keepsInput Session.impl).reach o (pre ++ [.bytes id chunk])).map (Session.Machine.keepsInput Session.impl).terminal = ((Session.Machine.keepsInput Session.impl).reach o pre).map (fun s => bif Rights.inert ((Session.Machine.keepsInput Session.impl).client? s id) || ((Session.Machine.keepsInput Session.impl).client? s id).any (Unknown.only Session.wire.feed · chunk) then (Session.Machine.keepsInput Session.impl).terminal s else (Session.Machine.keepsInput Session.impl).terminal ((Session.Machine.keepsInput Session.impl).step s (.bytes id chunk)).1) :=
+  writers_only_rejects_kept_parts
+
+private theorem writers_only_rejects_watched_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
         (Session.reach State.boot Handoff.load (Session.watcherSizes Session.wire.feed Session.step)
                   o pre).all
@@ -471,7 +506,11 @@ theorem writers_only_rejects_watched :
     absurd (h (.boot (Vt.Vt.init 1 1) [] []) [] (.connected 0) 0 (Wire.encode (.resize 5 5))).1
       (by decide +kernel)
 
-theorem writers_only_rejects_unsized :
+theorem writers_only_rejects_watched :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8), ((Session.Machine.watcherSizes Session.wire.feed Session.impl).reach o pre).all (fun s => (!Rights.inert ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s id) || ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s (.bytes id chunk)).2.all (Effect.only id)) && ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s id).all (fun c => !Unknown.only Session.wire.feed c chunk || ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s (.bytes id chunk)).2 == Unknown.refusals Session.wire.feed c id chunk) && ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s ev).1 id).map Rights.of == Rights.after Session.wire.feed ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s) ((Session.Machine.watcherSizes Session.wire.feed Session.impl).roster s).length ev id && ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s ev).2.filterMap Effect.ptySize == Size.owed Session.wire.feed ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s) ((Session.Machine.watcherSizes Session.wire.feed Session.impl).roster s) (((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal s).colCount, ((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal s).rowCount) ev && (((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s (.bytes id chunk)).1).colCount, ((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s (.bytes id chunk)).1).rowCount) == Size.after Session.wire.feed ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s) ((Session.Machine.watcherSizes Session.wire.feed Session.impl).roster s) (((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal s).colCount, ((Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal s).rowCount) (.bytes id chunk)) = true ∧ ((Session.Machine.watcherSizes Session.wire.feed Session.impl).reach o (pre ++ [.bytes id chunk])).map (Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal = ((Session.Machine.watcherSizes Session.wire.feed Session.impl).reach o pre).map (fun s => bif Rights.inert ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s id) || ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s id).any (Unknown.only Session.wire.feed · chunk) then (Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal s else (Session.Machine.watcherSizes Session.wire.feed Session.impl).terminal ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s (.bytes id chunk)).1) :=
+  writers_only_rejects_watched_parts
+
+private theorem writers_only_rejects_unsized_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
         (Session.reach State.boot Handoff.load (Session.without Effect.resizes Session.step) o
                   pre).all
@@ -518,7 +557,11 @@ theorem writers_only_rejects_unsized :
           (.bytes 1 (Wire.encode (.attach .writable 20 5))) 2 []).1
       (by decide +kernel)
 
-theorem writers_only_rejects_moded :
+theorem writers_only_rejects_unsized :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8), ((Session.Machine.without Effect.resizes Session.impl).reach o pre).all (fun s => (!Rights.inert ((Session.Machine.without Effect.resizes Session.impl).client? s id) || ((Session.Machine.without Effect.resizes Session.impl).step s (.bytes id chunk)).2.all (Effect.only id)) && ((Session.Machine.without Effect.resizes Session.impl).client? s id).all (fun c => !Unknown.only Session.wire.feed c chunk || ((Session.Machine.without Effect.resizes Session.impl).step s (.bytes id chunk)).2 == Unknown.refusals Session.wire.feed c id chunk) && ((Session.Machine.without Effect.resizes Session.impl).client? ((Session.Machine.without Effect.resizes Session.impl).step s ev).1 id).map Rights.of == Rights.after Session.wire.feed ((Session.Machine.without Effect.resizes Session.impl).client? s) ((Session.Machine.without Effect.resizes Session.impl).roster s).length ev id && ((Session.Machine.without Effect.resizes Session.impl).step s ev).2.filterMap Effect.ptySize == Size.owed Session.wire.feed ((Session.Machine.without Effect.resizes Session.impl).client? s) ((Session.Machine.without Effect.resizes Session.impl).roster s) (((Session.Machine.without Effect.resizes Session.impl).terminal s).colCount, ((Session.Machine.without Effect.resizes Session.impl).terminal s).rowCount) ev && (((Session.Machine.without Effect.resizes Session.impl).terminal ((Session.Machine.without Effect.resizes Session.impl).step s (.bytes id chunk)).1).colCount, ((Session.Machine.without Effect.resizes Session.impl).terminal ((Session.Machine.without Effect.resizes Session.impl).step s (.bytes id chunk)).1).rowCount) == Size.after Session.wire.feed ((Session.Machine.without Effect.resizes Session.impl).client? s) ((Session.Machine.without Effect.resizes Session.impl).roster s) (((Session.Machine.without Effect.resizes Session.impl).terminal s).colCount, ((Session.Machine.without Effect.resizes Session.impl).terminal s).rowCount) (.bytes id chunk)) = true ∧ ((Session.Machine.without Effect.resizes Session.impl).reach o (pre ++ [.bytes id chunk])).map (Session.Machine.without Effect.resizes Session.impl).terminal = ((Session.Machine.without Effect.resizes Session.impl).reach o pre).map (fun s => bif Rights.inert ((Session.Machine.without Effect.resizes Session.impl).client? s id) || ((Session.Machine.without Effect.resizes Session.impl).client? s id).any (Unknown.only Session.wire.feed · chunk) then (Session.Machine.without Effect.resizes Session.impl).terminal s else (Session.Machine.without Effect.resizes Session.impl).terminal ((Session.Machine.without Effect.resizes Session.impl).step s (.bytes id chunk)).1) :=
+  writers_only_rejects_unsized_parts
+
+private theorem writers_only_rejects_moded_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
         (Session.reach State.boot Handoff.load Session.step o pre).all
               (fun s =>
@@ -560,7 +603,11 @@ theorem writers_only_rejects_moded :
           (Wire.encode (.input [0x41]))).1
       (by decide +kernel)
 
-theorem writers_only_rejects_silent :
+theorem writers_only_rejects_moded :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8), ((Session.Machine.watchesUnsized Session.impl).reach o pre).all (fun s => (!Rights.inert ((Session.Machine.watchesUnsized Session.impl).client? s id) || ((Session.Machine.watchesUnsized Session.impl).step s (.bytes id chunk)).2.all (Effect.only id)) && ((Session.Machine.watchesUnsized Session.impl).client? s id).all (fun c => !Unknown.only Session.wire.feed c chunk || ((Session.Machine.watchesUnsized Session.impl).step s (.bytes id chunk)).2 == Unknown.refusals Session.wire.feed c id chunk) && ((Session.Machine.watchesUnsized Session.impl).client? ((Session.Machine.watchesUnsized Session.impl).step s ev).1 id).map Rights.of == Rights.after Session.wire.feed ((Session.Machine.watchesUnsized Session.impl).client? s) ((Session.Machine.watchesUnsized Session.impl).roster s).length ev id && ((Session.Machine.watchesUnsized Session.impl).step s ev).2.filterMap Effect.ptySize == Size.owed Session.wire.feed ((Session.Machine.watchesUnsized Session.impl).client? s) ((Session.Machine.watchesUnsized Session.impl).roster s) (((Session.Machine.watchesUnsized Session.impl).terminal s).colCount, ((Session.Machine.watchesUnsized Session.impl).terminal s).rowCount) ev && (((Session.Machine.watchesUnsized Session.impl).terminal ((Session.Machine.watchesUnsized Session.impl).step s (.bytes id chunk)).1).colCount, ((Session.Machine.watchesUnsized Session.impl).terminal ((Session.Machine.watchesUnsized Session.impl).step s (.bytes id chunk)).1).rowCount) == Size.after Session.wire.feed ((Session.Machine.watchesUnsized Session.impl).client? s) ((Session.Machine.watchesUnsized Session.impl).roster s) (((Session.Machine.watchesUnsized Session.impl).terminal s).colCount, ((Session.Machine.watchesUnsized Session.impl).terminal s).rowCount) (.bytes id chunk)) = true ∧ ((Session.Machine.watchesUnsized Session.impl).reach o (pre ++ [.bytes id chunk])).map (Session.Machine.watchesUnsized Session.impl).terminal = ((Session.Machine.watchesUnsized Session.impl).reach o pre).map (fun s => bif Rights.inert ((Session.Machine.watchesUnsized Session.impl).client? s id) || ((Session.Machine.watchesUnsized Session.impl).client? s id).any (Unknown.only Session.wire.feed · chunk) then (Session.Machine.watchesUnsized Session.impl).terminal s else (Session.Machine.watchesUnsized Session.impl).terminal ((Session.Machine.watchesUnsized Session.impl).step s (.bytes id chunk)).1) :=
+  writers_only_rejects_moded_parts
+
+private theorem writers_only_rejects_silent_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
         (Session.reach State.boot Handoff.load (Session.without Effect.refuses Session.step) o
                   pre).all
@@ -607,18 +654,18 @@ theorem writers_only_rejects_silent :
           (Wire.encode (.unknown 200 []))).1
       (by decide +kernel)
 
+theorem writers_only_rejects_silent :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8), ((Session.Machine.without Effect.refuses Session.impl).reach o pre).all (fun s => (!Rights.inert ((Session.Machine.without Effect.refuses Session.impl).client? s id) || ((Session.Machine.without Effect.refuses Session.impl).step s (.bytes id chunk)).2.all (Effect.only id)) && ((Session.Machine.without Effect.refuses Session.impl).client? s id).all (fun c => !Unknown.only Session.wire.feed c chunk || ((Session.Machine.without Effect.refuses Session.impl).step s (.bytes id chunk)).2 == Unknown.refusals Session.wire.feed c id chunk) && ((Session.Machine.without Effect.refuses Session.impl).client? ((Session.Machine.without Effect.refuses Session.impl).step s ev).1 id).map Rights.of == Rights.after Session.wire.feed ((Session.Machine.without Effect.refuses Session.impl).client? s) ((Session.Machine.without Effect.refuses Session.impl).roster s).length ev id && ((Session.Machine.without Effect.refuses Session.impl).step s ev).2.filterMap Effect.ptySize == Size.owed Session.wire.feed ((Session.Machine.without Effect.refuses Session.impl).client? s) ((Session.Machine.without Effect.refuses Session.impl).roster s) (((Session.Machine.without Effect.refuses Session.impl).terminal s).colCount, ((Session.Machine.without Effect.refuses Session.impl).terminal s).rowCount) ev && (((Session.Machine.without Effect.refuses Session.impl).terminal ((Session.Machine.without Effect.refuses Session.impl).step s (.bytes id chunk)).1).colCount, ((Session.Machine.without Effect.refuses Session.impl).terminal ((Session.Machine.without Effect.refuses Session.impl).step s (.bytes id chunk)).1).rowCount) == Size.after Session.wire.feed ((Session.Machine.without Effect.refuses Session.impl).client? s) ((Session.Machine.without Effect.refuses Session.impl).roster s) (((Session.Machine.without Effect.refuses Session.impl).terminal s).colCount, ((Session.Machine.without Effect.refuses Session.impl).terminal s).rowCount) (.bytes id chunk)) = true ∧ ((Session.Machine.without Effect.refuses Session.impl).reach o (pre ++ [.bytes id chunk])).map (Session.Machine.without Effect.refuses Session.impl).terminal = ((Session.Machine.without Effect.refuses Session.impl).reach o pre).map (fun s => bif Rights.inert ((Session.Machine.without Effect.refuses Session.impl).client? s id) || ((Session.Machine.without Effect.refuses Session.impl).client? s id).any (Unknown.only Session.wire.feed · chunk) then (Session.Machine.without Effect.refuses Session.impl).terminal s else (Session.Machine.without Effect.refuses Session.impl).terminal ((Session.Machine.without Effect.refuses Session.impl).step s (.bytes id chunk)).1) :=
+  writers_only_rejects_silent_parts
+
 theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event)
-    (framed : ∀ ev ∈ evs, Framed Session.wire.encode ev) (typed : Typed Session.wire.encode evs evs') :
-    Session.reach State.boot Handoff.load Session.step o evs =
-        Session.reach State.boot Handoff.load Session.step o evs' ∧
-      (o.start State.boot Handoff.load).map
-          (fun s => (Session.trace Session.step s evs).2.map Effect.blind) =
-        (o.start State.boot Handoff.load).map
-          (fun s => (Session.trace Session.step s evs').2.map Effect.blind) :=
+    (framed : ∀ ev ∈ evs, Framed Session.wire.encode ev)
+    (typed : Typed Session.wire.encode evs evs') :
+    Session.impl.reach o evs = Session.impl.reach o evs' ∧ (Session.impl.start o).map (fun s => (Session.trace Session.impl.step s evs).2.map Effect.blind) = (Session.impl.start o).map (fun s => (Session.trace Session.impl.step s evs').2.map Effect.blind) :=
   Session.input_unrecorded_holds Handoff.load (fun _ _ _ => Session.load_whole) o evs evs' framed
     typed
 
-theorem input_unrecorded_rejects_kept :
+private theorem input_unrecorded_rejects_kept_parts :
     ¬∀ (o : Origin Vt.Vt) (evs evs' : List Event),
         (∀ ev ∈ evs, Framed Session.wire.encode ev) →
           Typed Session.wire.encode evs evs' →
@@ -656,6 +703,10 @@ theorem input_unrecorded_rejects_kept :
   rw [Session.keepsInput_terminal _ (by decide), Session.keepsInput_terminal _ (by decide)] at shown
   revert shown
   decide +kernel
+
+theorem input_unrecorded_rejects_kept :
+    ¬∀ (o : Origin Vt.Vt) (evs evs' : List Event), (∀ ev ∈ evs, Framed Session.wire.encode ev) → Typed Session.wire.encode evs evs' → (Session.Machine.keepsInput Session.impl).reach o evs = (Session.Machine.keepsInput Session.impl).reach o evs' ∧ ((Session.Machine.keepsInput Session.impl).start o).map (fun s => (Session.trace (Session.Machine.keepsInput Session.impl).step s evs).2.map Effect.blind) = ((Session.Machine.keepsInput Session.impl).start o).map (fun s => (Session.trace (Session.Machine.keepsInput Session.impl).step s evs').2.map Effect.blind) :=
+  input_unrecorded_rejects_kept_parts
 
 theorem render_table_head (members : List (String × ExactJSON.Value)) :
     (ExactJSON.Value.render (.table members.toArray)).toList.head? = some '{' := by
@@ -860,7 +911,8 @@ theorem user_alone_rejects_shared_files :
   fun h => absurd h.2.1 (by decide)
 
 theorem user_alone_rejects_tcp :
-    ¬(Os.env.dirMode = 0o700 ∧ Os.env.fileMode = 0o600 ∧
+    ¬(Os.env.dirMode = 0o700 ∧
+        Os.env.fileMode = 0o600 ∧
         ∀ (dir id : String),
           ((Process.listensTcp Session.process).listens dir id).all (·.port.isNone) = true) := by
   -- a daemon that listened on TCP port 8080 besides would listen on an IP port

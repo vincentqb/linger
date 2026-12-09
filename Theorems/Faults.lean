@@ -5,6 +5,8 @@ public import Linger.App.CoreCode.Recovery
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreCode.Machine
+public import Linger.App.CoreSpec.Session
 public import Linger.Session.WorldSpec
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
@@ -132,7 +134,8 @@ private theorem keeps_new :
     Disk.Durable (fun (_ : Option ByteArray) (new : ByteArray) (_ : Bool) => some new) := fun _ _ =>
   ⟨rfl, .inr rfl⟩
 
-theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
+private theorem crash_costs_last_save_parts
+    (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :
     App.CrashCostsLastSave App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
       Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList State.nextTick
@@ -140,7 +143,13 @@ theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → B
   rw [App.CrashCostsLastSave, App.client_recover]
   exact ⟨crash_resumes afterCrash durable, unsaved_due⟩
 
-theorem crash_costs_last_save_rejects_fresh :
+theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
+    (durable : Disk.Durable afterCrash) :
+    App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+      Vt.Vt.quiesce Vt.Vt.Decodable Session.impl afterCrash :=
+  crash_costs_last_save_parts afterCrash durable
+
+private theorem crash_costs_last_save_rejects_fresh_parts :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
           App.CrashCostsLastSave (App.Client.alwaysFresh App.client) Session.store Vt.Vt.init
@@ -152,6 +161,13 @@ theorem crash_costs_last_save_rejects_fresh :
     (h _ keeps_new).1 true true ⟨Vt.Vt.init 1 1, "", []⟩ ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
       (.init 1 1)
   cases fresh
+
+theorem crash_costs_last_save_rejects_fresh :
+    ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
+        Disk.Durable afterCrash →
+          App.CrashCostsLastSave.of (App.Client.alwaysFresh App.client) Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl afterCrash :=
+  crash_costs_last_save_rejects_fresh_parts
 
 /-- A booted session's first printed byte changes its terminal: the cursor moves. -/
 private theorem printed_moves :
@@ -171,7 +187,7 @@ private theorem printed_moves :
   rw [printed, moved] at this
   exact absurd (this.trans home) (by decide)
 
-theorem crash_costs_last_save_rejects_unsaved :
+private theorem crash_costs_last_save_rejects_unsaved_parts :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
           App.CrashCostsLastSave App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
@@ -185,7 +201,11 @@ theorem crash_costs_last_save_rejects_unsaved :
   have kept := saved due (Nat.le_refl _)
   simp [Session.without, Effect.saves] at kept
 
-theorem crash_costs_last_save_rejects_never :
+theorem crash_costs_last_save_rejects_unsaved :
+    ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray), Disk.Durable afterCrash → App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.without Effect.saves Session.impl) afterCrash :=
+  crash_costs_last_save_rejects_unsaved_parts
+
+private theorem crash_costs_last_save_rejects_never_parts :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
         Disk.Durable afterCrash →
           App.CrashCostsLastSave App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
@@ -201,5 +221,9 @@ theorem crash_costs_last_save_rejects_never :
     (h _ keeps_new).2 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) (.inl printed_moves)
       (by simpa [Session.trace] using quiet)
   cases asleep
+
+theorem crash_costs_last_save_rejects_never :
+    ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray), Disk.Durable afterCrash → App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.neverWakes Session.impl) afterCrash :=
+  crash_costs_last_save_rejects_never_parts
 
 end Linger

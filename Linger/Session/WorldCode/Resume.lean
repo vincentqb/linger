@@ -3,6 +3,7 @@ module
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode
+import Linger.Session.CoreCode.Machine
 import Linger.Session.WorldCode.Paths
 import Os.WorldCode
 
@@ -43,7 +44,8 @@ def saver (name : String) : IO (State → IO Unit) := do
       lastDir.set live
     let known ← lastDir.get
     let cwd := if known.isEmpty then (st.metaKv.lookup "start_dir").getD "" else known
-    let ck : Ckpt Terminal.Vt.Vt := { vt := st.terminal, cwd, fields := st.fieldList }
+    let ck : Ckpt Terminal.Vt.Vt :=
+      { vt := Session.impl.terminal st, cwd, fields := Session.impl.fieldList st }
     let bytes := Linger.Session.store.save ck
     Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes
 
@@ -79,7 +81,8 @@ with the directory the daemon recorded it started in: its program has ended, so 
 remains to read. -/
 def saveFinal (name : String) (st : State) : IO Unit := do
   let cwd := (st.metaKv.lookup "start_dir").getD ""
-  let ck : Ckpt Terminal.Vt.Vt := { vt := st.terminal, cwd, fields := st.fieldList }
+  let ck : Ckpt Terminal.Vt.Vt :=
+    { vt := Session.impl.terminal st, cwd, fields := Session.impl.fieldList st }
   Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.finalPath name)
       (Linger.Session.store.save ck)
 

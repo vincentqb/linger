@@ -7,6 +7,8 @@ public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Process
 public import Linger.Session.CoreCode.Handoff
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreCode.Machine
+public import Linger.App.CoreSpec.Session
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
@@ -73,15 +75,13 @@ namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
 
-theorem bounded :
-    App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
-      State.nextTick Session.process App.client Import.impl :=
+theorem bounded : App.Bounded.of Session.impl Session.process App.client Import.impl :=
   ⟨Session.bounds_holds Handoff.load fun _ _ _ loaded => (Handoff.load_valid loaded).1,
     Offloop.coalesces_holds, by
     rw [App.client_phases, App.client_capture]; exact App.Capture.locks_to_read_holds,
     Session.pollTimeout_timeoutOf, Import.Resurrect.captureBytes_bounded⟩
 
-theorem bounded_rejects_crowded :
+private theorem bounded_rejects_crowded_parts :
     ¬App.Bounded State.boot Handoff.load Session.step State.client?
         (fun (_ : State) => List.replicate (maxClients + 1) ({ id := 0 } : Client)) State.fieldList
         State.nextTick Session.process App.client Import.impl := by
@@ -91,7 +91,11 @@ theorem bounded_rejects_crowded :
   simp only [List.length_replicate] at crowded
   omega
 
-theorem bounded_rejects_overfull :
+theorem bounded_rejects_crowded :
+    ¬App.Bounded.of (Session.Machine.crowded Session.impl) Session.process App.client Import.impl :=
+  bounded_rejects_crowded_parts
+
+private theorem bounded_rejects_overfull_parts :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster
         (fun st =>
           if st.terminal.colCount = 80 then [] else List.replicate (maxFields + 1) ("", ""))
@@ -104,7 +108,11 @@ theorem bounded_rejects_overfull :
   simp only [narrow] at overfull
   exact absurd overfull (by decide +kernel)
 
-theorem bounded_rejects_oversize :
+theorem bounded_rejects_overfull :
+    ¬App.Bounded.of (Session.Machine.overfull Vt.Vt.colCount Session.impl) Session.process App.client Import.impl :=
+  bounded_rejects_overfull_parts
+
+private theorem bounded_rejects_oversize_parts :
     ¬App.Bounded State.boot Handoff.load
         (fun (s : State) (_ : Event) =>
           (s,
@@ -120,7 +128,11 @@ theorem bounded_rejects_oversize :
   simp only [Effect.Fits, Wire.Msg.Fits, List.length_replicate] at oversize
   omega
 
-theorem bounded_rejects_twice :
+theorem bounded_rejects_oversize :
+    ¬App.Bounded.of (Session.Machine.oversends Session.impl) Session.process App.client Import.impl :=
+  bounded_rejects_oversize_parts
+
+private theorem bounded_rejects_twice_parts :
     ¬App.Bounded State.boot Handoff.load
         (fun (s : State) (_ : Event) =>
           (s, ([.resizePty 1 1, .resizePty 1 1] : List (Effect Replay.Plan))))
@@ -134,7 +146,11 @@ theorem bounded_rejects_twice :
       (by simp [none])
   exact absurd twice (by decide)
 
-theorem bounded_rejects_poll :
+theorem bounded_rejects_twice :
+    ¬App.Bounded.of (Session.Machine.resizesTwice Session.impl) Session.process App.client Import.impl :=
+  bounded_rejects_twice_parts
+
+private theorem bounded_rejects_poll_parts :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
         (fun (_ : State) => (some 0 : Option Nat)) Session.process App.client Import.impl := by
   intro h
@@ -145,14 +161,22 @@ theorem bounded_rejects_poll :
         rfl)
       (by simp)
 
-theorem bounded_rejects_polling :
+theorem bounded_rejects_poll :
+    ¬App.Bounded.of (Session.Machine.polls Session.impl) Session.process App.client Import.impl :=
+  bounded_rejects_poll_parts
+
+private theorem bounded_rejects_polling_parts :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
         State.nextTick (Process.polling Session.process) App.client Import.impl := by
   intro h
   -- a poll that wakes every 100 ms though the daemon holds no deadline
   exact absurd (h.2.2.2.1 0 []) (by decide)
 
-theorem bounded_rejects_eager :
+theorem bounded_rejects_polling :
+    ¬App.Bounded.of Session.impl (Process.polling Session.process) App.client Import.impl :=
+  bounded_rejects_polling_parts
+
+private theorem bounded_rejects_eager_parts :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
         State.nextTick (Process.eager Session.process) App.client Import.impl := by
   intro h
@@ -160,25 +184,41 @@ theorem bounded_rejects_eager :
   have twice := (h.2.1 (W := Unit) [] () 0).2 [.ask (), .ask ()]
   simp [Process.eager, Offloop.cycle, Offloop.eager, Offloop.Op.isDone] at twice
 
-theorem bounded_rejects_held :
+theorem bounded_rejects_eager :
+    ¬App.Bounded.of Session.impl (Process.eager Session.process) App.client Import.impl :=
+  bounded_rejects_eager_parts
+
+private theorem bounded_rejects_held_parts :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
         State.nextTick Session.process (App.Client.heldThrough App.client) Import.impl := by
   intro h
   -- a shell that holds the locks through every step, the write included
   exact absurd (h.2.2.1.1 [.write]) (by decide)
 
-theorem bounded_rejects_inside :
+theorem bounded_rejects_held :
+    ¬App.Bounded.of Session.impl Session.process (App.Client.heldThrough App.client) Import.impl :=
+  bounded_rejects_held_parts
+
+private theorem bounded_rejects_inside_parts :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
         State.nextTick Session.process (App.Client.writesInside App.client) Import.impl := by
   intro h
   -- the write runs holding the locks, and it waits on whoever reads it
   exact absurd (h.2.2.1.2.2.2 .write (by decide)) (by decide)
 
-theorem bounded_rejects_unbounded :
+theorem bounded_rejects_inside :
+    ¬App.Bounded.of Session.impl Session.process (App.Client.writesInside App.client) Import.impl :=
+  bounded_rejects_inside_parts
+
+private theorem bounded_rejects_unbounded_parts :
     ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
         State.nextTick Session.process App.client (Import.Importer.uncapped Import.impl) := by
   intro h
   -- a capture one byte longer than twice the cap, whatever the pane holds
   exact absurd (h.2.2.2.2 "") (by simp [Import.Importer.uncapped])
+
+theorem bounded_rejects_unbounded :
+    ¬App.Bounded.of Session.impl Session.process App.client (Import.Importer.uncapped Import.impl) :=
+  bounded_rejects_unbounded_parts
 
 end Linger

@@ -26,6 +26,7 @@ import Os.WorldCode.Command
 import Linger.Session.WorldCode.Resume
 import Linger.Session.WorldCode.Record
 import Linger.Session.CoreCode.Checkpoint
+import Linger.Session.CoreCode.Machine
 import Std.Async.Signal
 import Linger.Display.CoreCode.Status
 import Linger.Session.CoreCode.Names
@@ -2071,7 +2072,7 @@ private def cmdListNamed (env : Env) (porcelain : Bool) (names : List String) : 
         | none =>
           found := worse found (← noSession env target.name)
         | some (.recorded (some ending)) =>
-          shown := shown ++ [("name", target.name) :: Linger.Session.endingFields ending]
+          shown := shown ++ [("name", target.name) :: Linger.Session.impl.endingFields ending]
         | some (.recorded none) =>
           match ← env.source.row target.name with
           | some row =>

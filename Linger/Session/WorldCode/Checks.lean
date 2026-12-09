@@ -4,6 +4,7 @@ public import Linger.Session.WorldSpec
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode
 import Linger.Session.CoreCode.Process
+import Linger.Session.CoreCode.Machine
 import Linger.Session.WorldCode.Daemon
 import Os.WorldCode
 import Os.WorldCode.Checks.Guard
@@ -471,7 +472,7 @@ public def checkDriverResponds : IO Unit := do
         let sent ← hungUp listen path
         let replayed ← hungUp listen path
         let closed ← hungUp listen path
-        let st := State.boot (Terminal.Vt.Vt.init 80 24) [] []
+        let st : State := Session.impl.boot (Terminal.Vt.Vt.init 80 24) [] []
         let rt : Shell.Daemon.Rt :=
           { st, listenFd := listen, ptyFd := 0xFFFFFF, childPid := pid,
             conns := [sent, replayed, closed],
@@ -489,7 +490,8 @@ public def checkDriverResponds : IO Unit := do
           | _ => false
         let rt ← expect (.send sent.fd.toNat (.output [65])) rt (gone sent)
         let rt ←
-          expect (.replay replayed.fd.toNat (Terminal.Replay.start st.terminal)) rt (gone replayed)
+          expect (.replay replayed.fd.toNat (Terminal.Replay.start (Session.impl.terminal st))) rt
+              (gone replayed)
         let rt ← expect (.close closed.fd.toNat) rt (gone closed)
         let rt ← expect (.send 0xFFFFFF (.output [66])) rt (·.isEmpty)
         let rt ← expect (.writePty [1, 2, 3]) rt (·.isEmpty)

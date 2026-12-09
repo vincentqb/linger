@@ -8,6 +8,7 @@ public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Start
 import Linger.Session.CoreCode.Process
+public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.Os.CoreCode.Env
 import Linger.Os.CoreCode.Answer
 import Linger.Session.WorldCode.Paths
@@ -304,7 +305,7 @@ def finishSaves (rt : Rt) : IO Rt := do
 since it last asked: output arriving, output going stale and someone looking each change it once,
 so a burst of output asks at most twice. The write runs off the loop (`records`). -/
 def publish (rt : Rt) : IO Rt := do
-  let seen := rt.st.seen
+  let seen := Session.impl.status rt.st
   if rt.published == some seen then
     return rt
   let records ← rt.records.ask (rt.saveRecord (.running (some seen)))
@@ -695,8 +696,8 @@ remove its client before already-read bytes from that client are considered. Not
 raises, since its executor answers every effect. -/
 def pump (rt : Rt) (evs : List Event) : BaseIO Rt := do
   let result ←
-    Session.drive.run Session.step executeEffect { st := rt.st, world := rt, exiting := rt.exiting }
-        evs
+    Session.drive.run Session.impl.step executeEffect
+        { st := rt.st, world := rt, exiting := rt.exiting } evs
   return { result.world with
       st := result.st, exiting := result.exiting }
 
@@ -709,7 +710,7 @@ event ahead of the round's, which `info` then reports. An attached client's keys
 def observing (rt : Rt) (login : Bool) (events : List Event) : IO (List Event) := do
   let asks :=
     events.any fun
-      | .bytes id _ => !((rt.st.client? id).any (·.attached))
+      | .bytes id _ => !((Session.impl.client? rt.st id).any (·.attached))
       | _ => false
   if !asks then
     return events
@@ -749,7 +750,7 @@ def pollRound (rt : Rt) (limitMs : Option Nat := none) : IO (Rt × List Event) :
   -- a write that has ended feeds back first, and the one that waited for it starts
   let (rt, saved) ← collectSave rt
   let rt ← collectRecord rt
-  let mut deadlines : List Nat := rt.st.nextTick.toList
+  let mut deadlines : List Nat := (Session.impl.wake rt.st).toList
   if rt.saves.running.isSome || rt.records.running.isSome then
     deadlines := (now + saveCheckMs) :: deadlines
   if let some limit := limitMs then
@@ -1081,10 +1082,12 @@ private def upgradeBlocked (rt : Rt) : Option String :=
   else
     if !rt.ptyOpen then some "the program's terminal has closed"
     else
-      if !rt.st.terminal.quiet then
+      if !(Session.impl.terminal rt.st).quiet then
         some "the program is partway through a control sequence; try again"
       else
-        if Session.queue.owed rt.ptyIn != 0 || rt.st.roster.any (!·.decoder.buf.isEmpty) then
+        if
+            Session.queue.owed rt.ptyIn != 0 ||
+              (Session.impl.roster rt.st).any (!·.decoder.buf.isEmpty) then
           some "the program has input on its way; try again"
         else none
 
@@ -1145,7 +1148,7 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt) (asker : Nat) (exe 
   -- the handoff of a session it loses nothing of, which the new image loads as the very state
   -- saved (`upgrade_continues`)
   let handoff ←
-    match Linger.Session.Handoff.save rt.st world with
+    match Session.impl.save rt.st world with
     | some handoff =>
       pure handoff
     | none =>
@@ -1322,7 +1325,7 @@ def adopt (id path : String) (pid : UInt32) (saveCkpt : State → IO Unit) (drop
     IO.FS.removeFile path
   catch _ =>
     pure ()
-  let some (st, w) := bytes.bind (Linger.Session.Handoff.load ·.toList) |
+  let some (st, w) := bytes.bind (Session.impl.load ·.toList) |
     do
       report
           s!"linger: session '{← Names.said id}': the handoff from the image this one replaced does not \
@@ -1504,7 +1507,7 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
           Linger.Session.process.programOf (Linger.Os.Env.shellOf (← IO.getEnv "SHELL")) argv
         -- Preserve the checkpoint's terminal state and dimensions. Clamp only at
         -- the syscall boundary; resizing the restored VT would reset its margins.
-        let vt0 := Linger.Session.bootVt (restore.map (·.1))
+        let vt0 := Session.impl.bootVt (restore.map (·.1))
         let created ← realtimeS
         -- before the program starts, so its end always reaches the pipe; without one, every poll
         -- round asks whether the program has ended, and a stop signal has its default action
@@ -1582,7 +1585,7 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
           | some (_, saved) => saved
           | none => Linger.Session.process.started client
         let st :=
-          State.boot vt0 fields
+          Session.impl.boot vt0 fields
             (Linger.Session.process.metadata name (toString pid) (toString created)
               (String.intercalate " " (prog :: args.toList)) cwd (saved.map fun (_, dir, _) => dir))
         -- The cleanup reads the runtime as each round left it, the program's ending included,

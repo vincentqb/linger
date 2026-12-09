@@ -9,6 +9,8 @@ public import Linger.Session.CoreCode.Handoff
 public import Os.WorldSpec
 public import Linger.Session.WorldSpec
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreCode.Machine
+public import Linger.App.CoreSpec.Session
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
@@ -78,9 +80,7 @@ open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
     (keeps : Os.Exec.Keeps exec) :
-    App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-      Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal State.fieldList
-      Session.infoFields State.seen State.roster State.nextTick State.scanner Session.process App.client exec := App.upgrade_continues_holds keeps
+    App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl Session.process App.client exec := App.upgrade_continues_holds keeps
 
 /-- A world a daemon could hand over, for the kills. -/
 private def someWorld : Handoff.World :=
@@ -89,7 +89,7 @@ private def someWorld : Handoff.World :=
 
 private theorem init_quiet : (Vt.Vt.init 1 1).quiesce = Vt.Vt.init 1 1 := Vt.quiesce_of_quiet rfl
 
-theorem upgrade_continues_rejects_rebuilt :
+private theorem upgrade_continues_rejects_rebuilt_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
@@ -106,7 +106,11 @@ theorem upgrade_continues_rejects_rebuilt :
   revert saves
   decide
 
-theorem upgrade_continues_rejects_unconnected :
+theorem upgrade_continues_rejects_rebuilt :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet (Session.Machine.rebuilt Session.impl) Session.process App.client exec :=
+  upgrade_continues_rejects_rebuilt_parts
+
+private theorem upgrade_continues_rejects_unconnected_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
@@ -123,7 +127,11 @@ theorem upgrade_continues_rejects_unconnected :
   revert kept
   decide
 
-theorem upgrade_continues_rejects_unprobed :
+theorem upgrade_continues_rejects_unconnected :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl (Process.dropsConns Session.process) App.client exec :=
+  upgrade_continues_rejects_unconnected_parts
+
+private theorem upgrade_continues_rejects_unprobed_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
@@ -137,7 +145,11 @@ theorem upgrade_continues_rejects_unprobed :
       rfl
   cases none_some
 
-theorem upgrade_continues_rejects_unasked :
+theorem upgrade_continues_rejects_unprobed :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl (Process.unprobed Session.process) App.client exec :=
+  upgrade_continues_rejects_unprobed_parts
+
+private theorem upgrade_continues_rejects_unasked_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
@@ -153,7 +165,11 @@ theorem upgrade_continues_rejects_unasked :
       formatsAlone
   cases none_true
 
-theorem upgrade_continues_rejects_credulous :
+theorem upgrade_continues_rejects_unasked :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl (Process.skipsTake Session.process) App.client exec :=
+  upgrade_continues_rejects_unasked_parts
+
+private theorem upgrade_continues_rejects_credulous_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
@@ -164,6 +180,10 @@ theorem upgrade_continues_rejects_credulous :
   have empty := (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.1 []
   simp [Process.takesAll, Upgrade.takesAll, Handoff.load_nil] at empty
 
+theorem upgrade_continues_rejects_credulous :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl (Process.takesAll Session.process) App.client exec :=
+  upgrade_continues_rejects_credulous_parts
+
 /-- What a daemon of this version answers of its handoff and its build, when it reports build `n`:
 the format it writes, which this version reads. -/
 private theorem reported (n : Nat) :
@@ -172,7 +192,7 @@ private theorem reported (n : Nat) :
   have other : ("build" == "handoff") = false := by decide
   simp [App.Handover.Daemon.ofInfo, List.lookup, other, Nat.toNat?_repr]
 
-theorem upgrade_continues_rejects_kept :
+private theorem upgrade_continues_rejects_kept_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
@@ -189,7 +209,11 @@ theorem upgrade_continues_rejects_kept :
         rw [reported]; decide⟩
   exact absurd kept (by decide)
 
-theorem upgrade_continues_rejects_equal :
+theorem upgrade_continues_rejects_kept :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl Session.process (App.Client.keeps App.client) exec :=
+  upgrade_continues_rejects_kept_parts
+
+private theorem upgrade_continues_rejects_equal_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
@@ -207,7 +231,11 @@ theorem upgrade_continues_rejects_equal :
   rw [reported] at older
   exact absurd older (by decide)
 
-theorem upgrade_continues_rejects_watcher :
+theorem upgrade_continues_rejects_equal :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl Session.process (App.Client.anyBuild App.client) exec :=
+  upgrade_continues_rejects_equal_parts
+
+private theorem upgrade_continues_rejects_watcher_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
@@ -223,11 +251,12 @@ theorem upgrade_continues_rejects_watcher :
         simp only [App.Client.anyMode, App.Handover.anyMode, reported]; decide)
   exact absurd watched.1 (by decide)
 
-theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
-    (kept : Record.Kept afterSave) :
-    Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step Session.infoFields
-      Handoff.encode Handoff.decode Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-      Vt.Vt.Decodable afterSave :=
+theorem upgrade_continues_rejects_watcher :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl Session.process (App.Client.anyMode App.client) exec :=
+  upgrade_continues_rejects_watcher_parts
+
+theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave) :
+    Session.FormatsRoundTrip.of Session.wire Session.impl Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
   ⟨fun ms fits chunks cut => by
     rw [wire_feed, Wire.feedAll_feed]
     exact Wire.decode_encode_chunked ms (fun m hm => Wire.fits_wf m (fits m hm)) chunks cut,
@@ -242,7 +271,7 @@ theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
     rw [store_load, Checkpoint.loadBytes_format4 c live old format4, Checkpoint.readFields_four],
     Record.reads_back kept⟩
 
-theorem formats_round_trip_rejects_silence :
+private theorem formats_round_trip_rejects_silence_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.silent Session.wire) State.boot Handoff.load
@@ -254,7 +283,11 @@ theorem formats_round_trip_rejects_silence :
     (h some (fun _ => rfl)).1 [.done] (by simp [Wire.Msg.Fits]) [] (by simp [Wire.Codec.silent])
   exact absurd (congrArg Prod.snd read) (by simp [Wire.feedAll])
 
-theorem formats_round_trip_rejects_one :
+theorem formats_round_trip_rejects_silence :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of (Wire.Codec.silent Session.wire) Session.impl Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_silence_parts
+
+private theorem formats_round_trip_rejects_one_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.uncut Session.wire) State.boot Handoff.load
@@ -267,7 +300,11 @@ theorem formats_round_trip_rejects_one :
   simp only [Wire.Msg.Fits, List.length_replicate] at whole
   omega
 
-theorem formats_round_trip_rejects_any :
+theorem formats_round_trip_rejects_one :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of (Wire.Codec.uncut Session.wire) Session.impl Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_one_parts
+
+private theorem formats_round_trip_rejects_any_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.anyLevel Session.wire) State.boot Handoff.load
@@ -277,7 +314,11 @@ theorem formats_round_trip_rejects_any :
   -- an attach that names no protocol level
   cases ((h some (fun _ => rfl)).2.2.1 none).1 rfl
 
-theorem formats_round_trip_rejects_unread :
+theorem formats_round_trip_rejects_any :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of (Wire.Codec.anyLevel Session.wire) Session.impl Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_any_parts
+
+private theorem formats_round_trip_rejects_unread_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.asSent Session.wire) State.boot Handoff.load
@@ -288,7 +329,11 @@ theorem formats_round_trip_rejects_unread :
   have k := ((h some (fun _ => rfl)).2.2.2.1 [("protocol", "4")]).1
   simp [Wire.Codec.asSent] at k
 
-theorem formats_round_trip_rejects_dropped :
+theorem formats_round_trip_rejects_unread :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of (Wire.Codec.asSent Session.wire) Session.impl Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_unread_parts
+
+private theorem formats_round_trip_rejects_dropped_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.dropsProtocol Session.wire) State.boot Handoff.load
@@ -299,7 +344,11 @@ theorem formats_round_trip_rejects_dropped :
   have k := ((h some (fun _ => rfl)).2.2.2.1 [("protocol", "4")]).2.1
   simp [Wire.Codec.dropsProtocol] at k
 
-theorem formats_round_trip_rejects_empty :
+theorem formats_round_trip_rejects_dropped :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of (Wire.Codec.dropsProtocol Session.wire) Session.impl Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_dropped_parts
+
+private theorem formats_round_trip_rejects_empty_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
@@ -314,7 +363,11 @@ theorem formats_round_trip_rejects_empty :
           (State.boot (Vt.Vt.init 1 1) [] []) rfl).1
       (by simp)
 
-theorem formats_round_trip_rejects_unversioned :
+theorem formats_round_trip_rejects_empty :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of Session.wire (Session.Machine.unreported Session.impl) Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_empty_parts
+
+private theorem formats_round_trip_rejects_unversioned_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
@@ -339,7 +392,11 @@ theorem formats_round_trip_rejects_unversioned :
   rw [dropped, whole, Handoff.decode_encode _ _ (.init 1 1) init_quiet] at refused
   cases refused
 
-theorem formats_round_trip_rejects_refusal :
+theorem formats_round_trip_rejects_unversioned :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of Session.wire (Session.Machine.unversioned Session.impl) Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_unversioned_parts
+
+private theorem formats_round_trip_rejects_refusal_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
@@ -350,7 +407,11 @@ theorem formats_round_trip_rejects_refusal :
   -- a reader that refuses every checkpoint, a fresh screen's among them
   cases (h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
 
-theorem formats_round_trip_rejects_fixed :
+theorem formats_round_trip_rejects_refusal :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of Session.wire Session.impl (Checkpoint.Store.refusing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_refusal_parts
+
+private theorem formats_round_trip_rejects_fixed_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
@@ -364,7 +425,11 @@ theorem formats_round_trip_rejects_fixed :
   have same := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 _ _ empty).2.symm.trans other
   exact absurd (congrArg (Option.map Checkpoint.Ckpt.cwd) same) (by decide)
 
-theorem formats_round_trip_rejects_stored :
+theorem formats_round_trip_rejects_fixed :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of Session.wire Session.impl (Checkpoint.Store.savesOnly Session.store ⟨Vt.Vt.init 1 1, "x", []⟩) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_fixed_parts
+
+private theorem formats_round_trip_rejects_stored_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
@@ -386,7 +451,11 @@ theorem formats_round_trip_rejects_stored :
       ⟨Vt.Vt.init 1 1, "", [("tmux.window-title", "w")]⟩ (.init 1 1) (by simp) _ (by simp)] at k
   simp [Checkpoint.importDescription] at k
 
-theorem formats_round_trip_rejects_current :
+theorem formats_round_trip_rejects_stored :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of Session.wire Session.impl (Checkpoint.Store.forgetsDescription Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_stored_parts
+
+private theorem formats_round_trip_rejects_current_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
@@ -403,7 +472,11 @@ theorem formats_round_trip_rejects_current :
   rw [Checkpoint.saveV4_retag, Checkpoint.loadBytes_saveBytes_live _ (.init 1 1)] at k
   simp at k
 
-theorem resume_restores :
+theorem formats_round_trip_rejects_current :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of Session.wire Session.impl (Checkpoint.Store.versionBlind Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_current_parts
+
+private theorem resume_restores_parts :
     App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
       Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList Import.impl := by
   rw [App.ResumeRestores, App.client_recover, App.client_shows]
@@ -417,7 +490,11 @@ theorem resume_restores :
   simp only [store_load, store_save, loaded, Option.map_some, Option.getD_some, restored]
   exact ⟨terminal, labels⟩
 
-theorem resume_restores_rejects_fresh :
+theorem resume_restores :
+    App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl :=
+  resume_restores_parts
+
+private theorem resume_restores_rejects_fresh_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
         Vt.Vt.Decodable State.boot (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1) State.terminal
         State.fieldList Import.impl := by
@@ -433,7 +510,11 @@ theorem resume_restores_rejects_fresh :
   rw [terminal] at fresh
   exact absurd (congrArg Vt.Vt.colCount fresh) (by decide +kernel)
 
-theorem resume_restores_rejects_missing :
+theorem resume_restores_rejects_fresh :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.bootsBlank (Vt.Vt.init 1 1) Session.impl) Import.impl :=
+  resume_restores_rejects_fresh_parts
+
+private theorem resume_restores_rejects_missing_parts :
     ¬App.ResumeRestores (App.Client.damagedAsMissing App.client Session.store) Session.store
         Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
         State.terminal State.fieldList Import.impl := by
@@ -443,7 +524,11 @@ theorem resume_restores_rejects_missing :
   have taken := h.2.1 true (some ByteArray.empty)
   simp [App.Client.damagedAsMissing, empty] at taken
 
-theorem resume_restores_rejects_blank :
+theorem resume_restores_rejects_missing :
+    ¬App.ResumeRestores.of (App.Client.damagedAsMissing App.client Session.store) Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl :=
+  resume_restores_rejects_missing_parts
+
+private theorem resume_restores_rejects_blank_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
         Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
         (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) := by
@@ -451,7 +536,11 @@ theorem resume_restores_rejects_blank :
   -- an import that adopts every pane as a blank checkpoint, in no directory
   exact absurd (h.2.2.1 { name := "a", dir := "x", line := 0 } none).1 (by decide)
 
-theorem resume_restores_rejects_final_first :
+theorem resume_restores_rejects_blank :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) :=
+  resume_restores_rejects_blank_parts
+
+private theorem resume_restores_rejects_final_first_parts :
     ¬App.ResumeRestores (App.Client.finalFirst App.client) Session.store Vt.Vt.init Vt.Vt.feed
         Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
         State.fieldList Import.impl := by
@@ -463,7 +552,11 @@ theorem resume_restores_rejects_final_first :
     h.2.2.2 (some ByteArray.empty) (some (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
   simp [App.Client.finalFirst, App.client_shows, App.Capture.shows_exact, empty, loaded] at shown
 
-theorem resume_restores_rejects_checkpoint_only :
+theorem resume_restores_rejects_final_first :
+    ¬App.ResumeRestores.of (App.Client.finalFirst App.client) Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl :=
+  resume_restores_rejects_final_first_parts
+
+private theorem resume_restores_rejects_checkpoint_only_parts :
     ¬App.ResumeRestores (App.Client.checkpointOnly App.client) Session.store Vt.Vt.init Vt.Vt.feed
         Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
         State.fieldList Import.impl := by
@@ -472,5 +565,10 @@ theorem resume_restores_rejects_checkpoint_only :
   have loaded := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
   have shown := h.2.2.2 none (some (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
   simp [App.Client.checkpointOnly, App.client_shows, App.Capture.shows_exact, loaded] at shown
+
+theorem resume_restores_rejects_checkpoint_only :
+    ¬App.ResumeRestores.of (App.Client.checkpointOnly App.client) Session.store Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl :=
+  resume_restores_rejects_checkpoint_only_parts
 
 end Linger

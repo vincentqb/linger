@@ -3,6 +3,7 @@ module
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Buf
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreCode.Machine
 public import Linger.Session.WorldSpec
 public import Terminal.CoreCode.Mediation
 public import Terminal.CoreCode.Replay
@@ -72,47 +73,37 @@ namespace Linger
 open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem clients_see_screen :
-    ClientsSeeScreen State.boot Handoff.load Session.step State.client? State.roster State.terminal
-      State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
-      Replay.start Session.wire.feed :=
+    ClientsSeeScreen.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
+      Mediation.finish Replay.start Session.wire.feed :=
   Session.clients_see_screen_holds Handoff.load fun _ _ _ loaded =>
     (Handoff.load_valid loaded).2.2.2.1
 
 theorem clients_see_screen_rejects_blank :
-    ¬ClientsSeeScreen State.boot Handoff.load (Session.without Effect.replays Session.step)
-        State.client? State.roster State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Session.wire.feed :=
+    ¬ClientsSeeScreen.of (Session.Machine.without Effect.replays Session.impl) Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Session.wire.feed :=
   Session.clients_see_screen_rejects_blank_holds Handoff.load
 
 theorem clients_see_screen_rejects_drop :
-    ¬ClientsSeeScreen State.boot Handoff.load (Session.without Effect.rendered Session.step)
-        State.client? State.roster State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Session.wire.feed :=
+    ¬ClientsSeeScreen.of (Session.Machine.without Effect.rendered Session.impl) Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Session.wire.feed :=
   Session.clients_see_screen_rejects_drop_holds Handoff.load
 
 theorem screen_is_output :
-    ScreenIsOutput State.boot Handoff.load Session.step State.terminal State.scanner Vt.Vt.feed
-      Vt.Vt.resize Mediation.feed := Session.screen_is_output_holds Handoff.load
+    ScreenIsOutput.of Session.impl Vt.Vt.feed Vt.Vt.resize Mediation.feed := Session.screen_is_output_holds Handoff.load
 
 theorem screen_is_output_rejects_muted :
-    ¬ScreenIsOutput State.boot Handoff.load (mutesScreen Session.step) State.terminal State.scanner
-        Vt.Vt.feed Vt.Vt.resize Mediation.feed :=
+    ¬ScreenIsOutput.of (Session.Machine.mutesScreen Session.impl) Vt.Vt.feed Vt.Vt.resize Mediation.feed :=
   Session.screen_is_output_rejects_muted_holds Handoff.load
 
 theorem program_hears_exactly :
-    HearsExactly State.boot Handoff.load Session.step State.client? State.roster State.terminal
-      State.scanner Vt.Vt.getModes Mediation.feed Session.wire.feed :=
+    HearsExactly.of Session.impl Vt.Vt.getModes Mediation.feed Session.wire.feed :=
   Session.program_hears_exactly_holds Handoff.load fun _ _ _ loaded =>
     (Handoff.load_valid loaded).2.2.2.1
 
 theorem program_hears_exactly_rejects_raw :
-    ¬HearsExactly State.boot Handoff.load (forwardsRaw Session.step) State.client? State.roster
-        State.terminal State.scanner Vt.Vt.getModes Mediation.feed Session.wire.feed :=
+    ¬HearsExactly.of (Session.Machine.forwardsRaw Session.impl) Vt.Vt.getModes Mediation.feed Session.wire.feed :=
   Session.program_hears_exactly_rejects_raw_holds Handoff.load
 
 theorem program_hears_exactly_rejects_unanswered :
-    ¬HearsExactly State.boot Handoff.load (unanswering Session.step) State.client? State.roster
-        State.terminal State.scanner Vt.Vt.getModes Mediation.feed Session.wire.feed :=
+    ¬HearsExactly.of (Session.Machine.unanswering Session.impl) Vt.Vt.getModes Mediation.feed Session.wire.feed :=
   Session.program_hears_exactly_rejects_unanswered_holds Handoff.load
 
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :

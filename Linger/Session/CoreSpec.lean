@@ -3203,3 +3203,368 @@ def RunsWhatWasAsked (version : String) (P : Process) : Prop :=
     ∀ who, P.started who = [("started_by", who)]
 
 end Linger.Session.Start
+
+namespace Linger.Session
+
+/-! ## The session machine -/
+
+/-- **A session machine**: what a session's daemon runs, over a terminal of type `V` whose
+repaints it plans as `Plan`. Its states; how it boots and loads a handoff, and its transition;
+what a state holds of its connections, its terminal, its record fields, its scanner, its status,
+what its owners told it and the tick it asks for; what its `info` answer says; the record fields a
+program's outcome and a session's ending give; the terminal a boot starts from; and how a handoff
+of a state is written, read and saved. -/
+structure Machine (V Plan : Type) where
+  /-- The states the session runs. -/
+  State : Type
+  /-- The state a boot starts from, of the terminal, the record fields and the metadata the
+  session starts with. -/
+  boot : V → List (String × String) → List (String × String) → State
+  /-- The state a handoff's bytes load into, with what the old image kept for it; none for bytes
+  the new image refuses. -/
+  load : List UInt8 → Option (State × Handoff.World)
+  /-- The transition: the state an event leaves and the effects it asks for, in order. -/
+  step : State → Event → State × List (Effect Plan)
+  /-- The connection a state holds of an identifier, if any. -/
+  client? : State → Nat → Option Client
+  /-- The session's terminal. -/
+  terminal : State → V
+  /-- The connections a state holds, in admission order. -/
+  roster : State → List Client
+  /-- The session's record fields. -/
+  fieldList : State → List (String × String)
+  /-- The scanner of the program's output, whose answers the program hears. -/
+  scan : State → Terminal.Mediation.Scan
+  /-- What a daemon last saw of its program, which it publishes to the end record. -/
+  status : State → Seen
+  /-- What the session's owners told it. -/
+  owned : State → Owned
+  /-- The tick a state asks for, by the monotonic clock, if any. -/
+  wake : State → Option Nat
+  /-- The text an `info` answer carries. -/
+  infoText : State → List UInt8
+  /-- The fields an `info` answer lists. -/
+  infoFields : State → List (String × String)
+  /-- The record fields a program's outcome gives. -/
+  outcomeFields : Outcome → List (String × String)
+  /-- The record fields a session's ending gives. -/
+  endingFields : Ending → List (String × String)
+  /-- The terminal a boot starts from: a resume's loaded one, or a fresh one. -/
+  bootVt : Option V → V
+  /-- The bytes of a handoff of a state, with what the old image kept for it. -/
+  encode : State → Handoff.World → List UInt8
+  /-- The state, and what the old image kept for it, a handoff's bytes decode to, unvalidated;
+  none for bytes that do not decode. -/
+  decode : List UInt8 → Option (State × Handoff.World)
+  /-- The handoff a state saves, with what the old image keeps for it; none for a state a
+  handoff would lose part of. -/
+  save : State → Handoff.World → Option (List UInt8)
+
+namespace Machine
+
+/-- The state the machine `M` reaches from an origin after a trace of events (`Session.reach`):
+none from a handoff it refuses. -/
+@[expose, reducible]
+def reach {V Plan : Type} (M : Machine V Plan) (o : Origin V) (pre : List Event) :
+    Option M.State := Session.reach M.boot M.load M.step o pre
+
+/-- The state the machine `M` starts from at an origin (`Origin.start`): none from a handoff it
+refuses. -/
+@[expose, reducible]
+def start {V Plan : Type} (M : Machine V Plan) (o : Origin V) : Option M.State :=
+  o.start M.boot M.load
+
+/-- A wrong machine: `M` with each effect `drop` picks removed (`Session.without`). The headlines
+that clients see the screen, that a connection that cannot write asks only effects addressed to
+it, that an ending is told as the protocol says and that a crash costs only what came after the
+last save reject it, each for the effects it needs. -/
+@[expose]
+def without {V Plan : Type} (drop : Effect Plan → Bool) (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.without drop M.step }
+
+/-- A wrong machine: `M`, which on each chunk of output asks the effects it asks and keeps the
+state as it was (`Session.mutesScreen`). The headline that the screen is the program's output
+rejects it. -/
+@[expose]
+def mutesScreen {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.mutesScreen M.step }
+
+/-- A wrong machine: `M`, which writes the program every read's bytes as they come
+(`Session.forwardsRaw`). The headline that the program hears exactly its input, its focus reports
+and its answers rejects it. -/
+@[expose]
+def forwardsRaw {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.forwardsRaw M.step }
+
+/-- A wrong machine: `M`, which drops what it writes the program at each chunk of output
+(`Session.unanswering`). The headline that the program hears exactly its input, its focus reports
+and its answers rejects it. -/
+@[expose]
+def unanswering {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.unanswering M.step }
+
+/-- A wrong machine: `M`, which also reads a program's notifications from its output
+(`Session.outputNotifies`). The headline that a session's fields come from their owners rejects
+it. -/
+@[expose]
+def outputNotifies {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.outputNotifies M.step }
+
+/-- A wrong machine: `M`, which loses a declared state at the next output
+(`Session.forgetsProgress`). The headline that a session's fields come from their owners rejects
+it. -/
+@[expose]
+def forgetsProgress {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.forgetsProgress M.step }
+
+/-- A wrong machine: `M`, after which a read's bytes reach the terminal as the program's output
+does (`Session.keepsInput`). The headlines that input is never recorded and that a connection
+that cannot write leaves the screen as it was reject it. -/
+@[expose]
+def keepsInput {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.keepsInput M.step }
+
+/-- A wrong machine: `M`, which also leaves the name an end record saying that its program ended
+in a way linger did not see, at every event (`Session.recordsAlways`). The headline that an
+ending is told as the protocol says rejects it. -/
+@[expose]
+def recordsAlways {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.recordsAlways M.step }
+
+/-- A wrong machine: `M`, which also tells connection 0 that the program exited with status 0, at
+every event (`Session.tellsAlways`). The headline that an ending is told as the protocol says
+rejects it. -/
+@[expose]
+def tellsAlways {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.tellsAlways M.step }
+
+/-- A wrong machine: `M`, which asks for its closes before every other effect
+(`Session.closesFirst`). The headline that an ending is told as the protocol says rejects it. -/
+@[expose]
+def closesFirst {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.closesFirst M.step }
+
+/-- A wrong machine: `M`, which at a read that asks the stop asks the daemon's exit in its place
+(`Session.killExits`). The headline that a session stops exactly as asked rejects it. -/
+@[expose]
+def killExits {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.killExits M.step }
+
+/-- A wrong machine: `M`, which also stops the session's processes when a connection closes
+(`Session.stopsOnClose`). The headline that a session stops exactly as asked rejects it. -/
+@[expose]
+def stopsOnClose {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.stopsOnClose M.step }
+
+/-- A wrong machine: `M`, which also exits the daemon when a connection closes
+(`Session.exitsOnClose`). The headline that a session stops exactly as asked rejects it. -/
+@[expose]
+def exitsOnClose {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.exitsOnClose M.step }
+
+/-- A wrong machine: `M`, which also resizes the pty at each resize a read holds, decoding the
+read itself through `feed`, whoever sent it (`Session.watcherSizes`). The headline that a
+connection that cannot write asks only effects addressed to it rejects it. -/
+@[expose]
+def watcherSizes {V Plan : Type} (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (M : Machine V Plan) : Machine V Plan := { M with step := Session.watcherSizes feed M.step }
+
+/-- A wrong machine: `M`, whose state a client's bytes, an attach among them, then rewrite into a
+boot from its terminal with the fields the process `P` gives a session that `"attach"` started
+(`Session.rewritten`), as a daemon that took its latest client for the session's starter would.
+The headline that a session's fields come from their owners rejects it. -/
+@[expose]
+def rewritten {V Plan : Type} (P : Process) (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := Session.rewritten (fun s => M.boot (M.terminal s) (P.started "attach") []) M.step }
+
+/-- A wrong machine: `M`, which at every event boots afresh from its terminal, with no fields and
+no metadata, and asks nothing. The headline that a session's fields come from their owners
+rejects it. -/
+@[expose]
+def resets {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := fun s _ => (M.boot (M.terminal s) [] [], []) }
+
+/-- A wrong machine: `M`, which at every event boots afresh from the terminal `vt`, with no fields
+and no metadata, and asks nothing. The headline that a session's fields come from their owners
+rejects it. -/
+@[expose]
+def reboots {V Plan : Type} (vt : V) (M : Machine V Plan) : Machine V Plan :=
+  { M with step := fun _ _ => (M.boot vt [] [], []) }
+
+/-- A wrong machine: `M`, which takes every event for a bell its program rang. The headline that a
+session's fields come from their owners rejects it. -/
+@[expose]
+def rings {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := fun s _ => M.step s (.ptyOut [0x07]) }
+
+/-- A wrong machine: `M`, which at every event keeps its state and sends connection 0 an output
+frame a byte longer than a frame holds. The headline about what linger bounds rejects it. -/
+@[expose]
+def oversends {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := fun s _ => (s, [.send 0 (.output (List.replicate (Wire.maxPayload + 1) 0))]) }
+
+/-- A wrong machine: `M`, which at every event keeps its state and resizes the pty twice. The
+headline about what linger bounds rejects it. -/
+@[expose]
+def resizesTwice {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := fun s _ => (s, [.resizePty 1 1, .resizePty 1 1]) }
+
+/-- A wrong machine: `M`, which reads each connection whose terminal has no size as a watcher's
+(`Session.watchesUnsized`). The headline that a connection's messages alone give it its rights
+rejects it. -/
+@[expose]
+def watchesUnsized {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with client? := Session.watchesUnsized M.client? }
+
+/-- A wrong machine: `M`, which loads whatever a handoff's bytes decode to, without validating the
+state (`decode`). The headline that an ending is told as the protocol says rejects it. -/
+@[expose]
+def unvalidated {V Plan : Type} (M : Machine V Plan) : Machine V Plan := { M with load := M.decode }
+
+/-- A wrong machine: `M`, whose `info` answer lists no field. The headlines that a session's
+fields come from their owners and that every format linger writes reads back reject it. -/
+@[expose]
+def unreported {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with infoFields := fun _ => [] }
+
+/-- A wrong machine: `M`, whose `info` answer lists only a title that counts its connections. The
+headline that a session's fields come from their owners rejects it. -/
+@[expose]
+def counted {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with infoFields := fun s => [("title", toString (M.roster s).length)] }
+
+/-- A wrong machine: `M`, whose program works while it wrote within the last three seconds, as its
+`info` answer's `idle` says (`Seen.windowed`). The headlines that a session's fields come from
+their owners and that a view changes only on an event that changes its meaning reject it. -/
+@[expose]
+def windowed {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with status := Seen.windowed M.infoFields M.status }
+
+/-- A wrong machine: `M`, which reads an error its program declared as progress under way
+(`Seen.errorWorks`). The headline that a session's fields come from their owners rejects it. -/
+@[expose]
+def errorWorks {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with status := Seen.errorWorks M.status }
+
+/-- A wrong machine: `M`, which reads a pause its program declared as progress under way
+(`Seen.pauseWorks`). The headline that a session's fields come from their owners rejects it. -/
+@[expose]
+def pauseWorks {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with status := Seen.pauseWorks M.status }
+
+/-- A wrong machine: `M`, for which any output since the last look is unseen, as its `info`
+answer's `behind` says (`Seen.anyOutput`). The headline that a session's fields come from their
+owners rejects it. -/
+@[expose]
+def anyOutput {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with status := Seen.anyOutput M.infoFields M.status }
+
+/-- A wrong machine: `M`, whose record of a session saved by signal 15 says that its program ended
+in a way linger did not see. The headline that every command answers truly rejects it. -/
+@[expose]
+def savedUnknown {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    endingFields := fun e => M.endingFields (if e = .saved 15 then .program .unknown else e) }
+
+/-- A wrong machine: `M`, whose record of a program's outcome holds no field. The headline that
+every command answers truly rejects it. -/
+@[expose]
+def silent {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with outcomeFields := fun _ => [] }
+
+/-- A wrong machine: `M`, every state of which holds one connection more than a session admits. The
+headline about what linger bounds rejects it. -/
+@[expose]
+def crowded {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with roster := fun _ => List.replicate (maxClients + 1) ({ id := 0 } : Client) }
+
+/-- A wrong machine: `M`, every state of which holds one record field more than a session keeps,
+but one whose terminal is 80 columns wide (`cols`), which holds none. The headline about what
+linger bounds rejects it. -/
+@[expose]
+def overfull {V Plan : Type} (cols : V → Nat) (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    fieldList := fun s =>
+      if cols (M.terminal s) = 80 then [] else List.replicate (maxFields + 1) ("", "") }
+
+/-- A wrong machine: `M`, every state of which asks for a tick at once. The headline about what
+linger bounds rejects it. -/
+@[expose]
+def polls {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with wake := fun _ => some 0 }
+
+/-- A wrong machine: `M`, no state of which asks for a tick. The headline that a crash costs only
+what came after the last save rejects it. -/
+@[expose]
+def neverWakes {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with wake := fun _ => none }
+
+/-- A wrong machine: `M`, whose handoff of a state is that of a boot from its terminal and its
+record fields alone. The headline that an upgrade carries the session over rejects it. -/
+@[expose]
+def rebuilt {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with save := fun s w => M.save (M.boot (M.terminal s) (M.fieldList s) []) w }
+
+/-- A wrong machine: `M`, which decodes a handoff of any format as one of this version's. The
+headline that every format linger writes reads back rejects it. -/
+@[expose]
+def unversioned {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    decode := fun bytes =>
+      M.decode
+        (Handoff.header Handoff.version ++ bytes.drop (Handoff.header Handoff.version).length) }
+
+/-- A wrong machine: `M`, whose every boot starts from the terminal `vt`, a resume's among them.
+The headline that a resume restores the session rejects it. -/
+@[expose]
+def bootsBlank {V Plan : Type} (vt : V) (M : Machine V Plan) : Machine V Plan :=
+  { M with bootVt := fun _ => vt }
+
+/-- A wrong machine: `M`, whose `info` answer carries an escape. The headline that what linger
+writes to a terminal is clean text rejects it. -/
+@[expose]
+def escapedInfo {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with infoText := fun _ => [0x1B] }
+
+end Machine
+
+/-- **The screen is the program's output** (`ScreenIsOutput`), of a session machine `M`: its
+screen is its terminal and its scanner its `scan`. -/
+@[expose, reducible]
+def ScreenIsOutput.of {V Plan : Type} (M : Machine V Plan) (feed : V → List UInt8 → V)
+    (resize : V → Nat → Nat → V)
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V) : Prop :=
+  ScreenIsOutput M.boot M.load M.step M.terminal M.scan feed resize mediate
+
+/-- **The program hears exactly its input, its focus reports and its answers** (`HearsExactly`),
+of a session machine `M`: its connections, its screen, which is its terminal, and its scanner. -/
+@[expose, reducible]
+def HearsExactly.of {V Plan : Type} (M : Machine V Plan) (modes : V → Terminal.Vt.Modes)
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
+    (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) : Prop :=
+  HearsExactly M.boot M.load M.step M.client? M.roster M.terminal M.scan modes mediate feed
+
+/-- **Clients see the screen** (`ClientsSeeScreen`), of a session machine `M`: its connections, its
+screen, which is its terminal, and its scanner. -/
+@[expose, reducible]
+def ClientsSeeScreen.of {V Plan : Type} (M : Machine V Plan) (cols rows : V → Nat)
+    (resize : V → Nat → Nat → V)
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
+    (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan)
+    (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) : Prop :=
+  ClientsSeeScreen M.boot M.load M.step M.client? M.roster M.terminal M.scan cols rows resize
+    mediate finish start feed
+
+/-- **Every format linger writes reads back to what it wrote, and names its version**
+(`FormatsRoundTrip`), of a session machine `M`: the fields its `info` answer lists and how it
+writes and reads a handoff. -/
+@[expose, reducible]
+def FormatsRoundTrip.of {V Plan : Type} (codec : Wire.Codec) (M : Machine V Plan)
+    (store : Checkpoint.Store V) (init : Nat → Nat → V) (vtFeed : V → List UInt8 → V)
+    (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
+    (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
+  FormatsRoundTrip codec M.boot M.load M.step M.infoFields M.encode M.decode store init vtFeed
+    resize quiesce decodable afterSave
+
+end Linger.Session

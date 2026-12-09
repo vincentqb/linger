@@ -8,6 +8,8 @@ public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Driver
 public import Linger.Session.CoreCode.Handoff
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreCode.Machine
+public import Linger.App.CoreSpec.Session
 public import Linger.Session.WorldSpec
 public import Os.WorldSpec
 public import Terminal.CoreCode.Replay
@@ -79,23 +81,21 @@ open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem ending_protocol (o : Origin Vt.Vt) (pre : List Event) (ev : Event) :
     ((ev.ends true).isSome = true →
-        (Session.reach State.boot Handoff.load Session.step o pre).map
-              (fun s => (Session.step s ev).2) =
-            (Session.reach State.boot Handoff.load Session.step o pre).map
-              (fun s => Ending.effects ev s.roster ((Session.step s ev).2.filter Effect.isOutput)) ∧
-          (Session.reach State.boot Handoff.load Session.step o (pre ++ [ev])).map State.terminal =
-            (Session.reach State.boot Handoff.load Session.step o pre).map State.terminal) ∧
+        (Session.impl.reach o pre).map (fun s => (Session.impl.step s ev).2) =
+            (Session.impl.reach o pre).map
+              (fun s =>
+                Ending.effects ev (Session.impl.roster s)
+                  ((Session.impl.step s ev).2.filter Effect.isOutput)) ∧
+          (Session.impl.reach o (pre ++ [ev])).map Session.impl.terminal =
+            (Session.impl.reach o pre).map Session.impl.terminal) ∧
       ((ev.ends true).isNone = true →
-        (Session.reach State.boot Handoff.load Session.step o pre).all
-              (fun s => (Session.step s ev).2.all (!·.final)) =
-            true ∧
+        (Session.impl.reach o pre).all (fun s => (Session.impl.step s ev).2.all (!·.final)) = true ∧
           ((∀ e ∈ pre, (e.ends true).isNone) →
-            (Session.reach State.boot Handoff.load Session.step o pre).all
-                (fun s => (Session.step s ev).2.all (!·.tells)) =
+            (Session.impl.reach o pre).all (fun s => (Session.impl.step s ev).2.all (!·.tells)) =
               true)) :=
   Session.ending_protocol_holds Handoff.load (fun _ _ _ h => Handoff.load_unended h) o pre ev
 
-theorem ending_protocol_rejects_recorded :
+private theorem ending_protocol_rejects_recorded_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
             (Session.reach State.boot Handoff.load (Session.recordsAlways Session.step) o pre).map
@@ -125,7 +125,11 @@ theorem ending_protocol_rejects_recorded :
   have untouched := ((h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0)).2 rfl).1
   simp [Session.reach_boot, Session.trace, Session.recordsAlways, Effect.final] at untouched
 
-theorem ending_protocol_rejects_told :
+theorem ending_protocol_rejects_recorded :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.recordsAlways Session.impl).reach o pre).map (fun s => ((Session.Machine.recordsAlways Session.impl).step s ev).2) = ((Session.Machine.recordsAlways Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.recordsAlways Session.impl).roster s) (((Session.Machine.recordsAlways Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.recordsAlways Session.impl).reach o (pre ++ [ev])).map (Session.Machine.recordsAlways Session.impl).terminal = ((Session.Machine.recordsAlways Session.impl).reach o pre).map (Session.Machine.recordsAlways Session.impl).terminal) ∧ ((ev.ends true).isNone = true → ((Session.Machine.recordsAlways Session.impl).reach o pre).all (fun s => ((Session.Machine.recordsAlways Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.recordsAlways Session.impl).reach o pre).all (fun s => ((Session.Machine.recordsAlways Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+  ending_protocol_rejects_recorded_parts
+
+private theorem ending_protocol_rejects_told_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
             (Session.reach State.boot Handoff.load (Session.tellsAlways Session.step) o pre).map
@@ -152,7 +156,11 @@ theorem ending_protocol_rejects_told :
   have silent := ((h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0)).2 rfl).2 (by simp)
   simp [Session.reach_boot, Session.trace, Session.tellsAlways, Effect.tells] at silent
 
-theorem ending_protocol_rejects_dropped :
+theorem ending_protocol_rejects_told :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.tellsAlways Session.impl).reach o pre).map (fun s => ((Session.Machine.tellsAlways Session.impl).step s ev).2) = ((Session.Machine.tellsAlways Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.tellsAlways Session.impl).roster s) (((Session.Machine.tellsAlways Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.tellsAlways Session.impl).reach o (pre ++ [ev])).map (Session.Machine.tellsAlways Session.impl).terminal = ((Session.Machine.tellsAlways Session.impl).reach o pre).map (Session.Machine.tellsAlways Session.impl).terminal) ∧ ((ev.ends true).isNone = true → ((Session.Machine.tellsAlways Session.impl).reach o pre).all (fun s => ((Session.Machine.tellsAlways Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.tellsAlways Session.impl).reach o pre).all (fun s => ((Session.Machine.tellsAlways Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+  ending_protocol_rejects_told_parts
+
+private theorem ending_protocol_rejects_dropped_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
             (Session.reach State.boot Handoff.load
@@ -189,7 +197,11 @@ theorem ending_protocol_rejects_dropped :
   have kept := congrArg (Effect.finalScreen ∈ ·) effects
   simp [Session.without, Effect.isFinalScreen, Ending.effects, Event.ends, Event.stopsAt] at kept
 
-theorem ending_protocol_rejects_unstopped :
+theorem ending_protocol_rejects_dropped :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map (fun s => ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2) = ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.without Effect.isFinalScreen Session.impl).roster s) (((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o (pre ++ [ev])).map (Session.Machine.without Effect.isFinalScreen Session.impl).terminal = ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map (Session.Machine.without Effect.isFinalScreen Session.impl).terminal) ∧ ((ev.ends true).isNone = true → ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+  ending_protocol_rejects_dropped_parts
+
+private theorem ending_protocol_rejects_unstopped_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
             (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step) o
@@ -223,7 +235,11 @@ theorem ending_protocol_rejects_unstopped :
   have stopped := congrArg (Effect.stopProgram ∈ ·) effects
   simp [Session.without, Effect.stops, Ending.effects, Event.ends, Event.stopsAt] at stopped
 
-theorem ending_protocol_rejects_unsaved :
+theorem ending_protocol_rejects_unstopped :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.without Effect.stops Session.impl).reach o pre).map (fun s => ((Session.Machine.without Effect.stops Session.impl).step s ev).2) = ((Session.Machine.without Effect.stops Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.without Effect.stops Session.impl).roster s) (((Session.Machine.without Effect.stops Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.without Effect.stops Session.impl).reach o (pre ++ [ev])).map (Session.Machine.without Effect.stops Session.impl).terminal = ((Session.Machine.without Effect.stops Session.impl).reach o pre).map (Session.Machine.without Effect.stops Session.impl).terminal) ∧ ((ev.ends true).isNone = true → ((Session.Machine.without Effect.stops Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.stops Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.without Effect.stops Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.stops Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+  ending_protocol_rejects_unstopped_parts
+
+private theorem ending_protocol_rejects_unsaved_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
             (Session.reach State.boot Handoff.load (Session.without Effect.saves Session.step) o
@@ -256,7 +272,11 @@ theorem ending_protocol_rejects_unsaved :
   have saved := congrArg (Effect.checkpoint ∈ ·) effects
   simp [Session.without, Effect.saves, Ending.effects, Event.ends, Event.stopsAt] at saved
 
-theorem ending_protocol_rejects_silent :
+theorem ending_protocol_rejects_unsaved :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.without Effect.saves Session.impl).reach o pre).map (fun s => ((Session.Machine.without Effect.saves Session.impl).step s ev).2) = ((Session.Machine.without Effect.saves Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.without Effect.saves Session.impl).roster s) (((Session.Machine.without Effect.saves Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.without Effect.saves Session.impl).reach o (pre ++ [ev])).map (Session.Machine.without Effect.saves Session.impl).terminal = ((Session.Machine.without Effect.saves Session.impl).reach o pre).map (Session.Machine.without Effect.saves Session.impl).terminal) ∧ ((ev.ends true).isNone = true → ((Session.Machine.without Effect.saves Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.saves Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.without Effect.saves Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.saves Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+  ending_protocol_rejects_unsaved_parts
+
+private theorem ending_protocol_rejects_silent_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
             (Session.reach State.boot Handoff.load (Session.without Effect.tells Session.step) o
@@ -312,7 +332,11 @@ theorem ending_protocol_rejects_silent :
           ⟨_, List.mem_filter.mpr ⟨attached, rfl⟩, List.mem_map.mpr ⟨_, List.mem_cons_self, rfl⟩⟩
   simp [Session.without, Effect.tells] at told
 
-theorem ending_protocol_rejects_hung_up :
+theorem ending_protocol_rejects_silent :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.without Effect.tells Session.impl).reach o pre).map (fun s => ((Session.Machine.without Effect.tells Session.impl).step s ev).2) = ((Session.Machine.without Effect.tells Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.without Effect.tells Session.impl).roster s) (((Session.Machine.without Effect.tells Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.without Effect.tells Session.impl).reach o (pre ++ [ev])).map (Session.Machine.without Effect.tells Session.impl).terminal = ((Session.Machine.without Effect.tells Session.impl).reach o pre).map (Session.Machine.without Effect.tells Session.impl).terminal) ∧ ((ev.ends true).isNone = true → ((Session.Machine.without Effect.tells Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.tells Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.without Effect.tells Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.tells Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+  ending_protocol_rejects_silent_parts
+
+private theorem ending_protocol_rejects_hung_up_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
             (Session.reach State.boot Handoff.load (Session.closesFirst Session.step) o pre).map
@@ -373,7 +397,11 @@ theorem ending_protocol_rejects_hung_up :
     obtain ⟨rfl, -⟩ := List.cons.inj effects
     simp [Effect.closes] at closes
 
-theorem ending_protocol_rejects_unvalidated :
+theorem ending_protocol_rejects_hung_up :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.closesFirst Session.impl).reach o pre).map (fun s => ((Session.Machine.closesFirst Session.impl).step s ev).2) = ((Session.Machine.closesFirst Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.closesFirst Session.impl).roster s) (((Session.Machine.closesFirst Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.closesFirst Session.impl).reach o (pre ++ [ev])).map (Session.Machine.closesFirst Session.impl).terminal = ((Session.Machine.closesFirst Session.impl).reach o pre).map (Session.Machine.closesFirst Session.impl).terminal) ∧ ((ev.ends true).isNone = true → ((Session.Machine.closesFirst Session.impl).reach o pre).all (fun s => ((Session.Machine.closesFirst Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.closesFirst Session.impl).reach o pre).all (fun s => ((Session.Machine.closesFirst Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+  ending_protocol_rejects_hung_up_parts
+
+private theorem ending_protocol_rejects_unvalidated_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
             (Session.reach State.boot Handoff.decode Session.step o pre).map
@@ -404,44 +432,19 @@ theorem ending_protocol_rejects_unvalidated :
   have no := List.all_eq_true.mp silent e mem
   simp [yes] at no
 
+theorem ending_protocol_rejects_unvalidated :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.unvalidated Session.impl).reach o pre).map (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2) = ((Session.Machine.unvalidated Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.unvalidated Session.impl).roster s) (((Session.Machine.unvalidated Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.unvalidated Session.impl).reach o (pre ++ [ev])).map (Session.Machine.unvalidated Session.impl).terminal = ((Session.Machine.unvalidated Session.impl).reach o pre).map (Session.Machine.unvalidated Session.impl).terminal) ∧ ((ev.ends true).isNone = true → ((Session.Machine.unvalidated Session.impl).reach o pre).all (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.unvalidated Session.impl).reach o pre).all (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+  ending_protocol_rejects_unvalidated_parts
+
 theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat)
     (chunk : List UInt8) (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone)
     (member reaches : Nat → Nat → Bool) (group : Os.Signal.Group member reaches) (program : Nat)
     (alive : List Nat) (members : alive.all (member program) = true) :
-    (Session.reach State.boot Handoff.load Session.step o pre).all
-          (fun s =>
-            !((Session.step s ev).2.any Effect.stops) ||
-              ((ev.ends true).isSome || ev.kills Session.wire.feed s.client?)) =
-        true ∧
-      (Session.reach State.boot Handoff.load Session.step o pre).all
-          (fun s =>
-            (!((Session.step s ev).2.any Effect.saves) ||
-                (ev.isTick || ev.leaves Session.wire.feed s.client? || (ev.ends true).isSome)) &&
-              (!((Session.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
-        true ∧
-      (Session.reach State.boot Handoff.load Session.step o pre).all
-          (fun s =>
-            Kill.heeded Session.wire.feed (s.client? id) id chunk
-              (Session.step s (.bytes id chunk)).2) =
-        true ∧
-      (Session.reach State.boot Handoff.load Session.step o (pre ++ [.bytes id chunk])).map
-          State.terminal =
-        (Session.reach State.boot Handoff.load Session.step o pre).map
-          (fun s =>
-            bif (s.client? id).any (Kill.first Session.wire.feed · chunk) then s.terminal
-            else (Session.step s (.bytes id chunk)).1.terminal) ∧
-      (Session.reach State.boot Handoff.load Session.step o pre).all
-          (fun s => (Session.step s (.closed id)).2.all Effect.closeOnly) =
-        true ∧
-      (Session.reach State.boot Handoff.load Session.step o (pre ++ [.closed id])).map
-          State.terminal =
-        (Session.reach State.boot Handoff.load Session.step o pre).map State.terminal ∧
-      (Session.process.ending.head?.map (·.signal)) = some 1 ∧
-      Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] :=
+    (Session.impl.reach o pre).all (fun s => !((Session.impl.step s ev).2.any Effect.stops) || ((ev.ends true).isSome || ev.kills Session.wire.feed (Session.impl.client? s))) = true ∧ (Session.impl.reach o pre).all (fun s => (!((Session.impl.step s ev).2.any Effect.saves) || (ev.isTick || ev.leaves Session.wire.feed (Session.impl.client? s) || (ev.ends true).isSome)) && (!((Session.impl.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) = true ∧ (Session.impl.reach o pre).all (fun s => Kill.heeded Session.wire.feed (Session.impl.client? s id) id chunk (Session.impl.step s (.bytes id chunk)).2) = true ∧ (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.terminal = (Session.impl.reach o pre).map (fun s => bif (Session.impl.client? s id).any (Kill.first Session.wire.feed · chunk) then Session.impl.terminal s else Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1) ∧ (Session.impl.reach o pre).all (fun s => (Session.impl.step s (.closed id)).2.all Effect.closeOnly) = true ∧ (Session.impl.reach o (pre ++ [.closed id])).map Session.impl.terminal = (Session.impl.reach o pre).map Session.impl.terminal ∧ (Session.process.ending.head?.map (·.signal)) = some 1 ∧ Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] :=
   Session.stops_exactly_holds Handoff.load (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.2.1)
     o pre ev id chunk gone ends member reaches group program alive members
 
-theorem stops_exactly_rejects_exits :
+private theorem stops_exactly_rejects_exits_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
         (gone : UInt32 → Nat → Nat → Bool),
         Signal.Ends gone →
@@ -510,7 +513,11 @@ theorem stops_exactly_rejects_exits :
   simp [Session.killExits, stops, joined, Kill.heeded, Kill.chunk, Kill.reached, Effect.stops,
     Kill.ends, Session.feed_encode_fresh .kill (by simp [Wire.Msg.Fits])] at heeded
 
-theorem stops_exactly_rejects_closed :
+theorem stops_exactly_rejects_exits :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8) (gone : UInt32 → Nat → Nat → Bool), Signal.Ends gone → ∀ (member reaches : Nat → Nat → Bool), Os.Signal.Group member reaches → ∀ (program : Nat) (alive : List Nat), alive.all (member program) = true → ((Session.Machine.killExits Session.impl).reach o pre).all (fun s => !(((Session.Machine.killExits Session.impl).step s ev).2.any Effect.stops) || ((ev.ends true).isSome || ev.kills Session.wire.feed ((Session.Machine.killExits Session.impl).client? s))) = true ∧ ((Session.Machine.killExits Session.impl).reach o pre).all (fun s => (!(((Session.Machine.killExits Session.impl).step s ev).2.any Effect.saves) || (ev.isTick || ev.leaves Session.wire.feed ((Session.Machine.killExits Session.impl).client? s) || (ev.ends true).isSome)) && (!(((Session.Machine.killExits Session.impl).step s ev).2.any Effect.drops) || (ev.ends true).isSome)) = true ∧ ((Session.Machine.killExits Session.impl).reach o pre).all (fun s => Kill.heeded Session.wire.feed ((Session.Machine.killExits Session.impl).client? s id) id chunk ((Session.Machine.killExits Session.impl).step s (.bytes id chunk)).2) = true ∧ ((Session.Machine.killExits Session.impl).reach o (pre ++ [.bytes id chunk])).map (Session.Machine.killExits Session.impl).terminal = ((Session.Machine.killExits Session.impl).reach o pre).map (fun s => bif ((Session.Machine.killExits Session.impl).client? s id).any (Kill.first Session.wire.feed · chunk) then (Session.Machine.killExits Session.impl).terminal s else (Session.Machine.killExits Session.impl).terminal ((Session.Machine.killExits Session.impl).step s (.bytes id chunk)).1) ∧ ((Session.Machine.killExits Session.impl).reach o pre).all (fun s => ((Session.Machine.killExits Session.impl).step s (.closed id)).2.all Effect.closeOnly) = true ∧ ((Session.Machine.killExits Session.impl).reach o (pre ++ [.closed id])).map (Session.Machine.killExits Session.impl).terminal = ((Session.Machine.killExits Session.impl).reach o pre).map (Session.Machine.killExits Session.impl).terminal ∧ (Session.process.ending.head?.map (·.signal)) = some 1 ∧ Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] :=
+  stops_exactly_rejects_exits_parts
+
+private theorem stops_exactly_rejects_closed_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
         (gone : UInt32 → Nat → Nat → Bool),
         Signal.Ends gone →
@@ -572,7 +579,11 @@ theorem stops_exactly_rejects_closed :
   simp [Session.reach_boot, Session.trace, Session.stopsOnClose, Effect.stops, Event.ends,
     Event.kills] at stops
 
-theorem stops_exactly_rejects_exits_on_close :
+theorem stops_exactly_rejects_closed :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8) (gone : UInt32 → Nat → Nat → Bool), Signal.Ends gone → ∀ (member reaches : Nat → Nat → Bool), Os.Signal.Group member reaches → ∀ (program : Nat) (alive : List Nat), alive.all (member program) = true → ((Session.Machine.stopsOnClose Session.impl).reach o pre).all (fun s => !(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any Effect.stops) || ((ev.ends true).isSome || ev.kills Session.wire.feed ((Session.Machine.stopsOnClose Session.impl).client? s))) = true ∧ ((Session.Machine.stopsOnClose Session.impl).reach o pre).all (fun s => (!(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any Effect.saves) || (ev.isTick || ev.leaves Session.wire.feed ((Session.Machine.stopsOnClose Session.impl).client? s) || (ev.ends true).isSome)) && (!(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any Effect.drops) || (ev.ends true).isSome)) = true ∧ ((Session.Machine.stopsOnClose Session.impl).reach o pre).all (fun s => Kill.heeded Session.wire.feed ((Session.Machine.stopsOnClose Session.impl).client? s id) id chunk ((Session.Machine.stopsOnClose Session.impl).step s (.bytes id chunk)).2) = true ∧ ((Session.Machine.stopsOnClose Session.impl).reach o (pre ++ [.bytes id chunk])).map (Session.Machine.stopsOnClose Session.impl).terminal = ((Session.Machine.stopsOnClose Session.impl).reach o pre).map (fun s => bif ((Session.Machine.stopsOnClose Session.impl).client? s id).any (Kill.first Session.wire.feed · chunk) then (Session.Machine.stopsOnClose Session.impl).terminal s else (Session.Machine.stopsOnClose Session.impl).terminal ((Session.Machine.stopsOnClose Session.impl).step s (.bytes id chunk)).1) ∧ ((Session.Machine.stopsOnClose Session.impl).reach o pre).all (fun s => ((Session.Machine.stopsOnClose Session.impl).step s (.closed id)).2.all Effect.closeOnly) = true ∧ ((Session.Machine.stopsOnClose Session.impl).reach o (pre ++ [.closed id])).map (Session.Machine.stopsOnClose Session.impl).terminal = ((Session.Machine.stopsOnClose Session.impl).reach o pre).map (Session.Machine.stopsOnClose Session.impl).terminal ∧ (Session.process.ending.head?.map (·.signal)) = some 1 ∧ Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] :=
+  stops_exactly_rejects_closed_parts
+
+private theorem stops_exactly_rejects_exits_on_close_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
         (gone : UInt32 → Nat → Nat → Bool),
         Signal.Ends gone →
@@ -634,7 +645,11 @@ theorem stops_exactly_rejects_exits_on_close :
         (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).2.2.2.2.1
   simp [Session.reach_boot, Session.trace, Session.exitsOnClose, Effect.closeOnly] at closes
 
-theorem stops_exactly_rejects_pid :
+theorem stops_exactly_rejects_exits_on_close :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8) (gone : UInt32 → Nat → Nat → Bool), Signal.Ends gone → ∀ (member reaches : Nat → Nat → Bool), Os.Signal.Group member reaches → ∀ (program : Nat) (alive : List Nat), alive.all (member program) = true → ((Session.Machine.exitsOnClose Session.impl).reach o pre).all (fun s => !(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any Effect.stops) || ((ev.ends true).isSome || ev.kills Session.wire.feed ((Session.Machine.exitsOnClose Session.impl).client? s))) = true ∧ ((Session.Machine.exitsOnClose Session.impl).reach o pre).all (fun s => (!(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any Effect.saves) || (ev.isTick || ev.leaves Session.wire.feed ((Session.Machine.exitsOnClose Session.impl).client? s) || (ev.ends true).isSome)) && (!(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any Effect.drops) || (ev.ends true).isSome)) = true ∧ ((Session.Machine.exitsOnClose Session.impl).reach o pre).all (fun s => Kill.heeded Session.wire.feed ((Session.Machine.exitsOnClose Session.impl).client? s id) id chunk ((Session.Machine.exitsOnClose Session.impl).step s (.bytes id chunk)).2) = true ∧ ((Session.Machine.exitsOnClose Session.impl).reach o (pre ++ [.bytes id chunk])).map (Session.Machine.exitsOnClose Session.impl).terminal = ((Session.Machine.exitsOnClose Session.impl).reach o pre).map (fun s => bif ((Session.Machine.exitsOnClose Session.impl).client? s id).any (Kill.first Session.wire.feed · chunk) then (Session.Machine.exitsOnClose Session.impl).terminal s else (Session.Machine.exitsOnClose Session.impl).terminal ((Session.Machine.exitsOnClose Session.impl).step s (.bytes id chunk)).1) ∧ ((Session.Machine.exitsOnClose Session.impl).reach o pre).all (fun s => ((Session.Machine.exitsOnClose Session.impl).step s (.closed id)).2.all Effect.closeOnly) = true ∧ ((Session.Machine.exitsOnClose Session.impl).reach o (pre ++ [.closed id])).map (Session.Machine.exitsOnClose Session.impl).terminal = ((Session.Machine.exitsOnClose Session.impl).reach o pre).map (Session.Machine.exitsOnClose Session.impl).terminal ∧ (Session.process.ending.head?.map (·.signal)) = some 1 ∧ Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] :=
+  stops_exactly_rejects_exits_on_close_parts
+
+private theorem stops_exactly_rejects_pid_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
         (gone : UInt32 → Nat → Nat → Bool),
         Signal.Ends gone →
@@ -687,12 +702,15 @@ theorem stops_exactly_rejects_pid :
     (h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0) 0 [] _ ends _ _ group 0 [1] rfl).2.2.2.2.2.2.2
   exact absurd survives (by decide)
 
-theorem answers_true (afterSave : List UInt8 → Option (List UInt8))
-    (kept : Record.Kept afterSave) :
-    App.AnswersTrue Session.store Import.impl App.client Session.process Session.outcomeFields Session.endingFields afterSave :=
+theorem stops_exactly_rejects_pid :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8) (gone : UInt32 → Nat → Nat → Bool), Signal.Ends gone → ∀ (member reaches : Nat → Nat → Bool), Os.Signal.Group member reaches → ∀ (program : Nat) (alive : List Nat), alive.all (member program) = true → (Session.impl.reach o pre).all (fun s => !((Session.impl.step s ev).2.any Effect.stops) || ((ev.ends true).isSome || ev.kills Session.wire.feed (Session.impl.client? s))) = true ∧ (Session.impl.reach o pre).all (fun s => (!((Session.impl.step s ev).2.any Effect.saves) || (ev.isTick || ev.leaves Session.wire.feed (Session.impl.client? s) || (ev.ends true).isSome)) && (!((Session.impl.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) = true ∧ (Session.impl.reach o pre).all (fun s => Kill.heeded Session.wire.feed (Session.impl.client? s id) id chunk (Session.impl.step s (.bytes id chunk)).2) = true ∧ (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.terminal = (Session.impl.reach o pre).map (fun s => bif (Session.impl.client? s id).any (Kill.first Session.wire.feed · chunk) then Session.impl.terminal s else Session.impl.terminal (Session.impl.step s (.bytes id chunk)).1) ∧ (Session.impl.reach o pre).all (fun s => (Session.impl.step s (.closed id)).2.all Effect.closeOnly) = true ∧ (Session.impl.reach o (pre ++ [.closed id])).map Session.impl.terminal = (Session.impl.reach o pre).map Session.impl.terminal ∧ ((Process.pidOnly Session.process).ending.head?.map (·.signal)) = some 1 ∧ (Process.pidOnly Session.process).ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] :=
+  stops_exactly_rejects_pid_parts
+
+theorem answers_true (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave) :
+    App.AnswersTrue.of Session.store Import.impl App.client Session.process Session.impl afterSave :=
   App.answers_true_holds afterSave kept
 
-theorem answers_true_rejects_hangup :
+private theorem answers_true_rejects_hangup_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue Session.store (Import.Importer.hangsUp Import.impl) App.client Session.process Session.outcomeFields Session.endingFields afterSave := by
@@ -703,7 +721,11 @@ theorem answers_true_rejects_hangup :
   rw [store_readRecord, store_writeRecord, Record.answer_ended] at read
   cases read
 
-theorem answers_true_rejects_resume :
+theorem answers_true_rejects_hangup :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store (Import.Importer.hangsUp Import.impl) App.client Session.process Session.impl afterSave :=
+  answers_true_rejects_hangup_parts
+
+private theorem answers_true_rejects_resume_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.alwaysResumes App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
@@ -712,7 +734,11 @@ theorem answers_true_rejects_resume :
   have shown := ((h some (fun _ => rfl)).2.1 false .unknown 0 none).1
   simp [App.Client.alwaysResumes] at shown
 
-theorem answers_true_rejects_unknown :
+theorem answers_true_rejects_resume :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.alwaysResumes App.client) Session.process Session.impl afterSave :=
+  answers_true_rejects_resume_parts
+
+private theorem answers_true_rejects_unknown_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue (Checkpoint.Store.unknowing Session.store) Import.impl App.client Session.process Session.outcomeFields Session.endingFields afterSave := by
@@ -720,7 +746,11 @@ theorem answers_true_rejects_unknown :
   -- a reader that reads every record as an ending linger did not see, a dismissal's too
   exact absurd ((h some (fun _ => rfl)).1 none none 0).1 (by simp [Checkpoint.Store.unknowing])
 
-theorem answers_true_rejects_running :
+theorem answers_true_rejects_unknown :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of (Checkpoint.Store.unknowing Session.store) Import.impl App.client Session.process Session.impl afterSave :=
+  answers_true_rejects_unknown_parts
+
+private theorem answers_true_rejects_running_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client Session.process Session.outcomeFields Session.endingFields afterSave := by
@@ -729,7 +759,11 @@ theorem answers_true_rejects_running :
   have read := ((h some (fun _ => rfl)).1 none none 0).1
   simp [Checkpoint.Store.alwaysRunning, Record.answer_running] at read
 
-theorem answers_true_rejects_failed :
+theorem answers_true_rejects_running :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client Session.process Session.impl afterSave :=
+  answers_true_rejects_running_parts
+
+private theorem answers_true_rejects_failed_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.waitFails App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
@@ -738,7 +772,11 @@ theorem answers_true_rejects_failed :
   have told := ((h some (fun _ => rfl)).2.2.1 none none 0 (.program (.exited 0))).1
   simp [App.Client.waitFails] at told
 
-theorem answers_true_rejects_drain :
+theorem answers_true_rejects_failed :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.waitFails App.client) Session.process Session.impl afterSave :=
+  answers_true_rejects_failed_parts
+
+private theorem answers_true_rejects_drain_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.drainOnly App.client Session.process.drainTimeoutMs) Session.process Session.outcomeFields Session.endingFields afterSave := by
@@ -747,7 +785,11 @@ theorem answers_true_rejects_drain :
   have k := (h some (fun _ => rfl)).2.2.2.1 none (some 0) Session.process.drainTimeoutMs .held
   exact k.2.2 rfl 0 rfl (by decide) (k.1.mpr (.inr (.inr ⟨rfl, 0, rfl, by simp [App.Client.drainOnly]⟩)))
 
-theorem answers_true_rejects_lock :
+theorem answers_true_rejects_drain :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.drainOnly App.client Session.process.drainTimeoutMs) Session.process Session.impl afterSave :=
+  answers_true_rejects_drain_parts
+
+private theorem answers_true_rejects_lock_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.byLock App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
@@ -757,7 +799,11 @@ theorem answers_true_rejects_lock :
   simp only [App.Client.byLock, App.client_heldNameMs] at done
   exact App.Kill.byLock_newer 0 0 done
 
-theorem answers_true_rejects_saved_unknown :
+theorem answers_true_rejects_lock :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.byLock App.client) Session.process Session.impl afterSave :=
+  answers_true_rejects_lock_parts
+
+private theorem answers_true_rejects_saved_unknown_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl App.client Session.process Session.outcomeFields (fun (e : Ending) => Session.endingFields (if e = .saved 15 then .program .unknown else e)) afterSave := by
@@ -766,7 +812,11 @@ theorem answers_true_rejects_saved_unknown :
   have same := (h some (fun _ => rfl)).2.2.2.2.2.2 (.saved 15) (.program .unknown) (by simp)
   cases same
 
-theorem answers_true_rejects_silence :
+theorem answers_true_rejects_saved_unknown :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl App.client Session.process (Session.Machine.savedUnknown Session.impl) afterSave :=
+  answers_true_rejects_saved_unknown_parts
+
+private theorem answers_true_rejects_silence_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl App.client Session.process (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields afterSave := by
@@ -775,6 +825,10 @@ theorem answers_true_rejects_silence :
   exact
     Session.outcomeFields_ne_nil (.exited 0)
       ((Session.endingFields_program _).symm.trans ((h some (fun _ => rfl)).2.2.2.2.2.1 _))
+
+theorem answers_true_rejects_silence :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl App.client Session.process (Session.Machine.silent Session.impl) afterSave :=
+  answers_true_rejects_silence_parts
 
 theorem daemon_performs_model {S Plan : Type} (step : S → Event → S × List (Effect Plan))
     {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}

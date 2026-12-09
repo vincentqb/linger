@@ -11,6 +11,7 @@ import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreSpec
 import Linger.Display.CoreCode.View
 import Linger.Session.CoreCode.Names
+import Linger.Session.CoreCode.Machine
 
 public section
 
@@ -232,8 +233,9 @@ def savedRow (record : Except IO.Error (Option (List UInt8))) :
   | .error _ => (.broken, [])
   | .ok bytes =>
     match bytes.bind Linger.Session.Record.decode with
-    | some (.ended outcome) => (.ended outcome.status.toNat, Linger.Session.outcomeFields outcome)
-    | some (.saved signal) => (.stale, Linger.Session.endingFields (.saved signal))
+    | some (.ended outcome) =>
+      (.ended outcome.status.toNat, Linger.Session.impl.outcomeFields outcome)
+    | some (.saved signal) => (.stale, Linger.Session.impl.endingFields (.saved signal))
     | _ => (.stale, [])
 
 /-- What a session's end record says its daemon saw, while that daemon holds the name, so a

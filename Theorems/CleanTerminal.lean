@@ -11,6 +11,8 @@ public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Process
 public import Linger.Session.CoreCode.Handoff
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreCode.Machine
+public import Linger.App.CoreSpec.Session
 public import Terminal.CoreCode.Render
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
@@ -84,12 +86,10 @@ namespace Linger
 open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem writes_clean :
-    App.WritesClean Display.listing App.Serve.json State.boot Handoff.load Session.step
-      Session.infoText Selector.impl Terminal.Title.ansi Terminal.Title.update
-      Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
+    App.WritesClean.of Display.listing App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
   App.writes_clean_holds
 
-theorem writes_clean_rejects_escaped_row :
+private theorem writes_clean_rejects_escaped_row_parts :
     ¬App.WritesClean (Display.Listings.escapedRow Display.listing) App.Serve.json State.boot
         Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
         Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
@@ -98,14 +98,15 @@ theorem writes_clean_rejects_escaped_row :
   have := h.1 none {} [] '\x1b' (by simp [Display.Listings.escapedRow])
   simp [Display.Printable] at this
 
+theorem writes_clean_rejects_escaped_row :
+    ¬App.WritesClean.of (Display.Listings.escapedRow Display.listing) App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
+  writes_clean_rejects_escaped_row_parts
+
 theorem writes_clean_rejects_reset :
-    ¬App.WritesClean (Display.Listings.resetting Display.listing) App.Serve.json State.boot
-        Handoff.load Session.step Session.infoText Selector.impl Terminal.Title.ansi
-        Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
-        Terminal.Render.leaveAnsi := fun h =>
+    ¬App.WritesClean.of (Display.Listings.resetting Display.listing) App.Serve.json Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
   Display.not_clean_reset (h.2.1 true none [])
 
-theorem writes_clean_rejects_raw :
+private theorem writes_clean_rejects_raw_parts :
     ¬App.WritesClean Display.listing (App.Serve.Json.raw App.Serve.json) State.boot Handoff.load
         Session.step Session.infoText Selector.impl Terminal.Title.ansi Terminal.Title.update
         Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
@@ -122,7 +123,11 @@ theorem writes_clean_rejects_raw :
       (by
         simp only [Display.Printable]; decide)
 
-theorem writes_clean_rejects_escaped_info :
+theorem writes_clean_rejects_raw :
+    ¬App.WritesClean.of Display.listing (App.Serve.Json.raw App.Serve.json) Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
+  writes_clean_rejects_raw_parts
+
+private theorem writes_clean_rejects_escaped_info_parts :
     ¬App.WritesClean Display.listing App.Serve.json State.boot Handoff.load Session.step
         (fun (_ : State) => ([0x1B] : List UInt8)) Selector.impl Terminal.Title.ansi
         Terminal.Title.update Terminal.Render.screenText Terminal.Render.history
@@ -144,6 +149,10 @@ theorem writes_clean_rejects_escaped_info :
     decide
   · rw [← Render.utf8_eq_utf8EncodeChar] at byte
     exact absurd (Render.utf8_no_ctl c printable notDel _ byte).1 (by decide)
+
+theorem writes_clean_rejects_escaped_info :
+    ¬App.WritesClean.of Display.listing App.Serve.json (Session.Machine.escapedInfo Session.impl) Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
+  writes_clean_rejects_escaped_info_parts
 
 theorem signals_standard : App.Signals.Standard App.cli Session.process Os.env :=
   App.Signals.standard_holds
