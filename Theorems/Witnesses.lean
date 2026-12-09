@@ -4,7 +4,6 @@ public import Linger.App.CoreCode.Api
 public import Linger.App.CoreCode.Entry
 public import Linger.App.CoreCode.Serve
 public import Linger.App.CoreCode.Codec
-public import Linger.Display.CoreCode.View
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Claim
@@ -253,10 +252,5 @@ theorem controls_reach_applies :
 theorem start_answer_true_applies :
     ∃ (r : Session.Start.Request),
       Session.Start.Reachable Session.Start.proceeds Session.Start.answer r := ⟨_, .init⟩
-
-theorem sort_live_above_done_applies :
-    ∃ (α : Type) (status : α → Display.Status.Status) (rows : List α) (first : List α) (rest :
-      List α), Display.View.sort status rows = first ++ rest :=
-  ⟨Bool, fun _ => ⟨.none, .working⟩, [], [], [], by simp [Display.View.sort]⟩
 
 end Linger

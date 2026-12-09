@@ -745,7 +745,7 @@ done
 # Selector and decoder proofs concern pure values. Tie each IO consumer to the
 # proved function, build attach argv with `--` before its target (names_round_trip) and retain an
 # immutable poll snapshot. A native visit queries remote hosts only when Picker.fetch, fed every
-# key and every listing it starts, says remote rows are due (fetch_follows_events): when it opens,
+# key and every listing it starts, says remote rows are due (views_stable): when it opens,
 # and at once after the refresh key, which also clears and redraws the screen: the next paint is a
 # whole frame, as after a resize. Its other listings list local rows alone and keep the last full
 # listing's remote rows (withRemote_row_local, withRemote_row_remote), and the header gives their
@@ -799,7 +799,7 @@ for tie in \
   printf '%s\n' "$picker_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
     || fail "manager lost its selection, refresh, process ownership or attach contract: $tie"
 done
-# Work follows events (fetch_follows_events): no clock decides a remote query. Whether a listing
+# Work follows events (views_stable): no clock decides a remote query. Whether a listing
 # queries remote hosts is set only where it starts and only from what Picker.fetch says of the
 # events since the chooser opened.
 [ -z "$(code_grep '(^|[^[:alnum:]_.])(full|remoteDue)[[:space:]]*:=' Linger/Selector/WorldCode.lean \

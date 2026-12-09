@@ -1429,103 +1429,6 @@ theorem chooser_explicit_rejects_short :
         Selector.Picker.matchCount (fun (_ : List String) => (1, [("a", 0)])) := by
   sorry
 
-theorem relist_keeps_rows (s : Selector.Picker.State) (resort : Bool) (ordered : List String)
-    (descriptions : List (String × String)) :
-    (Selector.Picker.relist s resort ordered descriptions).candidates =
-        (if resort then ordered
-        else
-          s.candidates.filter (fun t => ordered.contains t) ++
-            ordered.filter fun t => !s.candidates.contains t) ∧
-      (Selector.Picker.relist s resort ordered descriptions).query = s.query ∧
-      (Selector.Picker.relist s resort ordered descriptions).descriptions = descriptions := by
-  sorry
-
-@[kills relist_keeps_rows]
-theorem relist_keeps_rows_rejects_resort :
-    ¬∀ (s : Selector.Picker.State) (resort : Bool) (ordered : List String)
-        (descriptions : List (String × String)),
-        ((fun (s : Selector.Picker.State) (_ : Bool) (ordered : List String)
-                    (descriptions : List (String × String)) =>
-                  { s with
-                    candidates := ordered, descriptions := descriptions })
-                s resort ordered descriptions).candidates =
-            (if resort then ordered
-            else
-              s.candidates.filter (fun t => ordered.contains t) ++
-                ordered.filter fun t => !s.candidates.contains t) ∧
-          ((fun (s : Selector.Picker.State) (_ : Bool) (ordered : List String)
-                    (descriptions : List (String × String)) =>
-                  { s with
-                    candidates := ordered, descriptions := descriptions })
-                s resort ordered descriptions).query =
-            s.query ∧
-          ((fun (s : Selector.Picker.State) (_ : Bool) (ordered : List String)
-                    (descriptions : List (String × String)) =>
-                  { s with
-                    candidates := ordered, descriptions := descriptions })
-                s resort ordered descriptions).descriptions =
-            descriptions := by
-  sorry
-
-theorem enter_returns (s : Selector.Picker.State) (shown : List String) (focus : Option String)
-    (ordered : List String) (descriptions : List (String × String)) :
-    (Selector.Picker.enter s shown focus ordered descriptions).candidates =
-        shown.filter (fun t => ordered.contains t) ++ ordered.filter (fun t => !shown.contains t) ∧
-      (Selector.Picker.enter s shown focus ordered descriptions).query = s.query ∧
-      (∀ t,
-        focus = some t →
-          s.query = "" →
-          t ∈ ordered →
-          (Selector.Picker.enter s shown focus ordered
-                  descriptions).candidates[(Selector.Picker.enter s shown focus ordered
-                  descriptions).cursor]? =
-            some t) ∧
-      ((∀ t, focus = some t → s.query = "" → t ∉ ordered) →
-        (Selector.Picker.enter s shown focus ordered descriptions).cursor = 0) := by
-  sorry
-
-@[kills enter_returns]
-theorem enter_returns_rejects_top :
-    ¬∀ (s : Selector.Picker.State) (shown : List String) (focus : Option String)
-        (ordered : List String) (descriptions : List (String × String)),
-        ((fun (s : Selector.Picker.State) (_ : List String) (_ : Option String)
-                    (ordered : List String) (descriptions : List (String × String)) =>
-                  { s with
-                    candidates := ordered, descriptions := descriptions, cursor := 0 })
-                s shown focus ordered descriptions).candidates =
-            shown.filter (fun t => ordered.contains t) ++
-              ordered.filter (fun t => !shown.contains t) ∧
-          ((fun (s : Selector.Picker.State) (_ : List String) (_ : Option String)
-                    (ordered : List String) (descriptions : List (String × String)) =>
-                  { s with
-                    candidates := ordered, descriptions := descriptions, cursor := 0 })
-                s shown focus ordered descriptions).query =
-            s.query ∧
-          (∀ t,
-            focus = some t →
-              s.query = "" →
-              t ∈ ordered →
-              ((fun (s : Selector.Picker.State) (_ : List String) (_ : Option String)
-                          (ordered : List String) (descriptions : List (String × String)) =>
-                        { s with
-                          candidates := ordered, descriptions := descriptions, cursor := 0 })
-                      s shown focus ordered
-                      descriptions).candidates[((fun (s : Selector.Picker.State) (_ : List String)
-                          (_ : Option String) (ordered : List String)
-                          (descriptions : List (String × String)) =>
-                        { s with
-                          candidates := ordered, descriptions := descriptions, cursor := 0 })
-                      s shown focus ordered descriptions).cursor]? =
-                some t) ∧
-          ((∀ t, focus = some t → s.query = "" → t ∉ ordered) →
-            ((fun (s : Selector.Picker.State) (_ : List String) (_ : Option String)
-                      (ordered : List String) (descriptions : List (String × String)) =>
-                    { s with
-                      candidates := ordered, descriptions := descriptions, cursor := 0 })
-                  s shown focus ordered descriptions).cursor =
-              0) := by
-  sorry
-
 theorem route_exact (args : List String) : App.Entry.route args = App.Entry.Route.of args := by
   sorry
 
@@ -3755,118 +3658,6 @@ theorem table_controls_rejects_late_parser :
         (Serve.Table.Peer.lateParser App.Serve.Table.Peer.step) := by
   sorry
 
-theorem picker_repaints_changes (sa sb : Selector.Picker.State) (na nb : Selector.Picker.Snapshot)
-    (fa fb : String → Status.Status) (la ca ta lb cb tb : Bool) (aa ab : Option Nat) (v : Vt.Vt)
-    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
-    (between : v.atBoundary = true) (replacing : v.getModes.insert = false)
-    (wraps : v.getModes.wrap = true) (absolute : v.getModes.origin = false)
-    (top : (Vt.stick v).top = 0) (bottom : (Vt.stick v).bot = v.rowCount - 1)
-    (ascii0 : (Vt.stick v).g0 = false) (ascii1 : (Vt.stick v).g1 = false) :
-    (∀ y < v.rowCount,
-        ((v.feed (Selector.Picker.frame sa na fa la ca ta aa v.colCount v.rowCount)).feed
-                (Selector.Picker.update
-                  (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)
-                  (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount))).getRow
-            y =
-          (v.feed (Selector.Picker.frame sb nb fb lb cb tb ab v.colCount v.rowCount)).getRow y) ∧
-      (∀ y < v.rowCount,
-        (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)[y]? =
-            (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount)[y]? →
-          (v.feed
-                  (Selector.Picker.update
-                    (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)
-                    (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount))).getRow
-              y =
-            v.getRow y) ∧
-      (Selector.Picker.update (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)
-            (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount)).length ≤
-        ((List.range
-                (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount).length).map
-            fun y =>
-            if
-                (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)[y]? =
-                  (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount)[y]? then
-              0
-            else
-              (Display.digits (y + 1)).length + 5 +
-                ((Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount)[y]?.getD
-                    []).length).sum := by
-  sorry
-
-@[kills picker_repaints_changes]
-theorem picker_repaints_changes_rejects_full :
-    ¬∀ (sa sb : Selector.Picker.State) (na nb : Selector.Picker.Snapshot)
-        (fa fb : String → Status.Status) (la ca ta lb cb tb : Bool) (aa ab : Option Nat)
-        (v : Vt.Vt),
-        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
-          v.atBoundary = true →
-          v.getModes.insert = false →
-          v.getModes.wrap = true →
-          v.getModes.origin = false →
-          (Vt.stick v).top = 0 →
-          (Vt.stick v).bot = v.rowCount - 1 →
-          (Vt.stick v).g0 = false →
-          (Vt.stick v).g1 = false →
-          (∀ y < v.rowCount,
-              ((v.feed (Selector.Picker.frame sa na fa la ca ta aa v.colCount v.rowCount)).feed
-                      ((fun (_ after : List (List UInt8)) =>
-                          ([0x1B, 0x5B, 0x48, 0x1B, 0x5B, 0x32, 0x4A] : List UInt8) ++
-                            (after.intersperse [0x0D, 0x0A]).flatten)
-                        (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)
-                        (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount
-                          v.rowCount))).getRow
-                  y =
-                (v.feed (Selector.Picker.frame sb nb fb lb cb tb ab v.colCount v.rowCount)).getRow
-                  y) ∧
-            (∀ y < v.rowCount,
-              (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)[y]? =
-                  (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount)[y]? →
-                (v.feed
-                        ((fun (_ after : List (List UInt8)) =>
-                            ([0x1B, 0x5B, 0x48, 0x1B, 0x5B, 0x32, 0x4A] : List UInt8) ++
-                              (after.intersperse [0x0D, 0x0A]).flatten)
-                          (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)
-                          (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount
-                            v.rowCount))).getRow
-                    y =
-                  v.getRow y) ∧
-            ((fun (_ after : List (List UInt8)) =>
-                    ([0x1B, 0x5B, 0x48, 0x1B, 0x5B, 0x32, 0x4A] : List UInt8) ++
-                      (after.intersperse [0x0D, 0x0A]).flatten)
-                  (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)
-                  (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount)).length ≤
-              ((List.range
-                      (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount
-                          v.rowCount).length).map
-                  fun y =>
-                  if
-                      (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)[y]? =
-                        (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount
-                            v.rowCount)[y]? then
-                    0
-                  else
-                    (Display.digits (y + 1)).length + 5 +
-                      ((Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount
-                                v.rowCount)[y]?.getD
-                          []).length).sum := by
-  sorry
-
-theorem fetch_follows_events (events : List Selector.Picker.Event) :
-    Selector.Picker.due Selector.Picker.fetch events = true ↔
-      (∀ e ∈ events, e.isKey = true) ∨
-        Selector.Picker.Event.key .refresh ∈
-          events.reverse.takeWhile Selector.Picker.Event.isKey := by
-  sorry
-
-@[kills fetch_follows_events]
-theorem fetch_follows_events_rejects_polling :
-    ¬∀ (events : List Selector.Picker.Event),
-        Selector.Picker.due (fun (_ : Bool) (_ : Selector.Picker.Event) => true) events = true ↔
-          (∀ e ∈ events, e.isKey = true) ∨
-            Selector.Picker.Event.key .refresh ∈
-              events.reverse.takeWhile Selector.Picker.Event.isKey := by
-  sorry
-
 theorem start_answer_true (r : Start.Request) (h : Start.Reachable Start.proceeds Start.answer r) :
     (r.answer = some .started → r.runs = true) ∧
       (r.answer = some .notStarted → r.runs = false) := by
@@ -4261,15 +4052,260 @@ theorem unseen_lines_rejects_output :
             (Seen.anyOutput Session.infoFields State.seen s).unseen = true) := by
   sorry
 
-theorem status_clockless (s : State) (times : List Nat) :
-    (Session.trace Session.step s (times.map Event.tick)).1.seen = s.seen := by sorry
+theorem views_stable :
+    App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+      Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+      (fun v : Vt.Vt =>
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+          v.atBoundary = true ∧
+          v.getModes.insert = false ∧
+          v.getModes.wrap = true ∧
+          v.getModes.origin = false ∧
+          (Vt.stick v).top = 0 ∧
+          (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+      Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+      State.seen Title.compose Alert.announce View.sort View.before := by
+  sorry
 
-@[kills status_clockless]
-theorem status_clockless_rejects_window :
-    ¬∀ (s : State) (times : List Nat),
-        Seen.windowed Session.infoFields State.seen
-            (Session.trace Session.step s (times.map Event.tick)).1 =
-          Seen.windowed Session.infoFields State.seen s := by
+@[kills views_stable]
+theorem views_stable_rejects_resort :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter
+        (fun (s : Selector.Picker.State) (_ : Bool) (ordered : List String)
+            (descriptions : List (String × String)) =>
+          { s with
+            candidates := ordered, descriptions := descriptions })
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.sort View.before := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_top :
+    ¬App.ViewsStable Selector.Picker.step
+        (fun (s : Selector.Picker.State) (_ : List String) (_ : Option String)
+            (ordered : List String) (descriptions : List (String × String)) =>
+          { s with
+            candidates := ordered, descriptions := descriptions, cursor := 0 })
+        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
+        Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.sort View.before := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_full :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows
+        (fun (_ after : List (List UInt8)) =>
+          ([0x1B, 0x5B, 0x48, 0x1B, 0x5B, 0x32, 0x4A] : List UInt8) ++
+            (after.intersperse [0x0D, 0x0A]).flatten)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.sort View.before := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_polling :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount
+        (fun (_ : Bool) (_ : Selector.Picker.Event) => true) Session.step State.seen Title.compose
+        Alert.announce View.sort View.before := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_window :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        (Seen.windowed Session.infoFields State.seen) Title.compose Alert.announce View.sort
+        View.before := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_first :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen
+        (fun (session application summary : String) (_ : Nat) => summary ++ session ++ application)
+        Alert.announce View.sort View.before := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_every_sample :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.everySample View.sort View.before := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_self :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.withSelf View.sort View.before := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_arrival :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.arrival View.before := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_activity :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.byActivity View.before := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_done_above :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.doneAboveLive View.before := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_ended_above_saved :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.endedAboveSaved View.before := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_none :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.sort (fun (_ _ : String) => false) := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_lexicographic :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.sort
+        (fun (a b : String) => decide (a < b)) := by
   sorry
 
 theorem icon_glyphs :
@@ -4393,184 +4429,6 @@ theorem state_independent_rejects_single :
           o.progress = o'.progress →
           o.running = o'.running →
           (Status.single Status.classify o).state = (Status.single Status.classify o').state := by
-  sorry
-
-theorem compose_attention_last (session application summary : String) (capacity : Nat) :
-    Title.compose session application summary capacity =
-      Title.compose session application ""
-          (capacity - (if summary.isEmpty then "" else " · " ++ summary).length) ++
-        (if summary.isEmpty then "" else " · " ++ summary) := by
-  sorry
-
-@[kills compose_attention_last]
-theorem compose_attention_last_rejects_first :
-    ¬∀ (session application summary : String) (capacity : Nat),
-        (fun (session application summary : String) (_ : Nat) => summary ++ session ++ application)
-            session application summary capacity =
-          (fun (session application summary : String) (_ : Nat) =>
-                summary ++ session ++ application)
-              session application ""
-              (capacity - (if summary.isEmpty then "" else " · " ++ summary).length) ++
-            (if summary.isEmpty then "" else " · " ++ summary) := by
-  sorry
-
-theorem announce_changes (before current : List (String × Status.Attention)) (own name : String) :
-    Alert.announce none current own = [] ∧
-      (name ∈ Alert.announce (some before) current own ↔
-        name ≠ own ∧
-          (name, Status.Attention.asked) ∈ current ∧ (name, Status.Attention.asked) ∉ before) ∧
-      ((current.map (·.1)).Nodup → (Alert.announce (some before) current own).Nodup) := by
-  sorry
-
-@[kills announce_changes]
-theorem announce_changes_rejects_every_sample :
-    ¬∀ (before current : List (String × Status.Attention)) (own name : String),
-        Alert.everySample none current own = [] ∧
-          (name ∈ Alert.everySample (some before) current own ↔
-            name ≠ own ∧
-              (name, Status.Attention.asked) ∈ current ∧ (name, Status.Attention.asked) ∉ before) ∧
-          ((current.map (·.1)).Nodup → (Alert.everySample (some before) current own).Nodup) := by
-  sorry
-
-@[kills announce_changes]
-theorem announce_changes_rejects_self :
-    ¬∀ (before current : List (String × Status.Attention)) (own name : String),
-        Alert.withSelf none current own = [] ∧
-          (name ∈ Alert.withSelf (some before) current own ↔
-            name ≠ own ∧
-              (name, Status.Attention.asked) ∈ current ∧ (name, Status.Attention.asked) ∉ before) ∧
-          ((current.map (·.1)).Nodup → (Alert.withSelf (some before) current own).Nodup) := by
-  sorry
-
-theorem sort_attention_first {α : Type} (status : α → Status.Status) (rows : List α) :
-    (View.sort status rows).Perm rows ∧
-      ∃ first rest,
-        View.sort status rows = first ++ rest ∧
-          (∀ x ∈ first, (status x).attention ≠ .none) ∧
-          ∀ x ∈ rest, (status x).attention = .none := by
-  sorry
-
-@[kills sort_attention_first]
-theorem sort_attention_first_rejects_arrival :
-    ¬∀ {α : Type} (status : α → Status.Status) (rows : List α),
-        (View.arrival status rows).Perm rows ∧
-          ∃ first rest,
-            View.arrival status rows = first ++ rest ∧
-              (∀ x ∈ first, (status x).attention ≠ .none) ∧
-              ∀ x ∈ rest, (status x).attention = .none := by
-  sorry
-
-theorem sort_keeps_place {α : Type} (status status' : α → Status.Status) (rows : List α)
-    (h :
-      ∀ x ∈ rows,
-        status x = status' x ∨
-          (status x).attention = (status' x).attention ∧
-            ((status x).state = .working ∨
-              (status x).state = .paused ∨ (status x).state = .errored ∨ (status x).state = .idle) ∧
-            ((status' x).state = .working ∨
-              (status' x).state = .paused ∨
-              (status' x).state = .errored ∨ (status' x).state = .idle)) :
-    View.sort status rows = View.sort status' rows := by sorry
-
-@[kills sort_keeps_place]
-theorem sort_keeps_place_rejects_activity :
-    ¬∀ {α : Type} (status status' : α → Status.Status) (rows : List α),
-        (∀ x ∈ rows,
-            status x = status' x ∨
-              (status x).attention = (status' x).attention ∧
-                ((status x).state = .working ∨
-                  (status x).state = .paused ∨
-                  (status x).state = .errored ∨ (status x).state = .idle) ∧
-                ((status' x).state = .working ∨
-                  (status' x).state = .paused ∨
-                  (status' x).state = .errored ∨ (status' x).state = .idle)) →
-          View.byActivity status rows = View.byActivity status' rows := by
-  sorry
-
-theorem sort_live_above_done {α : Type} (status : α → Status.Status) (rows first rest : List α)
-    (split : View.sort status rows = first ++ rest) (x : α) (above : x ∈ first)
-    (ended :
-      (status x).state = .exitedOk ∨ (status x).state = .exitedBad ∨ (status x).state = .resumable)
-    (y : α) (below : y ∈ rest) (same : (status y).attention = (status x).attention) :
-    ¬((status y).state = .errored ∨
-        (status y).state = .working ∨ (status y).state = .paused ∨ (status y).state = .idle) := by
-  sorry
-
-@[kills sort_live_above_done]
-theorem sort_live_above_done_rejects_done_above :
-    ¬∀ {α : Type} (status : α → Status.Status) (rows first rest : List α),
-        View.doneAboveLive status rows = first ++ rest →
-          ∀ (x : α),
-            x ∈ first →
-              ((status x).state = .exitedOk ∨
-                (status x).state = .exitedBad ∨ (status x).state = .resumable) →
-              ∀ (y : α),
-                y ∈ rest →
-                  (status y).attention = (status x).attention →
-                  ¬((status y).state = .errored ∨
-                      (status y).state = .working ∨
-                      (status y).state = .paused ∨ (status y).state = .idle) := by
-  sorry
-
-@[witness sort_live_above_done]
-theorem sort_live_above_done_applies :
-    ∃ (α : Type) (status : α → Display.Status.Status) (rows : List α) (first : List α) (rest :
-      List α), Display.View.sort status rows = first ++ rest := by
-  sorry
-
-theorem sort_two_keys {α : Type} (status : α → Status.Status) (earlier : α → α → Prop)
-    (rows : List α) (listed : rows.Pairwise earlier) :
-    (View.sort status rows).Perm rows ∧
-      (View.sort status rows).Pairwise fun a b =>
-        View.needs (status a).attention < View.needs (status b).attention ∨
-          View.needs (status a).attention = View.needs (status b).attention ∧
-            (View.lifecycle (status a).state < View.lifecycle (status b).state ∨
-              View.lifecycle (status a).state = View.lifecycle (status b).state ∧ earlier a b) := by
-  sorry
-
-@[kills sort_two_keys]
-theorem sort_two_keys_rejects_ended_above_saved :
-    ¬∀ {α : Type} (status : α → Status.Status) (earlier : α → α → Prop) (rows : List α),
-        rows.Pairwise earlier →
-          (View.endedAboveSaved status rows).Perm rows ∧
-            (View.endedAboveSaved status rows).Pairwise fun a b =>
-              View.needs (status a).attention < View.needs (status b).attention ∨
-                View.needs (status a).attention = View.needs (status b).attention ∧
-                  (View.lifecycle (status a).state < View.lifecycle (status b).state ∨
-                    View.lifecycle (status a).state = View.lifecycle (status b).state ∧
-                      earlier a b) := by
-  sorry
-
-theorem before_total (a b c : String) :
-    View.before a a = false ∧
-      (View.before a b = true → View.before b c = true → View.before a c = true) ∧
-      (a ≠ b → View.before a b = true ∨ View.before b a = true) := by
-  sorry
-
-@[kills before_total]
-theorem before_total_rejects_none :
-    ¬∀ (a b c : String),
-        (fun (_ _ : String) => false) a a = false ∧
-          ((fun (_ _ : String) => false) a b = true →
-            (fun (_ _ : String) => false) b c = true → (fun (_ _ : String) => false) a c = true) ∧
-          (a ≠ b →
-            (fun (_ _ : String) => false) a b = true ∨
-              (fun (_ _ : String) => false) b a = true) := by
-  sorry
-
-theorem before_number (p q : String) (n m : Nat) (h : n < m)
-    (hp : ∀ c, p.toList.getLast? = some c → c.isDigit = false)
-    (hq : ∀ c, q.toList.head? = some c → c.isDigit = false) :
-    View.before (p ++ toString n ++ q) (p ++ toString m ++ q) = true := by sorry
-
-@[kills before_number]
-theorem before_number_rejects_lexicographic :
-    ¬∀ (p q : String) (n m : Nat),
-        n < m →
-          (∀ c, p.toList.getLast? = some c → c.isDigit = false) →
-          (∀ c, q.toList.head? = some c → c.isDigit = false) →
-          (fun (a b : String) => decide (a < b)) (p ++ toString n ++ q) (p ++ toString m ++ q) =
-            true := by
   sorry
 
 end Linger

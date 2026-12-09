@@ -5,8 +5,6 @@ public import Linger.App.CoreCode.Codec
 public import Linger.App.CoreCode.Peer
 public import Linger.App.CoreCode.Serve
 public import Linger.Os.CoreCode.Answer
-public import Linger.Selector.CoreCode.Picker
-public import Linger.Selector.CoreCode.Fetch
 public import Linger.Session.CoreSpec
 public import Terminal.CoreCode.Render
 public import Terminal.CoreSpec
@@ -28,7 +26,6 @@ import all Linger.Display.Proofs.Listing
 import all Linger.Display.Proofs.Status
 import all Linger.Display.Proofs.View
 import all Linger.Import.Proofs.Resurrect
-import Linger.Selector.Proofs.Repaint
 import all Linger.Selector.Proofs.Picker
 import all Linger.Selector.Proofs.Fetch
 import all Linger.Display.Proofs.Title
@@ -276,134 +273,5 @@ theorem table_controls_rejects_late_parser :
         (App.Serve.Table.Peer.lateParser App.Serve.Table.Peer.step) :=
   -- a peer whose table ended answers a line of the pane's
   App.Serve.Table.Peer.rejects_lateParser
-
-theorem picker_repaints_changes (sa sb : Selector.Picker.State) (na nb : Selector.Picker.Snapshot)
-    (fa fb : String → Status.Status) (la ca ta lb cb tb : Bool) (aa ab : Option Nat) (v : Vt.Vt)
-    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
-    (between : v.atBoundary = true) (replacing : v.getModes.insert = false)
-    (wraps : v.getModes.wrap = true) (absolute : v.getModes.origin = false)
-    (top : (Vt.stick v).top = 0) (bottom : (Vt.stick v).bot = v.rowCount - 1)
-    (ascii0 : (Vt.stick v).g0 = false) (ascii1 : (Vt.stick v).g1 = false) :
-    (∀ y < v.rowCount,
-        ((v.feed (Selector.Picker.frame sa na fa la ca ta aa v.colCount v.rowCount)).feed
-                (Selector.Picker.update
-                  (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)
-                  (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount))).getRow
-            y =
-          (v.feed (Selector.Picker.frame sb nb fb lb cb tb ab v.colCount v.rowCount)).getRow y) ∧
-      (∀ y < v.rowCount,
-        (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)[y]? =
-            (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount)[y]? →
-          (v.feed
-                  (Selector.Picker.update
-                    (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)
-                    (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount))).getRow
-              y =
-            v.getRow y) ∧
-      (Selector.Picker.update (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)
-            (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount)).length ≤
-        ((List.range
-                (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount).length).map
-            fun y =>
-            if
-                (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)[y]? =
-                  (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount)[y]? then
-              0
-            else
-              (Display.digits (y + 1)).length + 5 +
-                ((Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount)[y]?.getD
-                    []).length).sum :=
-  Selector.Picker.repaints_changes sa sb na nb fa fb la ca ta lb cb tb aa ab v hv between replacing
-    wraps absolute top bottom ascii0 ascii1
-
-theorem picker_repaints_changes_rejects_full :
-    ¬∀ (sa sb : Selector.Picker.State) (na nb : Selector.Picker.Snapshot)
-        (fa fb : String → Status.Status) (la ca ta lb cb tb : Bool) (aa ab : Option Nat)
-        (v : Vt.Vt),
-        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
-          v.atBoundary = true →
-          v.getModes.insert = false →
-          v.getModes.wrap = true →
-          v.getModes.origin = false →
-          (Vt.stick v).top = 0 →
-          (Vt.stick v).bot = v.rowCount - 1 →
-          (Vt.stick v).g0 = false →
-          (Vt.stick v).g1 = false →
-          (∀ y < v.rowCount,
-              ((v.feed (Selector.Picker.frame sa na fa la ca ta aa v.colCount v.rowCount)).feed
-                      ((fun (_ after : List (List UInt8)) =>
-                          ([0x1B, 0x5B, 0x48, 0x1B, 0x5B, 0x32, 0x4A] : List UInt8) ++
-                            (after.intersperse [0x0D, 0x0A]).flatten)
-                        (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)
-                        (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount
-                          v.rowCount))).getRow
-                  y =
-                (v.feed (Selector.Picker.frame sb nb fb lb cb tb ab v.colCount v.rowCount)).getRow
-                  y) ∧
-            (∀ y < v.rowCount,
-              (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)[y]? =
-                  (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount)[y]? →
-                (v.feed
-                        ((fun (_ after : List (List UInt8)) =>
-                            ([0x1B, 0x5B, 0x48, 0x1B, 0x5B, 0x32, 0x4A] : List UInt8) ++
-                              (after.intersperse [0x0D, 0x0A]).flatten)
-                          (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)
-                          (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount
-                            v.rowCount))).getRow
-                    y =
-                  v.getRow y) ∧
-            ((fun (_ after : List (List UInt8)) =>
-                    ([0x1B, 0x5B, 0x48, 0x1B, 0x5B, 0x32, 0x4A] : List UInt8) ++
-                      (after.intersperse [0x0D, 0x0A]).flatten)
-                  (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)
-                  (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount v.rowCount)).length ≤
-              ((List.range
-                      (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount
-                          v.rowCount).length).map
-                  fun y =>
-                  if
-                      (Selector.Picker.frameRows sa na fa la ca ta aa v.colCount v.rowCount)[y]? =
-                        (Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount
-                            v.rowCount)[y]? then
-                    0
-                  else
-                    (Display.digits (y + 1)).length + 5 +
-                      ((Selector.Picker.frameRows sb nb fb lb cb tb ab v.colCount
-                                v.rowCount)[y]?.getD
-                          []).length).sum := by
-  intro h
-  have init :=
-    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
-      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 1 1
-  have bound :=
-    (h (Selector.Picker.init []) (Selector.Picker.init []) {} {} (fun _ => default)
-        (fun _ => default) false false false false false false none none (Vt.Vt.init 1 1) init
-        (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
-        (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)).2.2
-  have zero : ∀ n, (List.replicate n (0 : Nat)).sum = 0 := by
-    intro n
-    induction n with
-    | zero => rfl
-    | succ n ih => rw [List.replicate_succ, List.sum_cons, ih]
-  simp only [↓reduceIte, List.map_const', zero, List.length_append, List.length_cons,
-    List.length_nil] at bound
-  omega
-
-theorem fetch_follows_events (events : List Selector.Picker.Event) :
-    Selector.Picker.due Selector.Picker.fetch events = true ↔
-      (∀ e ∈ events, e.isKey = true) ∨
-        Selector.Picker.Event.key .refresh ∈ events.reverse.takeWhile Selector.Picker.Event.isKey :=
-  Selector.Picker.due_fetch_iff events
-
-theorem fetch_follows_events_rejects_polling :
-    ¬∀ (events : List Selector.Picker.Event),
-        Selector.Picker.due (fun (_ : Bool) (_ : Selector.Picker.Event) => true) events = true ↔
-          (∀ e ∈ events, e.isKey = true) ∨
-            Selector.Picker.Event.key .refresh ∈
-              events.reverse.takeWhile Selector.Picker.Event.isKey := by
-  intro h
-  -- a chooser that fetched remote rows for every listing would fetch them for its second
-  have second := (h [.list]).mp rfl
-  simp at second
 
 end Linger

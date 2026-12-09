@@ -3786,4 +3786,180 @@ def ListingExact (rowFields : String → List (String × String) → List (Strin
         [[mark (ofAttentionName ((info.lookup "attention").getD "")), ' '],
           [icon (ofName ((info.lookup "status").getD "")), ' ']]
 
+/-! ## Views that change only when their meaning does -/
+
+/-- **Each view changes only when its meaning does**, given the chooser's step, its entry with a
+first listing and its relisting, its frames, their rows and the update between two of them, the
+terminals it draws on (`ready`), how such a terminal takes bytes and shows a row and its size, when
+the chooser's listings query remote hosts, a session's step and the status it has seen, a title's
+composition, the alerts a listing gives, the sort of a listing's rows and the order of names: at
+every state a chooser holds, a relisting keeps the order of the rows still listed and adds the new
+ones after them, unless it resorts, and keeps the query, taking the descriptions it is given, and
+entering keeps the order shown, adds the new rows after it and keeps the query, with the cursor on
+the focus when the query is empty and the focus is listed, and on the first row otherwise; at every
+two states a chooser holds, the update between their frames brings a ready terminal from the first
+frame to the second, leaves each row the two frames share as it was, and costs no more than a
+cursor move and the row for each row that changed; a listing queries remote hosts exactly when
+every event before it was a key, so before the first listing, or a refresh key came since the last
+one; ticks leave the status a session has seen alone, at every state; a title keeps its end for the
+attention summary; an alert names none before there is an earlier listing to compare with, and
+then each session that came to ask since it, other than one's own, once when the listing names
+each session once; a sort keeps the rows, puts those that need attention
+first, keeps each row's place when no row's attention changed and every live row stays live, puts
+no ended row above a live one of its attention, and orders the rows by attention, then lifecycle,
+then as they were listed; and names compare as a strict total order that reads numbers by value. -/
+@[expose, reducible]
+def ViewsStable {T Row S F : Type}
+    (step : Selector.Picker.State → Selector.Key → Selector.Picker.Outcome)
+    (enter :
+      Selector.Picker.State →
+        List String → Option String → List String → List (String × String) → Selector.Picker.State)
+    (relist :
+      Selector.Picker.State → Bool → List String → List (String × String) → Selector.Picker.State)
+    (frame :
+      Selector.Picker.State →
+        Selector.Picker.Snapshot →
+        (String → Display.Status.Status) → Bool → Bool → Bool → Option Nat → Nat → Nat → List UInt8)
+    (frameRows :
+      Selector.Picker.State →
+        Selector.Picker.Snapshot →
+        (String → Display.Status.Status) →
+        Bool → Bool → Bool → Option Nat → Nat → Nat → List (List UInt8))
+    (update : List (List UInt8) → List (List UInt8) → List UInt8) (ready : T → Prop)
+    (feed : T → List UInt8 → T) (getRow : T → Nat → Row) (colCount rowCount : T → Nat)
+    (fetch : Bool → Selector.Picker.Event → Bool) (sessionStep : S → Session.Event → S × List F)
+    (seen : S → Session.Seen) (compose : String → String → String → Nat → String)
+    (announce :
+      Option (List (String × Display.Status.Attention)) →
+        List (String × Display.Status.Attention) → String → List String)
+    (sort : {α : Type} → (α → Display.Status.Status) → List α → List α)
+    (before : String → String → Bool) : Prop :=
+  Selector.Picker.Reached step enter relist
+      (fun s =>
+        ∀ resort ordered descriptions,
+          (relist s resort ordered descriptions).candidates =
+              (if resort then ordered
+              else
+                s.candidates.filter (fun t => ordered.contains t) ++
+                  ordered.filter fun t => !s.candidates.contains t) ∧
+            (relist s resort ordered descriptions).query = s.query ∧
+            (relist s resort ordered descriptions).descriptions = descriptions) ∧
+    Selector.Picker.Reached step enter relist
+      (fun s =>
+        ∀ shown focus ordered descriptions,
+          (enter s shown focus ordered descriptions).candidates =
+              shown.filter (fun t => ordered.contains t) ++
+                ordered.filter (fun t => !shown.contains t) ∧
+            (enter s shown focus ordered descriptions).query = s.query ∧
+            (∀ t,
+              focus = some t →
+                s.query = "" →
+                t ∈ ordered →
+                (enter s shown focus ordered
+                        descriptions).candidates[(enter s shown focus ordered
+                        descriptions).cursor]? =
+                  some t) ∧
+            ((∀ t, focus = some t → s.query = "" → t ∉ ordered) →
+              (enter s shown focus ordered descriptions).cursor = 0)) ∧
+    Selector.Picker.Reached step enter relist
+      (fun sa =>
+        Selector.Picker.Reached step enter relist fun sb =>
+          ∀ (na nb : Selector.Picker.Snapshot) (fa fb : String → Display.Status.Status)
+            (la ca ta lb cb tb : Bool) (aa ab : Option Nat) (v : T),
+            ready v →
+              (∀ y < rowCount v,
+                  getRow
+                      (feed (feed v (frame sa na fa la ca ta aa (colCount v) (rowCount v)))
+                        (update (frameRows sa na fa la ca ta aa (colCount v) (rowCount v))
+                          (frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))))
+                      y =
+                    getRow (feed v (frame sb nb fb lb cb tb ab (colCount v) (rowCount v))) y) ∧
+                (∀ y < rowCount v,
+                  (frameRows sa na fa la ca ta aa (colCount v) (rowCount v))[y]? =
+                      (frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))[y]? →
+                    getRow
+                        (feed v
+                          (update (frameRows sa na fa la ca ta aa (colCount v) (rowCount v))
+                            (frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))))
+                        y =
+                      getRow v y) ∧
+                (update (frameRows sa na fa la ca ta aa (colCount v) (rowCount v))
+                      (frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))).length ≤
+                  ((List.range
+                          (frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v)).length).map
+                      fun y =>
+                      if
+                          (frameRows sa na fa la ca ta aa (colCount v) (rowCount v))[y]? =
+                            (frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))[y]? then
+                        0
+                      else
+                        (Display.digits (y + 1)).length + 5 +
+                          ((frameRows sb nb fb lb cb tb ab (colCount v) (rowCount v))[y]?.getD
+                              []).length).sum) ∧
+    (∀ events : List Selector.Picker.Event,
+      Selector.Picker.due fetch events = true ↔
+        (∀ e ∈ events, e.isKey = true) ∨
+          Selector.Picker.Event.key .refresh ∈
+            events.reverse.takeWhile Selector.Picker.Event.isKey) ∧
+    (∀ (s : S) (times : List Nat),
+      seen (Session.trace sessionStep s (times.map Session.Event.tick)).1 = seen s) ∧
+    (∀ (session application summary : String) (capacity : Nat),
+      compose session application summary capacity =
+        compose session application ""
+            (capacity - (if summary.isEmpty then "" else " · " ++ summary).length) ++
+          (if summary.isEmpty then "" else " · " ++ summary)) ∧
+    (∀ (previous current : List (String × Display.Status.Attention)) (own name : String),
+      announce none current own = [] ∧
+        (name ∈ announce (some previous) current own ↔
+          name ≠ own ∧
+            (name, Display.Status.Attention.asked) ∈ current ∧
+            (name, Display.Status.Attention.asked) ∉ previous) ∧
+        ((current.map (·.1)).Nodup → (announce (some previous) current own).Nodup)) ∧
+    (∀ {α : Type} (status : α → Display.Status.Status) (rows : List α),
+      (sort status rows).Perm rows ∧
+        ∃ first rest,
+          sort status rows = first ++ rest ∧
+            (∀ x ∈ first, (status x).attention ≠ .none) ∧
+            ∀ x ∈ rest, (status x).attention = .none) ∧
+    (∀ {α : Type} (status status' : α → Display.Status.Status) (rows : List α),
+      (∀ x ∈ rows,
+          status x = status' x ∨
+            (status x).attention = (status' x).attention ∧
+              ((status x).state = .working ∨
+                (status x).state = .paused ∨
+                (status x).state = .errored ∨ (status x).state = .idle) ∧
+              ((status' x).state = .working ∨
+                (status' x).state = .paused ∨
+                (status' x).state = .errored ∨ (status' x).state = .idle)) →
+        sort status rows = sort status' rows) ∧
+    (∀ {α : Type} (status : α → Display.Status.Status) (rows first rest : List α),
+      sort status rows = first ++ rest →
+        ∀ x ∈ first,
+          ((status x).state = .exitedOk ∨
+              (status x).state = .exitedBad ∨ (status x).state = .resumable) →
+            ∀ y ∈ rest,
+              (status y).attention = (status x).attention →
+                ¬((status y).state = .errored ∨
+                    (status y).state = .working ∨
+                    (status y).state = .paused ∨ (status y).state = .idle)) ∧
+    (∀ {α : Type} (status : α → Display.Status.Status) (earlier : α → α → Prop) (rows : List α),
+      rows.Pairwise earlier →
+        (sort status rows).Perm rows ∧
+          (sort status rows).Pairwise fun a b =>
+            Display.View.needs (status a).attention < Display.View.needs (status b).attention ∨
+              Display.View.needs (status a).attention = Display.View.needs (status b).attention ∧
+                (Display.View.lifecycle (status a).state < Display.View.lifecycle (status b).state ∨
+                  Display.View.lifecycle (status a).state =
+                      Display.View.lifecycle (status b).state ∧
+                    earlier a b)) ∧
+    (∀ a b c : String,
+      before a a = false ∧
+        (before a b = true → before b c = true → before a c = true) ∧
+        (a ≠ b → before a b = true ∨ before b a = true)) ∧
+    ∀ (p q : String) (n m : Nat),
+      n < m →
+        (∀ c, p.toList.getLast? = some c → c.isDigit = false) →
+        (∀ c, q.toList.head? = some c → c.isDigit = false) →
+        before (p ++ toString n ++ q) (p ++ toString m ++ q) = true
+
 end Linger.App

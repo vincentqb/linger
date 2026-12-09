@@ -1,11 +1,14 @@
 module
 
+public import Linger.App.CoreSpec
 public import Linger.Display.CoreCode.Alert
 public import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreCode.Status
 public import Linger.Display.CoreCode.View
 public import Linger.Display.CoreCode.Title
 public import Linger.Session.CoreCode
+public import Linger.Selector.CoreCode.Fetch
+public import Linger.Selector.CoreCode.Picker
 public import Linger.Session.CoreSpec
 public import Terminal.CoreCode.Mediation
 public import Terminal.CoreCode.Replay
@@ -22,6 +25,7 @@ import all Linger.App.Proofs.Wait
 import Linger.Display.Proofs.Clean
 import all Linger.App.Proofs.Fields
 import all Linger.App.Proofs.Owned
+import all Linger.App.Proofs.Views
 import all Linger.Display.Proofs.Alert
 import all Linger.Display.Proofs.Listing
 import all Linger.Display.Proofs.Status
@@ -301,21 +305,313 @@ theorem unseen_lines_rejects_output :
   rw [Session.anyOutput_output, Session.anyOutput_boot, Session.feed_nil_lines] at this
   simp at this
 
-theorem status_clockless (s : State) (times : List Nat) :
-    (Session.trace Session.step s (times.map Event.tick)).1.seen = s.seen :=
-  Session.trace_ticks_seen s times
+theorem views_stable :
+    App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+      Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+      (fun v : Vt.Vt =>
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+          v.atBoundary = true ∧
+          v.getModes.insert = false ∧
+          v.getModes.wrap = true ∧
+          v.getModes.origin = false ∧
+          (Vt.stick v).top = 0 ∧
+          (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+      Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+      State.seen Title.compose Alert.announce View.sort View.before := App.views_stable_holds
 
-theorem status_clockless_rejects_window :
-    ¬∀ (s : State) (times : List Nat),
-        Seen.windowed Session.infoFields State.seen
-            (Session.trace Session.step s (times.map Event.tick)).1 =
-          Seen.windowed Session.infoFields State.seen s := by
+theorem views_stable_rejects_resort :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter
+        (fun (s : Selector.Picker.State) (_ : Bool) (ordered : List String)
+            (descriptions : List (String × String)) =>
+          { s with
+            candidates := ordered, descriptions := descriptions })
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.sort View.before := by
+  -- a visit lists `a` and `b`, then lists them again as `b` and `a`, unsorted
+  intro h
+  have kept := (h.1 false [.relist false ["a", "b"] []] _ rfl false ["b", "a"] []).1
+  exact absurd kept (by decide)
+
+theorem views_stable_rejects_top :
+    ¬App.ViewsStable Selector.Picker.step
+        (fun (s : Selector.Picker.State) (_ : List String) (_ : Option String)
+            (ordered : List String) (descriptions : List (String × String)) =>
+          { s with
+            candidates := ordered, descriptions := descriptions, cursor := 0 })
+        Selector.Picker.relist Selector.Picker.frame Selector.Picker.frameRows
+        Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.sort View.before := by
+  -- a visit that returns to `b` among `a` and `b` would land on `a`
+  intro h
+  have chosen := (h.2.1 false [] _ rfl [] (some "b") ["a", "b"] []).2.2.1 "b" rfl rfl (by simp)
+  exact absurd chosen (by decide)
+
+theorem views_stable_rejects_full :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows
+        (fun (_ after : List (List UInt8)) =>
+          ([0x1B, 0x5B, 0x48, 0x1B, 0x5B, 0x32, 0x4A] : List UInt8) ++
+            (after.intersperse [0x0D, 0x0A]).flatten)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.sort View.before := by
+  -- two equal frames would cost the full repaint's clear, where the update writes nothing
+  intro h
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 1 1
+  have bound :=
+    (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) false false
+        false false false false none none (Vt.Vt.init 1 1)
+        ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+          decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.2
+  have zero : ∀ n, (List.replicate n (0 : Nat)).sum = 0 := by
+    intro n
+    induction n with
+    | zero => rfl
+    | succ n ih => rw [List.replicate_succ, List.sum_cons, ih]
+  simp only [↓reduceIte, List.map_const', zero, List.length_append, List.length_cons,
+    List.length_nil] at bound
+  omega
+
+theorem views_stable_rejects_polling :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount
+        (fun (_ : Bool) (_ : Selector.Picker.Event) => true) Session.step State.seen Title.compose
+        Alert.announce View.sort View.before := by
+  -- a chooser that fetched remote rows for every listing would fetch them for its second
+  intro h
+  have second := (h.2.2.2.1 [.list]).mp rfl
+  simp at second
+
+theorem views_stable_rejects_window :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        (Seen.windowed Session.infoFields State.seen) Title.compose Alert.announce View.sort
+        View.before := by
   -- by the window, a program that wrote reads working once a tick records when
   intro h
-  have := congrArg Seen.running (h Session.wroteUnticked [0])
+  have := congrArg Seen.running (h.2.2.2.2.1 Session.wroteUnticked [0])
   simp only [List.map_cons, List.map_nil, Session.trace] at this
   rw [Session.windowed_ticked, Session.windowed_unticked] at this
   cases this
+
+theorem views_stable_rejects_first :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen
+        (fun (session application summary : String) (_ : Nat) => summary ++ session ++ application)
+        Alert.announce View.sort View.before := by
+  intro h
+  exact absurd (h.2.2.2.2.2.1 "" "" "x" 0) (by decide)
+
+theorem views_stable_rejects_every_sample :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.everySample View.sort View.before := by
+  intro h
+  have := (h.2.2.2.2.2.2.1 [] [("b", .asked)] "a" "b").1
+  simp [Alert.everySample] at this
+
+theorem views_stable_rejects_self :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.withSelf View.sort View.before := by
+  intro h
+  have := ((h.2.2.2.2.2.2.1 [] [("a", .asked)] "a" "a").2.1).mp (by simp [Alert.withSelf])
+  exact this.1 rfl
+
+theorem views_stable_rejects_arrival :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.arrival View.before := by
+  intro h
+  obtain ⟨-, first, rest, split, front, back⟩ :=
+    h.2.2.2.2.2.2.2.1 id
+      [({ attention := .none, state := .idle } : Status.Status), ⟨.unread, .idle⟩]
+  match first, split with
+  | [],
+    split =>
+    have whole : rest = [⟨.none, .idle⟩, ⟨.unread, .idle⟩] := by
+      simpa [View.arrival] using split.symm
+    exact absurd (back ⟨.unread, .idle⟩ (by simp [whole])) (by decide)
+  | a :: _, split =>
+    have head : a = ⟨.none, .idle⟩ := (List.cons.inj split).1.symm
+    exact absurd (front a (by simp)) (by simp [head])
+
+theorem views_stable_rejects_activity :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.byActivity View.before := by
+  intro h
+  have kept :=
+    h.2.2.2.2.2.2.2.2.1 (α := Bool) (fun b => ⟨.none, if b then .working else .idle⟩)
+      (fun b => ⟨.none, if b then .idle else .working⟩) [false, true] fun x _ => by cases x <;> simp
+  exact absurd kept (by decide)
+
+theorem views_stable_rejects_done_above :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.doneAboveLive View.before := by
+  intro h
+  exact
+    h.2.2.2.2.2.2.2.2.2.1
+      (fun b : Bool => (⟨.none, if b then .exitedOk else .working⟩ : Status.Status)) [true, false]
+      [true] [false] (by decide) true (by simp) (by simp) false (by simp) rfl (by simp)
+
+theorem views_stable_rejects_ended_above_saved :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.endedAboveSaved View.before := by
+  intro h
+  have :=
+    (h.2.2.2.2.2.2.2.2.2.2.1 (α := Status.Status) id (fun _ _ => True)
+        [⟨.none, .resumable⟩, ⟨.none, .exitedOk⟩] (by simp)).2
+  revert this
+  decide
+
+theorem views_stable_rejects_none :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.sort (fun (_ _ : String) => false) := by
+  intro h
+  exact absurd ((h.2.2.2.2.2.2.2.2.2.2.2.1 "a" "b" "a").2.2 (by decide)) (by simp)
+
+theorem views_stable_rejects_lexicographic :
+    ¬App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
+        Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Selector.Picker.fetch Session.step
+        State.seen Title.compose Alert.announce View.sort
+        (fun (a b : String) => decide (a < b)) := by
+  intro h
+  have wrong := h.2.2.2.2.2.2.2.2.2.2.2.2 "p" "" 2 10 (by decide) (by decide) (by decide)
+  exact
+    absurd wrong
+      (by
+        simp only [decide_eq_true_eq, ← String.toList_lt_toList_iff]; decide)
 
 theorem icon_glyphs :
     (∀ a b, Status.mark a = Status.mark b → a = b) ∧
@@ -454,204 +750,5 @@ theorem state_independent_rejects_single :
   intro h
   exact
     absurd (h { running := true } { running := true, asks := true } rfl rfl rfl rfl rfl) (by decide)
-
-theorem compose_attention_last (session application summary : String) (capacity : Nat) :
-    Title.compose session application summary capacity =
-      Title.compose session application ""
-          (capacity - (if summary.isEmpty then "" else " · " ++ summary).length) ++
-        (if summary.isEmpty then "" else " · " ++ summary) :=
-  Title.compose_attention_last session application summary capacity
-
-theorem compose_attention_last_rejects_first :
-    ¬∀ (session application summary : String) (capacity : Nat),
-        (fun (session application summary : String) (_ : Nat) => summary ++ session ++ application)
-            session application summary capacity =
-          (fun (session application summary : String) (_ : Nat) =>
-                summary ++ session ++ application)
-              session application ""
-              (capacity - (if summary.isEmpty then "" else " · " ++ summary).length) ++
-            (if summary.isEmpty then "" else " · " ++ summary) := by
-  intro h
-  exact absurd (h "" "" "x" 0) (by decide)
-
-theorem announce_changes (before current : List (String × Status.Attention)) (own name : String) :
-    Alert.announce none current own = [] ∧
-      (name ∈ Alert.announce (some before) current own ↔
-        name ≠ own ∧
-          (name, Status.Attention.asked) ∈ current ∧ (name, Status.Attention.asked) ∉ before) ∧
-      ((current.map (·.1)).Nodup → (Alert.announce (some before) current own).Nodup) :=
-  ⟨Alert.announce_first current own, Alert.mem_announce before current own name,
-    Alert.announce_nodup before current own⟩
-
-theorem announce_changes_rejects_every_sample :
-    ¬∀ (before current : List (String × Status.Attention)) (own name : String),
-        Alert.everySample none current own = [] ∧
-          (name ∈ Alert.everySample (some before) current own ↔
-            name ≠ own ∧
-              (name, Status.Attention.asked) ∈ current ∧ (name, Status.Attention.asked) ∉ before) ∧
-          ((current.map (·.1)).Nodup → (Alert.everySample (some before) current own).Nodup) := by
-  intro h
-  have := (h [] [("b", .asked)] "a" "b").1
-  simp [Alert.everySample] at this
-
-theorem announce_changes_rejects_self :
-    ¬∀ (before current : List (String × Status.Attention)) (own name : String),
-        Alert.withSelf none current own = [] ∧
-          (name ∈ Alert.withSelf (some before) current own ↔
-            name ≠ own ∧
-              (name, Status.Attention.asked) ∈ current ∧ (name, Status.Attention.asked) ∉ before) ∧
-          ((current.map (·.1)).Nodup → (Alert.withSelf (some before) current own).Nodup) := by
-  intro h
-  have := ((h [] [("a", .asked)] "a" "a").2.1).mp (by simp [Alert.withSelf])
-  exact this.1 rfl
-
-theorem sort_attention_first {α : Type} (status : α → Status.Status) (rows : List α) :
-    (View.sort status rows).Perm rows ∧
-      ∃ first rest,
-        View.sort status rows = first ++ rest ∧
-          (∀ x ∈ first, (status x).attention ≠ .none) ∧
-          ∀ x ∈ rest, (status x).attention = .none := by
-  obtain ⟨first, rest, split, front, back⟩ := View.sort_attention_first status rows
-  exact ⟨View.sort_perm status rows, first, rest, split, front, back⟩
-
-theorem sort_attention_first_rejects_arrival :
-    ¬∀ {α : Type} (status : α → Status.Status) (rows : List α),
-        (View.arrival status rows).Perm rows ∧
-          ∃ first rest,
-            View.arrival status rows = first ++ rest ∧
-              (∀ x ∈ first, (status x).attention ≠ .none) ∧
-              ∀ x ∈ rest, (status x).attention = .none := by
-  intro h
-  obtain ⟨-, first, rest, split, front, back⟩ :=
-    h id [({ attention := .none, state := .idle } : Status.Status), ⟨.unread, .idle⟩]
-  match first, split with
-  | [],
-    split =>
-    have whole : rest = [⟨.none, .idle⟩, ⟨.unread, .idle⟩] := by
-      simpa [View.arrival] using split.symm
-    exact absurd (back ⟨.unread, .idle⟩ (by simp [whole])) (by decide)
-  | a :: _, split =>
-    have head : a = ⟨.none, .idle⟩ := (List.cons.inj split).1.symm
-    exact absurd (front a (by simp)) (by simp [head])
-
-theorem sort_keeps_place {α : Type} (status status' : α → Status.Status) (rows : List α)
-    (h :
-      ∀ x ∈ rows,
-        status x = status' x ∨
-          (status x).attention = (status' x).attention ∧
-            ((status x).state = .working ∨
-              (status x).state = .paused ∨ (status x).state = .errored ∨ (status x).state = .idle) ∧
-            ((status' x).state = .working ∨
-              (status' x).state = .paused ∨
-              (status' x).state = .errored ∨ (status' x).state = .idle)) :
-    View.sort status rows = View.sort status' rows := View.sort_keeps_place status status' rows h
-
-theorem sort_keeps_place_rejects_activity :
-    ¬∀ {α : Type} (status status' : α → Status.Status) (rows : List α),
-        (∀ x ∈ rows,
-            status x = status' x ∨
-              (status x).attention = (status' x).attention ∧
-                ((status x).state = .working ∨
-                  (status x).state = .paused ∨
-                  (status x).state = .errored ∨ (status x).state = .idle) ∧
-                ((status' x).state = .working ∨
-                  (status' x).state = .paused ∨
-                  (status' x).state = .errored ∨ (status' x).state = .idle)) →
-          View.byActivity status rows = View.byActivity status' rows := by
-  intro h
-  have kept :=
-    h (α := Bool) (fun b => ⟨.none, if b then .working else .idle⟩)
-      (fun b => ⟨.none, if b then .idle else .working⟩) [false, true] fun x _ => by cases x <;> simp
-  exact absurd kept (by decide)
-
-theorem sort_live_above_done {α : Type} (status : α → Status.Status) (rows first rest : List α)
-    (split : View.sort status rows = first ++ rest) (x : α) (above : x ∈ first)
-    (ended :
-      (status x).state = .exitedOk ∨ (status x).state = .exitedBad ∨ (status x).state = .resumable)
-    (y : α) (below : y ∈ rest) (same : (status y).attention = (status x).attention) :
-    ¬((status y).state = .errored ∨
-        (status y).state = .working ∨ (status y).state = .paused ∨ (status y).state = .idle) :=
-  View.sort_live_above_done status rows first rest split x above ended y below same
-
-theorem sort_live_above_done_rejects_done_above :
-    ¬∀ {α : Type} (status : α → Status.Status) (rows first rest : List α),
-        View.doneAboveLive status rows = first ++ rest →
-          ∀ (x : α),
-            x ∈ first →
-              ((status x).state = .exitedOk ∨
-                (status x).state = .exitedBad ∨ (status x).state = .resumable) →
-              ∀ (y : α),
-                y ∈ rest →
-                  (status y).attention = (status x).attention →
-                  ¬((status y).state = .errored ∨
-                      (status y).state = .working ∨
-                      (status y).state = .paused ∨ (status y).state = .idle) := by
-  intro h
-  exact
-    h (fun b : Bool => (⟨.none, if b then .exitedOk else .working⟩ : Status.Status)) [true, false]
-      [true] [false] (by decide) true (by simp) (by simp) false (by simp) rfl (by simp)
-
-theorem sort_two_keys {α : Type} (status : α → Status.Status) (earlier : α → α → Prop)
-    (rows : List α) (listed : rows.Pairwise earlier) :
-    (View.sort status rows).Perm rows ∧
-      (View.sort status rows).Pairwise fun a b =>
-        View.needs (status a).attention < View.needs (status b).attention ∨
-          View.needs (status a).attention = View.needs (status b).attention ∧
-            (View.lifecycle (status a).state < View.lifecycle (status b).state ∨
-              View.lifecycle (status a).state = View.lifecycle (status b).state ∧ earlier a b) :=
-  ⟨View.sort_perm status rows, View.sort_two_keys status earlier rows listed⟩
-
-theorem sort_two_keys_rejects_ended_above_saved :
-    ¬∀ {α : Type} (status : α → Status.Status) (earlier : α → α → Prop) (rows : List α),
-        rows.Pairwise earlier →
-          (View.endedAboveSaved status rows).Perm rows ∧
-            (View.endedAboveSaved status rows).Pairwise fun a b =>
-              View.needs (status a).attention < View.needs (status b).attention ∨
-                View.needs (status a).attention = View.needs (status b).attention ∧
-                  (View.lifecycle (status a).state < View.lifecycle (status b).state ∨
-                    View.lifecycle (status a).state = View.lifecycle (status b).state ∧
-                      earlier a b) := by
-  intro h
-  have :=
-    (h (α := Status.Status) id (fun _ _ => True) [⟨.none, .resumable⟩, ⟨.none, .exitedOk⟩]
-        (by simp)).2
-  revert this
-  decide
-
-theorem before_total (a b c : String) :
-    View.before a a = false ∧
-      (View.before a b = true → View.before b c = true → View.before a c = true) ∧
-      (a ≠ b → View.before a b = true ∨ View.before b a = true) := View.before_total a b c
-
-theorem before_total_rejects_none :
-    ¬∀ (a b c : String),
-        (fun (_ _ : String) => false) a a = false ∧
-          ((fun (_ _ : String) => false) a b = true →
-            (fun (_ _ : String) => false) b c = true → (fun (_ _ : String) => false) a c = true) ∧
-          (a ≠ b →
-            (fun (_ _ : String) => false) a b = true ∨
-              (fun (_ _ : String) => false) b a = true) := by
-  intro h
-  exact absurd ((h "a" "b" "a").2.2 (by decide)) (by simp)
-
-theorem before_number (p q : String) (n m : Nat) (h : n < m)
-    (hp : ∀ c, p.toList.getLast? = some c → c.isDigit = false)
-    (hq : ∀ c, q.toList.head? = some c → c.isDigit = false) :
-    View.before (p ++ toString n ++ q) (p ++ toString m ++ q) = true :=
-  View.before_number p q n m h hp hq
-
-theorem before_number_rejects_lexicographic :
-    ¬∀ (p q : String) (n m : Nat),
-        n < m →
-          (∀ c, p.toList.getLast? = some c → c.isDigit = false) →
-          (∀ c, q.toList.head? = some c → c.isDigit = false) →
-          (fun (a b : String) => decide (a < b)) (p ++ toString n ++ q) (p ++ toString m ++ q) =
-            true := by
-  intro h
-  have wrong := h "p" "" 2 10 (by decide) (by decide) (by decide)
-  exact
-    absurd wrong
-      (by
-        simp only [decide_eq_true_eq, ← String.toList_lt_toList_iff]; decide)
 
 end Linger

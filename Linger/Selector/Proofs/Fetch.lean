@@ -8,8 +8,8 @@ public section
 /-! # The chooser queries remote hosts only when an event asks it to
 
 Remote rows are due when the chooser opens and after a refresh key, until the next listing,
-which fetches them: `due_fetch_iff` is the headline `fetch_follows_events` (`Challenge.lean`,
-part 9). -/
+which fetches them: `due_fetch_iff` proves what the headline `views_stable` (`Challenge.lean`,
+part 11) says of it. -/
 
 namespace Linger.Selector.Picker
 
