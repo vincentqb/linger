@@ -861,10 +861,10 @@ whose only results are `initialize`'s, and performs nothing, and it sends `sessi
 to the open subscription (`serve_is_jsonrpc`); each line is answered as JSON-RPC answers it, once
 the requests it performed answered (`serve_is_jsonrpc`); a listing's records replace the latest it
 holds and send nothing, and each time the writer is free it sends the records that differ from
-those it last told the subscriber, and the keys that went, when any do (`changed_exactly`,
-`table_converges`); a read of an attach's connection keeps what an attach client would write of it
-for the attach's subscriber (`serve_attach_exact`); and a table's look replaces its latest grid,
-which the writer sends as the next frame when it is free (`table_follows`). -/
+those it last told the subscriber, and the keys that went, when any do (`subscriptions_exact`);
+a read of an attach's connection keeps what an attach client would write of it for the attach's
+subscriber (`subscriptions_exact`); and a table's look replaces its latest grid, which the writer
+sends as the next frame when it is free (`table_follows`). -/
 def step (s : State) : Event → State × List Effect
   | .received read => received s read
   | .answered (.call ticket) found shows =>

@@ -126,8 +126,8 @@ theorem icon_glyphs
   obtain ⟨-, markOne, iconOne, apart, blank, -, -, legendOk, -⟩ := d
   exact ⟨fun a b => (markOne a b).mp, fun a b => (iconOne a b).mp, apart, blank, legendOk⟩
 
-/-- **A host that does not answer reads `?` with no attention**, as `fault_contained` says of a
-remote host, of any status that declares what it shows. -/
+/-- **A host that does not answer reads `?` with no attention**, of any status that declares what
+it shows. -/
 theorem unanswered
     (d :
       StatusDeclared classify mark icon legend summary attentionName ofAttentionName name ofName

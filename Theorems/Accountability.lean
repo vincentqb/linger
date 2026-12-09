@@ -568,6 +568,67 @@ theorem stops_exactly_rejects_closed :
   simp [Session.reach_boot, Session.trace, Session.stopsOnClose, Effect.stops, Event.ends,
     Event.kills] at stops
 
+theorem stops_exactly_rejects_exits_on_close :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              ∀ (program : Nat) (alive : List Nat),
+                alive.all (member program) = true →
+                  (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            pre).all
+                        (fun s =>
+                          !((Session.exitsOnClose Session.step s ev).2.any Effect.stops) ||
+                            ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            pre).all
+                        (fun s =>
+                          (!((Session.exitsOnClose Session.step s ev).2.any Effect.saves) ||
+                              (ev.isTick || ev.leaves Wire.Decoder.feed s.client? ||
+                                (ev.ends true).isSome)) &&
+                            (!((Session.exitsOnClose Session.step s ev).2.any Effect.drops) ||
+                              (ev.ends true).isSome)) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            pre).all
+                        (fun s =>
+                          Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+                            (Session.exitsOnClose Session.step s (.bytes id chunk)).2) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            (pre ++ [.bytes id chunk])).map
+                        State.terminal =
+                      (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            pre).map
+                        (fun s =>
+                          bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then
+                            s.terminal
+                          else (Session.exitsOnClose Session.step s (.bytes id chunk)).1.terminal) ∧
+                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            pre).all
+                        (fun s =>
+                          (Session.exitsOnClose Session.step s (.closed id)).2.all
+                            Effect.closeOnly) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            (pre ++ [.closed id])).map
+                        State.terminal =
+                      (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            pre).map
+                        State.terminal ∧
+                    (Session.ending.head?.map (·.signal)) = some 1 ∧
+                    Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
+                      [] := by
+  intro h
+  -- the wrong daemon exits as a connection closes, which asks no more than a save and the report
+  -- that the program lost focus
+  have closes :=
+    (h (.boot (Vt.Vt.init 1 1) [] []) [] (.closed 0) 0 [] (fun _ _ _ => true) (fun _ _ _ => rfl)
+        (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).2.2.2.2.1
+  simp [Session.reach_boot, Session.trace, Session.exitsOnClose, Effect.closeOnly] at closes
+
 theorem stops_exactly_rejects_pid :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
         (gone : UInt32 → Nat → Nat → Bool),

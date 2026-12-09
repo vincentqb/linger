@@ -372,7 +372,7 @@ private def converse (name : String) (fd : UInt32)
                     leaving := true
                   else if !leaving then
                     -- what the client writes of a read's messages, `Wire.shown`, is what a
-                    -- `serve` attach streams (`serve_attach_exact`)
+                    -- `serve` attach streams (`subscriptions_exact`)
                     let shown := Linger.Session.Wire.shown msgs
                     if !shown.isEmpty then
                       writeAll stdoutFd (ByteArray.mk shown.toArray)

@@ -1476,6 +1476,15 @@ def stopsOnClose {S Plan : Type} (step : S → Event → S × List (Effect Plan)
   | .closed id => ((step s (.closed id)).1, .stopProgram :: (step s (.closed id)).2)
   | ev => step s ev
 
+/-- A wrong transition: `step`, which also exits the daemon when a connection closes, so that a
+client's death costs its whole session. The headline that a connection's close asks no more than a
+save and the report that the program lost focus is shown to reject it. -/
+@[expose]
+def exitsOnClose {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .closed id => ((step s (.closed id)).1, (step s (.closed id)).2 ++ [.exit])
+  | ev => step s ev
+
 /-- A wrong transition: `step`, which also reads a program's notifications from its output, as
 if each chunk the program wrote to its terminal were a datagram to its notification socket. The
 headline that a program's readiness and status are what it sent is shown to reject it. -/

@@ -1577,119 +1577,153 @@ theorem serve_is_jsonrpc_rejects_chatty :
         Terminal.Mediation.versionNumber Session.Build.number := by
   sorry
 
-theorem one_renderer (v : Vt.Vt) (row : Vt.Row)
-    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
-    ((App.Serve.Screen.render v).lines.map fun line => line.text ++ [0x0A]).flatten =
-        Render.screenText v ∧
-      (App.Serve.Screen.render v).lines =
-        (List.range v.rowCount).map (fun y => App.Serve.Line.of (v.getRow y)) ∧
-      (App.Serve.Line.of row).text = Render.rowText row ∧
-      Serve.Span.expand (App.Serve.Line.of row).spans = Serve.Line.pens row ∧
-      Serve.Span.Compact (App.Serve.Line.of row).spans ∧
-      (App.Serve.Screen.render v).cursor =
-        { x := v.cursorPos.1, y := v.cursorPos.2, visible := v.getModes.cursorVisible } ∧
-      (App.Serve.Screen.render v).title = v.windowTitle.map Render.textChar := by
+theorem subscriptions_exact :
+    App.Serve.SubscriptionsExact
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+      Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
+      App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
+      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.Remote.relay App.Serve.Remote.keys := by
   sorry
 
-@[kills one_renderer]
-theorem one_renderer_rejects_untrimmed :
-    ¬∀ (v : Vt.Vt) (row : Vt.Row),
-        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
-          ((Serve.Screen.untrimmed (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow)
-                      v).lines.map
-                  fun line => line.text ++ [0x0A]).flatten =
-              Render.screenText v ∧
-            (Serve.Screen.untrimmed (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow)
-                  v).lines =
-              (List.range v.rowCount).map (fun y => App.Serve.Line.of (v.getRow y)) ∧
-            (App.Serve.Line.of row).text = Render.rowText row ∧
-            Serve.Span.expand (App.Serve.Line.of row).spans = Serve.Line.pens row ∧
-            Serve.Span.Compact (App.Serve.Line.of row).spans ∧
-            (Serve.Screen.untrimmed (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow)
-                  v).cursor =
-              { x := v.cursorPos.1, y := v.cursorPos.2, visible := v.getModes.cursorVisible } ∧
-            (Serve.Screen.untrimmed (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow)
-                  v).title =
-              v.windowTitle.map Render.textChar := by
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_untrimmed :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText
+        (Serve.Screen.untrimmed (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow))
+        App.Serve.Line.of App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
+        App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
+        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+        App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay
+        App.Serve.Remote.keys := by
   sorry
 
-theorem history_log_exact (s : App.Serve.State) (version : String) (id : Serve.Id)
-    (pending left : Serve.Log Serve.Line) (screen : Serve.Screen)
-    (ready : s.phase = .ready version) :
-    Serve.HistoryLog App.Serve.State.watching App.Serve.step App.Serve.result s id pending screen
-      left := by
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_uncounted :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+        App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
+        App.Serve.State.latest App.Serve.State.watching (Serve.uncounted App.Serve.step)
+        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+        App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay
+        App.Serve.Remote.keys := by
   sorry
 
-@[kills history_log_exact]
-theorem history_log_exact_rejects_uncounted :
-    ¬∀ (s : App.Serve.State) (version : String) (id : Serve.Id)
-        (pending left : Serve.Log Serve.Line) (screen : Serve.Screen),
-        s.phase = .ready version →
-          Serve.HistoryLog App.Serve.State.watching (Serve.uncounted App.Serve.step)
-            App.Serve.result s id pending screen left := by
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_unpainted :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+        App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
+        App.Serve.State.latest App.Serve.State.watching
+        (Serve.unpainted App.Serve.State.watching App.Serve.step) App.Serve.result App.Api.answer
+        Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+        App.Serve.Remote.relay App.Serve.Remote.keys := by
   sorry
 
-@[witness history_log_exact]
-theorem history_log_exact_applies :
-    ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : App.Serve.Log App.Serve.Line)
-      (_ : App.Serve.Log App.Serve.Line) (_ : App.Serve.Screen),
-      s.phase = App.Serve.Phase.ready version := by
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_unframed :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+        App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
+        App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
+        App.Api.answer Os.Answer.code Serve.unframed Wire.Decoder.feed App.Serve.Screen.changes
+        App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys := by
   sorry
 
-theorem serve_attach_exact (s : App.Serve.State) (version : String) (id : Serve.Id)
-    (dec : Wire.Decoder) (pending bytes screen : List UInt8) (found : App.Api.Found)
-    (said : Serve.Log String) (ready : s.phase = .ready version) :
-    Serve.AttachStream App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer
-      Os.Answer.code App.Serve.paint Wire.Decoder.feed s id dec pending bytes screen found
-      said := by
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_done_anyway :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+        App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
+        App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
+        Serve.doneAnyway Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys := by
   sorry
 
-@[kills serve_attach_exact]
-theorem serve_attach_exact_rejects_unpainted :
-    ¬∀ (s : App.Serve.State) (version : String) (id : Serve.Id) (dec : Wire.Decoder)
-        (pending bytes screen : List UInt8) (found : App.Api.Found) (said : Serve.Log String),
-        s.phase = .ready version →
-          Serve.AttachStream App.Serve.State.watching
-            (Serve.unpainted App.Serve.State.watching App.Serve.step) App.Serve.result
-            App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed s id dec pending bytes
-            screen found said := by
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_every_line :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+        App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
+        App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
+        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed Serve.Screen.everyLine
+        App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys := by
   sorry
 
-@[kills serve_attach_exact]
-theorem serve_attach_exact_rejects_unframed :
-    ¬∀ (s : App.Serve.State) (version : String) (id : Serve.Id) (dec : Wire.Decoder)
-        (pending bytes screen : List UInt8) (found : App.Api.Found) (said : Serve.Log String),
-        s.phase = .ready version →
-          Serve.AttachStream App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer
-            Os.Answer.code Serve.unframed Wire.Decoder.feed s id dec pending bytes screen found
-            said := by
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_first_change :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+        App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
+        App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
+        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed Serve.Screen.firstChange
+        App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys := by
   sorry
 
-@[kills serve_attach_exact]
-theorem serve_attach_exact_rejects_done_anyway :
-    ¬∀ (s : App.Serve.State) (version : String) (id : Serve.Id) (dec : Wire.Decoder)
-        (pending bytes screen : List UInt8) (found : App.Api.Found) (said : Serve.Log String),
-        s.phase = .ready version →
-          Serve.AttachStream App.Serve.State.watching App.Serve.step App.Serve.result
-            Serve.doneAnyway Os.Answer.code App.Serve.paint Wire.Decoder.feed s id dec pending bytes
-            screen found said := by
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_chatty :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+        App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
+        App.Serve.State.latest App.Serve.State.watching (Serve.chatty App.Serve.step)
+        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+        App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay
+        App.Serve.Remote.keys := by
   sorry
 
-@[witness serve_attach_exact]
-theorem serve_attach_exact_applies :
-    ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : Session.Wire.Decoder) (_ :
-      List UInt8) (_ : List UInt8) (_ : List UInt8) (_ : App.Api.Found) (_ : App.Serve.Log String),
-      s.phase = App.Serve.Phase.ready version := by
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_queued :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+        App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
+        App.Serve.State.latest App.Serve.State.watching (Serve.queued App.Serve.step)
+        App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+        App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay
+        App.Serve.Remote.keys := by
   sorry
 
-theorem remote_attach_exact (id : Serve.Id) (stream : List (ExactJSON.Value × List UInt8))
-    (typed : List UInt8) :
-    Serve.Remote.Relays App.Serve.Remote.relay App.Serve.Remote.keys id stream typed := by sorry
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_keep_all :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+        App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
+        App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
+        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        Serve.Log.keepAll App.Serve.Remote.relay App.Serve.Remote.keys := by
+  sorry
 
-@[kills remote_attach_exact]
-theorem remote_attach_exact_rejects_undecoded :
-    ¬∀ (id : Serve.Id) (stream : List (ExactJSON.Value × List UInt8)) (typed : List UInt8),
-        Serve.Remote.Relays Serve.Remote.undecoded App.Serve.Remote.keys id stream typed := by
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_undecoded :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+        App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told
+        App.Serve.State.latest App.Serve.State.watching App.Serve.step App.Serve.result
+        App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes
+        App.Serve.Log.push Serve.Remote.undecoded App.Serve.Remote.keys := by
   sorry
 
 theorem listed_unrecorded (records : Session.Records) (panes : List Import.Resurrect.Pane)
@@ -2308,6 +2342,62 @@ theorem stops_exactly_rejects_closed :
                             (pre ++ [.closed id])).map
                         State.terminal =
                       (Session.reach State.boot Handoff.load (Session.stopsOnClose Session.step) o
+                            pre).map
+                        State.terminal ∧
+                    (Session.ending.head?.map (·.signal)) = some 1 ∧
+                    Session.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
+                      [] := by
+  sorry
+
+@[kills stops_exactly]
+theorem stops_exactly_rejects_exits_on_close :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              ∀ (program : Nat) (alive : List Nat),
+                alive.all (member program) = true →
+                  (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            pre).all
+                        (fun s =>
+                          !((Session.exitsOnClose Session.step s ev).2.any Effect.stops) ||
+                            ((ev.ends true).isSome || ev.kills Wire.Decoder.feed s.client?)) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            pre).all
+                        (fun s =>
+                          (!((Session.exitsOnClose Session.step s ev).2.any Effect.saves) ||
+                              (ev.isTick || ev.leaves Wire.Decoder.feed s.client? ||
+                                (ev.ends true).isSome)) &&
+                            (!((Session.exitsOnClose Session.step s ev).2.any Effect.drops) ||
+                              (ev.ends true).isSome)) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            pre).all
+                        (fun s =>
+                          Kill.heeded Wire.Decoder.feed (s.client? id) id chunk
+                            (Session.exitsOnClose Session.step s (.bytes id chunk)).2) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            (pre ++ [.bytes id chunk])).map
+                        State.terminal =
+                      (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            pre).map
+                        (fun s =>
+                          bif (s.client? id).any (Kill.first Wire.Decoder.feed · chunk) then
+                            s.terminal
+                          else (Session.exitsOnClose Session.step s (.bytes id chunk)).1.terminal) ∧
+                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            pre).all
+                        (fun s =>
+                          (Session.exitsOnClose Session.step s (.closed id)).2.all
+                            Effect.closeOnly) =
+                      true ∧
+                    (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
+                            (pre ++ [.closed id])).map
+                        State.terminal =
+                      (Session.reach State.boot Handoff.load (Session.exitsOnClose Session.step) o
                             pre).map
                         State.terminal ∧
                     (Session.ending.head?.map (·.signal)) = some 1 ∧
@@ -3089,76 +3179,6 @@ theorem signals_standard_rejects_gone :
         (fun (_ : Option String) (saved : String) (_ : Bool) => some saved) := by
   sorry
 
-theorem changed_exactly (s : App.Serve.State) (version : String) (id : Serve.Id)
-    (told latest : List Serve.Record) (ready : s.phase = .ready version)
-    (subscribed : s.subscription = some id) (was : s.told = some told)
-    (now : s.latest = some latest) :
-    (App.Serve.step s .writable).2 =
-        (if Serve.changes told latest = [] ∧ Serve.removed told latest = [] then []
-        else
-          [.notify "sessions/changed"
-              (Serve.update id (Serve.changes told latest) (Serve.removed told latest))]) ∧
-      (App.Serve.step s .writable).1.subscription = some id ∧
-      (App.Serve.step s .writable).1.told = some latest ∧
-      (App.Serve.step s .writable).1.latest = some latest := by
-  sorry
-
-@[kills changed_exactly]
-theorem changed_exactly_rejects_chatty :
-    ¬∀ (s : App.Serve.State) (version : String) (id : Serve.Id) (told latest : List Serve.Record),
-        s.phase = .ready version →
-          s.subscription = some id →
-          s.told = some told →
-          s.latest = some latest →
-          (Serve.chatty App.Serve.step s .writable).2 =
-              (if Serve.changes told latest = [] ∧ Serve.removed told latest = [] then []
-              else
-                [.notify "sessions/changed"
-                    (Serve.update id (Serve.changes told latest) (Serve.removed told latest))]) ∧
-            (Serve.chatty App.Serve.step s .writable).1.subscription = some id ∧
-            (Serve.chatty App.Serve.step s .writable).1.told = some latest ∧
-            (Serve.chatty App.Serve.step s .writable).1.latest = some latest := by
-  sorry
-
-@[witness changed_exactly]
-theorem changed_exactly_applies :
-    ∃ (s : App.Serve.State) (version : String) (id : App.Serve.Id) (told : List App.Serve.Record)
-      (latest : List App.Serve.Record) (_ : s.phase = App.Serve.Phase.ready version) (_ :
-      s.subscription = some id) (_ : s.told = some told), s.latest = some latest := by
-  sorry
-
-theorem screen_table_exact (s : App.Serve.State) (version : String) (id : Serve.Id)
-    (told latest screen : Serve.Screen) (left : Serve.Log Serve.Line)
-    (ready : s.phase = .ready version) :
-    Serve.ScreenTable App.Serve.State.watching App.Serve.step App.Serve.result
-      App.Serve.Screen.changes s id told latest screen left := by
-  sorry
-
-@[kills screen_table_exact]
-theorem screen_table_exact_rejects_every_line :
-    ¬∀ (s : App.Serve.State) (version : String) (id : Serve.Id) (told latest screen : Serve.Screen)
-        (left : Serve.Log Serve.Line),
-        s.phase = .ready version →
-          Serve.ScreenTable App.Serve.State.watching App.Serve.step App.Serve.result
-            Serve.Screen.everyLine s id told latest screen left := by
-  sorry
-
-@[kills screen_table_exact]
-theorem screen_table_exact_rejects_first_change :
-    ¬∀ (s : App.Serve.State) (version : String) (id : Serve.Id) (told latest screen : Serve.Screen)
-        (left : Serve.Log Serve.Line),
-        s.phase = .ready version →
-          Serve.ScreenTable App.Serve.State.watching App.Serve.step App.Serve.result
-            Serve.Screen.firstChange s id told latest screen left := by
-  sorry
-
-@[witness screen_table_exact]
-theorem screen_table_exact_applies :
-    ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : App.Serve.Screen) (_ :
-      App.Serve.Screen) (_ : App.Serve.Screen) (_ : App.Serve.Log App.Serve.Line),
-      s.phase = App.Serve.Phase.ready version := by
-  sorry
-
 theorem table_one_renderer :
     Serve.Table.OneRenderer
       (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Vt.Vt.rowCount
@@ -3347,143 +3367,6 @@ theorem crash_costs_last_save_rejects_never :
             State.fieldList (fun _ => none) afterCrash := by
   sorry
 
-theorem fault_contained (f : Fault)
-    (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
-    (durable : Disk.Durable afterCrash) :
-    Fault.Contained Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init Vt.Vt.feed
-      Vt.Vt.resize Vt.Vt.quiesce Session.step State.boot State.terminal State.fieldList
-      State.nextTick State.roster Buf.Buf.empty Buf.bufOffer Buf.bufEnqueue Buf.bufAdvance
-      Buf.owedLen Serve.step Serve.State.phase Serve.State.subscription Serve.State.told
-      Serve.State.latest Serve.Log.push Listing.rowStatus Status.classify Capture.phases
-      Capture.plan Offloop.ask Offloop.done afterCrash f f.cost := by
-  sorry
-
-@[kills fault_contained]
-theorem fault_contained_rejects_uncut :
-    ¬∀ f afterCrash,
-        Disk.Durable afterCrash →
-          Fault.Contained Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Session.step State.boot State.terminal
-            State.fieldList State.nextTick State.roster Buf.Buf.empty Buf.bufOffer
-            (fun cap b more => ((Buf.bufEnqueue cap b more).1, false)) Buf.bufAdvance Buf.owedLen
-            Serve.step Serve.State.phase Serve.State.subscription Serve.State.told
-            Serve.State.latest Serve.Log.push Listing.rowStatus Status.classify Capture.phases
-            Capture.plan Offloop.ask Offloop.done afterCrash f f.cost := by
-  sorry
-
-@[kills fault_contained]
-theorem fault_contained_rejects_fresh :
-    ¬∀ f afterCrash,
-        Disk.Durable afterCrash →
-          Fault.Contained (fun _ _ => .fresh) Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Session.step State.boot State.terminal
-            State.fieldList State.nextTick State.roster Buf.Buf.empty Buf.bufOffer Buf.bufEnqueue
-            Buf.bufAdvance Buf.owedLen Serve.step Serve.State.phase Serve.State.subscription
-            Serve.State.told Serve.State.latest Serve.Log.push Listing.rowStatus Status.classify
-            Capture.phases Capture.plan Offloop.ask Offloop.done afterCrash f f.cost := by
-  sorry
-
-@[kills fault_contained]
-theorem fault_contained_rejects_never :
-    ¬∀ f afterCrash,
-        Disk.Durable afterCrash →
-          Fault.Contained Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Session.step State.boot State.terminal
-            State.fieldList (fun _ => none) State.roster Buf.Buf.empty Buf.bufOffer Buf.bufEnqueue
-            Buf.bufAdvance Buf.owedLen Serve.step Serve.State.phase Serve.State.subscription
-            Serve.State.told Serve.State.latest Serve.Log.push Listing.rowStatus Status.classify
-            Capture.phases Capture.plan Offloop.ask Offloop.done afterCrash f f.cost := by
-  sorry
-
-@[kills fault_contained]
-theorem fault_contained_rejects_exits :
-    ¬∀ f afterCrash,
-        Disk.Durable afterCrash →
-          Fault.Contained Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce (Fault.exitsOnClose Session.step) State.boot
-            State.terminal State.fieldList State.nextTick State.roster Buf.Buf.empty Buf.bufOffer
-            Buf.bufEnqueue Buf.bufAdvance Buf.owedLen Serve.step Serve.State.phase
-            Serve.State.subscription Serve.State.told Serve.State.latest Serve.Log.push
-            Listing.rowStatus Status.classify Capture.phases Capture.plan Offloop.ask Offloop.done
-            afterCrash f f.cost := by
-  sorry
-
-@[kills fault_contained]
-theorem fault_contained_rejects_queued :
-    ¬∀ f afterCrash,
-        Disk.Durable afterCrash →
-          Fault.Contained Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Session.step State.boot State.terminal
-            State.fieldList State.nextTick State.roster Buf.Buf.empty Buf.bufOffer Buf.bufEnqueue
-            Buf.bufAdvance Buf.owedLen (Serve.queued Serve.step) Serve.State.phase
-            Serve.State.subscription Serve.State.told Serve.State.latest Serve.Log.push
-            Listing.rowStatus Status.classify Capture.phases Capture.plan Offloop.ask Offloop.done
-            afterCrash f f.cost := by
-  sorry
-
-@[kills fault_contained]
-theorem fault_contained_rejects_keep_all :
-    ¬∀ f afterCrash,
-        Disk.Durable afterCrash →
-          Fault.Contained Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Session.step State.boot State.terminal
-            State.fieldList State.nextTick State.roster Buf.Buf.empty Buf.bufOffer Buf.bufEnqueue
-            Buf.bufAdvance Buf.owedLen Serve.step Serve.State.phase Serve.State.subscription
-            Serve.State.told Serve.State.latest Serve.Log.keepAll Listing.rowStatus Status.classify
-            Capture.phases Capture.plan Offloop.ask Offloop.done afterCrash f f.cost := by
-  sorry
-
-@[kills fault_contained]
-theorem fault_contained_rejects_idle :
-    ¬∀ f afterCrash,
-        Disk.Durable afterCrash →
-          Fault.Contained Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Session.step State.boot State.terminal
-            State.fieldList State.nextTick State.roster Buf.Buf.empty Buf.bufOffer Buf.bufEnqueue
-            Buf.bufAdvance Buf.owedLen Serve.step Serve.State.phase Serve.State.subscription
-            Serve.State.told Serve.State.latest Serve.Log.push (fun _ => ⟨.none, .idle⟩)
-            Status.classify Capture.phases Capture.plan Offloop.ask Offloop.done afterCrash f
-            f.cost := by
-  sorry
-
-@[kills fault_contained]
-theorem fault_contained_rejects_inside :
-    ¬∀ f afterCrash,
-        Disk.Durable afterCrash →
-          Fault.Contained Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Session.step State.boot State.terminal
-            State.fieldList State.nextTick State.roster Buf.Buf.empty Buf.bufOffer Buf.bufEnqueue
-            Buf.bufAdvance Buf.owedLen Serve.step Serve.State.phase Serve.State.subscription
-            Serve.State.told Serve.State.latest Serve.Log.push Listing.rowStatus Status.classify
-            Capture.phases [.acquire, .load, .render, .write, .release] Offloop.ask Offloop.done
-            afterCrash f f.cost := by
-  sorry
-
-@[kills fault_contained]
-theorem fault_contained_rejects_held :
-    ¬∀ f afterCrash,
-        Disk.Durable afterCrash →
-          Fault.Contained Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Session.step State.boot State.terminal
-            State.fieldList State.nextTick State.roster Buf.Buf.empty Buf.bufOffer Buf.bufEnqueue
-            Buf.bufAdvance Buf.owedLen Serve.step Serve.State.phase Serve.State.subscription
-            Serve.State.told Serve.State.latest Serve.Log.push Listing.rowStatus Status.classify
-            (fun steps => [.locked steps]) Capture.plan Offloop.ask Offloop.done afterCrash f
-            f.cost := by
-  sorry
-
-@[kills fault_contained]
-theorem fault_contained_rejects_eager :
-    ¬∀ f afterCrash,
-        Disk.Durable afterCrash →
-          Fault.Contained Recovery.decide Checkpoint.saveBytes Checkpoint.loadBytes Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Session.step State.boot State.terminal
-            State.fieldList State.nextTick State.roster Buf.Buf.empty Buf.bufOffer Buf.bufEnqueue
-            Buf.bufAdvance Buf.owedLen Serve.step Serve.State.phase Serve.State.subscription
-            Serve.State.told Serve.State.latest Serve.Log.push Listing.rowStatus Status.classify
-            Capture.phases Capture.plan Offloop.eager Offloop.done afterCrash f f.cost := by
-  sorry
-
 theorem status_declared :
     App.StatusDeclared Status.classify Status.mark Status.icon Status.legend Status.summary
       Status.attentionName Status.ofAttentionName Status.name Status.ofName Listing.rowStatus := by
@@ -3530,6 +3413,13 @@ theorem status_declared_rejects_unknown_rows :
     ¬App.StatusDeclared Status.classify Status.mark Status.icon Status.legend Status.summary
         Status.attentionName Status.ofAttentionName Status.name Status.ofName
         (fun (_ : Listing.Row) => ({ attention := .none, state := .unknown } : Status.Status)) := by
+  sorry
+
+@[kills status_declared]
+theorem status_declared_rejects_idle_rows :
+    ¬App.StatusDeclared Status.classify Status.mark Status.icon Status.legend Status.summary
+        Status.attentionName Status.ofAttentionName Status.name Status.ofName
+        (fun (_ : Listing.Row) => ({ attention := .none, state := .idle } : Status.Status)) := by
   sorry
 
 theorem views_stable :

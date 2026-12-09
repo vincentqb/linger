@@ -107,19 +107,6 @@ theorem input_unrecorded_applies :
       Session.Typed Session.Wire.encode evs evs' :=
   ⟨.boot (Vt.Vt.init 1 1) [] [], [], [], by simp, .nil⟩
 
-theorem history_log_exact_applies :
-    ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : App.Serve.Log App.Serve.Line)
-      (_ : App.Serve.Log App.Serve.Line) (_ : App.Serve.Screen),
-      s.phase = App.Serve.Phase.ready version :=
-  ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", .integer 1, {}, {},
-    { lines := [], cursor := ⟨0, 0, true⟩, title := "" }, rfl⟩
-
-theorem serve_attach_exact_applies :
-    ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : Session.Wire.Decoder) (_ :
-      List UInt8) (_ : List UInt8) (_ : List UInt8) (_ : App.Api.Found) (_ : App.Serve.Log String),
-      s.phase = App.Serve.Phase.ready version :=
-  ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", .integer 1, {}, [], [], [], .done, {}, rfl⟩
-
 theorem start_runs_applies :
     ∃ (inherited : String → Option String) (start :
       String →
@@ -170,23 +157,6 @@ theorem start_clean_applies :
     refine ⟨fun fd low => ite_eq_left low, fun _ _ => rfl, fun _ _ => rfl, ?_⟩
     exact fun _ fd high => ite_eq_right (Nat.not_lt_of_le high)
   exact ⟨_, clean, "x", "n", "", "sh", [], [], _, rfl⟩
-
-theorem changed_exactly_applies :
-    ∃ (s : App.Serve.State) (version : String) (id : App.Serve.Id) (told : List App.Serve.Record)
-      (latest : List App.Serve.Record) (_ : s.phase = App.Serve.Phase.ready version) (_ :
-      s.subscription = some id) (_ : s.told = some told), s.latest = some latest :=
-  ⟨{ stage := .ready "1", open? := some (.integer 1), toldRecords := some [],
-     latestRecords := some [] },
-    "1", .integer 1, [], [], rfl, rfl, rfl, rfl⟩
-
-theorem screen_table_exact_applies :
-    ∃ (s : App.Serve.State) (version : String) (_ : App.Serve.Id) (_ : App.Serve.Screen) (_ :
-      App.Serve.Screen) (_ : App.Serve.Screen) (_ : App.Serve.Log App.Serve.Line),
-      s.phase = App.Serve.Phase.ready version :=
-  ⟨({ stage := .ready "1" } : App.Serve.StateRec), "1", .integer 1,
-    { lines := [], cursor := ⟨0, 0, true⟩, title := "" },
-    { lines := [], cursor := ⟨0, 0, true⟩, title := "" },
-    { lines := [], cursor := ⟨0, 0, true⟩, title := "" }, {}, rfl⟩
 
 theorem table_follows_applies :
     ∃ (s : App.Serve.State) (version : String), s.phase = App.Serve.Phase.ready version :=

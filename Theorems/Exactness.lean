@@ -20,6 +20,7 @@ import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Cli
 import all Linger.App.Proofs.JsonRpc
 import all Linger.App.Proofs.Request
+import all Linger.App.Proofs.Subscriptions
 import all Linger.App.Proofs.Capture
 import all Linger.App.Proofs.Commands
 import all Linger.App.Proofs.Entry
@@ -374,97 +375,66 @@ theorem serve_is_jsonrpc_rejects_chatty :
   obtain ⟨id, names, -⟩ := this
   simp [App.Serve.member?] at names
 
-theorem one_renderer (v : Vt.Vt) (row : Vt.Row)
-    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
-    ((App.Serve.Screen.render v).lines.map fun line => line.text ++ [0x0A]).flatten =
-        Render.screenText v ∧
-      (App.Serve.Screen.render v).lines =
-        (List.range v.rowCount).map (fun y => App.Serve.Line.of (v.getRow y)) ∧
-      (App.Serve.Line.of row).text = Render.rowText row ∧
-      App.Serve.Span.expand (App.Serve.Line.of row).spans = App.Serve.Line.pens row ∧
-      App.Serve.Span.Compact (App.Serve.Line.of row).spans ∧
-      (App.Serve.Screen.render v).cursor =
-        { x := v.cursorPos.1, y := v.cursorPos.2, visible := v.getModes.cursorVisible } ∧
-      (App.Serve.Screen.render v).title = v.windowTitle.map Render.textChar :=
-  ⟨App.Serve.Screen.render_capture v hv, App.Serve.Screen.render_lines v,
-    App.Serve.Line.of_text row, App.Serve.Line.of_spans row, App.Serve.Line.of_compact row,
-    App.Serve.Screen.render_cursor v, App.Serve.Screen.render_title v⟩
+theorem subscriptions_exact :
+    App.Serve.SubscriptionsExact
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+      Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
+      App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
+      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.Remote.relay App.Serve.Remote.keys :=
+  App.Serve.subscriptions_exact_holds
 
-theorem one_renderer_rejects_untrimmed :
-    ¬∀ (v : Vt.Vt) (row : Vt.Row),
-        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
-          ((App.Serve.Screen.untrimmed (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow)
-                      v).lines.map
-                  fun line => line.text ++ [0x0A]).flatten =
-              Render.screenText v ∧
-            (App.Serve.Screen.untrimmed (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow)
-                  v).lines =
-              (List.range v.rowCount).map (fun y => App.Serve.Line.of (v.getRow y)) ∧
-            (App.Serve.Line.of row).text = Render.rowText row ∧
-            App.Serve.Span.expand (App.Serve.Line.of row).spans = App.Serve.Line.pens row ∧
-            App.Serve.Span.Compact (App.Serve.Line.of row).spans ∧
-            (App.Serve.Screen.untrimmed (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow)
-                  v).cursor =
-              { x := v.cursorPos.1, y := v.cursorPos.2, visible := v.getModes.cursorVisible } ∧
-            (App.Serve.Screen.untrimmed (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow)
-                  v).title =
-              v.windowTitle.map Render.textChar := by
+theorem subscriptions_exact_rejects_untrimmed :
+    ¬App.Serve.SubscriptionsExact
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+      Render.rowText
+      (App.Serve.Screen.untrimmed (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow))
+      App.Serve.Line.of App.Serve.State.init App.Serve.State.phase App.Serve.State.subscription
+      App.Serve.State.told App.Serve.State.latest App.Serve.State.watching App.Serve.step
+      App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+      App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys := by
   intro h
   -- a renderer that keeps a fresh cell's trailing blank prints it, where `capture` prints nothing
-  have := (h (Vt.Vt.init 1 1) #[] (.init 1 1)).1
+  have := (h.1 (Vt.Vt.init 1 1) #[] (.init 1 1)).1
   rw [App.Serve.untrimmed_init_one, App.Serve.screenText_init_one] at this
   simp at this
 
-theorem history_log_exact (s : App.Serve.State) (version : String) (id : App.Serve.Id)
-    (pending left : App.Serve.Log App.Serve.Line) (screen : App.Serve.Screen)
-    (ready : s.phase = .ready version) :
-    App.Serve.HistoryLog App.Serve.State.watching App.Serve.step App.Serve.result s id pending
-      screen left :=
-  ⟨fun asked =>
-    ⟨(App.Serve.watched_history_opens s version id screen left ready asked).1, _,
-      (App.Serve.watched_history_opens s version id screen left ready asked).2, by
-      simpa [App.Serve.Log.reads] using App.Serve.Log.append_masks App.Serve.historyCap {} left⟩,
-    fun holds =>
-    ⟨(App.Serve.watched_history s version id pending screen left ready holds).1,
-      ⟨_, (App.Serve.watched_history s version id pending screen left ready holds).2,
-        App.Serve.Log.append_masks _ pending left⟩,
-      (App.Serve.flush_history s version id pending ready holds).1,
-      (App.Serve.flush_history s version id pending ready holds).2⟩⟩
-
-theorem history_log_exact_rejects_uncounted :
-    ¬∀ (s : App.Serve.State) (version : String) (id : App.Serve.Id)
-        (pending left : App.Serve.Log App.Serve.Line) (screen : App.Serve.Screen),
-        s.phase = .ready version →
-          App.Serve.HistoryLog App.Serve.State.watching (App.Serve.uncounted App.Serve.step)
-            App.Serve.result s id pending screen left := by
+theorem subscriptions_exact_rejects_uncounted :
+    ¬App.Serve.SubscriptionsExact
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+      Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
+      App.Serve.State.watching (App.Serve.uncounted App.Serve.step) App.Serve.result App.Api.answer
+      Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.Remote.relay App.Serve.Remote.keys := by
   intro h
-  -- a connection that forgets a look's count of drops reads no gap where the look dropped a line
+  -- a connection that forgets how many lines a history's first look dropped reads no gap there
+  have held := h.2.1 (App.Serve.cleanHandshake ++ [App.Serve.historyLine])
+  rw [App.Serve.reach_heard (f := App.Serve.uncounted App.Serve.step) (g := App.Serve.step) _
+    (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+    App.Serve.reach_history] at held
   let screen : App.Serve.Screen := { lines := [], cursor := ⟨0, 0, true⟩, title := "" }
-  have held :=
-    (h ({ stage := .ready "1", watches := [(.integer 1, .history {})] } : App.Serve.StateRec) "1"
-          (.integer 1) {} { tail := [], dropped := 1 } screen rfl).2
-      (by simp [App.Serve.State.watching])
-  obtain ⟨kept, holds, masks⟩ := held.2.1
+  obtain ⟨-, kept, holds, masks⟩ :=
+    ((held App.Serve.protocolVersion rfl).1 (.integer 2) {} screen
+        { tail := [], dropped := 1 }).1 rfl
   simp [App.Serve.uncounted, App.Serve.step, App.Serve.watched, App.Serve.State.phase,
     App.Serve.State.watching, App.Serve.State.setWatch, App.Serve.Log.append] at holds
   subst holds
   simp [App.Serve.Log.reads, App.Serve.Log.Masks] at masks
 
-theorem serve_attach_exact (s : App.Serve.State) (version : String) (id : App.Serve.Id)
-    (dec : Wire.Decoder) (pending bytes screen : List UInt8) (found : App.Api.Found)
-    (said : App.Serve.Log String) (ready : s.phase = .ready version) :
-    App.Serve.AttachStream App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer
-      Os.Answer.code App.Serve.paint Wire.Decoder.feed s id dec pending bytes screen found said :=
-  App.Serve.attach_stream s version id dec pending bytes screen found said ready
-
-theorem serve_attach_exact_rejects_unpainted :
-    ¬∀ (s : App.Serve.State) (version : String) (id : App.Serve.Id) (dec : Wire.Decoder)
-        (pending bytes screen : List UInt8) (found : App.Api.Found) (said : App.Serve.Log String),
-        s.phase = .ready version →
-          App.Serve.AttachStream App.Serve.State.watching
-            (App.Serve.unpainted App.Serve.State.watching App.Serve.step) App.Serve.result
-            App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed s id dec pending bytes
-            screen found said := by
+theorem subscriptions_exact_rejects_unpainted :
+    ¬App.Serve.SubscriptionsExact
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+      Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
+      App.Serve.State.watching (App.Serve.unpainted App.Serve.State.watching App.Serve.step)
+      App.Serve.result App.Api.answer Os.Answer.code App.Serve.paint Wire.Decoder.feed
+      App.Serve.Screen.changes App.Serve.Log.push App.Serve.Remote.relay App.Serve.Remote.keys := by
   intro h
   -- a stream that drops its first read's bytes, which open the repaint, leaves its subscriber
   -- waiting for none of them
@@ -476,22 +446,29 @@ theorem serve_attach_exact_rejects_unpainted :
         (by simpa using Wire.fits_wf _ (by simp [Wire.Msg.Fits, Wire.maxPayload]))
   have quiet : Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
     simpa [Wire.decode] using Wire.decode_encode_stream [] (by simp)
+  have held := h.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine])
+  rw [App.Serve.reach_heard
+    (f := App.Serve.unpainted App.Serve.State.watching App.Serve.step) (g := App.Serve.step) _
+    (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+    App.Serve.reach_attach] at held
   obtain ⟨rest, sent, streamed⟩ :=
-    ((h ({ stage := .ready "1", watches := [(.integer 1, .attaching false)] } : App.Serve.StateRec)
-            "1" (.integer 1) {} [] (Wire.encode (.output [65])) [] .done {} rfl false).1
-        (by simp [App.Serve.State.watching])).1
+    (((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] (Wire.encode (.output [65])) []
+          .done {} false).1
+        rfl).1
   simp [App.Serve.unpainted, App.Serve.State.watching, App.Serve.step, App.Serve.readAttach,
     App.Serve.State.phase, App.Serve.streamed, quiet, App.Serve.State.setWatch] at sent streamed
   subst sent
   simp [App.Serve.Streamed, painted, Wire.shown, Wire.Msg.ends] at streamed
 
-theorem serve_attach_exact_rejects_unframed :
-    ¬∀ (s : App.Serve.State) (version : String) (id : App.Serve.Id) (dec : Wire.Decoder)
-        (pending bytes screen : List UInt8) (found : App.Api.Found) (said : App.Serve.Log String),
-        s.phase = .ready version →
-          App.Serve.AttachStream App.Serve.State.watching App.Serve.step App.Serve.result
-            App.Api.answer Os.Answer.code App.Serve.unframed Wire.Decoder.feed s id dec pending
-            bytes screen found said := by
+theorem subscriptions_exact_rejects_unframed :
+    ¬App.Serve.SubscriptionsExact
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+      Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
+      App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
+      App.Serve.unframed Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.Remote.relay App.Serve.Remote.keys := by
   intro h
   -- a screen read as its bytes, unframed, is read as frames: the bytes of an input frame leave
   -- nothing waiting for the subscriber, where the screen should
@@ -501,30 +478,32 @@ theorem serve_attach_exact_rejects_unframed :
     simpa [Wire.decode] using
       Wire.decode_encode_stream [.input [66]]
         (by simpa using Wire.fits_wf _ (by simp [Wire.Msg.Fits, Wire.maxPayload]))
+  have held := h.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine])
+  rw [App.Serve.reach_attach] at held
   obtain ⟨_, _, shown, _⟩ :=
-    (h ({ stage := .ready "1", watches := [(.integer 1, .attaching false)] } : App.Serve.StateRec)
-          "1" (.integer 1) {} [] [] (Wire.encode (.input [66])) .done {} rfl false).1
-      (by simp [App.Serve.State.watching])
+    ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] [] (Wire.encode (.input [66]))
+        .done {} false).1
+      rfl
   simp [App.Serve.unframed, App.Serve.State.watching, App.Serve.step, App.Serve.readAttach,
     App.Serve.State.phase, App.Serve.streamed, framed, Wire.shown, Wire.Msg.ends,
     App.Serve.State.setWatch] at shown
   simp [Wire.encode] at shown
 
-theorem serve_attach_exact_rejects_done_anyway :
-    ¬∀ (s : App.Serve.State) (version : String) (id : App.Serve.Id) (dec : Wire.Decoder)
-        (pending bytes screen : List UInt8) (found : App.Api.Found) (said : App.Serve.Log String),
-        s.phase = .ready version →
-          App.Serve.AttachStream App.Serve.State.watching App.Serve.step App.Serve.result
-            App.Serve.doneAnyway Os.Answer.code App.Serve.paint Wire.Decoder.feed s id dec pending
-            bytes screen found said := by
+theorem subscriptions_exact_rejects_done_anyway :
+    ¬App.Serve.SubscriptionsExact
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+      Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
+      App.Serve.State.watching App.Serve.step App.Serve.result App.Serve.doneAnyway Os.Answer.code
+      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.Remote.relay App.Serve.Remote.keys := by
   intro h
   -- the last update of an attach that found no session says `notFound`, not `done`
+  have held := h.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) []])
+  rw [App.Serve.reach_stream] at held
   obtain ⟨_, _, _, _, ⟨params, closed, last, _, closedIs, named, -⟩, _⟩ :=
-    (h
-          ({ stage := .ready "1", watches := [(.integer 1, .stream false {} [])] } :
-            App.Serve.StateRec)
-          "1" (.integer 1) {} [] [] [] .missing {} rfl false).2
-      (by simp [App.Serve.State.watching])
+    ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] [] [] .missing {} false).2 rfl
   simp [App.Serve.State.watching, App.Serve.step, App.Serve.unwatched,
     App.Serve.State.phase] at last
   subst last
@@ -534,15 +513,109 @@ theorem serve_attach_exact_rejects_done_anyway :
   simp [App.Serve.closedResult, App.Serve.answered, App.Serve.doneAnyway, App.Api.answer,
     App.Api.Found.answer, App.Serve.answerName] at same
 
-theorem remote_attach_exact (id : App.Serve.Id) (stream : List (ExactJSON.Value × List UInt8))
-    (typed : List UInt8) :
-    App.Serve.Remote.Relays App.Serve.Remote.relay App.Serve.Remote.keys id stream typed :=
-  App.Serve.Remote.relays id stream typed
+theorem subscriptions_exact_rejects_every_line :
+    ¬App.Serve.SubscriptionsExact
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+      Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
+      App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
+      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.everyLine App.Serve.Log.push
+      App.Serve.Remote.relay App.Serve.Remote.keys := by
+  intro h
+  -- an update of every line sends a line the subscriber holds already
+  have held := h.2.1 App.Serve.cleanHandshake
+  rw [App.Serve.reach_cleanHandshake] at held
+  let line : App.Serve.Line := { text := [], spans := [] }
+  let screen : App.Serve.Screen := { lines := [line], cursor := ⟨0, 0, true⟩, title := "" }
+  have exact := ((held App.Serve.protocolVersion rfl).2.2.1 (.integer 1) screen screen screen {}).2.2
+  have := (exact.2.2.2.1 0 line).mp (by simp [App.Serve.Screen.everyLine, screen])
+  simp [screen] at this
 
-theorem remote_attach_exact_rejects_undecoded :
-    ¬∀ (id : App.Serve.Id) (stream : List (ExactJSON.Value × List UInt8)) (typed : List UInt8),
-        App.Serve.Remote.Relays App.Serve.Remote.undecoded App.Serve.Remote.keys id stream typed :=
-  App.Serve.Remote.relays_rejects_undecoded
+theorem subscriptions_exact_rejects_first_change :
+    ¬App.Serve.SubscriptionsExact
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+      Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
+      App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
+      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.firstChange App.Serve.Log.push
+      App.Serve.Remote.relay App.Serve.Remote.keys := by
+  intro h
+  -- an update of the first changed line alone leaves the second as the subscriber held it
+  have held := h.2.1 App.Serve.cleanHandshake
+  rw [App.Serve.reach_cleanHandshake] at held
+  let before : App.Serve.Line := { text := [], spans := [] }
+  let after : App.Serve.Line := { text := [0x41], spans := [] }
+  let told : App.Serve.Screen := { lines := [before, before], cursor := ⟨0, 0, true⟩, title := "" }
+  let latest : App.Serve.Screen := { lines := [after, after], cursor := ⟨0, 0, true⟩, title := "" }
+  have exact :=
+    ((held App.Serve.protocolVersion rfl).2.2.1 (.integer 1) told latest latest {}).2.2
+  have := exact.1 1
+  simp [App.Serve.Screen.View.line, App.Serve.Screen.firstChange, told, latest, before, after,
+    List.lookup] at this
+
+theorem subscriptions_exact_rejects_chatty :
+    ¬App.Serve.SubscriptionsExact
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+      Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
+      App.Serve.State.watching (App.Serve.chatty App.Serve.step) App.Serve.result App.Api.answer
+      Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.Remote.relay App.Serve.Remote.keys := by
+  intro h
+  -- with nothing changed, a free writer would still send an update
+  have held := h.2.1 (App.Serve.cleanHandshake ++ [App.Serve.subscribeLine, .opened (.integer 2) []])
+  rw [App.Serve.reach_heard (f := App.Serve.chatty App.Serve.step) (g := App.Serve.step) _
+    (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+    App.Serve.reach_opened] at held
+  have := ((held App.Serve.protocolVersion rfl).2.2.2 (.integer 2) [] [] rfl rfl rfl).1
+  simp [App.Serve.chatty, App.Serve.changes, App.Serve.removed] at this
+
+theorem subscriptions_exact_rejects_queued :
+    ¬App.Serve.SubscriptionsExact
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+      Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
+      App.Serve.State.watching (App.Serve.queued App.Serve.step) App.Serve.result App.Api.answer
+      Os.Answer.code App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.Remote.relay App.Serve.Remote.keys := by
+  intro h
+  -- a listing would be queued as an update as it comes
+  have held := h.2.1 (App.Serve.cleanHandshake ++ [App.Serve.subscribeLine, .opened (.integer 2) []])
+  rw [App.Serve.reach_heard (f := App.Serve.queued App.Serve.step) (g := App.Serve.step) _
+    (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+    App.Serve.reach_opened] at held
+  have := ((held App.Serve.protocolVersion rfl).2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 []
+  simp [App.Serve.queued] at this
+
+theorem subscriptions_exact_rejects_keep_all :
+    ¬App.Serve.SubscriptionsExact
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+      Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
+      App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
+      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.keepAll
+      App.Serve.Remote.relay App.Serve.Remote.keys := by
+  intro h
+  -- a log that keeps every entry keeps one past a cap of none
+  have := (h.2.2.2 (α := Unit) 0 [()]).1
+  simp [App.Serve.Log.keepAll] at this
+
+theorem subscriptions_exact_rejects_undecoded :
+    ¬App.Serve.SubscriptionsExact
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+      Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+      Render.rowText App.Serve.Screen.render App.Serve.Line.of App.Serve.State.init
+      App.Serve.State.phase App.Serve.State.subscription App.Serve.State.told App.Serve.State.latest
+      App.Serve.State.watching App.Serve.step App.Serve.result App.Api.answer Os.Answer.code
+      App.Serve.paint Wire.Decoder.feed App.Serve.Screen.changes App.Serve.Log.push
+      App.Serve.Remote.undecoded App.Serve.Remote.keys := by
+  intro h
+  exact App.Serve.Remote.relays_rejects_undecoded h.2.2.1
 
 theorem listed_unrecorded (records : Session.Records) (panes : List Import.Resurrect.Pane)
     (pane : Import.Resurrect.Pane) :

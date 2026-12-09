@@ -1029,7 +1029,7 @@ def secretChecks (e : Env) : IO Unit := do
   let held ← filesHolding e.dir secret
   expect (ended && held.isEmpty) s!"nor does the end record a kill leaves: {held}"
 
-/-- A client's death costs its own client (`fault_contained`): a client killed with SIGKILL while
+/-- A client's death costs its own client (`stops_exactly`): a client killed with SIGKILL while
 its repaint streams, its terminal unread so that the repaint waits on it, leaves the roster alone,
 the session runs on, and a client attached alongside it keeps receiving the session's output. The
 history holds rows long enough that their repaint outgrows the buffers between the two. -/

@@ -861,13 +861,13 @@ for tie in \
     || fail "serve sends a listing's records other than as Serve.records gives them: $tie"
 done
 # A watch's look is the screen its mirror renders and the rows that left it, each through the one
-# renderer `capture` uses (`one_renderer`), and a watch attaches, read-only, only over the
+# renderer `capture` uses (`subscriptions_exact`), and a watch attaches, read-only, only over the
 # connection `Api.watch` opened, once its daemon said in an info answer on it that it speaks this
 # version's protocol (`Wire.admits`), as every attach does; an attach's stream is what the step
-# decodes of each read of its connection (`serve_attach_exact`), which attaches, with no size of its
-# own, over the connection `attachHeard` admitted, and a saved screen an attach shows, an ended
+# decodes of each read of its connection (`subscriptions_exact`), which attaches, with no size of
+# its own, over the connection `attachHeard` admitted, and a saved screen an attach shows, an ended
 # session's or a read-only attach's of a saved one, is its stream's first read, the screen's
-# repaint as `Serve.paint` frames it (`serve_attach_exact`).
+# repaint as `Serve.paint` frames it (`subscriptions_exact`).
 for tie in \
   'discard <[|] stepShared [(][.]watched id [(]Screen[.]render mirror[)] left[)]' \
   'Linger[.]Session[.]Shell[.]Client[.]sendMsg fd [(][.]attach [.]readOnly [(]UInt32[.]ofNat cols[)] [(]UInt32[.]ofNat rows[)][)]' \
@@ -1438,7 +1438,7 @@ for tie in \
     || fail "a stop signal ends a daemon other than as the session's event, or its end record is not the session's: $tie"
 done
 # A daemon's checkpoint saves and record writes start on a thread of their own, as
-# `Session.Offloop.ask` decides (`fault_contained`): while one runs, a later one waits in place
+# `Session.Offloop.ask` decides (`bounded`): while one runs, a later one waits in place
 # of any that waited, so a slow disk holds up no answer and writes never queue.
 printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])def Offloop[.]ask [(]w : Offloop[)] [(]write : IO Unit[)] : IO Offloop := do match Linger[.]Session[.]Offloop[.]ask w write with [|] [(]w, none[)] => return w [|] [(]w, some write[)] => return [{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}]([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "an off-loop write starts other than as Session.Offloop.ask decides, on a thread of its own"
@@ -1522,7 +1522,7 @@ code_grep '^[[:space:]]+Linger[.]Session[.]Buf[.]bufOffer infoReplyCap acc [(]By
 # (`Serve.Remote.call`, `one_request`) as JSON-RPC on the transport's standard input, so no word of
 # it reaches a shell; what the command finds and shows is what the host answered. An attach goes
 # through a bridge to the host's `session/attach`, on which the attach client converses as with a
-# daemon (`remote_attach_exact`).
+# daemon (`subscriptions_exact`).
 ! code_grep '(^|[^A-Za-z0-9_.])Fuzzy[.]|Name[.]sanitize' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean Linger/Session/WorldCode/Client.lean \
   || fail "noninteractive command lookup must not fuzzy-match or rewrite a name"
 code_grep '^[[:space:]]+Linger[.]Target[.]Remote[.]targetValid target = true ∧ target ∉ candidates := by$' Linger/Selector/Proofs/Picker.lean >/dev/null \
@@ -1822,7 +1822,7 @@ done
 # whole and durably (`Os.Shell.replaceFile`): a temporary sibling made private, written and
 # flushed, renamed over the file, and the directory flushed, the protocol the world claims
 # `Record.Kept` (`record_answer`, `formats_round_trip`) and `Disk.Durable`
-# (`crash_costs_last_save`, `fault_contained`) take the file system to honor. The agent suite reads records after their sessions end, the resume suite reads both
+# (`crash_costs_last_save`) take the file system to honor. The agent suite reads records after their sessions end, the resume suite reads both
 # after a daemon killed while it saves, and the interop suite reads an imported checkpoint.
 record_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Record.lean)"
 for tie in \
@@ -1836,7 +1836,7 @@ printf '%s\n' "$os_shell_code" | CG_RE='(^|[[:space:]])def replaceFile [(]path :
   || fail "Os.Shell.replaceFile no longer makes its temporary file private and flushes it before its rename and the directory after it"
 [ "$(code_count 'IO[.]FS[.]rename' 'Linger/Session/WorldCode/*')" -eq 0 ] \
   || fail "a session file is renamed into place outside Os.Shell.replaceFile, which flushes it"
-# `capture` of a saved session takes the steps of `Capture.plan` (`fault_contained`) in the phases
+# `capture` of a saved session takes the steps of `Capture.plan` (`bounded`) in the phases
 # `Capture.phases` cuts them into, each locked one inside one `withSessionLock`, which hold the
 # locks where `Capture.work` reads them held: it loads and renders holding both locks and writes
 # once it has let them go. It reads the checkpoint, or else the final screen a program that ended by
@@ -2473,7 +2473,7 @@ tie='[|] [.]output payload [|] [.]infoReply payload => sink [(]ByteArray[.]mk pa
 printf '%s\n' "$client_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
   || fail "a one-shot reply is written other than as the daemon's frames: $tie"
 # What an attach writes of a read is `Wire.shown` of the read's messages, the bytes a `serve` attach
-# streams to its subscriber (`serve_attach_exact`).
+# streams to its subscriber (`subscriptions_exact`).
 tie='let shown := Linger[.]Session[.]Wire[.]shown msgs if !shown[.]isEmpty then writeAll stdoutFd [(]ByteArray[.]mk shown[.]toArray[)]'
 printf '%s\n' "$client_code" | CG_RE="(^|[[:space:]])$tie([[:space:]]|$)" awk "$CODE_AWK" >/dev/null \
   || fail "an attach writes otherwise than Wire.shown of the messages a read brings: $tie"

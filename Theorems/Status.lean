@@ -136,6 +136,14 @@ theorem status_declared_rejects_unknown_rows :
   intro h
   exact absurd (h.2.2.2.2.2.2.2.2.2.1 0 default).1 (by simp [Status.Is, Status.Attention.Is])
 
+theorem status_declared_rejects_idle_rows :
+    ¬App.StatusDeclared Status.classify Status.mark Status.icon Status.legend Status.summary
+        Status.attentionName Status.ofAttentionName Status.name Status.ofName
+        (fun (_ : Listing.Row) => ({ attention := .none, state := .idle } : Status.Status)) := by
+  -- a listing that reads every row idle reads a daemon that sent nothing as idle, not `?`
+  intro h
+  exact absurd h.2.2.2.2.2.2.2.2.2.2 (by simp)
+
 theorem views_stable :
     App.ViewsStable Selector.Picker.step Selector.Picker.enter Selector.Picker.relist
       Selector.Picker.frame Selector.Picker.frameRows Selector.Picker.update

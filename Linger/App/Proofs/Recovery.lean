@@ -89,8 +89,8 @@ theorem ResumeRestores.resumes_decoded {V S : Type}
 /-- **A crash costs a session its last save under a door that admits less**: a program whose
 crash costs its session its last save of the terminals a session can hold under one door does of
 those it can hold under another, when every state the other admits is one a session can hold
-under the first. `fault_contained`'s crash case reads the door that admits what `loadBytes`
-returns. -/
+under the first, so that `crash_costs_last_save` gives a crash's cost under the door that admits
+what `loadBytes` returns. -/
 theorem CrashCostsLastSave.mono {V S P : Type}
     {decide : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V)}
     {saveBytes : Session.Checkpoint.Ckpt V → ByteArray} {init : Nat → Nat → V}

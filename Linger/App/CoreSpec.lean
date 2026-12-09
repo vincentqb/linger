@@ -3163,6 +3163,95 @@ def Remote.undecoded (_ : Id) (message : Value) : List Session.Wire.Msg :=
       (if ((member? "params" message).bind (member? "closed")).isSome then [.err []] else [])
   | _ => []
 
+/-- **Subscriptions are exact**, of the screens `render` gives of the terminals `live` admits, as
+`capture` prints them (`screenText`), whose rows `rowCount` counts and `getRow` gives, whose
+cursor `cursorPos` places and their modes (`getModes`) show or hide, and whose title is
+`windowTitle`, which `textChar` makes clean, with the lines `lineOf` gives of rows as `capture`
+prints them (`rowText`); of the connection that starts in `init`, whose states read as `phase`,
+`subscription`, the records it last `told` its subscriber, the `latest` records and `watching`,
+whose transition is `step` and whose results are `result`, where `answerOf` gives the answer of
+what an attach found and `code` an answer's code, `paint` frames a screen an attach shows, `feed`
+decodes what a daemon sends as an attach client decodes it and `screenChanges` gives a screen's
+updates; of the logs `push` keeps; and of what linger relays of a host's attach (`relay`) and the
+params it writes for keys (`keys`). A live terminal's screen is a line per row, each with the
+row's text as `capture` prints it and compact spans that expand to its pens, then its cursor and
+its clean title, so that its lines' text is what `capture` prints. At every state a connection
+holds (`Reached`) once its handshake made it ready, a history's log counts what it drops
+(`HistoryLog`), an attach's stream is exact (`AttachStream`) and a screen's table is exact
+(`ScreenTable`); and of its subscription's sessions table, a free writer sends exactly the records
+that changed and the keys that went, when any did, after which it has told the latest records, so
+that what it sends brings what the subscriber reads to the latest records, their keys distinct,
+while the table's opening sends nothing, having told its records and holding them as the latest,
+and a listing sends nothing and holds its records as the latest: a subscriber that stops reading
+costs no queue. A remote attach is relayed exactly (`Remote.Relays`); and a log keeps its last
+entries, at most its cap, and counts the ones before them that it dropped. -/
+@[expose]
+def SubscriptionsExact {V σ : Type} (live : V → Prop) (screenText : V → List UInt8)
+    (rowCount : V → Nat) (getRow : V → Nat → Terminal.Vt.Row) (cursorPos : V → Nat × Nat)
+    (getModes : V → Terminal.Vt.Modes) (windowTitle : V → String) (textChar : Char → Char)
+    (rowText : Terminal.Vt.Row → List UInt8) (render : V → Screen) (lineOf : Terminal.Vt.Row → Line)
+    (init : σ) (phase : σ → Phase) (subscription : σ → Option Id)
+    (told latest : σ → Option (List Record)) (watching : σ → Id → Option Watch)
+    (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value)
+    (answerOf : Api.Found → Os.Answer) (code : Os.Answer → UInt32) (paint : List UInt8 → List UInt8)
+    (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
+    (screenChanges : Screen → Screen → Screen.Update) (push : {α : Type} → Nat → Log α → α → Log α)
+    (relay : Id → Value → List Session.Wire.Msg) (keys : Id → List UInt8 → Value) : Prop :=
+  (∀ (v : V) (row : Terminal.Vt.Row),
+      live v →
+        ((render v).lines.map fun line => line.text ++ [0x0A]).flatten = screenText v ∧
+          (render v).lines = (List.range (rowCount v)).map (fun y => lineOf (getRow v y)) ∧
+          (lineOf row).text = rowText row ∧
+          Span.expand (lineOf row).spans = Line.pens row ∧
+          Span.Compact (lineOf row).spans ∧
+          (render v).cursor =
+            { x := (cursorPos v).1, y := (cursorPos v).2, visible := (getModes v).cursorVisible } ∧
+          (render v).title = (windowTitle v).map textChar) ∧
+    Reached init step
+      (fun s =>
+        ∀ version,
+          phase s = .ready version →
+            (∀ id pending screen left, HistoryLog watching step result s id pending screen left) ∧
+              (∀ id dec pending bytes screen found said,
+                AttachStream watching step result answerOf code paint feed s id dec pending bytes
+                  screen found said) ∧
+              (∀ id was now screen left,
+                ScreenTable watching step result screenChanges s id was now screen left) ∧
+              ∀ id was now,
+                subscription s = some id →
+                  told s = some was →
+                  latest s = some now →
+                  (step s .writable).2 =
+                      (if changes was now = [] ∧ removed was now = [] then []
+                      else
+                        [.notify "sessions/changed"
+                            (update id (changes was now) (removed was now))]) ∧
+                    subscription (step s .writable).1 = some id ∧
+                    told (step s .writable).1 = some now ∧
+                    latest (step s .writable).1 = some now ∧
+                    ((now.map Record.key).Nodup →
+                      ∀ params,
+                        Effect.notify "sessions/changed" params ∈ (step s .writable).2 →
+                          ∃ records gone,
+                            params = update id records gone ∧
+                              ∀ key,
+                                (View.apply (View.of was) records gone key).map Record.reading =
+                                  (View.of now key).map Record.reading) ∧
+                    ∀ rows,
+                      (step s (.opened id rows)).2 = [] ∧
+                        told (step s (.opened id rows)).1 = some rows ∧
+                        latest (step s (.opened id rows)).1 = some rows ∧
+                        (step s (.sampled rows)).2 = [] ∧
+                        subscription (step s (.sampled rows)).1 = some id ∧
+                        told (step s (.sampled rows)).1 = some was ∧
+                        latest (step s (.sampled rows)).1 = some rows) ∧
+    (∀ id stream typed, Remote.Relays relay keys id stream typed) ∧
+    ∀ {α : Type} (cap : Nat) (entries : List α),
+      (entries.foldl (push cap) {}).tail = entries.drop (entries.length - cap) ∧
+        (entries.foldl (push cap) {}).dropped = entries.length - cap ∧
+        (entries.foldl (push cap) {}).tail.length + (entries.foldl (push cap) {}).dropped =
+          entries.length
+
 /-! ## serve-table 1 on standard input and output
 
 `linger serve-table NAME` is a table's projection on standard input and output, serve-table 1's
@@ -3483,56 +3572,7 @@ def ResumeRestores {V S : Type}
                   (.damaged .finalScreen)).getD
             .missing)
 
-/-! ## Faults and what they may cost -/
-
-/-- A fault linger contains: one of its own processes fails, or a party it talks to stops
-answering or reading. -/
-inductive Fault where
-  /-- A daemon crashes: its process ends without its session's ending, as a crash, SIGKILL or a
-  power loss ends it. -/
-  | daemonCrash
-  /-- A client dies: its connection ends at any point of what it was doing. -/
-  | clientDeath
-  /-- A client sends more than its session's program reads, or stops reading what it is sent. -/
-  | slowClient
-  /-- A daemon does not answer, before its reply or part way through it. -/
-  | stuckDaemon
-  /-- A remote host does not answer. -/
-  | remoteHost
-  /-- Optional work is slow: a disk that saves slowly, or a reader that does not read what a
-  capture writes. -/
-  | optionalWork
-  deriving DecidableEq, Repr
-
-/-- What a fault may cost. -/
-inductive Fault.Cost where
-  /-- Its own session and no other, since a daemon holds its own session alone. -/
-  | session
-  /-- Its own client, and of the daemon and `serve` no more than the caps of what they keep for
-  it. -/
-  | client
-  /-- No session and no client: the work that needs none of it waits on it no longer than a
-  declared bound. -/
-  | bound
-  deriving DecidableEq, Repr
-
-/-- What each fault may cost: a daemon that crashes or does not answer, and a remote host that
-does not answer, their own sessions; a client that dies or reads slowly its own client; and
-optional work a declared bound. -/
-@[expose]
-def Fault.cost : Fault → Fault.Cost
-  | .daemonCrash | .stuckDaemon | .remoteHost => .session
-  | .clientDeath | .slowClient => .client
-  | .optionalWork => .bound
-
-/-- A wrong transition: `step`, which also stops the daemon when a client's connection ends, so
-that a client's death costs its whole session. The headline that a fault costs at most its own
-session or client is shown to reject it. -/
-@[expose]
-def Fault.exitsOnClose {S P : Type} (step : S → Session.Event → S × List (Session.Effect P))
-    (s : S) : Session.Event → S × List (Session.Effect P)
-  | .closed id => ((step s (.closed id)).1, (step s (.closed id)).2 ++ [.exit])
-  | ev => step s ev
+/-! ## What a crash costs -/
 
 /-- **A crash costs its session back to its last save**, given how a command decides what to do
 with the bytes at a name's checkpoint path (`decide`), how a checkpoint is written, the
@@ -3584,90 +3624,6 @@ def CrashCostsLastSave {V S P : Type}
                       (Session.trace step (Session.trace step (boot vt fields metaKv) pre).1
                           (ev :: post)).1
                       (.tick now)).2
-
-/-- **A fault costs at most its own session or client, plus a declared bound elsewhere**, of the
-program whose parts these are, where `afterCrash` is what a crash leaves at a checkpoint's path, as
-`Session.Disk.Durable` speaks of it: a fault at its own cost (`Fault.cost`) is contained when the
-claims that bound it hold, and a fault at another cost is not, so the claim fixes each cost. A
-daemon that crashes costs its own session back to its last save (`CrashCostsLastSave`, of the
-terminals a session can hold when the decoder's door admits what `loadBytes` returns): resuming
-gives back the last save whose flushes returned, or the one then running, never a fresh session,
-and a session asks for a save within `ckptIntervalMs` of every change no save holds, by the clock
-its ticks give it. A client that dies costs its own client: its connection's end drops it alone from
-the roster, keeps the terminal and the record, and asks for no more than a save and the report that
-the program lost focus. A client that floods its session or stops reading costs its own client: the
-pty's input queue and every client's output queue the daemon keeps owe at most their caps; `serve`
-holds what it last told a subscriber and the latest records, never a queue, and its free writer
-brings the subscriber's view to the latest; and a log keeps its last entries, at most its cap, and
-counts the ones it dropped. A daemon that does not answer costs its own row, a live socket that sent
-nothing, which reads `?` with no attention, and a remote host that does not answer its own record,
-an observation with no answer, which reads the same. Optional work costs no session or client: a
-capture holds the name's locks only while it loads and renders, and the writes a daemon does off its
-loop coalesce, the last asked for the last to start. -/
-@[expose]
-def Fault.Contained {V S P B σ : Type}
-    (decide : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V))
-    (saveBytes : Session.Checkpoint.Ckpt V → ByteArray)
-    (loadBytes : ByteArray → Option (Session.Checkpoint.Ckpt V)) (init : Nat → Nat → V)
-    (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (quiesce : V → V)
-    (step : S → Session.Event → S × List (Session.Effect P))
-    (boot : V → List (String × String) → List (String × String) → S) (terminal : S → V)
-    (fieldList : S → List (String × String)) (nextTick : S → Option Nat)
-    (roster : S → List Session.Client) (empty : B) (offer enqueue : Nat → B → ByteArray → B × Bool)
-    (advance : B → Nat → B) (owedLen : B → Nat) (serve : σ → Serve.Event → σ × List Serve.Effect)
-    (phase : σ → Serve.Phase) (subscription : σ → Option Serve.Id)
-    (told latest : σ → Option (List Serve.Record))
-    (push : {α : Type} → Nat → Serve.Log α → α → Serve.Log α)
-    (rowStatus : Display.Listing.Row → Display.Status.Status)
-    (classify : Display.Status.Obs → Display.Status.Status)
-    (phases : List Capture.Step → List Capture.Phase) (plan : List Capture.Step)
-    (ask : {R W : Type} → Session.Offloop R W → W → Session.Offloop R W × Option W)
-    (done : {R W : Type} → Session.Offloop R W → Session.Offloop R W × Option W)
-    (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray) :
-    Fault → Fault.Cost → Prop
-  | .daemonCrash, .session =>
-    CrashCostsLastSave decide saveBytes init feed resize quiesce
-      (Session.Checkpoint.Decoded loadBytes) step boot terminal fieldList nextTick afterCrash
-  | .clientDeath, .client =>
-    ∀ (s : S) (id : Nat),
-      roster (step s (.closed id)).1 = (roster s).filter (·.id != id) ∧
-        terminal (step s (.closed id)).1 = terminal s ∧
-        fieldList (step s (.closed id)).1 = fieldList s ∧
-        ∀ eff ∈ (step s (.closed id)).2, eff = .checkpoint ∨ eff = .writePty [0x1B, 0x5B, 0x4F]
-  | .slowClient, .client =>
-    (∀ {cap : Nat} {b : B}, Session.Buf.InputReach empty offer advance cap b → owedLen b ≤ cap) ∧
-      (∀ {cap : Nat} {b : B},
-        Session.Buf.OutputReach empty enqueue advance cap b → owedLen b ≤ cap) ∧
-      (∀ (s : σ) (version : String) (id : Serve.Id) (was now rows : List Serve.Record),
-        phase s = .ready version →
-          subscription s = some id →
-          told s = some was →
-          latest s = some now →
-          (now.map Serve.Record.key).Nodup →
-          (serve s (.opened id rows)).2 = [] ∧
-            told (serve s (.opened id rows)).1 = some rows ∧
-            latest (serve s (.opened id rows)).1 = some rows ∧
-            (serve s (.sampled rows)).2 = [] ∧
-            subscription (serve s (.sampled rows)).1 = some id ∧
-            told (serve s (.sampled rows)).1 = some was ∧
-            latest (serve s (.sampled rows)).1 = some rows ∧
-            ∀ params,
-              Serve.Effect.notify "sessions/changed" params ∈ (serve s .writable).2 →
-                ∃ records gone,
-                  params = Serve.update id records gone ∧
-                    ∀ key,
-                      (Serve.View.apply (Serve.View.of was) records gone key).map
-                          Serve.Record.reading =
-                        (Serve.View.of now key).map Serve.Record.reading) ∧
-      ∀ {α : Type} (cap : Nat) (entries : List α),
-        (entries.foldl (push cap) {}).tail = entries.drop (entries.length - cap) ∧
-          (entries.foldl (push cap) {}).dropped = entries.length - cap ∧
-          (entries.foldl (push cap) {}).tail.length + (entries.foldl (push cap) {}).dropped =
-            entries.length
-  | .stuckDaemon, .session => rowStatus (.live []) = ⟨.none, .unknown⟩
-  | .remoteHost, .session => classify { known := false } = ⟨.none, .unknown⟩
-  | .optionalWork, .bound => Capture.LocksToRead phases plan ∧ Session.Offloop.Coalesces ask done
-  | _, _ => False
 
 /-! ## What linger bounds -/
 
