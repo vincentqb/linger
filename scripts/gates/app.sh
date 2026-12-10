@@ -1,0 +1,152 @@
+# Terminal loops and remote discovery own helpers through this one executor. Reap only
+# after both pipes close; clear ownership before a reader error can throw.
+# Cancellation can first request cooperative cleanup. It always force-retires
+# the isolated group before reaping its reserved leader PID, then joins both
+# readers even when termination or reaping throws. A finished job is retired so too, and answers
+# only when its leader ended by itself, not by the retirement's signal 9.
+command_code="$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode/Command.lean)"
+for tie in \
+  'IO[.]Process[.]spawn [{] cmd := executable, args, stdin := [.]null, stdout := [.]piped, stderr := [.]piped, setsid := true [}] let stdout ← IO[.]asTask child[.]stdout[.]readToEnd Task[.]Priority[.]dedicated let stderr ← IO[.]asTask child[.]stderr[.]readToEnd Task[.]Priority[.]dedicated return [{] child, stdout, stderr [}]' \
+  'IO[.]Process[.]spawn [{] cmd := executable, args, stdin := [.]piped, stdout := [.]piped, stderr := [.]piped, setsid := true [}] let [(]stdin, child[)] ← spawned[.]takeStdin let stdout ← IO[.]asTask child[.]stdout[.]readToEnd Task[.]Priority[.]dedicated let stderr ← IO[.]asTask child[.]stderr[.]readToEnd Task[.]Priority[.]dedicated' \
+  'IO[.]Process[.]spawn [{] cmd := executable, args, stdin := [.]null, stdout := [.]piped, stderr := [.]piped, setsid := true [}] let stdout ← IO[.]asTask [(]readLimited child[.]stdout limit[)] Task[.]Priority[.]dedicated let stderr ← IO[.]asTask [(]readLimited child[.]stderr [(]64 [*] 1024[)][)] Task[.]Priority[.]dedicated return [{] child, stdout, stderr [}]' \
+  'let chunk ← handle[.]read 4096 if chunk[.]isEmpty then break if !exceeded && bytes[.]size [+] chunk[.]size ≤ limit then bytes := bytes [+][+] chunk else exceeded := true' \
+  'if exceeded then throw [(]IO[.]userError s!"command output exceeds [{]limit[}] bytes"[)] let some text := String[.]fromUTF8[?] bytes [|] throw [(]IO[.]userError "command output is not UTF-8"[)] return text' \
+  'def poll [(]pending : IO[.]Ref [(]Option Job[)][)] : IO [(]Option IO[.]Process[.]Output[)] := do if let some job[[:space:]]*← pending[.]get then if [(]← IO[.]hasFinished job[.]stdout[)] && [(]← IO[.]hasFinished job[.]stderr[)] then if let some exitCode[[:space:]]*← job[.]child[.]tryWait then pending[.]set none let stdout ← IO[.]ofExcept [(]← IO[.]wait job[.]stdout[)] let stderr ← IO[.]ofExcept [(]← IO[.]wait job[.]stderr[)] return some [{] exitCode, stdout, stderr [}] return none' \
+  'if let some job[[:space:]]*← pending[.]get then pending[.]set none try try try if graceMs > 0 then Os[.]Shell[.]kill job[.]child[.]pid 15 let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] graceMs repeat if [(]← IO[.]hasFinished job[.]stdout[)] && [(]← IO[.]hasFinished job[.]stderr[)] then break unless ← Os[.]Shell[.]nap deadline 5 do break finally retireGroup job finally discard job[.]child[.]wait finally discard <[|] IO[.]wait job[.]stdout discard <[|] IO[.]wait job[.]stderr' \
+  'let some job ← pending[.]get [|] return none pending[.]set none let waited ← IO[.]mkRef [(]none : Option UInt32[)] try try retireGroup job finally waited[.]set [(]some [(]← job[.]child[.]wait[)][)] finally discard <[|] IO[.]wait job[.]stdout discard <[|] IO[.]wait job[.]stderr let some exitCode ← waited[.]get [|] return none if exitCode == 128 [+] 9 then return none' \
+  'private def retireGroup [(]job : Job[)] : IO Unit := do try job[.]child[.]kill catch err => match err with [|] [.]permissionDenied [.][.] [|] [.]noSuchThing [.][.] => Os[.]Shell[.]kill job[.]child[.]pid 9 [|] _ => throw err try discard <[|] Os[.]Shell[.]signalGroup job[.]child[.]pid 9 catch _ => pure [(][)]' \
+  'IO[.]Process[.]spawn [{] cmd := executable, args, stdin := [.]piped, stdout := [.]piped, stderr := [.]piped, setsid := isolated [}] let [(]stdin, child[)] ← spawned[.]takeStdin let stderr ← IO[.]asTask [(]readLimited child[.]stderr [(]64 [*] 1024[)][)] Task[.]Priority[.]dedicated return [{] child, input := ← IO[.]mkRef [(]some stdin[)], stderr, isolated [}]' \
+  'def Talk[.]stop [(]t : Talk[)] : IO Unit := do t[.]hangUp try if t[.]isolated then try discard <[|] Os[.]Shell[.]signalGroup t[.]child[.]pid 9 catch _ => pure [(][)] t[.]child[.]kill catch _ => pure [(][)] try discard t[.]child[.]wait catch _ => pure [(][)]'; do
+  flat_has "$command_code" "$tie" \
+    || fail "owned command lost its process or pipe lifetime contract: $tie"
+done
+
+# Pure rendering and summary claims cannot see CLI/terminal IO. Pin the actual
+# consumers: validated host order, one shared row, palette-only badge styling,
+# and color only where Env.withColor allows it. A host that does not answer in time is one `?`
+# record, its `host` with the status no answer gives. Prompt sampling shares one reply deadline; a
+# busy nonblocking connect remains unknown and cannot authorize stale-socket removal.
+cli_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean)"
+for tie in \
+  'match Linger[.]Target[.]Remote[.]checkHosts hosts with [|] [.]ok l => return some [(]l[.]map fun host => [(]host, Linger[.]Target[.]Remote[.]transportFor config host[)][)] [|] [.]error e => throw [(]IO[.]userError e[)]' \
+  'for [(][(]host, _[)], output[)] in remotes[.]zip remote[.]toList do match output with [|] none => rows := rows [+][+] [[][(]"host", host[)] :: Linger[.]Display[.]Listing[.]statusFields [(]Linger[.]Display[.]status[.]classify [{] known := false [}][)][]] [|] some [(][.]records records[)] => rows := rows [+][+] [(]Linger[.]App[.]Serve[.]remote[.]rows host records[)][.]map Linger[.]Display[.]Listing[.]Record[.]fields [|] some [.]refused => say env [(]remoteRefusal host[)]' \
+  '[|] some [(]porcelain, hosts, [[][]][)] => some [(][.]every porcelain hosts[)]' \
+  '[|] [.]every porcelain hosts => do match ← resolveRemotes env hosts with [|] some remotes => cmdList env porcelain remotes' \
+  'let withColor := Linger[.]Os[.]Env[.]withColor [(]← [(]← IO[.]getStdout[)][.]isTty[)] [(]← IO[.]getEnv "NO_COLOR"[)] [(]← IO[.]getEnv "TERM"[)] let named := rows[.]map fun info => [(]match info[.]lookup "name", info[.]lookup "host" with [|] none, some host => [(]"name", "@" [+][+] host[)] :: info [|] _, _ => info[)][.]filter fun kv => [(]Linger[.]App[.]cli[.]fields[.]map Linger[.]App[.]Fields[.]Field[.]key[)][.]contains kv[.]1 let ordered := Linger[.]Display[.]listing[.]sort Linger[.]Display[.]Listing[.]statusOf named let width ← humanWidth let home ← accountHome writeAll stdoutFd [(]ByteArray[.]mk [(]Linger[.]Display[.]listing[.]terminalListing withColor width [(]ordered[.]map [(]Linger[.]Display[.]Listing[.]atHome home[)][)][)][.]toArray[)]' \
+  'def summaryText : IO String := do let rows ← localRows [(]some [(][(]← monotonicMs[)] [+] 250[)][)] [(]statusOnly := true[)] return Linger[.]Display[.]status[.]summary [(]rows[.]map fun info => [(]Linger[.]Display[.]Listing[.]statusOf info[)][.]attention[)]' \
+  '[|] [.]summary => do return [{] found := [.]done, shown := [.]text [(]← summaryText[)] [}]' \
+  '[|] [.]list [.]summary => unless text[.]isEmpty do IO[.]println text' \
+  'match ← connectUpsert env s cmd with [|] [.]ok fd => attachSpoken env s fd mode' \
+  'if args = [[]"--summary"[]] then some [.]summary' \
+  'if porcelain then IO[.]print [(]Linger[.]Display[.]listing[.]porcelain rows[)] else'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "listing or prompt bypassed its shared policy: $tie"
+done
+# `serve` sends a listing's records as `Serve.json` gives them, the records `ls --porcelain`
+# prints and the chooser reads back (`listing_exact`), in a result and in every sample.
+serve_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Serve.lean)"
+for tie in \
+  '[|] [.]rows _ rows => [{] base with records[?] := some [(]Linger[.]App[.]Serve[.]json[.]records rows[)] [}]' \
+  'discard <[|] stepShared [(][.]opened id [(]Linger[.]App[.]Serve[.]json[.]records rows[)][)]' \
+  'discard <[|] conn[.]atomically [(]stepShared [(][.]sampled [(]Linger[.]App[.]Serve[.]json[.]records rows[)][)][)]'; do
+  flat_has "$serve_code" "$tie" \
+    || fail "serve sends a listing's records other than as Serve.json gives them: $tie"
+done
+# serve's executor starts, steps and reads its connection through `Serve.impl`, the connection the
+# headlines state.
+for tie in \
+  'state : State := Linger[.]App[.]Serve[.]impl[.]init' \
+  'let [(]state, effects[)] := Linger[.]App[.]Serve[.]impl[.]step shared[.]state ev' \
+  'let [(]state, effects[)] := Linger[.]App[.]Serve[.]impl[.]step s[.]state ev'; do
+  flat_has "$serve_code" "$tie" \
+    || fail "serve's executor starts or steps its connection other than through Serve.impl: $tie"
+done
+[ "$(code_count 'Linger[.]App[.]Serve[.]impl[.](watching|subscription) ' Linger/App/WorldCode/Serve.lean)" -eq 10 ] \
+  || fail "serve's executor reads its connection's watches or subscription other than through Serve.impl"
+# A watch's look is the screen its mirror renders and the rows that left it, each through the one
+# renderer `capture` uses (`subscriptions_exact`), and a watch attaches, read-only, only over the
+# connection `Api.watch` opened, once its daemon said in an info answer on it that it speaks this
+# version's protocol (`Wire.admits`), as every attach does; an attach's stream is what the step
+# decodes of each read of its connection (`subscriptions_exact`), which attaches, with no size of
+# its own, over the connection `attachHeard` admitted, and a saved screen an attach shows, an ended
+# session's or a read-only attach's of a saved one, is its stream's first read, the screen's
+# repaint as `Serve.screen`'s paint frames it (`subscriptions_exact`).
+for tie in \
+  'discard <[|] stepShared [(][.]watched id [(]Linger[.]App[.]Serve[.]screen[.]render mirror[)] left[)]' \
+  'Linger[.]Session[.]Shell[.]Client[.]sendMsg fd [(][.]attach [.]readOnly [(]UInt32[.]ofNat cols[)] [(]UInt32[.]ofNat rows[)][)]' \
+  'let some [(]fd, fields[)] ← watched[.]connect [|] return [.]refused' \
+  'Linger[.]Session[.]Shell[.]Client[.]sendMsg fd [(][.]attach mode 0 0[)]' \
+  'discard <[|] stepShared [(][.]read id bytes[.]toList[)]' \
+  'let shown := Linger[.]App[.]Serve[.]screen[.]paint [(]← repaintOf vt[)]' \
+  'discard <[|] stepShared [(][.]read id shown[)]' \
+  'let [(]fed, kept[)] := feedLeaving mirror live left'; do
+  flat_has "$serve_code" "$tie" \
+    || fail "a watch looks or attaches otherwise than through its renderer and its checked connection: $tie"
+done
+tie='let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "wire"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then if let [.]ok fields := heard then return some [(]fd, fields[)] close fd'
+flat_has "$cli_code" "$tie" \
+  || fail "a watch's connection bypasses its daemon's protocol level (wire.admits): $tie"
+[ "$(code_count 'Client[.]sendMsg fd [(][.]attach' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
+  || fail "a watch attaches outside followOn, whose connection Api.watch checked, or an attach outside converseOn, whose connection attachHeard admitted"
+# A table's look is the grid of the screen the one renderer gives (`table_one_renderer`): a local
+# session's, of the screen its mirror follows, a saved one's, of its screen, and a remote one's,
+# the grid its host's frames give (`Serve.Remote.tableRelay`); `session/table` follows its table so,
+# conversing as an attach does and, once the session ended, waiting for its mirror's last look and
+# then parting with the screen the program left (`Watched.final`), so that output that came with
+# the ending is in the last frame and a table that ends as it opens still ends after a frame; and
+# `serve-table` writes only the lines its peer's step gives (`Serve.peer`, `table_controls`), the
+# hello first, and hands its machine only the asks the step gives, until the peer's table ended.
+tie='private def finalScreen [(]s : Names[.]Ref[)] : IO [(]Option Terminal[.]Vt[.]Vt[)] := do let file ← try Resume[.]readFinal s[.]id catch _ => pure none match Linger[.]App[.]client[.]recover false file with [|] [.]resume ck => return some ck[.]vt [|] _ => return none'
+flat_has "$cli_code" "$tie" \
+  || fail "a table parts with a screen other than the name's final screen, which an ending daemon writes before it tells anyone, such as a checkpoint it deletes after: $tie"
+for tie in \
+  'let onAttached : IO Unit := do gate[.]atomically do let [(]_, held[)] ← get set [(]true, [(]none : Option Table[.]Grid[)][)] if let some grid := held then tableLook conn wake id opened grid if let some watched := mirror then conn[.]atomically [(]modify fun s => [{] s with following := s[.]following [+] 1 [}][)] let looks : IO Unit := do try discard <[|] follow conn id false [(]fun vt _ => tableLook conn wake id opened [(]Linger[.]App[.]Serve[.]screen[.]grid vt[)][)] watched' \
+  'mirrored[.]set [(]some [(]← IO[.]asTask looks [.]dedicated[)][)] let outcome ← converseOn conn wake id opened fd mode onAttached' \
+  'if let [.]ended _ := outcome then if let some watched := mirror then if let some task[[:space:]]*← mirrored[.]get then discard <[|] IO[.]wait task tablePart conn wake id opened [(][(]← watched[.]final[)][.]map Linger[.]App[.]Serve[.]screen[.]grid[)] return outcome' \
+  'tablePart conn wake id opened [(]some [(]Linger[.]App[.]Serve[.]screen[.]grid vt[)][)] if hold then' \
+  'discard <[|] stepShared [(][.]tabled id grid[)]' \
+  'discard <[|] stepShared [(][.]parted id last[)]' \
+  'if method = "session/table" then followTable env conn wake id request return' \
+  '[{] attach := fun _ fd mode mirror => tableOn conn wake id opened gate fd mode mirror view := fun _ vt hold => tableShow conn wake id opened vt hold grids := some fun grid => gate[.]atomically do if [(]← get[)][.]1 then tableLook conn wake id opened grid else set [(]false, some grid[)] [}]' \
+  'let [(]state, started[)] := Linger[.]App[.]Serve[.]peer[.]start target readOnly' \
+  'let tell [(]effects : List Table[.]Peer[.]Effect[)] : Std[.]AtomicT Table[.]Peer[.]State IO Unit := do for line in Table[.]Peer[.]writes effects do if ![(]← lost[.]get[)] then try emit line catch _ => lost[.]set true wakeLoop' \
+  'peer[.]atomically [(]tell started[)] let m ← Machine[.]start fun out => do' \
+  'let before ← get let [(]next, effects[)] := Linger[.]App[.]Serve[.]peer[.]step before [(][.]serve out[)] set next tell effects return next[.]opened != before[.]opened [|][|] Linger[.]App[.]Serve[.]peer[.]ended next != Linger[.]App[.]Serve[.]peer[.]ended before if wakes then wakeLoop' \
+  'for line in Table[.]Peer[.]asks started do m[.]hear env [(][.]ok line[)]' \
+  'let now ← peer[.]atomically get if Linger[.]App[.]Serve[.]peer[.]ended now [|][|] [(]← lost[.]get[)] [|][|] [(]← m[.]broken[)] then break' \
+  'let fds := if now[.]opened then #[[]woken, stdoutFd, stdinFd[]] else #[[]woken, stdoutFd[]] let revents ← poll fds [(]if now[.]opened then #[[]POLLIN, 0, POLLIN[]] else #[[]POLLIN, 0[]][)] [(]-1[)]' \
+  'if [(]revents[[]1[]][?][.]getD 0[)] &&& [(]POLLERR [|][|][|] POLLHUP[)] != 0 then lost[.]set true break if now[.]opened && [(]revents[[]2[]][?][.]getD 0[)] != 0 then match ← read stdinFd 65536 with' \
+  'let [(]next, effects[)] := Linger[.]App[.]Serve[.]peer[.]step [(]← get[)] [(][.]pane line[.]read[)] set next tell effects return Table[.]Peer[.]asks effects' \
+  'let last ← peer[.]atomically get if !Linger[.]App[.]Serve[.]peer[.]ended last then'; do
+  flat_has "$serve_code" "$tie" \
+    || fail "a table looks other than through the one renderer, or serve-table writes other than its peer's step gives: $tie"
+done
+[ "$(code_count 'tableLook conn wake id opened' Linger/App/WorldCode/Serve.lean)" -eq 3 ] \
+  && [ "$(code_count 'tablePart conn wake id opened' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
+  && [ "$(code_count 'stepShared [(][.]tabled' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_.])emit line' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  && [ "$(code_count '[(]fun vt _ => tableLook' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  || fail "a table's look reaches the step other than through tableLook, or serve-table writes outside its peer's step"
+# A control's answer means what happened (`controls_reach`): an attach or a table registers the
+# connection its keys and size go on before anything that follows it starts, so a control the step
+# relays finds it; it parts once that connection ends, before it lets it go, and a saved screen's
+# view parts as it is shown, so nothing is relayed that no connection takes (`Event.parted`); one
+# whose daemon hung up on its connection, as a daemon does on a client that does not read, parts
+# before the next line is stepped, and one whose relay fails to be written parts then, so a control
+# that cannot reach its session is refused; and the answers of a line that relays wait until what
+# it relays is written.
+for tie in \
+  'private def hungUp [(]fd : UInt32[)] : IO Bool := do let revents ← poll #[[]fd[]] #[[]POLLIN[]] 0 return [(]revents[[]0[]][?][.]getD 0[)] &&& [(]POLLHUP [|][|][|] POLLERR[)] != 0' \
+  'for [(]key, fd[)] in [(]← get[)][.]attached do if ← hungUp fd then discard <[|] stepShared [(][.]parted key none[)] let performs ← stepShared [(][.]received read[)]' \
+  'for [(]key, fd, messages[)] in relays do try for message in messages do Linger[.]Session[.]Shell[.]Client[.]sendMsg fd message catch _ => m[.]conn[.]atomically [(]discard <[|] stepShared [(][.]parted key none[)][)] m[.]conn[.]atomically [(]modify fun s => [{] s with relaying := s[.]relaying[.]erase fd [}][)]' \
+  'conn[.]atomically [(]modify fun s => [{] s with attached := s[.]attached[.]filter [(]·[.]1 != id[)] [+][+] [[][(]id, fd[)][]] [}][)] Linger[.]Session[.]Shell[.]Client[.]sendMsg fd [(][.]attach mode 0 0[)] onAttached let mut dec' \
+  'conn[.]atomically [(]discard <[|] stepShared [(][.]parted id none[)][)] wake[.]notifyAll conn[.]atomicallyOnce wake [(]return ![(]← get[)][.]relaying[.]contains fd[)] [(]modify fun s => [{] s with attached := s[.]attached[.]filter [(]·[.]1 != id[)] [}][)] close fd' \
+  'discard <[|] stepShared [(][.]read id shown[)] discard <[|] stepShared [(][.]parted id none[)]' \
+  'let [(]outbox, held[)] := if relays[.]isEmpty then [(]shared[.]outbox [+][+] sent, shared[.]held[)] else [(]shared[.]outbox, shared[.]held [+][+] sent[)]' \
+  'm[.]conn[.]atomically [(]modify fun s => [{] s with relaying := s[.]relaying[.]erase fd [}][)] m[.]wake[.]notifyAll m[.]conn[.]atomically [(]modify fun s => [{] s with outbox := s[.]outbox [+][+] s[.]held, held := [[][]] [}][)]'; do
+  flat_has "$serve_code" "$tie" \
+    || fail "a control's answer can say what did not happen: $tie"
+done
+[ "$(code_count 'stepShared [(][.]parted' Linger/App/WorldCode/Serve.lean)" -eq 5 ] \
+  && [ "$(code_count 'converseOn conn wake id opened fd mode' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
+  || fail "an attach or a table parts other than as its connection ends, its saved screen is shown, its daemon hung up on it or a relay on it fails"

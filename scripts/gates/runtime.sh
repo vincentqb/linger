@@ -1,0 +1,42 @@
+# The runtime keeps no byte queue of its own. `Linger/Session/CoreCode/Buf.lean` owns the two
+# kinds of long-lived queue -- their caps, their drop and cut policies, and the
+# removal of written prefixes (`Linger/Session/Proofs/Buf.lean`) -- and the runtime shells
+# (the session's, the CLI and command jobs) are `IO`,
+# so NO theorem can see that the daemon calls those functions rather than
+# open-coding the same sums. Without this grep the Buf theorems are arithmetic
+# about a value nothing forces the runtime to use. A source-tree property cannot
+# be a theorem, so it is a gate, in the same spirit as SHIM_CAP above: evadeable
+# by deliberately writing something new, not by reverting a fix.
+# On the commit before Buf landed these three found 5 hits (Conn.out, Rt.ptyIn,
+# the CLI's info-reply accumulator, and two .extract compactions). `code_grep` prints
+# the hits, so each regex is spelled once: two copies of a pattern is two things to
+# keep in step.
+! code_grep '^[[:space:]]+[a-zA-Z_]+ : ByteArray' 'Linger/App/WorldCode.lean' 'Linger/App/WorldCode/Api.lean' 'packages/os/Os/WorldCode/Command.lean' 'Linger/Session/WorldCode/*' \
+  || fail "a ByteArray field in a runtime shell (use Linger.Session.Buf, which is proved)"
+! code_grep 'mut [a-zA-Z_]+ : ByteArray' 'Linger/App/WorldCode.lean' 'Linger/App/WorldCode/Api.lean' 'packages/os/Os/WorldCode/Command.lean' 'Linger/Session/WorldCode/*' \
+  || fail "an accumulating ByteArray local in a runtime shell (use Linger.Session.Buf: it is capped)"
+! code_grep '[.]extract([^[:alnum:]_]|$)' 'Linger/App/WorldCode.lean' 'Linger/App/WorldCode/Api.lean' 'packages/os/Os/WorldCode/Command.lean' 'Linger/Session/WorldCode/*' \
+  || fail "buffer arithmetic in a runtime shell (Buf.bufAdvance owns it, and is proved)"
+# The runtime keeps its queues through the bundle `queue_exact` states, `Linger.Session.queue`,
+# and calls none of its operations by the name the bundle is built of.
+! code_grep '(^|[^[:alnum:]_])(Buf[.]Buf[.]empty|Buf[.]empty|bufOffer|bufEnqueue|bufAdvance|owedLen|writeFrom)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  || fail "a runtime shell calls a queue operation by its name: call it through Linger.Session.queue, the queue queue_exact states"
+# The chooser's runtime calls its parts through the bundle the chooser's headlines state,
+# `Linger.Selector.impl`, and none by the name the bundle is built of.
+! code_grep '(^|[^[:alnum:]_])Picker[.](step|enter|relist|matchCount|frame|frameRows|update|fetch|enterAnsi|exitAnsi|parseSnapshot|Snapshot[.]row)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  || fail "a runtime shell calls a part of the chooser by its name: call it through Linger.Selector.impl, the chooser the headlines state"
+# The commands' runtime calls what they decide as a daemon answers them through the bundle the
+# headlines state, `Linger.App.client`, and none by the name the bundle is built of.
+! code_grep '(^|[^[:alnum:]_])(Wait[.](heldNameMs|decide)|Kill[.]decide|Recovery[.](decide|visit)|Capture[.](plan|phases|shows)|Handover[.]plan)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  || fail "a runtime shell calls a part of linger's client by its name: call it through Linger.App.client, the client the headlines state"
+# The runtime calls serve's JSON through `Serve.json`, by no part's name, nor, in serve's executor,
+# whose namespace reaches three parts bare, by a bare one.
+{ ! code_grep '(^|[^[:alnum:]_])(Serve[.](readLine|result|records)|Method[.]reader|Call[.]request[?])([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  && ! code_grep '([(]|:=|<[|]|[|]>|←)[[:space:]]*(readLine|result|records)[[:space:]]+[[:alnum:]_(]' 'Linger/App/WorldCode/Serve.lean'; } \
+  || fail "a runtime shell calls a part of serve's JSON by its name: call it through Linger.App.Serve.json"
+# The runtime calls the remote client's parts through `Serve.remote`, the screens' through
+# `Serve.screen`, the peer's through `Serve.peer` and the connection's through `Serve.impl`, by no
+# part's name, nor `paint` or `step` bare, which two shells' namespaces reach, nor a state's by dot.
+{ ! code_grep '(^|[^[:alnum:]_])(Remote[.](call|heard|found|said|rows|relay|keys)|Screen[.](render|changes)|Line[.]of|Log[.]push|Table[.](row|render|changes)|Serve[.](paint|step)|Peer[.](start|step|State[.](readOnly|version|ended)|Control[.]reader)|State[.](init|phase|subscription|told|latest|watching|client))([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  && ! code_grep '([(]|:=|<[|]|[|]>|←)[[:space:]]*(paint|step)[[:space:]]+[[:alnum:]_(]|state[.](phase|subscription|told|latest|watching|client)([^[:alnum:]_]|$)' 'Linger/App/WorldCode/Serve.lean' 'Linger/App/WorldCode/Remote.lean'; } \
+  || fail "a runtime shell calls a part of the remote client, of serve's screens, of serve-table's peer or of serve's connection by its name: call it through Linger.App.Serve.remote, Linger.App.Serve.screen, Linger.App.Serve.peer or Linger.App.Serve.impl"

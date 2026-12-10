@@ -1,0 +1,232 @@
+# The cursor proofs describe pure values. These ties keep the runtime on the
+# captured snapshot, bounded advances and shared byte allowance. The delivery
+# suite separately observes framing, prior/replay/live ordering and exit tails.
+code_grep '^[[:space:]]+effs [+][+] focusEffects typist before s [+][+] [[][.]replay c[.]id [(]Replay[.]start s[.]vt[)][]] [+][+]$' 'Linger/Session/CoreCode.lean' > /dev/null \
+  || fail "attach no longer captures its resulting snapshot"
+code_grep '^[[:space:]]+replay : Option Replay[.]Plan := none$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "each connection must retain one optional replay cursor"
+code_grep '^[[:space:]]+after : Buf := Session[.]queue[.]empty$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "following output bypasses the proved byte buffer"
+code_grep '^[[:space:]]+[|] [.]replay id plan => do$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "the runtime no longer receives the captured replay plan"
+code_grep '^[[:space:]]+match ← flushConn [{] c with replay := some plan [}] with$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "the runtime no longer executes the captured replay plan"
+! code_grep 'Replay[.]start|Render[.]restore' 'Linger/Session/WorldCode/Daemon.lean' \
+  || fail "the daemon must consume the captured cursor without constructing another repaint"
+code_grep '^[[:space:]]+match Replay[.]next Linger[.]Session[.]outputChunk plan with$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "replay advancement no longer uses the proved output chunk"
+code_grep '^def replayFrameCap : Nat := Linger[.]Session[.]outputChunk [+] [(]Session[.]wire[.]encode [(][.]output [[][]][)][)][.]length$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "replay reservation no longer includes the wire encoder's frame overhead"
+code_grep '^[[:space:]]+let cap := followingCap outbufCap replayFrameCap [(]Session[.]queue[.]owed c[.]out[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "following output no longer shares the front buffer allowance"
+code_grep '^[[:space:]]+Session[.]queue[.]enqueue [(]outbufCap - Session[.]queue[.]owed c[.]after[)] Session[.]queue[.]empty$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "replay frames no longer account for following output debt"
+
+# A logically closed peer still owns its transport until it drains or expires.
+# It therefore counts towards admission, and ordinary polls must retire it
+# before taking the fd snapshot. Deadlines use Nat and the same grace constant
+# as shutdown, the process's `drainTimeoutMs`. A repeated close cannot buy another grace period.
+code_grep '^[[:space:]]+closeBy : Option Nat := none$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "transport close deadlines no longer use Nat"
+[ "$(code_count '^[[:space:]]+let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]drainTimeoutMs$' 'Linger/Session/WorldCode/Daemon.lean')" -eq 2 ] \
+  || fail "ordinary close and shutdown must share the Nat drain deadline"
+code_grep '^[[:space:]]+if c[.]closeBy[.]any [(]now ≥ ·[)] then$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "retired transport expiry no longer checks its fixed deadline"
+code_grep '^[[:space:]]+return [(]rt[.]setConn [{] c with closeBy := some deadline [}], true[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "logical close no longer reports removal while retaining accepted bytes"
+awk '
+  /^  [|] [.]close id =>/ { inclose = 1 }
+  inclose && /if c[.]closing then/ { guarded = 1 }
+  inclose && /if c[.]pending then/ { checked++; if (!guarded) bad = 1 }
+  /^  [|] [.]writePty / { inclose = 0 }
+  /^def pollRound / { inpoll = 1 }
+  inpoll && /let rt ← expireConns rt now/ { expired = 1 }
+  inpoll && /let polled := rt[.]conns/ { frozen++; if (!expired) bad = 1 }
+  /^def drainConns / { inpoll = 0 }
+  END { exit (checked != 1 || frozen != 1 || bad) }
+' Linger/Session/WorldCode/Daemon.lean \
+  || fail "repeated-close guard or expire-before-poll-snapshot ordering changed"
+code_grep '^[[:space:]]+deadlines := deadline :: deadlines$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "ordinary polling ignores close deadlines"
+# A daemon sleeps until its earliest deadline, or for an event however long that takes when it
+# holds none (`poll_wakes`, over the world claim `Poll.Sleeps`, which its check and the quiet suite test):
+# the round's one poll waits the process's `pollTimeout` of the deadlines it gathered.
+printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon.lean)" \
+  | CG_RE='(^|[[:space:]])let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines let accepting := .* let revs ← poll fds evts timeout([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  || fail "a daemon's poll waits other than Session.process.pollTimeout of its deadlines"
+code_grep '^[[:space:]]+let accepting := rt[.]conns[.]length < maxClients && rt[.]acceptAfter[.]all [(]now ≥ ·[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "listener admission must count every transport and honor its retry deadline"
+code_grep '^[[:space:]]+#[[][(]if accepting then POLLIN else 0[)],' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "listener polling no longer uses the admission guard"
+code_grep '^[[:space:]]+for _ in List[.]range [(]maxClients - rt[.]conns[.]length[)] do$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "accept budget no longer includes retired transports"
+[ "$(code_count '^[[:space:]]+let polled := rt[.]conns$' 'Linger/Session/WorldCode/Daemon.lean')" -eq 2 ] \
+  || fail "ordinary and shutdown polling must each freeze their fd set"
+[ "$(code_count '^[[:space:]]+for c in polled do$' 'Linger/Session/WorldCode/Daemon.lean')" -eq 2 ] \
+  || fail "ordinary fd construction and readiness must use the same frozen connections"
+code_grep '^[[:space:]]+let fds := [(]polled[.]map [(]·[.]fd[)][)][.]toArray$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "shutdown fd list diverged from its frozen connections"
+code_grep '^[[:space:]]+for [(]c, i[)] in polled[.]zipIdx do$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "shutdown readiness no longer indexes the frozen connection list"
+code_grep '^[[:space:]]+rt ← drainConns rt$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "serve no longer drains accepted bytes after exit"
+
+# A client read failure is local to that peer. The close frame cannot prove an
+# IO catch exists: tie errors and EOF to the same fd retirement and pure event.
+# Every retirement goes through Rt.closeConn, so its body is tied too: it closes
+# the fd, then forgets that transport alone.
+# Linger.Session.Suites.Robust closes an unread reply and requires the original shell to run again.
+daemon_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon.lean)"
+flat_has "$daemon_code" 'let received ← try read c[.]fd 65536 catch _ => pure none match received with [|] some bs => if bs[.]size > 0 then events := events [+][+] [[][.]bytes c[.]fd[.]toNat bs[.]toList[]] [|] none => rt ← rt[.]closeConn c[.]fd events := events [+][+] [[][.]closed c[.]fd[.]toNat[]]' \
+  || fail "client read errors must close only that peer through the proved transition"
+flat_has "$daemon_code" 'def Rt[.]closeConn [(]rt : Rt[)] [(]fd : UInt32[)] : IO Rt := do close fd return [{] rt with conns := rt[.]conns[.]filter [(]·[.]fd != fd[)] [}]' \
+  || fail "Rt.closeConn must close the fd before it forgets only that connection"
+# A round reads at most `Notify.perRound` of the program's notifications, each one datagram of at
+# most `Notify.cap` bytes, and steps each as one `notified` event, which the daemon makes nowhere
+# else: a program that floods its socket holds up a round by that many reads at most. No headline
+# can state it, since the step steps every event it is given.
+flat_has "$daemon_code" 'for _ in List[.]range Linger[.]Session[.]Notify[.]perRound do match ← read fd [(]USize[.]ofNat Linger[.]Session[.]Notify[.]cap[)] with [|] some bs => if bs[.]isEmpty then break events := events [+][+] [[][.]notified bs[.]toList[]]' \
+  || fail "a round reads more notifications than Notify.perRound, or more of one than Notify.cap"
+[ "$(code_count '[.]notified([^[:alnum:]_]|$)' 'Linger/*/WorldCode/*.lean')" -eq 1 ] \
+  || fail "a notified event comes from outside a round's bounded notification reads"
+# A session runs exactly the program and words it was given (the process's `programOf`, the
+# `runs_what_was_asked` headline), and without a command Env.shellOf's program, which an unset or
+# empty SHELL makes sh (shellOf_absent). Linger.Session.Suites.Agent creates sessions with both.
+flat_has "$daemon_code" 'let [(]prog, args[)] := Linger[.]Session[.]process[.]programOf [(]Linger[.]Os[.]Env[.]shellOf [(]← IO[.]getEnv "SHELL"[)][)] argv' \
+  || fail "a session's program bypasses Session.process.programOf or Env.shellOf"
+# The program reads the session's variables as `Start.environment` sets them, its notification
+# socket's path among them, of the daemon's own environment's names, which it reads once for the start (`start_runs`, over
+# the world claim `Spawn.Runs`, which its check and the agent and resume suites test), and starts
+# without what `Start.reset` resets (`start_clean`, over the world claim `Spawn.Clean`, which its
+# check and the agent suite test); a program that cannot start reports `Start.failureStatus`
+# (`failureStatus_exact`); `info` reports the start as `Start.metadata` says
+# (`metadata_dirs`); and a session started new holds its starter's name as `Start.started` gives
+# it, a resumed one the fields it saved (`started_by_kept`). The daemon asks the operating system
+# with exactly these, each through the process, `Linger.Session.process`.
+for tie in \
+  'trySpawnPty [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]colCount[)][)] [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]rowCount[)][)] cwd prog args [(][(]Linger[.]Session[.]process[.]environment id notifyPath [(]← environNames[)][.]toList[)][.]toArray[.]map fun [|] [(]key, some value[)] => s!"[{]key[}]=[{]value[}]" [|] [(]key, none[)] => key[)] [(]resetOf Linger[.]Session[.]process[.]reset[)]' \
+  'private def resetOf [(]reset : Linger[.]Session[.]Spawn[.]Reset[)] : SpawnReset := [{] dispositions := reset[.]dispositions, mask := reset[.]mask, descriptors := reset[.]descriptors [}]' \
+  'req[.]tell [(][.]failed [(]Linger[.]Session[.]process[.]failureStatus failure[)] why[.]toUTF8[.]toList[)]' \
+  'private def failureOf : SpawnFailure → Linger[.]Session[.]Spawn[.]Failure [|] [.]directory why => [.]directory why [|] [.]notFound why => [.]notFound why [|] [.]notRunnable why => [.]notRunnable why' \
+  'if let [.]error reported := spawned then putBack let failure := failureOf reported' \
+  'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Linger[.]Session[.]process[.]started client let st := Session[.]impl[.]boot vt0 fields [(]Linger[.]Session[.]process[.]metadata name [(]toString pid[)] [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)][)]'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a session starts outside the process's environment, reset, failureStatus, metadata or started: $tie"
+done
+# A session's end sends its program's process group, at once, and the rest of its terminal
+# session the signals of the process's `ending`, SIGHUP and then SIGKILL at the grace
+# (`stops_exactly`, over the world claims `Os.Signal.Group` and `Signal.Ends`, which their checks
+# and the attach suite test), while the program is unreaped, by every ending alike, a kill's, a
+# stop signal's and the program's own (`stopProgram`: `stopChild` unless the program has ended,
+# then `endSession`), and only then tells anyone how the session ended (`step_ending_order`) or
+# writes the end record. A stop that cannot send a signal reports it and sends the next all the
+# same.
+for tie in \
+  'match send[.]target with [|] [.]program => try kill pid send[.]signal catch err => report s!"[^"]*" [|] [.]group => try discard <[|] signalGroup pid send[.]signal catch err => report s!"[^"]*" try discard <[|] signalSession pid send[.]signal catch err => report s!"[^"]*"' \
+  'for send in Linger[.]Session[.]process[.]ending do if ← gone then return deliver pid send if ← within send[.]wait 50 gone then return' \
+  'try endAll pid ended catch err => report s!"[^"]*"' \
+  'private def endSession [(]pid : UInt32[)] : IO Unit := endAll pid [(]pure true[)]' \
+  'private def stopProgram [(]rt : Rt[)] : IO Outcome := do let outcome ← match rt[.]ending with [|] some outcome => pure outcome [|] none => stopChild rt[.]childPid try endSession rt[.]childPid catch err => report s!"[^"]*" return outcome' \
+  'try endSession pid catch err => report s!"[^"]*" try record[.]save [(][.]ended outcome[)]'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a session's processes end other than by Session.process.ending: $tie"
+done
+# A kill reaches the same ending as a program's own end (`stops_exactly`,
+# `ending_protocol`): the stop runs `Session.ending` and answers how the program ended, which
+# the driver hands back to the session as `.stopped`, as the model's `Driver.feedback` says and
+# `daemon_performs_model` holds the driver to; every other ending asks for the stop first
+# (`step_ending_order`), and its answer goes unheard, since the ending stops the driver.
+flat_has "$daemon_code" '[|] [.]stopProgram => do let outcome ← stopProgram rt return [(][{] rt with ending := some outcome [}], outcome[)]' \
+  || fail "the daemon stops a program other than by Session.ending, or keeps how it ended from the session"
+code_grep '^[[:space:]]+[|] [.]stopProgram, outcome => [[][.]stopped outcome[]]$' 'Linger/Session/CoreSpec.lean' > /dev/null \
+  || fail "the driver no longer hands a stopped program's end back to the session"
+# A stop signal to the daemon reaches the session as its event (`step_signal_saves`): the signal
+# pipe carries it, and the first stop signal a round heard is the session's event, before the
+# program's end when it came first (`Session.stopOf`); the end record the session asks for
+# (`Effect.record`) is the one the daemon writes as it gives the name up. Linger.Session.Suites.Resume
+# sends SIGTERM to a daemon and reads what it left.
+for tie in \
+  'let signals ← match ← signalPipe[.]toBaseIO with' \
+  'if watchEnd && revs[[]2[]]! &&& [(]POLLIN [|][|][|] POLLHUP [|][|][|] POLLERR[)] != 0 then asked := true if let [.]ok [(]some bytes[)][[:space:]]*← [(]read [(]rt[.]signals[.]getD closedFd[)] 65536[)][.]toBaseIO then heard := bytes[.]toList' \
+  'match Linger[.]Session[.]stopOf heard with [|] some [(]signal, true[)] => events := events [+][+] [.]signal signal :: ended [|] some [(]signal, false[)] => events := events [+][+] ended [+][+] [[][.]signal signal[]] [|] none => events := events [+][+] ended return [(]rt, events[)]' \
+  '[|] [.]record r => do return [(][{] rt with final := some r [}], [(][)][)]'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a stop signal ends a daemon other than as the session's event, or its end record is not the session's: $tie"
+done
+# A daemon's checkpoint saves and record writes start on a thread of their own, as
+# the process's `ask` decides (`bounded`): while one runs, a later one waits in place
+# of any that waited, so a slow disk holds up no answer and writes never queue.
+flat_has "$daemon_code" 'def Offloop[.]ask [(]w : Offloop[)] [(]write : IO Unit[)] : IO Offloop := do match Linger[.]Session[.]process[.]ask w write with [|] [(]w, none[)] => return w [|] [(]w, some write[)] => return [{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}]' \
+  || fail "an off-loop write starts other than as Session.process.ask decides, on a thread of its own"
+# Every wait sleeps through `Os.Shell.nap`, as `Os.Wait.next` decides (`wait_ends`, over the world
+# claim `Wait.Lasts`, which its check tests): at least 1 ms and at most its step, never past its
+# deadline, and `false` once that has passed, when the wait reports what it missed. The one wait
+# with no deadline that sleeps, `start` or `resume` waiting on a daemon that took the request's
+# ticket, sleeps through `Os.Shell.pause`. No timer task stands in for a deadline. The program
+# is every module but proofs, tests, suites and checks, which run apart from it.
+sleeps="$(code_grep '(^|[^A-Za-z0-9_.])IO[.]sleep([^A-Za-z0-9_]|$)' 'Linger/*.lean' 'packages/*.lean' \
+  | grep -v -e '^Linger/[^/]*/Proofs/' -e '^Linger/[^/]*/Tests/' -e '^Linger/[^/]*/Suites/' \
+      -e '^packages/[^/]*/[^/]*/Proofs/' -e '^packages/[^/]*/[^/]*/Tests/' -e '^packages/[^/]*/[^/]*/Suites/' \
+      -e '/WorldCode/Checks[.]lean:' \
+  | cut -d: -f1 | sort | uniq -c | awk '{ printf "%s:%s ", $2, $1 }')"
+[ "$sleeps" = "packages/os/Os/WorldCode.lean:2 " ] \
+  || fail "a wait sleeps outside Os.Shell.nap and Os.Shell.pause: $sleeps"
+code_grep '^[[:space:]]+match Os[.]Wait[.]next deadline step [(]← monotonicMs[)] with$' \
+  packages/os/Os/WorldCode.lean >/dev/null \
+  || fail "Os.Shell.nap sleeps other than as Os.Wait.next decides"
+[ "$(code_count '(^|[^A-Za-z0-9_.])pause [0-9]' 'Linger/*.lean')" -eq 1 ] \
+  && code_grep '^[[:space:]]+pause 10$' Linger/App/WorldCode/Api.lean >/dev/null \
+  || fail "a wait with no deadline sleeps other than where start and resume wait on their daemon"
+# A resume runs in its saved directory, else in a nonempty HOME, else nowhere
+# (resumeDir_absent): the daemon reads HOME for it into Env.resumeDir, and the resume suite
+# runs it with HOME unset and empty.
+flat_has "$daemon_code" 'match Linger[.]Os[.]Env[.]resumeDir [(]← IO[.]getEnv "HOME"[)] dir [(]← System[.]FilePath[.]isDir dir[)] with' \
+  || fail "a resume chooses its directory outside Env.resumeDir"
+
+# Descriptor exhaustion must suspend admission without stopping existing work.
+# The live fixture exhausts real descriptors; gates pin the retry and fd cleanup.
+code_grep '^def acceptRetryMs : Nat := [1-9][0-9]*$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "admission retry must wait a positive duration"
+flat_has "$daemon_code" 'if let some retryAt := rt[.]acceptAfter then if now < retryAt then deadlines := retryAt :: deadlines' \
+  || fail "admission retry no longer bounds the next poll deadline"
+code_grep '^[[:space:]]+rt := [{] rt with acceptAfter := some [(][(]← monotonicMs[)] [+] acceptRetryMs[)] [}]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "admission failures must renew their retry deadline"
+flat_has "$daemon_code" 'try setNonblock fd catch err => close fd throw err' \
+  || fail "failed client setup must release its accepted descriptor"
+flat_has "$daemon_code" 'rt := [{] rt with conns := rt[.]conns [+][+] [[][{] fd [}][]], acceptAfter := none [}]' \
+  || fail "successful admission must clear the failure latch"
+
+# Recovery diagnostics must not throw a second IO error. The robust suite
+# injects both the operation failure and a failing stderr write.
+flat_has "$daemon_code" 'def report [(]message : String[)] : IO Unit := do try IO[.]eprintln message catch _ => pure [(][)]' \
+  || fail "daemon diagnostics must contain write failures"
+[ "$(code_count 'IO[.]eprintln|IO[.]eprint|IO[.]getStderr' 'Linger/Session/WorldCode/Daemon.lean')" -eq 1 ] \
+  || fail "daemon diagnostics must go through the non-throwing reporter"
+
+# The shared driver proves feedback order, termination and invariant preservation.
+# Its IO adapter must forward the actual state and retain the returned state/exit.
+printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])def pump [(]rt : Rt[)] [(]evs : List Event[)] : BaseIO Rt := do let result ← Session[.]drive[.]run Session[.]impl[.]step executeEffect [{] st := rt[.]st, world := rt, exiting := rt[.]exiting [}] evs return [{] result[.]world with st := result[.]st, exiting := result[.]exiting [}]' awk "$CODE_AWK" >/dev/null \
+  || fail "daemon pump must use the proved driver with its actual state and exit flag"
+code_grep '^private def perform [(]st : State[)] [(]rt : Rt[)] : [(]eff : Effect Plan[)] → IO [(]Rt × Driver[.]Reply eff[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "effect interpreter must implement the driver's dependent reply type"
+# The executor the driver runs answers every effect and raises nothing (`run_total_safe`, over
+# the world claim `Driver.Responds`, which its check and the delivery suite test): `BaseIO` has no error to
+# raise, and an error `perform` raises all the same is reported and answered as its effect's
+# failure.
+flat_has "$daemon_code" 'private def executeEffect [(]st : State[)] [(]rt : Rt[)] [(]eff : Effect Plan[)] : BaseIO [(]Rt × Driver[.]Reply eff[)] := [(]perform st rt eff[)][.]catchExceptions fun err => do discard <[|] [(]report s!"[^"]*"[)][.]toBaseIO failed rt eff' \
+  || fail "the driver's effect executor must answer every effect with its reply and raise nothing"
+for tie in \
+  '[|] [.]checkpoint => do return [(][{] rt with saves := ← rt[.]saves[.]ask [(]rt[.]saveCkpt st[)] [}], false[)]' \
+  'match Linger[.]Session[.]process[.]done w with [|] [(]w, some write[)] => return [(][{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}], some ended[)]' \
+  'let seen := Session[.]impl[.]status rt[.]st if rt[.]published == some seen then return rt let records ← rt[.]records[.]ask [(]rt[.]saveRecord [(][.]running [(]some seen[)][)][)]' \
+  'rt ← flushPty rt if !rt[.]exiting then rt ← publish rt latest[.]set rt'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "checkpoint and record writes must carry the driver's current state, on a thread of their own: $tie"
+done
+
+# An info answer can span several frames. The pure producer proves the bound;
+# keep the IO accumulator on that same policy rather than a copied number.
+code_grep '^abbrev infoReplyCap : Nat := Linger[.]Session[.]infoReplyCap$' 'Linger/Session/WorldCode/Inventory.lean' > /dev/null \
+  || fail "the inventory's info policy diverged from the proved producer"
+code_grep '^[[:space:]]+Linger[.]Session[.]queue[.]offer infoReplyCap acc [(]ByteArray[.]mk payload[.]toArray[)]$' 'Linger/Session/WorldCode/Inventory.lean' > /dev/null \
+  || fail "the info accumulator no longer uses the shared byte policy"

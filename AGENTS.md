@@ -249,9 +249,9 @@ size: Lean erases proofs regardless of file placement.
 - Program logic, proofs and automated suites are Lean. Python is used only by
   the external `pre-commit` framework. The C shim, build wrapper, shell verifier
   and native configuration recipes are boundaries.
-- Ratchets live only in `scripts/gates.sh`; exact suite counts only in
-  `scripts/verify.sh`. Tests assert against the implementation's definitions.
-  Use `scripts/` for shell orchestration; do not recreate a lowercase `tests/`.
+- Ratchets live only in `scripts/gates.sh` and the parts it sources from `scripts/gates/`;
+  exact suite counts only in `scripts/verify.sh`. Tests assert against the implementation's
+  definitions. Use `scripts/` for shell orchestration; do not recreate a lowercase `tests/`.
 - In `scripts/`, `Verify/` and each `Suites/`, scratch without sockets lives under
   `${TMPDIR:-/tmp}`, in Lean through `Verify.Harness.tempRoot`, `IO.FS.withTempDir` or
   `IO.FS.createTempDir`, and a directory that will hold a Unix socket lives under `/tmp`,

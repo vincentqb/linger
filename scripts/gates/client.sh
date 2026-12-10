@@ -1,0 +1,159 @@
+# An attach, writable or watching, goes only to a daemon that says in an info answer on the
+# attach's own connection, within the one-shot reply budget, that it speaks this version's
+# protocol (`formats_round_trip`); the chooser runs `linger attach`. Linger.Session.Suites.Attach checks
+# the refusals against older daemons' answers and against silence, which is refused once the
+# budget passed. A daemon that hangs up, or says its session ended, before it says what it is, or
+# that closes the attach before it lets it in (`Client.Outcome.unanswered`), having sent it
+# nothing, as an ending one does, is no refusal: the attach looks at the name again until a daemon
+# answers for it or it is free, for at most `Wait.heldNameMs`, so that one that came as its session
+# ended tells how it ended, and past that it is refused, saying why.
+for tie in \
+  'private def hearInfo [(]fd : UInt32[)] : IO [(]Except IO[.]Error [(]List [(]String × String[)][)] × Bool[)] := do let stopAt := [(]← monotonicMs[)] [+] Client[.]replySilenceMs[.]toNatClampNeg let heard ← [(]Inventory[.]readInfo fd [(]some stopAt[)][)][.]toBaseIO return [(]heard, stopAt ≤ [(]← monotonicMs[)][)]' \
+  'let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "wire"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then let outcome ← match env[.]tty with [|] some tty => tty[.]attach name fd mode [(]some mirror[)] [|] none => Client[.]attach name fd [(]attentionSample name[)] [(]mode == [.]readOnly[)] if let [.]unanswered := outcome then return [.]error s!"session .[{]name[}]. closed the attach before it let it in" return [.]ok [(][.]ok outcome[)] close fd match heard, level with [|] [.]error why, _ => let unsaid := s!"session .[{]name[}]. did not say which wire level it speaks [(][{]why[}][)]" if !silent then return [.]error unsaid say env unsaid' \
+  'match attached with [|] [.]ok result => return ← attachEnded env s[.]name result [|] [.]error why => let now ← monotonicMs let first := heldSince[.]getD now heldSince := some first let mut looking := true while looking do if first [+] Linger[.]App[.]client[.]heldNameMs ≤ [(]← monotonicMs[)] then say env why return ← attachEnded env s[.]name [(][.]error [.]refused[)] if ← nameFree s then looking := false else match ← Client[.]connect s[.]id with [|] some fd => close fd looking := false [|] none => discard <[|] nap [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] 20'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "an attach bypasses its daemon's protocol level (wire.admits): $tie"
+done
+# An attach whose daemon closes the connection before it sent anything was never let in, for the
+# attach client and for `serve`'s attaches and tables alike (`Client.Outcome.unanswered`).
+flat_has "$serve_code" 'let some bytes := chunk [|] return if heard then [.]lost "connection lost" else [.]unanswered heard := true' \
+  && code_grep 'result := if heard then [.]lost "connection lost" else [.]unanswered' Linger/Session/WorldCode/Client.lean >/dev/null \
+  && [ "$(code_count 'heard := true' Linger/Session/WorldCode/Client.lean)" -eq 1 ] \
+  || fail "an attach whose daemon closed the connection before it sent anything is taken for a lost connection"
+# A remote attach's client converses with the host's `session/attach` through its bridge, which the
+# host's `serve` has shaken hands for, and whose far end checks its daemon's level as this one does.
+[ "$(code_count 'Client[.]attach([^[:alnum:]_]|$)' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+  && [ "$(code_count 'Client[.]attach target bridge[.]fd' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
+  || fail "Client.attach is called outside attachHeard, which first asks the daemon's protocol level, and remoteAttach, on its bridge"
+# `linger --help` lists the exit statuses from the vocabulary every command answers in
+# (`code_documented`), one line per answer of linger's own.
+flat_has "$cli_code" 'Answer[.]legend[.]map [(]" +" [+][+] ·[)][)]' \
+  || fail "linger --help no longer lists the exit statuses from Answer.legend"
+# The session inventory the listing, the prompt summary and the importer share. Every info answer
+# it reads, an attach's, a watch's and a listing's, it reads as this linger names its fields
+# (`formats_round_trip`), as a watch's later answers are read.
+inventory_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)"
+flat_has "$serve_code" '[|] _ => none return Linger[.]Session[.]wire[.]named fields' \
+  || fail "a watch reads an info answer's fields otherwise than as wire.named names them"
+for tie in \
+  '[|] _ => throw [(]IO[.]userError "invalid info record"[)] return Linger[.]Session[.]wire[.]named fields' \
+  'if let some deadline := stopAt then if [(]← monotonicMs[)] ≥ deadline then return some [(][.]error [(]IO[.]userError "overview deadline reached"[)][)] match ← connect stopAt[.]isSome with [|] none => if stopAt[.]isSome && retainUnavailable then return some [(][.]error [(]IO[.]userError "overview connection unavailable"[)][)] return none [|] some fd => try let info ← [(]readInfo fd stopAt[)][.]toBaseIO return some info finally close fd' \
+  'Client[.]sendMsg fd [.]info let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] 2000[)]' \
+  'while go do let now ← monotonicMs let late := now ≥ deadline if late && lateBytes > infoReplyCap [+] Linger[.]Session[.]Wire[.]maxPayload then break let revs ← poll #[[]fd[]] #[[]POLLIN[]] [(]Int32[.]ofNat [(]min 100 [(]deadline - now[)][)][)] if revs[[]0[]]! == 0 then if late then break continue' \
+  'queryWith [(]Client[.]connect name ·[)] stopAt retainUnavailable' \
+  'IO[.]asTask [(]queryWith [(]connectListed listed ·[)] [(]some deadline[)] retainUnavailable[)]' \
+  'let infos ← queryInfos [(]asked[.]map [(]·[.]1[)][)] deadline stopAt[.]isSome' \
+  'let free ← try listed[.]withLock [(]pure true[)] catch _ => pure false return if free then none else some seen' \
+  'for [(][(]listed, name[)], result[)] in asked[.]zip infos do match result with [|] some info => confirmedLive := confirmedLive [+][+] [[]listed[.]name[]] rows := rows [+][+] [[]liveRow listed name [(]info[.]toOption[.]getD [[][]][)][]] [|] none => if ![(]← removeStaleSocket listed[)] then'; do
+  flat_has "$inventory_code" "$tie" \
+    || fail "listing or prompt bypassed its shared policy: $tie"
+done
+# Environment policies decide unset and empty values for every input. The runtime
+# reads SHELL, LINGER_NO_DETACH_KEY and the chooser's LINGER_SESSION once each, and HOME once for remote hosts, into
+# their policies. An unset or empty HOME configures no remote hosts
+# (remotesFile_eq_none_iff): a fallback such as world-writable `/tmp` would let another
+# account choose them, and a suite cannot create `/tmp/.config`. The remotes file's lines mean
+# what `Remote.config` reads them as, or refuse the whole file, and `remoteConfig` alone reads it.
+flat_has "$cli_code" 'match Linger[.]Os[.]Env[.]remotesFile [(]← IO[.]getEnv "HOME"[)] with [|] none => pure [[][]] [|] some path => if ← System[.]FilePath[.]pathExists path then pure [(][(]← IO[.]FS[.]readFile path[)][.]splitOn' \
+  || fail "remote configuration bypasses Env.remotesFile, which reads no file for an unset or empty HOME"
+flat_has "$cli_code" 'else pure [[][]] match Linger[.]Target[.]Remote[.]config lines with [|] [.]ok config => return config [|] [.]error e => throw [(]IO[.]userError e[)]' \
+  || fail "remote configuration bypasses Remote.config, which reads each line of the remotes file as one meaning"
+[ "$(code_count 'Env[.]remotesFile' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/Os/CoreCode/Env.lean')" -eq 1 ] \
+  || fail "the remotes file is read outside remoteConfig, which reads it through Env.remotesFile and Remote.config"
+for var in SHELL LINGER_NO_DETACH_KEY LINGER_SESSION; do
+  [ "$(code_count "getEnv \"$var\"" 'Linger/*' 'packages/*')" -eq 1 ] \
+    || fail "$var is read more than once or not at all; read it once, into its Env policy"
+done
+# Linger colors its own listings exactly where Env.withColor allows it (withColor_iff): `ls` and
+# the chooser each read whether standard output is a terminal, NO_COLOR and TERM once, into it. A NO_COLOR of any nonempty value turns color off, as no-color.org says, and an
+# unset, empty or `dumb` TERM names no terminal that takes escape sequences.
+# Linger.App.Suites.Manager runs each with NO_COLOR unset, empty and set and with TERM unset,
+# empty and `dumb`, and `ls` redirected, listing a saved session and a saved tmux pane.
+color_read='let withColor := Linger[.]Os[.]Env[.]withColor [(]← [(]← IO[.]getStdout[)][.]isTty[)] [(]← IO[.]getEnv "NO_COLOR"[)] [(]← IO[.]getEnv "TERM"[)]'
+for code in "$cli_code" "$picker_code"; do
+  flat_has "$code" "$color_read" \
+    || fail "ls or the chooser colors its output outside Env.withColor: $color_read"
+done
+for var in NO_COLOR TERM; do
+  [ "$(code_count "getEnv \"$var\"" 'Linger/*' 'packages/*')" -eq 2 ] \
+    || fail "$var is read other than once for each of ls and the chooser, into Env.withColor"
+done
+# Discovery keeps bounded ownership until completion. Remote signal handlers
+# are installed before spawning the transports' isolated groups, so cancelling the chooser
+# reaches those groups through its listing helper, and a signal that came before they stop, even
+# while the groups are retired, ends the listing with that signal's answer. Each host's listing
+# runs its `serve` through its transport (`Remote.argv`), which takes the lines
+# `Serve.Remote.lines` holds for `sessions/list` and whose answer `Serve.remote`'s heard reads
+# (`one_request`); a host that refused `serve` lists as one that does not answer. The
+# deadline ends the wait, not the answers: once it passes, a command that ended by itself answers
+# once its group is retired (`Command.finish`), as a polled one does.
+# Linger.Target.Suites.Remote checks output order, the job limit, shared deadlines, answers that
+# came before the deadline, descendant cleanup and the signal's ending, and the perf suite the
+# overlap, slot reuse and cancellation's speed.
+for tie in \
+  'for signal in [[]Std[.]Async[.]Signal[.]sigterm, [.]sigint, [.]sighup[]] do let waiter ← Std[.]Async[.]Signal[.]Waiter[.]mk signal true try let task ← waiter[.]wait signals[.]modify [(]·[.]push [(]waiter, task[)][)] catch e => waiter[.]stop throw e let deadline := [(]← monotonicMs[)] [+] remoteQueryTimeoutMs' \
+  'while next < hosts[.]size [|][|] ![(]← jobs[.]get[)][.]isEmpty do if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Os[.]Shell[.]Watched[)][.]came then return [.]error signal if [(]← monotonicMs[)] ≥ deadline then break' \
+  'while next < hosts[.]size && [(]← jobs[.]get[)][.]size < remoteQueryLimit && [(]← monotonicMs[)] < deadline do' \
+  'if let cmd :: args := Linger[.]Target[.]Remote[.]argv hosts[[]index[]]![.]2 then pending[.]set [(]some [(]← Command[.]startFeeding cmd args[.]toArray [(]Serve[.]Remote[.]lines client "sessions/list" [(]ExactJSON[.]toValue [(][{] names[?] := none [}] : Serve[.]Listed[)][)][)][.]toUTF8[)][)]' \
+  'let messages := read[.]filterMap [(]·[.]toOption[)] match Linger[.]App[.]Serve[.]remote[.]heard messages output[.]exitCode with [|] [.]answered [.]done shows => shows[.]records[?][.]map [.]records [|] [.]refused => some [.]refused' \
+  'if let some output[[:space:]]*← Command[.]poll pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)]' \
+  'for [(]index, pending[)] in ← jobs[.]get do try if let some output[[:space:]]*← Command[.]finish pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)] catch _ => pure [(][)] pure outputs' \
+  'finally for [(]_, pending[)] in ← jobs[.]get do try Command[.]stop pending catch _ => pure [(][)] for [(]waiter, _[)] in ← signals[.]get do waiter[.]stop if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Os[.]Shell[.]Watched[)][.]came then return [.]error signal return [.]ok listed' \
+  'let task ← IO[.]asTask localRows Task[.]Priority[.]dedicated try let remote ← listRemotes env[.]client remotes[.]toArray let locals ← IO[.]ofExcept [(]← IO[.]wait task[)] pure [(]locals, remote[)] finally discard <[|] IO[.]wait task'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "discovery lost its bounded task or process ownership: $tie"
+done
+for tie in \
+  'while next < names[.]size && [(]← pending[.]get[)][.]size < localQueryLimit && [(]← monotonicMs[)] < deadline do' \
+  'let some listed := names[[]index[]][?] [|] break let task ← IO[.]asTask [(]queryWith [(]connectListed listed ·[)] [(]some deadline[)] retainUnavailable[)] Task[.]Priority[.]dedicated' \
+  'finally for [(]_, task[)] in ← pending[.]get do discard <[|] IO[.]wait task'; do
+  flat_has "$inventory_code" "$tie" \
+    || fail "discovery lost its bounded task or process ownership: $tie"
+done
+code_grep '^[[:space:]]+let r ← unixConnect path nonblocking$' Linger/Session/WorldCode/Client.lean >/dev/null \
+  || fail "status connect lost its nonblocking boundary"
+
+# Title writes use the bounded, control-free encoder and the existing VT
+# observer. Observe raw application bytes only, reassert repeated OSC titles,
+# and defer every injected title until the parser and UTF-8 decoder are idle.
+# Attention is sampled in the client's process, one task at a time, and an
+# outstanding sample is joined after the socket closes; a sample's notifications are written
+# only between the program's sequences. Linger.Display.Suites.Title checks that an
+# idle client reaps no children and that detach joins a held sample.
+client_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Client.lean)"
+for tie in \
+  'let mut observer := Terminal[.]Vt[.]Vt[.]init 1 1' \
+  'while !leaving do if let some task[[:space:]]*← pending[.]get then if ← IO[.]hasFinished task then pending[.]set none let fresh ← match ← IO[.]wait task with [|] [.]ok sampled => previous := some sampled[.]statuses alerts := [(]alerts [+][+] sampled[.]alerts[)][.]take alertCap pure sampled[.]summary [|] [.]error _ => pure [(]String[.]singleton [(]Linger[.]Display[.]status[.]icon [.]unknown[)][)] titleDirty := titleDirty [|][|] fresh != summary summary := fresh nextSummary := [(]← monotonicMs[)] [+] 1000 if [(]← pending[.]get[)][.]isNone && [(]← monotonicMs[)] ≥ nextSummary then pending[.]set [(]some [(]← IO[.]asTask [(]sample previous[)] Task[.]Priority[.]dedicated[)][)] let revs ← poll #[[]stdinFd, fd[]] #[[]POLLIN, POLLIN[]] 200' \
+  'writeAll stdoutFd [(]ByteArray[.]mk shown[.]toArray[)] observer := observer[.]observe shown receivedOutput := true' \
+  'if receivedOutput && titleDirty && !leaving then let title := Linger[.]Display[.]listing[.]compose name observer[.]windowTitle summary Terminal[.]Title[.]maxChars let bytes := Terminal[.]Title[.]update observer title if !bytes[.]isEmpty then writeAll stdoutFd [(]ByteArray[.]mk bytes[.]toArray[)] titleDirty := false' \
+  'try writeAll stdoutFd [(]ByteArray[.]mk Terminal[.]Render[.]leaveAnsi[.]toArray[)] finally termRestore stdinFd saved return result finally close fd' \
+  'if !alerts[.]isEmpty && observer[.]atBoundary && !leaving then for alert in alerts do writeAll stdoutFd [(]ByteArray[.]mk alert[.]toArray[)] alerts := [[][]]' \
+  'def attach [(]name : String[)] [(]fd : UInt32[)] [(]sample : Option [(]List [(]String × Linger[.]Display[.]Status[.]Attention[)][)] → IO Sample[)] [(]readOnly : Bool := false[)] : IO Outcome := do let pending ← IO[.]mkRef [(]none : Option [(]Task [(]Except IO[.]Error Sample[)][)][)] try converse name fd sample readOnly pending finally if let some task[[:space:]]*← pending[.]get then discard <[|] IO[.]wait task'; do
+  flat_has "$client_code" "$tie" \
+    || fail "attached title lost its observer, sampler or handback contract: $tie"
+done
+# SIGTERM, SIGHUP and SIGINT (`Os.Shell.handbackSignals`) end an attach, and a view of a saved
+# session, as a detach does: they are caught before raw mode, the next poll round leaves the
+# loop, so the terminal is handed back on the same path, and the answer is the first that came,
+# even during the handback (`Os.Shell.watching`). Linger.Session.Suites.Attach sends each.
+for tie in \
+  'IO Outcome := do try watching handbackSignals Outcome[.]stopped fun stops => do let detachEnabled' \
+  'let revs ← poll #[[]stdinFd, fd[]] #[[]POLLIN, POLLIN[]] 200 if let some signal[[:space:]]*← stops[.]came then result := [.]stopped signal leaving := true continue' \
+  'IO Outcome := watching handbackSignals Outcome[.]stopped fun stops => do let saved ← termRaw stdinFd try' \
+  'let ready ← poll fds events 200 if let some signal[[:space:]]*← stops[.]came then return [.]stopped signal'; do
+  flat_has "$client_code" "$tie" \
+    || fail "an attached client ends on a signal other than as a detach does: $tie"
+done
+! code_grep 'IO[.]Process|Command[.]|spawnDetached|spawnPty|appPath' Linger/Session/WorldCode/Client.lean \
+  || fail "the attach client starts processes; it samples title attention in its own process"
+[ "$(code_count 'observer := observer[.]observe' Linger/Session/WorldCode/Client.lean)" -eq 1 ] \
+  || fail "title observer must consume application output exactly once"
+[ "$(code_count '(^|[[:space:]])observer([[:space:]]+:[^=]*)?[[:space:]]*(:=|←)' Linger/Session/WorldCode/Client.lean)" -eq 2 ] \
+  || fail "title observer may only initialize once and consume application output"
+awk '
+  /receivedOutput := true/ { output = 1; next }
+  output && /^[[:space:]]*--/ { next }
+  output { if ($0 !~ /^[[:space:]]*titleDirty := true$/) bad = 1; output = 0; checked++ }
+  END { exit (checked != 1 || bad) }
+' Linger/Session/WorldCode/Client.lean \
+  || fail "repeated application titles no longer trigger reassertion"

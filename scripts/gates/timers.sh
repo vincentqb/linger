@@ -1,0 +1,122 @@
+# Suite fixed-sleep ratchet: load changes latency, never results, so a check waits for the event
+# it checks (`await`, `Client.awaitText`, `Client.awaitFrame`) under a hang guard only. The sleeps
+# left are negative-assertion windows, which load can make miss what they look for but never
+# fail, fixture pacing and lower bounds, which load only lengthens, and the harness's poll
+# intervals. Both ratchets count the suites, under Verify/ and each component's Suites/, but not
+# lingertest's shim smoke test, which they never counted. The quiet suite's windows are a
+# daemon's own wakeups, counted once every event before them was handled and every thread
+# sleeps, and a poll with no timeout that must keep waiting, which only time passing can show.
+SUITE_SLEEP_CAP=25
+es_n="$(code_count 'IO[.]sleep([^[:alnum:]_]|$)' 'Verify/*' 'Linger/*/Suites/*' \
+  ':!Linger/Os/Suites/Shim.lean')"
+[ "$es_n" -le "$SUITE_SLEEP_CAP" ] \
+  || fail "suite fixed sleeps grew to $es_n (cap $SUITE_SLEEP_CAP); wait for the event with await"
+# Fixed drain windows: drain/drainStr with a literal deadline read for that long
+# whatever arrives. Positive waits poll with Client.awaitText/awaitNeedle/awaitFrame, and a read
+# to the end of a client that exits drains under `hangMs`, which returns at its end of file; the
+# window left is a negative assertion.
+SUITE_DRAIN_CAP=1
+ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:space:]]+[0-9]' 'Verify/*' \
+  'Linger/*/Suites/*' ':!Linger/Os/Suites/Shim.lean')"
+[ "$ed_n" -le "$SUITE_DRAIN_CAP" ] \
+  || fail "suite fixed drain windows grew to $ed_n (cap $SUITE_DRAIN_CAP); wait for a positive condition with awaitText"
+
+# The program's timers, each with what bounds it. Work follows events: a wakeup no event paid
+# for belongs only on this list, and every wait on it is bounded and says what it missed, so a
+# loaded host slows linger down without hanging it. A new sleep, nap or poll joins the list with
+# its bound, or waits on an event instead. Every bounded wait naps as `Os.Wait.next` decides
+# (`wait_ends`); the one sleep with no deadline is `pause`, named below. The checks of the world
+# claims, and the hang guard they wait under (`Os.WorldCode.Checks.Guard`), are no part of the
+# program: they run apart from it, and its modules never import them.
+#   App/WorldCode/Api: a started daemon's report, every 10 ms for at most startWaitMs (30 s), then, once
+#     the daemon took the request's ticket, every 10 ms while it lives (`pause`); a spawned
+#     daemon's socket, every 30 ms for socketWaitFloorMs (3 s), then while that daemon lives,
+#     up to socketWaitCapMs (30 s); remote listings, every 5 ms for at most
+#     remoteQueryTimeoutMs (3 s); an attach, and `serve-table`'s, looks at a name whose daemon
+#     hung up before it said what it is every 20 ms for at most heldNameMs (8 s) from the first
+#     hang-up, and `capture` at a held name, or one whose daemon went before it answered, as
+#     often and as long from the look that first found it held; `send -` wakes only for input,
+#     replies and closes; `wait`
+#     looks at a held name every 20 ms for at most heldNameMs (8 s) from the look that first
+#     found it so, as `Wait.decide` says, and `kill` at the name it asked to end as long from when
+#     its daemon took the request, as `Kill.decide` says, each look asking the daemon that answers
+#     for it no longer than replySilenceMs (10 s).
+#   App/WorldCode/Remote: a remote attach's or table's bridge, the client's connection, with no
+#     timeout: it wakes only for what the client sends and its leaving; and, once the client let
+#     it go, the host's end, every 20 ms for at most endMs (5 s), after which its transport is
+#     stopped.
+#   App/WorldCode/Serve: standard input, with no timeout: `serve` wakes only for input, and
+#     `serve-table` for its pane's input once its table opened, a closed standard output, and its
+#     table's opening and end; while a subscription is open, its sampler's next
+#     listing, sampleMs (1 s) after the last one ended, looking at most once a second; its writer
+#     waits for a message, with no timeout; a watch, its daemon's connection, with no timeout: it
+#     wakes only for the output, the `info` answers and the ending the daemon sends it, and an
+#     `info` the step's closing of the watch asks for wakes it to let the connection go; an
+#     attach, its daemon's connection, with no timeout, as a watch does, and, while `attachHold`
+#     bytes wait for its subscriber, the writer's sending them; a table, its attach's connection
+#     as an attach's and its mirror's as a watch's; and each line's look at every attach's
+#     connection, whether its daemon hung up on it, which does not wait.
+#   Import/WorldCode: tmux's configuration and each read of a pane archive, every 10 ms for at most
+#     commandMs (10 s).
+#   packages/os, Os/WorldCode: `nap` and `pause`, the only sleeps; a full write's wait for its
+#     descriptor to take more (`writeAll`), with no deadline, on its reader, as a blocking
+#     write's; Os/WorldCode/Command: a stopped command's output, every 5 ms for its grace period.
+#   Selector/WorldCode: the picker, every 50 ms while it is open, for keys, the escape deadline and
+#     a listing each second.
+#   Session/WorldCode/Client: a one-shot reply, until replySilenceMs (10 s) of silence; a saved view
+#     and an attach, every 200 ms for a resize, and an attach's title sample once a second.
+#   Session/WorldCode/Daemon: a write waiting on the disk says so after a second, looking every
+#     10 ms; the loop, until an event or a deadline; the final drain, at most drainTimeoutMs
+#     (3 s); stopping a program, in 10 ms steps for at most 2 s, and the rest of its session, in
+#     50 ms steps for at most 2 s; a held startup claim, every 10 ms for at most claimWaitMs (1 s);
+#     each probe of the binary an upgrade names, whether it reads the handoff's format and whether
+#     it takes the handoff, every 10 ms for at most probeMs (10 s) for its end and its output's,
+#     and the reap of one that has not answered, killed with its process group, as often and as
+#     long.
+#   Session/WorldCode/Inventory: an info reply, until the request's deadline, then reads of what
+#     waits, at most the reply's cap and a frame more: replySilenceMs (10 s) for the one an attach
+#     asks for its daemon's protocol level.
+#   Session/WorldCode/Names: the names lock another rename holds, every 10 ms for at most 1 s.
+timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:]])pause [0-9])' 'Linger/*.lean' \
+    ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
+    'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
+    ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' \
+  | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
+expected_timers='Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
+Linger/App/WorldCode/Api.lean: pause 10
+Linger/App/WorldCode/Api.lean: unless ← nap (start + socketWaitCapMs) 30 do
+Linger/App/WorldCode/Api.lean: unless ← nap deadline 5 do
+Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
+Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
+Linger/App/WorldCode/Api.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] (-1)
+Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
+Linger/App/WorldCode/Api.lean: discard <| nap (taken + Linger.App.client.heldNameMs) 20
+Linger/App/WorldCode/Remote.lean: let _ ← poll #[ours] #[POLLIN] (-1)
+Linger/App/WorldCode/Remote.lean: unless ← nap deadline 20 do
+Linger/App/WorldCode/Serve.lean: if ← nap next sampleMs then
+Linger/App/WorldCode/Serve.lean: let _ ← poll #[fd] #[POLLIN] (-1)
+Linger/App/WorldCode/Serve.lean: let _ ← poll #[fd] #[POLLIN] (-1)
+Linger/App/WorldCode/Serve.lean: let revents ← poll #[fd] #[POLLIN] 0
+Linger/App/WorldCode/Serve.lean: let _ ← poll fds (fds.map fun _ => POLLIN) (-1)
+Linger/App/WorldCode/Serve.lean: let revents ← poll fds (if now.opened then #[POLLIN, 0, POLLIN] else #[POLLIN, 0]) (-1)
+Linger/Import/WorldCode.lean: unless ← Os.Shell.nap deadline 10 do
+Linger/Selector/WorldCode.lean: let ready ← poll fds events 50
+Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLIN] silenceMs
+Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
+Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] 200
+Linger/Session/WorldCode/Daemon.lean: unless ← nap tellAt 10 do
+Linger/Session/WorldCode/Daemon.lean: unless ← nap deadline step do
+Linger/Session/WorldCode/Daemon.lean: let revs ← poll fds evts timeout
+Linger/Session/WorldCode/Daemon.lean: let revs ← poll fds (Array.replicate fds.size POLLOUT) (Int32.ofNat (min 100 (deadline - now)))
+Linger/Session/WorldCode/Daemon.lean: nap deadline 10
+Linger/Session/WorldCode/Daemon.lean: unless ← nap deadline 10 do
+Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
+Linger/Session/WorldCode/Names.lean: unless ← Os.Shell.nap deadline 10 do
+packages/os/Os/WorldCode.lean: let _ ← poll #[fd] #[POLLOUT] (-1)
+packages/os/Os/WorldCode.lean: def nap (deadline step : Nat) : IO Bool := do
+packages/os/Os/WorldCode.lean: IO.sleep ms.toUInt32
+packages/os/Os/WorldCode.lean: def pause (ms : Nat) : IO Unit := IO.sleep ms.toUInt32
+packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 5 do'
+[ "$timers" = "$expected_timers" ] \
+  || fail "the program's timers changed; name each here with its bound, or wait on an event instead:
+$timers"

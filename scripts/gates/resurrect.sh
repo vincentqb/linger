@@ -1,0 +1,55 @@
+# A tmux-resurrect save is a source linger reads and never writes (`listed_unrecorded`,
+# `adopt_exclusive`, `listing_exact`). These call-site gates tie its reader to the proved parser,
+# the listing to `Resurrect.listed`, an attach's checkpoint to `Resurrect.adopt` and an exclusive
+# create, holding the name's locks, and a kill's end record to `Resurrect.dismiss`; and the module
+# names no call that writes, moves or deletes a file. Linger.Import.Suites.Interop hashes tmux's
+# directory around every command, and is no IO theorem.
+code_grep '^[[:space:]]+let content ← IO[.]FS[.]readFile path$' Linger/Import/WorldCode.lean >/dev/null \
+  || fail "the save reader no longer reads the complete resolved save before parsing"
+code_grep '^[[:space:]]+let panes ← IO[.]ofExcept [(]parseSave home content[)]$' Linger/Import/WorldCode.lean >/dev/null \
+  || fail "the save reader no longer consumes the proved whole-save parser"
+import_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Import/WorldCode.lean)"
+# Adopting a pane only writes: it names no command that would start a session's program.
+! code_grep '"(resume|start)"' Linger/Import/WorldCode.lean \
+  || fail "the save reader starts a program; an attach of a pane writes its checkpoint only"
+! code_grep '(IO[.]FS[.](writeFile|writeBinFile|removeFile|removeDir|removeDirAll|rename|createDir|createDirAll|hardLink|withFile|Handle[.]mk)|Os[.]Shell[.](replaceFile|writeFile|makeDirs?|chmod)|setAccessRights)' Linger/Import/WorldCode.lean \
+  || fail "the save reader names a call that writes, moves or deletes a file; it writes only a checkpoint (Os.Shell.createFile) and an end record (Record.save)"
+for tie in \
+  'def exportSave : IO String := do IO[.]ofExcept [(]renderSave [(]← snapshot[)][)]' \
+  'let some [(]_, panes[)] ← latest [|] return [[][]] return [(]Linger[.]Display[.]View[.]byName [(]·[.]name[)] [(]Linger[.]Import[.]impl[.]listed records panes[)][)][.]map sourceRow' \
+  'let contents ← capturedPane [(]← readArchive save[)] pane Paths[.]withSessionLock name do match Linger[.]Import[.]impl[.]adopt [(]← recordsOf name[)] pane contents with [|] none => return [.]recorded [|] some ck => if ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]ckptPath name[)] [(]Linger[.]Session[.]store[.]save ck[)] then return [.]written return [.]recorded' \
+  'Paths[.]withSessionLock name do let records ← recordsOf name if records[.]holds name then return false' \
+  'for ended in [(]Linger[.]Import[.]impl[.]dismiss records name[)][.]endings do unless records[.]endings[.]contains ended do Record[.]save ended Linger[.]Import[.]impl[.]dismissal return true' \
+  'let panes := panes[.]map fun pane => if pane[.]dir[.]isEmpty [|][|] [(]System[.]FilePath[.]mk pane[.]dir[)][.]isAbsolute then pane else [{] pane with dir := [(]origin / pane[.]dir[)][.]toString [}] return some [{] path, panes := named [(]panes[.]map [(]preparePane content panes[)][)] [}]'; do
+  flat_has "$import_code" "$tie" \
+    || fail "the save reader lost its proved listing, adoption, dismissal or export: $tie"
+done
+# Captures belong to the adjacent latest save only. Freeze their revision across
+# reading and extraction, and read the exact proved member to stdout. No saved command is run.
+for tie in \
+  'unless ← latestSave save do return none' \
+  'metadata[.]byteSize[.]toNat ≤ 64 [*] 1024 [*] 1024' \
+  'let text ← archiveOutput #[[]"-tzf", path[.]toString[]] [(]1024 [*] 1024[)]' \
+  'let some member := contentMember pane [|] throw [(]IO[.]userError "invalid pane capture identity"[)] checkArchive archive match archive[.]members[.]filter [(]· == member[)] with' \
+  'let text ← archiveOutput #[[]"-xOzf", archive[.]path[.]toString, "--", member[]] Linger[.]Import[.]impl[.]captureLimit checkArchive archive return some text' \
+  'metadata[.]type == [.]file && metadata[.]modified == archive[.]modified && metadata[.]byteSize == archive[.]byteSize && [(]← latestSave archive[.]save[)]' \
+  'pending[.]set [(]some [(]← Command[.]startLimited "tar" args limit[)][)] let output ← ended pending "pane capture archive"' \
+  'return output[.]stdout finally Command[.]stop pending'; do
+  flat_has "$import_code" "$tie" \
+    || fail "a pane's capture lost its bounded reader or frozen archive: $tie"
+done
+# Configuration lookup and each archive read wait for an owned subprocess through one wait, for at
+# most the hang bound `commandMs`, past which it says what timed out. Cleanup force-retires that
+# group. readSave resolves the current symlink target each time.
+for tie in \
+  'Command[.]start "tmux" #[[]"show-options", "-gqv", "@resurrect-dir"[]]' \
+  'pending[.]set [(]some job[)] let output ← ended pending "tmux configuration query"' \
+  'def commandMs : Nat := 10000' \
+  'let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] commandMs repeat if let some output[[:space:]]*← Command[.]poll pending then return output unless ← Os[.]Shell[.]nap deadline 10 do break throw [(]IO[.]userError s!"[{]what[}] timed out"[)]' \
+  'finally Command[.]stop pending' \
+  'let path ← if let some dir[[:space:]]*← configuredDirectory then' \
+  'let path := System[.]FilePath[.]mk path return if path[.]isAbsolute then path else origin / path' \
+  'let path ← IO[.]FS[.]realPath save let content ← IO[.]FS[.]readFile path'; do
+  flat_has "$import_code" "$tie" \
+    || fail "tmux discovery lost its polling deadline or child cleanup: $tie"
+done

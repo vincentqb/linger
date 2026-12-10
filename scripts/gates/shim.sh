@@ -1,0 +1,101 @@
+# shim-size ratchet: the C trust boundary must not grow silently. This
+# number only ever goes DOWN without discussion; raising it is a
+# deliberate, reviewable act — the checkpoint for "does this genuinely
+# need a syscall wrapper, or does Lean core already have it?". 26: a pty's
+# foreground group (tcgetpgrp) and a process's words, which macOS keeps only
+# behind sysctl, as a row shows what runs in a session; Lean core has neither. 29: link(2) and
+# a rename that may not replace (renameat2 RENAME_NOREPLACE, renamex_np RENAME_EXCL), which
+# place a session's name only where none is (`Os.Place.NoReplace`); Lean core's rename replaces.
+# 30: whether a path names the file a descriptor holds (fstat and stat), so that a lock file's
+# holder may delete it (`Os.Lock.Tells`); Lean core reads neither inode number.
+# 31: kill(2) of a process group, so that a session's ending reaches every process of its
+# program's group at once (`Os.Signal.Group`); `kill` refuses a selector.
+# 32: the names of the process's environment, so that a session's program gets none of linger's
+# own variables; Lean core reads a variable only by name.
+# 33: a pty's termios ECHO flag (tcgetattr), so that `info` says whether the program's terminal
+# echoes (`Pty.Echo`); Lean core reads no termios.
+# 35: a Unix datagram socket bound at a path and a datagram sent to one, so that a session's
+# program says it is ready and gives its status through `sd_notify`'s `NOTIFY_SOCKET`
+# (`Os.Dgram.Whole`); Lean core has no Unix datagram socket.
+# 36: a connected pair of Unix stream sockets (socketpair), so that a remote attach's bridge gives
+# the attach client a daemon's connection, the host's `session/attach` at its far end; Lean core has
+# no socket pair.
+# 37: readlink(2), so that `Os.Shell.listening` reads on Linux which socket each of a process's
+# descriptors holds, which Linux names only by the descriptor's link, `socket:[INODE]`, under
+# /proc (`Os.Listen.Reports`); Lean core reads no link, and its metadata no inode number.
+# 38: libproc's report of a process's descriptors and of each socket among them (PROC_PIDLISTFDS,
+# PROC_PIDFDSOCKETINFO), the same report on macOS, which has no /proc.
+# 39: the process at the other end of a Unix connection (SO_PEERCRED, LOCAL_PEERPID), so that
+# `Linger.App.Api.listening` finds each live session's daemon by a connection to its socket; Lean
+# core reads no socket option.
+# 36: three bindings give way to what Lean 4.36's runtime does exactly: link(2), by `IO.FS.hardLink`,
+# which refuses a name that names a file; the environment's names, by
+# `Std.Internal.UV.System.osEnviron`; and the real user id, by `/proc/self/status`, else the
+# account database's entry for the effective one, else `/usr/bin/id -ru`. Signals, links and a
+# process's words and directory stay bindings until Lean sends a signal and reads a link itself:
+# a child that does them for linger can deliver a signal after linger gave it up, and a path's
+# lookup can block on a mount that stopped answering, which readlink(2) of `/proc` never does.
+# 38: a file and a directory made with exactly the mode linger passes, by open(2) and mkdir(2)
+# with the mode, which the umask may narrow and never widen, and then fchmod(2) and chmod(2), so
+# that what linger keeps its sessions in is its user's alone at every instant, whatever the umask
+# (`user_alone`); Lean core makes a file or a directory only with the mode the umask leaves of
+# 0666 or 0777, open to everyone the umask lets in until a later chmod by path.
+SHIM_CAP=38
+shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
+[ "$shim_n" -le "$SHIM_CAP" ] \
+  || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"
+# linger listens on no IP port (`Os.Listen.Reports`, the api suite): every socket the shim makes is a
+# Unix one, and it names no other address family and resolves no host name. Lean's own IP
+# sockets, its TCP, UDP and DNS, are for the checks of world claims alone, which hold sockets of
+# every kind the claim names: no other module imports Lean's addresses (`Std.Net`) or a module of
+# Std whose imports reach those sockets, read from Std's sources at v4.36.0: the umbrellas `Std`,
+# `Std.Async`, `Std.Internal` and `Std.Internal.UV`, the sockets themselves, `Std.Async.ContextAsync`
+# and every module of `Std.Http`.
+# A comment line, which begins with `*` or `/*`, makes no socket.
+shim_sockets="$(code_grep '(^|[^[:alnum:]_])(socket|socketpair)[[:space:]]*[(]' packages/os/c/shim.c \
+  | awk -F: '$0 !~ /AF_UNIX/ && $3 !~ /^[[:space:]]*([*]|[/][*])/')"
+[ -z "$shim_sockets" ] || {
+  printf '%s\n' "$shim_sockets" >&2
+  fail "the shim makes a socket that is not a Unix one: linger listens on no IP port"; }
+! code_grep 'AF_INET|PF_INET|getaddrinfo|gethostbyname' packages/os/c/shim.c \
+  || fail "the shim names an IP address family or resolves a host name: linger listens on no IP port"
+# The shim makes a file or a directory only with the mode Lean passes it, and then gives it that
+# mode whole, so that the umask neither widens nor narrows a mode linger sets (`user_alone`): each
+# open that may create a file names a parameter as its mode and is followed by fchmod(2) of one,
+# each mkdir(2) likewise by chmod(2), and nothing sets the umask, which is the process's own. The
+# smoke tests make each kind under the umask 0777. Comments are left out: they make nothing.
+shim_code="$(awk '
+  { line = $0; out = ""
+    while (line != "") {
+      if (comment) {
+        i = index(line, "*/")
+        if (i == 0) line = ""; else { line = substr(line, i + 2); comment = 0 }
+      } else {
+        i = index(line, "/*")
+        if (i == 0) { out = out line; line = "" }
+        else { out = out substr(line, 1, i - 1) " "; line = substr(line, i + 2); comment = 1 }
+      } }
+    $0 = out; $1 = $1; if ($0 != "") printf "%s ", $0 }' packages/os/c/shim.c)"
+shim_modes="$(printf '%s' "$shim_code" | awk 'BEGIN { RS = ";" }
+  /O_CREAT/ { creates++
+    if ($0 !~ /O_CREAT[^;]*, [(]mode_t[)][a-z_]+[)]/) { print "  a mode of its own: " $0; bad = 1 } }
+  /(^|[^[:alnum:]_])fchmod[(]fd, [(]mode_t[)][a-z_]+[)]/ { fchmods++ }
+  /(^|[^[:alnum:]_])mkdir[(]/ { mkdirs++
+    if ($0 !~ /mkdir[(][a-z_]+, [(]mode_t[)][a-z_]+[)]/) { print "  a mode of its own: " $0; bad = 1 } }
+  /(^|[^[:alnum:]_])chmod[(][a-z_]+, [(]mode_t[)][a-z_]+[)]/ { chmods++ }
+  /(^|[^[:alnum:]_])umask[[:space:]]*[(]/ { print "  the umask set: " $0; bad = 1 }
+  END {
+    if (creates == 0 || mkdirs == 0 || creates != fchmods || mkdirs != chmods) {
+      print "  " creates + 0 " opens that create, " fchmods + 0 " fchmods, " mkdirs + 0 " mkdirs, " chmods + 0 " chmods"
+      bad = 1 }
+    exit bad }')" || {
+  printf '%s\n' "$shim_modes" >&2
+  fail "the shim makes a file or a directory other than with exactly the mode Lean passes it, whatever the umask (user_alone)"; }
+ip_imports="$(module_imports '*.lean' ':!*/WorldCode/Checks.lean' | awk -F: "$IMPORT_AWK"'
+  { mod = import_mod($3) }
+  mod ~ /^Std([.](Async|Internal|Internal[.]UV))?$/ \
+    || mod ~ /^Std[.](Net|Http|Async[.](TCP|UDP|DNS|ContextAsync)|Internal[.](UV|Async)[.](TCP|UDP|DNS))([.]|$)/ {
+    print "  " $0 }')"
+[ -z "$ip_imports" ] || {
+  printf '%s\n' "$ip_imports" >&2
+  fail "a module but a check of world claims imports Lean's IP sockets: linger listens on no IP port"; }

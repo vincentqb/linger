@@ -1,0 +1,511 @@
+# Lifetime ownership covers two resources: the socket namespace and the saved
+# state namespace. The model takes the operating system's lock contract as the world claim
+# `Claim.Exclusive`, which its check and Linger.Session.Suites.Robust test, and linger's decision to act as
+# an owner as its names directory's `enters` (`Linger.Session.names`), which every two-lock
+# acquisition asks before it acts; these IO ties
+# and Linger.Session.Suites.Identity check acquisition before use and release after cleanup. A
+# connected daemon's failure must never fall back to older saved data.
+paths_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Paths.lean)"
+for tie in \
+  'if Linger[.]Session[.]Names[.]validKey key then return key throw' \
+  'if listed then return s!"[{]dir[}]/[{]name[}][{]suffix[}]" let name ← checkName name ensureDir dir let path := s!"[{]dir[}]/[{]name[}][{]suffix[}]" checkSpelling path return path' \  'def namedPath [(]dir name suffix : String[)] : IO String := pathIn dir name suffix false' \
+  'private def socketIn [(]name : String[)] [(]stream listed : Bool[)] : IO String := do let dir ← socketDir if listed then return Linger[.]Session[.]listenPath dir name stream let name ← checkName name ensureDir dir let path := Linger[.]Session[.]listenPath dir name stream checkSpelling path return path' \
+  'def socketPath [(]name : String[)] : IO String := socketIn name true false' \
+  'def Listed[.]socketPath [(]n : Listed[)] : IO String := socketIn n[.]name true true' \
+  'def ckptPath [(]name : String[)] : IO String := do namedPath [(]← stateDir[)] name "[.]ckpt"' \
+  'def lockPath [(]name : String[)] : IO String := do namedPath [(]← socketDir[)] name "[.]lock"' \
+  'def stateLockPath [(]name : String[)] : IO String := do namedPath [(][(]← stateDir[)] [+][+] "/[.]locks"[)] name "[.]lock"' \
+  'def logPath [(]name : String[)] : IO String := do namedPath [(][(]← stateDir[)] [+][+] "/logs"[)] name "[.]log"' \
+  'def acquire [(]path : String[)] [(]retry : IO Bool[)] [(]listed : Bool[)] : IO [(]Option UInt32[)] := do let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode path while fd < 0 do unless ← retry do break fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode path if fd < 0 then return none let held := fd[.]toUInt64[.]toUInt32 unless listed do try checkSpelling path catch err => Os[.]Shell[.]close held throw err return some held' \
+  'def withLockRetrying [{]α : Type[}] [(]path : String[)] [(]retry : IO Bool[)] [(]action : IO α[)] [(]listed : Bool := false[)] : IO α := do let some fd ← acquire path retry listed [|] throw [(]IO[.]userError s!"session is owned by another process [(][{]path[}][)]"[)] try action finally Os[.]Shell[.]close fd' \
+  'def withOwnership [{]α : Type[}] [(]socket : String[)] [(]checkpoint : IO String[)] [(]retry : IO Bool[)] [(]listed : Bool[)] [(]release : IO Bool[)] [(]action : List UInt32 → IO α[)] : IO α := do let held ← acquire socket retry listed try let [(]state, refused[)] ← match held with [|] none => pure [(]none, socket[)] [|] some _ => do let path ← checkpoint pure [(]← acquire path retry listed, path[)] try unless Linger[.]Session[.]names[.]enters held[.]isSome state[.]isSome do throw [(]IO[.]userError s!"session is owned by another process [(][{]refused[}][)]"[)] action [(]held[.]toList [+][+] state[.]toList[)] finally if let some fd := state then try if ← release then Os[.]Shell[.]unlinkHeld fd refused finally Os[.]Shell[.]close fd finally if let some fd := held then try if ← release then Os[.]Shell[.]unlinkHeld fd socket finally Os[.]Shell[.]close fd' \
+  'def Listed[.]withLock [{]α : Type[}] [(]n : Listed[)] [(]action : IO α[)] : IO α := do withLockRetrying [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]pure false[)] action [(]listed := true[)]' \
+  'def Listed[.]withSessionLock [{]α : Type[}] [(]n : Listed[)] [(]action : IO α[)] : IO α := do withOwnership [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]do let locks := [(]← stateDir[)] [+][+] "/[.]locks" ensureDir locks pathIn locks n[.]name "[.]lock" true[)] [(]pure false[)] true [(]do lockFilesGo n[.]name [(]← n[.]socketPath[)] [(]← n[.]notifyPath[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]ckpt" true[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]end" true[)][)] fun _ => action' \
+  'def notifyPath [(]name : String[)] : IO String := socketIn name false false' \
+  'def Listed[.]notifyPath [(]n : Listed[)] : IO String := socketIn n[.]name false true' \
+  'def lockFilesGo [(]name socket notify checkpoint ending : String[)] : IO Bool := do let only := fun [(]present : Bool[)] => if present then [[]name[]] else [[][]] let records : Linger[.]Session[.]Records := [{] sockets := only [(]← System[.]FilePath[.]pathExists socket[)], notifies := only [(]← System[.]FilePath[.]pathExists notify[)], checkpoints := only [(]← System[.]FilePath[.]pathExists checkpoint[)], endings := only [(]← System[.]FilePath[.]pathExists ending[)], entries := only [(]← entryLeadsTo name[)], locks := [[]name[]] [}] return ![(]Linger[.]Session[.]names[.]release records name[)][.]locks[.]contains name' \
+  'def withLock [{]α : Type[}] [(]path : String[)] [(]action : IO α[)] : IO α := withLockRetrying path [(]pure false[)] action' \
+  'def withSessionLockRetrying [{]α : Type[}] [(]name : String[)] [(]retry : IO Bool[)] [(]action : IO α[)] : IO α := do withOwnership [(]← lockPath name[)] [(]stateLockPath name[)] retry false [(]release name[)] fun _ => action' \
+  'def withSessionLockHeld [{]α : Type[}] [(]name : String[)] [(]retry : IO Bool[)] [(]action : List UInt32 → IO α[)] : IO α := do withOwnership [(]← lockPath name[)] [(]stateLockPath name[)] retry false [(]release name[)] action' \
+  'def withSessionLock [{]α : Type[}] [(]name : String[)] [(]action : IO α[)] : IO α := withSessionLockRetrying name [(]pure false[)] action'; do
+  flat_has "$paths_code" "$tie" \
+    || fail "session paths or lifetime locking bypassed their contract: $tie"
+done
+# A listing row takes its name from the names table for the socket filename's ID (`listing_exact`,
+# `Names.nameOf`), so both listings pass every directory entry through the exact ID check.
+for tie in \
+  'private def listNames [(]dir suffix : String[)] : IO [(]List Listed[)] := do ensureDir dir return [(]← System[.]FilePath[.]readDir dir[)][.]toList[.]filterMap fun e => [(][(]e[.]fileName[.]dropSuffix[?] suffix[)][.]map [(]·[.]toString[)][)][.]bind fun key => if Linger[.]Session[.]Names[.]validKey key then some ⟨key⟩ else none' \
+  'def listSocketNames : IO [(]List Listed[)] := do listNames [(]← socketDir[)] Linger[.]Session[.]socketSuffix' \
+  'def listCkptNames : IO [(]List Listed[)] := do listNames [(]← stateDir[)] "[.]ckpt"'; do
+  flat_has "$paths_code" "$tie" \
+    || fail "session listing must check every directory entry with Names.validKey: $tie"
+done
+# A lock file is deleted only by its holder, through `Os.Shell.unlinkHeld`, which deletes it only
+# while the path names the held file, as `withOwnership` lets the locks go (`locks_named`).
+! code_grep 'removeFile|rename' Linger/Session/WorldCode/Paths.lean \
+  || fail "lock path construction and acquisition must delete a lock file only through Os.Shell.unlinkHeld"
+[ "$(code_count 'Os[.]Shell[.]unlinkHeld' Linger/Session/WorldCode/Paths.lean)" -eq 2 ] \
+  || fail "a lock file is deleted other than by its holder as withOwnership lets each lock go"
+flat_has "$client_code" 'try Paths[.]checkSpelling path return some fd catch err => close fd throw err' \
+  || fail "successful connects must reject case-folded aliases and close on failure"
+flat_has "$daemon_code" 'IO Unit := do let deadline := [(]← monotonicMs[)] [+] claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
+  || fail "daemon recovery and lifetime must execute inside both ownership locks, once the name still leads to the ID"
+# What linger keeps and listens on is its user's alone (`user_alone`): the directories it keeps
+# its sessions in are `Linger.Os.Env.dirMode` and every file it writes there
+# `Linger.Os.Env.fileMode`, whatever the umask, and a session's daemon listens on the two Unix
+# sockets `Session.listens` lists. The api suite runs linger under a umask that takes nothing away
+# and finds no other mode in its directories, and the smoke tests run each writer under one that
+# takes everything away. These tie what runs to the parts: each writer of the os package takes the
+# mode it gives first, and the program passes `fileMode` to each writer of a file and `dirMode` to
+# the one of directories, in `Paths.ensureDir` alone, makes no file or directory and sets no mode
+# another way, and spells no mode outside `Linger.Os.Env`, the policy's code and the wrong policies
+# the os spec gives `user_alone`'s kills; and its daemon binds only the two
+# sockets `Paths` names by `Session.listenPath`, which reads `listens`, whose names no other
+# program module spells.
+access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|flock|spawnDetached|makeDirs?)([^[:alnum:]_]|$)' \
+    'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
+    ':!Linger/*/WorldCode/Checks.lean' \
+  | awk '{ text = $0; sub(/^[^:]*:[0-9]*:/, "", text); code = ""
+      while ((i = index(text, "`")) > 0) {
+        j = index(substr(text, i + 1), "`")
+        if (j == 0) break
+        code = code substr(text, 1, i - 1) " "; text = substr(text, i + j + 1) }
+      code = code text
+      gsub(/(Os[.]Shell[.])?(replaceFile|createFile|writeFile|flock|spawnDetached) Linger[.]Os[.]Env[.]fileMode([^[:alnum:]_]|$)/, " ", code)
+      gsub(/Os[.]Shell[.]makeDirs Linger[.]Os[.]Env[.]dirMode([^[:alnum:]_]|$)/, " ", code)
+      if (code ~ /(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|flock|spawnDetached|makeDirs?)([^[:alnum:]_]|$)/)
+        print "  " $0 }')"
+[ -z "$access_bad" ] || {
+  printf '%s\n' "$access_bad" >&2
+  fail "a file or a directory linger makes takes a mode other than Linger.Os.Env.fileMode or Linger.Os.Env.dirMode (user_alone)"; }
+[ "$(code_count '(^|[^[:alnum:]_])makeDirs?([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 1 ] \
+  && flat_has "$paths_code" 'def ensureDir [(]d : String[)] : IO Unit := do Os[.]Shell[.]makeDirs Linger[.]Os[.]Env[.]dirMode d' \
+  || fail "a directory linger keeps its sessions in is made other than by Paths.ensureDir, with Linger.Os.Env.dirMode (user_alone)"
+! code_grep '(^|[^[:alnum:]_])(IO[.]FS[.](writeFile|writeBinFile|createDir|createDirAll|withFile|Handle[.]mk|createTempFile|withTempFile|createTempDir|withTempDir)|setAccessRights|chmod)([^[:alnum:]_]|$)' \
+    'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
+    ':!Linger/*/WorldCode/Checks.lean' \
+  || fail "the program makes a file or a directory, or sets a mode, other than through the os package's writers, which take the mode Linger.Os.Env gives (user_alone)"
+! code_grep '(^|[^[:alnum:]_])0o[0-7]' 'Linger/*.lean' ':!Linger/Os/CoreCode/Env.lean' \
+    ':!Linger/Os/CoreSpec.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
+  || fail "a mode is spelled outside Linger.Os.Env, whose modes user_alone states"
+[ "$(code_count '(^|[^[:alnum:]_])(unixListen|dgramBind)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
+  || fail "the program binds a socket other than the two of a session's daemon, which Session.listens lists (user_alone)"
+[ "$(code_count '(^|[^[:alnum:]_])bindNotify([^[:alnum:]_]|$)' Linger/Session/WorldCode/Daemon.lean)" -eq 3 ] \
+  || fail "a session's daemon binds its notifications' socket other than at the path Paths.notifyPath gives (user_alone)"
+for tie in \
+  'let sockPath ← Paths[.]socketPath id let r ← unixConnect sockPath' \
+  'let listenFd ← unixListen sockPath let notifyPath ← Paths[.]notifyPath id let notifyFd ← bindNotify notifyPath' \
+  'let listenFd := UInt32[.]ofNat w[.]listenFd let notifyPath ← Paths[.]notifyPath id let notifyFd ← bindNotify notifyPath' \
+  'try return some [(]← dgramBind path[)]'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a session's daemon listens on a socket other than the two Session.listens lists (user_alone): $tie"
+done
+! code_grep '"[^"]*[.](sock|notify)"' 'Linger/*.lean' ':!Linger/Session/CoreCode/Sockets.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
+  || fail "a program module spells a session's socket itself: Paths names each by Session.listenPath, which reads Session.listens (user_alone)"
+# A session's name is placed only where none is (`one_name`, `Os.Place.NoReplace`): every entry and
+# every fresh ID's lock is placed through the names directory's `call` (`Linger.Session.names`),
+# which never replaces a name, and nothing else in the session library links or renames without
+# replacing. `rename` decides by its `renamePlan` (`rename_plan`) from what it read holding the
+# names lock.
+names_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Names.lean)"
+flat_has "$names_code" 'private def place [(]op : Linger[.]Session[.]Names[.]Op[)] [(]src dst : String[)] : IO Bool := do match Linger[.]Session[.]names[.]call op with [|] [.]link => Os[.]Shell[.]linkNew src dst [|] [.]renameNew => Os[.]Shell[.]renameNew src dst [|] [.]replace => throw' \
+  || fail "a session's name is placed other than through Linger.Session.names.call, which never replaces one"
+[ "$(code_count 'Os[.]Shell[.](linkNew|renameNew)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
+  || fail "a link or a rename that may not replace is made outside Names.place"
+flat_has "$cli_code" 'let outcome ← Names[.]withLock do let table ← Names[.]load let oldId := Linger[.]Session[.]names[.]resolve table old let newId := if valid then Linger[.]Session[.]names[.]resolve table new else none' \
+  || fail "rename reads the names other than holding the names lock"
+flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld [(]older[.]getD false[)] newHeld, oldId with' \
+  || fail "rename decides other than by Linger.Session.names.renamePlan"
+# The runtime calls the names directory's parts through the bundle `names_one_to_one` and
+# `one_owner` state, `Linger.Session.names`, as the ties above pin, and none by the name the bundle
+# is built of: the `Names.resolve`, `Names.nameOf` and `Names.claim` it calls bare are its own IO
+# (`Linger.Session.Shell.Names`), which reads the directory on disk.
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.]Names[.](resolve|nameOf|claim|rename|call|entryFile|entryName|Rename[.]plan)|((Linger[.])?Session[.])?(Claim[.]enters|Locks[.]release))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  || fail "a runtime shell calls a part of the names directory by its name: call it through Linger.Session.names, the directory the headlines state"
+# A start takes a name only by the process's `result` (`start_one_owner`), as its `plan` says,
+# decided before the program's start, by the command and again by the daemon holding the name, and
+# never loads a checkpoint; a resume runs only a saved session's program, by Start.resumePlan, or
+# nothing. Every other daemon starts from what the name's checkpoint holds as `Recovery.decide`
+# says (`resume_restores`), holding the name: a refusal starts nothing over a checkpoint that does
+# not decode, and the command's daemon, the offline readers and an attach whose daemon refused all
+# ask it of the file's bytes. Linger.Session.Suites.Resume writes damaged checkpoints at a saved
+# session's path.
+for tie in \
+  'if let some req := start then let saved ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath id[)] if resume then match Start[.]resumePlan live saved with' \
+  '[|] [.]resume => pure [(][)] else if let [.]held plan := Linger[.]Session[.]process[.]result live saved none then req[.]tell [(]if plan == [.]saved then [.]saved else [.]running[)] return if live then throw' \
+  'let recovered ← if start[.]isSome && !resume then pure [(][.]ok none[)] else recover !resume if let [.]error [(]status, why[)] := recovered then match start with [|] some req => req[.]tell [(][.]failed status why[.]toUTF8[.]toList[)] [|] none => report s!"linger: session .[{]name[}]. did not start: [{]why[}]" return let saved := recovered[.]toOption[.]join'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a start took a name outside Session.process.result, or a resume started anything but a saved session: $tie"
+done
+flat_has "$cli_code" 'let saved ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath s[.]id[)] if let [.]held plan := Linger[.]Session[.]process[.]result live saved none then startRefused env s [(]plan == [.]saved[)] else let report ← Paths[.]startReportPath s[.]id' \
+  || fail "start began a daemon for a name other than as Session.process.result decides"
+[ "$(code_count '(process|Start)[.](plan|result)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' ':!Linger/*/CoreSpec.lean' ':!Linger/Session/CoreCode/Start.lean' ':!Linger/Session/CoreCode/Process.lean')" -eq 2 ] \
+  || fail "a start is decided outside the command's and the daemon's Session.process.result"
+for tie in \
+  'private def recoverFor [(]s : Names[.]Ref[)] [(]create : Bool[)] : IO Daemon[.]Recovered := do match Linger[.]App[.]client[.]recover create [(]← Resume[.]readCkpt s[.]id[)] with [|] [.]fresh => return [.]ok none [|] [.]resume ck => return [.]ok [(]some [(]ck[.]vt, ck[.]cwd, ck[.]fields[)][)] [|] [.]refuse answer =>' \
+  'match Linger[.]App[.]client[.]recover true file with [|] [.]refuse answer => return some answer'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "a command started from a checkpoint other than as Linger.App.client.recover says: $tie"
+done
+[ "$(code_count '[(]recoverFor [{] name, id [}][)]' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
+  || fail "every daemon a command begins, for attach, start and resume, recovers through recoverFor"
+! code_grep '(^|[^[:alnum:]_])(loadBytes|store[.]load)([^[:alnum:]_]|$)' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/Session/WorldCode/Resume.lean \
+  || fail "a command decodes a checkpoint itself: ask Linger.App.client.recover, which never takes bytes that do not decode for no checkpoint"
+# An upgraded image resumes only from a session a daemon hands over (`Handoff.load`, the session
+# machine's `load`, `load_valid`), which the `ending_protocol` headline reaches every handed origin
+# through: `adopt` takes the handoff through `Linger.Session.impl`'s `load`, and no program module
+# decodes a handoff itself, by the codec's name or by the field the session machine names it as,
+# which only the machine's bundle, `Linger/Session/CoreCode/Machine.lean`, writes.
+# Linger.Session.Tests.Handoff refuses what no daemon hands over.
+code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]Session[.]impl[.]load ·[.]toList[)] [|]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "an upgraded image takes its handoff other than through the session machine's load, Handoff.load"
+! code_grep '(^|[^[:alnum:]_])(Handoff|impl)[.]decode([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' ':!Linger/Session/CoreCode/Machine.lean' \
+  || fail "a program module decodes a handoff itself: take it through the session machine's load, Handoff.load, which refuses a session no daemon hands over"
+# A daemon writes only the handoff `Handoff.save`, the session machine's `save`, gives
+# (`upgrade_continues`, `formats_round_trip`): no program module encodes one itself.
+! code_grep '(^|[^[:alnum:]_])Handoff[.]encode([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' \
+  || fail "a program module encodes a handoff itself: write the one the session machine's save, Handoff.save, gives, which refuses a session the handoff would lose part of"
+# A daemon writes only the handoff `Handoff.save` gives, which refuses a session it would lose
+# part of, and replaces its image only with a binary that takes the handoff written for it
+# (`upgrade_continues`): `upgradeTo` writes the handoff, runs the binary as `__handoff-takes PATH`,
+# decides by the process's `proceeds` on both probes' answers and, on any answer but yes, removes
+# the handoff and keeps its image, all before its one exec, which keeps the process's `kept`; the
+# route answers by the binary's own load (the process's `takes`). Linger.Session.Suites.Upgrade
+# refuses a target that declines and one that does not know the question.
+for tie in \
+  'let handoff ← match Session[.]impl[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)] try Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk handoff[.]toArray[)] catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]Upgrade[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a daemon execs a new image before that binary takes the handoff written for it: $tie"
+done
+[ "$(code_count '(^|[^[:alnum:]_])execImage([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*')" -eq 1 ] \
+  || fail "a program module execs an image other than where an upgrade asks the binary first"
+for tie in \
+  '[|] [[]"__handoff-takes", path[]] => let bytes := [(]← IO[.]FS[.]readBinFile path[)][.]toList IO[.]print [(]Linger[.]Session[.]Upgrade[.]takesLine [(]Linger[.]Session[.]process[.]takes bytes[)][)] return [.]done'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "a binary answers whether it takes a handoff other than by its own load: $tie"
+done
+# A request's answer is true (`start_answer_true`). The command makes the request's ticket before
+# it begins the daemon. The daemon takes it once, before its first report and at the commit point
+# just before its socket listens, and starts nothing when the command took it (the process's
+# `runs`); it reports only holding it. The command takes it once its bounded wait has run out, and
+# then answers that nothing starts; otherwise it waits for the daemon's report, and says the
+# program runs only by the process's `answer`. Linger.Session.Suites.Resume checks both sides.
+for tie in \
+  'if let some req := start then unless Linger[.]Session[.]process[.]runs [(]← req[.]take[)] do return let listenFd ← unixListen sockPath'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a daemon reached its commit point without taking its request's ticket: $tie"
+done
+[ "$(code_count 'req[.]take|process[.]runs|unixListen' Linger/Session/WorldCode/Daemon.lean)" -eq 2 ] \
+  || fail "a daemon takes its request's ticket and listens only at its one commit point"
+for tie in \
+  'private def takeTicket [(]report : String[)] : IO Bool := do try IO[.]FS[.]removeFile [(]ticketPath report[)] return true catch _ => return false' \
+  'let take : IO Bool := do if let some held← took[.]get then return held let held ← takeTicket report took[.]set [(]some held[)] return held let tell [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do if ← take then writeReport report r return [{] take, tell [}]' \
+  'Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode [(]ticketPath report[)] ByteArray[.]empty [(]fresh := true[)] try spawnDetached Linger[.]Os[.]Env[.]fileMode env[.]exe [(][(]← Paths[.]childArgs[)] [+][+] args[)][.]toArray log catch err => discard <[|] takeTicket report throw err' \
+  'if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else pause 10' \
+  'match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] [(]waited matches [.]told [(]some [.]started[)][)], waited with [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
+  'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] runs, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
+  'let pid ← beginRequest env report log [(][[]"__start", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] argv[)] startStatus env s log [(]← awaitReport pid report[)]' \
+  'let pid ← beginRequest env report log [[]"__resume", report, s[.]id, s[.]name, cwd, env[.]client[]] resumeStatus env s log [(]← awaitReport pid report[)]'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "start or resume answered without its request's ticket: $tie"
+done
+[ "$(code_count 'takeTicket report' Linger/App/WorldCode/Api.lean)" -eq 4 ] \
+  || fail "only the daemon's take-once, a failed begin and the command's wait take a request's ticket"
+# The runtime calls each part of the session's process through the bundle the headlines state,
+# `Linger.Session.process`, as the ties above pin, and none by the name the bundle is built of: the
+# `Offloop.ask` the daemon defines is its own, which runs on a thread the write the process's `ask`
+# lets start.
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|pollTimeout|Start[.](plan|result|programOf|proceeds|answer|environment|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  || fail "a runtime shell calls a part of the session's process by its name: call it through Linger.Session.process, the process the headlines state"
+# The runtime calls each part of the session machine through the bundle the headlines state,
+# `Linger.Session.impl`, as the ties above pin, and none by the name the bundle is built of: not by
+# its qualified name, not bare in the session's shells, whose namespace reaches the free ones, and
+# not on a state, `st`, as a field or method of `State`.
+{ ! code_grep '(^|[^[:alnum:]_])((Linger[.])?Session[.](step|snapshot|infoText|infoFields|outcomeFields|endingFields|bootVt)|State[.](boot|client[?]|terminal|roster|peers|fieldList|scanner|seen|owned|nextTick)|Handoff[.](load|save|encode|decode))([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  && ! code_grep '(^|[(,[]|:=|::|[+][+]|<[|]|[|]>|←|=>|(^|[[:space:]])(then|else|do|return|pure))[[:space:]]*(step|snapshot|infoText|infoFields|outcomeFields|endingFields|bootVt)[[:space:]]+[[:alnum:]_(.]' 'Linger/Session/WorldCode/*' \
+  && ! code_grep '(^|[^[:alnum:]_])st[.](client[?]|terminal|roster|peers|fieldList|scanner|seen|owned|nextTick)([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*'; } \
+  || fail "a runtime shell calls a part of the session machine by its name: call it through Linger.Session.impl, the machine the headlines state"
+# An offline reader holds both locks briefly, while it loads and renders, so the daemon's
+# startup claim retries a held lock for a bounded, positive time, and stops at once when a live
+# daemon answers on the socket. A retry is asked only after a failed attempt. Every other
+# acquisition is withLock or withSessionLock, one attempt each, and only the claim names a
+# retrying acquisition, so no reader can pass a retry by position. The Claim model reads each
+# failed attempt as an unchanged step. Linger.Session.Suites.Robust holds both of a name's locks
+# while resume starts the session, as an offline reader does, and checks that a claim finding
+# both free logs no wait.
+code_grep '^private def claimWaitMs : Nat := [1-9][0-9]*$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "the startup claim must wait a positive, fixed time"
+flat_has "$daemon_code" 'if [(]← monotonicMs[)] ≥ deadline then return false let live ← unixConnect sockPath if live ≥ 0 then close live[.]toUInt64[.]toUInt32 return false' \
+  || fail "the startup claim must stop at its deadline and when a live daemon answers"
+retrying="$(code_grep '(^|[^[:alnum:]_])with(Session)?Lock(Retrying|Held)([^[:alnum:]_]|$)' 'Linger/*' \
+  | awk -F: '$1 != "Linger/Session/WorldCode/Paths.lean" { print $1 }')"
+[ "$retrying" = 'Linger/Session/WorldCode/Daemon.lean' ] \
+  || fail "only the daemon's startup claim may retry a held lock: ${retrying:-no retrying claim}"
+for tie in \
+  'finally close listenFd unbindNotify notifyPath notifyFd try IO[.]FS[.]removeFile sockPath catch _ => pure [(][)][[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
+  'finally let rt ← latest[.]get for c in rt[.]conns do close c[.]fd let outcome ← stopProgram rt let rt ← settleRecord rt try record[.]save [(]rt[.]final[.]getD [(][.]ended outcome[)][)]' \
+  'let previous ← record[.]load let previousFinal ← try record[.]loadFinal catch err => report' \
+  'let putFinalBack : IO Unit := do try record[.]restoreFinal previousFinal catch err => report' \
+  'let putBack : IO Unit := do try record[.]restore previous finally putFinalBack record[.]restoreFinal none try record[.]save [(][.]running none[)] catch err => putFinalBack throw err let spawned ← try trySpawnPty' \
+  'catch err => putBack throw err if let [.]error reported := spawned then'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "daemon resource cleanup escaped its ownership lifetime: $tie"
+done
+# A program that ends by itself leaves the name its final screen (`step_final_screen`): the daemon
+# performs `.finalScreen` at once, before the effects after it tell anyone how the program ended,
+# saving the state the step left, which the driver passes it, not `rt.st`, which the driver sets
+# only once every effect of the step is performed. Every daemon a command begins, and every one
+# that adopts an upgraded image, keeps the command's final screen. The attach suite captures
+# sessions as their programs end and after a kill.
+flat_has "$daemon_code" '[|] [.]finalScreen => do try rt[.]saveFinal st catch err =>' \
+  || fail "the daemon no longer saves the stepped state as the final screen when the step asks"
+[ "$(code_count 'saveFinal := record[.]saveFinal' Linger/Session/WorldCode/Daemon.lean)" -eq 2 ] \
+  || fail "a daemon serves without the final screen of its record file"
+# A live session has left no final screen, so a daemon that takes over an upgraded session removes
+# one under its ID, which an older linger that began the session left.
+flat_has "$daemon_code" 'try record[.]restoreFinal none catch err => report s!"linger: removing an earlier session.s final screen failed: [{]err[}]" let listenFd := UInt32[.]ofNat w[.]listenFd' \
+  || fail "a daemon that takes over an upgraded session keeps an earlier session's final screen"
+tie='private def recordFile [(]name : String[)] : Daemon[.]RecordFile := [{] load := Record[.]load name, save := Record[.]save name, restore := Record[.]restore name, loadFinal := Resume[.]readFinal name, saveFinal := Resume[.]saveFinal name, restoreFinal := Resume[.]restoreFinal name [}]'
+flat_has "$cli_code" "$tie" \
+  || fail "a daemon's record file does not keep the name's final screen: $tie"
+# A kill of a saved session discards its final screen with its checkpoint, so a capture then
+# finds no session.
+# What a program that ended by itself as a kill came left is discarded once the name is free, so
+# what a kill leaves does not depend on which came first; and a rename that takes a name removes
+# the final screen an ended session left there, as a start does. The attach suite kills a session
+# whose daemon took the kill as its program ended, and renames a session over an ended one's name.
+for tie in \
+  'private def dropSaved [(]name : String[)] : IO Bool := do let final ← Resume[.]dropFinal name if ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath name[)] then Resume[.]dropCkpt name return true return final' \
+  'discard <[|] discardSaved s[.]id return found' \
+  'let placed ← place if placed then discard <[|] Resume[.]dropFinal free return placed'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "a kill or a rename no longer discards the name's final screen: $tie"
+done
+# A name's end record and a session's checkpoint, a daemon's or an imported one, are replaced
+# whole and durably (`Os.Shell.replaceFile`): a temporary sibling made private, written and
+# flushed, renamed over the file, and the directory flushed, the protocol the world claims
+# `Record.Kept` (`formats_round_trip`, `answers_true`) and `Disk.Durable`
+# (`crash_costs_last_save`) take the file system to honor. The agent suite reads records after their sessions end, the resume suite reads both
+# after a daemon killed while it saves, and the interop suite reads an imported checkpoint.
+record_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Record.lean)"
+for tie in \
+  'def save [(]name : String[)] [(]record : Linger[.]Session[.]Record[)] : IO Unit := do Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]recordPath name[)] [(]ByteArray[.]mk [(]Linger[.]Session[.]store[.]writeRecord record[)][.]toArray[)]' \
+  '[|] some bytes => Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk bytes[.]toArray[)]'; do
+  flat_has "$record_code" "$tie" \
+    || fail "an end record is written other than whole and durably, through Os.Shell.replaceFile: $tie"
+done
+# A command reads a name's end record as `answers_true` states it, through the store's
+# `readRecord`.
+flat_has "$cli_code" 'return [.]recorded [(]Linger[.]Session[.]store[.]readRecord [(]← IO[.]ofExcept loaded[)][)]' \
+  || fail "a command reads a name's end record otherwise than through the store's readRecord (answers_true)"
+os_shell_code="$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode.lean)"
+flat_has "$os_shell_code" 'def replaceFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] : IO Unit := do let tmp := path [+][+] "[.]tmp" writeFile mode tmp bytes let _ ← fsyncPath tmp IO[.]FS[.]rename tmp path let dir := [(][(]System[.]FilePath[.]mk path[)][.]parent[.]map [(]·[.]toString[)][)][.]getD "" let _ ← fsyncPath [(]if dir[.]isEmpty then "[.]" else dir[)] [(]directory := true[)]' \
+  || fail "Os.Shell.replaceFile no longer gives its temporary file its mode before a byte goes in and flushes it before its rename and the directory after it"
+# Each writer of the os package gives what it makes exactly the mode it is passed (`user_alone`):
+# a file is opened by `writeFile`'s binding, which makes it with the mode and then sets it before a
+# byte goes in, and written through that one descriptor, a directory by `makeDir`'s, which makes it
+# with the mode and then sets it, and a lock file and a daemon's log by bindings that do the same.
+for tie in \
+  'def writeFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] [(]fresh : Bool := false[)] : IO Unit := do checkCString "writeFile path" path let fd ← Boundary[.]openFile path mode fresh try writeAll fd bytes finally close fd' \
+  'def makeDir [(]mode : UInt32[)] [(]path : String[)] : IO Bool := do checkCString "makeDir path" path Boundary[.]makeDir path mode' \
+  'unless ← System[.]FilePath[.]isDir above do unless ← makeDir mode above do unless ← System[.]FilePath[.]isDir above do throw [(]IO[.]userError s!"makeDirs: [{]above[}] is not a directory"[)] IO[.]Prim[.]setAccessRights path mode' \
+  'def createFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] : IO Bool := do let tmp := s!"[{]path[}][.][{]← IO[.]Process[.]getPID[}]-[{]← IO[.]rand 0 0xFFFFFFFF[}][.]new" writeFile mode tmp bytes [(]fresh := true[)]' \
+  'let fd ← Boundary[.]flock path mode' \
+  'Boundary[.]spawnDetached prog args logPath logMode'; do
+  flat_has "$os_shell_code" "$tie" \
+    || fail "an os writer makes a file or a directory other than with exactly the mode it is passed: $tie"
+done
+[ "$(code_count 'IO[.]FS[.]rename' 'Linger/Session/WorldCode/*')" -eq 0 ] \
+  || fail "a session file is renamed into place outside Os.Shell.replaceFile, which flushes it"
+# `capture` of a saved session takes the steps of `Capture.plan` (`bounded`) in the phases
+# `Capture.phases` cuts them into, each locked one inside one `withSessionLock`, which hold the
+# locks where `Capture.work` reads them held: it loads and renders holding both locks and writes
+# once it has let them go. It reads the checkpoint, or else the final screen a program that ended by
+# itself left (`step_final_screen`), and renders what `Capture.shows` decides of what it read
+# (`resume_restores`), deciding nothing itself. A daemon that went before it answered, or a name
+# held, as an ending daemon holds it, is looked at again for `Wait.heldNameMs`, and then the capture
+# could not find out, as `wait` could not; a daemon that lost the conversation and still answers
+# `info` is asked once more, and a second loss is its answer, so no live daemon renders a reply it
+# cuts for every look. The robust suite resumes a session while a capture of it waits on a pipe
+# nobody reads, and the attach suite captures sessions as their programs end and a daemon that cuts
+# every capture.
+for tie in \
+  'private def runHolding [(]s : Names[.]Ref[)] [(]plan : List Linger[.]App[.]Capture[.]Step[)] [(]run : Linger[.]App[.]Capture[.]Step → IO Unit[)] : IO Unit := do for phase in Linger[.]App[.]client[.]phases plan do match phase with [|] [.]locked inside => Paths[.]withSessionLock s[.]id [(]inside[.]forM run[)] [|] [.]unlocked step => run step' \
+  'try runHolding s Linger[.]App[.]client[.]capture fun step => do entered[.]set true match step with [|] [.]load => match ← Resume[.]readCkpt s[.]id with [|] some bytes => files[.]set [(]some bytes, none[)] [|] none => files[.]set [(]none, ← Resume[.]readFinal s[.]id[)] [|] [.]render =>' \
+  '[|] [.]write => match ← shown[.]get with [|] [.]session bytes => sink [(]ByteArray[.]mk bytes[.]toArray[)] found[.]set [.]done [|] [.]refusal said why => say env why found[.]set said [|] [.]acquire [|] [.]release => pure [(][)] catch err => if ← entered[.]get then throw err return [.]held err[.]toString return [.]read [(]← found[.]get[)]' \
+  'private def answers [(]id : String[)] : IO Bool := do match ← queryInfo id [(]some [(][(]← monotonicMs[)] [+] Client[.]replySilenceMs[.]toNatClampNeg[)][)] [(]retainUnavailable := false[)] with [|] some [(][.]ok _[)] => return true [|] _ => return false' \
+  'match ← Client[.]oneShot s[.]id m sink with [|] some [(][.]lost why[)] => if ← answers s[.]id then if cut then say env' \
+  'cut := true offline := false [|] some [.]silent => silent := true [|] some [(][.]exited _[)] =>' \
+  '[|] some result => let found ← requestStatus env s[.]name result return [{] found, shown := [.]bytes [(]← out[.]get[)] [}] [|] none => pure [(][)] if offline then out[.]set ByteArray[.]empty match ← readOffline env s render sink with [|] [.]read found => return [{] found, shown := [.]bytes [(]← out[.]get[)] [}] [|] [.]held why => if silent then say env' \
+  'let now ← monotonicMs let first := heldSince[.]getD now if first [+] Linger[.]App[.]client[.]heldNameMs ≤ now then say env' \
+  'return [{] found := [.]unknown, shown := [.]bytes ByteArray[.]empty [}] heldSince := some first discard <[|] nap [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] 20' \
+  'if mode == [.]readOnly then match ← Client[.]connect s[.]id with [|] some fd => attachSpoken env s fd mode [|] none => match ← visitOffline env s true with' \
+  'let [(]steps, record, file[)] ← Paths[.]withSessionLock s[.]id do let record ← [(]Record[.]load s[.]id[)][.]toBaseIO let steps := Linger[.]App[.]client[.]visit readOnly record[.]toOption[.]join if steps == [[][.]resume[]] then return [(]steps, record, none[)] return [(]steps, record, ← Resume[.]readCkpt s[.]id[)]' \
+  'Paths[.]withSessionLock s[.]id do if [(]← Resume[.]readCkpt s[.]id[)][.]map [(]·[.]data[)] == some shown[.]data then Resume[.]dropCkpt s[.]id'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "offline reading or listing bypassed ownership: $tie"
+done
+tie='let record ← try listed[.]withSessionLock [(]some <[$]> [(]Record[.]loadListed listed[)][.]toBaseIO[)] catch _ => pure none'
+flat_has "$inventory_code" "$tie" \
+  || fail "offline reading or listing bypassed ownership: $tie"
+# What a capture of a saved session shows is `Capture.shows`'s to decide (`resume_restores`): the
+# render step hands it the bytes the load step read, renders the terminal it names and says why
+# there is none as it says, and the attach and agent suites capture ended sessions.
+tie='[|] [.]render => let [(]saved, final[)] ← files[.]get match Linger[.]App[.]client[.]shows saved final with [|] [.]screen vt => shown[.]set [(][.]session [(]render vt[)][)] [|] [.]missing => shown[.]set [(][.]refusal [.]missing [(]← refusalText s [.]notFound[)][)] [|] [.]damaged [.]checkpoint => shown[.]set [(][.]refusal [.]refused [(]← refusalText s [.]notDone[)][)] [|] [.]damaged [.]finalScreen => shown[.]set [(][.]refusal [.]refused s!"session'
+flat_has "$cli_code" "$tie" \
+  || fail "an offline capture shows other than what Linger.App.client.shows decides of what it read: $tie"
+# Saved viewing consumes the bounded, faithful replay cursor. The original
+# snapshot survives every resize, and the immutable load precedes terminal IO.
+# Linger.Session.Suites.Watch observes input discard, lock release, exact replay and handback.
+for tie in \
+  'let mut lastSize : Option [(]UInt32 × UInt32[)] := none while true do let size ← winsizeGet stdinFd if lastSize != some size then let cols := if size[.]1 == 0 then snapshot[.]colCount else size[.]1[.]toNat let rows := if size[.]2 == 0 then snapshot[.]rowCount else size[.]2[.]toNat' \
+  'let view := if snapshot[.]colCount == cols && snapshot[.]rowCount == rows then snapshot else snapshot[.]resize cols rows let mut repaint := Terminal[.]Replay[.]start view repeat match Terminal[.]Replay[.]next 65536 repaint with [|] none => break [|] some [(]bytes, next[)] => if !bytes[.]isEmpty then writeAll stdoutFd [(]ByteArray[.]mk bytes[.]toArray[)] repaint := next' \
+  'let title := Linger[.]Display[.]listing[.]compose name view[.]windowTitle [(]String[.]singleton [(]Linger[.]Display[.]status[.]icon status[.]state[)][)] Terminal[.]Title[.]maxChars writeAll stdoutFd [(]ByteArray[.]mk [(]Terminal[.]Title[.]update view title[)][.]toArray[)]' \
+  'if [(]splitDetach bytes true[)][.]2 then return [.]detached return [.]detached finally try writeAll stdoutFd [(]ByteArray[.]mk Terminal[.]Render[.]leaveAnsi[.]toArray[)] finally termRestore stdinFd saved'; do
+  flat_has "$client_code" "$tie" \
+    || fail "saved viewer bypassed bounded replay, snapshot preservation or terminal ownership: $tie"
+done
+printf '%s\n' "$import_code" | CG_RE='(^|[[:space:]])if row[.]lookup "state" == some "resumable" then let some id[[:space:]]*← Names[.]resolve name [|] throw [(]IO[.]userError s!"could not read checkpoint for session: [{]name[}]"[)] Paths[.]withSessionLock id do let some saved := [(]← Resume[.]readCkpt id[)][.]bind Linger[.]Session[.]store[.]load [|] throw' awk "$CODE_AWK" >/dev/null \
+  || fail "exporter must establish offline ownership before reading saved state"
+
+# `onMsg_resizePty_agrees` connects every emitted pty size to the resulting
+# emulator's effective dimensions. IO is outside the theorem: keep the effect
+# interpreter forwarding those exact dimensions, in order.
+code_grep '^[[:space:]]+[|] [.]resizePty cols rows =>' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "review the pty effect interpreter against onMsg_resizePty_agrees"
+code_grep '^[[:space:]]+winsizeSet rt[.]ptyFd cols rows$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "the pty interpreter no longer forwards the proved dimensions in order"
+
+# The elapsed-time theorems use Nat. Keep the actual monotonic source and the
+# daemon tick on that representation; narrowing here is invisible to the proofs.
+code_grep '^def monotonicMs : IO Nat := IO[.]monoMsNow$' 'packages/os/Os/WorldCode.lean' > /dev/null \
+  || fail "the monotonic clock no longer forwards Lean's Nat clock directly"
+code_grep '^[[:space:]]+let now ← monotonicMs$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "the daemon tick no longer reads the monotonic clock"
+code_grep "^[[:space:]]+rt ← pump rt' [(]events [+][+] [[][.]tick now[]][)]$" 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "the daemon no longer forwards the monotonic value to the proved tick"
+
+# The daemon boots from the session machine's `bootVt`, the term the resume theorems quantify
+# over: `resume_restores` (Challenge.lean, part 7) states the resume over `Session.impl`'s `bootVt`.
+code_grep '^[[:space:]]+let vt0 := Session[.]impl[.]bootVt [(]restore[.]map [(]·[.]1[)][)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "Daemon.serve no longer boots from Session.impl.bootVt, which resume_restores covers"
+
+# Read-only attachment's client-side guards. Read-only
+# is enforced DAEMON-side: the attach carries the mode, `onMsg .attach` records it
+# whatever the size, and `onMsg .input`/`onMsg .resize` then drop a watcher's
+# keystrokes and never let it size the session (`onMsg_input_readonly`). So these
+# two `!readOnly` call sites are defence in depth and a pty test CANNOT see them —
+# remove either and not one observable byte changes. That makes a grep the only
+# honest oracle, the same species as SHIM_CAP above; faking it as a pty assertion
+# would be decoration. `Linger/Session/Suites/Watch.lean` covers guard A (the mode
+# the attach carries), which IS observable.
+code_grep 'if size != lastSize && !readOnly' 'Linger/Session/WorldCode/Client.lean' > /dev/null \
+  || fail "Client.attach lost its read-only resize guard (a watcher would fight the user's size)"
+code_grep 'if !out.isEmpty && !readOnly' 'Linger/Session/WorldCode/Client.lean' > /dev/null \
+  || fail "Client.attach lost its read-only input guard (a watcher would forward keystrokes)"
+code_grep '^[[:space:]]+let mode : Linger[.]Session[.]Mode := if readOnly then [.]readOnly else [.]writable$' 'Linger/Session/WorldCode/Client.lean' > /dev/null \
+  && code_grep '^[[:space:]]+sendMsg fd [(][.]attach mode cols rows[)]$' 'Linger/Session/WorldCode/Client.lean' > /dev/null \
+  || fail "Client.attach no longer sends the mode its caller asked for (the wire's only read-only bit)"
+# The detach key follows Env.detachEnabled: always in a read-only view, whose saved
+# form passes that value, true, directly (detachEnabled_readOnly), and for writable
+# attach only while LINGER_NO_DETACH_KEY is unset. Linger.Session.Suites.Watch and Linger.Session.Suites.Attach observe both.
+flat_has "$client_code" 'let detachEnabled := Linger[.]Os[.]Env[.]detachEnabled readOnly [(]← IO[.]getEnv "LINGER_NO_DETACH_KEY"[)]' \
+  || fail "attach bypasses Env.detachEnabled, which keeps the detach key in read-only views"
+code_grep '^[[:space:]]+let [(]out, detach[)] := splitDetach bs detachEnabled$' Linger/Session/WorldCode/Client.lean >/dev/null \
+  || fail "attach no longer splits input with its detach policy"
+
+# The checkpoint decoder must not grow its forge back.
+# `Linger/Session/CoreCode/Checkpoint.lean` keeps a PERMANENT `import all Terminal.Vt`: `wVt` reads
+# 17 sealed fields, and dropping the import would force `Vt.ofDecoded` to be public — a
+# second public door admitting any `Good` state, for every module forever, which is a
+# wider hole than the one it replaces. The trade is that this one file retains the raw
+# constructor, so "the decoder validates instead of forging" is a source-tree property,
+# and a source-tree property cannot be a theorem. Same species of oracle as SHIM_CAP
+# above, with the same limitation: evadeable by deliberately writing something new (a
+# 20-field anonymous constructor), not by reverting the fix.
+# Positive: the decoder goes through the smart constructor. Negative: no `Vt` field is
+# assigned anywhere in the file. `cols`/`rows`/`grid`/`bot`/`tabs` have no defaults, so a
+# fresh literal must name all five; `pstate`/`u8need`/`u8acc` catch a `{ v with … }`.
+# This pair is where the backtick rule was first learned: this file's docstrings have to
+# be able to QUOTE the forge they describe, and a gate nobody can write about is a gate
+# someone deletes. `code_grep` now owns that, for every gate — the leading-backtick class
+# and the TRAILING SPACE below are what is left of the local fix, kept because they still
+# bite on an UNPAIRED backtick, which `code_grep` deliberately treats as code.
+# Break-verified both ways: a real forge at the decoder's old position, and the call
+# deleted with the docstrings left in place.
+code_grep '(^|[^`[:alnum:]_.])Vt[.]ofDecoded ' 'Linger/Session/CoreCode/Checkpoint.lean' > /dev/null \
+  || fail "Linger/Session/CoreCode/Checkpoint.lean no longer decodes through Vt.ofDecoded (a corrupt checkpoint could carry a zero column count)"
+FORGE='(^|[^`[:alnum:]_])(cols|rows|grid|bot|tabs|pstate|u8need|u8acc) *:='
+! code_grep "$FORGE" 'Linger/Session/CoreCode/Checkpoint.lean' \
+  || fail "a Vt field is assigned in Linger/Session/CoreCode/Checkpoint.lean — the decoder forge is back; go through Vt.ofDecoded, which validates"
+
+# Extensional reader theorems cannot distinguish reject-before-expansion from
+# expand-then-reject. The latter passed every semantic check, and
+# generated C confirmed that it allocated first. Pin these short guarded bodies
+# and rVtB's prefix through its first row read, for the byte-array readers the
+# runtime decodes with (`loadBytes_eq` is extensional); the list readers are private
+# and only proofs and fixtures run them. Ignore layout, but inventory every region
+# so a missing declaration or terminator cannot pass.
+awk '
+  BEGIN {
+    want["rListB"] = "let(n,j)←rNatBbiifmaxCount.all(funlimit=>n≤limit)thenrListAuxBrnbjelsenone"
+    want["rRLEB"] = "let(groups,j)←rListB(rPairBrNatBr)bilettotal:=groups.foldl(funng=>n+g.1)0ifmaxLength.all(funlimit=>total≤limit)thensome(expandB(Array.emptyWithCapacitytotal)groups,j)elsenone"
+    want["rVtB"] = "let(cols,i)←rNatBbilet(rows,i)←rNatBbiifcols!=clampDimcols||rows!=clampDimrowsthennoneelsedolet(grid,i)←rListB(funbytesj=>rRowBbytesj(somecols))bi(somerows)"
+  }
+  /^def (rListB|rRLEB|rVtB) / {
+    split($0, fields, " "); name = fields[2]
+    seen[name]++; body = ""; collecting = 0
+  }
+  name != "" {
+    line = $0
+    if (!collecting) {
+      if (!sub(/^.*(:= do|:= fun l => do|:= fun b i => do)/, "", line)) next
+      collecting = 1
+    }
+    gsub(/[[:space:]]/, "", line)
+    body = body line
+    if ((name ~ /^rVt/ && index(line, "let(grid,") > 0) ||
+        (name !~ /^rVt/ && line == "none")) {
+      if (body != want[name]) {
+        print "  " name ": checkpoint rejection must precede counted decoding or expansion"
+        bad = 1
+      }
+      checked[name]++; name = ""
+    }
+  }
+  END {
+    for (region in want)
+      if (seen[region] != 1 || checked[region] != 1) {
+        print "  missing or repeated checkpoint guard region: " region
+        bad = 1
+      }
+    exit bad
+  }' Linger/Session/CoreCode/Checkpoint.lean >&2 || fail "checkpoint allocation guard changed"
+# The six bounds the byte-array readers forward.
+for bound in \
+  'rRLEB rCellB b i maxLength' \
+  'let [(]rows, j[)] ← rListB rRowB b j maxRows' \
+  'let [(]rows, j[)] ← rListB [(]fun bytes j => rRowB bytes j maxCols[)] bytes j maxRows' \
+  'let [(]tabs, i[)] ← rListB rBoolB b i [(]some cols[)]' \
+  'let [(]sb, i[)] ← rRingB b i [(]some sbCap[)]' \
+  'let [(]altGrid, i[)] ← rAltB b i [(]some cols[)] [(]some rows[)] [(]version == 1[)]'; do
+  code_grep "^[[:space:]]+$bound\$" 'Linger/Session/CoreCode/Checkpoint.lean' > /dev/null \
+    || fail "a byte-array checkpoint reader stopped forwarding its bound: $bound"
+done
+# The checkpoint hooks are `IO`, so no theorem sees them use the proved codec: write the
+# session's snapshot, its terminal and record fields, read through the observer the headline
+# theorems name, the session machine's `snapshot`, through the store's `save` (`saveBytes_eq`),
+# replacing the file whole and durably, and hand the file's bytes to `Recovery.decide`, which
+# decodes them with `loadBytes` (`resume_restores`).
+resume_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Resume.lean)"
+for tie in \
+  'let snap := Session[.]impl[.]snapshot st let ck : Ckpt Terminal[.]Vt[.]Vt := [{] snap with cwd := if known[.]isEmpty then snap[.]cwd else known [}] let bytes := Linger[.]Session[.]store[.]save ck Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path bytes' \
+  'if ![(]← System[.]FilePath[.]pathExists path[)] then return none try return some [(]← IO[.]FS[.]readBinFile path[)]' \
+  'def saveFinal [(]name : String[)] [(]st : State[)] : IO Unit := do Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]finalPath name[)] [(]Linger[.]Session[.]store[.]save [(]Session[.]impl[.]snapshot st[)][)]'; do
+  flat_has "$resume_code" "$tie" \
+    || fail "checkpoint hooks bypassed the proved codec: $tie"
+done

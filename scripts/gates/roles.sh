@@ -1,0 +1,136 @@
+# Headline theorems. The challenge library reads Challenge.lean: its statement step holds each
+# headline to a kill marked `@[kills headline]`, and to a witness marked `@[witness headline]` when
+# a hypothesis is about a hole, and writes comparator.json, and `./lake comparator` checks that
+# Theorems.Solution proves the same statements. What the library does not see is outside linger,
+# which it trusts: so a statement's meaning rests on no package's code either, as a spec module
+# imports, from anywhere, only spec modules, a CoreSpec or WorldSpec one, `ExactJSON.Value`, the
+# values and classes ExactJSON's own challenge states its laws over, or `ExactJSONRPC.Spec`, the
+# JSON-RPC envelope and `respond` its JSON-RPC's challenge states its laws over, and none of them
+# all of one.
+spec_imports_bad="$(module_imports 'Linger/*/CoreSpec*.lean' 'Linger/*/WorldSpec*.lean' \
+| awk -F: "$IMPORT_AWK"'
+  function role(mod,    n, i, part) {
+    n = split(mod, part, ".")
+    for (i = 1; i <= n; i++) if (part[i] ~ /^(CoreSpec|CoreCode|WorldSpec|WorldCode)$/) return part[i]
+    return "" }
+  { mod = import_mod($3); r = role(mod)
+    if ($3 ~ /import[[:space:]]+all[[:space:]]/ \
+        || (r != "CoreSpec" && r != "WorldSpec" && mod != "ExactJSON.Value" \
+          && mod != "ExactJSONRPC.Spec"))
+      print "  " $0 }')"
+[ -z "$spec_imports_bad" ] || {
+  printf '%s\n' "$spec_imports_bad" >&2
+  fail "a spec module imports code: it may import only CoreSpec and WorldSpec modules, ExactJSON.Value and ExactJSONRPC.Spec"; }
+# The roles' rules, which the challenge library no longer reads from a module's name: a CoreSpec
+# module imports only CoreSpec modules, a WorldSpec module only CoreSpec and WorldSpec ones and a
+# CoreCode module only CoreSpec and CoreCode ones, linger's or a package's, and pure code, CoreSpec
+# and CoreCode, names no IO, initializer or `dbg` tracing. ExactJSON, whose modules have no role,
+# is pure code: a CoreSpec module may import its values and classes, `ExactJSON.Value`, and its
+# JSON-RPC's envelope, `ExactJSONRPC.Spec`, and a CoreCode module any of its modules.
+role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/WorldSpec*.lean' \
+| awk -F: "$IMPORT_AWK"'
+  function role(name, sep,    n, i, part) {
+    n = split(name, part, sep)
+    for (i = 1; i <= n; i++) {
+      p = part[i]; sub(/[.]lean$/, "", p)
+      if (p ~ /^(CoreSpec|CoreCode|WorldSpec|WorldCode)$/) return p }
+    return "" }
+  { own = role($1, "/"); mod = import_mod($3); r = role(mod, ".")
+    if (mod == "ExactJSON.Value" || mod == "ExactJSONRPC.Spec") r = "CoreSpec"
+    else if (mod ~ /^ExactJSON(RPC)?([.]|$)/) r = "CoreCode"
+    if (own == "CoreSpec" && r != "CoreSpec" \
+        || own == "WorldSpec" && r != "CoreSpec" && r != "WorldSpec" \
+        || own == "CoreCode" && r != "CoreSpec" && r != "CoreCode")
+      print "  " $1 ": " $3 }')"
+[ -z "$role_imports_bad" ] || {
+  printf '%s\n' "$role_imports_bad" >&2
+  fail "a module imports outside its role: CoreSpec imports CoreSpec, WorldSpec also WorldSpec, CoreCode also CoreCode"; }
+# An initializer is a command, so `initialize` counts where a command starts, after its attributes
+# and modifiers: a constructor named for JSON-RPC's `initialize`, as `Serve.Method`'s, is none.
+! code_grep '(^|[^[:alnum:]_."])(IO|BaseIO|EIO|dbg_trace|dbgTrace|dbgTraceIfShared)([^[:alnum:]_"]|$)|^[[:space:]]*(@[[][^]]*[]][[:space:]]*)*((private|public|protected|noncomputable|unsafe)[[:space:]]+)*(builtin_)?initialize([^[:alnum:]_"]|$)' \
+    '*/CoreSpec*.lean' '*/CoreCode*.lean' \
+  || fail "pure code names IO, an initializer or dbg tracing: effects are data there, executed in WorldCode"
+[ "$(library_decl Challenge)" = "lean_lib Challenge where leanOptions := #[⟨\`warn.sorry, false⟩] " ] \
+  || fail "the Challenge library may silence only its sorry warnings: $(library_decl Challenge)"
+! grep -qE '^@[[]default_target[]][[:space:]]+lean_lib Challenge' lakefile.lean \
+  || fail "the Challenge library proves nothing; keep it out of the default targets"
+
+# Pure route proofs do not observe terminal IO or inspect `main`'s call sites, so these ties
+# keep its dispatch on the proved route; Linger.App.Suites.Manager,
+# Linger.Import.Suites.Recipes and Linger.Import.Suites.Interop exercise it in subprocesses.
+# Every route gives an answer, which `main` binds as one `Linger.Os.Answer`, so each executor
+# returns one, and the process exits only with that answer's code (`code_documented`), but for
+# an answer a signal stopped, which ends the process by that signal, once its executor has handed
+# the terminal back, as a program that does not catch the signal ends (`Os.Shell.raiseSignal`),
+# and exits with the code only if the signal does not end it.
+# Fold layout whitespace for `main`'s small dispatch. Reuse the backtick-aware
+# matcher below, so quoted prose cannot stand in for these call sites.
+entry_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Main.lean)"
+for tie in \
+  'def main [(]args : List String[)] : IO UInt32 := do let answer : Linger[.]Os[.]Answer ← try match Linger[.]App[.]cli[.]route args with' \
+  '[|] [.]selector readOnly => Linger[.]Selector[.]Shell[.]run [(]← IO[.]appPath[)][.]toString Linger[.]Session[.]Shell[.]Names[.]nameOf readOnly' \
+  '[|] [.]session argv => Linger[.]App[.]Shell[.]main source Linger[.]App[.]Serve[.]Shell[.]run Linger[.]App[.]Serve[.]Shell[.]table argv' \
+  'catch e => IO[.]eprintln s!"linger: [{]e[}]" pure [.]notDone if let [.]stopped signal := answer then try Os[.]Shell[.]raiseSignal signal catch _ => pure [(][)] return Linger[.]App[.]cli[.]code answer'; do
+  flat_has "$entry_code" "$tie" \
+    || fail "entry point bypassed its proved route or fixed IO boundary: $tie"
+done
+[ "$(code_count '(^|[^[:alnum:]_.])return([^[:alnum:]_]|$)' Linger/App/WorldCode/Main.lean)" -eq 1 ] \
+  || fail "Linger/App/WorldCode/Main.lean returns other than through its one exit, the code of its route's answer"
+
+# Every exit is an answer: `main` exits with the code of the answer its route gives (above), and
+# the executors it routes to answer in `Linger.Os.Answer`, the selector as the session commands
+# do. So in the command shells a function that yields a process status,
+# one declared to return an answer, or a `UInt32` or `UInt8` as `main` and `IO.Process.exit` take,
+# returns no literal number; `IO.Process.exit` takes only an answer's code; and a daemon reports
+# why a program did not start with an answer's code, which its command exits with. Other numbers
+# in the shells, as durations, sizes and descriptors, are no status and pass.
+# shellcheck disable=SC2016  # $0 below is awk's record; single quotes are the point
+STATUS_AWK='
+# The type after the last top-level colon of a declaration header, up to its top-level ":=",
+# which sets `assigned`; brackets and braces nest as parentheses do.
+function result(header,    n, i, c, depth, colon) {
+  n = length(header); depth = 0; colon = 0; assigned = 0
+  for (i = 1; i <= n; i++) {
+    c = substr(header, i, 1)
+    if (c == "(" || c == "[" || c == "{") depth++
+    else if (c == ")" || c == "]" || c == "}") depth--
+    else if (depth == 0 && c == ":") {
+      if (substr(header, i + 1, 1) == "=") { assigned = 1; return substr(header, colon + 1, i - colon - 1) }
+      colon = i } }
+  return colon ? substr(header, colon + 1) : "" }
+function settle(type) {
+  gsub(/[[:space:]]+/, " ", type); sub(/^ /, "", type); sub(/ $/, "", type)
+  yields = type ~ /^(IO|BaseIO) (Answer|Os[.]Answer|Linger[.]Os[.]Answer|UInt32|UInt8)$/; open = 0 }
+FNR == 1 { open = 0; yields = 0; header = "" }
+# A command in column 0 ends the declaration before it, and a definition begins one, whose header
+# runs to its top-level ":=" or its first match alternative. Other lines in column 0, as those
+# of a doc comment or a string literal, continue what they are in.
+/^([/]-|@[[]|#|((private|protected|public|noncomputable|partial|unsafe|meta)[[:space:]]+)*(def|abbrev|instance|theorem|lemma|opaque|axiom|example|structure|inductive|class|section)([[:space:]]|$)|(namespace|end|mutual)([[:space:]]|$)|(open|variable)[[:space:]])/ {
+  open = 0; yields = 0; header = ""
+  if ($0 ~ /^(@[[][^]]*[]][[:space:]]*)*((private|protected|public|noncomputable|partial|unsafe)[[:space:]]+)*(def|abbrev|instance)([[:space:]]|$)/)
+    open = 1 }
+open && header != "" && /^[[:space:]]*[|]/ { settle(result(header)) }
+open { header = header " " $0; type = result(header); if (assigned) settle(type) }
+yields { print FILENAME ":" FNR }'
+shell_paths="$(git ls-files -- 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')"
+[ -n "$shell_paths" ] || fail "no command shells found"
+# shellcheck disable=SC2086  # one tracked path per word
+status_lines="$(awk "$STATUS_AWK" $shell_paths /dev/null)"
+# The reader must find what `main` and the executor below the command line yield.
+for entry in 'Linger/App/WorldCode/Main.lean:^def main ' 'Linger/Selector/WorldCode.lean:^def run '; do
+  entry_line="$(grep -n "${entry#*:}" "${entry%%:*}" | cut -d: -f1)"
+  printf '%s\n' "$status_lines" | grep -qx "${entry%%:*}:${entry_line:-none}" \
+    || fail "the reader of the shell headers no longer finds the process status that ${entry%%:*} yields"
+done
+status_bad="$(
+  { printf '%s\n' "$status_lines" '#literals'
+    code_grep '(^|[^[:alnum:]_.])(return|pure)[[:space:]]+[(]*-?[0-9]' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' || true; } \
+  | awk -F: '!literals { if ($0 == "#literals") literals = 1; else yields[$0] = 1; next }
+      ($1 ":" $2) in yields { print "  " $0 }'
+  code_grep '(^|[^[:alnum:]_.])IO[.]Process[.]exit([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  | awk '{ rest = substr($0, index($0, "IO.Process.exit") + 15)
+      if (rest !~ /[.]code([^[:alnum:]_]|$)/ || rest ~ /^[[:space:](]*-?[0-9]/) print "  " $0 }'
+  code_grep '[.]failed[[:space:]]+[(]*-?[0-9]' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' | sed 's/^/  /')"
+[ -z "$status_bad" ] || {
+  printf '%s\n' "$status_bad" >&2
+  fail "a literal exit status in a command shell: answer with a Linger.Os.Answer and exit with its code"; }
