@@ -60,7 +60,10 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     commandMs (10 s).
 #   packages/os, Os/WorldCode: `nap` and `pause`, the only sleeps; a full write's wait for its
 #     descriptor to take more (`writeAll`), with no deadline, on its reader, as a blocking
-#     write's; Os/WorldCode/Command: a stopped command's output, every 5 ms for its grace period.
+#     write's; a tool's end and then its outputs', every 5 ms for at most its patience
+#     (`Tool.patienceMs`, 10 s), and the reap of one still running then, which it kills, every
+#     5 ms for at most 1 s; Os/WorldCode/Command: a stopped command's output, every 5 ms for its
+#     grace period.
 #   Selector/WorldCode: the picker, every 50 ms while it is open, for keys, the escape deadline and
 #     a listing each second.
 #   Session/WorldCode/Client: a one-shot reply, until replySilenceMs (10 s) of silence; a saved view
@@ -116,6 +119,9 @@ packages/os/Os/WorldCode.lean: let _ ← poll #[fd] #[POLLOUT] (-1)
 packages/os/Os/WorldCode.lean: def nap (deadline step : Nat) : IO Bool := do
 packages/os/Os/WorldCode.lean: IO.sleep ms.toUInt32
 packages/os/Os/WorldCode.lean: def pause (ms : Nat) : IO Unit := IO.sleep ms.toUInt32
+packages/os/Os/WorldCode.lean: unless ← nap deadline 5 do
+packages/os/Os/WorldCode.lean: unless ← nap reaped 5 do
+packages/os/Os/WorldCode.lean: unless ← nap deadline 5 do
 packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 5 do'
 [ "$timers" = "$expected_timers" ] \
   || fail "the program's timers changed; name each here with its bound, or wait on an event instead:

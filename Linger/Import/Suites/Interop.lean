@@ -50,6 +50,9 @@ private structure Fixture where
   /-- What the check found where it asserted otherwise, in the order found, which its `FAIL` line
   says (`Fixture.holds`). -/
   notes : IO.Ref (List String)
+  /-- Whether this host measured what the check claims: a check whose claim rests on what the host
+  lacks (`Os.Shell.lacks`) clears it, and then says SKIP where it holds (`expectMeasured`). -/
+  measured : IO.Ref Bool
 
 /-- Whether `cond` holds; when it does not, `what`, what the check found instead, goes to its
 `FAIL` line. -/
@@ -860,12 +863,22 @@ private def nativeRoundtrip (f : Fixture) : IO Bool := do
 
 private def resumableCwd (f : Fixture) : IO Bool := do
   let name := "resumed.name"
-  f.start name (f.root / "home")
+  let home := f.root / "home"
+  f.start name home
   let changed := f.root / "saved cwd"
   IO.FS.createDirAll changed
   let (code, _, _) ← f.cli #["send", name, s!"cd '{changed}'\n"]
   unless code == 0 && (← f.cwdIs name changed) do
     throw (IO.userError "live fixture cwd did not change")
+  -- without `/proc` a checkpoint keeps the directory its session started in
+  -- (`Os.Lack.directory`), which the check then finds in place of the changed one, and says SKIP
+  let kept ←
+    if (← Os.Shell.lacks).contains .directory then
+      do
+        f.measured.set false
+        pure home
+    else
+      pure changed
   let some shellPid ← f.pid name | throw (IO.userError "fixture shell pid is missing")
   let (psCode, parent, _) ←
     process { cmd := "ps", args := #["-o", "ppid=", "-p", toString shellPid] }
@@ -884,16 +897,16 @@ private def resumableCwd (f : Fixture) : IO Bool := do
   let checkpoint := System.FilePath.mk f.env.dir / s!"{name}.ckpt"
   unless
     ←
-      await s!"the checkpoint of {name} to hold {changed}"
+      await s!"the checkpoint of {name} to hold {kept}"
           (do
             let some bytes ← readBytes checkpoint | return false
-            return (loadBytes bytes).any (·.cwd == changed.toString)) do
-    throw (IO.userError "last detach did not checkpoint the changed cwd")
+            return (loadBytes bytes).any (·.cwd == kept.toString)) do
+    throw (IO.userError s!"last detach did not checkpoint the cwd {kept}")
   try
     Os.Shell.kill daemon.toUInt32 9
     unless ← await s!"the fixture daemon {daemon} to end" (hasEnded daemon.toUInt32) do
       throw (IO.userError "fixture daemon did not stop")
-    return (← f.exportFields "resumable" [(name, changed.toString)]) && (← f.pid name).isNone
+    return (← f.exportFields "resumable" [(name, kept.toString)]) && (← f.pid name).isNone
   finally
     if ← Os.Shell.alive shellPid then
       Os.Shell.kill shellPid 9
@@ -1359,9 +1372,11 @@ private def check (root : System.FilePath) (bin : String) (index : Nat) (label :
   let owned ← IO.mkRef []
   let saveDirs ← IO.mkRef []
   let notes ← IO.mkRef []
+  let measured ← IO.mkRef true
   let tmuxEnv ← tmuxFixtureEnv root
   let f : Fixture :=
-    { root, env := { bin, dir := (root / "state").toString }, owned, tmuxEnv, saveDirs, notes }
+    { root, env := { bin, dir := (root / "state").toString }, owned, tmuxEnv, saveDirs, notes,
+      measured }
   let (ok, thrown) ←
     try
       pure (← body f, none)
@@ -1382,7 +1397,8 @@ private def check (root : System.FilePath) (bin : String) (index : Nat) (label :
       clean := clean && gone
     catch _ =>
       clean := false
-  expect (ok && clean) (if clean then detail else detail ++ " (fixture cleanup failed)")
+  expectMeasured (← measured.get) (ok && clean)
+      (if clean then detail else detail ++ " (fixture cleanup failed)")
 
 /-- Exercise a selected build from an isolated probe runner. -/
 def runWith (binary : String) : IO UInt32 := do

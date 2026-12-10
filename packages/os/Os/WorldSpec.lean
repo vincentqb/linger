@@ -120,9 +120,6 @@ private opaque signalSession (sid sig : UInt32) (valid : 0 < sid ∧ sid ≤ 0x7
 @[extern "linger_kill_group"]
 private opaque killGroup (pgid sig : UInt32) (valid : 1 < pgid ∧ pgid ≤ 0x7FFFFFFF) : IO Bool
 
-@[extern "linger_getcwd_of"]
-private opaque getcwdOf (pid : UInt32) : IO String
-
 @[extern "linger_tcgetpgrp"]
 private opaque tcgetpgrp (fd : UInt32) : IO Int64
 
@@ -134,9 +131,6 @@ private opaque dgramBind (path : @& String) : IO UInt32
 
 @[extern "linger_dgram_send"]
 private opaque dgramSend (path : @& String) (bytes : @& ByteArray) : IO Int64
-
-@[extern "linger_cmdline_of"]
-private opaque cmdlineOf (pid : UInt32) (valid : 0 < pid ∧ pid ≤ 0x7FFFFFFF) : IO ByteArray
 
 @[extern "linger_read_link"]
 private opaque readLink (path : @& String) : IO String

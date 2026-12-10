@@ -265,3 +265,18 @@ flat_has "$daemon_code" 'let chunk ← child[.]stdout[.]read [(]Linger[.]Session
   || fail "a probe of the binary an upgrade names is read other than through the capped gather, Upgrade.gather"
 ! code_grep '(^|[^[:alnum:]_])read(Bin)?ToEnd([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon.lean' \
   || fail "the daemon reads a stream whole: read a probe's answer through the capped gather, Upgrade.gather"
+
+# A daemon runs no tool (`Os.Lack`): `Tool.run` runs one, and `getcwdOf` runs lsof where there is
+# no /proc, so among linger's program modules only the export (`Linger/Import/WorldCode.lean`),
+# which the command line runs, asks `getcwdOf`, and none runs a tool itself; a daemon reads a
+# process's words and directory with `cmdlineOf` and `dirOf`, which read /proc and run nothing.
+tool_bad="$(code_grep '(^|[^[:alnum:]_])(getcwdOf|Tool[.]run)([^[:alnum:]_]|$)' 'Linger/*.lean' \
+    'packages/*.lean' ':!packages/os/Os/WorldCode.lean' ':!Linger/Import/WorldCode.lean' \
+    ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
+    ':!Linger/*/WorldCode/Checks.lean' || true)"
+[ -z "$tool_bad" ] || {
+  printf '%s\n' "$tool_bad" >&2
+  fail "a module a daemon may run asks a tool (Tool.run, getcwdOf); only the export may, Linger/Import/WorldCode.lean"; }
+[ "$(code_count '(^|[^[:alnum:]_])(getcwdOf|Tool[.]run)([^[:alnum:]_]|$)' Linger/Import/WorldCode.lean)" -eq 1 ] \
+  && code_grep '^[[:space:]]+Os[.]Shell[.]getcwdOf pid[.]toUInt32$' Linger/Import/WorldCode.lean > /dev/null \
+  || fail "the export asks getcwdOf for a live session's directory once, and runs no tool itself"

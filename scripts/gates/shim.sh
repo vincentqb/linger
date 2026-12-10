@@ -40,7 +40,11 @@
 # that what linger keeps its sessions in is its user's alone at every instant, whatever the umask
 # (`user_alone`); Lean core makes a file or a directory only with the mode the umask leaves of
 # 0666 or 0777, open to everyone the umask lets in until a later chmod by path.
-SHIM_CAP=38
+# 36: a process's words and directory give way to what linger reads itself, the files of Linux's
+# /proc: its words by `IO.FS`, its directory by readlink(2), which `listening` binds and which never
+# cuts a path short. macOS has no /proc: there a command asks `/usr/sbin/lsof` for a directory, and
+# a daemon, which runs no tool, tells neither, and says so once (`Os.Lack`).
+SHIM_CAP=36
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

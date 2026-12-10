@@ -240,8 +240,9 @@ new terminal, with words a shell would split or quote, moves to a directory of i
 the directory it sees there, while it is its terminal's foreground, and is reported with its pid,
 its words and that directory; then an interactive shell in a new terminal runs a `sleep`, a job of
 its own, in another directory it moves to, and the foreground reported is that `sleep`, with its
-words and that directory. It runs on macOS too, where `sysctl` and `libproc` answer, but no macOS
-host has run it yet. -/
+words and that directory. On a host without `/proc`, as macOS, every report is `none`, which
+nothing falsifies the claim with: there the check finds the started program's report `none`, which
+no macOS host has run yet. -/
 @[tests Pty.Foreground]
 public def checkPtyForeground : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -254,6 +255,11 @@ public def checkPtyForeground : IO Unit := do
       try
         await "the started shell to say where it is" (System.FilePath.pathExists out)
         let seen := ((← IO.FS.readFile out).splitOn "\n").headD ""
+        unless ← procfs do
+          if let some report← foreground master then
+            refute
+                s!"a host without /proc reported a started program's foreground: {reprStr report}"
+          return
         let (group, argv, cwd) ← reports master ["sleep", "60"] "a started program's"
         unless group == pid && argv == ["sleep", "60"] && cwd == seen do
           refute

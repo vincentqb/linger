@@ -6,6 +6,7 @@ import Os.CoreCode.Wait
 import Os.CoreCode.Write
 import Os.CoreCode.Lock
 import Os.CoreCode.Listen
+public import Os.CoreCode.Lack
 public import Std.Async.Signal
 import Std.Async.System
 
@@ -18,7 +19,10 @@ under its own name, so this module is the program's only route to `packages/os/c
 wrappers check what the C side cannot represent and state the binding's contract. A few operations
 are thin wrappers over Lean core's own primitives rather than our shim — `getpid`, `chmod`,
 `monotonicMs`, `realtimeS`, `stdinIsTty`, `gethostname`, `linkNew`, `environNames` and `getuid` —
-so the shim is smaller for them.
+so the shim is smaller for them. A process's words and directory are read from Linux's `/proc` in
+Lean (`cmdlineOf`, and `dirOf` through `readLink`); on a host without it, the command line asks a
+tool for a process's directory (`Tool.run`, `getcwdOf`), and a daemon, which runs no tool, tells
+neither (`Os.Lack`).
 
 Strings passed to the shim are checked for NUL before conversion to C strings.
 Rejecting an unrepresentable value prevents a path or argument from silently
@@ -635,9 +639,22 @@ def chmod (path : @& String) (mode : UInt32) : IO Unit := IO.Prim.setAccessRight
 /-- Our own pid. Lean core wraps `getpid(2)` (`lean_io_process_get_pid`). -/
 def getpid : IO UInt32 := IO.Process.getPID
 
-/-- Where pid's cwd currently points (`/proc/<pid>/cwd` on Linux, libproc on macOS);
-"" if unreadable, including a path too long to read whole. -/
-def getcwdOf (pid : UInt32) : IO String := Boundary.getcwdOf pid
+/-- Whether this host has Linux's `/proc`, once this process has looked. -/
+private initialize procProbe : IO.Ref (Option Bool) ←
+  IO.mkRef none
+
+/-- Whether this host has Linux's `/proc`, which a process's words and directory are read from:
+whether `/proc/self` is a directory, looked at once a process. -/
+def procfs : IO Bool := do
+  if let some known← procProbe.get then
+    return known
+  let found ← System.FilePath.isDir "/proc/self"
+  procProbe.set (some found)
+  return found
+
+/-- What this host does not let a session's daemon tell (`Os.Lack.of`): both lacks without
+`/proc`, none with it. -/
+def lacks : IO (List Os.Lack) := return Os.Lack.of (← procfs)
 
 /-- The account's home directory, as the account database has it, `""` when it has none. It
 reads no environment variable. -/
@@ -659,31 +676,6 @@ def echoOf (fd : UInt32) : IO (Option Bool) := do
   let flag ← Boundary.ttyEcho fd
   return if flag < 0 then none else some (flag == 1)
 
-/-- The words `pid` runs with, as the process holds them (`/proc/<pid>/cmdline` on Linux,
-sysctl's `KERN_PROCARGS2` on macOS, untested there), at most 4096 bytes of them: `[]` when they
-cannot be read, as for a process that has ended. A word that is no UTF-8 shows its bytes as
-U+FFFD. -/
-def cmdlineOf (pid : UInt32) : IO (List String) := do
-  let ⟨valid⟩ ← checkPid "cmdlineOf" pid
-  let bytes ← Boundary.cmdlineOf pid valid
-  let words :=
-    (bytes.toList.splitOn 0).map fun word =>
-      (String.fromUTF8? (ByteArray.mk word.toArray)).getD
-        (String.ofList (word.map fun b => if b < 0x80 then Char.ofNat b.toNat else '\uFFFD'))
-  -- every word ends with NUL, so the split leaves an empty last piece
-  return if words.getLast? == some "" then words.dropLast else words
-
-/-- What the operating system reports of the foreground of the terminal open on `fd`, a pty
-master: the leader of its foreground process group, that process's words and its directory, as
-`foregroundGroup`, `cmdlineOf` and `getcwdOf` read them; `none` when the terminal has no
-foreground group or its leader has ended, so that neither its words nor its directory can be
-read. -/
-def foreground (fd : UInt32) : IO (Option (UInt32 × List String × String)) := do
-  let some group ← foregroundGroup fd | return none
-  let words ← cmdlineOf group
-  let dir ← getcwdOf group
-  return if words.isEmpty && dir.isEmpty then none else some (group, words, dir)
-
 /-- What the symbolic link at `path` names, as readlink(2) reads it: `none` when no link is there,
 as for a descriptor's link under `/proc` once the descriptor has closed, or when what it names is
 4096 bytes long or more, which no socket's link is. Other failures throw. -/
@@ -691,6 +683,62 @@ def readLink (path : String) : IO (Option String) := do
   checkCString "readLink path" path
   let target ← Boundary.readLink path
   return if target.isEmpty then none else some target
+
+/-- At most `cap` bytes of what `handle` reads before its end. -/
+private def readUpTo (handle : IO.FS.Handle) (cap : Nat) : IO ByteArray := do
+  let mut bytes := ByteArray.empty
+  while bytes.size < cap do
+    let chunk ← handle.read (cap - bytes.size).toUSize
+    if chunk.isEmpty then
+      break
+    bytes := bytes ++ chunk
+  return bytes
+
+/-- The words `pid` runs with, as `/proc/<pid>/cmdline` holds them, at most its first 4096 bytes,
+read by this process itself: `[]` when they cannot be read, as for a process that has ended, and
+on a host without `/proc` (`Os.Lack.words`). A word that is no UTF-8 shows its bytes as U+FFFD, and
+one the 4096 bytes cut short shows the part they hold. -/
+def cmdlineOf (pid : UInt32) : IO (List String) := do
+  discard <| checkPid "cmdlineOf" pid
+  unless ← procfs do
+    return []
+  let bytes ←
+    try
+      IO.FS.withFile s!"/proc/{pid}/cmdline" .read (readUpTo · 4096)
+    catch _ =>
+      pure ByteArray.empty
+  let words :=
+    (bytes.toList.splitOn 0).map fun word =>
+      (String.fromUTF8? (ByteArray.mk word.toArray)).getD
+        (String.ofList (word.map fun b => if b < 0x80 then Char.ofNat b.toNat else '\uFFFD'))
+  -- every word ends with NUL, so the split leaves an empty last piece
+  return if words.getLast? == some "" then words.dropLast else words
+
+/-- The directory the process `pid` is in, read by this process itself, which runs nothing for it:
+what `/proc/<pid>/cwd` names, whole, since readlink(2) of `/proc` fails rather than cut a path
+short (ENAMETOOLONG); `""` when it cannot be read, as for a process that has ended or one this
+user may not trace, and on a host without `/proc` (`Os.Lack.directory`). -/
+def dirOf (pid : UInt32) : IO String := do
+  discard <| checkPid "dirOf" pid
+  unless ← procfs do
+    return ""
+  try
+    return (← readLink s!"/proc/{pid}/cwd").getD ""
+  catch _ =>
+    return ""
+
+/-- What the operating system reports of the foreground of the terminal open on `fd`, a pty
+master: the leader of its foreground process group, that process's words and its directory, as
+`foregroundGroup`, `cmdlineOf` and `dirOf` read them; `none` when the terminal has no foreground
+group or its leader has ended, so that neither its words nor its directory can be read, and on a
+host without `/proc`, which this process reads neither from (`Os.Lack.words`). -/
+def foreground (fd : UInt32) : IO (Option (UInt32 × List String × String)) := do
+  unless ← procfs do
+    return none
+  let some group ← foregroundGroup fd | return none
+  let words ← cmdlineOf group
+  let dir ← dirOf group
+  return if words.isEmpty && dir.isEmpty then none else some (group, words, dir)
 
 /-- A file of `/proc`, read whole, the bytes of none when it is not there. -/
 private def procFile (path : String) : IO ByteArray := do
@@ -777,6 +825,106 @@ def nap (deadline step : Nat) : IO Bool := do
 /-- Sleep `ms` between the looks of a wait with no deadline. Only the waits named at its uses
 take it (`scripts/gates.sh`), each on something that ends without waiting itself. -/
 def pause (ms : Nat) : IO Unit := IO.sleep ms.toUInt32
+
+/-- How long a tool linger runs (`Tool.run`) may take before linger takes it to hang: 10 s, as
+long as an upgrade lets the image it probes take to answer. A slow host makes a tool slower and
+leaves its answer as it was. -/
+def Tool.patienceMs : Nat := 10000
+
+/-- How much of each of a tool's outputs linger keeps: 64 KiB. -/
+def Tool.cap : Nat := 64 * 1024
+
+/-- What a tool gave that ended within its patience (`Tool.run`). -/
+structure Tool.Ran where
+  /-- Its exit status, 128 + N when signal N ended it. -/
+  status : UInt32
+  /-- What it wrote to its standard output, at most `Tool.cap` bytes of it. -/
+  out : ByteArray
+  /-- What it wrote to its standard error, at most `Tool.cap` bytes of it. -/
+  err : ByteArray
+
+/-- Read `handle` to its end, keeping at most `cap` bytes of it: past them it reads on and keeps
+nothing more, so that the tool never waits on a full pipe. -/
+private def Tool.drain (handle : IO.FS.Handle) (cap : Nat) : IO ByteArray := do
+  let mut kept := ByteArray.empty
+  while true do
+    let chunk ← handle.read 4096
+    if chunk.isEmpty then
+      break
+    if kept.size < cap then
+      kept := kept ++ chunk.extract 0 (cap - kept.size)
+  return kept
+
+/-- Run the tool at the absolute path `exe` with `args`, in `/`, with this process's environment
+as `env` changes it, its standard input `/dev/null` and both outputs on pipes, in this process's
+group and session: what it gave, once it has ended and both its outputs have closed within
+`patienceMs`. A tool still running then is killed (SIGKILL) while it is unreaped, so the kill
+reaches no other process, and reaped, so that nothing it was asked happens after linger gave it
+up, and the call gives `none`, as it does when its outputs stay open past the deadline; a tool
+that SIGKILL leaves running for a second more, as one stuck in the kernel, is left to a task that
+reaps it. -/
+def Tool.run (exe : String) (args : Array String) (env : Array (String × Option String) := #[])
+    (patienceMs : Nat := Tool.patienceMs) : IO (Option Tool.Ran) := do
+  unless exe.startsWith "/" do
+    throw (IO.userError s!"Tool.run: {exe} is not an absolute path")
+  checkCommand "Tool.run" exe args
+  let child ←
+    IO.Process.spawn
+        { cmd := exe, args, cwd := some (System.FilePath.mk "/"), env, stdin := .null,
+          stdout := .piped, stderr := .piped }
+  let out ← IO.asTask (Tool.drain child.stdout Tool.cap) Task.Priority.dedicated
+  let err ← IO.asTask (Tool.drain child.stderr Tool.cap) Task.Priority.dedicated
+  let deadline := (← monotonicMs) + patienceMs
+  let mut exited ← child.tryWait
+  while exited.isNone do
+    unless ← nap deadline 5 do
+      break
+    exited ← child.tryWait
+  let some status := exited |
+    do
+      try
+        child.kill
+      catch _ =>
+        pure ()
+      let reaped := (← monotonicMs) + 1000
+      let mut gone := (← child.tryWait).isSome
+      while !gone do
+        unless ← nap reaped 5 do
+          break
+        gone := (← child.tryWait).isSome
+      unless gone do
+        discard <| IO.asTask child.wait Task.Priority.dedicated
+      return none
+  while !((← IO.hasFinished out) && (← IO.hasFinished err)) do
+    unless ← nap deadline 5 do
+      return none
+  let some out := (← IO.wait out).toOption | return none
+  let some err := (← IO.wait err).toOption | return none
+  return some { status, out, err }
+
+/-- The directory the process `pid` is in, as a command tells it: `dirOf`'s on a host with
+`/proc`; on one without, as macOS, what `/usr/sbin/lsof` reports of the process's `cwd`, when it
+answers within `Tool.patienceMs` and what it reports is a directory's absolute path shorter than
+1023 bytes, since libproc, which lsof reads there, cuts a longer path short. `""` when neither
+tells it, as for a process that has ended or one of another user's. lsof prints a name it cannot
+print whole escaped, as one with a byte the locale does not print, which then names no
+directory. A daemon never asks it, since a daemon runs no tool (`scripts/gates.sh`). -/
+def getcwdOf (pid : UInt32) : IO String := do
+  discard <| checkPid "getcwdOf" pid
+  if ← procfs then
+    return ← dirOf pid
+  let ran ←
+    try
+      Tool.run "/usr/sbin/lsof" #["-b", "-w", "-a", "-p", toString pid, "-d", "cwd", "-Fn"]
+    catch _ =>
+      pure none
+  let some ran := ran | return ""
+  let lines := ((String.fromUTF8? ran.out).getD "").splitOn "\n"
+  let named : Option String := lines.findSome? fun line => (line.dropPrefix? "n").map (·.toString)
+  let some name := named | return ""
+  unless name.startsWith "/" && name.utf8ByteSize < 1023 && (← System.FilePath.isDir name) do
+    return ""
+  return name
 
 /-- Signals a process catches instead of letting them end it at once, so that it cleans up first,
 as a client hands its terminal back, and then ends as the signal ends a program that does not

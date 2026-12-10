@@ -59,27 +59,40 @@ def present (e : Env) : IO Unit :=
         (nrc == 0 && !has row "fixing" && row != "" &&
           (← e.field "renamed-now" "description").isNone)
         s!"a rename ends an older record's description: {row}"
+    -- without `/proc` no row shows a program or its directory (`Os.Lack.words`): those checks
+    -- say SKIP, and the porcelain then carries neither
+    let measured := !(← Os.Shell.lacks).contains .words
     let _ ← e.typeIn "sleeper" #["cd", shellQuote dir, "&&", "sleep", "100"]
     let busy ←
-      await "the row of sleeper to show sleep 100 and its directory" do
-          let row ← rowOf e "sleeper"
-          return has row "sleep 100" && has row dir
-    expect busy
-        s!"a session running sleep 100 shows sleep 100 and its directory: {← rowOf e "sleeper"}"
-    expect
-        ((← e.field "sleeper" "fgdir") == some dir &&
-          (← e.field "sleeper" "fg") == some "sleep 100")
+      if measured then
+        await "the row of sleeper to show sleep 100 and its directory" do
+            let row ← rowOf e "sleeper"
+            return has row "sleep 100" && has row dir
+      else
+        pure false
+    let sleeper ← rowOf e "sleeper"
+    expectMeasured measured (sleeper != "" && (!measured || busy))
+        s!"a session running sleep 100 shows sleep 100 and its directory: {sleeper}"
+    let fg ← e.field "sleeper" "fg"
+    let fgdir ← e.field "sleeper" "fgdir"
+    expectMeasured measured
+        (if measured then fgdir == some dir && fg == some "sleep 100"
+        else fg.isNone && fgdir.isNone)
         "porcelain carries the foreground program and its directory"
     let client ← e.spawn #["attach", "prompt"]
     let _ ← await "prompt to run its program" (return (← e.info "prompt" "pid").isSome)
     client.bye
     let _ ← e.cli #["send", "prompt", s!"cd {shellQuote dir}\n"]
     let atPrompt ←
-      await "the row of prompt to show its directory and not its shell" do
-          let row ← rowOf e "prompt"
-          return has row dir && !has row "/bin/sh"
-    expect atPrompt
-        s!"a shell at its prompt shows its directory but not its shell: {← rowOf e "prompt"}"
+      if measured then
+        await "the row of prompt to show its directory and not its shell" do
+            let row ← rowOf e "prompt"
+            return has row dir && !has row "/bin/sh"
+      else
+        pure false
+    let prompt ← rowOf e "prompt"
+    expectMeasured measured (prompt != "" && (!measured || atPrompt))
+        s!"a shell at its prompt shows its directory but not its shell: {prompt}"
     e.killAll #["renamed-now", "sleeper", "prompt"]
 
 /-- Whether a program's terminal echoes, as the program last set it, is a machine field of its
@@ -100,7 +113,9 @@ def echoes (e : Env) : IO Unit :=
           (return (← e.info "hushed" "echo") == some "false")
     expect (on && off) "the porcelain says whether the program's terminal echoes, as it set it"
     let row ← rowOf e "hushed"
-    expect (has row "sleep 100" && !has row "echo" && !has row "false")
+    -- without `/proc` the row shows no program (`Os.Lack.words`), and still not the echo
+    let measured := !(← Os.Shell.lacks).contains .words
+    expect (row != "" && (!measured || has row "sleep 100") && !has row "echo" && !has row "false")
         s!"no human row shows whether a terminal echoes: {row}"
     e.killAll #["hushed"]
 
@@ -124,15 +139,22 @@ def aligned (e : Env) : IO Unit :=
         e.typeIn name
             #["printf", s!"'\\033]2;{caption}\\007'", "&&", "cd", shellQuote dir, "&&", "sleep",
               "100"]
+    -- without `/proc` no row shows a program (`Os.Lack.words`): the captions still align, and the
+    -- check says SKIP
+    let measured := !(← Os.Shell.lacks).contains .words
     let ready ←
-      await "the rows of a and longer-name to show sleep 100" do
-          return has (← rowOf e "a") "sleep 100" && has (← rowOf e "longer-name") "sleep 100"
+      if measured then
+        await "the rows of a and longer-name to show sleep 100" do
+            return has (← rowOf e "a") "sleep 100" && has (← rowOf e "longer-name") "sleep 100"
+      else
+        await "the rows of a and longer-name to show their captions" do
+            return has (← rowOf e "a") "漢字" && has (← rowOf e "longer-name") "abcdefgh"
     let short ← rowOf e "a"
     let long ← rowOf e "longer-name"
-    expect
-        (ready && (columnOf short "sleep 100").isSome &&
-          columnOf short "sleep 100" == columnOf long "sleep 100" &&
-          columnOf short "漢字" == columnOf long "abcdefgh")
+    let programs :=
+      (columnOf short "sleep 100").isSome && columnOf short "sleep 100" == columnOf long "sleep 100"
+    expectMeasured measured
+        (ready && (!measured || programs) && columnOf short "漢字" == columnOf long "abcdefgh")
         s!"each field starts at one display column in every row: {short} / {long}"
     e.killAll #["a", "longer-name"]
 
@@ -151,11 +173,19 @@ def columns (e : Env) : IO Unit := do
   let _ ← e.cli #["start", "b-printed", "sh", "-c", "seq 100; exec sleep 100"]
   let _ ← e.cli #["start", "c-rang", "sh", "-c", "printf '\\033]9;4;3;\\007\\a'; exec sleep 100"]
   let _ ← e.cli #["start", "d-ended", "sh", "-c", "seq 100; exit 3"]
+  -- without `/proc` no record names a program (`Os.Lack.words`), so a-alt has settled once its
+  -- record says that it is on the alternate screen, which it enters before it runs `sleep 100`
+  let measured := !(← Os.Shell.lacks).contains .words
   let settled ←
     await "c-rang to ask, b-printed to read unread, a-alt to run sleep 100 and d-ended to end" do
+        let quiet ←
+          if measured then
+            pure ((← e.field "a-alt" "fg") == some "sleep 100")
+          else
+            pure ((← e.field "a-alt" "alt") == some (toString true))
         return (← e.status "c-rang") == ⟨.asked, .working⟩ &&
             (← e.status "b-printed") == ⟨.unread, .idle⟩ &&
-            (← e.field "a-alt" "fg") == some "sleep 100" &&
+            quiet &&
             (← e.state "d-ended") == .exitedBad
   let rows ← e.rows ["c-rang", "b-printed", "a-alt", "d-ended"]
   let rowOf := fun name => (rows.find? fun row => rowName row == name).getD ""

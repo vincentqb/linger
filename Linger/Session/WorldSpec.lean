@@ -55,8 +55,9 @@ words and directory; `seen master` is the same leader as it sees itself, the wor
 and the directory it is in. A report that names a process other than the foreground group's
 leader, or other words or another directory than that process sees, falsifies it. Of a terminal
 with no foreground group, or whose group's leader has ended, the report is `none`, and the claim
-says nothing. On Linux `/proc` answers; on macOS `sysctl` and `libproc` do, which no macOS host
-has checked yet. -/
+says nothing. Linux's `/proc` answers, which linger reads itself; a host without it, as macOS,
+answers nothing linger reads without running a tool, which a daemon never does, so there every
+report is `none` (`Os.Lack.words`). -/
 @[expose, reducible]
 def Pty.Foreground (reported seen : UInt32 → Option Foreground) : Prop :=
   ∀ master fg, reported master = some fg → seen master = some fg

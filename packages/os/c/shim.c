@@ -36,9 +36,7 @@
 #include <termios.h>
 #include <unistd.h>
 #ifdef __APPLE__
-#include <libproc.h>   /* PROC_PIDVNODEPATHINFO: the /proc-less cwd read */
-#include <sys/stat.h>  /* stat: check that path against the cwd vnode */
-#include <sys/sysctl.h>  /* KERN_PROCARGS2: the /proc-less command line read */
+#include <libproc.h>   /* proc_listallpids and PROC_PIDLISTFDS: the /proc-less reads of processes */
 #include <netinet/in.h>  /* IPPROTO_UDP: the /proc-less read of what a process is bound to */
 #else
 #include <dirent.h>       /* the /proc listing of linger_signal_session */
@@ -1335,52 +1333,6 @@ LEAN_EXPORT lean_obj_res linger_signal_session(uint32_t sid, uint32_t sig) {
 /* getpid, chmod, both clocks, hostname, stdin tty detection, and the
  * full-write loop are Lean/core; see packages/os/Os/WorldCode.lean. */
 
-/* linger_getcwd_of : UInt32 -> IO String
- * Where the session's shell currently sits, for checkpointing. Falls back
- * to "" when unreadable, and the caller then keeps the recorded start_dir.
- *
- * /proc/<pid>/cwd on Linux; macOS has no /proc, so there it is libproc's
- * PROC_PIDVNODEPATHINFO, which reports the same thing for a process of
- * our own uid (the session shell is our child). Returning "" on macOS
- * instead was silently wrong rather than broken: the resumed shell landed
- * in start_dir, so a reboot-resume reopened where the session was created
- * rather than where the user had cd'd to. libproc gives the resolved
- * vnode path (/private/tmp for /tmp) -- the point is the directory, and
- * the caller stores whatever string chdir will accept. A cwd longer than
- * MAXPATHLEN comes back cut short instead of failing, so the path is kept
- * only when it stats to the cwd vnode libproc reported beside it. */
-LEAN_EXPORT lean_obj_res linger_getcwd_of(uint32_t pid) {
-#ifdef __APPLE__
-    struct proc_vnodepathinfo vpi;
-    struct stat st;
-    int n = proc_pidinfo((int)pid, PROC_PIDVNODEPATHINFO, 0, &vpi, sizeof vpi);
-    if (n < (int)sizeof vpi) return lean_io_result_mk_ok(lean_mk_string(""));
-    vpi.pvi_cdir.vip_path[sizeof vpi.pvi_cdir.vip_path - 1] = '\0';
-    if (stat(vpi.pvi_cdir.vip_path, &st) != 0
-        || (uint32_t)st.st_dev != vpi.pvi_cdir.vip_vi.vi_stat.vst_dev
-        || (uint64_t)st.st_ino != vpi.pvi_cdir.vip_vi.vi_stat.vst_ino)
-        return lean_io_result_mk_ok(lean_mk_string(""));
-    return lean_io_result_mk_ok(lean_mk_string(vpi.pvi_cdir.vip_path));
-#else
-    /* No truncation branch, and the mechanism is the kernel's, not readlink's:
-     * readlink(2) does NOT signal a short buffer — it truncates and returns the byte
-     * count. What protects us is that the kernel builds this link's target with
-     * d_path into a PATH_MAX buffer and fails the whole call with ENAMETOOLONG when
-     * the cwd does not fit, measured at exactly 4096 bytes and at ~4500. Asking for
-     * sizeof buf - 1 (4095) then means a target that arrives at all arrives whole.
-     * So `n < 0 -> ""` covers the over-long class. THIS IS WHY buf IS PATH_MAX: shrink
-     * it and readlink starts truncating silently, with no error to notice.
-     * lingertest's testDeepCwd pins the behaviour — a usable directory or nothing,
-     * never a path naming somewhere else. */
-    char link[64], buf[4096];
-    snprintf(link, sizeof link, "/proc/%u/cwd", pid);
-    ssize_t n = readlink(link, buf, sizeof buf - 1);
-    if (n < 0) n = 0;
-    buf[n] = '\0';
-    return lean_io_result_mk_ok(lean_mk_string(buf));
-#endif
-}
-
 /* linger_tcgetpgrp : UInt32 -> IO Int64
  * The foreground process group of the terminal open on fd, the session's pty
  * master: tcgetpgrp(3), which reports the group of the terminal's foreground
@@ -1399,58 +1351,6 @@ LEAN_EXPORT lean_obj_res linger_tty_echo(uint32_t fd) {
     struct termios t;
     int64_t r = tcgetattr((int)fd, &t) < 0 ? -(int64_t)errno : ((t.c_lflag & ECHO) ? 1 : 0);
     return lean_io_result_mk_ok(lean_box_uint64((uint64_t)r));
-}
-
-/* linger_cmdline_of : UInt32 -> IO ByteArray
- * The words pid runs with, each ended by NUL, as the process holds them,
- * at most CMDLINE_MAX bytes; empty when unreadable, as for a process that
- * has ended. /proc/<pid>/cmdline on Linux. macOS has no /proc: there it is
- * sysctl's KERN_PROCARGS2, argc then the executable's path, NUL padding and
- * the words, read for a process of our own uid. That path is untested here:
- * no macOS host runs the suites. */
-#define CMDLINE_MAX 4096
-LEAN_EXPORT lean_obj_res linger_cmdline_of(uint32_t pid) {
-    char buf[CMDLINE_MAX];
-    size_t n = 0;
-#ifdef __APPLE__
-    int mib[3] = { CTL_KERN, KERN_PROCARGS2, (int)pid };
-    size_t size = 0;
-    if (sysctl(mib, 3, NULL, &size, NULL, 0) == 0 && size > sizeof(int)) {
-        char *all = malloc(size);
-        if (all && sysctl(mib, 3, all, &size, NULL, 0) == 0 && size > sizeof(int)) {
-            int argc;
-            memcpy(&argc, all, sizeof argc);
-            size_t i = sizeof argc;
-            while (i < size && all[i] != '\0') i++;   /* the executable's path */
-            while (i < size && all[i] == '\0') i++;   /* its padding */
-            size_t start = i;
-            for (int w = 0; w < argc && i < size; w++) {
-                while (i < size && all[i] != '\0') i++;
-                if (i < size) i++;
-            }
-            n = i - start;
-            if (n > sizeof buf) n = sizeof buf;
-            memcpy(buf, all + start, n);
-        }
-        free(all);
-    }
-#else
-    char path[64];
-    snprintf(path, sizeof path, "/proc/%u/cmdline", pid);
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        while (n < sizeof buf) {
-            ssize_t r = read(fd, buf + n, sizeof buf - n);
-            if (r < 0 && errno == EINTR) continue;
-            if (r <= 0) break;
-            n += (size_t)r;
-        }
-        close(fd);
-    }
-#endif
-    lean_object *arr = lean_alloc_sarray(1, n, n);
-    memcpy(lean_sarray_cptr(arr), buf, n);
-    return lean_io_result_mk_ok(arr);
 }
 
 /* linger_read_link : @& String -> IO String

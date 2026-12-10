@@ -198,22 +198,86 @@ def testWinsize : IO Unit := do
   -- stty prints "rows cols"
   check "pty spawned with requested winsize" ((String.fromUTF8! out).contains "43 121")
 
-/-- The foreground binding reports a pty's foreground leader, its words and its directory; a
-pty whose program ended has none, and `cmdlineOf` rejects a selector. -/
+/-- The foreground binding reports a pty's foreground leader, its words and its directory, and
+nothing on a host without `/proc` (`Os.Lack.words`); a pty whose program ended has none, and
+`cmdlineOf` rejects a selector. -/
 def testForeground : IO Unit := do
+  let measured ← procfs
   let (pid, master) ← spawnPty 80 24 "/" "sleep" #["30"] #[]
   let deadline := (← monotonicMs) + hangMs
   let mut report ← foreground master
-  while (report.map (·.2.1)) != some ["sleep", "30"] && (← monotonicMs) < deadline do
+  while measured && (report.map (·.2.1)) != some ["sleep", "30"] && (← monotonicMs) < deadline do
     IO.sleep 20
     report ← foreground master
   kill pid 9
   let _ ← reap pid
-  check "foreground reports a pty's program, its words and its directory"
-      (report == some (pid, ["sleep", "30"], "/"))
+  if measured then
+    check "foreground reports a pty's program, its words and its directory"
+        (report == some (pid, ["sleep", "30"], "/"))
+  else
+    check "foreground reports nothing on a host without /proc" report.isNone
   check "foreground of a pty whose program ended is none" ((← foreground master).isNone)
   Os.Shell.close master
   check "cmdlineOf rejects pid 0" (← throws (cmdlineOf 0))
+
+/-- A process's words are read up to their first 4096 bytes, the word those bytes cut short as far
+as they hold it: of a shell whose words take 5033 bytes, those of the first 4096. On a host without
+`/proc` none are read (`Os.Lack.words`). -/
+def testWords : IO Unit := do
+  let measured ← procfs
+  let long := String.ofList (List.replicate 1000 'w')
+  let args := #["-c", "read line", "sh"] ++ (List.range 5).toArray.map (s!"{·}{long}")
+  let joined := String.intercalate "\x00" ("/bin/sh" :: args.toList)
+  let expected := (joined.take 4096).toString.splitOn "\x00"
+  let (pid, master) ← spawnPty 80 24 "/" "/bin/sh" args #[]
+  let deadline := (← monotonicMs) + hangMs
+  -- until its exec, the child runs with this process's words
+  let mut seen ← cmdlineOf pid
+  while measured && seen.head? != some "/bin/sh" && (← monotonicMs) < deadline do
+    IO.sleep 20
+    seen ← cmdlineOf pid
+  kill pid 9
+  let _ ← reap pid
+  Os.Shell.close master
+  if measured then
+    check "a process's words are read up to their first 4096 bytes" (seen == expected)
+  else
+    check "a host without /proc reads no process's words" seen.isEmpty
+
+/-- A directory this user may not read reads as none, not as an error: the directory of pid 1,
+unless this user is root or the real owner of pid 1, who may read it. -/
+def testUnreadableDir : IO Unit := do
+  let uid ← getuid
+  let owner ←
+    try
+      let status ← IO.FS.readFile "/proc/1/status"
+      pure ((status.splitOn "\n").any (·.startsWith s!"Uid:\t{uid}\t"))
+    catch _ =>
+      pure false
+  check "a directory this user may not read reads as none" (uid == 0 || owner || (← dirOf 1) == "")
+
+/-- A tool runs to its end and gives its exit status and both its outputs; one that outlives its
+patience is given up long before it would end, killed and reaped, so that no process of it is
+left; and a tool is named by an absolute path. It runs first, while this process has no other
+child. -/
+def testTool : IO Unit := do
+  let ran ← Tool.run "/bin/sh" #["-c", "printf out; printf err >&2; exit 3"]
+  check "a tool gives its exit status and both its outputs"
+      (ran.any fun r =>
+        r.status == 3 && r.out.toList == "out".toUTF8.toList && r.err.toList == "err".toUTF8.toList)
+  let before ← monotonicMs
+  let late ← Tool.run "/bin/sleep" #["5"] (patienceMs := 100)
+  let took := (← monotonicMs) - before
+  let me := toString (← getpid)
+  let ps ← IO.Process.output { cmd := "ps", args := #["-A", "-o", "ppid=", "-o", "comm="] }
+  let children :=
+    (ps.stdout.splitOn "\n").filterMap fun line =>
+      match (line.splitOn " ").filter (· != "") with
+      | ppid :: comm :: _ => if ppid == me && !comm.endsWith "ps" then some comm else none
+      | _ => none
+  check s!"a tool that outlives its patience is given up, killed and reaped ({took} ms, {children})"
+      (late.isNone && took < 4000 && ps.exitCode == 0 && children.isEmpty)
+  check "a tool is named by an absolute path" (← throws (Tool.run "sleep" #["0"]))
 
 /-- The process wrappers must reject values POSIX reads as process-group or
 "any child" selectors, and a wait status must only be read for a completed
@@ -793,10 +857,10 @@ def testWinsizeBounds : IO Unit := do
     Os.Shell.close master
     let _ ← reap pid
 
-/-- `getcwdOf` feeds the checkpoint's `cwd`, which a resume hands to `chdir`, so a
-path it cannot report in full has to come back empty rather than cut: a truncated
-path names a different directory, or none. The child walks past `PATH_MAX`
-relatively with physical `cd`: a shell's logical `cd` may rebuild an absolute
+/-- `getcwdOf` feeds an export's directory, and where there is `/proc` it is `dirOf`, which feeds
+the checkpoint's `cwd`, which a resume hands to `chdir`, so a path it cannot report in full has to
+come back empty rather than cut: a truncated path names a different directory, or none. The child
+walks past `PATH_MAX` relatively with physical `cd`: a shell's logical `cd` may rebuild an absolute
 path and reject it before the child reaches the length under test. -/
 def testDeepCwd : IO Unit := do
   let seg := String.ofList (List.replicate 49 'd')
@@ -813,8 +877,8 @@ def testDeepCwd : IO Unit := do
       -- Judged BEFORE the tree is removed. Evaluated after, `isDir` fails for *any*
       -- non-empty answer — a correctly reported full path included — so the check
       -- silently degraded to "the answer was empty" and could not distinguish a good
-      -- non-empty path from a truncated one. That matters on macOS, where the sibling
-      -- `#ifdef __APPLE__` branch NUL-terminates a libproc path rather than refusing it.
+      -- non-empty path from a truncated one. That matters on macOS, where lsof reads a path
+      -- that libproc cuts at 1023 bytes, which `getcwdOf` refuses by its length.
       let usable ← orFalse (if cwd == "" then pure true else System.FilePath.isDir cwd)
       kill pid 9
       Os.Shell.close master
@@ -906,6 +970,7 @@ public def main (args : List String) : IO UInt32 := do
   if let ["--detached-path-child", logPath] := args then
     return if (← throws (spawnDetached 0o600 "detached-plain" #["two words", ""] logPath)) then 1
       else 0
+  testTool
   testPtyEcho
   testPtyEnvAndInput
   testUnixSocket
@@ -913,6 +978,8 @@ public def main (args : List String) : IO UInt32 := do
   testFullWriteAll
   testWinsize
   testForeground
+  testWords
+  testUnreadableDir
   testProcessSelectors
   testReapEnding
   testPeekKeepsChild

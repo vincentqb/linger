@@ -25,9 +25,10 @@ open Linger.Session.Checkpoint (Ckpt)
 snapshot, its terminal state and record fields, with its working directory to its checkpoint,
 replacing the file whole and durably (`Os.Shell.replaceFile`): a crash leaves the previous
 checkpoint or this one, and this one once the hook returns. The directory is the live cwd of the
-program its metadata names, when readable; else the last one this hook read, as for the save
-after the program has ended, whose directory can no longer be read; else the snapshot's, the start
-directory the daemon recorded. -/
+program its metadata names, as the daemon reads it itself, running nothing (`Os.Shell.dirOf`),
+when readable; else the last one this hook read, as for the save after the program has ended,
+whose directory can no longer be read; else the snapshot's, the start directory the daemon
+recorded, which is always the one on a host without `/proc` (`Os.Lack.directory`). -/
 def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) :
     IO (M.State → IO Unit) := do
   let lastDir ← IO.mkRef ""
@@ -38,7 +39,7 @@ def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String
     let live ←
       match ((M.metadata st).lookup "pid").bind String.toNat? with
       | some p =>
-        Os.Shell.getcwdOf (UInt32.ofNat p)
+        Os.Shell.dirOf (UInt32.ofNat p)
       | none =>
         pure ""
     if !live.isEmpty then

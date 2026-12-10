@@ -1267,10 +1267,12 @@ to the program, and asks the name's end record to say what the daemon sees. Once
 exits it drains the connections; however the loop ends, it closes every connection, stops the
 program if it still runs, ends what of the program's process group and terminal session outlives
 it, writes the end record, waits for the saves, reaps the program, and closes the pty and the
-signal pipe. -/
+signal pipe. First it logs what the host does not let it tell (`Os.Shell.lacks`), once an image. -/
 private def run (id : String) (login : Bool) (record : RecordFile M) (latest : IO.Ref (Rt M)) :
     IO Unit := do
   try
+    for lack in ← Os.Shell.lacks do
+      report s!"linger: {lack.line}"
     let mut rt ← latest.get
     setNonblock rt.ptyFd
     -- what the record says this daemon sees, before it first sleeps: a summary then reads it
