@@ -456,4 +456,24 @@ theorem proceeds_iff (reported : Option (List Nat)) (taken : Option Bool) :
 theorem readTakes_takesLine (took : Bool) : readTakes (takesLine took) = some took := by
   cases took <;> simp [readTakes, takesLine]
 
+/-- A daemon holds what it has read of a probe's answer, all of it, exactly while it fits the cap,
+and refuses the binary once it passes it. -/
+theorem gather_eq_some (held chunk out : ByteArray) :
+    gather held chunk = some out ↔ held.size + chunk.size ≤ answerCap ∧ held ++ chunk = out := by
+  unfold gather
+  split <;> rename_i fits <;> simp [fits]
+
+/-- **A daemon holds no more of a probe's answer than the cap.** -/
+theorem gather_size (held chunk out : ByteArray) (h : gather held chunk = some out) :
+    out.size ≤ answerCap := by
+  obtain ⟨fits, rfl⟩ := (gather_eq_some held chunk out).1 h
+  simpa [ByteArray.size_append] using fits
+
+/-- What a daemon reads next of an answer that fits the cap reaches a byte past it and no further,
+and is at least a byte, so that only the answer's end reads nothing. -/
+theorem room_add (held : ByteArray) (h : held.size ≤ answerCap) :
+    held.size + room held = answerCap + 1 := by
+  unfold room
+  omega
+
 end Linger.Session.Upgrade

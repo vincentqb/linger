@@ -1039,14 +1039,18 @@ then takes to reap one that did not, which it has killed: no wait for a probe is
 def probeMs : Nat := 10000
 
 /-- What the binary at `exe`, run with `args` and no input, printed, when it ended with status 0
-and its output ended within `probeMs`, or why it gave no answer: it cannot be run, it did not
-answer in time, or it failed. The binary runs in a session and process group of its own, and the
-daemon reaps it only once it has answered, so that its pid stays its group's id: its answer ends
-when it has ended and its group has closed its output, which a child it left in the background
-holds open as long as it runs. A probe that has not answered once `probeMs` has passed is killed
-with its group, SIGKILL, and reaped within `probeMs` more (`within`), so that the daemon's loop
-never waits for a probe longer: a process that left the probe's group is not reached, and the
-probe's output is read until that process closes it, which the daemon no longer waits for. -/
+and its output ended within `probeMs`, or why it gave no answer: it cannot be run, it printed more
+than an answer holds (`Upgrade.answerCap`), it did not answer in time, or it failed. The binary
+runs in a session and process group of its own, and the daemon reaps it only once it has
+answered, so that its pid stays its group's id: its answer ends when it has ended and its group
+has closed its output, which a child it left in the background holds open as long as it runs.
+The daemon reads that output a read at a time of what the cap leaves room for and a byte more
+(`Upgrade.room`), and holds no more of it than the cap (`Upgrade.gather_size`). As soon as a
+probe's output passes the cap, or once `probeMs` has passed and it has not answered, the probe is
+killed with its group, SIGKILL, and reaped within `probeMs` more (`within`), so that the daemon's
+loop never waits for a probe longer: a process that left the probe's group is not reached, and the
+probe's output is read until that process closes it or it passes the cap, which the daemon no
+longer waits for. -/
 private def probe (exe : String) (args : Array String) : IO (Except String String) := do
   let child ←
     try
@@ -1054,14 +1058,29 @@ private def probe (exe : String) (args : Array String) : IO (Except String Strin
           { cmd := exe, args, stdin := .null, stdout := .piped, stderr := .null, setsid := true }
     catch err =>
       return .error s!"cannot be run: {err}"
-  let printed ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+  -- its output until it ends, or `none` once it passes the cap (`Upgrade.gather_eq_some`)
+  let printed ←
+    IO.asTask
+        (do
+          let mut held := ByteArray.empty
+          repeat
+            let chunk ← child.stdout.read (Linger.Session.Upgrade.room held).toUSize
+            if chunk.isEmpty then
+              break
+            let some more := Linger.Session.Upgrade.gather held chunk | return none
+            held := more
+          return some held)
+        Task.Priority.dedicated
   let deadline := (← monotonicMs) + probeMs
   let mut ended := Reaped.running
   let mut answered := false
+  let mut passed := false
   repeat
     ended ← peekNohang child.pid
-    answered := ended != .running && (← IO.hasFinished printed)
-    if answered then
+    if ← IO.hasFinished printed then
+      passed := (← IO.wait printed) matches .ok none
+      answered := !passed && ended != .running
+    if answered || passed then
       break
     unless ← nap deadline 10 do
       break
@@ -1071,12 +1090,14 @@ private def probe (exe : String) (args : Array String) : IO (Except String Strin
     discard <|
         within probeMs 10 do
           return (← reapNohang child.pid) != .running
+    if passed then
+      return .error s!"printed more than {Linger.Session.Upgrade.answerCap} bytes"
     return .error s!"did not answer within {probeMs} ms"
   discard <| reapNohang child.pid
   let text :=
     match ← IO.wait printed with
-    | .ok text => text
-    | .error _ => ""
+    | .ok (some bytes) => (String.fromUTF8? bytes).getD ""
+    | _ => ""
   match ended with
   | .exited 0 =>
     return .ok text

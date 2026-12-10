@@ -2,6 +2,7 @@ module
 
 public import Verify.Harness
 import Linger.Session.CoreCode.Build
+import Linger.Session.CoreCode.Handoff
 import Linger.Session.CoreCode.Wire
 import Linger.Session.WorldCode.Daemon
 
@@ -19,12 +20,14 @@ a program after it as before. The upgrade's target is a second copy of the built
 the daemon's image is seen to change. A target that names no format this version writes,
 cannot be run, or fails leaves the daemon serving, as it was (`upgrade_continues`), as does one that
 names it but, asked before the exec whether it takes the handoff written for it, does not answer
-yes, though the suite's would end the program if it ran, and as does one that names it but leaves
-a child in the background holding its output, which ends with it once its probe's time has passed
-(`probeMs`); an upgrade asked while another connection's framer holds requests it read waits,
-without refusing, until the rounds have released them, and every request is answered, by the image
-that read it or by the one after it; and a daemon whose `info` names no handoff format is reported
-as started by an older linger, never asked.
+yes, though the suite's would end the program if it ran, as does one that names it but leaves a
+child in the background holding its output, which ends with it once its probe's time has passed
+(`probeMs`), and as does one whose probe prints more than an answer holds (`Upgrade.answerCap`),
+asked which formats it reads or whether it takes the handoff, which is killed with its group as soon
+as its output passes the cap; an upgrade asked while another connection's framer holds requests it
+read waits, without refusing, until the rounds have released them, and every request is answered, by
+the image that read it or by the one after it; and a daemon whose `info` names no handoff format is
+reported as started by an older linger, never asked.
 
 A writable attach by a binary of a higher build hands the daemon over to that binary first
 (`upgrade_continues`). The suite makes a binary of build 0 by rewriting the digits of the built
@@ -474,6 +477,66 @@ def run : IO UInt32 :=
         s!"a target that names this format but leaves a child holding its output is refused once \
           its probe's time has passed, the child ending with it, and the program runs on ({held}, \
           after {tookMs} ms; child {child})"
+    -- a target whose probe prints more than an answer holds (`Upgrade.answerCap`), here eight
+    -- times as much of an answer well formed but for its length, which a child in the background
+    -- holds open, is refused as soon as its output passes the cap, long before its probe's time
+    -- has passed, and killed with its group, the child ending with it, whether it is asked which
+    -- formats it reads or, naming this one, whether it takes the handoff, which the daemon then
+    -- removes; the program runs on
+    let cap := Linger.Session.Upgrade.answerCap
+    let floods (formats takes : String) : String :=
+      "#!/bin/sh\ncase \" $* \" in\n" ++ s!"*' __handoff-formats '*) {formats} ;;\n" ++
+        s!"*' __handoff-takes '*) {takes} ;;\n" ++
+        "*' __upgraded '*) for a; do pid=$a; done; kill -9 \"$pid\" ;;\n" ++
+        s!"*) exec '{next}' \"$@\" ;;\nesac\n"
+    let flood (line heldBy : String) : String :=
+      s!"sleep 600 & echo $! > '{heldBy}'; yes {line} | head -c {8 * cap}; wait"
+    let formatsChild := s!"{e.dir}/floods-formats.child"
+    let floodsFormats := s!"{e.dir}/floods-formats"
+    IO.FS.writeFile floodsFormats (floods (flood "4" formatsChild) "echo no")
+    let takesChild := s!"{e.dir}/floods-takes.child"
+    let floodsTakes := s!"{e.dir}/floods-takes"
+    IO.FS.writeFile floodsTakes
+        (floods s!"exec '{next}' __handoff-formats" (flood "yes" takesChild))
+    let mut flooded : List (Option String × Nat × Option Nat × Bool) := []
+    for (script, heldBy) in [(floodsFormats, formatsChild), (floodsTakes, takesChild)] do
+      discard <| IO.Process.output { cmd := "chmod", args := #["+x", script] }
+      let askedAt ← monotonicMs
+      let why ← askUpgrade socket script (probeMs + hangMs)
+      let tookMs := (← monotonicMs) - askedAt
+      let child := (← readText heldBy).trimAscii.toString.toNat?
+      let ended ←
+        match child with
+        | some pid =>
+          let ended ←
+            await "the flooding probe's child to end" (return !(← alive (UInt32.ofNat pid)))
+          unless ended do
+            kill (UInt32.ofNat pid) 9
+          pure ended
+        | none =>
+          pure false
+      flooded := flooded ++ [(why, tookMs, child, ended)]
+    let since := (ticks (String.fromUTF8? (← seen.get) |>.getD "")).getLast?.map (·.1)
+    let runsOn ←
+      client.awaitText seen (ms := hangMs) fun b =>
+          (ticks (String.fromUTF8? b |>.getD "")).any (·.1 ≥ (since.getD 0) + 5)
+    let pastCap :=
+      ["", " when asked whether it takes the session's handoff"].map fun question =>
+        s!"printed more than {cap} bytes{question}, so the session keeps running"
+    expect
+        ((flooded.zip pastCap).all
+            (fun ((why, tookMs, _, ended), refusal) =>
+              why.any (has · refusal) && tookMs < probeMs && ended) &&
+          flooded.length == pastCap.length &&
+          runsOn &&
+          consecutive ((ticks (String.fromUTF8? (← seen.get) |>.getD "")).map (·.1)) &&
+          (← e.info "u" "pid") == pidBefore &&
+          (← e.daemonPid "u") == daemonBefore &&
+          (← imageOf (daemonBefore.getD 0)).all (· == next) &&
+          !(← System.FilePath.pathExists s!"{e.dir}/logs/u.handoff"))
+        s!"a target whose probe prints more than an answer holds is refused as soon as its output \
+          passes the cap and killed with its group, the child ending with it, asked which formats \
+          it reads or whether it takes the handoff, and the program runs on ({flooded})"
     -- an upgrade asked while another connection's framer holds requests waits for them, and is
     -- not refused: that connection writes 2,000 `info` requests, one a write, as fast as the
     -- daemon reads them, which holds those of a read and releases one a round, and the upgrade

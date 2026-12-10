@@ -446,4 +446,21 @@ def takesLine (took : Bool) : String := if took then "yes\n" else "no\n"
 def readTakes (text : String) : Option Bool :=
   if text = takesLine true then some true else if text = takesLine false then some false else none
 
+/-- The most bytes a probe's answer holds. Every answer a build has given fits: the longest, the
+formats `1 2 3 4` and a newline, takes eight bytes, and a list of formats fits until it names a
+thousand of three digits. A daemon refuses a binary whose probe prints more, and kills it and its
+process group as soon as its output passes the cap. -/
+def answerCap : Nat := 4096
+
+/-- How many bytes a daemon reads next of a probe's answer, having gathered `held`: what the cap
+leaves room for and a byte more, which an answer that passes the cap fills, so that a read asks
+for at least a byte and the daemon holds at most a byte past the cap (`room_add`). -/
+def room (held : ByteArray) : Nat := answerCap + 1 - held.size
+
+/-- What a daemon holds of a probe's answer once it has read `chunk` after `held`: the two joined,
+while they fit the cap, or `none` once they pass it, when the daemon refuses the binary
+(`gather_eq_some`), so that it holds no more of an answer than the cap (`gather_size`). -/
+def gather (held chunk : ByteArray) : Option ByteArray :=
+  if held.size + chunk.size ≤ answerCap then some (held ++ chunk) else none
+
 end Linger.Session.Upgrade

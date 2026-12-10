@@ -255,3 +255,13 @@ code_grep '^abbrev infoReplyCap : Nat := Linger[.]Session[.]infoReplyCap$' 'Ling
   || fail "the inventory's info policy diverged from the proved producer"
 code_grep '^[[:space:]]+Linger[.]Session[.]queue[.]offer infoReplyCap acc [(]ByteArray[.]mk payload[.]toArray[)]$' 'Linger/Session/WorldCode/Inventory.lean' > /dev/null \
   || fail "the info accumulator no longer uses the shared byte policy"
+
+# A probe of the binary an upgrade names is read until its output ends or passes the cap, a read
+# at a time of what the cap leaves room for and a byte more, through the step that refuses an
+# answer past it (`Upgrade.gather_size`, `Upgrade.room_add`), so that the daemon holds no more of
+# a probe's output than the cap and a byte; the daemon reads no stream whole.
+# Linger.Session.Suites.Upgrade refuses a probe that prints past the cap and kills its group.
+flat_has "$daemon_code" 'let chunk ← child[.]stdout[.]read [(]Linger[.]Session[.]Upgrade[.]room held[)][.]toUSize if chunk[.]isEmpty then break let some more := Linger[.]Session[.]Upgrade[.]gather held chunk [|] return none held := more' \
+  || fail "a probe of the binary an upgrade names is read other than through the capped gather, Upgrade.gather"
+! code_grep '(^|[^[:alnum:]_])read(Bin)?ToEnd([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon.lean' \
+  || fail "the daemon reads a stream whole: read a probe's answer through the capped gather, Upgrade.gather"
