@@ -102,8 +102,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `Linger.App.Serve.impl`, of the spec's `Serve.Machine` (`CoreCode/Serve.lean`), and its messages'
   codecs, with what it reads and writes as JSON, one bundle, `Linger.App.Serve.json`, of the spec's
   `Serve.Json` (`CoreCode/Json.lean`), what it shows of a screen, one bundle,
-  `Linger.App.Serve.screen`, of the spec's `Serve.Screener` (`CoreCode/Screener.lean`), and
-  serve-table 1's peer, one bundle, `Linger.App.Serve.peer`, of the spec's
+  `Linger.App.Serve.screen`, of the spec's `Serve.Screener` (`CoreCode/Screener.lean`), of the
+  screens, serve-table 1's tables and the logs of `CoreSpec/Screen.lean`, which `CoreSpec.lean`
+  imports, and serve-table 1's peer, one bundle, `Linger.App.Serve.peer`, of the spec's
   `Serve.Table.Peer.Machine` (`CoreCode/Peer.lean`), and `WorldCode/Serve.lean` its executor;
   `CoreSpec/Owners.lean` states where a session's fields come from, `FieldsFromOwners`, over a
   session's parts, and `CoreSpec/Session.lean` the predicates of `CoreSpec.lean` and of

@@ -982,6 +982,26 @@ theorem subscriptions_exact_rejects_types_always :
   sorry
 
 @[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_hasty :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.hasty App.Serve.impl App.Serve.json.result) App.Serve.json
+        App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount Render.utf8s
+        Render.dropTrailingBlanks App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_agreeable :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.agreeable App.Serve.impl App.Serve.json.result)
+        App.Serve.json App.cli App.Serve.screen Session.wire.feed App.Serve.remote Vt.Vt.colCount
+        Render.utf8s Render.dropTrailingBlanks App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
 theorem subscriptions_exact_rejects_frames_first :
     ¬App.Serve.SubscriptionsExact
         (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText

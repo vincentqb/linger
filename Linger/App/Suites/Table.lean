@@ -7,6 +7,7 @@ import Linger.App.CoreCode.Base64
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Peer
 import Linger.App.CoreCode.Serve
+import Linger.App.WorldCode.Remote
 import Linger.Display.CoreSpec
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Target.Suites.Remote
@@ -639,9 +640,27 @@ private def everySessionChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit 
   finally
     reapOrKill r.child 1000
 
+/-- A host's transport for the remote checks, `fakeTransport`'s, whose `linger serve` reads what
+the bridge writes through a shell `case` of each line, `$line`, with `cases` before the one that
+passes a line on as it is. -/
+private def filtered (bin log state cases : String) : String :=
+  Linger.Target.Suites.Remote.fakeTransport bin log state
+    ("if [ \"$1\" = linger ] && [ \"$2\" = serve ]; then\n" ++ "  while IFS= read -r line; do\n" ++
+      "    case \"$line\" in\n" ++
+      cases ++
+      "      *) printf '%s\\n' \"$line\" ;;\n" ++
+      "    esac\n" ++
+      "  done | answer \"$@\"\n" ++
+      "  exit\n" ++
+      "fi\n")
+
 /-- A `name@host` session is served through its host's `serve`, here a fake host's transport: the
 frames show the host's screen, the pane's keys and size reach it, and its end ends the command
-with its ending. -/
+with its ending. A control's answer is its host's: a host whose table is read-only refuses the
+pane's `ui/input` and `ui/resize` with -32001, and the session receives nothing; a control whose
+host's `serve` ends before it answers is refused once, as no answer from the host; and so is one
+whose host answers its request by another id, which ends the bridge, though its keys reached the
+session. -/
 private def remoteChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   let root := System.FilePath.mk e.dir
   let home := root / "home"
@@ -653,7 +672,32 @@ private def remoteChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   IO.FS.writeFile query
       (Linger.Target.Suites.Remote.fakeTransport e.bin (transport / "query.log").toString far.dir)
   Os.Shell.chmod query.toString 0o755
-  IO.FS.writeFile (home / ".config" / "linger" / "remotes") s!"far {query}\n"
+  -- a host whose `serve` is asked for the table read-only, whatever the bridge asked
+  let readOnlyHost := transport / "readonly"
+  IO.FS.writeFile readOnlyHost
+      (filtered e.bin (transport / "readonly.log").toString far.dir
+        ("      *'\"method\":\"session/table\"'*) printf '%s' " ++
+          shellQuote (Linger.App.Serve.Remote.tabling "denied" true) ++
+          " ;;\n"))
+  Os.Shell.chmod readOnlyHost.toString 0o755
+  -- a host whose `serve` hears nothing from the first `session/input` on, which it keeps
+  let swallowed := transport / "cut.input"
+  let cutHost := transport / "cut"
+  IO.FS.writeFile cutHost
+      (filtered e.bin (transport / "cut.log").toString far.dir
+        ("      *'\"method\":\"session/input\"'*) printf '%s\\n' \"$line\" > " ++
+          shellQuote swallowed.toString ++
+          "; break ;;\n"))
+  Os.Shell.chmod cutHost.toString 0o755
+  -- a host whose `serve` hears each `session/input` as a request of id 99, which it answers so
+  let strayHost := transport / "stray"
+  IO.FS.writeFile strayHost
+      (filtered e.bin (transport / "stray.log").toString far.dir
+        ("      *'\"method\":\"session/input\"'*) printf '%s\\n' \"$line\" | " ++
+          "sed 's/\"id\":[0-9][0-9]*/\"id\":99/' ;;\n"))
+  Os.Shell.chmod strayHost.toString 0o755
+  IO.FS.writeFile (home / ".config" / "linger" / "remotes")
+      s!"far {query}\nreadonly {readOnlyHost}\ncut {cutHost}\nstray {strayHost}\n"
   let ready ←
     started far "yonder"
         "printf 'far-ready'; read a; echo far-$((5*5)); read b; stty size; read c; exit 4"
@@ -699,6 +743,70 @@ private def remoteChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
     discard <| q.close
   finally
     reapOrKill q.child 1000
+  let denied ←
+    started far "denied" "printf 'denied-ready'; read a; echo denied-$((6*7)); read b"
+        "denied-ready"
+  let r ← Pane.start panes e #["denied@readonly"] #[("HOME", some home.toString)]
+  try
+    let painted ← awaitShown r "denied-ready"
+    r.say (request 2 "ui/input" (typing "denied-keys\r"))
+    r.say (request 3 "ui/resize" (sizing 21 61))
+    let typed ← r.answer 2
+    let sized ← r.answer 3
+    let screen ← far.out #["capture", "denied"]
+    let cols ← far.info "denied" "cols"
+    let untouched := !has screen "denied-keys" && !has screen "denied-42" && cols != some "61"
+    expect
+        (denied && painted && errorText typed == some refusal && errorText sized == some refusal &&
+          untouched)
+        s!"a table of name@host whose host's table is read-only answers ui/input and ui/resize with the host's refusal, -32001, and the session receives nothing ({typed.map Json.render}, {sized.map Json.render}, {cols})"
+    discard <| r.close
+  finally
+    reapOrKill r.child 1000
+  let severed ← started far "severed" "printf 'severed-ready'; read a" "severed-ready"
+  let c ← Pane.start panes e #["severed@cut"] #[("HOME", some home.toString)]
+  try
+    let painted ← awaitShown c "severed-ready"
+    c.say (request 2 "ui/input" (typing "severed-keys\r"))
+    let answered ← c.answer 2
+    let ended ← awaitEnded c
+    let reached ←
+      try
+        pure (has (← IO.FS.readFile swallowed) "\"method\":\"session/input\"")
+      catch _ =>
+        pure false
+    let answers :=
+      (← c.lines.get).toList.filter fun line =>
+        ((Json.parse line).toOption.bind (textAt? · ["id"])) == some "2"
+    let lost := ExactJSON.Value.render (Linger.App.Serve.noAnswer "cut").value
+    expect
+        (severed && painted && reached && ended && errorText answered == some lost &&
+          answers.length == 1)
+        s!"a control of a table of name@host whose host's serve ends before it answers is refused once, as no answer from the host ({reached}, {answered.map Json.render}, {answers.length})"
+  finally
+    reapOrKill c.child 1000
+  let astray ←
+    started far "astray" "printf 'astray-ready'; read a; echo astray-$((7*8)); read b"
+        "astray-ready"
+  let d ← Pane.start panes e #["astray@stray"] #[("HOME", some home.toString)]
+  try
+    let painted ← awaitShown d "astray-ready"
+    d.say (request 2 "ui/input" (typing "\r"))
+    let answered ← d.answer 2
+    let ended ← awaitEnded d
+    -- the host's `serve` typed the keys, so it answered their request, by the id it heard
+    let reached ← far.awaitCapture "astray" "astray-56"
+    let said := has (← errors d) Linger.App.Remote.astray
+    let answers :=
+      (← d.lines.get).toList.filter fun line =>
+        ((Json.parse line).toOption.bind (textAt? · ["id"])) == some "2"
+    let lost := ExactJSON.Value.render (Linger.App.Serve.noAnswer "stray").value
+    expect
+        (astray && painted && reached && said && ended && errorText answered == some lost &&
+          answers.length == 1)
+        s!"a control of a table of name@host whose host answers its request by another id ends the bridge and is refused once, as no answer from the host ({reached}, {said}, {answered.map Json.render}, {answers.length})"
+  finally
+    reapOrKill d.child 1000
 
 /-- Through `linger serve`, `session/table` refuses params it does not take, refuses a target as
 `session/attach` does, and a read-only table refuses `session/input` and `session/resize` with

@@ -53,7 +53,14 @@ what the client would write for the writer to send (`Event.read`), and reads no 
 the connection off past its own cap, as it cuts off any client that does not read. The keys and the
 size the subscriber sends, the step relays (`Effect.relay`), and the thread that read the request
 writes them on the attach's connection once the step is done, in order; the attach lets its
-connection go only once no relay is being written on it.
+connection go only once no relay is being written on it. A remote session's attach or table
+converses over a bridge to its host's `serve` (`Remote.bridge`, `Remote.tableBridge`), and the step
+forwards its controls to the host (`Effect.forward`), written on the bridge as requests, or as
+notifications for a notification, as a relay is written; the bridge hands the step a response of
+the host's as its answer (`Event.replied`) only when its id is the oldest request's the bridge
+awaits, and any other response, or a line that is no JSON, ends the bridge, every control it awaits
+answered that its host gave no answer (`noAnswer`), so that no answer is taken for a control it is
+not of. Input ends once every control forwarded to a host is answered.
 
 A table, `session/table`, attaches to the session as an attach does, over a connection whose
 output it reads and lets go and whose endings it reads as an attach client does, and on which the
@@ -115,6 +122,12 @@ private structure Shared where
   /-- The messages of a step that relays, which wait for its relays to be written: a control's
   answer follows its write on the session's connection. -/
   held : List ExactJSON.Value := []
+  /-- The attaches and the tables followed, by their id: the number of the follow, and, for a
+  bridge to a host, whether each message the step forwarded on it and the bridge has not yet
+  written is a request (`Remote.Asks.kinds`). -/
+  bridges : List (Id × Nat × IO.Ref (List Bool)) := []
+  /-- How many attaches and tables have been followed, the number of the next. -/
+  follows : Nat := 0
 
 /-- Write one message, its line (`Serve.line`): JSON text, which holds no C0 control, DEL, C1
 control, U+2028 or U+2029 as itself (`render_no_control`), then a newline. -/
@@ -151,19 +164,26 @@ private def wakeWatch (key : Id) : Std.AtomicT Shared IO Unit := do
       pure ()
 
 /-- Step the connection with `ev`, queue what the step writes, wake what follows each watch the
-step closed, and give back what it performs, each with the client it performs it as. -/
+step closed, and give back what it performs, each with the client it performs it as. What the step
+forwards to a host goes on the bridge as a relay does, each message's kind, a request or a
+notification, told to the bridge before it is written (`Remote.Asks.kinds`). -/
 private def stepShared (ev : Event) :
     Std.AtomicT Shared IO (List (Asker × String × Api.Request × List UInt8 × String)) := do
   let shared ← get
   let (state, effects) := Linger.App.Serve.impl.step shared.state ev
   let sent : List ExactJSON.Value := effects.filterMap Effect.line?
   -- a relay goes on the connection its attach or its table registered, which stays open while it
-  -- is written
+  -- is written, and so does what the step forwards to a host, on its bridge
   let relays : List (Id × UInt32 × List Linger.Session.Wire.Msg) :=
     effects.filterMap fun (effect : Effect) =>
       match effect with
-      | .relay key messages => (shared.attached.lookup key).map fun fd => (key, fd, messages)
+      | .relay key messages | .forward key _ messages =>
+        (shared.attached.lookup key).map fun fd => (key, fd, messages)
       | _ => none
+  for effect in effects do
+    if let .forward key asker messages := effect then
+      if let some (_, kinds) := shared.bridges.lookup key then
+        kinds.modify (· ++ messages.map fun _ => asker.isSome)
   -- what a step that relays writes waits for its relays to be written
   let (outbox, held) :=
     if relays.isEmpty then (shared.outbox ++ sent, shared.held)
@@ -544,7 +564,7 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
       conn.atomically do
           let asked :=
             match Linger.App.Serve.impl.watching (← get).state id with
-            | some (.attaching _) => true
+            | some (.attaching ..) => true
             | _ => false
           discard <| stepShared (.read id bytes.toList)
           if asked then
@@ -592,7 +612,7 @@ private def showOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (ope
   conn.atomically do
       let asked :=
         match Linger.App.Serve.impl.watching (← get).state id with
-        | some (.attaching _) => true
+        | some (.attaching ..) => true
         | _ => false
       discard <| stepShared (.read id shown)
       discard <| stepShared (.parted id none)
@@ -606,16 +626,38 @@ private def showOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (ope
 
 /-- Follow an attach or a table of the session its request names, as `attach` attaches to it
 (`Api.perform`), on the terminal `tty` gives of whether the request was answered, with what it says
-kept for its result, then tell the step how it ended (`Event.unwatched`). -/
+kept for its result, then tell the step how it ended (`Event.unwatched`). The follow is numbered,
+and a bridge to a host's session speaks for the step (`Api.Tty.asks`): it reads the kinds of what
+the step forwards on it, and hands the step the host's answers (`Event.replied`) while the follow
+is the one of its id, so that no answer of a bridge that is ending is taken for a control of a
+later attach or table with the same id. -/
 private def followWith (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
     (request : Api.Request) (tty : IO.Ref Bool → Api.Tty) : IO Unit := do
-  conn.atomically (modify fun s => { s with following := s.following + 1 })
+  let kinds ← IO.mkRef ([] : List Bool)
+  let number ←
+    conn.atomically do
+        let s ← get
+        set
+            { s with
+              following := s.following + 1, follows := s.follows + 1,
+              bridges :=
+                s.bridges.filter (fun (entry : Id × Nat × IO.Ref (List Bool)) => entry.1 != id) ++
+                  [(id, s.follows, kinds)] }
+        return s.follows
+  let asks : Linger.App.Remote.Asks :=
+    { kinds
+      replied := fun answer => do
+        conn.atomically do
+            let held := (← get).bridges.lookup id
+            if held.map (fun (entry : Nat × IO.Ref (List Bool)) => entry.1) == some number then
+              discard <| stepShared (.replied id answer)
+        wake.notifyAll }
   let said ← IO.mkRef ({} : Log String)
   let opened ← IO.mkRef false
   let env :=
     { env with
       say := fun s => said.modify (Linger.App.Serve.screen.push saidCap · s.text),
-      tty := tty opened }
+      tty := some { tty opened with asks := some asks } }
   let found ←
     try
       (·.found) <$> Api.perform env request
@@ -627,7 +669,10 @@ private def followWith (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Con
       modify fun s =>
           { s with
             inFlight := if wasOpened then s.inFlight else s.inFlight - 1
-            following := s.following - 1 }
+            following := s.following - 1
+            bridges :=
+              s.bridges.filter fun (entry : Id × Nat × IO.Ref (List Bool)) =>
+                entry.1 != id || entry.2.1 != number }
   wake.notifyAll
 
 /-- Follow an attach, `session/attach`, of the session its request names, as `attach` attaches to
@@ -646,7 +691,7 @@ private def tableLook (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
   conn.atomically do
       let asked :=
         match Linger.App.Serve.impl.watching (← get).state id with
-        | some (.tabling _) => true
+        | some (.tabling ..) => true
         | _ => false
       discard <| stepShared (.tabled id grid)
       if asked then
@@ -662,7 +707,7 @@ private def tablePart (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
   conn.atomically do
       let asked :=
         match Linger.App.Serve.impl.watching (← get).state id with
-        | some (.tabling _) => true
+        | some (.tabling ..) => true
         | _ => false
       discard <| stepShared (.parted id last)
       let answered :=
@@ -878,14 +923,19 @@ private def Machine.hear (env : Api.Env) (m : Machine)
 /-- Whether the machine's writing failed. -/
 private def Machine.broken (m : Machine) : IO Bool := m.conn.atomically (return (← get).broken)
 
-/-- End the machine's input once the requests it read have answered, waking each watch, attach and
-table to let its connections go, and wait for the writer to write what waits and for every one of
-them to end: `done`, or `refused` when its output was closed first. -/
+/-- Whether a bridge to a host awaits its host's answer to a control (`Far.awaiting`). -/
+private def awaitsHost (s : State) : Bool :=
+  s.watches.any fun (_, w) => w.far?.any (!·.awaiting.isEmpty)
+
+/-- End the machine's input once the requests it read have answered, those forwarded to a host
+included, waking each watch, attach and table to let its connections go, and wait for the writer to
+write what waits and for every one of them to end: `done`, or `refused` when its output was closed
+first. -/
 private def Machine.finish (m : Machine) : IO Api.Found := do
   m.conn.atomicallyOnce m.wake
       (do
         let s ← get
-        return s.inFlight == 0 || s.broken)
+        return s.inFlight == 0 && !awaitsHost s.state || s.broken)
       (do
         modify fun s => { s with ended := true }
         let s ← get

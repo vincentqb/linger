@@ -21,7 +21,7 @@ import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Client
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Serve
-import Linger.App.WorldCode.Remote
+public import Linger.App.WorldCode.Remote
 import Os.WorldCode.Command
 import Linger.Session.WorldCode.Resume
 import Linger.Session.WorldCode.Record
@@ -128,6 +128,10 @@ structure Tty where
   /-- A table's: take each grid a host's table gives its subscriber, in order; none for an
   attach's terminal. -/
   grids : Option (Serve.Table.Grid → IO Unit) := none
+  /-- `serve`'s: how the bridge to a host's session speaks for its step, which forwards the
+  attach's or the table's controls to the host (`Remote.Asks`); none for the command line's
+  terminal. -/
+  asks : Option Linger.App.Remote.Asks := none
 
 /-- Where and how the API works: the namespace its sessions live in, the linger executable that
 runs their daemons, who asks, the source of saved sessions, the remote hosts it may reach, and
@@ -1303,7 +1307,7 @@ private def remoteReply (env : Env) (request : Request) (host : String)
       return { found := .refused }
     for line in asked.errors do
       say env s!"{Linger.Target.Remote.scrub host}: {line}"
-    say env s!"no answer from linger serve on '{Linger.Target.Remote.scrub host}'"
+    say env (Linger.App.Serve.noAnswer (Linger.Target.Remote.scrub host)).message
     return { found := .refused }
 
 /-- **An attach to a remote session**, the session `name` of `host`, starting it with `command`
@@ -1320,8 +1324,10 @@ private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Targe
     match env.tty.bind (·.grids) with
     | some grids =>
       Linger.App.Remote.tableBridge transport remote.terminal env.client name readOnly grids
+          (env.tty.bind (·.asks))
     | none =>
       Linger.App.Remote.bridge transport remote.terminal env.client name command
+          (env.tty.bind (·.asks))
   match bridged with
   | .error asked =>
     return (← remoteReply env (.attach readOnly target command) host asked).found

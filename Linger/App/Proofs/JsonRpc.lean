@@ -49,14 +49,18 @@ theorem IsJsonRpc.serve_refuses_unread (h : IsJsonRpc J valueRead M versionNumbe
   h.2.2.1 evs read none
 
 /-- **`serve_responds`, which `serve_is_jsonrpc` replaced**: of any connection that speaks JSON-RPC,
-at every state it holds, a line that opens no subscription gets, once the requests it performs
-answered, the response JSON-RPC gives it with an answer for each of its calls, the results of those
-requests among them. -/
+at every state it holds, a line that opens no subscription and forwards no control to a host gets,
+once the requests it performs answered, the response JSON-RPC gives it with an answer for each of
+its calls, the results of those requests among them. -/
 theorem IsJsonRpc.serve_responds (h : IsJsonRpc J valueRead M versionNumber C) (evs : List Event)
     (read : Except ExactJSON.ReadError Value) (results : Nat → Api.Found × Shows) (order : List Nat)
     (asks :
       ∀ (id : Id) (method : String) (request : Api.Request) (input : List UInt8) (client : String),
         Effect.perform (.stream id) method request input client ∉
+          (M.step (reach M.init M.step evs) (.received read)).2)
+    (forwards :
+      ∀ (key asker : Id) (messages : List Session.Wire.Msg),
+        Effect.forward key (some asker) messages ∉
           (M.step (reach M.init M.step evs) (.received read)).2)
     (answering : order.Perm (tickets (M.step (reach M.init M.step evs) (.received read)).2)) :
     ∃ answers : List (Except ExactJSON.RPC.Error Value),
@@ -67,7 +71,7 @@ theorem IsJsonRpc.serve_responds (h : IsJsonRpc J valueRead M versionNumber C) (
           answers ∧
         Responses M.step (reach M.init M.step evs) read results order =
           (respondIn J.reader read answers).toList :=
-  h.2.2.2.1 evs read results order asks answering
+  h.2.2.2.1 evs read results order asks forwards answering
 
 /-- **`serve_negotiated`, which `serve_is_jsonrpc` replaced**: of any connection that speaks
 JSON-RPC, at every state it holds, it negotiates before it acts and notifies only subscriptions

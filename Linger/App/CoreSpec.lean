@@ -5,6 +5,7 @@ public import Linger.Session.CoreSpec
 public import Linger.Display.CoreSpec
 public import Linger.Import.CoreSpec
 public import Linger.Selector.CoreSpec
+public import Linger.App.CoreSpec.Screen
 public import ExactJSON.Value
 public import ExactJSONRPC.Spec
 
@@ -1461,428 +1462,41 @@ def View.apply (view : String → Option Record) (records : List Record) (gone :
     (key : String) : Option Record :=
   if gone.contains key then none else (records.find? (·.key == key)).or (view key)
 
-/-- A log as a reader keeps one: the last entries appended, at most its cap, and how many before
-them it dropped. -/
-structure Log (α : Type) where
-  /-- The last entries, oldest first. -/
-  tail : List α := []
-  /-- How many entries before them were dropped. -/
-  dropped : Nat := 0
+/-! ## What a connection watches, and a terminal's rows as JSON -/
 
-/-- A wrong part: a log that keeps every entry, whatever its cap. -/
-@[expose]
-def Log.keepAll {α : Type} (_ : Nat) (log : Log α) (entry : α) : Log α :=
-  { log with tail := log.tail ++ [entry] }
+/-- A control of an attach or a table of a host's session that its host has yet to answer whole:
+the id of its request, how many of the requests it became the host has yet to answer, and the
+first error the host answered of those it answered. -/
+structure Awaiting where
+  /-- The id of the control's request. -/
+  asker : Id
+  /-- How many of the requests the control became the host has yet to answer. -/
+  owed : Nat
+  /-- The first error the host answered of the control's requests, if any. -/
+  first : Option ExactJSON.RPC.Error := none
 
-/-! ## A session's terminal as rows
+/-- The bridge of an attach or a table open on a host's session: the host, as its request's target
+names it (`targetHost`), and the controls whose answers it awaits, oldest first. -/
+structure Far where
+  /-- The host. -/
+  host : String
+  /-- The controls the host has yet to answer whole, oldest first. -/
+  awaiting : List Awaiting := []
 
-A client with no terminal of its own follows a session's terminal as rows: the screen as a table
-keyed by line number, with the cursor and the window title under keys of their own, and the lines
-that leave the top of the screen as a log. A line is its text, exactly as `capture` prints the row,
-and the runs of the pens its characters are drawn with, which run on past the text over blanks
-drawn with a pen other than the default, so that a reader can draw a coloured bar that ends in
-blanks. -/
-
-/-- A run of a line's characters drawn with one pen: how many characters, and the pen. -/
-structure Span where
-  /-- How many characters the run covers. -/
-  length : Nat
-  /-- The pen they are drawn with. -/
-  pen : Terminal.Vt.Pen
-  deriving DecidableEq
-
-/-- A line of a terminal as a reader holds it: its text, in UTF-8, and the runs of the pens its
-characters are drawn with, in order. -/
-structure Line where
-  /-- The text, as `capture` prints the row: its characters, trailing blanks trimmed. -/
-  text : List UInt8
-  /-- The runs of its characters' pens (`Line.pens`). -/
-  spans : List Span
-  deriving DecidableEq
-
-/-- The cursor as a reader holds it: its column and row, from 0, and whether it shows. -/
-structure Cursor where
-  /-- The column, from 0. -/
-  x : Nat
-  /-- The row, from 0. -/
-  y : Nat
-  /-- Whether it shows (DECTCEM). -/
-  visible : Bool
-  deriving DecidableEq
-
-/-- A screen as a reader holds it: its lines, top first, keyed by their number, the cursor and the
-window title. -/
-structure Screen where
-  /-- The lines, top first. -/
-  lines : List Line
-  /-- The cursor. -/
-  cursor : Cursor
-  /-- The window title, as clean text. -/
-  title : String
-  deriving DecidableEq
-
-/-- A cell's characters, each with whether it is a blank and with the cell's pen: the character
-it draws and each combining mark after it, and none for the shadow of a wide character, as
-`capture` reads them. -/
-@[expose]
-def cellPens (c : Terminal.Vt.Cell) : List (Bool × Terminal.Vt.Pen) :=
-  if c.width = 0 then []
-  else (decide (c.base = ' '), c.pen) :: c.marks.map fun m => (decide (m = ' '), c.pen)
-
-/-- **The pens a line's spans cover**: the pens of the row's characters, in order, up to the last
-that is not a blank drawn with the default pen. -/
-@[expose]
-def Line.pens (row : Terminal.Vt.Row) : List Terminal.Vt.Pen :=
-  ((row.toList.flatMap cellPens).reverse.dropWhile fun c => c.1 && c.2 == {}).reverse.map (·.2)
-
-/-- The pens of runs, one per character, in order. -/
-@[expose]
-def Span.expand (spans : List Span) : List Terminal.Vt.Pen :=
-  spans.flatMap fun s => List.replicate s.length s.pen
-
-/-- Runs that are maximal: each covers a character, and no two in turn share a pen. -/
-@[expose]
-def Span.Compact (spans : List Span) : Prop :=
-  (∀ s ∈ spans, 0 < s.length) ∧ ∀ pair ∈ spans.zip spans.tail, pair.1.pen ≠ pair.2.pen
-
-/-- An update of a screen table: the lines that changed, each with its number, the numbers of the
-lines that went, and the cursor and the title when they changed. -/
-structure Screen.Update where
-  /-- The lines that changed, each with its number. -/
-  lines : List (Nat × Line)
-  /-- The numbers of the lines that went. -/
-  removed : List Nat
-  /-- The cursor, when it changed. -/
-  cursor : Option Cursor
-  /-- The window title, when it changed. -/
-  title : Option String
-  deriving DecidableEq
-
-/-- A screen's line under a number as a reader holds it after an update: none where the update
-removes it, else the line the update carries under it, else the one held before. -/
-@[expose]
-def Screen.View.line (told : Screen) (u : Screen.Update) (y : Nat) : Option Line :=
-  if y ∈ u.removed then none else (u.lines.lookup y).or told.lines[y]?
-
-/-- **An update that is exact from `told` to `latest`**: it brings a reader holding `told` to
-`latest`, under every line number and in its cursor and title, and carries exactly what changed:
-each line whose number `told` holds otherwise or not at all, once, the numbers of the lines that
-went, once each, and the cursor and the title only when they changed. -/
-@[expose]
-def Screen.Exact (told latest : Screen) (u : Screen.Update) : Prop :=
-  (∀ y, Screen.View.line told u y = latest.lines[y]?) ∧
-    u.cursor.getD told.cursor = latest.cursor ∧
-    u.title.getD told.title = latest.title ∧
-    (∀ y line, (y, line) ∈ u.lines ↔ latest.lines[y]? = some line ∧ told.lines[y]? ≠ some line) ∧
-    (u.lines.map (·.1)).Nodup ∧
-    (∀ y, y ∈ u.removed ↔ told.lines[y]?.isSome ∧ latest.lines[y]? = none) ∧
-    u.removed.Nodup ∧
-    u.cursor = (if told.cursor = latest.cursor then none else some latest.cursor) ∧
-    u.title = (if told.title = latest.title then none else some latest.title)
-
-/-- A wrong part: an update that carries every line of the latest screen, changed or not, and its
-cursor and title. -/
-@[expose]
-def Screen.everyLine (_ latest : Screen) : Screen.Update :=
-  { lines := latest.lines.zipIdx.map fun (line, y) => (y, line), removed := [],
-    cursor := some latest.cursor, title := some latest.title }
-
-/-- A wrong part: an update that carries only the first line that changed. -/
-@[expose]
-def Screen.firstChange (told latest : Screen) : Screen.Update :=
-  {
-    lines :=
-      ((latest.lines.zipIdx.filter fun (line, y) => told.lines[y]? != some line).map
-            fun (line, y) => (y, line)).take
-        1,
-    removed := [], cursor := if told.cursor = latest.cursor then none else some latest.cursor,
-    title := if told.title = latest.title then none else some latest.title }
-
-/-- A wrong part: a second renderer of a terminal's screen, of the rows `rows` reads from it, which
-writes each cell's character as it is, keeping trailing blanks, and draws no pens. -/
-@[expose]
-def Screen.untrimmed {V : Type} (rows : V → List Terminal.Vt.Row) (v : V) : Screen :=
-  {
-    lines :=
-      (rows v).map fun row =>
-        { text := row.toList.flatMap fun c => String.utf8EncodeChar c.base, spans := [] },
-    cursor := { x := 0, y := 0, visible := true }, title := "" }
-
-/-- The size of the log a watch of a session's history keeps between two updates: the last this
-many lines that left the screen, and a count of those before them. -/
-@[expose]
-def historyCap : Nat := 1000
-
-/-- A log as a reader reads it: a gap for each entry dropped, then each entry kept, in order. -/
-@[expose]
-def Log.reads {α : Type} (log : Log α) : List (Option α) :=
-  List.replicate log.dropped none ++ log.tail.map some
-
-/-- **What a reader reads shows exactly the entries**, in order: one place for each, which holds
-the entry or a gap where it was dropped. -/
-@[expose]
-def Log.Masks {α : Type} : List (Option α) → List (Option α) → Prop
-  | [], [] => True
-  | shown :: rest, entry :: entries => (shown = entry ∨ shown = none) ∧ Log.Masks rest entries
-  | _, _ => False
-
-/-! ## A session's screen as serve-table 1's table
-
-serve-table 1, whose text linger holds as `protocol/serve-table-1.txt` and whose SHA-256 is
-`Table.digest`'s, serves a screen to a pane as a grid of cells, in frames. A table of a session's
-screen is a second encoding of the screen `session/screen` follows and `capture` prints: each row
-of the grid is the terminal's row, cell for cell, each cell its width and its scalars, the
-character it draws and each mark after it as `capture` prints them, none for the right half of a
-wide character, in maximal runs of cells drawn with one pen; and the cursor and the title are the
-screen's. A frame cannot say what the protocol has no word for: a pen's blink, which has no
-attribute bit, the cursor's shape, the terminal's modes, which keys and mouse reports a program
-asked for among them, and the lines that left the screen. -/
-
-namespace Table
-
-/-- A colour as serve-table 1 writes it: the pane's own, a palette index, or red, green and blue. -/
-inductive Color where
-  /-- The pane's own colour, `null`. -/
-  | own
-  /-- An entry of the 256-colour palette. -/
-  | index (i : UInt8)
-  /-- A 24-bit colour, by red, green and blue. -/
-  | rgb (r g b : UInt8)
-  deriving DecidableEq, Repr
-
-/-- **A terminal's colour as the table writes it**: the default the pane's own, a palette entry its
-index, and a 24-bit colour its red, green and blue. -/
-@[expose]
-def Color.of : Terminal.Vt.Color → Color
-  | .default => .own
-  | .idx i => .index i
-  | .rgb r g b => .rgb r g b
-
-/-- A pen as serve-table 1 writes it: its foreground, its background and its attributes, a bit set.
+/-- The bridge of an attach or a table just opened on the session of `host`, which awaits nothing.
 -/
-structure Pen where
-  /-- The foreground. -/
-  fg : Color
-  /-- The background. -/
-  bg : Color
-  /-- The attributes, a bit set. -/
-  attrs : Nat
-  deriving DecidableEq, Repr
-
-/-- An attribute's bit, `bit` when it is set and 0 when not. -/
 @[expose]
-def flag (set : Bool) (bit : Nat) : Nat := if set then bit else 0
-
-/-- **A terminal's pen as the table writes it**: its colours, and its attributes as serve-table 1's
-bits, bold 1, dim 2, italic 4, underline 8, reverse 16 and strike 32. Blink has no bit, and the
-table drops it. -/
-@[expose]
-def Pen.of (p : Terminal.Vt.Pen) : Pen :=
-  { fg := Color.of p.fg, bg := Color.of p.bg,
-    attrs :=
-      flag p.bold 1 + flag p.dim 2 + flag p.italic 4 + flag p.underline 8 + flag p.reverse 16 +
-        flag p.strike 32 }
-
-/-- A scalar as the table writes it, as `capture` prints it (`Render.textChar`): a C0 control, DEL
-or a C1 control becomes U+FFFD, and any other scalar is itself. -/
-@[expose]
-def scalar (c : Char) : Char :=
-  if c.toNat < 0x20 ∨ c.toNat = 0x7F ∨ 0x80 ≤ c.toNat ∧ c.toNat < 0xA0 then '\uFFFD' else c
-
-/-- A cell as serve-table 1 writes it: the columns it covers and its scalars, a base and its marks,
-none on the right half of a wide character. -/
-structure Cell where
-  /-- The columns it covers: 1, or 2 on a wide character's left half and 0 on its right half. -/
-  width : Nat
-  /-- Its scalars: a base and its marks, none on a wide character's right half. -/
-  scalars : List Char
-  deriving DecidableEq, Repr
-
-/-- **A terminal's cell as the table writes it**: its width, and the character it draws and each
-mark after it, as `capture` prints them (`scalar`), none for the right half of a wide character. -/
-@[expose]
-def Cell.of (c : Terminal.Vt.Cell) : Cell :=
-  { width := c.width, scalars := if c.width = 0 then [] else scalar c.base :: c.marks.map scalar }
-
-/-- A run of neighbouring cells drawn with one pen. -/
-structure Span where
-  /-- The pen. -/
-  pen : Pen
-  /-- The cells, in order. -/
-  cells : List Cell
-  deriving DecidableEq, Repr
-
-/-- The cells a row's runs hold, in order. -/
-@[expose]
-def cellsOf (spans : List Span) : List Cell := spans.flatMap (·.cells)
-
-/-- The pen of each cell a row's runs hold, in order. -/
-@[expose]
-def pensOf (spans : List Span) : List Pen := spans.flatMap fun s => s.cells.map fun _ => s.pen
-
-/-- The scalars a row's cells hold, in order. -/
-@[expose]
-def scalarsOf (spans : List Span) : List Char := (cellsOf spans).flatMap (·.scalars)
-
-/-- Runs that are maximal: each holds a cell, and no two in turn share a pen. -/
-@[expose]
-def Compact (spans : List Span) : Prop :=
-  (∀ s ∈ spans, s.cells ≠ []) ∧ ∀ pair ∈ spans.zip spans.tail, pair.1.pen ≠ pair.2.pen
-
-/-- A grid as a pane holds it: its rows and its columns, each row's runs, top first, the cursor and
-the title. -/
-structure Grid where
-  /-- The rows. -/
-  rows : Nat
-  /-- The columns. -/
-  cols : Nat
-  /-- Each row's runs, top first. -/
-  lines : List (List Span)
-  /-- The cursor. -/
-  cursor : Cursor
-  /-- The title. -/
-  title : String
-  deriving DecidableEq
-
-/-- A frame, serve-table 1's `screen/changed`: its number, the size of its grid, the rows it
-replaces, each under its index, and the cursor and the title. -/
-structure Frame where
-  /-- Its number: the k-th frame of a table carries k. -/
-  version : Nat
-  /-- The grid's rows. -/
-  rows : Nat
-  /-- The grid's columns. -/
-  cols : Nat
-  /-- The rows it replaces, each under its index. -/
-  changed : List (Nat × List Span)
-  /-- The cursor. -/
-  cursor : Cursor
-  /-- The title. -/
-  title : String
-  deriving DecidableEq
-
-/-- The rows a frame of a size starts from on the grid a pane holds, none before the first frame:
-the grid's own when its size is the frame's, and blank rows of the frame's size otherwise. -/
-@[expose]
-def Grid.base (g : Option Grid) (rows cols : Nat) : List (List Span) :=
-  match g with
-  | some g => if g.rows = rows ∧ g.cols = cols then g.lines else List.replicate rows []
-  | none => List.replicate rows []
-
-/-- **serve-table 1's rule for applying a frame to the grid a pane holds**, none before the first: a
-frame whose size differs from the grid's starts from a blank grid of its size, each row it carries
-then replaces the row it names, and the cursor and the title are the frame's. -/
-@[expose]
-def Grid.apply (g : Option Grid) (f : Frame) : Grid :=
-  { rows := f.rows, cols := f.cols,
-    lines := f.changed.foldl (fun lines r => lines.set r.1 r.2) (Grid.base g f.rows f.cols),
-    cursor := f.cursor, title := f.title }
-
-/-- **A frame that is exact from `told` to `latest`**: applied to the grid a pane holds, `told`, it
-gives `latest`, and it carries exactly the rows the pane would hold otherwise: each row of
-`latest` that the rows the frame starts from hold otherwise or not at all, once. -/
-@[expose]
-def Exact (told : Option Grid) (latest : Grid) (f : Frame) : Prop :=
-  Grid.apply told f = latest ∧
-    (∀ i spans,
-      (i, spans) ∈ f.changed ↔
-        latest.lines[i]? = some spans ∧ (Grid.base told latest.rows latest.cols)[i]? ≠ some spans) ∧
-    (f.changed.map (·.1)).Nodup
-
-/-- A cell serve-table 1 admits: one column or two with a base scalar and its marks, or none with no
-scalar. -/
-@[expose]
-def Cell.Admitted (c : Cell) : Prop :=
-  c.width = 0 ∧ c.scalars = [] ∨ (c.width = 1 ∨ c.width = 2) ∧ c.scalars ≠ []
-
-/-- **A frame serve-table 1 admits**: its rows and its columns each at most 1000, each row it
-carries one of the grid's, and every pen's attributes at most 63 and every cell admitted. A
-colour's index and parts are bytes, and a scalar a Unicode scalar value, by their types. -/
-@[expose]
-def Admits (f : Frame) : Prop :=
-  f.rows ≤ 1000 ∧
-    f.cols ≤ 1000 ∧
-    ∀ r ∈ f.changed, r.1 < f.rows ∧ ∀ s ∈ r.2, s.pen.attrs ≤ 63 ∧ ∀ c ∈ s.cells, Cell.Admitted c
-
-/-- A wrong part: a frame that carries every row of the latest grid, changed or not. -/
-@[expose]
-def everyRow (version : Nat) (_ : Option Grid) (latest : Grid) : Frame :=
-  { version, rows := latest.rows, cols := latest.cols,
-    changed := latest.lines.zipIdx.map fun (line, i) => (i, line), cursor := latest.cursor,
-    title := latest.title }
-
-/-- A wrong part: a frame that carries only the first row that changed. -/
-@[expose]
-def firstRow (version : Nat) (told : Option Grid) (latest : Grid) : Frame :=
-  { version, rows := latest.rows, cols := latest.cols,
-    changed :=
-      ((latest.lines.zipIdx.filter fun (line, i) =>
-                decide ((Grid.base told latest.rows latest.cols)[i]? ≠ some line)).map
-            fun (line, i) => (i, line)).take
-        1,
-    cursor := latest.cursor, title := latest.title }
-
-/-- A wrong part: a frame that carries the rows that differ from the grid's, as though a frame of
-another size kept the grid's rows. -/
-@[expose]
-def keepsRows (version : Nat) (told : Option Grid) (latest : Grid) : Frame :=
-  { version, rows := latest.rows, cols := latest.cols,
-    changed :=
-      (latest.lines.zipIdx.filter fun (line, i) =>
-            decide (((told.map (·.lines)).getD [])[i]? ≠ some line)).map
-        fun (line, i) => (i, line),
-    cursor := latest.cursor, title := latest.title }
-
-/-- **One renderer draws a table's grids**, of the terminals `live` admits, whose rows and
-columns `rowCount` and `colCount` count and whose rows `getRow` gives, where `utf8s` writes scalars
-in UTF-8, `trim` drops trailing blanks and `rowText` is a row as `capture` prints it, for the grids
-`render` gives, the runs `row` draws, the screens `screen` gives and the frames `changes` gives:
-a live terminal's grid is its rows, each as `row` draws it, with the cursor and the title `screen`
-gives; a row's runs hold its cells, cell for cell (`Cell.of`), and give each its pen, are maximal
-(`Compact`), and hold scalars that, trimmed and in UTF-8, are the row as `capture` prints it; and
-every frame of a live terminal's grid, from any grid a client holds, is one serve-table 1 admits
-(`Admits`). -/
-@[expose]
-def OneRenderer {V : Type} (live : V → Prop) (rowCount colCount : V → Nat)
-    (getRow : V → Nat → Terminal.Vt.Row) (utf8s : List Char → List UInt8)
-    (trim : List Char → List Char) (rowText : Terminal.Vt.Row → List UInt8) (screen : V → Screen)
-    (row : Terminal.Vt.Row → List Span) (render : V → Grid)
-    (changes : Nat → Option Grid → Grid → Frame) : Prop :=
-  ∀ (v : V) (r : Terminal.Vt.Row) (sent : Nat) (told : Option Grid),
-    live v →
-      render v =
-          { rows := rowCount v, cols := colCount v,
-            lines := (List.range (rowCount v)).map fun y => row (getRow v y),
-            cursor := (screen v).cursor, title := (screen v).title } ∧
-        cellsOf (row r) = r.toList.map Cell.of ∧
-        pensOf (row r) = r.toList.map (fun c => Pen.of c.pen) ∧
-        Compact (row r) ∧
-        utf8s (trim (scalarsOf (row r))) = rowText r ∧ Admits (changes sent told (render v))
-
-/-- A wrong part: runs of a row that drop each cell's marks. -/
-@[expose]
-def unmarked (row : Terminal.Vt.Row) : List Span :=
-  row.toList.map fun c =>
-    { pen := Pen.of c.pen,
-      cells := [{ width := c.width, scalars := if c.width = 0 then [] else [scalar c.base] }] }
-
-/-- A wrong part: runs of a row that spell the right half of a wide character with the blank it
-holds. -/
-@[expose]
-def spelledShadow (row : Terminal.Vt.Row) : List Span :=
-  row.toList.map fun c =>
-    { pen := Pen.of c.pen,
-      cells := [{ width := c.width, scalars := scalar c.base :: c.marks.map scalar }] }
-
-end Table
+def Far.fresh (host : String) : Far := { host }
 
 /-- What a connection holds for a watch, a subscription to a session's terminal: asked for and not
 answered yet, a screen's or a history's; open on a screen, which its subscriber was last told and
 the latest look found; open on a history, with the lines that left the screen since the last
 update, a bounded tail and a count of those it dropped; an attach, read-only or not, asked for and
-not answered yet, or open, with how far its connection's frames are read and the bytes that wait
-for its subscriber; or a table, read-only or not, asked for and not answered yet, or open, with how
-many frames it sent, the grid its subscriber holds and the grid the latest look found. -/
+not answered yet, of a host's session or not, or open, with how far its connection's frames are
+read, the bytes that wait for its subscriber and, of a host's session, its bridge; or a table,
+read-only or not, asked for and not answered yet, of a host's session or not, or open, with how
+many frames it sent, the grid its subscriber holds, the grid the latest look found and, of a
+host's session, its bridge. -/
 inductive Watch where
   /-- Asked for, of a history or else of a screen, and not answered yet. -/
   | asked (history : Bool)
@@ -1890,16 +1504,51 @@ inductive Watch where
   | screen (told latest : Screen)
   /-- Open on a history: the lines that left since the last update. -/
   | history (pending : Log Line)
-  /-- An attach asked for, read-only or not, and not answered yet. -/
-  | attaching (readOnly : Bool)
-  /-- An attach open, read-only or not: the decoder of its connection's frames, and the bytes that
-  wait for its subscriber, in order. -/
-  | stream (readOnly : Bool) (decoder : Session.Wire.Decoder) (pending : List UInt8)
-  /-- A table asked for, read-only or not, and not answered yet. -/
-  | tabling (readOnly : Bool)
+  /-- An attach asked for, read-only or not, and not answered yet, of the session of `host`, when
+  its target names one. -/
+  | attaching (readOnly : Bool) (host : Option String)
+  /-- An attach open, read-only or not: the decoder of its connection's frames, the bytes that
+  wait for its subscriber, in order, and, of a host's session, its bridge. -/
+  |
+  stream (readOnly : Bool) (decoder : Session.Wire.Decoder) (pending : List UInt8)
+    (far : Option Far)
+  /-- A table asked for, read-only or not, and not answered yet, of the session of `host`, when its
+  target names one. -/
+  | tabling (readOnly : Bool) (host : Option String)
   /-- A table open, read-only or not: how many frames it sent, the grid its subscriber holds, none
-  before the first frame, and the grid the latest look found. -/
-  | table (readOnly : Bool) (version : Nat) (told : Option Table.Grid) (latest : Table.Grid)
+  before the first frame, the grid the latest look found and, of a host's session, its bridge. -/
+  |
+  table (readOnly : Bool) (version : Nat) (told : Option Table.Grid) (latest : Table.Grid)
+    (far : Option Far)
+
+/-- **The host a target names**: what follows its first `@`, as `parseTarget` splits a target it
+takes; none for a target with no `@`, the name of a session of this host. -/
+@[expose]
+def targetHost (target : String) : Option String :=
+  if (target.splitOn "@").tail.isEmpty then none
+  else some (String.intercalate "@" (target.splitOn "@").tail)
+
+/-- The host of the session an attach or a table watches, when its target names one; none for any
+other watch. -/
+@[expose]
+def Watch.host? : Watch → Option String
+  | .attaching _ host | .tabling _ host => host
+  | .stream _ _ _ far | .table _ _ _ _ far => far.map (·.host)
+  | _ => none
+
+/-- The bridge of an attach or a table open on a host's session; none for any other watch. -/
+@[expose]
+def Watch.far? : Watch → Option Far
+  | .stream _ _ _ far | .table _ _ _ _ far => far
+  | _ => none
+
+/-- A watch whose bridge is `far` instead: an attach or a table open on a host's session with that
+bridge, and any other watch as it is. -/
+@[expose]
+def Watch.withFar (far : Far) : Watch → Watch
+  | .stream readOnly decoder pending (some _) => .stream readOnly decoder pending (some far)
+  | .table readOnly version told latest (some _) => .table readOnly version told latest (some far)
+  | w => w
 
 /-- The two lowercase hexadecimal digits of a byte. -/
 @[expose]
@@ -2298,6 +1947,37 @@ def alone : String :=
   "the handshake and each subscription are messages of their own, outside any batch, and a \
     subscription is a request, with an id"
 
+/-- Why `serve` refuses a control of an attach or a table of a host's session sent in a batch:
+its host answers it later than its batch is answered. -/
+@[expose]
+def farAlone : String :=
+  "a control of an attach or a table of a host's session is a message of its own, outside any \
+    batch"
+
+/-- **The failure of a request whose host gave no answer**, -32803, LSP's RequestFailed: a request
+`serve` took and forwarded to the host's `serve`, which gave no answer linger reads before its
+bridge ended, so that it may or may not have reached the session; its message names the host, as
+clean text. -/
+@[expose]
+def noAnswer (host : String) : ExactJSON.RPC.Error :=
+  { code := -32803, message := "no answer from linger serve on '" ++ host ++ "'" }
+
+/-- The most controls an attach or a table of a host's session awaits its host's answers to: one
+more is refused (`farFull`). -/
+@[expose]
+def awaitCap : Nat := 64
+
+/-- **The failure of a control past the cap**, -32803, LSP's RequestFailed: a control of an attach
+or a table of a host's session that awaits its host's answers to `awaitCap` controls already, which
+`serve` hands its connection nothing of. -/
+@[expose]
+def farFull (host : String) : ExactJSON.RPC.Error :=
+  { code := -32803,
+    message :=
+      "64 controls already await an answer from linger serve on '" ++ host ++
+        "': \
+      nothing was typed" }
+
 /-- The handler that answers each call with the next of the answers it holds, in turn: given the
 answers of a line's calls, in the order `respond` makes them, it answers each with its own. -/
 @[expose]
@@ -2394,6 +2074,9 @@ inductive Event where
   one, a saved screen shown instead, so nothing reaches its session any more; a table's carries
   the last grid its session's program left (`Table.render`), when there is one. -/
   | parted (id : Id) (last : Option Table.Grid)
+  /-- The host of the attach or the table with this id answered the oldest of the requests its
+  controls became that it had yet to answer, as the host gave it: its result, or its error. -/
+  | replied (id : Id) (answer : Except ExactJSON.RPC.Error Value)
 
 /-- What a connection does. -/
 inductive Effect where
@@ -2412,16 +2095,77 @@ inductive Effect where
   /-- Write these messages, in order, on the connection of the attach with this id, as an attach
   client writes its keys and its terminal's size. -/
   | relay (id : Id) (messages : List Session.Wire.Msg)
+  /-- Write these messages, in order, on the connection of the attach or the table with this id,
+  the bridge to its host's `serve`, as the requests of the control with the id `asker`, whose
+  answers the host gives (`Event.replied`), or, for a control with no id, as notifications, which
+  the host does not answer. -/
+  | forward (id : Id) (asker : Option Id) (messages : List Session.Wire.Msg)
+  /-- Write the response to the control with this id, which its host's answers gave. -/
+  | reply (id : Id) (answer : Except ExactJSON.RPC.Error Value)
 
-/-- **The line an effect writes**: a response, the response to a subscription's request, carrying
-its id, or a notification; none for a perform or a relay, which write on no line of the client's.
--/
+/-- **The line an effect writes**: a response, the response to a subscription's request or to a
+control its host answered, carrying its id, or a notification; none for a perform, a relay or a
+forward, which write on no line of the client's. -/
 @[expose]
 def Effect.line? : Effect → Option Value
   | .respond response => some response
   | .answer id result => some (ExactJSON.RPC.response id (.ok result))
+  | .reply id heard => some (ExactJSON.RPC.response id heard)
   | .notify method params => some (notification method params)
-  | .perform .. | .relay .. => none
+  | .perform .. | .relay .. | .forward .. => none
+
+/-- What a host's answer to one of a control's requests says of the control, `done` the result of
+`done`: nothing for `done`, its error for an error, and that the host gave no answer linger reads
+(`noAnswer`) for any other result. -/
+@[expose]
+def Far.fault (host : String) (done : Value) :
+    Except ExactJSON.RPC.Error Value → Option ExactJSON.RPC.Error
+  | .error e => some e
+  | .ok v => if v = done then none else some (noAnswer host)
+
+/-- A control's answer of the first error its host answered, when there is one, else `done`. -/
+@[expose]
+def Far.answer (done : Value) : Option ExactJSON.RPC.Error → Except ExactJSON.RPC.Error Value
+  | some e => .error e
+  | none => .ok done
+
+/-- **What a bridge does with its host's answer** to the oldest of the requests its controls became
+that the host had yet to answer, `done` the result of `done`: the oldest control owes one answer
+fewer, keeping the first error its host answered (`Far.fault`); once it owes none, it awaits no
+more and is answered, with that error, or `done` when its host answered `done` to every request it
+became (`Far.answer`); a bridge that awaits nothing does nothing. -/
+@[expose]
+def Far.hear (done : Value) (far : Far) (answer : Except ExactJSON.RPC.Error Value) :
+    Far × List Effect :=
+  match far.awaiting with
+  | [] => (far, [])
+  | oldest :: rest =>
+    if oldest.owed ≤ 1 then
+      ({ far with awaiting := rest },
+        [.reply oldest.asker (Far.answer done (oldest.first.or (Far.fault far.host done answer)))])
+    else
+      ({ far with
+          awaiting :=
+            { oldest with
+                owed := oldest.owed - 1
+                first := oldest.first.or (Far.fault far.host done answer) } ::
+              rest },
+        [])
+
+/-- **What a bridge's end does to the controls it awaits**: each is answered that its host gave no
+answer (`noAnswer`), oldest first. -/
+@[expose]
+def Far.lost (far : Far) : List Effect :=
+  far.awaiting.map fun a => .reply a.asker (.error (noAnswer far.host))
+
+/-- What the end of an open attach or table, or of its connection, writes of the controls its
+bridge awaits, when it has one (`Far.lost`). -/
+@[expose]
+def Far.settle (far : Option Far) : List Effect := (far.map Far.lost).getD []
+
+/-- A bridge that awaits nothing more, when there is one. -/
+@[expose]
+def Far.drained (far : Option Far) : Option Far := far.map fun f => { f with awaiting := [] }
 
 /-- The tickets of the requests effects perform for the calls of a line, in order. -/
 @[expose]
@@ -2568,13 +2312,15 @@ def Effect.Negotiating : Effect → Prop
   | _ => False
 
 /-- Whether an effect answers the request with this id: a response to it, or performing a request
-for a line's call, whose reply the line's response gives, or for the subscription the id names. -/
+for a line's call, whose reply the line's response gives, or for the subscription the id names, or
+forwarding the control with the id to its host, whose answers answer it. -/
 @[expose]
 def Effect.Answers (id : Id) : Effect → Prop
   | .respond response => ∃ answer, response = ExactJSON.RPC.response id answer
   | .perform (.call _) .. => True
   | .perform (.stream opened) .. => opened = id
-  | .answer .. | .notify .. | .relay .. => False
+  | .forward _ asker _ => asker = some id
+  | .answer .. | .notify .. | .relay .. | .reply .. => False
 
 /-- A wrong part: a connection that answers every request object at once with an empty result,
 whatever its handshake says, and otherwise steps as `step` does. -/
@@ -2643,8 +2389,8 @@ its handshake; until it is ready it writes nothing but responses whose only resu
 notification of its own, after `initialize` was answered; `initialize`'s result goes only to
 `initialize`, a request of its own, with the version the client asked for, one it speaks; it
 answers or performs every request of its own; each notification names a subscription open, of its
-kind; it relays messages only to an attach or a table open and writable, so that a read-only one
-types nothing; the sessions table opens only by its
+kind; it relays or forwards messages only to an attach or a table open and writable, so that a
+read-only one types nothing; the sessions table opens only by its
 `sessions/subscribe`, a request of its own, which opens it in a ready connection, and a watch only
 by its request of its own; and `sessions/unsubscribe` closes the subscription it names. -/
 @[expose]
@@ -2684,17 +2430,18 @@ def Negotiated {σ : Type} (reader : FromValue Method) (init : σ) (phase : σ �
                 method = "session/history/changed" ∧
                   (∃ pending, watching s id = some (.history pending)) ∨
                 method = "session/output" ∧
-                  ((∃ readOnly, watching s id = some (.attaching readOnly)) ∨
-                    ∃ readOnly decoder pending,
-                      watching s id = some (.stream readOnly decoder pending)) ∨
+                  ((∃ readOnly host, watching s id = some (.attaching readOnly host)) ∨
+                    ∃ readOnly decoder pending far,
+                      watching s id = some (.stream readOnly decoder pending far)) ∨
                 method = "session/table/changed" ∧
-                  ∃ readOnly version told latest,
-                    watching s id = some (.table readOnly version told latest))) ∧
+                  ∃ readOnly version told latest far,
+                    watching s id = some (.table readOnly version told latest far))) ∧
     (∀ e ∈ (step s ev).2,
       ∀ id messages,
-        e = .relay id messages →
-          (∃ decoder pending, watching s id = some (.stream false decoder pending)) ∨
-            ∃ version told latest, watching s id = some (.table false version told latest)) ∧
+        (e = .relay id messages ∨ ∃ asker, e = .forward id asker messages) →
+          (∃ decoder pending far, watching s id = some (.stream false decoder pending far)) ∨
+            ∃ version told latest far,
+              watching s id = some (.table false version told latest far)) ∧
     (∀ id,
       subscription (step s ev).1 = some id →
         subscription s = some id ∨
@@ -2735,11 +2482,12 @@ version and the command line `C`, whose build is this binary's: it reads methods
 (`ExactJSON.LawfulValue`); it reads a line's JSON text in any spelling, nested at most
 `Listing.depth` deep; and at every state it holds (`Reached`), a line that holds no call it reads
 gets the response JSON-RPC gives it (`respondIn`) and changes nothing; a line that opens no
-subscription gets, once the requests it performs answered, one at a time in any order, the response
-JSON-RPC gives it with an answer for each of its calls, the results of those requests among them, in
-order; it negotiates before it acts and notifies only subscriptions open (`Negotiated`); and before
-its handshake, `initialize`, a request of its own with a version it speaks and a clean client name,
-gets the welcome that names that version, linger's version and this build. -/
+subscription and forwards no request to a host gets, once the requests it performs answered, one
+at a time in any order, the response JSON-RPC gives it with an answer for each of its calls, the
+results of those requests among them, in order; it negotiates before it acts and notifies only
+subscriptions open (`Negotiated`); and before its handshake, `initialize`, a request of its own
+with a version it speaks and a clean client name, gets the welcome that names that version,
+linger's version and this build. -/
 @[expose, reducible]
 def IsJsonRpc (J : Json) (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value)
     (M : Machine) (versionNumber : String) (C : Cli) : Prop :=
@@ -2757,6 +2505,8 @@ def IsJsonRpc (J : Json) (valueRead : Nat → ByteArray → Except ExactJSON.Rea
           (∀ id method request input client,
               Effect.perform (.stream id) method request input client ∉
                 (M.step s (.received read)).2) →
+            (∀ key asker messages,
+              Effect.forward key (some asker) messages ∉ (M.step s (.received read)).2) →
             order.Perm (tickets (M.step s (.received read)).2) →
             ∃ answers : List (Except ExactJSON.RPC.Error Value),
               answers.length = (Calls J.reader read).length ∧
@@ -2909,48 +2659,56 @@ the subscriber holds; a free writer sends, when the latest grid is not what the 
 the next frame, numbered one past the last, after which the subscriber holds the latest grid; when
 its connection to the session ends, its parting, the table is read-only from then on, and the last
 grid the session's program left, when the parting carries it, is its latest look, which answers
-the request of one not yet opened, so that its end is a frame of that grid; when the table ends,
-one not yet opened answers its request with what it found, and an open one sends the next frame as
-its last update, whose `closed` gives the answer and the code of what it found, and the connection
-holds it no more; and the frame `changes` gives is numbered as asked and exact from what the
-subscriber holds to the latest grid (`Table.Exact`), each grid with as many rows as it says, so
-that a subscriber that applies every frame it was sent by serve-table 1's rule
-(`Table.Grid.apply`), from no grid, holds the latest grid sent. -/
+the request of one not yet opened, so that its end is a frame of that grid, and every control its
+bridge to a host's session awaits is answered that its host gave no answer (`Far.settle`); a table
+opened on a host's session holds a bridge to it that awaits nothing yet; when the table ends, one
+not yet opened answers its request with what it found, and an open one answers every control its
+bridge awaits so, then sends the next frame as its last update, whose `closed` gives the answer and
+the code of what it found, and the connection holds it no more; and the frame `changes` gives is
+numbered as asked and exact from what the subscriber holds to the latest grid (`Table.Exact`), each
+grid with as many rows as it says, so that a subscriber that applies every frame it was sent by
+serve-table 1's rule (`Table.Grid.apply`), from no grid, holds the latest grid sent. -/
 @[expose]
 def TableFollows {σ : Type} (watching : σ → Id → Option Watch) (step : σ → Event → σ × List Effect)
     (result : Api.Found → Shows → Value) (answerOf : Api.Found → Os.Answer)
     (code : Os.Answer → UInt32) (changes : Nat → Option Table.Grid → Table.Grid → Table.Frame)
     (s : σ) : Prop :=
   ∀ (id : Id) (readOnly : Bool) (version : Nat) (told : Option Table.Grid)
-    (latest grid : Table.Grid) (found : Api.Found) (said : Log String),
-    (watching s id = some (.tabling readOnly) →
+    (latest grid : Table.Grid) (found : Api.Found) (said : Log String) (host : Option String)
+    (far : Option Far),
+    (watching s id = some (.tabling readOnly host) →
         (step s (.tabled id grid)).2 = [.answer id (result .done {})] ∧
-          watching (step s (.tabled id grid)).1 id = some (.table readOnly 0 none grid) ∧
+          watching (step s (.tabled id grid)).1 id =
+            some (.table readOnly 0 none grid (host.map Far.fresh)) ∧
           (step s (.parted id (some grid))).2 = [.answer id (result .done {})] ∧
-          watching (step s (.parted id (some grid))).1 id = some (.table true 0 none grid) ∧
+          watching (step s (.parted id (some grid))).1 id =
+            some (.table true 0 none grid (host.map Far.fresh)) ∧
           (step s (.parted id none)).2 = [] ∧
-          watching (step s (.parted id none)).1 id = some (.tabling true) ∧
+          watching (step s (.parted id none)).1 id = some (.tabling true host) ∧
           (∃ shows, (step s (.unwatched id found said)).2 = [.answer id (result found shows)]) ∧
           watching (step s (.unwatched id found said)).1 id = none) ∧
-      (watching s id = some (.table readOnly version told latest) →
+      (watching s id = some (.table readOnly version told latest far) →
         (step s (.tabled id grid)).2 = [] ∧
-          watching (step s (.tabled id grid)).1 id = some (.table readOnly version told grid) ∧
-          (step s (.parted id (some grid))).2 = [] ∧
-          watching (step s (.parted id (some grid))).1 id = some (.table true version told grid) ∧
-          (step s (.parted id none)).2 = [] ∧
-          watching (step s (.parted id none)).1 id = some (.table true version told latest) ∧
+          watching (step s (.tabled id grid)).1 id = some (.table readOnly version told grid far) ∧
+          (step s (.parted id (some grid))).2 = Far.settle far ∧
+          watching (step s (.parted id (some grid))).1 id =
+            some (.table true version told grid (Far.drained far)) ∧
+          (step s (.parted id none)).2 = Far.settle far ∧
+          watching (step s (.parted id none)).1 id =
+            some (.table true version told latest (Far.drained far)) ∧
           (step s (.flush id)).2 =
             (if told = some latest then []
             else
               [.notify "session/table/changed"
                   (Table.update id (changes (version + 1) told latest) none)]) ∧
           watching (step s (.flush id)).1 id =
-            (if told = some latest then some (.table readOnly version told latest)
-            else some (.table readOnly (version + 1) (some latest) latest)) ∧
+            (if told = some latest then some (.table readOnly version told latest far)
+            else some (.table readOnly (version + 1) (some latest) latest far)) ∧
           (∃ closed : Result,
             (step s (.unwatched id found said)).2 =
-                [.notify "session/table/changed"
-                    (Table.update id (changes (version + 1) told latest) (some closed))] ∧
+                Far.settle far ++
+                  [.notify "session/table/changed"
+                      (Table.update id (changes (version + 1) told latest) (some closed))] ∧
               closed.answer = answerName (answerOf found) ∧
               closed.code = (code (answerOf found)).toNat) ∧
           watching (step s (.unwatched id found said)).1 id = none) ∧
@@ -2988,32 +2746,73 @@ request is answered, and then whether it is read-only; none for any other watch,
 yet included. -/
 @[expose]
 def Watch.converses : Watch → Option Bool
-  | .stream readOnly _ _ => some readOnly
-  | .table readOnly _ _ _ => some readOnly
+  | .stream readOnly _ _ _ => some readOnly
+  | .table readOnly _ _ _ _ => some readOnly
   | _ => none
+
+/-- **What a control of a writable attach or table over a host's bridge does**, of the connection
+whose states read as `watching` and whose results are `result`, at `s`, for the request `n` of the
+attach or the table `key` names, the watch `w` with the bridge `far`, the messages the control
+became and the step that took it, `after`: when the bridge awaits fewer than `awaitCap` controls,
+a control that became no message is answered `done` at once, as a local one is, and any other is
+forwarded, its messages written on the bridge as the requests of `n`, and answered nothing yet,
+the watch then awaiting it last, owing an answer for each message; at the cap, it is refused
+(`farFull`), handing its connection nothing. -/
+@[expose]
+def Forwards {σ : Type} (watching : σ → Id → Option Watch) (result : Api.Found → Shows → Value)
+    (key n : Id) (w : Watch) (far : Far) (messages : List Session.Wire.Msg)
+    (after : σ × List Effect) : Prop :=
+  (far.awaiting.length < awaitCap →
+      (messages = [] →
+          after.2 = [.relay key [], .respond (ExactJSON.RPC.response n (.ok (result .done {})))]) ∧
+        (messages ≠ [] →
+          after.2 = [.forward key (some n) messages] ∧
+            watching after.1 key =
+              some
+                (w.withFar
+                  { far with
+                    awaiting := far.awaiting ++ [{ asker := n, owed := messages.length }] }))) ∧
+    (awaitCap ≤ far.awaiting.length →
+      after.2 = [.respond (ExactJSON.RPC.response n (.error (farFull far.host)))])
 
 /-- **A control's answer means what happened**, of the connection whose states read as `watching`,
 whose transition is `step` and whose results are `result`, at `s`, for every attach or table
 `key` names and every request `n`: `session/input` of base64 that decodes to `bytes`, and
-`session/resize` of a size from 1 to 1000 each way, are answered `done` exactly when the attach or
-the table converses writable (`Watch.converses`), and then only after the connection it converses
-over is handed their messages, the keys exactly, in input frames, and the size; a read-only one
-refuses them (`readOnlyRefused`), and one that does not converse, not answered yet or none, refuses
-them as naming no subscription (`noSuchSubscription`), each handing its connection nothing; a size
-past 1 to 1000 is refused as no size `serve` takes (`sizeRange`); and once the connection it
-converses over parted, it converses read-only, so nothing is answered `done` that cannot reach
-its session. -/
+`session/resize` of a size from 1 to 1000 each way, of an attach or a table that converses
+writable (`Watch.converses`) with no bridge to a host, are answered `done`, and only after the
+connection it converses over is handed their messages, the keys exactly, in input frames, and the
+size; of one with a bridge, they are forwarded, the keys exactly, in input frames, or the size,
+and answered once the host answered every request they became (`Forwards`), with their host's
+answers (`Far.hear`): `done` only when it answered `done` to every one, and else the first error
+it answered; a read-only one refuses them (`readOnlyRefused`), and one that does not converse, not
+answered yet or none, refuses them as naming no subscription (`noSuchSubscription`), each handing
+its connection nothing; a size past 1 to 1000 is refused as no size `serve` takes (`sizeRange`);
+once the connection it converses over parted, it converses read-only, so nothing is answered `done`
+that cannot reach its session, and every control its bridge awaits is answered that its host gave
+no answer (`Far.settle`); an answer of a host for a watch with no bridge writes nothing; and
+`session/table` or `session/attach` of a target that names a host opens a watch of that host's
+session, and one of a target that names none a watch of a session of this host (`targetHost`). -/
 @[expose]
 def ControlsReach {σ : Type} (watching : σ → Id → Option Watch) (step : σ → Event → σ × List Effect)
     (result : Api.Found → Shows → Value) (s : σ) : Prop :=
-  ∀ (key n : Id) (data : String) (bytes : List UInt8) (cols rows : Nat),
+  ∀ (key n : Id) (data : String) (bytes : List UInt8) (cols rows : Nat)
+    (answer : Except ExactJSON.RPC.Error Value) (tabling : Tabling) (attaching : Attaching),
     (Base64.decode data.toList = some bytes →
         ((watching s key).bind Watch.converses = some false →
+            (watching s key).bind Watch.far? = none →
             ∃ chunks : List (List UInt8),
               (step s (typing n key data)).2 =
                   [.relay key (chunks.map Session.Wire.Msg.input),
                     .respond (ExactJSON.RPC.response n (.ok (result .done {})))] ∧
                 chunks.flatten = bytes) ∧
+          (∀ w far,
+            watching s key = some w →
+              w.converses = some false →
+              w.far? = some far →
+              ∃ chunks : List (List UInt8),
+                chunks.flatten = bytes ∧
+                  Forwards watching result key n w far (chunks.map Session.Wire.Msg.input)
+                    (step s (typing n key data))) ∧
           ((watching s key).bind Watch.converses = some true →
             (step s (typing n key data)).2 =
               [.respond (ExactJSON.RPC.response n (.error readOnlyRefused))]) ∧
@@ -3022,9 +2821,16 @@ def ControlsReach {σ : Type} (watching : σ → Id → Option Watch) (step : σ
               [.respond (ExactJSON.RPC.response n (.error noSuchSubscription))])) ∧
       (Sizable cols rows →
         ((watching s key).bind Watch.converses = some false →
+            (watching s key).bind Watch.far? = none →
             (step s (sizing n key cols rows)).2 =
               [.relay key [.resize cols.toUInt32 rows.toUInt32],
                 .respond (ExactJSON.RPC.response n (.ok (result .done {})))]) ∧
+          (∀ w far,
+            watching s key = some w →
+              w.converses = some false →
+              w.far? = some far →
+              Forwards watching result key n w far [.resize cols.toUInt32 rows.toUInt32]
+                (step s (sizing n key cols rows))) ∧
           ((watching s key).bind Watch.converses = some true →
             (step s (sizing n key cols rows)).2 =
               [.respond (ExactJSON.RPC.response n (.error readOnlyRefused))]) ∧
@@ -3034,9 +2840,29 @@ def ControlsReach {σ : Type} (watching : σ → Id → Option Watch) (step : σ
       (¬Sizable cols rows →
         (step s (sizing n key cols rows)).2 =
           [.respond (ExactJSON.RPC.response n (.error (ExactJSON.RPC.invalidParams sizeRange)))]) ∧
-      ((watching s key).bind Watch.converses ≠ none →
-        (step s (.parted key none)).2 = [] ∧
-          (watching (step s (.parted key none)).1 key).bind Watch.converses = some true)
+      (∀ w,
+        watching s key = some w →
+          w.converses ≠ none →
+          (step s (.parted key none)).2 = Far.settle w.far? ∧
+            (watching (step s (.parted key none)).1 key).bind Watch.converses = some true ∧
+            (watching (step s (.parted key none)).1 key).bind Watch.far? = Far.drained w.far?) ∧
+      (∀ w far,
+        watching s key = some w →
+          w.far? = some far →
+          (step s (.replied key answer)).2 = (Far.hear (result .done {}) far answer).2 ∧
+            watching (step s (.replied key answer)).1 key =
+              some (w.withFar (Far.hear (result .done {}) far answer).1)) ∧
+      ((watching s key).bind Watch.far? = none → (step s (.replied key answer)).2 = []) ∧
+      (∀ w,
+        watching s n = none →
+          watching (step s (.received (.ok (request n "session/table" tabling.json)))).1 n =
+            some w →
+          w.host? = targetHost tabling.name) ∧
+      ∀ w,
+        watching s n = none →
+          watching (step s (.received (.ok (request n "session/attach" attaching.json)))).1 n =
+            some w →
+          w.host? = targetHost attaching.name
 
 /-- A wrong part: a step that hands no attach's or table's connection anything, and otherwise
 steps as `step` does. -/
@@ -3067,6 +2893,30 @@ def typesAlways {σ : Type} (step : σ → Event → σ × List Effect) (s : σ)
     | _ => step s (.received (.ok v))
   | ev => step s ev
 
+/-- A wrong part: a step that writes on a host's bridge each message it forwards, as it hands a
+local session's connection a control's messages, and answers the control `done` at once, its results
+`result`, as `serve` answered before it awaited a host's answers, taking nothing the host answers
+then, and otherwise steps as `step` does. -/
+@[expose]
+def hasty {σ : Type} (result : Api.Found → Shows → Value) (step : σ → Event → σ × List Effect)
+    (s : σ) (ev : Event) : σ × List Effect :=
+  ((step s ev).1,
+    (step s ev).2.flatMap fun
+      | .forward key asker messages =>
+        .relay key messages ::
+          (asker.map fun n =>
+              Effect.respond (ExactJSON.RPC.response n (.ok (result .done {})))).toList
+      | .reply .. => []
+      | e => [e])
+
+/-- A wrong part: a step that takes each answer of a host as `done`, its results `result`, whatever
+the host answered, and otherwise steps as `step` does. -/
+@[expose]
+def agreeable {σ : Type} (result : Api.Found → Shows → Value) (step : σ → Event → σ × List Effect)
+    (s : σ) : Event → σ × List Effect
+  | .replied key _ => step s (.replied key (.ok (result .done {})))
+  | ev => step s ev
+
 /-! ## A session's terminal as bytes
 
 A client that is a terminal follows a session as an attach client does: `session/attach` attaches
@@ -3087,36 +2937,39 @@ def Carries (id : Id) (bytes : List UInt8) (params : Value) : Prop :=
     ∃ text, member? "data" params = some (.string text) ∧ Base64.decode text.toList = some bytes
 
 /-- **What one read of an attach's connection does**, for the attach `id`, read-only or not, whose
-connection's frames `dec` has read so far and whose subscriber `pending` waits for, when it took
-`bytes`, of which `feed` decodes messages as an attach client decodes them: when the connection's
-framing breaks, where an attach client writes nothing of the read and loses its connection, it
-sends one last update, which carries what waited and `closed`, and holds the attach no more; when
-one of the messages ends the attach (`Wire.Msg.ends`), it sends one last update, which carries
-what waited and the bytes an attach client writes of the messages (`Wire.shown`), and `closed`,
-and holds the attach no more; otherwise it sends nothing and holds the attach open, read-only as it
-was, its decoder past them and those bytes waiting after what waited. -/
+connection's frames `dec` has read so far, whose subscriber `pending` waits for and whose bridge to
+a host's session is `far`, when it took `bytes`, of which `feed` decodes messages as an attach
+client decodes them: when the connection's framing breaks, where an attach client writes nothing
+of the read and loses its connection, it answers every control its bridge awaits that its host
+gave no answer (`Far.settle`), then sends one last update, which carries what waited and `closed`,
+and holds the attach no more; when one of the messages ends the attach (`Wire.Msg.ends`), it
+answers those controls so, then sends one last update, which carries what waited and the bytes an
+attach client writes of the messages (`Wire.shown`), and `closed`, and holds the attach no more;
+otherwise it sends nothing and holds the attach open, read-only as it was, its decoder past them,
+those bytes waiting after what waited, and its bridge as it was. -/
 @[expose]
-def Streamed (readOnly : Bool)
+def Streamed (readOnly : Bool) (far : Option Far)
     (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
     (id : Id) (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (sent : List Effect)
     (after : Option Watch) : Prop :=
   if (feed dec bytes).1.errored then
     after = none ∧
       ∃ params,
-        sent = [.notify "session/output" params] ∧
+        sent = Far.settle far ++ [.notify "session/output" params] ∧
           Carries id pending params ∧ (member? "closed" params).isSome
   else
     if (feed dec bytes).2.any Session.Wire.Msg.ends then
       after = none ∧
         ∃ params,
-          sent = [.notify "session/output" params] ∧
+          sent = Far.settle far ++ [.notify "session/output" params] ∧
             Carries id (pending ++ Session.Wire.shown (feed dec bytes).2) params ∧
             (member? "closed" params).isSome
     else
       sent = [] ∧
         after =
           some
-            (.stream readOnly (feed dec bytes).1 (pending ++ Session.Wire.shown (feed dec bytes).2))
+            (.stream readOnly (feed dec bytes).1 (pending ++ Session.Wire.shown (feed dec bytes).2)
+              far)
 
 /-- **An attach's stream is exact, for every session an attach reaches**, of the connection whose
 states read as `watching`, whose transition is `step` and whose results are `result`, at `s` for
@@ -3127,12 +2980,14 @@ resumes it, as `attach` resumes it (`Recovery.visit`), and a remote one's the fr
 stream is relayed as (`Remote.Relays`); an ended one shows its final screen as one read, and then
 ends, having found how its program ended. The first read of the attach's connection answers its
 request, and every read is `Streamed`, so its subscriber gets the bytes an attach client writes of
-what the daemon sent, the repaint and the output after it, in order, every one and nothing else; a
-shown screen's read answers the request and leaves exactly the screen's bytes waiting; a free
-writer sends what waits, as one update without `closed`, when anything waits, and then nothing
-waits; and when the attach ends, having found `found`, one not yet opened answers its request with
-what it found, and an open one sends one last update, which carries what waits and `closed`, whose
-answer and code are those of what it found, and the connection holds it no more. -/
+what the daemon sent, the repaint and the output after it, in order, every one and nothing else; an
+attach opened on a host's session holds a bridge to it that awaits nothing yet; a shown screen's
+read answers the request and leaves exactly the screen's bytes waiting; a free writer sends what
+waits, as one update without `closed`, when anything waits, and then nothing waits; and when the
+attach ends, having found `found`, one not yet opened answers its request with what it found, and an
+open one answers every control its bridge awaits that its host gave no answer (`Far.settle`), then
+sends one last update, which carries what waits and `closed`, whose answer and code are those of
+what it found, and the connection holds it no more. -/
 @[expose]
 def AttachStream {σ : Type} (watching : σ → Id → Option Watch) (step : σ → Event → σ × List Effect)
     (result : Api.Found → Shows → Value) (answerOf : Api.Found → Os.Answer)
@@ -3140,27 +2995,29 @@ def AttachStream {σ : Type} (watching : σ → Id → Option Watch) (step : σ 
     (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
     (s : σ) (id : Id) (dec : Session.Wire.Decoder) (pending bytes screen : List UInt8)
     (found : Api.Found) (said : Log String) : Prop :=
-  ∀ readOnly,
-    (watching s id = some (.attaching readOnly) →
+  ∀ readOnly host far,
+    (watching s id = some (.attaching readOnly host) →
         (∃ rest,
             (step s (.read id bytes)).2 = .answer id (result .done {}) :: rest ∧
-              Streamed readOnly feed id {} [] bytes rest
+              Streamed readOnly (host.map Far.fresh) feed id {} [] bytes rest
                 (watching (step s (.read id bytes)).1 id)) ∧
           (step s (.read id (paint screen))).2 = [.answer id (result .done {})] ∧
-          watching (step s (.read id (paint screen))).1 id = some (.stream readOnly {} screen) ∧
+          watching (step s (.read id (paint screen))).1 id =
+            some (.stream readOnly {} screen (host.map Far.fresh)) ∧
           (∃ shows, (step s (.unwatched id found said)).2 = [.answer id (result found shows)]) ∧
           watching (step s (.unwatched id found said)).1 id = none) ∧
-      (watching s id = some (.stream readOnly dec pending) →
-        Streamed readOnly feed id dec pending bytes (step s (.read id bytes)).2
+      (watching s id = some (.stream readOnly dec pending far) →
+        Streamed readOnly far feed id dec pending bytes (step s (.read id bytes)).2
             (watching (step s (.read id bytes)).1 id) ∧
           (pending = [] → (step s (.flush id)).2 = []) ∧
           (pending ≠ [] →
             ∃ params,
               (step s (.flush id)).2 = [.notify "session/output" params] ∧
                 Carries id pending params ∧ member? "closed" params = none) ∧
-          watching (step s (.flush id)).1 id = some (.stream readOnly dec []) ∧
+          watching (step s (.flush id)).1 id = some (.stream readOnly dec [] far) ∧
           (∃ (params : Value) (closed : Result),
-            (step s (.unwatched id found said)).2 = [.notify "session/output" params] ∧
+            (step s (.unwatched id found said)).2 =
+                Far.settle far ++ [.notify "session/output" params] ∧
               Carries id pending params ∧
               member? "closed" params = some closed.json ∧
               closed.answer = answerName (answerOf found) ∧
@@ -3183,7 +3040,7 @@ def unpainted {σ : Type} (watching : σ → Id → Option Watch) (step : σ →
     (s : σ) : Event → σ × List Effect
   | .read id bytes =>
     match watching s id with
-    | some (.attaching _) => step s (.read id [])
+    | some (.attaching _ _) => step s (.read id [])
     | _ => step s (.read id bytes)
   | ev => step s ev
 
@@ -3242,6 +3099,18 @@ def Machine.typesAlways (M : Machine) : Machine := { M with step := Serve.typesA
 @[expose]
 def Machine.unpainted (M : Machine) : Machine :=
   { M with step := Serve.unpainted M.watching M.step }
+
+/-- A wrong connection: one that answers each control it forwards to a host `done` at once, its
+results `result`, whatever the host answers (`hasty`). -/
+@[expose]
+def Machine.hasty (M : Machine) (result : Api.Found → Shows → Value) : Machine :=
+  { M with step := Serve.hasty result M.step }
+
+/-- A wrong connection: one that takes each answer of a host as `done`, its results `result`
+(`agreeable`). -/
+@[expose]
+def Machine.agreeable (M : Machine) (result : Api.Found → Shows → Value) : Machine :=
+  { M with step := Serve.agreeable result M.step }
 
 /-! ## Remote hosts through `serve`
 

@@ -452,4 +452,16 @@ theorem Remote.relays_rejects_undecoded :
   simp [Remote.undecoded, Remote.keys, toValue_keys, Keys.json, Remote.output, member?, List.lookup,
     Base64.encode, Base64.encodeTo, ExactJSON.RPC.RequestId.value, Session.Wire.shown] at shown
 
+/-- **The host an attach or a table reaches is the one the command line reaches**: of a target
+`parseTarget` takes, the host `targetHost` reads, which `serve` bridges an attach or a table to, is
+the parsed target's. -/
+theorem targetHost_parseTarget (target : String) (parsed : Linger.Target.Remote.Target)
+    (taken : Linger.Target.Remote.parseTarget target = some parsed) :
+    targetHost target = parsed.host := by
+  unfold Linger.Target.Remote.parseTarget at taken
+  split at taken
+  · cases taken
+    rfl
+  · cases taken
+
 end Linger.App.Serve

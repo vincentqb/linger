@@ -266,7 +266,8 @@ def grid (title : String) : Table.Grid :=
 /-- A ready connection that holds one table, read-only, which sent a frame of `grid ""` and whose
 latest look found `latest`. -/
 def tableAt (latest : Table.Grid) : State :=
-  { stage := .ready "2025-06-18", watches := [(.integer 1, .table true 1 (some (grid "")) latest)] }
+  { stage := .ready "2025-06-18"
+    watches := [(.integer 1, .table true 1 (some (grid "")) latest none)] }
 
 -- the writer finds a table due without reading its grids: a table that took no look since the
 -- writer last flushed it is not due, whether or not its latest grid is the one its subscriber

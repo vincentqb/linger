@@ -18,6 +18,7 @@ import Linger.App.CoreCode.RemoteClient
 import all Linger.App.Proofs.RemoteClient
 import Linger.App.CoreCode.Screener
 import all Linger.App.Proofs.Screener
+import all Init.Data.String.Legacy
 
 /-! # Subscriptions are exact
 
@@ -313,6 +314,17 @@ theorem stream_line (s : State) (v : Value) (id : Id) (method : String) (params 
     handleCall_ready notGreet ready, streams, List.any_cons, List.any_nil, Slot.streams,
     Bool.or_false]
 
+/-- The session `a` names no host. -/
+theorem targetHost_a : targetHost "a" = none := by
+  unfold targetHost String.splitOn
+  repeat (rw [String.splitOnAux.eq_1]; simp +decide only [↓reduceIte])
+
+/-- The target `a@h` names a host. -/
+theorem targetHost_ah : ∃ host, targetHost "a@h" = some host := by
+  unfold targetHost String.splitOn
+  repeat (rw [String.splitOnAux.eq_1]; simp +decide only [↓reduceIte])
+  exact ⟨_, rfl⟩
+
 /-- `session/history` of the session `a`, as the request 2. -/
 def historyLine : Event :=
   .received (.ok (request (.integer 2) "session/history" (.table #[("name", .string "a")])))
@@ -342,7 +354,7 @@ first read not yet come. -/
 theorem reach_attach :
     reach State.init step (cleanHandshake ++ [attachLine]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .attaching false)] } : StateRec) := by
+         watches := [(.integer 2, .attaching false none)] } : StateRec) := by
   rw [reach_append, reach_cleanHandshake]
   show (step _ attachLine).1 = _
   unfold attachLine
@@ -350,14 +362,15 @@ theorem reach_attach :
       Method.reader.fromValue? (.table #[("session/attach", .table #[("name", .string "a")])]) =
         .ok (.«session/attach» none "a" none) :=
     Method.reader_json (.«session/attach» none "a" none)
-  rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl)]
+  rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl),
+    ← targetHost_a]
   rfl
 
 /-- **An attach's first read, of nothing, opens its stream**, with nothing waiting. -/
 theorem reach_stream :
     reach State.init step (cleanHandshake ++ [attachLine, .read (.integer 2) []]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .stream false {} [])] } : StateRec) := by
+         watches := [(.integer 2, .stream false {} [] none)] } : StateRec) := by
   rw [show cleanHandshake ++ [attachLine, .read (.integer 2) []] =
       (cleanHandshake ++ [attachLine]) ++ [.read (.integer 2) []] from rfl,
     reach_append, reach_attach]
@@ -378,7 +391,7 @@ read-only**, its first read not yet come. -/
 theorem reach_readOnlyAttach :
     reach State.init step (cleanHandshake ++ [readOnlyAttachLine]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .attaching true)] } : StateRec) := by
+         watches := [(.integer 2, .attaching true none)] } : StateRec) := by
   rw [reach_append, reach_cleanHandshake]
   show (step _ readOnlyAttachLine).1 = _
   unfold readOnlyAttachLine
@@ -388,7 +401,8 @@ theorem reach_readOnlyAttach :
             #[("session/attach", .table #[("name", .string "a"), ("readOnly", .boolean true)])]) =
         .ok (.«session/attach» none "a" (some true)) :=
     Method.reader_json (.«session/attach» none "a" (some true))
-  rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl)]
+  rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl),
+    ← targetHost_a]
   rfl
 
 /-- **A read-only attach's first read, of nothing, leaves it streaming read-only**, having shown
@@ -396,7 +410,7 @@ nothing. -/
 theorem reach_readOnlyStream :
     reach State.init step (cleanHandshake ++ [readOnlyAttachLine, .read (.integer 2) []]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .stream true {} [])] } : StateRec) := by
+         watches := [(.integer 2, .stream true {} [] none)] } : StateRec) := by
   rw [show cleanHandshake ++ [readOnlyAttachLine, .read (.integer 2) []] =
       (cleanHandshake ++ [readOnlyAttachLine]) ++ [.read (.integer 2) []] from rfl,
     reach_append, reach_readOnlyAttach]
@@ -404,6 +418,63 @@ theorem reach_readOnlyStream :
     simpa [Session.Wire.decode] using Session.Wire.decode_encode_stream [] (by simp)
   simp [reach, step, readAttach, State.phase, State.watching, streamed, quiet, State.setWatch,
     Session.Wire.shown]
+
+/-- `session/attach` of the session `a` of the host `h`, writable, as the request 2. -/
+def farAttachLine : Event :=
+  .received (.ok (request (.integer 2) "session/attach" (.table #[("name", .string "a@h")])))
+
+/-- **A connection that heard a clean handshake and `session/attach` of a host's session attaches
+writable to it**, its first read not yet come. -/
+theorem reach_farAttach (host : String) (named : targetHost "a@h" = some host) :
+    reach State.init step (cleanHandshake ++ [farAttachLine]) =
+      ({ stage := .ready protocolVersion, clientName := "leanvim",
+         watches := [(.integer 2, .attaching false (some host))] } : StateRec) := by
+  rw [reach_append, reach_cleanHandshake]
+  show (step _ farAttachLine).1 = _
+  unfold farAttachLine
+  have read :
+      Method.reader.fromValue? (.table #[("session/attach", .table #[("name", .string "a@h")])]) =
+        .ok (.«session/attach» none "a@h" none) :=
+    Method.reader_json (.«session/attach» none "a@h" none)
+  rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl),
+    ← named]
+  rfl
+
+/-- **The first read of an attach of a host's session, of nothing, opens its stream and its
+bridge**, which awaits nothing. -/
+theorem reach_farStream (host : String) (named : targetHost "a@h" = some host) :
+    reach State.init step (cleanHandshake ++ [farAttachLine, .read (.integer 2) []]) =
+      ({ stage := .ready protocolVersion, clientName := "leanvim",
+         watches := [(.integer 2, .stream false {} [] (some { host }))] } : StateRec) := by
+  rw [show cleanHandshake ++ [farAttachLine, .read (.integer 2) []] =
+      (cleanHandshake ++ [farAttachLine]) ++ [.read (.integer 2) []] from rfl,
+    reach_append, reach_farAttach host named]
+  have quiet : Session.Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
+    simpa [Session.Wire.decode] using Session.Wire.decode_encode_stream [] (by simp)
+  simp [reach, step, readAttach, State.phase, State.watching, streamed, quiet, State.setWatch,
+    Session.Wire.shown, Far.fresh]
+
+/-- **A size the attach of a host's session forwards awaits its host's answer**: its bridge
+awaits the one request it became. -/
+theorem reach_farSized (host : String) (named : targetHost "a@h" = some host) :
+    reach State.init step
+        (cleanHandshake ++
+          [farAttachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1]) =
+      ({ stage := .ready protocolVersion, clientName := "leanvim",
+         watches :=
+          [(.integer 2,
+            .stream false {} []
+              (some { host, awaiting := [{ asker := .integer 3, owed := 1 }] }))] } :
+        StateRec) := by
+  rw [show
+      cleanHandshake ++
+          [farAttachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1] =
+        (cleanHandshake ++ [farAttachLine, .read (.integer 2) []]) ++
+          [sizing (.integer 3) (.integer 2) 1 1] from rfl,
+    reach_append, reach_farStream host named]
+  show (step _ (sizing (.integer 3) (.integer 2) 1 1)).1 = _
+  rw [step_sizing_streams _ protocolVersion rfl (.integer 3) (.integer 2) 1 1 _ _ rfl]
+  rfl
 
 /-- `session/table`, as the request 2. -/
 def tableLine : Event :=
@@ -414,7 +485,7 @@ look**, writable. -/
 theorem reach_tabling :
     reach State.init step (cleanHandshake ++ [tableLine]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .tabling false)] } : StateRec) := by
+         watches := [(.integer 2, .tabling false none)] } : StateRec) := by
   rw [reach_append, reach_cleanHandshake]
   show (step _ tableLine).1 = _
   unfold tableLine
@@ -422,7 +493,8 @@ theorem reach_tabling :
       Method.reader.fromValue? (.table #[("session/table", .table #[("name", .string "a")])]) =
         .ok (.«session/table» "a" none) :=
     Method.reader_json (.«session/table» "a" none)
-  rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl)]
+  rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl),
+    ← targetHost_a]
   rfl
 
 /-- `sessions/subscribe`, as the request 2. -/
@@ -482,6 +554,28 @@ theorem reach_states {σ : Type} (init : σ) {f g : σ → Event → σ × List 
     show reach (f init ev).1 f evs = reach (g init ev).1 g evs
     rw [same]
     exact ih _
+
+/-- Whether an event is a host's answer, the one event `agreeable` steps otherwise than the step
+it wraps. -/
+def Event.reply : Event → Bool
+  | .replied .. => true
+  | _ => false
+
+/-- **`agreeable` reaches the states the step it wraps reaches** over a run that holds no host's
+answer. -/
+theorem reach_agreeable {σ : Type} (r : Api.Found → Shows → Value)
+    (step : σ → Event → σ × List Effect) (init : σ) (evs : List Event)
+    (unanswered : evs.all (!·.reply) = true) :
+    reach init (agreeable r step) evs = reach init step evs := by
+  induction evs generalizing init with
+  | nil => rfl
+  | cons ev evs ih =>
+    simp only [List.all_cons, Bool.and_eq_true] at unanswered
+    show reach (agreeable r step init ev).1 (agreeable r step) evs = reach (step init ev).1 step evs
+    have same : agreeable r step init ev = step init ev := by
+      cases ev <;> first | rfl | simp [Event.reply] at unanswered
+    rw [same]
+    exact ih _ unanswered.2
 
 /-- `typesAlways` steps every state as the step it wraps does. -/
 theorem typesAlways_state {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :

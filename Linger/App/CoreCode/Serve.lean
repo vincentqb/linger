@@ -147,7 +147,7 @@ attach's connection is read no further until its writer sends it: the bound that
 does not read cost its own attach, which its daemon then cuts off, as it cuts off any client. -/
 def State.holdsBack (s : State) (id : Id) (cap : Nat) : Bool :=
   match s.watching id with
-  | some (.stream _ _ pending) => cap ≤ pending.length
+  | some (.stream _ _ pending _) => cap ≤ pending.length
   | _ => false
 
 /-! ## Logs -/
@@ -461,9 +461,9 @@ def State.dueOf (s : State) (entry : Id × Watch) : Bool :=
   match entry.2 with
   | .screen told latest => told != latest
   | .history pending => !pending.tail.isEmpty || pending.dropped != 0
-  | .stream _ _ pending => !pending.isEmpty
+  | .stream _ _ pending _ => !pending.isEmpty
   | .table .. => s.looked.contains entry.1
-  | .asked _ | .attaching _ | .tabling _ => false
+  | .asked _ | .attaching .. | .tabling .. => false
 
 /-- The first watch the writer finds due (`State.dueOf`), by its id. -/
 def State.watchDue (s : State) : Option Id :=
@@ -516,7 +516,8 @@ def single : Except ExactJSON.ReadError ExactJSON.Value → Option (Option Id)
 
 /-- `sessions/unsubscribe` of the subscription `key` names: the sessions table's, a watch's, or both
 when they share the id, each closed; a watch, an attach or a table not answered yet is answered
-`done`, as a detach ends an attach. A key that names none is refused. -/
+`done`, as a detach ends an attach, and every control an open one's bridge to a host awaits is
+answered that the host gave no answer (`Far.settle`). A key that names none is refused. -/
 def unsubscribe (s : State) (key : Id) : State × List Effect × Slot :=
   if s.subscription = some key ∨ (s.watching key).isSome then
     ((if s.subscription = some key then
@@ -525,8 +526,10 @@ def unsubscribe (s : State) (key : Id) : State × List Effect × Slot :=
           else s).dropWatch
         key,
       (match s.watching key with
-      | some (.asked _) | some (.attaching _) | some (.tabling _) => [.answer key (result .done {})]
-      | _ => []),
+      | some (.asked _) | some (.attaching ..) | some (.tabling ..) =>
+        [.answer key (result .done {})]
+      | some w => Far.settle w.far?
+      | none => []),
       .now (.ok (.done, {})))
   else (s, [], .now (.error noSuchSubscription))
 
@@ -535,11 +538,21 @@ def readsOnly : Api.Request → Bool
   | .attach readOnly _ _ => readOnly
   | _ => false
 
-/-- What a watch's request asks for, read-only or not: an attach for `session/attach`, a table for
-`session/table`, and otherwise a watch of a history, for `session/history`, or of a screen. -/
-def Watch.asking (method : String) (readOnly : Bool) : Watch :=
-  if method = "session/attach" then .attaching readOnly
-  else if method = "session/table" then .tabling readOnly else .asked (method = "session/history")
+/-- What a watch's request asks for, read-only or not, of a session on `host` or on this one: an
+attach for `session/attach`, a table for `session/table`, and otherwise a watch of a history, for
+`session/history`, or of a screen. -/
+def Watch.asking (method : String) (readOnly : Bool) (host : Option String) : Watch :=
+  if method = "session/attach" then .attaching readOnly host
+  else
+    if method = "session/table" then .tabling readOnly host else .asked (method = "session/history")
+
+/-- The host of the session a call's attach or table reaches, as its target names it after its
+first `@` (`targetHost`), as the command line reaches it (`targetHost_parseTarget`); none for any
+other call. -/
+def Call.host : Call → Option String
+  | .attach p => targetHost p.name
+  | .table p => targetHost p.name
+  | _ => none
 
 /-- Whether a method opens a subscription: `sessions/subscribe`, a table of the sessions' records,
 and the watches of a session's terminal, `session/screen`, `session/history`, `session/attach` and
@@ -550,13 +563,13 @@ def subscribes (method : String) : Bool :=
     method = "session/table"
 
 /-- What a connection does with a call of a method `methods` lists, the command line's request
-`req` with the standard input `bytes`, which it performs as its client: a subscription's request,
-alone with its id (`ctx`), opens the sessions table, or asks for a watch or an attach under the id,
-unless the connection holds `maxWatches` or a subscription under the id already, when it is refused;
-any other call is performed under the next ticket, unless the line has performed as many as `limit`
-allows already, when it is refused. -/
+`req` with the standard input `bytes`, of a session on `host` or on this one, which it performs as
+its client: a subscription's request, alone with its id (`ctx`), opens the sessions table, or asks
+for a watch or an attach under the id, unless the connection holds `maxWatches` or a subscription
+under the id already, when it is refused; any other call is performed under the next ticket, unless
+the line has performed as many as `limit` allows already, when it is refused. -/
 def performs (s : State) (ctx : Option (Option Id)) (limit : Nat) (method : String)
-    (req : Api.Request) (bytes : List UInt8) : State × List Effect × Slot :=
+    (req : Api.Request) (bytes : List UInt8) (host : Option String) : State × List Effect × Slot :=
   if subscribes method then
     match ctx with
     | some (some id) =>
@@ -566,7 +579,7 @@ def performs (s : State) (ctx : Option (Option Id)) (limit : Nat) (method : Stri
           [.perform (.stream id) method req bytes s.client], .stream)
       else
         if s.watches.length < maxWatches ∧ s.subscription ≠ some id ∧ (s.watching id).isNone then
-          ({ s with watches := s.watches ++ [(id, Watch.asking method (readsOnly req))] },
+          ({ s with watches := s.watches ++ [(id, Watch.asking method (readsOnly req) host)] },
             [.perform (.stream id) method req bytes s.client], .stream)
         else (s, [], .now (.ok (.refused, {})))
     | _ => (s, [], .now (.error (refused alone)))
@@ -576,27 +589,59 @@ def performs (s : State) (ctx : Option (Option Id)) (limit : Nat) (method : Stri
         [.perform (.call s.nextTicket) method req bytes s.client], .later s.nextTicket)
     else (s, [], .now (.error (refused tooMany)))
 
+/-- **A control of a writable attach or table over a bridge to a host**, `far`, the watch `w`
+under `key`, the control a request alone with its id, a notification of its own, or in a batch, as
+`ctx` says, its messages `messages`: a request of no message is answered `done` at once, as a local
+one is; any other is forwarded, its messages written on the bridge as requests, and answered once
+the host answered each (`Far.hear`), the watch awaiting it last; with `awaitCap` controls awaiting
+the host already, it is refused (`farFull`) and nothing is written, so a host that does not answer
+holds back no attach or table but its own; a notification is forwarded as notifications, which
+await nothing; and a control in a batch is refused (`farAlone`), since the batch's response would
+wait on the host's answers. -/
+def forward (s : State) (ctx : Option (Option Id)) (key : Id) (w : Watch) (far : Far)
+    (messages : List Session.Wire.Msg) : State × List Effect × Slot :=
+  match ctx with
+  | some (some n) =>
+    if far.awaiting.length < awaitCap then
+      if messages = [] then (s, [.relay key []], .now (.ok (.done, {})))
+      else
+        (s.setWatch key
+            (w.withFar
+              { far with awaiting := far.awaiting ++ [{ asker := n, owed := messages.length }] }),
+          [.forward key (some n) messages], .stream)
+    else (s, [], .now (.error (farFull far.host)))
+  | some none => (s, [.forward key none messages], .now (.ok (.done, {})))
+  | none => (s, [], .now (.error (refused farAlone)))
+
 /-- **A request of an attach's or a table's conversation**, of the attach or the table `key` names,
-with the messages it writes on its connection, or why its params are not taken: `session/input`
-writes its keys on the connection and `session/resize` its terminal's size, as an attach client
-does, and `session/detach` (`detach`) ends it, as an attach client's leaving does, answering one
-not answered yet `done`; each is answered `done`, a read-only one refuses the keys and the size
+held as `ctx` says, with the messages it writes on its connection, or why its params are not taken:
+`session/input` writes its keys on the connection and `session/resize` its terminal's size, as an
+attach client does, and `session/detach` (`detach`) ends it, as an attach client's leaving does,
+answering one not answered yet `done`, and every control an open one's bridge awaits that its host
+gave no answer (`Far.settle`); each is answered `done`, those of one over a bridge to a host once
+the host answered them (`forward`), a read-only one refuses the keys and the size
 (`readOnlyRefused`) and writes nothing, and one that names no attach or table open is refused. -/
-def converse (s : State) (key : Id) (detach : Bool)
+def converse (s : State) (ctx : Option (Option Id)) (key : Id) (detach : Bool)
     (messages : Except String (List Session.Wire.Msg)) : State × List Effect × Slot :=
   match messages with
   | .error why => (s, [], .now (.error (ExactJSON.RPC.invalidParams why)))
   | .ok messages =>
     match s.watching key with
-    | some (.attaching _) | some (.tabling _) =>
+    | some (.attaching ..) | some (.tabling ..) =>
       if detach then (s.dropWatch key, [.answer key (result .done {})], .now (.ok (.done, {})))
       else (s, [], .now (.error noSuchSubscription))
-    | some (.stream readOnly _ _) | some (.table readOnly _ _ _) =>
-      if detach then (s.dropWatch key, [], .now (.ok (.done, {})))
-      else
-        if readOnly then (s, [], .now (.error readOnlyRefused))
-        else (s, [.relay key messages], .now (.ok (.done, {})))
-    | _ => (s, [], .now (.error noSuchSubscription))
+    | some w =>
+      match w.converses with
+      | some readOnly =>
+        if detach then (s.dropWatch key, Far.settle w.far?, .now (.ok (.done, {})))
+        else
+          if readOnly then (s, [], .now (.error readOnlyRefused))
+          else
+            match w.far? with
+            | some far => forward s ctx key w far messages
+            | none => (s, [.relay key messages], .now (.ok (.done, {})))
+      | none => (s, [], .now (.error noSuchSubscription))
+    | none => (s, [], .now (.error noSuchSubscription))
 
 /-- The keys `session/input`'s `data` encodes in base64, as the input frames `send` cuts
 (`Wire.inputFrames`), or why not. -/
@@ -622,9 +667,9 @@ lists, performed as its command line's request (`Call.request?`, `performs`). -/
 def readyCall (ctx : Option (Option Id)) (limit : Nat) (s : State) :
     Method → State × List Effect × Slot
   | .«sessions/unsubscribe» key => unsubscribe s key
-  | .«session/input» data key => converse s key false (keyFrames data)
-  | .«session/resize» cols none rows (some key) => converse s key false (sizeFrames cols rows)
-  | .«session/detach» none (some key) => converse s key true (.ok [])
+  | .«session/input» data key => converse s ctx key false (keyFrames data)
+  | .«session/resize» cols none rows (some key) => converse s ctx key false (sizeFrames cols rows)
+  | .«session/detach» none (some key) => converse s ctx key true (.ok [])
   | .«session/resize» _ _ _ (some _) | .«session/detach» _ (some _) |
     .«session/resize» _ none _ none | .«session/detach» none none =>
     (s, [], .now (.error (ExactJSON.RPC.invalidParams oneTarget)))
@@ -632,7 +677,7 @@ def readyCall (ctx : Option (Option Id)) (limit : Nat) (s : State) :
     match m.call? with
     | some call =>
       match call.request? with
-      | .ok (req, bytes) => performs s ctx limit call.method req bytes
+      | .ok (req, bytes) => performs s ctx limit call.method req bytes call.host
       | .error why => (s, [], .now (.error (ExactJSON.RPC.invalidParams why)))
     | none => (s, [], .now (.error notInitialized))
 
@@ -847,25 +892,28 @@ def stopFound (messages : List Session.Wire.Msg) : Api.Found :=
   | _ => .refused
 
 /-- What a read of an attach's connection does, the attach, read-only or not, holding the decoder
-`dec` and `pending` for its subscriber: the messages the read's bytes end decode
-(`Wire.Decoder.feed`) add the bytes an attach client writes of them (`Wire.shown`) after what waits;
-when one of them ends the attach it sends what waits as the stream's last update, with `closed` and
-what the attach found, and holds the attach no more, and when the framing breaks, where an attach
-client writes nothing of the read and loses the connection, it sends what waited so, `closed` with
-`refused`. -/
-def streamed (s : State) (id : Id) (readOnly : Bool) (dec : Session.Wire.Decoder)
+`dec` and `pending` for its subscriber, and its bridge to a host's session `far`: the messages the
+read's bytes end decode (`Wire.Decoder.feed`) add the bytes an attach client writes of them
+(`Wire.shown`) after what waits; when one of them ends the attach it answers every control its
+bridge awaits that its host gave no answer (`Far.settle`), sends what waits as the stream's last
+update, with `closed` and what the attach found, and holds the attach no more, and when the framing
+breaks, where an attach client writes nothing of the read and loses the connection, it answers
+those controls so and sends what waited so, `closed` with `refused`. -/
+def streamed (s : State) (id : Id) (readOnly : Bool) (far : Option Far) (dec : Session.Wire.Decoder)
     (pending bytes : List UInt8) : State × List Effect :=
   let decoded := dec.feed bytes
   if decoded.1.errored then
     (s.dropWatch id,
-      [.notify "session/output" (Output.update id pending (some (closedResult .refused)))])
+      Far.settle far ++
+        [.notify "session/output" (Output.update id pending (some (closedResult .refused)))])
   else
     let waiting := pending ++ Session.Wire.shown decoded.2
     if decoded.2.any Session.Wire.Msg.ends then
       (s.dropWatch id,
-        [.notify "session/output"
-            (Output.update id waiting (some (closedResult (stopFound decoded.2))))])
-    else (s.setWatch id (.stream readOnly decoded.1 waiting), [])
+        Far.settle far ++
+          [.notify "session/output"
+              (Output.update id waiting (some (closedResult (stopFound decoded.2))))])
+    else (s.setWatch id (.stream readOnly decoded.1 waiting far), [])
 
 /-- **The read a screen an attach shows is**, as a daemon sends an attach its repaint: the screen's
 bytes as output frames, each holding at most a frame's worth (`Wire.inputChunks`), in order. -/
@@ -874,24 +922,28 @@ def paint (screen : List UInt8) : List UInt8 :=
     Linger.Session.Wire.encode
 
 /-- What a connection does with a read of an attach's connection: the first answers the attach's
-request `done`, and each is `streamed`. -/
+request `done`, and opens its bridge to its host's session, which awaits nothing yet, when its
+session is a host's, and each is `streamed`. -/
 def readAttach (s : State) (id : Id) (bytes : List UInt8) : State × List Effect :=
   match s.phase, s.watching id with
-  | .ready _, some (.attaching readOnly) =>
-    ((streamed s id readOnly {} [] bytes).1,
-      .answer id (result .done {}) :: (streamed s id readOnly {} [] bytes).2)
-  | .ready _, some (.stream readOnly dec pending) => streamed s id readOnly dec pending bytes
+  | .ready _, some (.attaching readOnly host) =>
+    ((streamed s id readOnly (host.map Far.fresh) {} [] bytes).1,
+      .answer id (result .done {}) :: (streamed s id readOnly (host.map Far.fresh) {} [] bytes).2)
+  | .ready _, some (.stream readOnly dec pending far) =>
+    streamed s id readOnly far dec pending bytes
   | _, _ => (s, [])
 
 /-- What a connection does with a table's look: the first answers the table's request `done` and
-holds the grid it found, whose subscriber holds none yet, and a later one replaces the latest grid
-and sends nothing; either marks the table as having taken a look (`State.look`). -/
+holds the grid it found, whose subscriber holds none yet, and opens its bridge to its host's
+session, which awaits nothing yet, when its session is a host's, and a later one replaces the
+latest grid and sends nothing; either marks the table as having taken a look (`State.look`). -/
 def tabled (s : State) (id : Id) (grid : Table.Grid) : State × List Effect :=
   match s.phase, s.watching id with
-  | .ready _, some (.tabling readOnly) =>
-    ((s.setWatch id (.table readOnly 0 none grid)).look id, [.answer id (result .done {})])
-  | .ready _, some (.table readOnly version told _) =>
-    ((s.setWatch id (.table readOnly version told grid)).look id, [])
+  | .ready _, some (.tabling readOnly host) =>
+    ((s.setWatch id (.table readOnly 0 none grid (host.map Far.fresh))).look id,
+      [.answer id (result .done {})])
+  | .ready _, some (.table readOnly version told _ far) =>
+    ((s.setWatch id (.table readOnly version told grid far)).look id, [])
   | _, _ => (s, [])
 
 /-- What a free writer sends a watch: a screen's changes since what its subscriber was last told,
@@ -910,33 +962,38 @@ def flushed (s : State) (id : Id) : State × List Effect :=
     (s.setWatch id (.history {}),
       if pending.tail = [] ∧ pending.dropped = 0 then []
       else [.notify "session/history/changed" (Log.changed id pending)])
-  | .ready _, some (.stream readOnly dec pending) =>
-    (s.setWatch id (.stream readOnly dec []),
+  | .ready _, some (.stream readOnly dec pending far) =>
+    (s.setWatch id (.stream readOnly dec [] far),
       if pending = [] then [] else [.notify "session/output" (Output.update id pending)])
-  | .ready _, some (.table readOnly version told latest) =>
+  | .ready _, some (.table readOnly version told latest far) =>
     if Table.Grid.held told latest then (s.unlook id, [])
     else
-      ((s.setWatch id (.table readOnly (version + 1) (some latest) latest)).unlook id,
+      ((s.setWatch id (.table readOnly (version + 1) (some latest) latest far)).unlook id,
         [.notify "session/table/changed"
             (Table.update id (Table.changes (version + 1) told latest) none)])
   | _, _ => (s, [])
 
 /-- What a connection does when the connection an attach or a table converses over parted, which
 carries, for a table, the last grid its session's program left, when there is one: the attach or
-the table converses read-only from then on, so nothing more reaches its session; a table not
-answered yet takes that grid as its first look, which answers its request, and an open one as its
-latest, each a look (`State.look`); and it sends nothing else. -/
+the table converses read-only from then on, so nothing more reaches its session, and an open one
+answers every control its bridge to a host awaits that the host gave no answer (`Far.settle`),
+its bridge awaiting nothing more; a table not answered yet takes that grid as its first look, which
+answers its request, and an open one as its latest, each a look (`State.look`); and it sends
+nothing else. -/
 def parted (s : State) (id : Id) (last : Option Table.Grid) : State × List Effect :=
   match s.phase, s.watching id with
-  | .ready _, some (.tabling _) =>
+  | .ready _, some (.tabling _ host) =>
     match last with
     | some grid =>
-      ((s.setWatch id (.table true 0 none grid)).look id, [.answer id (result .done {})])
-    | none => (s.setWatch id (.tabling true), [])
-  | .ready _, some (.table _ version told latest) =>
-    ((s.setWatch id (.table true version told (last.getD latest))).look id, [])
-  | .ready _, some (.attaching _) => (s.setWatch id (.attaching true), [])
-  | .ready _, some (.stream _ dec pending) => (s.setWatch id (.stream true dec pending), [])
+      ((s.setWatch id (.table true 0 none grid (host.map Far.fresh))).look id,
+        [.answer id (result .done {})])
+    | none => (s.setWatch id (.tabling true host), [])
+  | .ready _, some (.table _ version told latest far) =>
+    ((s.setWatch id (.table true version told (last.getD latest) (Far.drained far))).look id,
+      Far.settle far)
+  | .ready _, some (.attaching _ host) => (s.setWatch id (.attaching true host), [])
+  | .ready _, some (.stream _ dec pending far) =>
+    (s.setWatch id (.stream true dec pending (Far.drained far)), Far.settle far)
   | _, _ => (s, [])
 
 /-- How a table ended, its last update's `closed`: what it found, as any watch's says
@@ -945,20 +1002,23 @@ def tableClosed (found : Api.Found) (said : Log String) : Result :=
   answered (Api.answer found) { saidShows said with ending? := endingRecord found }
 
 /-- What a connection does when a watch ends: one not answered yet is answered with what it found
-and what it said; an open one sends its last update, `closed` with what it found, a table's its
+and what it said; an open one answers every control its bridge to a host awaits that the host gave
+no answer (`Far.settle`) and sends its last update, `closed` with what it found, a table's its
 next frame and what it said too; and it holds the watch no more. -/
 def unwatched (s : State) (id : Id) (found : Api.Found) (said : Log String) : State × List Effect :=
   match s.phase, s.watching id with
-  | .ready _, some (.asked _) | .ready _, some (.attaching _) | .ready _, some (.tabling _) =>
+  | .ready _, some (.asked _) | .ready _, some (.attaching ..) | .ready _, some (.tabling ..) =>
     (s.dropWatch id, [.answer id (result found (saidShows said))])
-  | .ready _, some (.table _ version told latest) =>
+  | .ready _, some (.table _ version told latest far) =>
     (s.dropWatch id,
-      [.notify "session/table/changed"
-          (Table.update id (Table.changes (version + 1) told latest)
-            (some (tableClosed found said)))])
-  | .ready _, some (.stream _ _ pending) =>
+      Far.settle far ++
+        [.notify "session/table/changed"
+            (Table.update id (Table.changes (version + 1) told latest)
+              (some (tableClosed found said)))])
+  | .ready _, some (.stream _ _ pending far) =>
     (s.dropWatch id,
-      [.notify "session/output" (Output.update id pending (some (closedResult found)))])
+      Far.settle far ++
+        [.notify "session/output" (Output.update id pending (some (closedResult found)))])
   | .ready _, some (.screen told latest) =>
     (s.dropWatch id,
       [.notify "session/screen/changed"
@@ -966,6 +1026,21 @@ def unwatched (s : State) (id : Id) (found : Api.Found) (said : Log String) : St
   | .ready _, some (.history pending) =>
     (s.dropWatch id,
       [.notify "session/history/changed" (Log.changed id pending (some (closedResult found)))])
+  | _, _ => (s, [])
+
+/-- What a connection does with a host's answer of the oldest request forwarded on the bridge of
+the attach or the table `id` (`Event.replied`): it takes it for the control that request came of,
+which, once the host answered every request of the control, it answers (`Far.hear`); a watch with
+no bridge takes nothing. -/
+def replied (s : State) (id : Id) (answer : Except ExactJSON.RPC.Error ExactJSON.Value) :
+    State × List Effect :=
+  match s.phase, s.watching id with
+  | .ready _, some w =>
+    match w.far? with
+    | some far =>
+      (s.setWatch id (w.withFar (Far.hear (result .done {}) far answer).1),
+        (Far.hear (result .done {}) far answer).2)
+    | none => (s, [])
   | _, _ => (s, [])
 
 /-- **What a connection does with an event.** Before it is ready it writes nothing but responses
@@ -1017,6 +1092,7 @@ def step (s : State) : Event → State × List Effect
   | .unwatched id found said => unwatched s id found said
   | .read id bytes => readAttach s id bytes
   | .parted id last => parted s id last
+  | .replied id answer => replied s id answer
 
 /-! ## Lines -/
 
@@ -1439,6 +1515,47 @@ def Remote.tableUp (id : Id) (next : Nat) : Linger.Session.Wire.Msg → List Str
   | .input bytes => [Remote.request next "session/input" (Remote.keys id bytes)]
   | .resize cols rows => if cols == 0 || rows == 0 then [] else [Remote.sized id next cols rows]
   | _ => []
+
+/-! ## A control forwarded to a host -/
+
+/-- What linger writes a host's `serve` of a message a control of `serve`'s attach or table `id`
+forwards to it (`Effect.forward`), `next` the id of the next request: its keys as `session/input`
+and its size as `session/resize`, as an attach's (`Remote.up`), each a request with that id when
+the control awaits the host's answers (`asks`), and otherwise a notification, which the host
+answers nothing; nothing of any other message. -/
+def Remote.forwarded (id : Id) (asks : Bool) (next : Nat) : Linger.Session.Wire.Msg → Option String
+  | .input bytes =>
+    some
+      (if asks then Remote.request next "session/input" (Remote.keys id bytes)
+      else Remote.notification "session/input" (Remote.keys id bytes))
+  | .resize cols rows =>
+    some
+      (if asks then Remote.sized id next cols rows
+      else
+        Remote.notification "session/resize"
+          (ExactJSON.toValue
+            ({ cols := Terminal.Vt.clampDim cols.toNat, rows := Terminal.Vt.clampDim rows.toNat,
+               subscription := id } :
+              Sized)))
+  | _ => none
+
+/-- The error object a host's response holds, as JSON-RPC writes one: its code, its message and,
+when it has them, its data; none for any other value. -/
+def Remote.error? (value : ExactJSON.Value) : Option ExactJSON.RPC.Error :=
+  match member? "code" value, member? "message" value with
+  | some (.integer code), some (.string message) =>
+    some { code, message, data? := member? "data" value }
+  | _, _ => none
+
+/-- **A host's answer of a request linger forwarded to it** (`Event.replied`), as its response
+holds it: the result, or the error; none for a response that holds both, neither, or an error
+JSON-RPC does not write. -/
+def Remote.answer? (message : ExactJSON.Value) :
+    Option (Except ExactJSON.RPC.Error ExactJSON.Value) :=
+  match member? "result" message, member? "error" message with
+  | some result, none => some (.ok result)
+  | none, some error => (Remote.error? error).map .error
+  | _, _ => none
 
 /-- `serve`'s connection, the bundle `one_request`, `serve_is_jsonrpc` and `subscriptions_exact`
 state: its states are `State`, and each other field is the function of its name, which the pure
