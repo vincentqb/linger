@@ -307,7 +307,7 @@ private theorem fields_from_owners_rejects_counted_parts :
     (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) []).1.owned =
       (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 0]).1.owned :=
     (Session.step_owned_kept _ _ (fun _ h => by cases h) (fun _ h => by cases h)
-        (fun _ _ h => by cases h) (fun _ h => by cases h)).symm
+        (fun _ _ h => by cases h) (fun _ _ h => by cases h) (fun _ h => by cases h)).symm
   have :=
     (App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.1 (Vt.Vt.init 1 1) (Vt.Vt.init 1 1) [] [] [] [] [.connected 0]
       (by simp) owned
@@ -391,7 +391,7 @@ private theorem fields_from_owners_rejects_any_output_parts :
   intro h
   have :=
     (((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 2 1) [] []) []
-          (State.boot (Vt.Vt.init 2 1) [] []) rfl).2.2.2.2.2 (.ptyOut [])).2.2.2.2.2.2.2.1 [] rfl
+          (State.boot (Vt.Vt.init 2 1) [] []) rfl).2.2.2.2.2 (.ptyOut [])).2.2.2.2.2.2.2.2.2.1 [] rfl
   rw [Session.anyOutput_output, Session.anyOutput_boot, Session.feed_nil_lines] at this
   simp at this
 

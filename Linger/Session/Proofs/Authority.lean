@@ -1184,6 +1184,14 @@ theorem step_start {s : State} {id : Nat} {c : Client} (held : Held s) (hc : s.c
     ⟨c, client?_mem hc, client?_id hc⟩, rfl, rfl, fun _ => ⟨rfl, rfl⟩, rfl, fun _ _ => rfl, fun h =>
     absurd h Bool.false_ne_true, fun _ b mem hb => (held.2 b mem).1 hb⟩
 
+/-- A message starts from the record the session holds of its connection, which the size rule
+reads as it stands, at a state whose connections are held as a boot's trace holds them. -/
+theorem msg_start {s : State} {id : Nat} {c : Client} (held : Held s) (hc : s.client? id = some c) :
+    ReadTracks s.clients id c false c.answered s c :=
+  ⟨(congrArg (·.clients) (setClient_found held.1 hc)).symm, client?_id hc, client?_id hc,
+    ⟨c, client?_mem hc, client?_id hc⟩, rfl, rfl, fun _ => ⟨rfl, rfl⟩, rfl, fun _ _ => rfl, fun h =>
+    absurd h Bool.false_ne_true, fun _ b mem hb => (held.2 b mem).1 hb⟩
+
 /-- **A read whose frames decode asks the pty exactly the sizes the size rule gives its messages**,
 leaves the terminal at the last of them, and gives the connection the rights its messages give
 it. -/
@@ -1201,6 +1209,23 @@ theorem step_read {s : State} {id : Nat} {chunk : List UInt8} {c : Client} (held
   obtain ⟨p, d, rights⟩ :=
     feedMsgs_tracks s.clients id (c.decoder.feed chunk).2 c false false _ [] _
       (step_start held hc (c.decoder.feed chunk).1) List.not_mem_nil List.not_mem_nil
+  exact ⟨p, d, rights⟩
+
+/-- **A message asks the pty exactly the sizes the size rule gives it**, from the record the
+session holds of its connection, leaves the terminal at the last of them, and gives the connection
+the rights it gives it. -/
+theorem step_msg_read {s : State} {id : Nat} {m : Msg} {c : Client} (held : Held s)
+    (hc : s.client? id = some c) :
+    (step s (.msg id m)).2.filterMap Effect.ptySize =
+        Size.asks s.clients c false c.answered (s.vt.colCount, s.vt.rowCount) [m] ∧
+      ((step s (.msg id m)).1.vt.colCount, (step s (.msg id m)).1.vt.rowCount) =
+        (Size.asks s.clients c false c.answered (s.vt.colCount, s.vt.rowCount) [m]).getLast?.getD
+          (s.vt.colCount, s.vt.rowCount) ∧
+      ((step s (.msg id m)).1.client? id).map Rights.of = some (Rights.read (Rights.of c) [m]) := by
+  rw [step_msg]
+  obtain ⟨p, d, rights⟩ :=
+    feedMsgs_tracks s.clients id [m] c false c.answered s [] c (msg_start held hc) List.not_mem_nil
+      List.not_mem_nil
   exact ⟨p, d, rights⟩
 
 /-- A connection's close asks the pty no size. -/
@@ -1258,6 +1283,37 @@ theorem step_rights (s : State) (held : Held s) (ev : Event) (id : Nat) :
     · have hne : (i == id) = false := by simpa using hi
       simp only [hne, Bool.false_eq_true, ↓reduceIte]
       rw [step_bytes_isolates s i chunk (Ne.symm hi)]
+  | msg i m =>
+    simp only [Rights.after]
+    by_cases hi : i = id
+    · subst hi
+      cases hc : s.client? i with
+      | none => simp [step, hc]
+      | some c =>
+        simp only [beq_self_eq_true, ↓reduceIte, Option.map_some]
+        exact (step_msg_read held hc).2.2
+    · have hne : (i == id) = false := by simpa using hi
+      simp only [hne, Bool.false_eq_true, ↓reduceIte]
+      rw [step_msg, feedMsgs_other i [m] (s, []) (Ne.symm hi)]
+  | malformed i =>
+    simp only [Rights.after]
+    cases hc : s.client? i with
+    | none =>
+      rw [step_malformed_none s i hc]
+      by_cases hi : i = id
+      · subst hi
+        simp [hc]
+      · have hne : (i == id) = false := by simpa using hi
+        simp only [hne, Bool.false_eq_true, ↓reduceIte]
+    | some c =>
+      rw [step_malformed s i c hc]
+      by_cases hi : i = id
+      · subst hi
+        simp [closeClient_client?]
+      · have hne : (i == id) = false := by simpa using hi
+        simp only [hne, Bool.false_eq_true, ↓reduceIte]
+        simp only [State.client?, closeClient_clients]
+        rw [find?_filter_drop i id (Ne.symm hi)]
   | closed i =>
     simp only [Rights.after]
     show ((closeClient s i).1.client? id).map Rights.of = _
@@ -1298,11 +1354,27 @@ theorem step_owed (s : State) (held : Held s) (ev : Event) :
         rcases List.mem_cons.mp mem with h | h
         · cases h
         · exact closeClient_unsized s id cols rows h
+  | msg id m =>
+    cases hc : s.client? id with
+    | none => simp [step, hc, Size.owed]
+    | some c =>
+      simp only [Size.owed, hc]
+      exact (step_msg_read held hc).1
+  | malformed id =>
+    simp only [Size.owed]
+    cases hc : s.client? id with
+    | none => simp [step_malformed_none s id hc]
+    | some c =>
+      rw [step_malformed s id c hc]
+      refine ptySizes_nil fun cols rows mem => ?_
+      rcases List.mem_cons.mp mem with h | h
+      · cases h
+      · exact closeClient_unsized s id cols rows h
   | _ =>
     simp only [Size.owed]
     refine ptySizes_nil fun cols rows mem => ?_
-    obtain ⟨_, _, _, h, -⟩ := step_resizePty_source s _ cols rows mem
-    cases h
+    obtain ⟨_, _, _, _, src, -⟩ := step_resizePty_source s _ cols rows mem
+    rcases src with ⟨_, h, -⟩ | h <;> cases h
 
 /-- **A read leaves the terminal the size the size rule gives it** (`Size.after`). -/
 theorem step_after (s : State) (held : Held s) (id : Nat) (chunk : List UInt8) :

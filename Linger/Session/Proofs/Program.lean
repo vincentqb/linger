@@ -183,11 +183,14 @@ theorem step_mediated (s : State) (ev : Event) :
         ev := by
   have quiet :
     ∀ ev : Event,
-      (∀ id chunk, ev ≠ .bytes id chunk) → (step s ev).2.filterMap Effect.ptySize = [] :=
-    fun ev other =>
+      (∀ id chunk, ev ≠ .bytes id chunk) →
+        (∀ id m, ev ≠ .msg id m) → (step s ev).2.filterMap Effect.ptySize = [] :=
+    fun ev other other' =>
     ptySizes_nil fun cols rows mem => by
-      obtain ⟨id, chunk, -, h, -⟩ := step_resizePty_source s ev cols rows mem
-      exact other id chunk h
+      obtain ⟨id, c, -, m, src, -⟩ := step_resizePty_source s ev cols rows mem
+      rcases src with ⟨chunk, h, -⟩ | h
+      · exact other id chunk h
+      · exact other' id m h
   cases ev with
   | ptyOut chunk =>
     show ((step s (.ptyOut chunk)).1.vt, (step s (.ptyOut chunk)).1.scan) = _
@@ -226,17 +229,35 @@ theorem step_mediated (s : State) (ev : Event) :
             · cases h
             · exact closeClient_unsized s id cols rows h]
         exact Prod.ext (closeClient_vt s id) (closeClient_scan s id)
+  | msg id
+    m =>
+    show _ = (resizedAt s.vt ((step s (.msg id m)).2.filterMap Effect.ptySize), s.scan)
+    rw [step_msg]
+    obtain ⟨v, sc⟩ := feedMsgs_mediated id [m] s [] s.vt s.scan rfl rfl
+    exact Prod.ext v sc
+  | malformed
+    id =>
+    show _ = (resizedAt s.vt ((step s (.malformed id)).2.filterMap Effect.ptySize), s.scan)
+    cases hc : s.client? id with
+    | none => simp [step_malformed_none s id hc, State.terminal, State.scanner]
+    | some c =>
+      rw [step_malformed s id c hc]
+      rw [ptySizes_nil fun cols rows mem => by
+          rcases List.mem_cons.mp mem with h | h
+          · cases h
+          · exact closeClient_unsized s id cols rows h]
+      exact Prod.ext (closeClient_vt s id) (closeClient_scan s id)
   | closed
     id =>
     show
       ((closeClient s id).1.vt, (closeClient s id).1.scan) =
         (resizedAt s.vt ((step s (.closed id)).2.filterMap Effect.ptySize), s.scan)
-    rw [closeClient_vt, closeClient_scan, quiet _ (by simp)]
+    rw [closeClient_vt, closeClient_scan, quiet _ (by simp) (by simp)]
     rfl
   | connected
     id =>
     show _ = (resizedAt s.vt ((step s (.connected id)).2.filterMap Effect.ptySize), s.scan)
-    rw [quiet _ (by simp)]
+    rw [quiet _ (by simp) (by simp)]
     show ((step s (.connected id)).1.vt, (step s (.connected id)).1.scan) = (s.vt, s.scan)
     simp only [step]
     split
@@ -245,7 +266,7 @@ theorem step_mediated (s : State) (ev : Event) :
   | tick
     now =>
     show _ = (resizedAt s.vt ((step s (.tick now)).2.filterMap Effect.ptySize), s.scan)
-    rw [quiet _ (by simp)]
+    rw [quiet _ (by simp) (by simp)]
     show ((step s (.tick now)).1.vt, (step s (.tick now)).1.scan) = (s.vt, s.scan)
     simp only [step]
     split <;> rfl
@@ -312,14 +333,18 @@ theorem onMsg_no_write (s : State) (c : Client) (m : Msg)
     repeat' split
   all_goals simp
 
-/-- An event other than a read, a close or a chunk of output writes the program nothing. -/
+/-- An event other than a read, a message, bytes the framer cannot read, a close or a chunk of
+output writes the program nothing. -/
 theorem step_no_write (s : State) (ev : Event) (read : ∀ id chunk, ev ≠ .bytes id chunk)
-    (close : ∀ id, ev ≠ .closed id) (output : ∀ chunk, ev ≠ .ptyOut chunk) (bytes : List UInt8) :
+    (close : ∀ id, ev ≠ .closed id) (output : ∀ chunk, ev ≠ .ptyOut chunk)
+    (message : ∀ id m, ev ≠ .msg id m) (malformed : ∀ id, ev ≠ .malformed id) (bytes : List UInt8) :
     Effect.writePty bytes ∉ (step s ev).2 := by
   cases ev
   case bytes id chunk => exact absurd rfl (read id chunk)
   case closed id => exact absurd rfl (close id)
   case ptyOut chunk => exact absurd rfl (output chunk)
+  case msg id m => exact absurd rfl (message id m)
+  case malformed id => exact absurd rfl (malformed id)
   all_goals
     simp only [step, conclude, broadcast, outputMsgs]
     repeat' split
@@ -566,6 +591,23 @@ theorem step_hears (s : State) (held : Held s) (ev : Event) :
         show (closeClient s id).2.filterMap Effect.pty? = _
         rw [closeClient_hears s id held.1]
         simp [Hears.owed, hc, hfail]
+  | msg id m =>
+    cases hc : s.client? id with
+    | none => simp [step, hc, Hears.owed]
+    | some
+      c =>
+      rw [step_msg,
+        feedMsgs_hears s.clients id s.vt.getModes [m] c false c.answered s [] c (msg_start held hc)
+          rfl List.not_mem_nil List.not_mem_nil]
+      simp [Hears.owed, hc]
+  | malformed id =>
+    cases hc : s.client? id with
+    | none => simp [step_malformed_none s id hc, Hears.owed, hc]
+    | some c =>
+      rw [step_malformed s id c hc]
+      show (closeClient s id).2.filterMap Effect.pty? = _
+      rw [closeClient_hears s id held.1]
+      rfl
   | closed id =>
     show (closeClient s id).2.filterMap Effect.pty? = _
     rw [closeClient_hears s id held.1]
@@ -582,7 +624,7 @@ theorem step_hears (s : State) (held : Held s) (ev : Event) :
     simp only [Hears.owed]
     split <;> rfl
   | _ =>
-    rw [pty_nil (step_no_write s _ (by simp) (by simp) (by simp))]
+    rw [pty_nil (step_no_write s _ (by simp) (by simp) (by simp) (by simp) (by simp))]
     rfl
 
 /-- Writes to the program's terminal followed by other effects lead them. -/
@@ -914,12 +956,22 @@ theorem closeClient_no_replay (s : State) (id : Nat) (to : Nat) (plan : Plan) :
   repeat' split
   all_goals simp
 
-/-- Only a read asks a repaint. -/
-theorem step_no_replay (s : State) (ev : Event) (read : ∀ id chunk, ev ≠ .bytes id chunk) (to : Nat)
-    (plan : Plan) : Effect.replay to plan ∉ (step s ev).2 := by
+/-- Only a read or a message asks a repaint. -/
+theorem step_no_replay (s : State) (ev : Event) (read : ∀ id chunk, ev ≠ .bytes id chunk)
+    (message : ∀ id m, ev ≠ .msg id m) (to : Nat) (plan : Plan) :
+    Effect.replay to plan ∉ (step s ev).2 := by
   cases ev
   case bytes id chunk => exact absurd rfl (read id chunk)
+  case msg id m => exact absurd rfl (message id m)
   case closed id => exact closeClient_no_replay s id to plan
+  case malformed id =>
+    simp only [step]
+    split
+    · simp
+    · intro h
+      rcases List.mem_cons.mp h with h | h
+      · cases h
+      · exact closeClient_no_replay s id to plan h
   all_goals
     simp only [step, conclude, broadcast, outputMsgs]
     repeat' split
@@ -934,15 +986,17 @@ theorem step_repaints (s : State) (held : Held s) (ev : Event) :
   have quiet :
     ∀ ev : Event,
       (∀ id chunk, ev ≠ .bytes id chunk) →
-        (step s ev).2.filter (fun e => e.resizes || e.replays) = [] :=
-    fun ev other =>
+        (∀ id m, ev ≠ .msg id m) → (step s ev).2.filter (fun e => e.resizes || e.replays) = [] :=
+    fun ev other other' =>
     List.filter_eq_nil_iff.mpr fun e mem => by
-      have r := replays_false (step_no_replay s ev other) e mem
+      have r := replays_false (step_no_replay s ev other other') e mem
       cases e
       case resizePty cols
         rows =>
-        obtain ⟨id, chunk, -, h, -⟩ := step_resizePty_source s ev cols rows mem
-        exact absurd h (other id chunk)
+        obtain ⟨id, c, -, m, src, -⟩ := step_resizePty_source s ev cols rows mem
+        rcases src with ⟨chunk, h, -⟩ | h
+        · exact absurd h (other id chunk)
+        · exact absurd h (other' id m)
       all_goals simp_all [Effect.resizes]
   cases ev with
   | bytes id chunk =>
@@ -965,7 +1019,17 @@ theorem step_repaints (s : State) (held : Held s) (ev : Event) :
           cases e with
           | resizePty cols rows => exact absurd mem (closeClient_unsized s id cols rows)
           | _ => simp_all [Effect.resizes]
-  | _ => exact quiet _ (by simp)
+  | msg id m =>
+    cases hc : s.client? id with
+    | none => simp [step, hc, Repaint.owed]
+    | some
+      c =>
+      rw [step_msg,
+        feedMsgs_repaints s.clients id [m] c false c.answered s [] c (msg_start held hc)
+          List.not_mem_nil List.not_mem_nil]
+      simp only [Repaint.owed, hc]
+      rfl
+  | _ => exact quiet _ (by simp) (by simp)
 
 /-- Effects that stop being taken somewhere among the first are taken as the first are, whatever
 follows them. -/
@@ -1172,15 +1236,16 @@ theorem conclude_sent (s : State) (ending : Ending) (keep : Bool) :
   rw [List.filter_append, rest, List.append_nil, flush]
   exact broadcast_sent _ _
 
-/-- A connection, a close, a tick, an observation, a failed save and a notification ask no output
-frame. -/
+/-- A connection, a close, bytes the framer cannot read, a tick, an observation, a failed save and a
+notification ask no output frame. -/
 theorem step_quiet_output (s : State) (ev : Event) (read : ∀ id chunk, ev ≠ .bytes id chunk)
-    (output : ∀ chunk, ev ≠ .ptyOut chunk) (exited : ∀ o, ev ≠ .childExited o)
-    (stopped : ∀ o, ev ≠ .stopped o) (signal : ∀ n, ev ≠ .signal n) :
-    (step s ev).2.filter Effect.isOutput = [] := by
+    (message : ∀ id m, ev ≠ .msg id m) (output : ∀ chunk, ev ≠ .ptyOut chunk)
+    (exited : ∀ o, ev ≠ .childExited o) (stopped : ∀ o, ev ≠ .stopped o)
+    (signal : ∀ n, ev ≠ .signal n) : (step s ev).2.filter Effect.isOutput = [] := by
   apply List.filter_eq_nil_iff.mpr
   cases ev
   case bytes id chunk => exact absurd rfl (read id chunk)
+  case msg id m => exact absurd rfl (message id m)
   case ptyOut chunk => exact absurd rfl (output chunk)
   case childExited o => exact absurd rfl (exited o)
   case stopped o => exact absurd rfl (stopped o)
@@ -1224,9 +1289,13 @@ theorem step_sent (s : State) (ev : Event) (bytes : List UInt8)
     cases released
     exact conclude_sent s _ _
   | bytes id chunk => cases released
+  | msg id m => cases released
+  | malformed id => cases released
   | _ =>
     cases released
-    exact Output.sent_none (step_quiet_output s _ (by simp) (by simp) (by simp) (by simp) (by simp))
+    exact
+      Output.sent_none
+        (step_quiet_output s _ (by simp) (by simp) (by simp) (by simp) (by simp) (by simp))
 
 /-- A message's output frames go to its own connection alone. -/
 theorem onMsg_frames_own (s : State) (c : Client) (m : Msg) (to : Nat) (bytes : List UInt8) :

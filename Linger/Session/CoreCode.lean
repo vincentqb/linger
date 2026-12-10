@@ -762,6 +762,20 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
               { c with
                 decoder := dec, answered := false },
             [])
+  | .msg id m =>
+    -- one message the connection's framer read from its bytes: its request, answered as the
+    -- connection's record stands; a message from a dropped client changes nothing
+    match s.client? id with
+    | none => (s, [])
+    | some c => onMsg s c m
+  | .malformed id =>
+    -- bytes the connection's framer cannot read close the connection, as a read does whose frames
+    -- fail to decode
+    match s.client? id with
+    | none => (s, [])
+    | some _ =>
+      let (s, effs) := closeClient s id
+      (s, .close id :: effs)
   | .closed id => closeClient s id
   | .ptyOut chunk =>
     -- output while a client is attached is a look: it is seen as it arrives, and a bell, a

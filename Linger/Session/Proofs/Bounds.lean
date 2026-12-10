@@ -265,6 +265,17 @@ theorem step_fits (s : State) (ev : Event) : ∀ e ∈ (step s ev).2, e.Fits := 
         · trivial
         · exact closeClient_fits _ _ e he
       · exact feedMsgs_fits _ _ _ fits_nil
+  | msg id m =>
+    rw [step_msg]
+    exact feedMsgs_fits _ _ _ fits_nil
+  | malformed id =>
+    simp only [step]
+    split
+    · exact fits_nil
+    · intro e he
+      rcases List.mem_cons.mp he with rfl | he
+      · trivial
+      · exact closeClient_fits _ _ e he
   | closed id => exact closeClient_fits _ _
   | ptyOut chunk =>
     simp only [step]

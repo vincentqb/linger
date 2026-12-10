@@ -237,6 +237,24 @@ theorem step_bytes_malformed_close (s : State) (id : Nat) (chunk : List UInt8) (
     step s (.bytes id chunk) = ((closeClient s id).1, .close id :: (closeClient s id).2) := by
   simp [step, hc, he]
 
+/-- A message is a read of it alone but for the decoder and the answered mark a read resets: the
+batch of that one message, from no effects. -/
+theorem step_msg (s : State) (id : Nat) (m : Msg) :
+    step s (.msg id m) = feedMsgs id [m] (s, []) := by
+  simp only [step, feedMsgs, List.foldl_cons, List.foldl_nil, List.contains_nil, Bool.or_self,
+    Bool.false_eq_true, ↓reduceIte]
+  split <;> simp_all
+
+/-- Bytes a connection's framer cannot read close the connection, as a read whose frames fail to
+decode does: the close first, then what the connection's close asks. -/
+theorem step_malformed (s : State) (id : Nat) (c : Client) (hc : s.client? id = some c) :
+    step s (.malformed id) = ((closeClient s id).1, .close id :: (closeClient s id).2) := by
+  simp [step, hc]
+
+/-- Bytes from a connection the session holds no record of change nothing. -/
+theorem step_malformed_none (s : State) (id : Nat) (hc : s.client? id = none) :
+    step s (.malformed id) = (s, []) := by simp [step, hc]
+
 /-- Closing a client preserves every field except its roster entry and the
 dirty flag. Its complete effect list is the focus report the leaver owes the program, if any,
 then possibly one checkpoint. The runtime must deliver this event after intentional closes as
@@ -990,6 +1008,15 @@ theorem step_bounded (s : State) (ev : Event) (h : Bounded s) : Bounded (step s 
             rcases hsplit : c.decoder.feed chunk with ⟨d2, ms2⟩
             rw [hsplit] at this
             simpa [hsplit] using this
+  · -- msg: one message, answered as the connection's record stands
+    split
+    · exact h'
+    · rename_i c hfind
+      exact onMsg_bounded _ (h'.decOk _ (client?_mem hfind)) h'
+  · -- malformed: the client is dropped
+    split
+    · exact h'
+    · exact closeClient_bounded s _ h'
   · -- closed (may checkpoint; state shape identical either way)
     exact closeClient_bounded s _ h'
   · -- ptyOut
@@ -1144,6 +1171,15 @@ theorem step_held (s : State) (ev : Event) (h : Held s) : Held (step s ev).1 := 
         · intro s' c' m hc' hs'
           exact onMsg_held s' c' m hs' (hs'.2 c' (client?_mem hc'))
         · exact setClient_held h (h.2 c (client?_mem hfind))
+  · -- msg
+    split
+    · exact h
+    · rename_i c hfind
+      exact onMsg_held s c _ h (h.2 c (client?_mem hfind))
+  · -- malformed
+    split
+    · exact h
+    · exact closeClient_held s _ h
   · exact closeClient_held s _ h
   · exact h
   · exact h
@@ -1193,6 +1229,12 @@ theorem step_vt_preserves {P : Vt.Vt → Prop}
           feedMsgs_preserves _ _ _ (P := fun s => P s.vt)
             (fun _ _ m _ hs => onMsg_vt_preserves hresize m hs)
         simpa [State.setClient] using h
+  · split
+    · exact h
+    · exact onMsg_vt_preserves hresize _ h
+  · split
+    · exact h
+    · simpa only [closeClient_vt] using h
   · simpa only [closeClient_vt] using h
   · -- ptyOut
     dsimp only
@@ -1303,6 +1345,7 @@ theorem step_lookSeq_le (s : State) (ev : Event) (h : s.lookSeq ≤ s.outSeq) :
     first
     | exact h
     | (apply feedMsgs_lookSeq_le; exact h)
+    | exact onMsg_lookSeq_le _ _ _ h
     | (dsimp only; omega)
 
 /-- **The unread counter over the daemon's whole life**: no event trace of any length —
@@ -3118,6 +3161,18 @@ theorem step_exit_iff (s : State) (ev : Event) (seen : Bool) :
     | stopped o => rfl
     | signal n => rfl
     | bytes id chunk => exact absurd h (step_bytes_no_exit s id chunk)
+    | msg id m =>
+      simp only [step] at h
+      split at h
+      · simp at h
+      · exact absurd h (onMsg_no_exit s _ m)
+    | malformed id =>
+      simp only [step] at h
+      split at h
+      · simp at h
+      · rcases List.mem_cons.mp h with h | h
+        · cases h
+        · rcases closed_effects s id _ (by simpa only [step] using h) with h | h <;> cases h
     | closed id => rcases closed_effects s id _ h with h | h <;> cases h
     | connected id =>
       simp only [step] at h
@@ -3292,6 +3347,123 @@ theorem feed_encode_fresh (m : Msg) (hm : m.Fits) :
   have := Wire.decode_encode_stream [m] (by simpa using Wire.fits_wf m hm)
   simpa [Wire.decode] using this
 
+/-! ## A read is its framer, then its messages
+
+The step's `.bytes` case is the connection's framer, `wire`'s decoder, followed by the steps of the
+messages it decodes, each a `.msg` event; bytes the framer cannot read step as `.malformed`. -/
+
+/-- The framer reads a frame of a message that fits one, from a decoder that holds nothing, as that
+message, and leaves the decoder holding nothing. -/
+theorem wire_feed_frame {d : Wire.Decoder} (empty : d = {}) {m : Msg} (fits : m.Fits) :
+    wire.feed d (wire.encode m) = ({}, [m]) := by
+  subst empty
+  have := Wire.decode_encode_stream [m] (by simpa using Wire.fits_wf m fits)
+  simpa [Wire.decode] using this
+
+/-- A batch of messages steps each as a `.msg`, in order, from the state the one before left,
+until one asks the sender's close or the daemon's exit. -/
+theorem feedMsgs_steps (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)) :
+    feedMsgs id msgs acc =
+      msgs.foldl
+        (fun acc m =>
+          if acc.2.contains (.close id) || acc.2.contains .exit then acc
+          else ((step acc.1 (.msg id m)).1, acc.2 ++ (step acc.1 (.msg id m)).2))
+        acc := by
+  unfold feedMsgs
+  congr 1
+  funext acc m
+  split
+  · rfl
+  · simp only [step]
+    split <;> simp_all
+
+/-- **A read is its framer, then the steps of the messages it decodes**: a read from a connection
+the session holds no record of changes nothing; one whose frames fail to decode, through the
+connection's framer (`wire.feed`, from its record's decoder), steps as bytes the framer cannot read
+(`.malformed`); and any other gives the record the decoder the read leaves and marks its read
+unanswered, then steps each message the read decodes as a `.msg`, in order, from the state the one
+before left, until one asks the connection's close or the daemon's exit. -/
+theorem step_bytes_frames (s : State) (id : Nat) (chunk : List UInt8) :
+    step s (.bytes id chunk) =
+      match s.client? id with
+      | none => (s, [])
+      | some c =>
+        if (wire.feed c.decoder chunk).1.errored then step s (.malformed id)
+        else
+          (wire.feed c.decoder chunk).2.foldl
+            (fun acc m =>
+              if acc.2.contains (.close id) || acc.2.contains .exit then acc
+              else ((step acc.1 (.msg id m)).1, acc.2 ++ (step acc.1 (.msg id m)).2))
+            (s.setClient
+                { c with
+                  decoder := (wire.feed c.decoder chunk).1, answered := false },
+              []) := by
+  cases hc : s.client? id with
+  | none => simp [step, hc]
+  | some c =>
+    have hfeed : wire.feed c.decoder chunk = c.decoder.feed chunk := rfl
+    rcases hdm : c.decoder.feed chunk with ⟨dec, msgs⟩
+    dsimp only
+    rw [hfeed, hdm]
+    dsimp only
+    cases h : dec.errored
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      rw [← feedMsgs_steps]
+      simp only [step, hc, hdm, h, Bool.false_eq_true, ↓reduceIte]
+    · simp only [↓reduceIte]
+      rw [step_malformed s id c hc]
+      exact step_bytes_malformed_close s id chunk c hc (by simp [hdm, h])
+
+/-- A roster that holds one record under each identifier holds no other record with a member's
+identifier. -/
+theorem eq_of_id_eq {l : List Client} (nodup : (l.map (·.id)).Nodup) {a b : Client} (ha : a ∈ l)
+    (hb : b ∈ l) (same : a.id = b.id) : a = b := by
+  induction l with
+  | nil => cases ha
+  | cons x l ih =>
+    rw [List.map_cons, List.nodup_cons] at nodup
+    rcases List.mem_cons.mp ha with rfl | ha' <;> rcases List.mem_cons.mp hb with rfl | hb'
+    · rfl
+    · exact absurd (List.mem_map.mpr ⟨b, hb', same.symm⟩) nodup.1
+    · exact absurd (List.mem_map.mpr ⟨a, ha', same⟩) nodup.1
+    · exact ih nodup.2 ha' hb'
+
+/-- Replacing the record the session holds of a connection by itself changes nothing, when no two
+records share an identifier. -/
+theorem setClient_found {s : State} {id : Nat} {c : Client} (nodup : (s.clients.map (·.id)).Nodup)
+    (hc : s.client? id = some c) : s.setClient c = s := by
+  have mem := client?_mem hc
+  have keep : ∀ b ∈ s.clients, (if b.id == c.id then c else b) = b := by
+    intro b hb
+    split
+    · rename_i same
+      exact eq_of_id_eq nodup mem hb (beq_iff_eq.mp same).symm
+    · rfl
+  have kept : s.clients.map (fun b => if b.id == c.id then c else b) = s.clients := by
+    conv =>
+      rhs; rw [← List.map_id s.clients]
+    exact List.map_congr_left keep
+  simp only [State.setClient, kept]
+
+/-- At a record whose decoder holds nothing and which answered no request, among records with
+distinct identifiers, a read of a message's one frame steps as that message: the framer leaves the
+record as it was. -/
+theorem step_frame_msg {s : State} {id : Nat} {c : Client} (nodup : (s.clients.map (·.id)).Nodup)
+    (hc : s.client? id = some c) (empty : c.decoder = {}) (unanswered : c.answered = false)
+    {m : Msg} (fits : m.Fits) : step s (.bytes id (wire.encode m)) = step s (.msg id m) := by
+  have read : c.decoder.feed (Wire.encode m) = ({}, [m]) := by
+    simpa using wire_feed_frame empty fits
+  rw [wire_encode, step_bytes_single hc read rfl]
+  have same :
+    ({ c with
+          decoder := {}, answered := false } :
+        Client) =
+      c := by
+    cases c
+    simp_all
+  rw [same, setClient_found nodup hc]
+  simp [step, hc]
+
 /-! ## One source for what a session reports
 
 No event changes the session record's fields, which a restored checkpoint gave it, the boot
@@ -3321,6 +3493,16 @@ theorem step_fields_kept (s : State) (ev : Event) : (step s ev).1.fieldList = s.
       · exact
           feedMsgs_preserves _ _ _ (P := fun t => t.fields = s.fields)
             (fun t _ m _ ht => (onMsg_fields t _ m).trans ht) rfl
+  | msg id m =>
+    dsimp only [step]
+    split
+    · rfl
+    · exact onMsg_fields _ _ m
+  | malformed id =>
+    dsimp only [step]
+    split
+    · rfl
+    · simp
   | connected id =>
     dsimp only [step]
     split <;> (try split) <;> rfl
@@ -3355,6 +3537,16 @@ theorem step_metaKv (s : State) (ev : Event) : (step s ev).1.metaKv = s.metaKv :
       · exact
           feedMsgs_preserves _ _ _ (P := fun t => t.metaKv = s.metaKv)
             (fun t _ m _ ht => (onMsg_metaKv t _ m).trans ht) rfl
+  | msg id m =>
+    dsimp only [step]
+    split
+    · rfl
+    · exact onMsg_metaKv _ _ m
+  | malformed id =>
+    dsimp only [step]
+    split
+    · rfl
+    · simp [closeClient_metaKv]
   | connected id =>
     dsimp only [step]
     split <;> (try split) <;> rfl
@@ -3405,6 +3597,20 @@ theorem step_vt_sources (s : State) (ev : Event) :
       · exact
           feedMsgs_preserves _ _ _ (P := fun t => Sized t.vt)
             (fun _ _ m _ hs => onMsg_vt_preserves hresize m hs) kept
+  | msg id m =>
+    right
+    show Sized (step s (.msg id m)).1.vt
+    dsimp only [step]
+    split
+    · exact kept
+    · exact onMsg_vt_preserves hresize m kept
+  | malformed id =>
+    right
+    show Sized (step s (.malformed id)).1.vt
+    dsimp only [step]
+    split
+    · exact kept
+    · simpa only [closeClient_vt] using kept
   | connected id =>
     right
     show Sized (step s (.connected id)).1.vt
@@ -3869,25 +4075,35 @@ theorem conclude_no_resize (s : State) (ending : Ending) (keep : Bool) (cols row
   · exact (front_quiet only).2.2.2.2 cols rows h
   · cases keep <;> simp at h
 
-/-- Only a read asks for a pty resize, and each is a real size an attach or a resize in it gives,
-clamped. -/
+/-- Only a read or a message asks for a pty resize, from a connection the session holds a record
+of, and each is a real size an attach or a resize in the read, or the message, gives, clamped. -/
 theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
     (resized : Effect.resizePty cols rows ∈ (step s ev).2) :
-    ∃ id chunk c,
-      ev = .bytes id chunk ∧
-        s.client? id = some c ∧
+    ∃ id c,
+      s.client? id = some c ∧
+        ∃ m,
+          ((∃ chunk, ev = .bytes id chunk ∧ m ∈ (c.decoder.feed chunk).2) ∨ ev = .msg id m) ∧
+            ∃ mode width height,
+              (m = .attach mode width height ∨ m = .resize width height) ∧
+                width ≠ 0 ∧
+                height ≠ 0 ∧
+                cols.toNat = Vt.clampDim width.toNat ∧ rows.toNat = Vt.clampDim height.toNat := by
+  cases ev with
+  | bytes id chunk =>
+    cases hc : s.client? id with
+    | none => simp [step, hc] at resized
+    | some
+      c =>
+      suffices
         ∃ m ∈ (c.decoder.feed chunk).2,
           ∃ mode width height,
             (m = .attach mode width height ∨ m = .resize width height) ∧
               width ≠ 0 ∧
               height ≠ 0 ∧
-              cols.toNat = Vt.clampDim width.toNat ∧ rows.toNat = Vt.clampDim height.toNat := by
-  cases ev with
-  | bytes id chunk =>
-    cases hc : s.client? id with
-    | none => simp [step, hc] at resized
-    | some c =>
-      refine ⟨id, chunk, c, rfl, hc, ?_⟩
+              cols.toNat = Vt.clampDim width.toNat ∧ rows.toNat = Vt.clampDim height.toNat
+        by
+        obtain ⟨m, hm, sized⟩ := this
+        exact ⟨id, c, hc, m, .inl ⟨chunk, rfl, hm⟩, sized⟩
       revert resized
       simp only [step, hc]
       split
@@ -3910,6 +4126,20 @@ theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
               · exact hacc h
               · exact ⟨m, hm, onMsg_resizePty_source acc.1 c' m cols rows h⟩)
             (by simp) h
+  | msg id m =>
+    cases hc : s.client? id with
+    | none => simp [step, hc] at resized
+    | some c =>
+      simp only [step, hc] at resized
+      exact ⟨id, c, hc, m, .inr rfl, onMsg_resizePty_source s c m cols rows resized⟩
+  | malformed id =>
+    cases hc : s.client? id with
+    | none => simp [step, hc] at resized
+    | some c =>
+      simp only [step, hc] at resized
+      rcases List.mem_cons.mp resized with h | h
+      · cases h
+      · rcases closed_effects s id _ (by simpa only [step] using h) with h | h <;> cases h
   | connected id =>
     simp only [step] at resized
     split at resized <;> (try split at resized) <;> simp at resized
@@ -3942,24 +4172,25 @@ theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
   | notified d => simp [step] at resized
 
 /-- **No pty resize has a zero dimension**: whatever event arrives, every resize the session asks
-for has positive dimensions, and is the size, clamped, of an attach or resize in the read that
-asked for it, a size with no zero, so a terminal with no size yet never reaches the pty. -/
+for has positive dimensions, and is the size, clamped, of an attach or resize in the read, or the
+message, that asked for it, a size with no zero, so a terminal with no size yet never reaches the
+pty. -/
 theorem step_resizes_sized (s : State) (ev : Event) (cols rows : UInt32)
     (resized : Effect.resizePty cols rows ∈ (step s ev).2) :
     0 < cols ∧
       0 < rows ∧
-      ∃ id chunk c,
-        ev = .bytes id chunk ∧
-          s.client? id = some c ∧
-          ∃ m ∈ (c.decoder.feed chunk).2,
-            ∃ mode width height,
-              (m = .attach mode width height ∨ m = .resize width height) ∧
-                width ≠ 0 ∧
-                height ≠ 0 ∧
-                cols.toNat = Vt.clampDim width.toNat ∧ rows.toNat = Vt.clampDim height.toNat := by
+      ∃ id c,
+        s.client? id = some c ∧
+          ∃ m,
+            ((∃ chunk, ev = .bytes id chunk ∧ m ∈ (c.decoder.feed chunk).2) ∨ ev = .msg id m) ∧
+              ∃ mode width height,
+                (m = .attach mode width height ∨ m = .resize width height) ∧
+                  width ≠ 0 ∧
+                  height ≠ 0 ∧
+                  cols.toNat = Vt.clampDim width.toNat ∧ rows.toNat = Vt.clampDim height.toNat := by
   have source := step_resizePty_source s ev cols rows resized
   have sized : 0 < cols ∧ 0 < rows := by
-    obtain ⟨_, _, _, _, _, _, _, _, width, height, _, _, _, hcols, hrows⟩ := source
+    obtain ⟨_, _, _, _, _, _, width, height, _, _, _, hcols, hrows⟩ := source
     have lc := (Vt.clampDim_range width.toNat).1
     have lr := (Vt.clampDim_range height.toNat).1
     constructor <;> rw [UInt32.lt_iff_toNat_lt] <;> simp only [UInt32.toNat_zero] <;> omega
@@ -4114,6 +4345,21 @@ theorem step_changed_dirty (s : State) (ev : Event)
     (h : (step s ev).1.vt ≠ s.vt ∨ (step s ev).1.fields ≠ s.fields) :
     (step s ev).1.dirty = true := by
   cases ev with
+  | msg id m =>
+    rw [step_msg] at h ⊢
+    rcases (feedMsgs_unsaved id [m] (s, [])).2 with dirty | ⟨-, vt, labels⟩
+    · exact dirty
+    · rcases h with h | h
+      · exact absurd vt h
+      · exact absurd labels h
+  | malformed id =>
+    cases hc : s.client? id with
+    | none =>
+      rw [step_malformed_none s id hc] at h
+      simp at h
+    | some c =>
+      rw [step_malformed s id c hc] at h
+      simp [closeClient_vt, closeClient_labels] at h
   | ptyOut chunk => rfl
   | checkpointFailed => rfl
   | observed o => simp [step] at h
@@ -4162,6 +4408,22 @@ theorem step_changed_dirty (s : State) (ev : Event)
 theorem step_unsaved_kept (s : State) (ev : Event) (h : Effect.checkpoint ∉ (step s ev).2) :
     (step s ev).1.lastCkptMs = s.lastCkptMs ∧ (s.dirty = true → (step s ev).1.dirty = true) := by
   cases ev with
+  | msg i m =>
+    rw [step_msg] at h ⊢
+    obtain ⟨clock, mark⟩ := feedMsgs_unsaved i [m] (s, [])
+    refine ⟨clock, fun dirty => ?_⟩
+    rcases mark with marked | ⟨clean, -⟩
+    · exact marked
+    · simp [dirty] at clean
+  | malformed i =>
+    cases hc : s.client? i with
+    | none =>
+      rw [step_malformed_none s i hc]
+      exact ⟨rfl, fun d => d⟩
+    | some c =>
+      rw [step_malformed s i c hc] at h ⊢
+      simp only [closeClient] at h ⊢
+      split <;> simp_all [State.dropClient]
   | ptyOut chunk => exact ⟨rfl, fun _ => rfl⟩
   | checkpointFailed => exact ⟨rfl, fun _ => rfl⟩
   | observed o => exact ⟨rfl, fun d => d⟩
@@ -4203,6 +4465,18 @@ theorem step_lastCkptMs (s : State) (ev : Event) :
     (step s ev).1.lastCkptMs = s.lastCkptMs ∨
       ∃ now, ev = .tick now ∧ (step s ev).1.lastCkptMs = now := by
   cases ev with
+  | msg i m =>
+    left
+    rw [step_msg]
+    exact (feedMsgs_unsaved i _ _).1
+  | malformed i =>
+    left
+    cases hc : s.client? i with
+    | none => rw [step_malformed_none s i hc]
+    | some c =>
+      rw [step_malformed s i c hc]
+      simp only [closeClient]
+      split <;> rfl
   | tick now =>
     simp only [step]
     split
@@ -4424,6 +4698,20 @@ theorem step_asking_raised (s : State) (ev : Event) (h : (step s ev).1.seen.asks
     s.seen.asks = true ∨ ∃ chunk, ev = .ptyOut chunk := by
   simp only [State.seen] at h ⊢
   cases ev with
+  | msg id m =>
+    left
+    rw [step_msg] at h
+    exact feedMsgs_asking_le id _ _ h
+  | malformed id =>
+    left
+    cases hc : s.client? id with
+    | none => rwa [step_malformed_none s id hc] at h
+    | some c =>
+      rw [step_malformed s id c hc] at h
+      revert h
+      unfold closeClient
+      dsimp only
+      split <;> exact fun h => h
   | ptyOut chunk => exact .inr ⟨chunk, rfl⟩
   | bytes id chunk =>
     left
@@ -4465,18 +4753,41 @@ theorem feedMsgs_asking (id : Nat) (msgs : List Msg) (acc : State × List (Effec
 
 /-- **Only a look clears an ask**: an event after which a session that asked asks no longer is
 output, which a client attached saw, or a read, from a connection the session holds, that holds
-an attach or a capture. -/
+an attach or a capture, or such a message from such a connection. -/
 theorem step_asking_cleared (s : State) (ev : Event) (was : s.seen.asks = true)
     (cleared : (step s ev).1.seen.asks = false) :
     (∃ chunk, ev = .ptyOut chunk) ∨
-      ∃ id chunk c,
-        ev = .bytes id chunk ∧ s.client? id = some c ∧ ∃ m ∈ (c.decoder.feed chunk).2, m.Looks := by
+      (∃ id chunk c,
+        ev = .bytes id chunk ∧ s.client? id = some c ∧ ∃ m ∈ (c.decoder.feed chunk).2, m.Looks) ∨
+      ∃ id m c, ev = .msg id m ∧ s.client? id = some c ∧ m.Looks := by
   simp only [State.seen] at was cleared
   have kept : (step s ev).1.asking = s.asking → False := fun h => by simp_all
   cases ev with
   | ptyOut chunk => exact .inl ⟨chunk, rfl⟩
+  | msg id m =>
+    right
+    right
+    cases hc : s.client? id with
+    | none => exact absurd (by simp [step, hc]) kept
+    | some c =>
+      refine ⟨id, m, c, rfl, hc, ?_⟩
+      apply Classical.byContradiction
+      intro hnone
+      apply kept
+      simp only [step, hc]
+      exact (onMsg_asking_kept s c m hnone).1
+  | malformed id =>
+    refine absurd ?_ kept
+    cases hc : s.client? id with
+    | none => rw [step_malformed_none s id hc]
+    | some c =>
+      rw [step_malformed s id c hc]
+      unfold closeClient
+      dsimp only
+      split <;> rfl
   | bytes id chunk =>
     right
+    left
     cases hc : s.client? id with
     | none => exact absurd (by simp [step, hc]) kept
     | some c =>
@@ -4519,6 +4830,20 @@ theorem step_notice_le (s : State) (ev : Event) (hs : s.scan.Bounded)
     (hn : ∀ text, s.notice = some text → text.length ≤ Terminal.Mediation.oscCap) :
     ∀ text, (step s ev).1.notice = some text → text.length ≤ Terminal.Mediation.oscCap := by
   cases ev with
+  | msg id m =>
+    intro text h
+    rw [step_msg] at h
+    exact hn text (feedMsgs_notice_le id _ _ text h)
+  | malformed id =>
+    cases hc : s.client? id with
+    | none =>
+      rw [step_malformed_none s id hc]
+      exact hn
+    | some c =>
+      rw [step_malformed s id c hc]
+      unfold closeClient
+      dsimp only
+      split <;> exact hn
   | ptyOut chunk =>
     intro text h
     simp only [step] at h
@@ -4706,6 +5031,17 @@ theorem step_running_kept (s : State) (ev : Event) (h : ∀ chunk, ev ≠ .ptyOu
     (step s ev).1.commands.running = s.commands.running := by
   simp only [State.commands]
   cases ev with
+  | msg id m =>
+    rw [step_msg]
+    exact (feedMsgs_commands id _ _).1
+  | malformed id =>
+    cases hc : s.client? id with
+    | none => rw [step_malformed_none s id hc]
+    | some c =>
+      rw [step_malformed s id c hc]
+      unfold closeClient
+      dsimp only
+      split <;> rfl
   | ptyOut chunk => exact absurd rfl (h chunk)
   | bytes id
     chunk =>
@@ -4732,23 +5068,46 @@ theorem step_running_kept (s : State) (ev : Event) (h : ∀ chunk, ev ≠ .ptyOu
 
 /-- **Only output and looks change the ending, and a look clears it**: an event after which the
 ending differs is output, or a read, from a connection the session holds, that holds an attach or
-a capture, after which no ending is told. -/
+a capture, or such a message from such a connection, after which no ending is told. -/
 theorem step_finished_changed (s : State) (ev : Event)
     (changed : (step s ev).1.commands.finished ≠ s.commands.finished) :
     (∃ chunk, ev = .ptyOut chunk) ∨
       (step s ev).1.commands.finished = none ∧
-        ∃ id chunk c,
-          ev = .bytes id chunk ∧
-            s.client? id = some c ∧ ∃ m ∈ (c.decoder.feed chunk).2, m.Looks := by
+        ((∃ id chunk c,
+            ev = .bytes id chunk ∧
+              s.client? id = some c ∧ ∃ m ∈ (c.decoder.feed chunk).2, m.Looks) ∨
+          ∃ id m c, ev = .msg id m ∧ s.client? id = some c ∧ m.Looks) := by
   simp only [State.commands] at changed ⊢
   cases ev with
   | ptyOut chunk => exact .inl ⟨chunk, rfl⟩
+  | msg id m =>
+    right
+    cases hc : s.client? id with
+    | none => exact absurd (by simp [step, hc]) changed
+    | some c =>
+      simp only [step, hc] at changed ⊢
+      refine ⟨?_, .inr ⟨id, m, c, rfl, hc, ?_⟩⟩
+      · rcases (onMsg_commands s c m).2 with hf | hf
+        · exact absurd hf changed
+        · exact hf
+      · apply Classical.byContradiction
+        intro hnone
+        exact changed (onMsg_commands_kept s c m hnone).2
+  | malformed id =>
+    refine absurd ?_ changed
+    cases hc : s.client? id with
+    | none => rw [step_malformed_none s id hc]
+    | some c =>
+      rw [step_malformed s id c hc]
+      unfold closeClient
+      dsimp only
+      split <;> rfl
   | bytes id chunk =>
     right
     rcases step_bytes_commands_cases s id chunk with ⟨-, hf⟩ | ⟨c, hc, -, heq⟩
     · exact absurd hf changed
     · rw [heq] at changed ⊢
-      refine ⟨?_, id, chunk, c, rfl, hc, ?_⟩
+      refine ⟨?_, .inl ⟨id, chunk, c, rfl, hc, ?_⟩⟩
       · rcases
           (feedMsgs_commands id (c.decoder.feed chunk).2
               (s.setClient
@@ -5017,6 +5376,31 @@ theorem step_look_owned (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
   · rw [onMsg_screen _ _ rfl]
     rfl
 
+/-- A message keeps what the program owns, or is a look, which only a message that looks, from a
+connection the session holds, makes. -/
+theorem step_msg_owned (s : State) (id : Nat) (m : Msg) :
+    (step s (.msg id m)).1.owned = s.owned ∨
+      (step s (.msg id m)).1.owned = s.owned.look ∧ (∃ c, s.client? id = some c) ∧ m.Looks := by
+  cases hc : s.client? id with
+  | none => exact .inl (by simp [step, hc])
+  | some c =>
+    simp only [step, hc]
+    rcases onMsg_owned s c m with h | ⟨h, hl⟩
+    · exact .inl h
+    · exact .inr ⟨h, ⟨c, rfl⟩, hl⟩
+
+/-- A look, from a connection not yet attached whose record answered no request, is a look. -/
+theorem step_msg_look_owned (s : State) (id : Nat) {m : Msg} {c : Client}
+    (hc : s.client? id = some c) (fresh : c.attached = false) (unanswered : c.answered = false)
+    (looks : m.Looks) : (step s (.msg id m)).1.owned = s.owned.look := by
+  simp only [step, hc]
+  cases m <;> simp only [Msg.Looks] at looks
+  · unfold onMsg
+    simp only [fresh, Bool.false_eq_true, ↓reduceIte]
+    exact (resizeOwned_owned _ _).trans rfl
+  · rw [onMsg_screen _ _ unanswered]
+    rfl
+
 /-- Output tells what the program owns as the mediator heard it. -/
 theorem step_ptyOut_owned (s : State) (chunk : List UInt8) :
     (step s (.ptyOut chunk)).1.owned =
@@ -5042,8 +5426,16 @@ theorem step_observed_owned (s : State) (o : Observation) :
 /-- No other event changes what the program owns. -/
 theorem step_owned_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .ptyOut chunk)
     (seen : ∀ o, ev ≠ .observed o) (read : ∀ id chunk, ev ≠ .bytes id chunk)
-    (heard : ∀ d, ev ≠ .notified d) : (step s ev).1.owned = s.owned := by
+    (message : ∀ id m, ev ≠ .msg id m) (heard : ∀ d, ev ≠ .notified d) :
+    (step s ev).1.owned = s.owned := by
   cases ev with
+  | msg id m => exact absurd rfl (message id m)
+  | malformed id =>
+    cases hc : s.client? id with
+    | none => rw [step_malformed_none s id hc]
+    | some c =>
+      rw [step_malformed s id c hc]
+      exact closeClient_owned s id
   | ptyOut chunk => exact absurd rfl (out chunk)
   | observed o => exact absurd rfl (seen o)
   | notified d => exact absurd rfl (heard d)
@@ -5134,6 +5526,17 @@ theorem boot_whole (vt : Vt.Vt) (fields metaKv : List (String × String)) :
 theorem step_whole (s : State) (ev : Event) (framed : Framed Wire.encode ev) (h : Whole s) :
     Whole (step s ev).1 := by
   cases ev with
+  | msg id m =>
+    rw [step_msg]
+    exact feedMsgs_whole _ _ _ h
+  | malformed id =>
+    cases hc : s.client? id with
+    | none =>
+      rw [step_malformed_none s id hc]
+      exact h
+    | some c =>
+      rw [step_malformed s id c hc]
+      exact closeClient_whole s id h
   | connected id =>
     unfold step
     dsimp only
@@ -5266,9 +5669,17 @@ theorem step_typed (s : State) (h : Whole s) (id : Nat) (ms ms' : List Msg)
     rw [h c (client?_mem hc), feed_whole ms fits, feed_whole ms' fits']
     exact feedMsgs_blind id ms ms' blind _ _ rfl rfl
 
+/-- Two messages from one connection, which read the same but for their input, leave the same
+state, and ask for the same effects but for what they write the program. -/
+theorem step_typed_msg (s : State) (id : Nat) {m m' : Msg} (blind : m.blind = m'.blind) :
+    (step s (.msg id m)).1 = (step s (.msg id m')).1 ∧
+      (step s (.msg id m)).2.map Effect.blind = (step s (.msg id m')).2.map Effect.blind := by
+  rw [step_msg, step_msg]
+  exact feedMsgs_blind id [m] [m'] (by simp [blind]) _ _ rfl rfl
+
 /-- **Input is never recorded**: two traces from one state whose decoders hold nothing, whose
-events differ only in the input their reads carry, each read whole frames, end in the same state,
-with the same effects but for what they write the program. -/
+events differ only in the input their reads and messages carry, each read whole frames, end in the
+same state, with the same effects but for what they write the program. -/
 theorem trace_typed (s : State) (h : Whole s) (evs evs' : List Event)
     (framed : ∀ ev ∈ evs, Framed Wire.encode ev) (typed : Typed Wire.encode evs evs') :
     (trace step s evs).1 = (trace step s evs').1 ∧
@@ -5288,6 +5699,15 @@ theorem trace_typed (s : State) (h : Whole s) (evs evs' : List Event)
     have framedTail : ∀ e ∈ evs, Framed Wire.encode e := fun e he =>
       framed e (List.mem_cons_of_mem _ he)
     obtain ⟨hs, he⟩ := step_typed s h id ms ms' fits fits' blind
+    obtain ⟨h1, h2⟩ := ih (step s _).1 (step_whole s _ (framed _ List.mem_cons_self) h) framedTail
+    simp only [trace, List.map_append]
+    rw [← hs]
+    exact ⟨h1, by rw [h2, he]⟩
+  | @msg id m m' _ _ blind evs evs' _
+    ih =>
+    have framedTail : ∀ e ∈ evs, Framed Wire.encode e := fun e he =>
+      framed e (List.mem_cons_of_mem _ he)
+    obtain ⟨hs, he⟩ := step_typed_msg s id blind
     obtain ⟨h1, h2⟩ := ih (step s _).1 (step_whole s _ (framed _ List.mem_cons_self) h) framedTail
     simp only [trace, List.map_append]
     rw [← hs]

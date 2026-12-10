@@ -66,12 +66,19 @@ theorem fields_from_owners_holds {reportedFg seenFg : UInt32 → Option Foregrou
         exact step_bytes_owned s id chunk, fun id chunk c dec m hev hc fresh read healthy looks =>
         by
         subst hev
-        exact step_look_owned s id chunk hc fresh read healthy looks, fun out seen read heard =>
-        step_owned_kept s ev out seen read heard, fun chunk hev => by
+        exact step_look_owned s id chunk hc fresh read healthy looks, fun id m hev => by
+        subst hev
+        exact step_msg_owned s id m, fun id m c hev hc fresh unanswered looks => by
+        subst hev
+        exact step_msg_look_owned s id hc fresh unanswered looks, fun out seen read message heard =>
+        step_owned_kept s ev out seen read message heard, fun chunk hev => by
         subst hev
         exact step_ptyOut_unseen s chunk, fun id chunk c dec m hev hc fresh read healthy looks => by
         subst hev
-        exact step_look_unseen s id chunk hc fresh read healthy looks, fun out raised =>
+        exact step_look_unseen s id chunk hc fresh read healthy looks,
+        fun id m c hev hc fresh unanswered looks => by
+        subst hev
+        exact step_msg_look_unseen s id hc fresh unanswered looks, fun out raised =>
         step_unseen_raised s ev out raised⟩
   · have sent' : Notify.heard evs = sent := heard.trans (whole _ _ fits)
     obtain ⟨ready, status⟩ := trace_notified (State.boot vt fields metadata) evs
@@ -84,6 +91,47 @@ theorem fields_from_owners_holds {reportedFg seenFg : UInt32 → Option Foregrou
         (by
           rw [Fields.trace_metaKv]; exact kept),
       owned]
+
+/-! ## A message reads as a read of its one frame -/
+
+/-- The look `fields_from_owners` reads in a message is the one it reads in a read of the message's
+one frame: from a connection `client?` finds, whose frames `feed` decodes from its record's decoder
+to exactly that message, the read holds a look exactly when the message is one. -/
+theorem FieldsFromOwners.look_msg (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+    (client? : Nat → Option Client) {id : Nat} {c : Client} {chunk : List UInt8}
+    {dec : Wire.Decoder} {m : Wire.Msg} (hc : client? id = some c)
+    (read : feed c.decoder chunk = (dec, [m])) :
+    (∃ c, client? id = some c ∧ ∃ m' ∈ (feed c.decoder chunk).2, m'.Looks) ↔
+      (∃ c, client? id = some c) ∧ m.Looks := by
+  constructor
+  · rintro ⟨c', hc', m', mem, looks⟩
+    rw [hc] at hc'
+    cases hc'
+    rw [read] at mem
+    rw [List.mem_singleton.mp mem] at looks
+    exact ⟨⟨c, hc⟩, looks⟩
+  · rintro ⟨-, looks⟩
+    refine ⟨c, hc, m, ?_, looks⟩
+    rw [read]
+    exact List.mem_singleton_self m
+
+/-- **The look conjuncts of `fields_from_owners` read a message as a read of its one frame**, of
+linger's session: at a record whose decoder holds nothing and which answered no request, among
+records with distinct identifiers, the framer reads a message's frame as that message alone, a read
+of the frame steps as the message does (`Session.step_frame_msg`), and it holds a look exactly
+when the message is one, so that each look conjunct over the message says what the one over the
+read says. -/
+theorem look_frame_msg {s : State} (nodup : (s.clients.map (·.id)).Nodup) {id : Nat} {c : Client}
+    (hc : s.client? id = some c) (empty : c.decoder = {}) (unanswered : c.answered = false)
+    {m : Wire.Msg} (fits : m.Fits) :
+    Wire.Decoder.feed c.decoder (wire.encode m) = ({}, [m]) ∧
+      step s (.bytes id (wire.encode m)) = step s (.msg id m) ∧
+      ((∃ c,
+          s.client? id = some c ∧
+            ∃ m' ∈ (Wire.Decoder.feed c.decoder (wire.encode m)).2, m'.Looks) ↔
+        (∃ c, s.client? id = some c) ∧ m.Looks) :=
+  ⟨wire_feed_frame empty fits, step_frame_msg nodup hc empty unanswered fits,
+    FieldsFromOwners.look_msg Wire.Decoder.feed s.client? hc (wire_feed_frame empty fits)⟩
 
 namespace FieldsFromOwners
 
@@ -222,7 +270,8 @@ theorem info_echo
 
 /-- **`unseen_lines`, which `fields_from_owners` replaced, at every state the machine reaches**:
 output while nobody is attached raises the unseen lines exactly when it adds lines to the
-history, a lone look clears them, and no other event raises them. -/
+history, a lone look clears them, in a read or in a message from a record that answered no
+request, and no other event raises them. -/
 theorem unseen_lines
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
@@ -240,9 +289,13 @@ theorem unseen_lines
           c.attached = false →
           feed c.decoder chunk = (dec, [m]) →
           dec.errored = false → m.Looks → (seen (step s ev).1).unseen = false) ∧
+      (∀ (id : Nat) (m : Wire.Msg) (c : Client),
+        ev = .msg id m →
+          client? s id = some c →
+          c.attached = false → c.answered = false → m.Looks → (seen (step s ev).1).unseen = false) ∧
       ((∀ chunk, ev ≠ .ptyOut chunk) →
         (seen (step s ev).1).unseen = true → (seen s).unseen = true) :=
-  ((h.2.2.2.2.2.2.1 o pre s reached).2.2.2.2.2 ev).2.2.2.2.2.2.2
+  ((h.2.2.2.2.2.2.1 o pre s reached).2.2.2.2.2 ev).2.2.2.2.2.2.2.2.2
 
 /-- **`step_owned`, which `fields_from_owners` replaced, at every state the machine reaches**:
 what the program owns changes only by its own signals, and a status that declares what it shows
@@ -275,18 +328,29 @@ theorem step_owned
           c.attached = false →
           feed c.decoder chunk = (dec, [m]) →
           dec.errored = false → m.Looks → owned (step s ev).1 = (owned s).look) ∧
+      (∀ id m,
+        ev = .msg id m →
+          owned (step s ev).1 = owned s ∨
+            owned (step s ev).1 = (owned s).look ∧ (∃ c, client? s id = some c) ∧ m.Looks) ∧
+      (∀ (id : Nat) (m : Wire.Msg) (c : Client),
+        ev = .msg id m →
+          client? s id = some c →
+          c.attached = false →
+          c.answered = false → m.Looks → owned (step s ev).1 = (owned s).look) ∧
       ((∀ chunk, ev ≠ .ptyOut chunk) →
         (∀ ob, ev ≠ .observed ob) →
         (∀ id chunk, ev ≠ .bytes id chunk) →
-        (∀ d, ev ≠ .notified d) → owned (step s ev).1 = owned s) ∧
+        (∀ id m, ev ≠ .msg id m) → (∀ d, ev ≠ .notified d) → owned (step s ev).1 = owned s) ∧
       ((statuses.classify
               { progress := (seen s).progress, running := (seen s).running,
                 unseen := (seen s).unseen, asks := (seen s).asks }).attention =
           .asked ↔
         (owned s).asks = true) := by
   have hb := h.2.2.2.2.2.2.1 o pre s reached
-  obtain ⟨-, heard, observed, notified, bytes, look, kept, -⟩ := hb.2.2.2.2.2 ev
-  refine ⟨heard, observed, notified, bytes, look, kept, (d.attention_iff _ .asked).trans ?_⟩
+  obtain ⟨-, heard, observed, notified, bytes, look, msg, msgLook, kept, -⟩ := hb.2.2.2.2.2 ev
+  refine
+    ⟨heard, observed, notified, bytes, look, msg, msgLook, kept,
+      (d.attention_iff _ .asked).trans ?_⟩
   rw [← hb.2.2.1]
   exact Iff.rfl
 
@@ -350,7 +414,7 @@ theorem progress_status
     rw [reach_snoc, reached]
     rfl
   have hb' := h.2.2.2.2.2.2.1 o (pre ++ [ev]) _ next
-  obtain ⟨-, heard, observed, notified, bytes, -, kept, -⟩ := hb.2.2.2.2.2 ev
+  obtain ⟨-, heard, observed, notified, bytes, -, msg, -, kept, -⟩ := hb.2.2.2.2.2 ev
   refine
     ⟨fun chunk hev => by
       rw [hb'.1, heard chunk hev, hb.1]
@@ -366,9 +430,10 @@ theorem progress_status
   case observed ob => simp only [observed ob rfl, Owned.observe]
   case notified datagram => simp only [notified datagram rfl, Owned.notify]
   case bytes id chunk => rcases bytes id chunk rfl with e | ⟨e, -⟩ <;> simp only [e, Owned.look]
+  case msg id m => rcases msg id m rfl with e | ⟨e, -⟩ <;> simp only [e, Owned.look]
   all_goals
     rw [kept (fun _ h => by cases h) (fun _ h => by cases h) (fun _ _ h => by cases h)
-        (fun _ h => by cases h)]
+        (fun _ _ h => by cases h) (fun _ h => by cases h)]
 
 end FieldsFromOwners
 

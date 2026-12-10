@@ -80,6 +80,29 @@ theorem step_bytes_no_record (s : State) (id : Nat) (chunk : List UInt8) (r : Re
             · exact onMsg_no_record acc.1 c m r h)
           (by simp)
 
+/-- A message never leaves an end record. -/
+theorem step_msg_no_record (s : State) (id : Nat) (m : Msg) (r : Record) :
+    Effect.record r ∉ (step s (.msg id m)).2 := by
+  rw [step_msg]
+  exact
+    feedMsgs_induct _ _ _ (P := fun acc => Effect.record r ∉ acc.2)
+      (fun acc c m _ _ _ _ hacc h => by
+        rcases List.mem_append.mp h with h | h
+        · exact hacc h
+        · exact onMsg_no_record acc.1 c m r h)
+      (by simp)
+
+/-- Bytes the framer cannot read never leave an end record. -/
+theorem step_malformed_no_record (s : State) (id : Nat) (r : Record) :
+    Effect.record r ∉ (step s (.malformed id)).2 := by
+  simp only [step]
+  split
+  · simp
+  · intro h
+    rcases List.mem_cons.mp h with h | h
+    · cases h
+    · rcases closed_effects s id _ (by simpa only [step] using h) with h | h <;> cases h
+
 /-- **An end record says how the session ended, and only an ending leaves one**: an event leaves
 the name an end record exactly when it ends the session (`Event.ends`), and the record is the
 one that ending leaves (`Ending.record`). So a daemon never records an ending that did not
@@ -99,6 +122,8 @@ public theorem step_record_iff (s : State) (ev : Event) (r : Record) :
     rw [step_signal_effects, List.mem_cons, conclude_record_iff]
     simp [Event.ends]
   | bytes id chunk => simp [step_bytes_no_record, Event.ends]
+  | msg id m => simp [step_msg_no_record, Event.ends]
+  | malformed id => simp [step_malformed_no_record, Event.ends]
   | closed id =>
     simp only [Event.ends, reduceCtorEq, false_and, exists_false, iff_false]
     intro h
@@ -165,6 +190,29 @@ theorem step_bytes_no_final (s : State) (id : Nat) (chunk : List UInt8) :
             · exact onMsg_no_final acc.1 c m h)
           (by simp)
 
+/-- A message never saves a final screen. -/
+theorem step_msg_no_final (s : State) (id : Nat) (m : Msg) :
+    Effect.finalScreen ∉ (step s (.msg id m)).2 := by
+  rw [step_msg]
+  exact
+    feedMsgs_induct _ _ _ (P := fun acc => Effect.finalScreen ∉ acc.2)
+      (fun acc c m _ _ _ _ hacc h => by
+        rcases List.mem_append.mp h with h | h
+        · exact hacc h
+        · exact onMsg_no_final acc.1 c m h)
+      (by simp)
+
+/-- Bytes the framer cannot read never save a final screen. -/
+theorem step_malformed_no_final (s : State) (id : Nat) :
+    Effect.finalScreen ∉ (step s (.malformed id)).2 := by
+  simp only [step]
+  split
+  · simp
+  · intro h
+    rcases List.mem_cons.mp h with h | h
+    · cases h
+    · rcases closed_effects s id _ (by simpa only [step] using h) with h | h <;> cases h
+
 /-- **A program's own end leaves its final screen, and nothing else does**: an event saves the
 session's terminal as the name's final screen exactly when it is the program's own end, seen or
 not, and then right after the stop of what outlives the program, so before anyone hears how it
@@ -189,6 +237,12 @@ theorem step_final_screen (s : State) (ev : Event) :
   | bytes id chunk =>
     simp only [reduceCtorEq, exists_false, iff_false]
     exact step_bytes_no_final s id chunk
+  | msg id m =>
+    simp only [reduceCtorEq, exists_false, iff_false]
+    exact step_msg_no_final s id m
+  | malformed id =>
+    simp only [reduceCtorEq, exists_false, iff_false]
+    exact step_malformed_no_final s id
   | closed id =>
     simp only [reduceCtorEq, exists_false, iff_false]
     intro h
@@ -356,6 +410,16 @@ theorem step_unended (s : State) (ev : Event) (unended : s.ended = none)
       · exact
           feedMsgs_preserves _ _ _ (P := (·.ended = none))
             (fun s c m _ h => (onMsg_ended s c m).trans h) ((setClient_ended _ _).trans unended)
+  | msg cid m =>
+    rw [step_msg]
+    exact
+      feedMsgs_preserves _ _ _ (P := (·.ended = none))
+        (fun s c m _ h => (onMsg_ended s c m).trans h) unended
+  | malformed cid =>
+    simp only [step]
+    split
+    · exact unended
+    · exact (closeClient_ended _ _).trans unended
   | closed cid => exact (closeClient_ended _ _).trans unended
   | connected cid =>
     simp only [step]
@@ -393,6 +457,24 @@ theorem step_untold (s : State) (ev : Event) (unended : s.ended = none)
                   · exact hacc.2 h
                   · exact onMsg_untold acc.1 c m' hacc.1 id m tells h⟩)
               ⟨(setClient_ended s _).trans unended, by simp⟩).2
+  | msg cid m' =>
+    rw [step_msg]
+    exact
+      (feedMsgs_induct _ _ _ (P := fun acc => acc.1.ended = none ∧ Effect.send id m ∉ acc.2)
+          (fun acc c m'' _ _ _ _ hacc =>
+            ⟨(onMsg_ended _ _ _).trans hacc.1, fun h => by
+              rcases List.mem_append.mp h with h | h
+              · exact hacc.2 h
+              · exact onMsg_untold acc.1 c m'' hacc.1 id m tells h⟩)
+          ⟨unended, by simp⟩).2
+  | malformed cid =>
+    simp only [step]
+    split
+    · simp
+    · intro h
+      rcases List.mem_cons.mp h with h | h
+      · cases h
+      · rcases closed_effects s cid _ (by simpa only [step] using h) with h | h <;> cases h
   | closed cid =>
     intro h
     rcases closed_effects s cid _ h with h | h <;> cases h
@@ -476,6 +558,8 @@ theorem step_told_iff (s : State) (unended : s.ended = none) (ev : Event) (id : 
     simp [Event.ends, conclude_record_iff]
   | bytes cid chunk =>
     simpa [Event.ends] using step_untold s (.bytes cid chunk) unended rfl id m tells
+  | msg cid m' => simpa [Event.ends] using step_untold s (.msg cid m') unended rfl id m tells
+  | malformed cid => simpa [Event.ends] using step_untold s (.malformed cid) unended rfl id m tells
   | closed cid => simpa [Event.ends] using step_untold s (.closed cid) unended rfl id m tells
   | connected cid => simpa [Event.ends] using step_untold s (.connected cid) unended rfl id m tells
   | ptyOut chunk => simpa [Event.ends] using step_untold s (.ptyOut chunk) unended rfl id m tells
@@ -515,6 +599,16 @@ theorem step_ended_eq (s : State) (ev : Event) (quiet : (ev.ends true).isNone) :
       · exact
           feedMsgs_preserves _ _ _ (P := (·.ended = s.ended))
             (fun s c m _ h => (onMsg_ended s c m).trans h) (setClient_ended _ _)
+  | msg cid m =>
+    rw [step_msg]
+    exact
+      feedMsgs_preserves _ _ _ (P := (·.ended = s.ended))
+        (fun s c m _ h => (onMsg_ended s c m).trans h) rfl
+  | malformed cid =>
+    simp only [step]
+    split
+    · rfl
+    · exact closeClient_ended _ _
   | closed cid => exact closeClient_ended _ _
   | connected cid =>
     simp only [step]
@@ -777,6 +871,23 @@ theorem step_heard (s : State) (ev : Event) (id : Nat)
           rw [setClient_other
               (c := { c with decoder := (c.decoder.feed chunk).1, answered := false }) other]
           exact heard
+  | msg cid m =>
+    intro _
+    rw [step_msg]
+    by_cases same : cid = id
+    · subst same
+      exact feedMsgs_heard cid [m] (s, []) heard
+    · rw [feedMsgs_other cid _ _ (Ne.symm same)]
+      exact heard
+  | malformed cid =>
+    simp only [step]
+    split
+    · exact fun _ => heard
+    · intro kept
+      by_cases same : cid = id
+      · subst same; simp at kept
+      · rw [dropped cid (Ne.symm same)]
+        exact heard
   | closed cid =>
     intro _
     exact (dropped cid (fun h => held (by rw [h]))).symm ▸ heard
@@ -1207,20 +1318,6 @@ theorem onMsg_attach_rights (s : State) (c : Client) (mode : Mode) (cols rows : 
     · simp only [State.client?, resize_clients]; exact h1
     · exact h1
 
-/-- A roster that holds one record under each identifier holds no other record with a member's
-identifier. -/
-theorem eq_of_id_eq {l : List Client} (nodup : (l.map (·.id)).Nodup) {a b : Client} (ha : a ∈ l)
-    (hb : b ∈ l) (same : a.id = b.id) : a = b := by
-  induction l with
-  | nil => cases ha
-  | cons x l ih =>
-    rw [List.map_cons, List.nodup_cons] at nodup
-    rcases List.mem_cons.mp ha with rfl | ha' <;> rcases List.mem_cons.mp hb with rfl | hb'
-    · rfl
-    · exact absurd (List.mem_map.mpr ⟨b, hb', same.symm⟩) nodup.1
-    · exact absurd (List.mem_map.mpr ⟨a, ha', same⟩) nodup.1
-    · exact ih nodup.2 ha' hb'
-
 /-- A batch's first round: a stopped batch keeps its accumulator, and otherwise the record the
 identifier finds, if any, answers the message. -/
 theorem feedMsgs_cons (id : Nat) (m : Msg) (rest : List Msg) (acc : State × List (Effect Plan)) :
@@ -1538,6 +1635,23 @@ theorem step_stops_only (s : State) (ev : Event) (stops : (step s ev).2.any Effe
         rcases List.mem_cons.mp mem with rfl | mem
         · cases se
         · rcases closed_effects s id e (by simpa only [step] using mem) with rfl | rfl <;> cases se
+  | msg id m =>
+    right
+    cases hc : s.client? id with
+    | none => simp [step, hc] at stops
+    | some c =>
+      simp only [Event.kills, hc, Option.any_some]
+      rw [step_msg] at stops
+      exact feedMsgs_stops_reached id [m] (s, []) c hc rfl stops
+  | malformed id =>
+    cases hc : s.client? id with
+    | none => simp [step_malformed_none s id hc] at stops
+    | some c =>
+      rw [step_malformed s id c hc] at stops
+      obtain ⟨e, mem, se⟩ := List.any_eq_true.mp stops
+      rcases List.mem_cons.mp mem with rfl | mem
+      · cases se
+      · rcases closed_effects s id e (by simpa only [step] using mem) with rfl | rfl <;> cases se
   | closed id =>
     obtain ⟨e, mem, se⟩ := List.any_eq_true.mp stops
     rcases closed_effects s id e mem with rfl | rfl <;> cases se
@@ -1623,6 +1737,21 @@ theorem step_saves_only (s : State) (ev : Event) :
         rcases List.mem_cons.mp mem with rfl | mem
         · cases de
         · rcases closed_effects s id e (by simpa only [step] using mem) with rfl | rfl <;> cases de
+  | msg id m =>
+    rw [step_msg]
+    have quiet := none_of _ (batch id [m] (s, []) rfl)
+    rw [quiet.1, quiet.2]
+    exact ⟨nofun, nofun⟩
+  | malformed id =>
+    cases hc : s.client? id with
+    | none => simp [step_malformed_none s id hc]
+    | some c =>
+      refine ⟨fun _ => .inr (.inl (by simp [Event.leaves, hc])), fun drops => ?_⟩
+      rw [step_malformed s id c hc] at drops
+      obtain ⟨e, mem, de⟩ := List.any_eq_true.mp drops
+      rcases List.mem_cons.mp mem with rfl | mem
+      · cases de
+      · rcases closed_effects s id e (by simpa only [step] using mem) with rfl | rfl <;> cases de
   | connected id =>
     simp only [step]
     split

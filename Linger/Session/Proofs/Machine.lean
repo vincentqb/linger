@@ -1225,21 +1225,21 @@ theorem Size.asks_sized (roster : List Client) :
       · obtain ⟨m', mem, sized⟩ := Size.asks_sized roster rest c' fresh' answered' _ p h
         exact ⟨m', List.mem_cons_of_mem _ mem, sized⟩
 
-/-- **Every size a read owes the pty is a writer's, real and clamped**: it is the size, clamped, of
-an attach or a resize the read decodes, with no zero in it; and no other event owes the pty a
-size. -/
+/-- **Every size a read or a message owes the pty is a writer's, real and clamped**: it is the
+size, clamped, of an attach or a resize the read decodes, or the message is, with no zero in it,
+from a connection the session holds a record of; and no other event owes the pty a size. -/
 theorem Size.owed_sized (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
     (client? : Nat → Option Client) (roster : List Client) (size p : Nat × Nat) (ev : Event)
     (h : p ∈ Size.owed feed client? roster size ev) :
-    ∃ id chunk c,
-      ev = .bytes id chunk ∧
-        client? id = some c ∧
-        ∃ m ∈ (feed c.decoder chunk).2,
-          ∃ mode width height,
-            (m = .attach mode width height ∨ m = .resize width height) ∧
-              width ≠ 0 ∧
-              height ≠ 0 ∧
-              p = (Terminal.Vt.clampDim width.toNat, Terminal.Vt.clampDim height.toNat) := by
+    ∃ id c,
+      client? id = some c ∧
+        ∃ m,
+          ((∃ chunk, ev = .bytes id chunk ∧ m ∈ (feed c.decoder chunk).2) ∨ ev = .msg id m) ∧
+            ∃ mode width height,
+              (m = .attach mode width height ∨ m = .resize width height) ∧
+                width ≠ 0 ∧
+                height ≠ 0 ∧
+                p = (Terminal.Vt.clampDim width.toNat, Terminal.Vt.clampDim height.toNat) := by
   cases ev with
   | bytes id chunk =>
     cases hc : client? id with
@@ -1248,7 +1248,17 @@ theorem Size.owed_sized (feed : Wire.Decoder → List UInt8 → Wire.Decoder × 
       simp only [Size.owed, hc] at h
       split at h
       · simp at h
-      · exact ⟨id, chunk, c, rfl, hc, Size.asks_sized roster _ c false false size p h⟩
+      · obtain ⟨m, hm, sized⟩ := Size.asks_sized roster _ c false false size p h
+        exact ⟨id, c, hc, m, .inl ⟨chunk, rfl, hm⟩, sized⟩
+  | msg id m =>
+    cases hc : client? id with
+    | none => simp [Size.owed, hc] at h
+    | some c =>
+      simp only [Size.owed, hc] at h
+      obtain ⟨m', hm, sized⟩ := Size.asks_sized roster [m] c false c.answered size p h
+      rw [List.mem_singleton] at hm
+      subst hm
+      exact ⟨id, c, hc, m', .inr rfl, sized⟩
   | _ => simp [Size.owed] at h
 
 /-- The authority that `Challenge.lean`'s `writers_only` states, of any machine: how it boots, how
@@ -1403,34 +1413,35 @@ theorem resize_mode (h : WritersOnly boot load step client? roster terminal size
 
 /-- **`step_resizes_sized`, at every state the machine reaches**: every pty resize has positive
 dimensions, and is the size, clamped, of an attach or a resize with no zero in it that the read
-which asked for it decodes. -/
+which asked for it decodes, or the message that asked for it is, from a connection the state holds
+a record of. -/
 theorem resizes_sized (h : WritersOnly boot load step client? roster terminal size feed)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (ev : Event) (cols rows : UInt32) (resized : Effect.resizePty cols rows ∈ (step s ev).2) :
     0 < cols ∧
       0 < rows ∧
-      ∃ id chunk c,
-        ev = .bytes id chunk ∧
-          client? s id = some c ∧
-          ∃ m ∈ (feed c.decoder chunk).2,
-            ∃ mode width height,
-              (m = .attach mode width height ∨ m = .resize width height) ∧
-                width ≠ 0 ∧
-                height ≠ 0 ∧
-                cols.toNat = Terminal.Vt.clampDim width.toNat ∧
-                rows.toNat = Terminal.Vt.clampDim height.toNat := by
+      ∃ id c,
+        client? s id = some c ∧
+          ∃ m,
+            ((∃ chunk, ev = .bytes id chunk ∧ m ∈ (feed c.decoder chunk).2) ∨ ev = .msg id m) ∧
+              ∃ mode width height,
+                (m = .attach mode width height ∨ m = .resize width height) ∧
+                  width ≠ 0 ∧
+                  height ≠ 0 ∧
+                  cols.toNat = Terminal.Vt.clampDim width.toNat ∧
+                  rows.toNat = Terminal.Vt.clampDim height.toNat := by
   obtain ⟨-, -, -, owed, -, -⟩ := h.at_state reached ev 0 []
   have mem : (cols.toNat, rows.toNat) ∈ (step s ev).2.filterMap Effect.ptySize :=
     List.mem_filterMap.mpr ⟨_, resized, rfl⟩
   rw [owed] at mem
-  obtain ⟨id, chunk, c, rfl, hc, m, hm, mode, width, height, which, w0, h0, eq⟩ :=
+  obtain ⟨id, c, hc, m, source, mode, width, height, which, w0, h0, eq⟩ :=
     Size.owed_sized feed (client? s) (roster s) (size s) _ _ mem
   simp only [Prod.mk.injEq] at eq
   have lw : 1 ≤ Terminal.Vt.clampDim width.toNat := by
     simp only [Terminal.Vt.clampDim]; omega
   have lh : 1 ≤ Terminal.Vt.clampDim height.toNat := by
     simp only [Terminal.Vt.clampDim]; omega
-  refine ⟨?_, ?_, id, chunk, c, rfl, hc, m, hm, mode, width, height, which, w0, h0, eq.1, eq.2⟩
+  refine ⟨?_, ?_, id, c, hc, m, source, mode, width, height, which, w0, h0, eq.1, eq.2⟩
   · rw [UInt32.lt_iff_toNat_lt, UInt32.toNat_zero]
     omega
   · rw [UInt32.lt_iff_toNat_lt, UInt32.toNat_zero]
@@ -1547,6 +1558,8 @@ theorem terminal_sources (h : ScreenIsOutput boot load step screen scanner feed 
   | signal _ => exact .inr ⟨[], e⟩
   | connected id => exact .inr ⟨(step s (.connected id)).2.filterMap Effect.ptySize, e⟩
   | bytes id chunk => exact .inr ⟨(step s (.bytes id chunk)).2.filterMap Effect.ptySize, e⟩
+  | msg id m => exact .inr ⟨(step s (.msg id m)).2.filterMap Effect.ptySize, e⟩
+  | malformed id => exact .inr ⟨(step s (.malformed id)).2.filterMap Effect.ptySize, e⟩
   | closed id => exact .inr ⟨(step s (.closed id)).2.filterMap Effect.ptySize, e⟩
   | tick ms => exact .inr ⟨(step s (.tick ms)).2.filterMap Effect.ptySize, e⟩
   | observed obs => exact .inr ⟨(step s (.observed obs)).2.filterMap Effect.ptySize, e⟩

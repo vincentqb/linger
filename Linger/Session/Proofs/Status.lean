@@ -49,6 +49,19 @@ theorem step_progress_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
     (step s ev).1.seen.progress = s.seen.progress := by
   simp only [State.seen]
   cases ev with
+  | msg id m =>
+    rw [step_msg]
+    exact
+      feedMsgs_preserves id [m] _ (P := fun t => t.progress = s.progress)
+        (fun t c' m _ ht => (onMsg_progress t c' m).trans ht) rfl
+  | malformed id =>
+    cases hc : s.client? id with
+    | none => rw [step_malformed_none s id hc]
+    | some c =>
+      rw [step_malformed s id c hc]
+      unfold closeClient
+      dsimp only
+      split <;> rfl
   | ptyOut chunk => exact absurd rfl (out chunk)
   | bytes id chunk =>
     unfold step
@@ -106,6 +119,20 @@ theorem step_unseen_raised (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
     (h : (step s ev).1.seen.unseen = true) : s.seen.unseen = true := by
   simp only [State.seen, unseen] at h ⊢
   cases ev with
+  | msg id m =>
+    rw [step_msg] at h
+    exact
+      feedMsgs_preserves id [m] _ (P := fun t => t.unseenLines = true → s.unseenLines = true)
+        (fun t c' m _ ht hm => ht (onMsg_unseen t c' m hm)) (fun hx => hx) h
+  | malformed id =>
+    cases hc : s.client? id with
+    | none => rwa [step_malformed_none s id hc] at h
+    | some c =>
+      rw [step_malformed s id c hc] at h
+      revert h
+      unfold closeClient
+      dsimp only
+      split <;> exact fun x => x
   | ptyOut chunk => exact absurd rfl (out chunk)
   | bytes id chunk =>
     revert h
@@ -159,6 +186,20 @@ theorem step_look_unseen (s : State) (id : Nat) (chunk : List UInt8) {c : Client
     repeat' split
     all_goals rfl
   · rw [onMsg_screen _ _ rfl]
+
+/-- A look, from a connection not yet attached whose record answered no request, leaves no line
+unseen. -/
+theorem step_msg_look_unseen (s : State) (id : Nat) {m : Msg} {c : Client}
+    (hc : s.client? id = some c) (fresh : c.attached = false) (unanswered : c.answered = false)
+    (looks : m.Looks) : (step s (.msg id m)).1.seen.unseen = false := by
+  simp only [step, hc]
+  simp only [State.seen, unseen]
+  cases m <;> simp only [Msg.Looks] at looks
+  · unfold onMsg resizeOwned resize
+    simp only [fresh, Bool.false_eq_true, ↓reduceIte]
+    repeat' split
+    all_goals rfl
+  · rw [onMsg_screen _ _ unanswered]
 
 /-- What a session sees of its program's asks is what the program owns. -/
 theorem seen_asks (s : State) : s.seen.asks = s.owned.asks := rfl
@@ -397,12 +438,15 @@ theorem step_notified_fields (s : State) (ev : Event) :
   | bytes id chunk =>
     rcases step_bytes_owned s id chunk with h | ⟨h, -⟩ <;> rw [h] <;>
       simp [Owned.look, Notify.heard, none]
+  | msg id m =>
+    rcases step_msg_owned s id m with h | ⟨h, -⟩ <;> rw [h] <;>
+      simp [Owned.look, Notify.heard, none]
   | observed o =>
     rw [step_observed_owned]
     simp [Owned.observe, Notify.heard, none]
   | _ =>
     rw [step_owned_kept s _ (fun _ h => by cases h) (fun _ h => by cases h)
-        (fun _ _ h => by cases h) (fun _ h => by cases h)]
+        (fun _ _ h => by cases h) (fun _ _ h => by cases h) (fun _ h => by cases h)]
     simp [Notify.heard, none]
 
 /-- **A program is ready once it said so, and its status is the last it gave**: a trace leaves the

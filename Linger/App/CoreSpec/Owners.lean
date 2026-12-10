@@ -26,14 +26,15 @@ its entries under the record's own keys are the session's own fields. At every s
 the progress the session sees, whether it sees a command run and whether it asks are what its
 program owns; no event changes its own fields; what its program owns changes only by the program's
 own signals: output, as the terminal's mediation hears it after the screen and scanner the state
-holds, the daemon's reading of the world, a notification, or a read that holds a look, which clears
-what was told, as a lone look from a connection not yet attached does; it sees unseen lines once
-output adds lines to its history while nobody is attached, a lone look clears them, and no other
-event raises them; and the record of a reading of the world holds the foreground and the echo the
-operating system reported of the terminal, as the process sees them and as the program set it. The
-readiness and status every state a boot's trace reaches holds are those its program sent, read
-whole; and two boots with the same metadata, which names no field of the program's, whose programs
-own the same, report the same program fields. A boot holds the start's metadata, and at every state
+holds, the daemon's reading of the world, a notification, or a read or a message that holds a look,
+which clears what was told, as a lone look from a connection not yet attached does, and a look in a
+message from one whose record answered no request; it sees unseen lines once output adds lines to
+its history while nobody is attached, those looks clear them, and no other event raises them; and
+the record of a reading of the world holds the foreground and the echo the operating system
+reported of the terminal, as the process sees them and as the program set it. The readiness and
+status every state a boot's trace reaches holds are those its program sent, read whole; and two
+boots with the same metadata, which names no field of the program's, whose programs own the same,
+report the same program fields. A boot holds the start's metadata, and at every state
 a daemon runs the record begins with the metadata the state holds, which no event changes. -/
 @[expose, reducible]
 def FieldsFromOwners {V S H P : Type} (C : Cli)
@@ -105,9 +106,19 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
                   c.attached = false →
                   feed c.decoder chunk = (dec, [m]) →
                   dec.errored = false → m.Looks → owned (step s ev).1 = (owned s).look) ∧
+              (∀ id m,
+                ev = .msg id m →
+                  owned (step s ev).1 = owned s ∨
+                    owned (step s ev).1 = (owned s).look ∧ (∃ c, client? s id = some c) ∧ m.Looks) ∧
+              (∀ (id : Nat) (m : Session.Wire.Msg) (c : Session.Client),
+                ev = .msg id m →
+                  client? s id = some c →
+                  c.attached = false →
+                  c.answered = false → m.Looks → owned (step s ev).1 = (owned s).look) ∧
               ((∀ chunk, ev ≠ .ptyOut chunk) →
                 (∀ ob, ev ≠ .observed ob) →
                 (∀ id chunk, ev ≠ .bytes id chunk) →
+                (∀ id m, ev ≠ .msg id m) →
                 (∀ d, ev ≠ .notified d) → owned (step s ev).1 = owned s) ∧
               (∀ chunk,
                 ev = .ptyOut chunk →
@@ -121,6 +132,11 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
                   c.attached = false →
                   feed c.decoder chunk = (dec, [m]) →
                   dec.errored = false → m.Looks → (seen (step s ev).1).unseen = false) ∧
+              (∀ (id : Nat) (m : Session.Wire.Msg) (c : Session.Client),
+                ev = .msg id m →
+                  client? s id = some c →
+                  c.attached = false →
+                  c.answered = false → m.Looks → (seen (step s ev).1).unseen = false) ∧
               ((∀ chunk, ev ≠ .ptyOut chunk) →
                 (seen (step s ev).1).unseen = true → (seen s).unseen = true)) ∧
     (∀ (vt : V) (fields metadata : List (String × String)) (evs : List Session.Event)
