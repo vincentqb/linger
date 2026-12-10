@@ -11,10 +11,13 @@ proof_paths="$(git ls-files -- 'Theorems/*.lean' 'Linger/*/Proofs/*.lean' \
 # Challenge.lean's order, each headline is proved by exactly one module of `Theorems/`, the one
 # that declares `theorem <name>` in the headline's namespace, and each module's headlines are
 # consecutive; each kill is proved beside its headline, in its part's module, and each witness in
-# `Theorems/Witnesses.lean`. The comparator checks what is proved; this checks only where. Comments
-# are skipped, and a comment opened in a string with them, which can only make a proof unseen.
-# shellcheck disable=SC2046  # one tracked path per word
-parts="$(LC_ALL=C awk '
+# `Theorems/Witnesses.lean`; and each module of `Theorems/` but `Coverage.lean`, `Solution.lean` and
+# `Witnesses.lean` is a part, which proves a headline. The comparator checks what is proved; this
+# checks only where. Comments are skipped, and a comment opened in a string with them, which can
+# only make a proof unseen.
+theorems="$(git ls-files -- 'Theorems/*.lean' | tr '\n' ' ')"
+# shellcheck disable=SC2086  # one tracked path per word
+parts="$(LC_ALL=C awk -v theorems="$theorems" '
   function scope(   k, s) { s = ""
     for (k = 1; k <= sn; k++) if (st[k] != "-") s = (s == "" ? st[k] : s "." st[k])
     return s }
@@ -40,6 +43,7 @@ parts="$(LC_ALL=C awk '
   { at[n] = at[n] " " FILENAME; count[n]++ }
   END { if (!nh) print "no headline found in Challenge.lean"
     for (i = 1; i <= nh; i++) { h = heads[i]
+      nm = split(at[h], ms, " "); for (j = 1; j <= nm; j++) proves[ms[j]]
       if (count[h] != 1) {
         print h " is proved in " (count[h] ? "more than one module:" at[h] : "no module of Theorems/"); continue }
       m = where(h); part[h] = m
@@ -52,10 +56,14 @@ parts="$(LC_ALL=C awk '
       if (!count[k]) print t " is proved in no module of Theorems/"
       else if (count[k] > 1) print t " is proved in more than one module:" at[k]
       else if (want != "" && where(k) != want)
-        print t " is proved in " where(k) ", not " (kind[k] == "kills" ? "beside it in " : "in ") want } }' \
-  Challenge.lean $(git ls-files -- 'Theorems/*.lean') /dev/null)"
+        print t " is proved in " where(k) ", not " (kind[k] == "kills" ? "beside it in " : "in ") want }
+    nf = split(theorems, f, " ")
+    for (i = 1; i <= nf; i++)
+      if (f[i] !~ /^Theorems[/](Coverage|Solution|Witnesses)[.]lean$/ && !(f[i] in proves))
+        print f[i] " proves no headline, though it is not Coverage.lean, Solution.lean or Witnesses.lean" }' \
+  Challenge.lean $theorems /dev/null)"
 [ -z "$parts" ] \
-  || fail "a headline, kill or witness is proved out of its part of Theorems/: $(printf '%s\n' "$parts" | tr '\n' ';')"
+  || fail "Theorems/ is not one module for each part of Challenge.lean: $(printf '%s\n' "$parts" | tr '\n' ';')"
 
 # Termination is proved everywhere, never asserted with the keyword: the library allows
 # `partial` in WorldCode and tooling, and this tree nowhere.

@@ -75,15 +75,8 @@ import all Terminal.Proofs.Vt.State
 import all Linger.App.Proofs.Json
 import all Linger.App.Proofs.RemoteClient
 import all Linger.App.Proofs.Screener
-public import Linger.Session.CoreCode
-public import Linger.Session.CoreCode.Checkpoint
-public import Linger.Session.CoreCode.Handoff
 public import Linger.Session.WorldSpec
 public import Linger.Session.CoreCode.Machine
-public import Terminal.CoreCode.Replay
-import all Linger.App.Proofs.Client
-import Std.Data.String.ToNat
-public import Linger.Session.CoreCode.Record
 
 /-! # Part 4 of `Challenge.lean`, interfaces: the proofs of its headline theorems and their kills
 

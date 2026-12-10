@@ -66,19 +66,9 @@ import all Terminal.Proofs.Vt.State
 public import Linger.App.CoreCode.Json
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Target.CoreCode.Remote
-public import Linger.Target.CoreSpec
 public import Terminal.CoreCode.Render
-import all Linger.App.Proofs.Cli
-import all Linger.App.Proofs.Owners
 import all Linger.Selector.Proofs.Explicit
 import all Linger.App.Proofs.Listing
-import Linger.Selector.Proofs.Porcelain
-import all Linger.App.Proofs.Codec
-import ExactJSON.LinesLaws
-import all Linger.Session.Proofs.Authority
-import Linger.Session.Proofs.Machine
-public import Linger.Session.CoreCode.Handoff
-import all Linger.App.Proofs.Json
 
 /-! # Part 11 of `Challenge.lean`, views: the proofs of its headline theorems and their kills
 
