@@ -113,6 +113,23 @@ def Snapshot.withRemote (latest full : Snapshot) : Snapshot where
   candidates := latest.candidates.filter (!remoteTarget ·) ++ full.candidates.filter remoteTarget
   records := latest.records.filter (!remoteRecord ·) ++ full.records.filter remoteRecord
 
+/-- **What a later listing shows**: `incoming`, but the record of each live target (`state`
+`live`) whose status, as `status` says, is that its daemon gave no answer (`unknown`) and that
+`previous`, the snapshot shown before, listed is `previous`'s row of it, so that a late daemon's
+row shows what it last answered and keeps its place in a sort; every other record is as listed,
+among them a saved session's and one that names no state (`views_stable`). -/
+def hold (previous incoming : Snapshot) (status : String → Linger.Display.Status.Status) :
+    Snapshot :=
+  { incoming with
+    records :=
+      incoming.records.map fun record =>
+        (record.lookup "name").elim record fun target =>
+          if
+              record.lookup "state" = some "live" ∧
+                (status target).state = .unknown ∧ target ∈ previous.candidates then
+            previous.row target
+          else record }
+
 /-- Whether the query finds a target: it matches the target, or the target's description. -/
 private def found (descriptions : List (String × String)) (query target : String) : Bool :=
   Linger.Selector.Picker.matches query target ||
@@ -544,5 +561,6 @@ def impl : Machine where
   exitAnsi := Picker.exitAnsi
   parseSnapshot := Picker.parseSnapshot
   row := Picker.Snapshot.row
+  hold := Picker.hold
 
 end Linger.Selector

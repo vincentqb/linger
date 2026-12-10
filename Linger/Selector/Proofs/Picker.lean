@@ -1101,6 +1101,21 @@ theorem frameLines_length (state : State) (snapshot : Snapshot)
   unfold frameLines
   exact List.length_take_le _ _
 
+/-- **A later listing shows a late target's last answered row**: each record of a live target
+that `status` says gave no answer, and that the snapshot shown before listed, is that snapshot's
+row of it, and every other record is as listed. -/
+theorem hold_keeps (previous incoming : Snapshot) (status : String → Linger.Display.Status.Status) :
+    hold previous incoming status =
+      { incoming with
+        records :=
+          incoming.records.map fun record =>
+            (record.lookup "name").elim record fun target =>
+              if
+                  record.lookup "state" = some "live" ∧
+                    (status target).state = .unknown ∧ target ∈ previous.candidates then
+                previous.row target
+              else record } := rfl
+
 end Linger.Selector.Picker
 
 namespace Linger.Selector
@@ -1140,5 +1155,8 @@ theorem impl_parseSnapshot : impl.parseSnapshot = Picker.parseSnapshot := rfl
 
 /-- linger's chooser reads a listed target's row as `Picker.Snapshot.row` does. -/
 theorem impl_row : impl.row = Picker.Snapshot.row := rfl
+
+/-- linger's chooser keeps the rows a listing found no answer for as `Picker.hold` does. -/
+theorem impl_hold : impl.hold = Picker.hold := rfl
 
 end Linger.Selector

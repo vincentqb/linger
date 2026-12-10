@@ -282,6 +282,41 @@ theorem views_stable_rejects_polling :
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
   views_stable_rejects_polling_parts
 
+private theorem views_stable_rejects_unheld_parts :
+    ¬App.ViewsStable (Selector.Machine.unheld Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
+  -- `s`, shown idle, then listed live with no answer, would show no answer for the idle row it
+  -- showed
+  intro h
+  have shown :=
+    congrArg Selector.Picker.Snapshot.records
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2
+        { candidates := ["s"], records := [[("name", "s"), ("status", "idle")]] }
+        { candidates := ["s"], records := [[("name", "s"), ("state", "live")]] } fun _ => default)
+  exact absurd shown (by decide)
+
+theorem views_stable_rejects_unheld :
+    ¬App.ViewsStable.of (Selector.Machine.unheld Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
+  views_stable_rejects_unheld_parts
+
 private theorem views_stable_rejects_window_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
@@ -497,7 +532,7 @@ private theorem views_stable_rejects_lexicographic_parts :
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.lexicographic Display.listing) := by
   intro h
-  have wrong := h.2.2.2.2.2.2.2.2.2.2.2.2 "p" "" 2 10 (by decide) (by decide) (by decide)
+  have wrong := h.2.2.2.2.2.2.2.2.2.2.2.2.1 "p" "" 2 10 (by decide) (by decide) (by decide)
   exact
     absurd wrong
       (by

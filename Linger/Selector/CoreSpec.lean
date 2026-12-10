@@ -206,7 +206,8 @@ namespace Linger.Selector
 /-- **What a chooser is made of**: how it steps on a key, enters with its first listing and lists
 its rows again, counts the rows its query matches, paints a frame and each of its rows and updates
 the rows one frame paints to another's, decides when a listing queries remote hosts, takes the
-terminal and gives it back, and reads a listing and the fields of a listed target's row. -/
+terminal and gives it back, reads a listing and the fields of a listed target's row, and keeps the
+rows a listing found no answer for. -/
 structure Machine where
   /-- What one action does to a visit's state: a next state, or a decision for the executor. -/
   step : Picker.State → Key → Picker.Outcome
@@ -244,6 +245,10 @@ structure Machine where
   parseSnapshot : String → Except String Picker.Snapshot
   /-- The fields of a listed target's row in a snapshot. -/
   row : Picker.Snapshot → String → List (String × String)
+  /-- The snapshot a later listing shows, of the snapshot the listing before it showed, the one it
+  read and each target's status as the one it read says: a live target it found no answer for,
+  which the snapshot before it listed, shows that snapshot's row. -/
+  hold : Picker.Snapshot → Picker.Snapshot → (String → Display.Status.Status) → Picker.Snapshot
 
 namespace Machine
 
@@ -321,6 +326,13 @@ listing it runs prints. The headline that the chooser reads the targets and fiel
 prints is shown to reject it. -/
 @[expose]
 def ownList (Sel : Machine) : Machine := { Sel with parseSnapshot := Picker.ownList }
+
+/-- A wrong chooser: `Sel`, but a later listing shows every row as it read it, so a live target
+whose daemon did not answer it shows no answer, `?`, with no attention, and a sort moves it below
+the rows that answered. The headline that each view changes only when its meaning does is shown to
+reject it. -/
+@[expose]
+def unheld (Sel : Machine) : Machine := { Sel with hold := fun _ incoming _ => incoming }
 
 end Machine
 

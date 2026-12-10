@@ -344,4 +344,6 @@ welcome this one does not read; run the same build on both`. A command on `name@
 host's `serve` its starter's name as `clientInfo`, so a session it starts there records the same
 `started_by` a start here would: `cli`, or the name a client of this linger's `serve` gave. The
 chooser lists remote hosts when it opens and when you press Ctrl-L, which also redraws the screen,
-and its header says how long ago it listed them, as `remote 12s`.
+and its header says how long ago it listed them, as `remote 12s`. A session whose daemon does not
+answer one of the chooser's listings in time keeps the row it showed, with its mark and its place,
+until its daemon answers.

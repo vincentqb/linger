@@ -66,7 +66,9 @@ first frame, the first after a resize and the first after the refresh key, which
 redraws the screen as Ctrl-L does in a line editor, paint every row; after that a change writes
 only the rows it changed (`Picker.update`). The rows are in `View.sort`'s order when the visit
 opens, at once on the refresh key and again after the listing it starts; any other listing keeps
-the rows shown where they are, a new row last (`Picker.relist`). The visit enters with the rows of
+the rows shown where they are, a new row last (`Picker.relist`). A row whose daemon did not answer a
+listing, which the listing before it showed, shows what it showed (`Picker.hold`), so that load
+never moves a row nor clears its mark. The visit enters with the rows of
 the view it returns from, `left`, where they were, and the cursor on `focus`, the session it
 returns from or the one it was opened inside, while the listing has it (`Picker.enter`). Native listings get a cooperative stop so they can
 retire the transports' isolated groups. Once `heard` says which watched signal came, the visit
@@ -95,6 +97,8 @@ def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option 
     let mut nextListing := 0
     let mut full := true
     let mut lastFull : Linger.Selector.Picker.Snapshot := {}
+    -- the latest listing's rows as the chooser shows them, before `~` replaces the home directory
+    let mut held : Linger.Selector.Picker.Snapshot := {}
     let mut remoteDue := true
     -- when the running listing started, when the one that listed the remote rows shown did, and
     -- how many seconds before the latest listing that was
@@ -178,7 +182,11 @@ def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option 
         if full then
           lastFull := listed
           fetched := some started
-        let incoming := if full then listed else listed.withRemote lastFull
+        let arrived := if full then listed else listed.withRemote lastFull
+        let incoming := Linger.Selector.impl.hold held arrived ((statusesOf arrived).getD · default)
+        held := incoming
+        -- `incoming` shows a target whose daemon did not answer this listing as the chooser showed
+        -- it (`Picker.hold`), so that the target keeps its mark and its place in a sort.
         -- what asks for someone first, as `ls` lists it (`View.sort`), when the visit opens and
         -- after the refresh key, and otherwise the rows shown where they are (`Picker.relist`);
         -- the query finds a row by its description too, and a directory under the account's home

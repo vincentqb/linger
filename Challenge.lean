@@ -2309,6 +2309,20 @@ theorem views_stable_rejects_polling :
   sorry
 
 @[kills views_stable]
+theorem views_stable_rejects_unheld :
+    ¬App.ViewsStable.of (Selector.Machine.unheld Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
+  sorry
+
+@[kills views_stable]
 theorem views_stable_rejects_window :
     ¬App.ViewsStable.of Selector.impl
         (fun v : Vt.Vt =>

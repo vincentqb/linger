@@ -7,11 +7,16 @@
 # whole frame, as after a resize. Its other listings list local rows alone and keep the last full
 # listing's remote rows (withRemote_row_local, withRemote_row_remote), and the header gives their
 # age (Picker.ageParts) from the start of the listing that fetched them, as of each listing, so
-# no timer of its own repaints it.
+# no timer of its own repaints it. Each listing shows a target whose daemon did not answer it as
+# the listing before it showed it, through the chooser's hold (views_stable), so that its mark
+# and its place in a sort are what it last answered.
 # Linger.App.Suites.Manager drives the terminal lifetime, failure paths, cadence and handoff itself.
 for tie in \
   'let listed ← IO[.]ofExcept [(]Linger[.]Selector[.]impl[.]parseSnapshot result[.]stdout[)]' \
-  'let incoming := if full then listed else listed[.]withRemote lastFull' \
+  'let arrived := if full then listed else listed[.]withRemote lastFull' \
+  'let incoming := Linger[.]Selector[.]impl[.]hold held arrived [(][(]statusesOf arrived[)][.]getD · default[)]' \
+  'held := incoming' \
+  'let mut held : Linger[.]Selector[.]Picker[.]Snapshot := [{][}]' \
   'let mut state := Linger[.]Selector[.]Picker[.]init [[]] !readOnly' \
   'let mut decoder := Input[.]init' \
   'let mut remoteDue := true' \
@@ -42,7 +47,7 @@ for tie in \
   'let incomingStatuses := statusesOf incoming let ordered := Linger[.]Display[.]listing[.]sort [(]incomingStatuses[.]getD · default[)] incoming[.]candidates let next := if loaded then Linger[.]Selector[.]impl[.]relist state sorting ordered incoming[.]descriptions else Linger[.]Selector[.]impl[.]enter state left focus ordered incoming[.]descriptions let atHome := [(]incoming[.]atHome home[)][.]keepColumns [(]if loaded && !sorting then snapshot[.]layout else none[)] let now ← monotonicMs let age := fetched[.]map fun start => [(]now - start[)] / 1000 dirty := dirty [|][|] !loaded [|][|] next != state [|][|] atHome != snapshot [|][|] age != remoteAge state := next snapshot := atHome statuses := incomingStatuses remoteAge := age loaded := true nextListing := [(]← monotonicMs[)] [+] 1000' \
   'while true do let current ← winsizeGet stdoutFd if dirty [|][|] current != size then let rows := Linger[.]Selector[.]impl[.]frameRows state snapshot [(]statuses[.]getD · default[)] loaded withColor false remoteAge current[.]1[.]toNat current[.]2[.]toNat let frame := match shown with [|] some before => if current == size then Linger[.]Selector[.]impl[.]update before rows else Linger[.]Selector[.]impl[.]frame state snapshot [(]statuses[.]getD · default[)] loaded withColor false remoteAge current[.]1[.]toNat current[.]2[.]toNat [|] none => Linger[.]Selector[.]impl[.]frame state snapshot [(]statuses[.]getD · default[)] loaded withColor false remoteAge current[.]1[.]toNat current[.]2[.]toNat if !frame[.]isEmpty then writeAll stdoutFd [(]ByteArray[.]mk frame[.]toArray[)] shown := some rows size := current dirty := false let ready ← poll fds events 50' \
   'for key in keys do remoteDue := Linger[.]Selector[.]impl[.]fetch remoteDue [(][.]key key[)] if key == [.]refresh then shown := none dirty := true state := Linger[.]Selector[.]impl[.]relist state true [(]Linger[.]Display[.]listing[.]sort [(]statuses[.]getD · default[)] state[.]candidates[)] state[.]descriptions snapshot := snapshot[.]keepColumns none sortNext := true if !loaded && key == [.]accept then continue match Linger[.]Selector[.]impl[.]step state key with [|] [.]stay next => dirty := dirty [|][|] next != state state := next [|] [.]attach target [|] [.]create target => return [.]attach target [{] snapshot with candidates := state[.]candidates [}] [|] [.]cancel => return [.]cancel if let some result[[:space:]]*← Os[.]Shell[.]Command[.]poll pending then' \
-  'if full then lastFull := listed fetched := some started let incoming := if full then listed else listed[.]withRemote lastFull' \
+  'if full then lastFull := listed fetched := some started let arrived := if full then listed else listed[.]withRemote lastFull let incoming := Linger[.]Selector[.]impl[.]hold held arrived [(][(]statusesOf arrived[)][.]getD · default[)] held := incoming' \
   'nextListing := [(]← monotonicMs[)] [+] 1000 if [(]← pending[.]get[)][.]isNone && [(]remoteDue [|][|] [(]← monotonicMs[)] ≥ nextListing[)] then full := remoteDue remoteDue := Linger[.]Selector[.]impl[.]fetch remoteDue [.]list let args := if full then fullArgs else #[[]"ls", "--porcelain"[]] started ← monotonicMs sorting := sortNext sortNext := false pending[.]set [(]some [(]← Os[.]Shell[.]Command[.]start executable args[)][)] return [.]cancel finally' \
   'finally Os[.]Shell[.]Command[.]stop pending 1000' \
   'let fullArgs := #[[]"ls", "-r", "--porcelain"[]]' \

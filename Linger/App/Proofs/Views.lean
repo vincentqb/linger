@@ -239,7 +239,7 @@ theorem ViewsStable.before_number
     (n m : Nat) (smaller : n < m) (hp : ∀ c, p.toList.getLast? = some c → c.isDigit = false)
     (hq : ∀ c, q.toList.head? = some c → c.isDigit = false) :
     L.before (p ++ toString n ++ q) (p ++ toString m ++ q) = true :=
-  h.2.2.2.2.2.2.2.2.2.2.2.2 p q n m smaller hp hq
+  h.2.2.2.2.2.2.2.2.2.2.2.2.1 p q n m smaller hp hq
 
 end Linger.App
 
@@ -281,6 +281,6 @@ theorem views_stable_holds :
     Display.View.sort_keeps_place, Display.View.sort_live_above_done,
     fun status earlier rows listed =>
     ⟨Display.View.sort_perm status rows, Display.View.sort_two_keys status earlier rows listed⟩,
-    Display.View.before_total, Display.View.before_number⟩
+    Display.View.before_total, Display.View.before_number, Selector.Picker.hold_keeps⟩
 
 end Linger.App

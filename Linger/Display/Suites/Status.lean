@@ -553,6 +553,151 @@ def checkLines (e : Env) : IO Unit := do
         then {names [seen]}"
   e.killAll #["lines"]
 
+/-- The text of each row of a terminal of `cols` by `rows` that has shown `output`. -/
+private def screenOf (cols rows : Nat) (output : ByteArray) : List String :=
+  let vt := (Terminal.Vt.Vt.init cols rows).feedBytes output
+  (List.range vt.rowCount).map fun row =>
+    String.fromUTF8! (ByteArray.mk (Terminal.Render.rowText (vt.getRow row)).toArray)
+
+/-- The chooser's rows on `screen` that show one of `names`, top to bottom: each one's name and
+its three columns after the cursor's four, its mark, a space and its icon, as a row of `ls` begins
+(`rowName`). -/
+private def chooserRows (names : List String) (screen : List String) : List (String × String) :=
+  screen.filterMap fun row =>
+    let rest := String.ofList (row.toList.drop 4)
+    if names.contains (rowName rest) then some (rowName rest, String.ofList (rest.toList.take 3))
+    else none
+
+/-- The titles `bytes` set, in order: the text of each OSC 2, up to the BEL that ends it. -/
+private def titlesIn : List UInt8 → List String
+  | [] => []
+  | b :: rest =>
+    if b == 0x1B && rest.take 3 == [0x5D, 0x32, 0x3B] then
+      (String.fromUTF8? (ByteArray.mk ((rest.drop 3).takeWhile (· != 0x07)).toArray)).getD "" ::
+        titlesIn rest
+    else titlesIn rest
+
+/-- The attention summary an attached client's title ends with, after its last ` · `, or `""` for
+a title without one. -/
+private def summaryIn (title : String) : String :=
+  let parts := title.splitOn " · "
+  if parts.length < 2 then "" else parts.getLastD ""
+
+/-- The list with each run of equal neighbours kept once. -/
+private def runs : List String → List String
+  | a :: tail@(b :: _) => if a == b then runs tail else a :: runs tail
+  | short => short
+
+/-- How many times `needle` occurs in `hay`, overlapping occurrences counted, added to `count`. -/
+private def occurrences (needle hay : List UInt8) (count : Nat := 0) : Nat :=
+  match hay with
+  | [] => count
+  | _ :: rest => occurrences needle rest (if needle.isPrefixOf hay then count + 1 else count)
+
+/-- The sessions of `checkLate`, in the order `ls` lists them. -/
+private def lateNames : List String := ["late-a", "late-b", "late-c", "late-d", "late-e", "late-f"]
+
+/-- A session whose daemon is late keeps what it last answered in each view that samples it again
+and again (`views_stable`): with its daemon stopped, `late-b`, which asks, keeps its row, its mark
+and its icon, and its place first in a chooser, through a listing and the sort the refresh key
+starts, and keeps them once its daemon answers again; and a client attached to another session
+keeps counting its ask in its title, and tells no second time that it asks once its daemon answers
+again. Each wait is for a listing or a sample that began after what it waits on: a title set in
+`late-c`, which its row in the chooser shows as its caption, as long as the one it has when the
+chooser opens, whose column then fits it, a bell another session rings, which the attached client
+tells, and a line it echoes. -/
+def checkLate (e : Env) : IO Unit := do
+  for name in lateNames do
+    let _ ←
+      if name == "late-b" then
+        e.typeIn name #["printf", "'\\a'", "&&", "echo", "late-$((1+1))"]
+      else if name == "late-c" then
+        e.typeIn name #["printf", "'\\033]2;late-mark-0\\007'"]
+      else
+        e.typeIn name #["true"]
+  let rang ← printed e "late-b" "late-2"
+  -- the chooser lays its columns out when it sorts, and until it sorts again it cuts a longer
+  -- caption (`Picker.Snapshot.keepColumns`), so `late-c` has one as long as those it is given
+  let titled ←
+    await "late-c's title to be late-mark-0"
+        (return (← e.info "late-c" "title") == some "late-mark-0")
+  let one := Linger.Display.Status.summary [.asked]
+  -- the attached client samples the ask from the record its daemon publishes, so that none of its
+  -- samples finds it new
+  let published ← summaryBecomes e (one ++ "\n")
+  let shown := String.ofList [Linger.Display.Status.mark .asked, ' ', icon .idle]
+  let daemon ← e.daemonPid "late-b"
+  let attached ← e.spawn #["attach", "late-d"] 80 24
+  let chooser ←
+    e.spawnEnv #[s!"XDG_CONFIG_HOME={e.dir}/config", "NO_COLOR=1"] #["attach", "--read-only"] 100 24
+  let told ← IO.mkRef ByteArray.empty
+  let painted ← IO.mkRef ByteArray.empty
+  let rowsOf := fun (bytes : ByteArray) => chooserRows lateNames (screenOf 100 24 bytes)
+  let first := fun (bytes : ByteArray) =>
+    (rowsOf bytes).length == lateNames.length && (rowsOf bytes).head? == some ("late-b", shown)
+  let caption (marker : String) : IO Bool := do
+    let _ ← e.cli #["send", "late-c", s!"printf '\\033]2;{marker}\\007'\n"]
+    chooser.awaitText painted
+        (fun bytes => (screenOf 100 24 bytes).any fun row => has row "late-c" && has row marker)
+        (what := s!"the chooser to show {marker}")
+  let bell (name : String) : IO Bool := do
+    let _ ← e.cli #["send", name, "printf '\\a'\n"]
+    attached.awaitText told (hasBytes · (Linger.Display.listing.notification name "")) (what :=
+        s!"the attached client to tell that {name} asks")
+  try
+    let counted ←
+      attached.awaitText told (hasText · one) (what := "the attached client's title to count it")
+    let listed ← chooser.awaitText painted first (what := "the chooser to list late-b first")
+    let mut kept := false
+    let mut during := []
+    let mut again := false
+    let mut rung := false
+    if let some pid := daemon then
+      signalByName pid "STOP"
+      try
+        let halted ← await "late-b's daemon to stop" (stopped pid)
+        -- the refresh key sorts the rows at once, and the listing it starts sorts them again; the
+        -- second caption shows once a listing that began after the first ended, so after the sort
+        chooser.type "\x0c"
+        let captioned ← caption "late-mark-1"
+        let recaptioned ← caption "late-mark-2"
+        during := rowsOf (← painted.get)
+        kept := halted && captioned && recaptioned && first (← painted.get)
+        -- a sample that began once late-b's daemon had stopped
+        rung ← bell "late-e"
+      finally
+        signalByName pid "CONT"
+      let captioned ← caption "late-mark-3"
+      let recaptioned ← caption "late-mark-4"
+      again := captioned && recaptioned && first (← painted.get)
+      rung := rung && (← bell "late-f")
+      attached.type "echo late-$((2+2))\r"
+      rung := rung && (← attached.awaitText told (hasText · "late-4") (what := "late-4 to show"))
+    let rows := rowsOf (← painted.get)
+    expect (rang && titled && published && listed && kept)
+        s!"a chooser keeps a session whose daemon does not answer where it was, with the row it \
+          answered, through a listing and a sort: {during}"
+    expect (listed && again) s!"and keeps it there once its daemon answers again: {rows}"
+    let bytes := (← told.get).toList
+    let summaries := (runs ((titlesIn bytes).map summaryIn)).dropWhile (· != one)
+    let expected := [1, 2, 3].map fun n => Linger.Display.Status.summary (List.replicate n .asked)
+    let osc9 := [0x1B, 0x5D, 0x39, 0x3B]
+    let repeated := Linger.Display.listing.notification "late-b" ""
+    expect
+        (counted && rung && summaries == expected && occurrences osc9 bytes == 2 &&
+          occurrences repeated bytes == 0)
+        s!"a client attached elsewhere keeps counting the ask of a session whose daemon does not \
+          answer, and tells it no second time once its daemon answers again: {summaries}, \
+          {occurrences osc9 bytes} notifications"
+  finally
+    try
+      chooser.type "\x1b"
+    catch _ =>
+      pure ()
+    chooser.bye (sendDetach := false)
+    attached.bye
+  e.killAll lateNames.toArray
+
 /-- The status suite: attaching marks a session seen and detached output marks it unread. -/
 def run : IO UInt32 :=
   Env.suite "status" fun e => do
@@ -637,6 +782,7 @@ def run : IO UInt32 :=
     checkInputUnowned e
     checkNotify e
     checkAsks e
+    checkLate e
     checkDeclared e
     checkRedraw e
     checkLines e
