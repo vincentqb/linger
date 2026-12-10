@@ -2,6 +2,7 @@ module
 
 import Verify.Harness
 public import Linger.Session.WorldCode.Daemon
+public import Linger.Session.CoreCode.Machine
 import Linger.Session.Tests.Delivery
 
 public section
@@ -64,7 +65,7 @@ def receive (peer : UInt32) (r : Received) : IO Received := do
 
 /-- Fill the actual kernel send buffer without reading the peer. No sleep-based
 assumption about socket buffer sizes; writable readiness decides when to stop. -/
-def stall (rt : Rt) (fd : UInt32) : IO Rt := do
+def stall (rt : Rt Session.impl) (fd : UInt32) : IO (Rt Session.impl) := do
   let mut rt := rt
   for _ in [:512] do
     let some c := rt.conn? fd | break
@@ -82,8 +83,8 @@ def stall (rt : Rt) (fd : UInt32) : IO Rt := do
 /-- Once the peer resumes, drive production polling and effect execution until
 the expected stream arrives, or EOF makes an incomplete stream fail; a stream that never comes
 is reported as the hang guard's (`hung`). -/
-def collect (rt : Rt) (peer : UInt32) (size : Nat) (wantEof : Bool := false) : IO (Rt × Received) :=
-  do
+def collect (rt : Rt Session.impl) (peer : UInt32) (size : Nat) (wantEof : Bool := false) :
+    IO (Rt Session.impl × Received) := do
   let mut rt := rt
   let mut r : Received := {}
   let deadline := (← IO.monoMsNow) + hangMs
@@ -102,8 +103,8 @@ def collect (rt : Rt) (peer : UInt32) (size : Nat) (wantEof : Bool := false) : I
     hung s!"{size} bytes{if wantEof then " and their end" else ""} to reach the peer"
   return (rt, r)
 
-private def withPair (dir tag : String) (vt : Terminal.Vt.Vt) (f : Rt → UInt32 → UInt32 → IO Unit) :
-    IO Unit := do
+private def withPair (dir tag : String) (vt : Terminal.Vt.Vt)
+    (f : Rt Session.impl → UInt32 → UInt32 → IO Unit) : IO Unit := do
   let path := s!"{dir}/{tag}.sock"
   let listener ← unixListen path
   let idle ← unixListen s!"{path}.idle"
@@ -123,7 +124,7 @@ private def withPair (dir tag : String) (vt : Terminal.Vt.Vt) (f : Rt → UInt32
       -- An independent idle listener fills the unused pty poll slot. New
       -- clients may connect to `listener` without making this slot readable.
       -- No program runs: its ending is settled, so no round reaps one.
-      let rt : Rt :=
+      let rt : Rt Session.impl :=
         { st, listenFd := listener, ptyFd := idle, childPid := 0, ending := some .unknown,
           conns := [{ fd }], saveCkpt := fun _ => pure (), dropCkpt := pure () }
       f rt peer fd
@@ -385,7 +386,7 @@ def serveProbe (dir : String) : IO UInt32 := do
   let saveEnded := fun (st : Session.State) => do
     if ((Session.infoFields st).lookup "exit").isSome then
       IO.FS.writeFile s!"{dir}/saved" ""
-  serve "tail" "tail" dir [bin.toString, "--delivery-child", s!"{dir}/go"] saveEnded
+  serve Session.impl "tail" "tail" dir [bin.toString, "--delivery-child", s!"{dir}/go"] saveEnded
       (IO.FS.writeFile s!"{dir}/exited" "")
       (fun _ => pure (.ok (some (Terminal.Vt.Vt.init 20 5, dir, []))))
       { load := pure none, save := fun _ => pure (), restore := fun _ => pure (),
@@ -463,7 +464,7 @@ def closeOrder (dir : String) : IO Unit := do
         let st :=
           if variant == "other-client" then (Session.step dirty (.connected control)).1 else dirty
         let saved ← IO.mkRef ([] : List (List (String × String)))
-        let rt :=
+        let rt : Rt Session.impl :=
           { rt with
             st
             conns := [{ fd, replay := some (Replay.start st.vt) }]
@@ -498,7 +499,7 @@ def failureFeedback (dir : String) : IO Unit :=
   withPair dir "failure-feedback" (Vt.Vt.init 20 5) fun rt peer fd => do
     let st := (Session.step rt.st (.bytes fd.toNat (Wire.encode (.attach .writable 20 5)))).1
     let saved ← IO.mkRef ([] : List (List (String × String)))
-    let rt :=
+    let rt : Rt Session.impl :=
       { rt with
         st,
         saveCkpt := fun st => do

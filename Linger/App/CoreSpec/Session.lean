@@ -49,8 +49,8 @@ def CrashCostsLastSave.of {V Plan : Type} (K : Client.Policy V) (store : Session
 
 /-- **A session's fields come from their owners** (`FieldsFromOwners`), of a session machine `M`:
 how it boots, loads a handoff and steps, the record fields its snapshot holds, its record, which
-its `info` answer lists, what its owners told it, its status, its screen, its scanner and its
-connections. -/
+its `info` answer lists, the metadata that begins it, what its owners told it, its status, its
+screen, its scanner and its connections. -/
 @[expose, reducible]
 def FieldsFromOwners.of {V Plan : Type} (C : Cli) (M : Session.Machine V Plan)
     (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
@@ -58,8 +58,8 @@ def FieldsFromOwners.of {V Plan : Type} (C : Cli) (M : Session.Machine V Plan)
     (windowTitle : V → String) (reportedFg seenFg : UInt32 → Option Session.Foreground)
     (reportedEcho setEcho : UInt32 → Option Bool)
     (received : Nat → List (List UInt8) → List (List UInt8)) : Prop :=
-  FieldsFromOwners C M.boot M.load M.step M.own M.record M.owned M.status M.screen M.scan M.roster
-    M.client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received
+  FieldsFromOwners C M.boot M.load M.step M.own M.record M.metadata M.owned M.status M.screen M.scan
+    M.roster M.client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received
 
 /-- **What linger writes to a terminal is clean text** (`WritesClean`), of a session machine `M`:
 how it boots, loads a handoff and steps, and the text its `info` answer carries. -/

@@ -6,6 +6,7 @@ import Linger.Display.CoreCode.Alert
 import Linger.Display.CoreCode.Status
 import Linger.Session.WorldCode.Client
 import Linger.Session.WorldCode.Daemon
+public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Wire
 import Linger.Target.CoreCode.Name
@@ -63,7 +64,7 @@ def closeFeedback (e : Env) : IO Unit := do
               .ptyOut "pending checkpoint".toUTF8.toList]).1
       -- the daemon has seen how its program ended when it reports the end (`pollRound`); no
       -- program runs here, so the stop the end asks for reports that pid 0 leads no session
-      let rt : Linger.Session.Shell.Daemon.Rt :=
+      let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
         { st, listenFd := listener, ptyFd := 0, childPid := 0, conns := [{ fd }],
           ending := if exiting then some (.exited 0) else none,
           saveCkpt := fun _ => saved.modify (· + 1), dropCkpt := dropped.modify (· + 1) }

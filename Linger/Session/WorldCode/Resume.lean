@@ -2,8 +2,8 @@ module
 
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Checkpoint
-public import Linger.Session.CoreCode
-import Linger.Session.CoreCode.Machine
+public import Linger.Session.CoreSpec
+public import Terminal.CoreCode.Vt
 import Linger.Session.WorldCode.Paths
 import Os.WorldCode
 
@@ -20,22 +20,23 @@ the daemon to log without exiting.
 namespace Linger.Session.Shell.Resume
 
 open Linger.Session.Checkpoint (Ckpt)
-open Linger.Session (State)
 
-/-- The checkpoint hook of one daemon: write the session's snapshot, its terminal state and record
-fields, with its working directory to its checkpoint, replacing the file whole and durably
-(`Os.Shell.replaceFile`): a crash leaves the previous checkpoint or this one, and this one once
-the hook returns. The directory is the program's live cwd when readable; else the last one this
-hook read, as for the save after the program has ended, whose directory can no longer be read;
-else the snapshot's, the start directory the daemon recorded. -/
-def saver (name : String) : IO (State → IO Unit) := do
+/-- The checkpoint hook of one daemon, which runs the session machine `M`: write the session's
+snapshot, its terminal state and record fields, with its working directory to its checkpoint,
+replacing the file whole and durably (`Os.Shell.replaceFile`): a crash leaves the previous
+checkpoint or this one, and this one once the hook returns. The directory is the live cwd of the
+program its metadata names, when readable; else the last one this hook read, as for the save
+after the program has ended, whose directory can no longer be read; else the snapshot's, the start
+directory the daemon recorded. -/
+def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) :
+    IO (M.State → IO Unit) := do
   let lastDir ← IO.mkRef ""
   return fun st => do
     let path ← Paths.ckptPath name
     -- live cwd beats the recorded start_dir: resume should reopen where
     -- the user actually was
     let live ←
-      match (st.metaKv.lookup "pid").bind String.toNat? with
+      match ((M.metadata st).lookup "pid").bind String.toNat? with
       | some p =>
         Os.Shell.getcwdOf (UInt32.ofNat p)
       | none =>
@@ -43,7 +44,7 @@ def saver (name : String) : IO (State → IO Unit) := do
     if !live.isEmpty then
       lastDir.set live
     let known ← lastDir.get
-    let snap := Session.impl.snapshot st
+    let snap := M.snapshot st
     let ck : Ckpt Terminal.Vt.Vt := { snap with cwd := if known.isEmpty then snap.cwd else known }
     let bytes := Linger.Session.store.save ck
     Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes
@@ -75,12 +76,13 @@ name writes it, before anyone hears how the program ended; the next session that
 by a start or a rename, removes it, as a daemon that takes over an upgraded session removes one an
 older linger left, and a kill discards it. -/
 
-/-- Leave the session's snapshot as the name's final screen, whole and durably: its terminal and
-record fields, with the directory the daemon recorded it started in, since its program has ended,
-so no live directory remains to read. -/
-def saveFinal (name : String) (st : State) : IO Unit := do
+/-- Leave the snapshot of the session machine `M`'s state as the name's final screen, whole and
+durably: its terminal and record fields, with the directory the daemon recorded it started in,
+since its program has ended, so no live directory remains to read. -/
+def saveFinal {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String)
+    (st : M.State) : IO Unit := do
   Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.finalPath name)
-      (Linger.Session.store.save (Session.impl.snapshot st))
+      (Linger.Session.store.save (M.snapshot st))
 
 /-- The bytes of the name's final screen, `none` when there is none; one that exists and cannot be
 read throws. -/

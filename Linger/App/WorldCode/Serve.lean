@@ -5,10 +5,7 @@ public import Linger.App.CoreCode.Serve -- shake: keep (the compiler unfolds `im
 import Linger.App.CoreCode.Json
 import Linger.App.CoreCode.Base64
 public import Linger.App.CoreCode.Peer -- shake: keep (the compiler unfolds `peer.State` publicly)
-import Linger.Session.CoreCode
-import Linger.Session.CoreCode.Wire
 import Terminal.CoreCode.Vt
-import Terminal.CoreCode.Replay
 import Os.WorldCode
 import Std.Sync.Mutex
 import Linger.App.CoreCode.Screener

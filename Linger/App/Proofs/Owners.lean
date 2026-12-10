@@ -11,13 +11,14 @@ import Linger.Session.Proofs.Machine
 
 /-! # Where a session's fields come from
 
-A session's own fields are the start's and no event changes them, its record begins with its
-metadata and past it holds them under their keys, what its program owns changes only by the
-program's own signals and reads the world the operating system reported, and the field table
-gives each key one owner (`App.FieldsFromOwners`); `fields_from_owners` takes the place of the
-headlines that stated each of them over every state, which are derived here at every state a
-machine that meets it reaches, those that read a status with `status_declared`, and the one that a
-record keeps who started it with `runs_what_was_asked`. -/
+A session's own fields are the start's and no event changes them, its record begins with the
+metadata it holds, which a boot takes from the start and no event changes, and past it holds them
+under their keys, what its program owns changes only by the program's own signals and reads the
+world the operating system reported, and the field table gives each key one owner
+(`App.FieldsFromOwners`); `fields_from_owners` takes the place of the headlines that stated each of
+them over every state, which are derived here at every state a machine that meets it reaches, those
+that read a status with `status_declared`, and the one that a record keeps who started it with
+`runs_what_was_asked`. -/
 
 namespace Linger.App
 
@@ -30,10 +31,10 @@ theorem fields_from_owners_holds {reportedFg seenFg : UInt32 → Option Foregrou
     (foreground : Pty.Foreground reportedFg seenFg) {reportedEcho setEcho : UInt32 → Option Bool}
     (echo : Pty.Echo reportedEcho setEcho) {received : Nat → List (List UInt8) → List (List UInt8)}
     (whole : Os.Dgram.Whole received) :
-    FieldsFromOwners cli State.boot Handoff.load step State.fieldList infoFields State.owned
-      State.seen State.terminal State.scanner State.roster State.client? Wire.Decoder.feed
-      Terminal.Mediation.feed Terminal.Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
-      received := by
+    FieldsFromOwners cli State.boot Handoff.load step State.fieldList infoFields State.metadata
+      State.owned State.seen State.terminal State.scanner State.roster State.client?
+      Wire.Decoder.feed Terminal.Mediation.feed Terminal.Vt.Vt.windowTitle reportedFg seenFg
+      reportedEcho setEcho received := by
   rw [FieldsFromOwners, cli_fields]
   refine
     ⟨Fields.keys_nodup, Fields.sources_listed, Fields.kind_shown, Fields.user_one_writer,
@@ -41,7 +42,8 @@ theorem fields_from_owners_holds {reportedFg seenFg : UInt32 → Option Foregrou
       ⟨seen_progress s, seen_running s, seen_asks s, fun master ob fg read found => ?_,
         fun master ob on read found => ?_, fun ev => ⟨step_fields_kept s ev, ?_⟩⟩,
       fun vt fields metadata evs sent fits heard => ?_,
-      fun vt vt' fields fields' metadata evs evs' kept owned => ?_⟩
+      fun vt vt' fields fields' metadata evs evs' kept owned => ?_, fun _ _ _ => rfl, fun _ _ s _ =>
+      ⟨(Fields.infoFields_own s).imp fun _ own => own.1, step_metaKv s⟩⟩
   · obtain ⟨rest, info, own⟩ :=
       Fields.infoFields_own (trace step (State.boot vt fields metadata) evs).1
     rw [Fields.trace_metaKv, boot_metaKv] at info
@@ -85,7 +87,7 @@ namespace FieldsFromOwners
 
 variable {V S H P : Type} {C : Cli} {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × H)} {step : S → Event → S × List (Effect P)}
-  {fieldList infoFields : S → List (String × String)} {owned : S → Owned} {seen : S → Seen}
+  {fieldList infoFields metaKv : S → List (String × String)} {owned : S → Owned} {seen : S → Seen}
   {terminal : S → V} {scanner : S → Terminal.Mediation.Scan} {roster : S → List Client}
   {client? : S → Nat → Option Client}
   {feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg}
@@ -105,10 +107,10 @@ theorem quiet
             Pty.Echo reportedEcho setEcho →
               ∀ received : Nat → List (List UInt8) → List (List UInt8),
                 Os.Dgram.Whole received →
-                  FieldsFromOwners C boot load step fieldList infoFields owned seen terminal scanner
-                    roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho
-                    received) :
-    FieldsFromOwners C boot load step fieldList infoFields owned seen terminal scanner roster
+                  FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal
+                    scanner roster client? feed mediate windowTitle reportedFg seenFg reportedEcho
+                    setEcho received) :
+    FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner roster
       client? feed mediate windowTitle (fun _ => none) (fun _ => none) (fun _ => none)
       (fun _ => none) (fun _ sent => sent) :=
   h _ _ (fun _ _ found => found) _ _ (fun _ _ found => found) _ fun _ _ _ => rfl
@@ -117,8 +119,8 @@ theorem quiet
 reaches**: no event changes the session's own fields. -/
 theorem step_fields_kept
     (h :
-      FieldsFromOwners C boot load step fieldList infoFields owned seen terminal scanner roster
-        client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+      FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
+        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (ev : Event) : fieldList (step s ev).1 = fieldList s :=
   ((h.2.2.2.2.2.2.1 o pre s reached).2.2.2.2.2 ev).1
@@ -129,8 +131,8 @@ new names who started it through every trace, and so does the record of a sessio
 fields that one kept, as a resume boots, through every trace of its own. -/
 theorem started_by_kept
     (h :
-      FieldsFromOwners C boot load step fieldList infoFields owned seen terminal scanner roster
-        client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+      FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
+        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {version : String} {Q : Session.Process} (asked : Start.RunsWhatWasAsked version Q) (vt vt' : V)
     (starter name pid created cmd dir pid' created' : String) (saved saved' : Option String)
     (evs evs' : List Event) :
@@ -191,8 +193,8 @@ reaches**: once the daemon reads the world, `info` names the foreground the oper
 reported, as the process sees it. -/
 theorem info_foreground
     (h :
-      FieldsFromOwners C boot load step fieldList infoFields owned seen terminal scanner roster
-        client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+      FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
+        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (master : UInt32) (ob : Observation) (read : ob.foreground = reportedFg master)
     {fg : Foreground} (found : reportedFg master = some fg) :
@@ -208,8 +210,8 @@ once the daemon reads the world, `info` says whether the terminal echoes, as the
 -/
 theorem info_echo
     (h :
-      FieldsFromOwners C boot load step fieldList infoFields owned seen terminal scanner roster
-        client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+      FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
+        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (master : UInt32) (ob : Observation) (read : ob.echo = reportedEcho master) {on : Bool}
     (found : reportedEcho master = some on) :
@@ -221,8 +223,8 @@ output while nobody is attached raises the unseen lines exactly when it adds lin
 history, a lone look clears them, and no other event raises them. -/
 theorem unseen_lines
     (h :
-      FieldsFromOwners C boot load step fieldList infoFields owned seen terminal scanner roster
-        client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+      FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
+        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (ev : Event) :
     (∀ chunk,
@@ -245,8 +247,8 @@ what the program owns changes only by its own signals, and a status that declare
 asks exactly when the program asked since the last look. -/
 theorem step_owned
     (h :
-      FieldsFromOwners C boot load step fieldList infoFields owned seen terminal scanner roster
-        client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+      FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
+        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {statuses : Display.Statuses} {listings : Display.Listings}
     (d : StatusDeclared statuses listings) {o : Origin V} {pre : List Event} {s : S}
     (reached : reach boot load step o pre = some s) (ev : Event) :
@@ -291,8 +293,8 @@ reaches**: a session works exactly while its program declares progress under way
 none while its shell's marks say a command runs, of a status that declares what it shows. -/
 theorem working_declared
     (h :
-      FieldsFromOwners C boot load step fieldList infoFields owned seen terminal scanner roster
-        client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+      FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
+        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {statuses : Display.Statuses} {listings : Display.Listings}
     (d : StatusDeclared statuses listings) {o : Origin V} {pre : List Event} {s : S}
     (reached : reach boot load step o pre = some s) :
@@ -316,8 +318,8 @@ changes it, and each declared state has its own status, of a status that declare
 shows. -/
 theorem progress_status
     (h :
-      FieldsFromOwners C boot load step fieldList infoFields owned seen terminal scanner roster
-        client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+      FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
+        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {statuses : Display.Statuses} {listings : Display.Listings}
     (d : StatusDeclared statuses listings) {o : Origin V} {pre : List Event} {s : S}
     (reached : reach boot load step o pre = some s) (ev : Event) :

@@ -26,7 +26,7 @@ import Os.WorldCode.Command
 import Linger.Session.WorldCode.Resume
 import Linger.Session.WorldCode.Record
 import Linger.Session.CoreCode.Checkpoint
-import Linger.Session.CoreCode.Machine
+public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Std.Async.Signal
 import Linger.Display.CoreCode.Status
 import Linger.Session.CoreCode.Names
@@ -207,10 +207,10 @@ private abbrev socketWaitFloorMs : Nat := 3000
 /-- The longest `connectUpsert` waits for the socket of a daemon it spawned. -/
 private abbrev socketWaitCapMs : Nat := 30000
 
-/-- The name's end record on disk, as a daemon keeps it. -/
-private def recordFile (name : String) : Daemon.RecordFile :=
+/-- The name's end record on disk, as a daemon of linger's session machine keeps it. -/
+private def recordFile (name : String) : Daemon.RecordFile Session.impl :=
   { load := Record.load name, save := Record.save name, restore := Record.restore name,
-    loadFinal := Resume.readFinal name, saveFinal := Resume.saveFinal name,
+    loadFinal := Resume.readFinal name, saveFinal := Resume.saveFinal Session.impl name,
     restoreFinal := Resume.restoreFinal name }
 
 /-- A command named a session that does not exist: say so; it found the name `missing`, as a
@@ -298,8 +298,8 @@ private def daemonRequest (report : String) : IO Daemon.Request := do
 /-- The daemon of the session `name`, with ID `id`, its program `cmd` run in `cwd`, as `__daemon`
 runs it for the client `client`. -/
 def serveDaemon (id name cwd client : String) (cmd : List String) : IO Unit := do
-  Daemon.serve id name cwd cmd (← Resume.saver id) (Resume.dropCkpt id) (recoverFor { name, id })
-      (recordFile id) client
+  Daemon.serve Session.impl id name cwd cmd (← Resume.saver Session.impl id) (Resume.dropCkpt id)
+      (recoverFor { name, id }) (recordFile id) client
 
 /-- The daemon `start` began for the client `client`. It reports what it did once, and a failure
 before that is reported too: as `running` when a live session took the name first, else as
@@ -311,8 +311,8 @@ def serveStart (report id name cwd client : String) (argv : List String) : IO Un
     told.set true
     req.tell r
   try
-    Daemon.serve id name cwd argv (← Resume.saver id) (Resume.dropCkpt id) (recoverFor { name, id })
-        (recordFile id) client (some { req with tell })
+    Daemon.serve Session.impl id name cwd argv (← Resume.saver Session.impl id) (Resume.dropCkpt id)
+        (recoverFor { name, id }) (recordFile id) client (some { req with tell })
   catch err =>
     unless ← told.get do
       match ← Client.connect id with
@@ -474,8 +474,8 @@ def serveResume (report id name cwd client : String) : IO Unit := do
     told.set true
     req.tell r
   try
-    Daemon.serve id name cwd [] (← Resume.saver id) (Resume.dropCkpt id) (recoverFor { name, id })
-        (recordFile id) client (some { req with tell }) (resume := true)
+    Daemon.serve Session.impl id name cwd [] (← Resume.saver Session.impl id) (Resume.dropCkpt id)
+        (recoverFor { name, id }) (recordFile id) client (some { req with tell }) (resume := true)
   catch err =>
     unless ← told.get do
       match ← Client.connect id with
@@ -489,7 +489,8 @@ def serveResume (report id name cwd client : String) : IO Unit := do
 /-- The daemon that takes over the session the image this one replaced handed over at `path`, as
 `__upgraded` runs it, its program the process `pid`. -/
 def serveUpgraded (id path : String) (pid : UInt32) : IO Unit := do
-  Daemon.adopt id path pid (← Resume.saver id) (Resume.dropCkpt id) (recordFile id)
+  Daemon.adopt Session.impl id path pid (← Resume.saver Session.impl id) (Resume.dropCkpt id)
+      (recordFile id)
 
 /-- A resumed session whose directory is gone runs in `$HOME`: say where it runs and where it was
 saved, from its info fields start_dir and saved_dir. -/

@@ -4,7 +4,7 @@ public import Linger.Session.WorldSpec
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode
 import Linger.Session.CoreCode.Process
-import Linger.Session.CoreCode.Machine
+public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.Session.WorldCode.Daemon
 import Os.WorldCode
 import Os.WorldCode.Checks.Guard
@@ -473,13 +473,13 @@ public def checkDriverResponds : IO Unit := do
         let replayed ← hungUp listen path
         let closed ← hungUp listen path
         let st : State := Session.impl.boot (Terminal.Vt.Vt.init 80 24) [] []
-        let rt : Shell.Daemon.Rt :=
+        let rt : Shell.Daemon.Rt Session.impl :=
           { st, listenFd := listen, ptyFd := 0xFFFFFF, childPid := pid,
             conns := [sent, replayed, closed],
             saveCkpt := fun _ => refute "the check's checkpoint fails",
             dropCkpt := refute "the check's delete fails" }
-        let expect (eff : Effect Terminal.Replay.Plan) (rt : Shell.Daemon.Rt)
-          (fed : List Event → Bool) : IO Shell.Daemon.Rt := do
+        let expect (eff : Effect Terminal.Replay.Plan) (rt : Shell.Daemon.Rt Session.impl)
+          (fed : List Event → Bool) : IO (Shell.Daemon.Rt Session.impl) := do
           let (rt, events) ← Shell.Daemon.runEffect rt eff
           unless fed events do
             refute s!"an effect was answered with the events {repr events}"

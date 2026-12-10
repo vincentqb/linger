@@ -4,6 +4,7 @@ public import Verify.Harness
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Display.CoreCode.Listing
 import Linger.Session.WorldCode.Daemon
+public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.Session.WorldCode.Inventory
 import Linger.Session.WorldCode.Client
 public import Linger.Session.CoreSpec
@@ -444,7 +445,7 @@ private def inputBurst (e : Env) : IO Unit := do
 /-- Diagnostic output can fail along with the operation it reports, such as
 when checkpoints and logs share a full filesystem. Exercise each recovery path. -/
 def failedDiagnostics : IO Unit := do
-  let rt : Linger.Session.Shell.Daemon.Rt :=
+  let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
     { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] [], listenFd := 0, ptyFd := 0,
       childPid := 0, saveCkpt := fun _ => throw (IO.userError "injected checkpoint save failure"),
       dropCkpt := throw (IO.userError "injected checkpoint delete failure") }
@@ -895,7 +896,7 @@ def run : IO UInt32 :=
       let fd ← Os.Shell.unixConnect acceptPath
       if fd ≥ 0 then
         peers := peers.push fd.toUInt64.toUInt32
-    let rt : Linger.Session.Shell.Daemon.Rt :=
+    let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
       { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] [], listenFd := lfd, ptyFd,
         childPid := sleepPid, saveCkpt := fun _ => pure (), dropCkpt := pure () }
     let (bounded, connected) ← Linger.Session.Shell.Daemon.pollRound rt
@@ -930,7 +931,7 @@ def run : IO UInt32 :=
     let st := (Linger.Session.step st0 (.connected id)).1
     let full := ByteArray.mk (Array.replicate outbufCap (0 : UInt8))
     let q := (Linger.Session.Buf.bufEnqueue outbufCap .empty full).1
-    let cutRt : Linger.Session.Shell.Daemon.Rt :=
+    let cutRt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
       { st, listenFd := cutListen, ptyFd := cutFd, childPid := 1,
         conns := [{ fd := cutFd, out := q }], saveCkpt := fun _ => pure (), dropCkpt := pure () }
     let (cutRt', follow) ← Linger.Session.Shell.Daemon.runEffect cutRt (.send id .done)

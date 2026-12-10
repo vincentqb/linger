@@ -4341,33 +4341,34 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
 
 /-! ## Where a session's fields come from -/
 
-/-- **A session's fields come from their owners** (`fields_from_owners`), given the fields of
-the command line `C`, how a session boots, loads a handoff and steps, the fields it holds of its own and those `info`
-reports, what it keeps of what its program owns and what it sees of its program, its terminal,
-scanner, roster and connections by id, the wire's decoder, the terminal's mediation and window
-title, what the operating system reports of a terminal's foreground and echo, with what the
-process sees and what the program set, and what a notification socket reads of the datagrams
-sent to it: the table lists each key once and every key a human row reads, marks a field human
-exactly when a human row prints it, and gives each field the user owns the one command of its
-operation, which writes no other field; a boot holds the start's own fields, filtered and capped,
-and the record of every state a boot's trace reaches begins with its metadata, past which its
-entries under the record's own keys are the session's own fields. At every state a
-daemon runs, the progress the session sees, whether it sees a command run and whether it asks are
-what its program owns; no event changes its own fields; what its program owns changes only by the
-program's own signals: output, as the terminal's mediation hears it after the screen and scanner
-the state holds, the daemon's reading of the world, a notification, or a read that holds a look,
-which clears what was told, as a lone look from a connection not yet attached does; it sees
-unseen lines once output adds lines to its history while nobody is attached, a lone look clears
-them, and no other event raises them; and the record of a reading of the world holds the
-foreground and the echo the operating system reported of the terminal, as the process sees them
-and as the program set it. The readiness and status every state a boot's trace reaches holds are
-those its program sent, read whole; and two boots with the same metadata, which names no field of
-the program's, whose programs own the same, report the same program fields. -/
+/-- **A session's fields come from their owners** (`fields_from_owners`), given the fields of the
+command line `C`, how a session boots, loads a handoff and steps, the fields it holds of its own,
+those `info` reports and the metadata it holds, what it keeps of what its program owns and what it
+sees of its program, its terminal, scanner, roster and connections by id, the wire's decoder, the
+terminal's mediation and window title, what the operating system reports of a terminal's foreground
+and echo, with what the process sees and what the program set, and what a notification socket reads
+of the datagrams sent to it: the table lists each key once and every key a human row reads, marks a
+field human exactly when a human row prints it, and gives each field the user owns the one command
+of its operation, which writes no other field; a boot holds the start's own fields, filtered and
+capped, and the record of every state a boot's trace reaches begins with its metadata, past which
+its entries under the record's own keys are the session's own fields. At every state a daemon runs,
+the progress the session sees, whether it sees a command run and whether it asks are what its
+program owns; no event changes its own fields; what its program owns changes only by the program's
+own signals: output, as the terminal's mediation hears it after the screen and scanner the state
+holds, the daemon's reading of the world, a notification, or a read that holds a look, which clears
+what was told, as a lone look from a connection not yet attached does; it sees unseen lines once
+output adds lines to its history while nobody is attached, a lone look clears them, and no other
+event raises them; and the record of a reading of the world holds the foreground and the echo the
+operating system reported of the terminal, as the process sees them and as the program set it. The
+readiness and status every state a boot's trace reaches holds are those its program sent, read
+whole; and two boots with the same metadata, which names no field of the program's, whose programs
+own the same, report the same program fields. A boot holds the start's metadata, and at every state
+a daemon runs the record begins with the metadata the state holds, which no event changes. -/
 @[expose, reducible]
 def FieldsFromOwners {V S H P : Type} (C : Cli)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
-    (fieldList infoFields : S → List (String × String)) (owned : S → Session.Owned)
+    (fieldList infoFields metaKv : S → List (String × String)) (owned : S → Session.Owned)
     (seen : S → Session.Seen) (terminal : S → V) (scanner : S → Terminal.Mediation.Scan)
     (roster : S → List Session.Client) (client? : S → Nat → Option Session.Client)
     (feed : Session.Wire.Decoder → List UInt8 → Session.Wire.Decoder × List Session.Wire.Msg)
@@ -4459,7 +4460,7 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
             Session.Notify.ready sent ∧
           (owned (Session.trace step (boot vt fields metadata) evs).1).status =
             Session.Notify.status sent) ∧
-    ∀ (vt vt' : V) (fields fields' metadata : List (String × String))
+    (∀ (vt vt' : V) (fields fields' metadata : List (String × String))
       (evs evs' : List Session.Event),
       (∀ kv ∈ metadata, Fields.owns C.fields .program kv.1 = false) →
         owned (Session.trace step (boot vt fields metadata) evs).1 =
@@ -4467,7 +4468,12 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
         (infoFields (Session.trace step (boot vt fields metadata) evs).1).filter
             (fun kv => Fields.owns C.fields .program kv.1) =
           (infoFields (Session.trace step (boot vt' fields' metadata) evs').1).filter fun kv =>
-            Fields.owns C.fields .program kv.1
+            Fields.owns C.fields .program kv.1) ∧
+    (∀ (vt : V) (fields metadata : List (String × String)),
+      metaKv (boot vt fields metadata) = metadata) ∧
+    ∀ (o : Session.Origin V) (pre : List Session.Event) (s : S),
+      Session.reach boot load step o pre = some s →
+        (∃ rest, infoFields s = metaKv s ++ rest) ∧ ∀ ev, metaKv (step s ev).1 = metaKv s
 
 /-! ## What a status declares -/
 

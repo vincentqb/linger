@@ -91,10 +91,9 @@ constructor private too — outside this module and its friends
 `Linger/App/Proofs/Wait.lean`, via `import all`) a `State` can only be `State.boot`ed
 and `step`ped, never forged or field-poked, so
 `run_wf`'s well-formedness is a fact about every state the daemon can possess
-rather than about the states it politely constructs. `vt`, `fields` and
-`metaKv` stay public-read: the checkpoint save hook (`Linger/Session/WorldCode/Resume.lean`) saves
-the first two and finds the session's directory through the third. `scan` and `clients` are
-public-read too, because the parts the headline theorems name read them (`State.scanner`,
+rather than about the states it politely constructs. `vt`, `fields`, `metaKv`, `scan` and
+`clients` stay public-read, because the parts the headline theorems name read them
+(`State.terminal`, `State.fieldList`, `State.metadata`, `snapshot`, `State.scanner`,
 `State.roster`). -/
 structure StateRec where
   /-- The emulator, fed every byte the child writes. -/
@@ -180,6 +179,10 @@ def State.peers (s : State) : List Peer := s.clients.map Client.peer
 
 /-- The fields of the session's record, as the headline theorems observe them. -/
 def State.fieldList (s : State) : List (String × String) := s.fields
+
+/-- The metadata the session holds, as the headline theorems observe it: what the runtime recorded
+of its start, its program's pid and the directory it started in among them. -/
+def State.metadata (s : State) : List (String × String) := s.metaKv
 
 /-- What a checkpoint of the session saves, and its program's end leaves as its final screen, as
 the headline theorems observe it: its terminal, the directory the daemon recorded it started in,

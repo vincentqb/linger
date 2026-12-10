@@ -4,11 +4,9 @@ import Os.WorldCode
 import Os.CoreCode.Write
 public import Linger.Session.CoreCode.Buf
 import Linger.Session.CoreCode.Driver
-public import Linger.Session.CoreCode
-public import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Start
+public import Terminal.CoreCode.Replay
 import Linger.Session.CoreCode.Process
-public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.Os.CoreCode.Env
 import Linger.Os.CoreCode.Answer
 import Linger.Session.WorldCode.Paths
@@ -16,15 +14,15 @@ import Linger.Session.WorldCode.Names
 
 public section
 
-/-! # Linger.Session.Shell.Daemon — the poll loop around `Session.step`
+/-! # Linger.Session.Shell.Daemon — the poll loop around a session machine
 
-`Session.step` owns protocol and session decisions. This file schedules fd
-readiness, executes effects, and drains accepted streams. Each client owns one
-immutable replay cursor and two `Buf` byte buffers sharing `outbufCap` in
-retained logical byte length: the front buffer precedes the cursor, and the
-following buffer holds later output and exit notifications. Replay advances by
-at most one new frame per flush. A client is cut if subsequent output exceeds
-the shared allowance. The child's separate input buffer drops new input at
+The session machine the daemon runs (`Session.Machine`), linger's (`Linger.Session.impl`) as the
+Lean API serves it, owns protocol and session decisions, and the daemon reads it through its fields
+alone. This file schedules fd readiness, executes effects, and drains accepted streams. Each client
+owns one immutable replay cursor and two `Buf` byte buffers sharing `outbufCap` in retained logical
+byte length: the front buffer precedes the cursor, and the following buffer holds later output and
+exit notifications. Replay advances by at most one new frame per flush. A client is cut if
+subsequent output exceeds the shared allowance. The child's separate input buffer drops new input at
 `ptyInCap`.
 
 Active and retired client transports share `maxClients`. Logical close reports
@@ -43,7 +41,7 @@ how the session ended or the end record says so: a kill stops the program so, an
 ends as it does when its program ends by itself, whose ending ends so what of the group and the
 session outlives it; a stop signal stops the program the same way, and the session then ends
 saved, with an end record that says which signal stopped it (`Effect.record`). Between events it
-sleeps until the session's next tick (`State.nextTick`), so an idle session costs no wakeup.
+sleeps until the session's next tick (the machine's `wake`), so an idle session costs no wakeup.
 
 `Linger/Session/Proofs/Buf.lean` proves the byte-buffer caps, shared allowance and removal of
 written prefixes. `packages/terminal/Terminal/Proofs/Replay.lean` proves the cursor's exact stream,
@@ -61,7 +59,7 @@ the output changes (`publish`), so a summary reads the record instead of waking 
 namespace Linger.Session.Shell.Daemon
 
 open Os.Shell
-open Linger.Session (State Event Effect Outcome maxClients)
+open Linger.Session (Event Effect Outcome maxClients)
 open Linger.Session.Buf (Buf followingCap)
 open Terminal
 open Terminal.Replay (Plan)
@@ -158,11 +156,11 @@ def Conn.closing (c : Conn) : Bool := c.closeBy.isSome
 def Conn.pending (c : Conn) : Bool :=
   Session.queue.owed c.out != 0 || c.replay.isSome || Session.queue.owed c.after != 0
 
-/-- The daemon's world around the session machine: the machine's state, the session's
-descriptors and child, every owned client transport, and the checkpoint hooks. -/
-structure Rt where
+/-- The daemon's world around the session machine `M`: its state, the session's descriptors and
+child, every owned client transport, and the checkpoint hooks. -/
+structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   /-- The session machine's state; `pump` replaces it with the driver's result. -/
-  st : State
+  st : M.State
   /-- The nonblocking listening socket at the session's path. -/
   listenFd : UInt32
   /-- The nonblocking pty master of the session's terminal. -/
@@ -217,7 +215,7 @@ structure Rt where
   /-- Set once the machine emits `.exit`; the poll loop then stops and `drainConns` runs. -/
   exiting : Bool := false
   /-- checkpoint hooks from `Linger.Session.Shell.Resume` -/
-  saveCkpt : State → IO Unit
+  saveCkpt : M.State → IO Unit
   /-- Delete the session's checkpoint; a failure is reported, not fatal. -/
   dropCkpt : IO Unit
   /-- Checkpoint saves, off the loop. -/
@@ -227,7 +225,7 @@ structure Rt where
   saveRecord : Linger.Session.Record → IO Unit := fun _ => pure ()
   /-- Leave the session's terminal as the name's final screen, as `RecordFile.saveFinal` does;
   nothing in a suite that serves without one. -/
-  saveFinal : State → IO Unit := fun _ => pure ()
+  saveFinal : M.State → IO Unit := fun _ => pure ()
   /-- Writes of what the daemon saw to the name's end record, off the loop. -/
   records : Offloop := {}
   /-- What the daemon last asked the record to say it saw. -/
@@ -240,6 +238,8 @@ structure Rt where
   ended. -/
   final : Option Linger.Session.Record := none
 
+variable {M : Session.Machine Terminal.Vt.Vt Plan}
+
 /-- A diagnostic write failure must not turn recovery into session loss. -/
 private def report (message : String) : IO Unit := do
   try
@@ -248,14 +248,14 @@ private def report (message : String) : IO Unit := do
     pure ()
 
 /-- The owned transport whose socket is `fd`, if any. -/
-def Rt.conn? (rt : Rt) (fd : UInt32) : Option Conn := rt.conns.find? (·.fd == fd)
+def Rt.conn? (rt : Rt M) (fd : UInt32) : Option Conn := rt.conns.find? (·.fd == fd)
 
 /-- Replace the transport on `c`'s fd with `c`; an fd that is not owned leaves `rt` as is. -/
-def Rt.setConn (rt : Rt) (c : Conn) : Rt :=
+def Rt.setConn (rt : Rt M) (c : Conn) : Rt M :=
   { rt with conns := rt.conns.map (fun c' => if c'.fd == c.fd then c else c') }
 
 /-- Close `fd` and forget its transport. -/
-def Rt.closeConn (rt : Rt) (fd : UInt32) : IO Rt := do
+def Rt.closeConn (rt : Rt M) (fd : UInt32) : IO (Rt M) := do
   close fd
   return { rt with conns := rt.conns.filter (·.fd != fd) }
 
@@ -285,7 +285,7 @@ def Offloop.finish (w : Offloop) (what : String) : IO (List (Except IO.Error Uni
 /-- The end of the running save, once it has ended, or after waiting for it when `block`: a
 failure is reported and fed back to the session as `.checkpointFailed`, so it retries at its
 next cadence, and the state that waited is saved next. -/
-def collectSave (rt : Rt) (block : Bool := false) : IO (Rt × List Event) := do
+def collectSave (rt : Rt M) (block : Bool := false) : IO (Rt M × List Event) := do
   let (saves, ended) ← rt.saves.collect block
   if let some (.error err) := ended then
     report s!"linger: checkpoint save failed: {err}"
@@ -295,7 +295,7 @@ def collectSave (rt : Rt) (block : Bool := false) : IO (Rt × List Event) := do
 /-- Wait for the running save and the one waiting for it, as before giving the name up: what a
 session leaves must be on disk while it still holds the name. Failures are reported and not
 retried. -/
-def finishSaves (rt : Rt) : IO Rt := do
+def finishSaves (rt : Rt M) : IO (Rt M) := do
   for ended in ← rt.saves.finish "the session's checkpoint" do
     if let .error err := ended then
       report s!"linger: checkpoint save failed: {err}"
@@ -304,8 +304,8 @@ def finishSaves (rt : Rt) : IO Rt := do
 /-- Ask the name's end record to say what the daemon now sees of the output, when that changed
 since it last asked: output arriving, output going stale and someone looking each change it once,
 so a burst of output asks at most twice. The write runs off the loop (`records`). -/
-def publish (rt : Rt) : IO Rt := do
-  let seen := Session.impl.status rt.st
+def publish (rt : Rt M) : IO (Rt M) := do
+  let seen := M.status rt.st
   if rt.published == some seen then
     return rt
   let records ← rt.records.ask (rt.saveRecord (.running (some seen)))
@@ -315,7 +315,7 @@ def publish (rt : Rt) : IO Rt := do
 /-- The end of the running record write, once it has ended, or after waiting for it when
 `block`. A failed write is reported once until one succeeds; the record may then say less than
 the daemon saw, so the next event asks again. -/
-def collectRecord (rt : Rt) (block : Bool := false) : IO Rt := do
+def collectRecord (rt : Rt M) (block : Bool := false) : IO (Rt M) := do
   let (records, ended) ← rt.records.collect block
   match ended with
   | some (.error err) =>
@@ -331,7 +331,7 @@ def collectRecord (rt : Rt) (block : Bool := false) : IO Rt := do
 
 /-- Wait for the record write that runs, dropping any that waits, as before the record says how
 the program ended: a write still running would replace that. -/
-def settleRecord (rt : Rt) : IO Rt := do
+def settleRecord (rt : Rt M) : IO (Rt M) := do
   for ended in ← Offloop.finish { rt.records with waiting := none } "the session's record" do
     if let .error err := ended then
       report s!"linger: writing the session's record failed: {err}"
@@ -339,7 +339,7 @@ def settleRecord (rt : Rt) : IO Rt := do
 
 /-- Retired transports still own buffers and a snapshot. Their deadline
 releases that ownership even while the rest of the session stays alive. -/
-private def expireConns (rt : Rt) (now : Nat) : IO Rt := do
+private def expireConns (rt : Rt M) (now : Nat) : IO (Rt M) := do
   let mut rt := rt
   for c in rt.conns do
     if c.closeBy.any (now ≥ ·) then
@@ -419,7 +419,7 @@ when a poll round asks whether the program ended, which it does when the signal 
 byte, or every round without a pipe, and there is nothing to disconnect. Sharing the
 loop would invite "fixing" that asymmetry, which would either drop the pty queue
 on a transient or leave a dead client's frames queued. -/
-private def flushPty (rt : Rt) : IO Rt := do
+private def flushPty (rt : Rt M) : IO (Rt M) := do
   let mut wrote := 0
   let owed := Session.queue.owed rt.ptyIn
   while wrote < owed do
@@ -448,7 +448,7 @@ client-disconnect reaction `outbufCap` uses, because a `.writePty` carries no
 client id (it is produced by `.input` from any client AND by the terminal
 mediator's own query replies — see `Linger/Session/Proofs/Session.lean`), and because the
 flooder is usually the human's own paste into a program that stopped reading. -/
-def queuePty (rt : Rt) (bytes : List UInt8) : IO Rt := do
+def queuePty (rt : Rt M) (bytes : List UInt8) : IO (Rt M) := do
   let pending := Session.queue.owed rt.ptyIn
   let (q, dropped) := Session.queue.offer ptyInCap rt.ptyIn (ByteArray.mk bytes.toArray)
   if dropped then
@@ -545,7 +545,7 @@ ended first, with the rest (`stopChild`), unless a wait already said how it ende
 group and the session outlives it is ended then, as it is after the program's own end
 (`endSession`). A stop that cannot end them is reported, and answers how the program ended as far
 as it saw. The program stays unreaped (`programEnd`). -/
-private def stopProgram (rt : Rt) : IO Outcome := do
+private def stopProgram (rt : Rt M) : IO Outcome := do
   let outcome ←
     match rt.ending with
     | some outcome =>
@@ -564,7 +564,7 @@ read-only here; the driver supplies the state after the current event. Each fail
 is answered as its effect's reply says: a client whose transport fails is gone (`flushConn`), a
 resize or a delete that fails changes nothing, and a stop whose signals fail answers how the
 program ended as far as it saw (`stopProgram`). -/
-private def perform (st : State) (rt : Rt) : (eff : Effect Plan) → IO (Rt × Driver.Reply eff)
+private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt M × Driver.Reply eff)
   | .send id m => do
     match rt.conn? (UInt32.ofNat id) with
     | none =>
@@ -659,7 +659,7 @@ private def perform (st : State) (rt : Rt) : (eff : Effect Plan) → IO (Rt × D
 
 /-- An effect's failure, as its reply says it: its client gone, its transport closed if the daemon
 still owns it; its checkpoint unsaved; its program's ending unknown. -/
-private def failed (rt : Rt) : (eff : Effect Plan) → BaseIO (Rt × Driver.Reply eff)
+private def failed (rt : Rt M) : (eff : Effect Plan) → BaseIO (Rt M × Driver.Reply eff)
   | .send id _ | .replay id _ | .close id => do
     let fd := UInt32.ofNat id
     match ← (rt.closeConn fd).toBaseIO with
@@ -678,14 +678,14 @@ private def failed (rt : Rt) : (eff : Effect Plan) → BaseIO (Rt × Driver.Repl
 /-- The executor the driver runs, which answers every effect and raises nothing
 (`Driver.Responds`): `perform`, whose own answers cover each failure it can meet, and for an
 error it raises all the same, a report and the effect's failure (`failed`). -/
-private def executeEffect (st : State) (rt : Rt) (eff : Effect Plan) :
-    BaseIO (Rt × Driver.Reply eff) :=
+private def executeEffect (st : M.State) (rt : Rt M) (eff : Effect Plan) :
+    BaseIO (Rt M × Driver.Reply eff) :=
   (perform st rt eff).catchExceptions fun err => do
     discard <| (report s!"linger: an effect failed: {err}").toBaseIO
     failed rt eff
 
 /-- Execute an isolated effect, using the driver's typed feedback policy. -/
-def runEffect (rt : Rt) (eff : Effect Plan) : BaseIO (Rt × List Event) := do
+def runEffect (rt : Rt M) (eff : Effect Plan) : BaseIO (Rt M × List Event) := do
   let (next, reply) ← executeEffect rt.st rt eff
   return ({ next with exiting := rt.exiting || eff == .exit }, Driver.feedback eff reply)
 
@@ -694,10 +694,9 @@ behind exit must not checkpoint a session whose recovery state was deleted.
 Effect feedback precedes the next queued event, in effect order: a close must
 remove its client before already-read bytes from that client are considered. Nothing it runs
 raises, since its executor answers every effect. -/
-def pump (rt : Rt) (evs : List Event) : BaseIO Rt := do
+def pump (rt : Rt M) (evs : List Event) : BaseIO (Rt M) := do
   let result ←
-    Session.drive.run Session.impl.step executeEffect
-        { st := rt.st, world := rt, exiting := rt.exiting } evs
+    Session.drive.run M.step executeEffect { st := rt.st, world := rt, exiting := rt.exiting } evs
   return { result.world with
       st := result.st, exiting := result.exiting }
 
@@ -708,10 +707,10 @@ program is its login shell, its terminal's foreground as the operating system re
 terminal echoes what is typed (`Os.Shell.echoOf`, whose report the world claim `Pty.Echo` is about),
 as one `observed` event ahead of the round's, which `info` then reports. An attached client's keys
 read nothing. -/
-def observing (rt : Rt) (login : Bool) (events : List Event) : IO (List Event) := do
+def observing (rt : Rt M) (login : Bool) (events : List Event) : IO (List Event) := do
   let asks :=
     events.any fun
-      | .bytes id _ => !(((Session.impl.peers rt.st).find? (·.id == id)).any (·.attached))
+      | .bytes id _ => !(((M.peers rt.st).find? (·.id == id)).any (·.attached))
       | _ => false
   if !asks then
     return events
@@ -745,13 +744,13 @@ With none, it waits for an event however long that takes, unless the caller boun
 when the signal pipe carried a byte, or every round without one, and a stop signal the pipe
 carried is the session's event, before the program's end when it came first
 (`Session.stopOf`). -/
-def pollRound (rt : Rt) (limitMs : Option Nat := none) : IO (Rt × List Event) := do
+def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Event) := do
   let now ← monotonicMs
   let rt ← expireConns rt now
   -- a write that has ended feeds back first, and the one that waited for it starts
   let (rt, saved) ← collectSave rt
   let rt ← collectRecord rt
-  let mut deadlines : List Nat := (Session.impl.wake rt.st).toList
+  let mut deadlines : List Nat := (M.wake rt.st).toList
   if rt.saves.running.isSome || rt.records.running.isSome then
     deadlines := (now + saveCheckMs) :: deadlines
   if let some limit := limitMs then
@@ -921,7 +920,7 @@ def pollRound (rt : Rt) (limitMs : Option Nat := none) : IO (Rt × List Event) :
 
 /-- Stop admitting work and drain accepted bytes, with a finite grace period.
 Every poll freezes its fd list; no session events execute after `.exit`. -/
-def drainConns (rt : Rt) : IO Rt := do
+def drainConns (rt : Rt M) : IO (Rt M) := do
   let mut rt := rt
   let deadline := (← monotonicMs) + Linger.Session.process.drainTimeoutMs
   while !rt.conns.isEmpty do
@@ -974,7 +973,7 @@ private def claimRetry (name sockPath : String) (deadline : Nat) (reported : IO.
 
 /-- How a daemon keeps its name's end record: `Linger.Session.Shell.Record`, or nothing in a suite
 that serves without one. -/
-structure RecordFile where
+structure RecordFile (M : Session.Machine Terminal.Vt.Vt Plan) where
   /-- The record's bytes, or `none` when there is no record. -/
   load : IO (Option (List UInt8))
   /-- Replace the record. -/
@@ -984,13 +983,13 @@ structure RecordFile where
   /-- The bytes of the name's final screen, or `none` when there is none. -/
   loadFinal : IO (Option ByteArray)
   /-- Leave the session's terminal as the name's final screen. -/
-  saveFinal : State → IO Unit
+  saveFinal : M.State → IO Unit
   /-- Put back what `loadFinal` gave, or remove the final screen when it gave none. -/
   restoreFinal : Option ByteArray → IO Unit
 
 /-- Answer connection `id` that its request is refused, saying `why`, through the session's
 driver, so a connection that is gone is the session's event as for any reply. -/
-private def refuse (rt : Rt) (id : Nat) (why : String) : IO Rt := do
+private def refuse (rt : Rt M) (id : Nat) (why : String) : IO (Rt M) := do
   let (rt, events) ← runEffect rt (.send id (.err why.toUTF8.toList))
   pump rt events
 
@@ -1078,17 +1077,15 @@ program's terminal has closed, the program is partway through a control sequence
 character, which the handoff's terminal codec would forget (`Vt.quiet`), or the daemon holds
 input a person typed, part of a frame a connection sent or bytes it still owes the program, which
 the handoff would record (`input_unrecorded`). -/
-private def upgradeBlocked (rt : Rt) : Option String :=
+private def upgradeBlocked (rt : Rt M) : Option String :=
   if rt.exiting || rt.ending.isSome then some "the session is ending"
   else
     if !rt.ptyOpen then some "the program's terminal has closed"
     else
-      if !(Session.impl.screen rt.st).quiet then
+      if !(M.screen rt.st).quiet then
         some "the program is partway through a control sequence; try again"
       else
-        if
-            Session.queue.owed rt.ptyIn != 0 ||
-              (Session.impl.roster rt.st).any (!·.decoder.buf.isEmpty) then
+        if Session.queue.owed rt.ptyIn != 0 || (M.roster rt.st).any (!·.decoder.buf.isEmpty) then
           some "the program has input on its way; try again"
         else none
 
@@ -1105,8 +1102,8 @@ yes it execs the binary as `__upgraded id handoff pid`, keeping its listener, it
 pipe, its locks and every connection open (`Os.Shell.execImage`). It closes nothing first. It
 returns only when it does not replace its image, with why, and the daemon carries on from the
 state it kept. -/
-private def upgradeTo (id : String) (login : Bool) (rt : Rt) (asker : Nat) (exe : List UInt8) :
-    IO (Rt × String) := do
+private def upgradeTo (id : String) (login : Bool) (rt : Rt M) (asker : Nat) (exe : List UInt8) :
+    IO (Rt M × String) := do
   let some exe :=
     String.fromUTF8? (ByteArray.mk exe.toArray) | return (rt, "the binary's path is not text")
   unless exe.startsWith "/" do
@@ -1149,7 +1146,7 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt) (asker : Nat) (exe 
   -- the handoff of a session it loses nothing of, which the new image loads as the very state
   -- saved (`upgrade_continues`)
   let handoff ←
-    match Session.impl.save rt.st world with
+    match M.save rt.st world with
     | some handoff =>
       pure handoff
     | none =>
@@ -1181,7 +1178,7 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt) (asker : Nat) (exe 
 
 /-- Carry out the first upgrade the round asked for, and refuse the others it asked for; the
 daemon carries on when it does not replace its image, and the connection that asked hears why. -/
-private def upgradeAsked (id : String) (login : Bool) (rt : Rt) : IO Rt := do
+private def upgradeAsked (id : String) (login : Bool) (rt : Rt M) : IO (Rt M) := do
   let (asker, exe) :: others := rt.upgrades | return rt
   let mut rt := { rt with upgrades := [] }
   for (other, _) in others do
@@ -1198,8 +1195,8 @@ exits it drains the connections; however the loop ends, it closes every connecti
 program if it still runs, ends what of the program's process group and terminal session outlives
 it, writes the end record, waits for the saves, reaps the program, and closes the pty and the
 signal pipe. -/
-private def run (id : String) (login : Bool) (record : RecordFile) (latest : IO.Ref Rt) : IO Unit :=
-  do
+private def run (id : String) (login : Bool) (record : RecordFile M) (latest : IO.Ref (Rt M)) :
+    IO Unit := do
   try
     let mut rt ← latest.get
     setNonblock rt.ptyFd
@@ -1299,8 +1296,8 @@ private def unbindNotify (path : String) (fd : Option UInt32) : IO Unit := do
   catch _ =>
     pure ()
 
-/-- Take over the session the image this one replaced handed over at `path`, as `__upgraded`
-asks, and serve it as `serve` does: the session's whole state, and the listener, the pty, the
+/-- Take over the session of the machine `M` the image this one replaced handed over at `path`, as
+`__upgraded` asks, and serve it as `serve` does: the session's whole state, and the listener, the pty, the
 signal pipe, the locks and every connection, open at the numbers the handoff names
 (`Handoff.load`), with what the old image still owed the program and each connection. The
 handoff is read and removed, and the connection that asked hears `done`. A connection whose debt
@@ -1312,8 +1309,8 @@ no half-session: the session ends as a kill ends it, its program `pid`, which
 `__upgraded` names, stopped, the name's end record saying how it ended, and the checkpoint the
 replaced image saved just before its exec kept, for the first attach to show; every descriptor
 the handoff named closes as the process ends. -/
-def adopt (id path : String) (pid : UInt32) (saveCkpt : State → IO Unit) (dropCkpt : IO Unit)
-    (record : RecordFile) : IO Unit := do
+def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UInt32)
+    (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) : IO Unit := do
   ignoreSighup
   let sockPath ← Paths.socketPath id
   let bytes ←
@@ -1326,7 +1323,7 @@ def adopt (id path : String) (pid : UInt32) (saveCkpt : State → IO Unit) (drop
     IO.FS.removeFile path
   catch _ =>
     pure ()
-  let some (st, w) := bytes.bind (Session.impl.load ·.toList) |
+  let some (st, w) := bytes.bind (M.load ·.toList) |
     do
       report
           s!"linger: session '{← Names.said id}': the handoff from the image this one replaced does not \
@@ -1375,7 +1372,7 @@ def adopt (id path : String) (pid : UInt32) (saveCkpt : State → IO Unit) (drop
         cut := cut ++ [.closed c.fd]
     else
       conns := conns ++ [{ fd := UInt32.ofNat c.fd, out, closeBy := c.closeBy }]
-  let rt : Rt :=
+  let rt : Rt M :=
     { st, listenFd, ptyFd := UInt32.ofNat w.ptyFd, childPid := UInt32.ofNat w.childPid, conns,
       ptyIn := (Session.queue.offer ptyInCap Session.queue.empty (ByteArray.mk w.ptyIn.toArray)).1,
       signals, signalWrite := signals.map fun _ => sigWrite, locks := w.locks.map UInt32.ofNat,
@@ -1394,7 +1391,8 @@ def adopt (id path : String) (pid : UInt32) (saveCkpt : State → IO Unit) (drop
     for fd in (← latest.get).locks do
       close fd
 
-/-- Hold both ownership locks from before recovery through final cleanup.
+/-- Run a session of the machine `M`, holding both ownership locks from before recovery through
+final cleanup.
 Loading under the locks prevents a second runtime namespace from reading or
 overwriting a checkpoint that another daemon is still using. The claim waits
 out an offline reader (`claimRetry`) but not a live owner. The name's end record says the
@@ -1413,8 +1411,9 @@ session's program again, an ended one included, as `recover false` decides, and 
 for a live session, a name no session holds (`Start.resumePlan`) or a checkpoint that does not
 decode. Either way it takes the request's ticket before the session is visible, and starts
 nothing when the command took it first (`Start.proceeds`). -/
-def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : State → IO Unit)
-    (dropCkpt : IO Unit) (recover : Bool → IO Recovered) (record : RecordFile) (client : String)
+def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : String)
+    (argv : List String) (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit)
+    (recover : Bool → IO Recovered) (record : RecordFile M) (client : String)
     (start : Option Request := none) (resume : Bool := false) : IO Unit := do
   let deadline := (← monotonicMs) + claimWaitMs
   let reported ← IO.mkRef false
@@ -1508,7 +1507,7 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
           Linger.Session.process.programOf (Linger.Os.Env.shellOf (← IO.getEnv "SHELL")) argv
         -- Preserve the checkpoint's terminal state and dimensions. Clamp only at
         -- the syscall boundary; resizing the restored VT would reset its margins.
-        let vt0 := Session.impl.bootVt (restore.map (·.1))
+        let vt0 := M.bootVt (restore.map (·.1))
         let created ← realtimeS
         -- before the program starts, so its end always reaches the pipe; without one, every poll
         -- round asks whether the program has ended, and a stop signal has its default action
@@ -1586,7 +1585,7 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
           | some (_, saved) => saved
           | none => Linger.Session.process.started client
         let st :=
-          Session.impl.boot vt0 fields
+          M.boot vt0 fields
             (Linger.Session.process.metadata name (toString pid) (toString created)
               (String.intercalate " " (prog :: args.toList)) cwd (saved.map fun (_, dir, _) => dir))
         -- The cleanup reads the runtime as each round left it, the program's ending included,
@@ -1596,7 +1595,7 @@ def serve (id name : String) (cwd : String) (argv : List String) (saveCkpt : Sta
               ({ st, listenFd, ptyFd, childPid := pid, signals := signals.map (·.1),
                  signalWrite := signals.map (·.2), locks, notifyFd, saveCkpt, dropCkpt,
                  saveRecord := record.save, saveFinal := record.saveFinal } :
-                Rt)
+                Rt M)
         run id argv.isEmpty record latest
       finally
         close listenFd

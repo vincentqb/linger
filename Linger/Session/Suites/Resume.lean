@@ -4,6 +4,7 @@ public import Verify.Harness
 import Linger.Session.CoreCode.Checkpoint
 import Terminal.CoreCode.Render
 import Linger.Session.WorldCode.Daemon
+public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 public import Linger.Session.CoreSpec
 
 public section
@@ -35,7 +36,7 @@ def checkpointRetry : IO Unit := do
   let attempts ← IO.mkRef (0 : Nat)
   let saved ← IO.mkRef ([] : List (String × String))
   let labels := [("description", "kept")]
-  let rt : Linger.Session.Shell.Daemon.Rt :=
+  let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
     { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 20 5) labels [], listenFd := 0,
       ptyFd := 0, childPid := 0,
       saveCkpt := fun st => do

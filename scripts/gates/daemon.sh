@@ -79,7 +79,7 @@ code_grep '^[[:space:]]+rt ← drainConns rt$' 'Linger/Session/WorldCode/Daemon.
 daemon_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon.lean)"
 flat_has "$daemon_code" 'let received ← try read c[.]fd 65536 catch _ => pure none match received with [|] some bs => if bs[.]size > 0 then events := events [+][+] [[][.]bytes c[.]fd[.]toNat bs[.]toList[]] [|] none => rt ← rt[.]closeConn c[.]fd events := events [+][+] [[][.]closed c[.]fd[.]toNat[]]' \
   || fail "client read errors must close only that peer through the proved transition"
-flat_has "$daemon_code" 'def Rt[.]closeConn [(]rt : Rt[)] [(]fd : UInt32[)] : IO Rt := do close fd return [{] rt with conns := rt[.]conns[.]filter [(]·[.]fd != fd[)] [}]' \
+flat_has "$daemon_code" 'def Rt[.]closeConn [(]rt : Rt M[)] [(]fd : UInt32[)] : IO [(]Rt M[)] := do close fd return [{] rt with conns := rt[.]conns[.]filter [(]·[.]fd != fd[)] [}]' \
   || fail "Rt.closeConn must close the fd before it forgets only that connection"
 # A round reads at most `Notify.perRound` of the program's notifications, each one datagram of at
 # most `Notify.cap` bytes, and steps each as one `notified` event, which the daemon makes nowhere
@@ -109,7 +109,7 @@ for tie in \
   'req[.]tell [(][.]failed [(]Linger[.]Session[.]process[.]failureStatus failure[)] why[.]toUTF8[.]toList[)]' \
   'private def failureOf : SpawnFailure → Linger[.]Session[.]Spawn[.]Failure [|] [.]directory why => [.]directory why [|] [.]notFound why => [.]notFound why [|] [.]notRunnable why => [.]notRunnable why' \
   'if let [.]error reported := spawned then putBack let failure := failureOf reported' \
-  'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Linger[.]Session[.]process[.]started client let st := Session[.]impl[.]boot vt0 fields [(]Linger[.]Session[.]process[.]metadata name [(]toString pid[)] [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)][)]'; do
+  'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Linger[.]Session[.]process[.]started client let st := M[.]boot vt0 fields [(]Linger[.]Session[.]process[.]metadata name [(]toString pid[)] [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)][)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session starts outside the process's environment, reset, failureStatus, metadata or started: $tie"
 done
@@ -126,7 +126,7 @@ for tie in \
   'for send in Linger[.]Session[.]process[.]ending do if ← gone then return deliver pid send if ← within send[.]wait 50 gone then return' \
   'try endAll pid ended catch err => report s!"[^"]*"' \
   'private def endSession [(]pid : UInt32[)] : IO Unit := endAll pid [(]pure true[)]' \
-  'private def stopProgram [(]rt : Rt[)] : IO Outcome := do let outcome ← match rt[.]ending with [|] some outcome => pure outcome [|] none => stopChild rt[.]childPid try endSession rt[.]childPid catch err => report s!"[^"]*" return outcome' \
+  'private def stopProgram [(]rt : Rt M[)] : IO Outcome := do let outcome ← match rt[.]ending with [|] some outcome => pure outcome [|] none => stopChild rt[.]childPid try endSession rt[.]childPid catch err => report s!"[^"]*" return outcome' \
   'try endSession pid catch err => report s!"[^"]*" try record[.]save [(][.]ended outcome[)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session's processes end other than by Session.process.ending: $tie"
@@ -205,20 +205,20 @@ flat_has "$daemon_code" 'def report [(]message : String[)] : IO Unit := do try I
 
 # The shared driver proves feedback order, termination and invariant preservation.
 # Its IO adapter must forward the actual state and retain the returned state/exit.
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])def pump [(]rt : Rt[)] [(]evs : List Event[)] : BaseIO Rt := do let result ← Session[.]drive[.]run Session[.]impl[.]step executeEffect [{] st := rt[.]st, world := rt, exiting := rt[.]exiting [}] evs return [{] result[.]world with st := result[.]st, exiting := result[.]exiting [}]' awk "$CODE_AWK" >/dev/null \
+printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])def pump [(]rt : Rt M[)] [(]evs : List Event[)] : BaseIO [(]Rt M[)] := do let result ← Session[.]drive[.]run M[.]step executeEffect [{] st := rt[.]st, world := rt, exiting := rt[.]exiting [}] evs return [{] result[.]world with st := result[.]st, exiting := result[.]exiting [}]' awk "$CODE_AWK" >/dev/null \
   || fail "daemon pump must use the proved driver with its actual state and exit flag"
-code_grep '^private def perform [(]st : State[)] [(]rt : Rt[)] : [(]eff : Effect Plan[)] → IO [(]Rt × Driver[.]Reply eff[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+code_grep '^private def perform [(]st : M[.]State[)] [(]rt : Rt M[)] : [(]eff : Effect Plan[)] → IO [(]Rt M × Driver[.]Reply eff[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "effect interpreter must implement the driver's dependent reply type"
 # The executor the driver runs answers every effect and raises nothing (`run_total_safe`, over
 # the world claim `Driver.Responds`, which its check and the delivery suite test): `BaseIO` has no error to
 # raise, and an error `perform` raises all the same is reported and answered as its effect's
 # failure.
-flat_has "$daemon_code" 'private def executeEffect [(]st : State[)] [(]rt : Rt[)] [(]eff : Effect Plan[)] : BaseIO [(]Rt × Driver[.]Reply eff[)] := [(]perform st rt eff[)][.]catchExceptions fun err => do discard <[|] [(]report s!"[^"]*"[)][.]toBaseIO failed rt eff' \
+flat_has "$daemon_code" 'private def executeEffect [(]st : M[.]State[)] [(]rt : Rt M[)] [(]eff : Effect Plan[)] : BaseIO [(]Rt M × Driver[.]Reply eff[)] := [(]perform st rt eff[)][.]catchExceptions fun err => do discard <[|] [(]report s!"[^"]*"[)][.]toBaseIO failed rt eff' \
   || fail "the driver's effect executor must answer every effect with its reply and raise nothing"
 for tie in \
   '[|] [.]checkpoint => do return [(][{] rt with saves := ← rt[.]saves[.]ask [(]rt[.]saveCkpt st[)] [}], false[)]' \
   'match Linger[.]Session[.]process[.]done w with [|] [(]w, some write[)] => return [(][{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}], some ended[)]' \
-  'let seen := Session[.]impl[.]status rt[.]st if rt[.]published == some seen then return rt let records ← rt[.]records[.]ask [(]rt[.]saveRecord [(][.]running [(]some seen[)][)][)]' \
+  'let seen := M[.]status rt[.]st if rt[.]published == some seen then return rt let records ← rt[.]records[.]ask [(]rt[.]saveRecord [(][.]running [(]some seen[)][)][)]' \
   'rt ← flushPty rt if !rt[.]exiting then rt ← publish rt latest[.]set rt'; do
   flat_has "$daemon_code" "$tie" \
     || fail "checkpoint and record writes must carry the driver's current state, on a thread of their own: $tie"

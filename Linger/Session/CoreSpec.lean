@@ -3227,9 +3227,9 @@ namespace Linger.Session
 repaints it plans as `Plan`. Its states; how it boots and loads a handoff, and its transition;
 what a state holds of its connections, and what the protocol shows of them; what a checkpoint of
 it saves, its snapshot; its scanner, its status, what its owners told it and the tick it asks
-for; what its `info` answer lists and the text it carries; the record fields a program's outcome
-and a session's ending give; the terminal a boot starts from; and how a handoff is read and a
-state's handoff saved. -/
+for; what its `info` answer lists, the metadata that begins it, and the text it carries; the
+record fields a program's outcome and a session's ending give; the terminal a boot starts from;
+and how a handoff is read and a state's handoff saved. -/
 structure Machine (V Plan : Type) where
   /-- The states the session runs. -/
   State : Type
@@ -3260,6 +3260,9 @@ structure Machine (V Plan : Type) where
   wake : State → Option Nat
   /-- The fields an `info` answer lists: the session's record. -/
   record : State → List (String × String)
+  /-- The metadata a state holds, the start's: its record begins with it, and the checkpoint saver
+  finds the program's process through it. -/
+  metadata : State → List (String × String)
   /-- The text an `info` answer carries. -/
   infoText : State → List UInt8
   /-- The record fields a program's outcome gives. -/

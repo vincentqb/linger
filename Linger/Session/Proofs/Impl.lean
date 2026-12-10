@@ -62,6 +62,10 @@ theorem impl_wake : impl.wake = State.nextTick := rfl
 @[simp]
 theorem impl_record : impl.record = infoFields := rfl
 
+/-- The metadata linger's session machine holds is `State.metadata`'s. -/
+@[simp]
+theorem impl_metadata : impl.metadata = State.metadata := rfl
+
 /-- linger's session machine's `info` answer carries the text `infoText` gives. -/
 @[simp]
 theorem impl_infoText : impl.infoText = infoText := rfl
