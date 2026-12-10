@@ -88,7 +88,7 @@ private theorem upgrade_continues_rejects_rebuilt_parts :
             Vt.Vt.quiet State.boot Handoff.load Session.step
             (fun (s : State) (w : Handoff.World) =>
               Handoff.save (State.boot s.terminal s.fieldList []) w)
-            State.terminal State.fieldList Session.infoFields State.seen State.roster State.nextTick
+            State.terminal State.fieldList Session.infoFields State.seen State.peers State.nextTick
             State.scanner Session.process App.client exec := by
   intro h
   -- a rebuilt session saves the handoff of a session a signal ended, and would lose its ending
@@ -107,7 +107,7 @@ private theorem upgrade_continues_rejects_unconnected_parts :
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
-            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.dropsConns Session.process)
             App.client exec := by
   intro h
@@ -128,7 +128,7 @@ private theorem upgrade_continues_rejects_unprobed_parts :
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
-            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.unprobed Session.process)
             App.client exec := by
   intro h
@@ -146,7 +146,7 @@ private theorem upgrade_continues_rejects_unasked_parts :
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
-            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.skipsTake Session.process) App.client exec := by
   intro h
   have formatsAlone : Upgrade.skipsTake Upgrade.proceeds (some [Handoff.version]) none = true :=
@@ -166,7 +166,7 @@ private theorem upgrade_continues_rejects_credulous_parts :
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
-            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.takesAll Session.process) App.client exec := by
   intro h
   have empty := (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.1 []
@@ -189,7 +189,7 @@ private theorem upgrade_continues_rejects_kept_parts :
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
-            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.keeps App.client) exec := by
   intro h
   -- a daemon of build 0 that hands its session over to this version is left running
@@ -210,7 +210,7 @@ private theorem upgrade_continues_rejects_equal_parts :
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
-            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.anyBuild App.client) exec := by
   intro h
   -- a daemon of the attaching binary's own build would be handed over to it
@@ -232,7 +232,7 @@ private theorem upgrade_continues_rejects_watcher_parts :
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
-            State.fieldList Session.infoFields State.seen State.roster State.nextTick State.scanner
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.anyMode App.client) exec := by
   intro h
   -- a read-only attach would hand an older daemon over

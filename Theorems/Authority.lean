@@ -107,7 +107,7 @@ private theorem fields_from_owners_rejects_named_twice_parts :
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners (App.Cli.namedTwice App.cli) State.boot Handoff.load
                     Session.step State.fieldList Session.infoFields State.metadata State.owned
-                    State.seen State.terminal State.scanner State.roster State.client?
+                    State.seen State.terminal State.scanner State.peers State.client?
                     Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
                     reportedEcho setEcho received := by
   -- a table that names `status` twice lists one of the keys a listing reads under no row
@@ -127,7 +127,7 @@ private theorem fields_from_owners_rejects_reset_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load (fun (s : State) (_ : Event) => (State.boot s.terminal [] [], ([] : List (Effect Replay.Plan)))) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load (fun (s : State) (_ : Event) => (State.boot s.terminal [] [], ([] : List (Effect Replay.Plan)))) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a transition that boots afresh at every event loses the fields the session started with
   intro h
   obtain ⟨-, -, -, -, labelled, -⟩ :=
@@ -152,7 +152,7 @@ private theorem fields_from_owners_rejects_reboot_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load (fun (_ : State) (_ : Event) => (State.boot (Vt.Vt.init 1 1) [] [], ([] : List (Effect Replay.Plan)))) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load (fun (_ : State) (_ : Event) => (State.boot (Vt.Vt.init 1 1) [] [], ([] : List (Effect Replay.Plan)))) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a transition that boots afresh at every event loses the metadata the record began with
   intro h
   obtain ⟨rest, named⟩ := (App.FieldsFromOwners.quiet h).2.2.2.2.2.1 (Vt.Vt.init 1 1) [] [("name", "a")] [.tick 0]
@@ -178,7 +178,7 @@ private theorem fields_from_owners_rejects_rung_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load (fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load (fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a session that rings the bell on a client's message asks, with no output and no look
   intro h
   rcases
@@ -203,7 +203,7 @@ private theorem fields_from_owners_rejects_output_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load (Session.outputNotifies Session.step) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load (Session.outputNotifies Session.step) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a session that reads its program's output as notifications is ready once it prints `READY=1`
   intro h
   have :=
@@ -223,7 +223,7 @@ private theorem fields_from_owners_rejects_forgotten_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load (Session.forgetsProgress Session.step) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load (Session.forgetsProgress Session.step) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- an error the program never removed is lost at its next output
   intro h
   have reached :
@@ -256,7 +256,7 @@ private theorem fields_from_owners_rejects_rewritten_parts :
                       (fun (s : State) => State.boot s.terminal (Session.process.started "attach") [])
                       Session.step)
                     State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal
-                    State.scanner State.roster State.client? Mediation.feed
+                    State.scanner State.peers State.client? Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a client's message, as an attach is, would make the session's starter `attach`
   intro h
@@ -278,7 +278,7 @@ private theorem fields_from_owners_rejects_unreported_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList (fun (_ : State) => ([] : List (String × String))) State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList (fun (_ : State) => ([] : List (String × String))) State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a report that leaves the foreground out
   intro h
   have shell : Foreground := ⟨1, ["sh"], "/"⟩
@@ -301,7 +301,7 @@ private theorem fields_from_owners_rejects_counted_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList (fun (s : State) => [("title", toString s.roster.length)]) State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList (fun (s : State) => [("title", toString s.peers.length)]) State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a title read from the clients changes with a connection, which no source of it is
   intro h
   have owned :
@@ -313,7 +313,7 @@ private theorem fields_from_owners_rejects_counted_parts :
     (App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.1 (Vt.Vt.init 1 1) (Vt.Vt.init 1 1) [] [] [] [] [.connected 0]
       (by simp) owned
   revert this
-  simp [Session.trace, Session.step, State.roster, State.boot, App.Fields.owns, App.Fields.table,
+  simp [Session.trace, Session.step, State.peers, State.boot, App.Fields.owns, App.Fields.table,
     Session.maxClients]
 
 theorem fields_from_owners_rejects_counted :
@@ -327,7 +327,7 @@ private theorem fields_from_owners_rejects_window_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.windowed Session.infoFields State.seen) State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.windowed Session.infoFields State.seen) State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a program that wrote a moment ago, and declared nothing, reads working by the window
   intro h
   have reached :
@@ -351,7 +351,7 @@ private theorem fields_from_owners_rejects_error_working_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.errorWorks State.seen) State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.errorWorks State.seen) State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- an error read as progress under way is not the error the program declared
   intro h
   exact Session.errorWorks_declaredError
@@ -369,7 +369,7 @@ private theorem fields_from_owners_rejects_pause_working_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.pauseWorks State.seen) State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.pauseWorks State.seen) State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a pause read as progress under way is not the pause the program declared
   intro h
   exact Session.pauseWorks_declaredPause
@@ -387,7 +387,7 @@ private theorem fields_from_owners_rejects_any_output_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.anyOutput Session.infoFields State.seen) State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.anyOutput Session.infoFields State.seen) State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- output that adds no line to the history, here none at all, is unseen by any output
   intro h
   have :=
@@ -411,13 +411,13 @@ theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Na
                   !Unknown.is m || (Session.impl.step s (.msg id m)).2 == [Unknown.refusal id]) &&
               (Session.impl.client? (Session.impl.step s ev).1 id).map Rights.of ==
                 Rights.after (Session.impl.client? s)
-                  (Session.impl.roster s).length ev id &&
+                  (Session.impl.peers s).length ev id &&
               (Session.impl.step s ev).2.filterMap Effect.ptySize ==
-                Size.owed (Session.impl.client? s) (Session.impl.roster s)
+                Size.owed (Session.impl.client? s) (Session.impl.peers s)
                   ((Session.impl.screen s).colCount, (Session.impl.screen s).rowCount) ev &&
               ((Session.impl.screen (Session.impl.step s (.msg id m)).1).colCount,
                   (Session.impl.screen (Session.impl.step s (.msg id m)).1).rowCount) ==
-                Size.after (Session.impl.client? s) (Session.impl.roster s)
+                Size.after (Session.impl.client? s) (Session.impl.peers s)
                   ((Session.impl.screen s).colCount, (Session.impl.screen s).rowCount)
                   (.msg id m)) =
         true ∧
@@ -428,7 +428,7 @@ theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Na
             else Session.impl.screen (Session.impl.step s (.msg id m)).1) ∧
       (Session.impl.reach o (pre ++ [.malformed id])).map Session.impl.screen =
         (Session.impl.reach o pre).map Session.impl.screen :=
-  Session.writers_only_holds Handoff.load (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.2.1)
+  Session.writers_only_holds Handoff.load (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.1)
     o pre ev id m
 
 theorem writers_only_rejects_kept :
@@ -450,12 +450,12 @@ theorem writers_only_rejects_kept :
                       Rights.of ==
                     Rights.after
                       ((Session.Machine.keepsInput Session.impl).client? s)
-                      ((Session.Machine.keepsInput Session.impl).roster s).length ev id &&
+                      ((Session.Machine.keepsInput Session.impl).peers s).length ev id &&
                   ((Session.Machine.keepsInput Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
                     Size.owed
                       ((Session.Machine.keepsInput Session.impl).client? s)
-                      ((Session.Machine.keepsInput Session.impl).roster s)
+                      ((Session.Machine.keepsInput Session.impl).peers s)
                       (((Session.Machine.keepsInput Session.impl).screen s).colCount,
                         ((Session.Machine.keepsInput Session.impl).screen s).rowCount)
                       ev &&
@@ -467,7 +467,7 @@ theorem writers_only_rejects_kept :
                               (.msg id m)).1).rowCount) ==
                     Size.after
                       ((Session.Machine.keepsInput Session.impl).client? s)
-                      ((Session.Machine.keepsInput Session.impl).roster s)
+                      ((Session.Machine.keepsInput Session.impl).peers s)
                       (((Session.Machine.keepsInput Session.impl).screen s).colCount,
                         ((Session.Machine.keepsInput Session.impl).screen s).rowCount)
                       (.msg id m)) =
@@ -514,12 +514,12 @@ theorem writers_only_rejects_watched :
                       Rights.of ==
                     Rights.after
                       ((Session.Machine.watcherSizes Session.impl).client? s)
-                      ((Session.Machine.watcherSizes Session.impl).roster s).length ev id &&
+                      ((Session.Machine.watcherSizes Session.impl).peers s).length ev id &&
                   ((Session.Machine.watcherSizes Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
                     Size.owed
                       ((Session.Machine.watcherSizes Session.impl).client? s)
-                      ((Session.Machine.watcherSizes Session.impl).roster s)
+                      ((Session.Machine.watcherSizes Session.impl).peers s)
                       (((Session.Machine.watcherSizes Session.impl).screen s).colCount,
                         ((Session.Machine.watcherSizes Session.impl).screen s).rowCount)
                       ev &&
@@ -531,7 +531,7 @@ theorem writers_only_rejects_watched :
                               (.msg id m)).1).rowCount) ==
                     Size.after
                       ((Session.Machine.watcherSizes Session.impl).client? s)
-                      ((Session.Machine.watcherSizes Session.impl).roster s)
+                      ((Session.Machine.watcherSizes Session.impl).peers s)
                       (((Session.Machine.watcherSizes Session.impl).screen s).colCount,
                         ((Session.Machine.watcherSizes Session.impl).screen s).rowCount)
                       (.msg id m)) =
@@ -580,13 +580,13 @@ theorem writers_only_rejects_unsized :
                       Rights.of ==
                     Rights.after
                       ((Session.Machine.without Effect.resizes Session.impl).client? s)
-                      ((Session.Machine.without Effect.resizes Session.impl).roster s).length ev
+                      ((Session.Machine.without Effect.resizes Session.impl).peers s).length ev
                       id &&
                   ((Session.Machine.without Effect.resizes Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
                     Size.owed
                       ((Session.Machine.without Effect.resizes Session.impl).client? s)
-                      ((Session.Machine.without Effect.resizes Session.impl).roster s)
+                      ((Session.Machine.without Effect.resizes Session.impl).peers s)
                       (((Session.Machine.without Effect.resizes Session.impl).screen s).colCount,
                         ((Session.Machine.without Effect.resizes Session.impl).screen s).rowCount)
                       ev &&
@@ -598,7 +598,7 @@ theorem writers_only_rejects_unsized :
                               (.msg id m)).1).rowCount) ==
                     Size.after
                       ((Session.Machine.without Effect.resizes Session.impl).client? s)
-                      ((Session.Machine.without Effect.resizes Session.impl).roster s)
+                      ((Session.Machine.without Effect.resizes Session.impl).peers s)
                       (((Session.Machine.without Effect.resizes Session.impl).screen s).colCount,
                         ((Session.Machine.without Effect.resizes Session.impl).screen s).rowCount)
                       (.msg id m)) =
@@ -647,12 +647,12 @@ theorem writers_only_rejects_moded :
                       Rights.of ==
                     Rights.after
                       ((Session.Machine.watchesUnsized Session.impl).client? s)
-                      ((Session.Machine.watchesUnsized Session.impl).roster s).length ev id &&
+                      ((Session.Machine.watchesUnsized Session.impl).peers s).length ev id &&
                   ((Session.Machine.watchesUnsized Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
                     Size.owed
                       ((Session.Machine.watchesUnsized Session.impl).client? s)
-                      ((Session.Machine.watchesUnsized Session.impl).roster s)
+                      ((Session.Machine.watchesUnsized Session.impl).peers s)
                       (((Session.Machine.watchesUnsized Session.impl).screen s).colCount,
                         ((Session.Machine.watchesUnsized Session.impl).screen s).rowCount)
                       ev &&
@@ -664,7 +664,7 @@ theorem writers_only_rejects_moded :
                               (.msg id m)).1).rowCount) ==
                     Size.after
                       ((Session.Machine.watchesUnsized Session.impl).client? s)
-                      ((Session.Machine.watchesUnsized Session.impl).roster s)
+                      ((Session.Machine.watchesUnsized Session.impl).peers s)
                       (((Session.Machine.watchesUnsized Session.impl).screen s).colCount,
                         ((Session.Machine.watchesUnsized Session.impl).screen s).rowCount)
                       (.msg id m)) =
@@ -716,13 +716,13 @@ theorem writers_only_rejects_silent :
                       Rights.of ==
                     Rights.after
                       ((Session.Machine.without Effect.refuses Session.impl).client? s)
-                      ((Session.Machine.without Effect.refuses Session.impl).roster s).length ev
+                      ((Session.Machine.without Effect.refuses Session.impl).peers s).length ev
                       id &&
                   ((Session.Machine.without Effect.refuses Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
                     Size.owed
                       ((Session.Machine.without Effect.refuses Session.impl).client? s)
-                      ((Session.Machine.without Effect.refuses Session.impl).roster s)
+                      ((Session.Machine.without Effect.refuses Session.impl).peers s)
                       (((Session.Machine.without Effect.refuses Session.impl).screen s).colCount,
                         ((Session.Machine.without Effect.refuses Session.impl).screen s).rowCount)
                       ev &&
@@ -734,7 +734,7 @@ theorem writers_only_rejects_silent :
                               (.msg id m)).1).rowCount) ==
                     Size.after
                       ((Session.Machine.without Effect.refuses Session.impl).client? s)
-                      ((Session.Machine.without Effect.refuses Session.impl).roster s)
+                      ((Session.Machine.without Effect.refuses Session.impl).peers s)
                       (((Session.Machine.without Effect.refuses Session.impl).screen s).colCount,
                         ((Session.Machine.without Effect.refuses Session.impl).screen s).rowCount)
                       (.msg id m)) =

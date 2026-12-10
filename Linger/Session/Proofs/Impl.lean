@@ -30,10 +30,6 @@ theorem impl_step : impl.step = step := rfl
 @[simp]
 theorem impl_client? : impl.client? = State.client? := rfl
 
-/-- linger's session machine's connections are `State.roster`'s. -/
-@[simp]
-theorem impl_roster : impl.roster = State.roster := rfl
-
 /-- What linger's session machine shows of its connections is `State.peers`'s. -/
 @[simp]
 theorem impl_peers : impl.peers = State.peers := rfl

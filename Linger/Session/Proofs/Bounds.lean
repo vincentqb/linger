@@ -94,7 +94,7 @@ theorem resize_fits (s : State) (cols rows : UInt32) : ∀ e ∈ (resize s cols 
     subst he
     trivial
 
-theorem resizeOwned_fits (s : State) (c : Client) : ∀ e ∈ (resizeOwned s c).2, e.Fits := by
+theorem resizeOwned_fits (s : State) (c : Peer) : ∀ e ∈ (resizeOwned s c).2, e.Fits := by
   intro e he
   unfold resizeOwned at he
   split at he
@@ -111,7 +111,7 @@ theorem focusEffects_fits (typist before : Bool) (s : State) :
     trivial
   · simp at he
 
-theorem controlResize_fits (s : State) (c : Client) (cols rows : UInt32) :
+theorem controlResize_fits (s : State) (c : Peer) (cols rows : UInt32) :
     ∀ e ∈ (controlResize s c cols rows).2, e.Fits := by
   intro e he
   unfold controlResize at he
@@ -129,7 +129,7 @@ theorem controlResize_fits (s : State) (c : Client) (cols rows : UInt32) :
         subst he
         trivial
 
-theorem onMsg_fits (s : State) (c : Client) (m : Msg) : ∀ e ∈ (onMsg s c m).2, e.Fits := by
+theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2, e.Fits := by
   cases m with
   | attach mode cols rows =>
     simp only [onMsg]
@@ -292,8 +292,7 @@ theorem step_fits (s : State) (ev : Event) : ∀ e ∈ (step s ev).2, e.Fits := 
 
 /-- A boot holds no connection and at most `maxFields` fields. -/
 theorem boot_bounded (vt : Vt.Vt) (fields metadata : List (String × String)) :
-    Bounded (State.boot vt fields metadata) :=
-  ⟨Nat.zero_le _, List.length_take_le _ _, nofun, trivial⟩
+    Bounded (State.boot vt fields metadata) := ⟨Nat.zero_le _, List.length_take_le _ _, trivial⟩
 
 /-- **Every state a daemon runs keeps the bounds**, booted or loaded from a handoff whose states
 keep them (`Bounded`). -/
@@ -318,7 +317,7 @@ theorem reach_bounded {W : Type} {load : List UInt8 → Option (State × W)}
 handoff whose states keep `Bounded`. -/
 theorem bounds_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Bounded s) :
-    Bounds State.boot load step State.roster State.fieldList State.nextTick := by
+    Bounds State.boot load step State.peers State.fieldList State.nextTick := by
   intro o pre s reached
   have bounded := reach_bounded loaded reached
   exact

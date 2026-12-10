@@ -4330,10 +4330,10 @@ its earliest deadline (`Session.Poll.timeoutOf`); and a pane's capture is at mos
 @[expose, reducible]
 def Bounded {V S H P : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
-    (roster : S → List Session.Client) (fields : S → List (String × String))
+    (peers : S → List Session.Peer) (fields : S → List (String × String))
     (nextTick : S → Option Nat) (Q : Session.Process) (K : Client.Policy V)
     (I : Import.Importer V) : Prop :=
-  Session.Bounds boot load step roster fields nextTick ∧
+  Session.Bounds boot load step peers fields nextTick ∧
     Session.Offloop.Coalesces Q.ask Q.done ∧
     Capture.LocksToRead K.phases K.capture ∧
     (∀ now deadlines, Q.pollTimeout now deadlines = Session.Poll.timeoutOf now deadlines) ∧
@@ -4596,7 +4596,7 @@ status it has seen, its connections, when it asks to be woken and its scanner), 
 process (`P`), which tells whether a binary takes a handoff, whether an upgrade proceeds and the
 descriptors an upgrade's exec keeps, linger's client (`K`), whose `handover` plans what an attach
 does with a daemon, and how an exec treats the descriptors it keeps (`exec`): a daemon saves a handoff exactly when the handoff loses nothing,
-the session unended, its terminal quiet, every connection holding whole frames and no input owed
+the session unended, its terminal quiet and no input owed
 to its program; from a boot whose terminal a live session can hold, or from a handoff, the bytes
 it saves load back to the world it saved, and the new image then asks for the effects the old one
 would ask for on every later trace of events and shows after it what the old one would show; a
@@ -4611,13 +4611,13 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
     (load : List UInt8 → Option (S × Session.Handoff.World)) (step : S → Session.Event → S × List F)
     (save : S → Session.Handoff.World → Option (List UInt8)) (terminal : S → V)
     (fieldList infoFields : S → List (String × String)) (seen : S → Session.Seen)
-    (roster : S → List Session.Client) (nextTick : S → Option Nat)
+    (peers : S → List Session.Peer) (nextTick : S → Option Nat)
     (scanner : S → Terminal.Mediation.Scan) (P : Session.Process) (K : Client.Policy V)
     (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
   (∀ (o : Session.Origin V) (pre : List Session.Event) (w : Session.Handoff.World),
       (Session.saveAt boot load step save o pre w).isSome =
         ((Session.reach boot load step o pre).any
-            (fun s => quiet (terminal s) && Session.Trace.quiescent roster pre s) &&
+            (fun s => quiet (terminal s) && Session.Trace.unended pre) &&
           w.ptyIn.isEmpty)) ∧
     (∀ (o : Session.Origin V),
       o.holds (Terminal.Vt.Live init feed resize quiesce decodable) →
@@ -4631,12 +4631,12 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
             (Session.saveAt boot load step save o pre w).map
                 (fun b =>
                   (Session.reach boot load step (.handed b) rest).map fun s =>
-                    (terminal s, fieldList s, infoFields s, seen s, roster s, nextTick s,
+                    (terminal s, fieldList s, infoFields s, seen s, peers s, nextTick s,
                       scanner s)) =
               (Session.saveAt boot load step save o pre w).map
                 (fun _ =>
                   (Session.reach boot load step o (pre ++ rest)).map fun s =>
-                    (terminal s, fieldList s, infoFields s, seen s, roster s, nextTick s,
+                    (terminal s, fieldList s, infoFields s, seen s, peers s, nextTick s,
                       scanner s))) ∧
     (∀ (bytes : List UInt8), P.takes bytes = (load bytes).isSome) ∧
     (∀ (reported : Option (List Nat)) (taken : Option Bool),

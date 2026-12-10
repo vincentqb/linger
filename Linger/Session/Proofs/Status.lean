@@ -93,7 +93,7 @@ theorem trace_ticks_seen (s : State) (times : List Nat) :
 
 /-- No message raises the unseen lines: a look clears them, and every other message keeps
 them. -/
-theorem onMsg_unseen (s : State) (c : Client) (m : Msg) (h : (onMsg s c m).1.unseenLines = true) :
+theorem onMsg_unseen (s : State) (c : Peer) (m : Msg) (h : (onMsg s c m).1.unseenLines = true) :
     s.unseenLines = true := by
   revert h
   cases m
@@ -143,12 +143,12 @@ theorem step_unseen_raised (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
 nobody attached, kept until a look. -/
 theorem step_ptyOut_unseen (s : State) (chunk : List UInt8) :
     (step s (.ptyOut chunk)).1.seen.unseen =
-      (!seenBy s.roster &&
+      (!seenBy s.peers &&
         (s.seen.unseen || (Terminal.Mediation.feed s.terminal s.scanner chunk).lines)) :=
   unseen_ptyOut s chunk
 
 /-- A look, from a connection not yet attached, leaves no line unseen. -/
-theorem step_msg_look_unseen (s : State) (id : Nat) {m : Msg} {c : Client}
+theorem step_msg_look_unseen (s : State) (id : Nat) {m : Msg} {c : Peer}
     (hc : s.client? id = some c) (fresh : c.attached = false) (looks : m.Looks) :
     (step s (.msg id m)).1.seen.unseen = false := by
   simp only [step, hc]
@@ -180,8 +180,7 @@ theorem lookup_idle (s : State) (o : Observation) (hm : s.metaKv = []) (hfs : s.
   cases hl : s.lastOutMs <;> cases hs : s.status <;> cases hfg : o.foreground <;>
     cases hec : o.echo <;>
     simp [infoFields, hm, hfs, he, ho, ht, hn, hf, hl, hs, hfg, hec, titleFields, noticeFields,
-      finishedFields, presentFields, notifiedFields, State.owned, State.commands, State.roster,
-      List.lookup] <;>
+      finishedFields, presentFields, notifiedFields, State.owned, State.commands, List.lookup] <;>
     grind
 
 /-- The count `info` reports of the output since the last look, for a session with no

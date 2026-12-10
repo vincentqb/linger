@@ -28,6 +28,6 @@ example := @trace_msg_wait_waiting
 
 example :
     ∀ (vt : Vt.Vt) (fields metadata : List (String × String)) (id : Nat),
-      ((trace step (State.boot vt fields metadata) [.connected id, .msg id .wait]).1.roster.any
+      ((trace step (State.boot vt fields metadata) [.connected id, .msg id .wait]).1.peers.any
           fun c => c.id == id && (c.attached || c.waiting)) =
         true := trace_wait_waiting

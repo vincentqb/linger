@@ -62,7 +62,8 @@ theorem rt_decoder : RT wDecoder rDecoder := by
 theorem rt_client : RT wClient rClient := by
   intro c rest
   simp only [wClient, rClient, List.append_assoc, rt_nat, rt_u32, rt_bool, rt_mode, rt_decoder,
-    Option.bind_eq_bind, Option.bind_some]
+    Option.bind_eq_bind, Option.bind_some, List.isEmpty_nil, Bool.not_false, Bool.and_self,
+    ↓reduceIte]
 
 theorem rt_scan : RT wScan rScan := by
   intro s rest
@@ -204,9 +205,8 @@ theorem scanFits_iff (sc : Mediation.Scan) : scanFits sc = true ↔ sc.Bounded :
 
 /-- The bounds check is `Bounded`'s twin. -/
 theorem bounded_iff (s : State) : bounded s = true ↔ Bounded s := by
-  simp only [bounded, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, Bool.not_eq_true',
-    scanFits_iff]
-  exact ⟨fun ⟨⟨⟨a, b⟩, c⟩, d⟩ => ⟨a, b, c, d⟩, fun ⟨a, b, c, d⟩ => ⟨⟨⟨a, b⟩, c⟩, d⟩⟩
+  simp only [bounded, Bool.and_eq_true, decide_eq_true_eq, scanFits_iff]
+  exact ⟨fun ⟨⟨a, b⟩, c⟩ => ⟨a, b, c⟩, fun ⟨a, b, c⟩ => ⟨⟨a, b⟩, c⟩⟩
 
 /-- The connections check is `Held`'s twin. -/
 theorem held_iff (s : State) : held s = true ↔ Held s := by
@@ -222,18 +222,14 @@ theorem load_eq_some {l : List UInt8} {s : State} {w : World} :
     load l = some (s, w) ↔ decode l = some (s, w) ∧ valid s = true := by simp [load]
 
 /-- **A loaded session is one a daemon hands over**: within the bounds every state keeps,
-unended, no connection holding part of a frame, holding its connections as a boot's trace holds
-them, and its terminal one a live session can hold, its parser quiet. -/
+unended, holding its connections as a boot's trace holds them, and its terminal one a live session
+can hold, its parser quiet. -/
 theorem load_valid {l : List UInt8} {s : State} {w : World} (h : load l = some (s, w)) :
-    Bounded s ∧
-      s.ended = none ∧
-      (∀ c ∈ s.clients, c.decoder.buf = []) ∧
-      Held s ∧ Vt.LiveReachableVt s.vt ∧ s.vt.quiesce = s.vt := by
+    Bounded s ∧ s.ended = none ∧ Held s ∧ Vt.LiveReachableVt s.vt ∧ s.vt.quiesce = s.vt := by
   obtain ⟨decoded, ok⟩ := load_eq_some.mp h
-  simp only [valid, Bool.and_eq_true, Option.isNone_iff_eq_none, List.all_eq_true,
-    List.isEmpty_iff] at ok
-  obtain ⟨⟨⟨b, e⟩, f⟩, c⟩ := ok
-  exact ⟨(bounded_iff s).mp b, e, f, (held_iff s).mp c, decode_live decoded⟩
+  simp only [valid, Bool.and_eq_true, Option.isNone_iff_eq_none] at ok
+  obtain ⟨⟨b, e⟩, c⟩ := ok
+  exact ⟨(bounded_iff s).mp b, e, (held_iff s).mp c, decode_live decoded⟩
 
 /-- A loaded session has not ended. -/
 theorem load_unended {l : List UInt8} {s : State} {w : World} (h : load l = some (s, w)) :
@@ -241,16 +237,16 @@ theorem load_unended {l : List UInt8} {s : State} {w : World} (h : load l = some
 
 /-- A loaded session keeps the daemon's composite invariant. -/
 theorem load_wf {l : List UInt8} {s : State} {w : World} (h : load l = some (s, w)) : WF s :=
-  ⟨(load_valid h).1, Vt.good_of_liveReachable (load_valid h).2.2.2.2.1⟩
+  ⟨(load_valid h).1, Vt.good_of_liveReachable (load_valid h).2.2.2.1⟩
 
 /-- **Taken whole**: the handoff of a session a daemon hands over loads as that session and what
 the daemon kept for it. -/
 theorem load_encode (s : State) (w : World) (live : Vt.LiveReachableVt s.vt)
-    (quiet : s.vt.quiesce = s.vt) (bounded : Bounded s) (held : Held s) (unended : s.ended = none)
-    (whole : ∀ c ∈ s.clients, c.decoder.buf = []) : load (encode s w) = some (s, w) := by
+    (quiet : s.vt.quiesce = s.vt) (bounded : Bounded s) (held : Held s) (unended : s.ended = none) :
+    load (encode s w) = some (s, w) := by
   refine load_eq_some.mpr ⟨decode_encode s w live quiet, ?_⟩
-  simp only [valid, Bool.and_eq_true, Option.isNone_iff_eq_none, List.all_eq_true, List.isEmpty_iff]
-  exact ⟨⟨⟨(bounded_iff s).mpr bounded, unended⟩, whole⟩, (held_iff s).mpr held⟩
+  simp only [valid, Bool.and_eq_true, Option.isNone_iff_eq_none]
+  exact ⟨⟨(bounded_iff s).mpr bounded, unended⟩, (held_iff s).mpr held⟩
 
 /-- The start of every trace a daemon runs keeps the bounds, the screen invariant and the
 connections a boot's trace holds, and its terminal is one a live session can hold: a boot's
@@ -268,7 +264,7 @@ theorem start_kept {o : Origin Vt.Vt} {s : State}
   | handed bytes =>
     simp only [Origin.start, Option.map_eq_some_iff] at started
     obtain ⟨⟨s', w⟩, loaded, rfl⟩ := started
-    exact ⟨(load_valid loaded).1, (load_valid loaded).2.2.2.1, (load_valid loaded).2.2.2.2.1⟩
+    exact ⟨(load_valid loaded).1, (load_valid loaded).2.2.1, (load_valid loaded).2.2.2.1⟩
 
 /-- **Every state a daemon runs keeps the bounds and the connections a boot's trace holds**, from
 a boot whose terminal a live session can hold or from a handoff it loaded, and its terminal is
@@ -286,38 +282,32 @@ theorem reach_kept {o : Origin Vt.Vt} {pre : List Event} {s : State}
 
 /-- **`load` takes every handoff a daemon writes.** A state a daemon reaches from a boot whose
 terminal a live session can hold, or from a handoff it loaded, hands its session over only
-unended, with no connection holding part of a frame and its terminal's parser quiet, as
-`upgradeBlocked` asks; its handoff then loads as that state and what the daemon kept for it. -/
+unended and with its terminal's parser quiet, as `save` asks; its handoff then loads as that state
+and what the daemon kept for it. -/
 theorem reach_load_encode {o : Origin Vt.Vt} {pre : List Event} {s : State}
     (live : ∀ vt fields metadata, o = .boot vt fields metadata → Vt.LiveReachableVt vt)
     (reached : reach State.boot load step o pre = some s) (unended : s.ended = none)
-    (whole : ∀ c ∈ s.clients, c.decoder.buf = []) (quiet : s.vt.quiesce = s.vt) (w : World) :
-    load (encode s w) = some (s, w) := by
+    (quiet : s.vt.quiesce = s.vt) (w : World) : load (encode s w) = some (s, w) := by
   obtain ⟨bounded, held, alive⟩ := reach_kept live reached
-  exact load_encode s w alive quiet bounded held unended whole
+  exact load_encode s w alive quiet bounded held unended
 
 /-- A daemon saves a handoff exactly when the handoff loses nothing: the session unended, its
-terminal's parser quiet, every connection holding whole frames and no input owed to its program. -/
+terminal's parser quiet and no input owed to its program. -/
 theorem save_isSome (s : State) (w : World) :
-    (save s w).isSome =
-      (s.vt.quiet && s.ended.isNone && s.clients.all (·.decoder.buf.isEmpty) &&
-        w.ptyIn.isEmpty) := by
+    (save s w).isSome = (s.vt.quiet && s.ended.isNone && w.ptyIn.isEmpty) := by
   unfold save
   split <;> simp_all
 
 /-- What a daemon saves is the handoff of its session and what it kept for it, of a session the
 handoff loses nothing of. -/
 theorem save_eq_some {s : State} {w : World} {b : List UInt8} (h : save s w = some b) :
-    b = encode s w ∧
-      s.vt.quiet = true ∧
-      s.ended = none ∧ (∀ c ∈ s.clients, c.decoder.buf = []) ∧ w.ptyIn = [] := by
+    b = encode s w ∧ s.vt.quiet = true ∧ s.ended = none ∧ w.ptyIn = [] := by
   unfold save at h
   split at h
   · rename_i ok
-    simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, List.all_eq_true,
-      List.isEmpty_iff] at ok
-    obtain ⟨⟨⟨quiet, unended⟩, whole⟩, owed⟩ := ok
-    exact ⟨(Option.some.inj h).symm, quiet, unended, whole, owed⟩
+    simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, List.isEmpty_iff] at ok
+    obtain ⟨⟨quiet, unended⟩, owed⟩ := ok
+    exact ⟨(Option.some.inj h).symm, quiet, unended, owed⟩
   · cases h
 
 /-- The state a daemon starts from has not ended: a boot's, or a loaded session's. -/
@@ -335,12 +325,10 @@ theorem start_unended {o : Origin Vt.Vt} {s : State} (started : o.start State.bo
 
 /-- **A daemon saves a handoff exactly when the handoff loses nothing of its trace**: at the state
 it reaches from a boot or a handoff, exactly when its terminal's parser is quiet, no event of the
-trace ended the session, every connection holds whole frames and no input is owed to its
-program; from a handoff it refuses, never. -/
+trace ended the session and no input is owed to its program; from a handoff it refuses, never. -/
 theorem saveAt_isSome (o : Origin Vt.Vt) (pre : List Event) (w : World) :
     (saveAt State.boot load step save o pre w).isSome =
-      ((reach State.boot load step o pre).any
-          (fun s => s.terminal.quiet && Trace.quiescent State.roster pre s) &&
+      ((reach State.boot load step o pre).any (fun s => s.terminal.quiet && Trace.unended pre) &&
         w.ptyIn.isEmpty) := by
   unfold saveAt reach
   cases started : o.start State.boot load with
@@ -348,8 +336,7 @@ theorem saveAt_isSome (o : Origin Vt.Vt) (pre : List Event) (w : World) :
   | some s0 =>
     simp only [Option.map_some, Option.bind_some, Option.any_some]
     rw [save_isSome, trace_ended_isNone, start_unended started]
-    simp only [Trace.quiescent, State.terminal, State.roster, Option.isNone_none, Bool.true_and,
-      Bool.and_assoc]
+    simp only [Trace.unended, State.terminal, Option.isNone_none, Bool.true_and, Bool.and_assoc]
 
 /-- **A handoff a daemon saves loads back as the very state it saved**: from a boot whose terminal
 a live session can hold, or from a handoff, the bytes the state a trace reached saves load as that
@@ -360,8 +347,8 @@ theorem saveAt_load {o : Origin Vt.Vt} {pre : List Event} {w : World} {b : List 
     ∃ s, reach State.boot load step o pre = some s ∧ load b = some (s, w) := by
   unfold saveAt at saved
   obtain ⟨s, reached, saves⟩ := Option.bind_eq_some_iff.mp saved
-  obtain ⟨rfl, quiet, unended, whole, -⟩ := save_eq_some saves
-  exact ⟨s, reached, reach_load_encode live reached unended whole (Vt.quiesce_of_quiet quiet) w⟩
+  obtain ⟨rfl, quiet, unended, -⟩ := save_eq_some saves
+  exact ⟨s, reached, reach_load_encode live reached unended (Vt.quiesce_of_quiet quiet) w⟩
 
 /-- **A loaded handoff behaves as its source on every continuation**: from a boot whose terminal a
 live session can hold, or from a handoff, the new image that loads the bytes the state a trace

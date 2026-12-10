@@ -26,7 +26,7 @@ steps, its connections, the record fields its snapshot holds and the tick it ask
 @[expose, reducible]
 def Bounded.of {V Plan : Type} (M : Session.Machine V Plan) (Q : Session.Process)
     (K : Client.Policy V) (I : Import.Importer V) : Prop :=
-  Bounded M.boot M.load M.step M.roster M.own M.wake Q K I
+  Bounded M.boot M.load M.step M.peers M.own M.wake Q K I
 
 /-- **A resume restores the session** (`ResumeRestores`), of a session machine `M`: how it boots,
 the terminal a boot starts from, and the terminal and record fields its snapshot holds. -/
@@ -59,7 +59,7 @@ def FieldsFromOwners.of {V Plan : Type} (C : Cli) (M : Session.Machine V Plan)
     (reportedEcho setEcho : UInt32 → Option Bool)
     (received : Nat → List (List UInt8) → List (List UInt8)) : Prop :=
   FieldsFromOwners C M.boot M.load M.step M.own M.record M.metadata M.owned M.status M.screen M.scan
-    M.roster M.client? mediate windowTitle reportedFg seenFg reportedEcho setEcho received
+    M.peers M.client? mediate windowTitle reportedFg seenFg reportedEcho setEcho received
 
 /-- **What linger writes to a terminal is clean text** (`WritesClean`), of a session machine `M`:
 how it boots, loads a handoff and steps, and the text its `info` answer carries. -/
@@ -81,7 +81,7 @@ def UpgradeContinues.of {V Plan : Type} (init : Nat → Nat → V) (feed : V →
     (M : Session.Machine V Plan) (P : Session.Process) (K : Client.Policy V)
     (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
   UpgradeContinues init feed resize quiesce decodable quiet M.boot M.load M.step M.save M.screen
-    M.own M.record M.status M.roster M.wake M.scan P K exec
+    M.own M.record M.status M.peers M.wake M.scan P K exec
 
 /-- **A view changes only on an event that changes its meaning** (`ViewsStable`), of a session
 machine `M`: how it steps and its status. -/

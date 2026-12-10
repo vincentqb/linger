@@ -11,22 +11,24 @@ public section
 
 /-! # Linger.Session.Handoff — the session a daemon hands the image that replaces it
 
-A daemon that upgrades replaces its own image with a newer linger's, by `execve`, which keeps
-its process, its program and its descriptors (the world claim `Os.Exec.Keeps`). The new image
-resumes from the handoff: the session's whole state and the descriptors and bytes the daemon
-kept for it (`World`), so the session goes on where the old image left it, carried rather than
-rebuilt. The terminal goes through the checkpoint codec, which keeps every field the emulator
-keeps but its partial parser state, so a daemon hands its session over only while its parser is
-quiet (`Vt.quiet`); every other field is written here, and the round trip is exact
-(`decode_encode`). A handoff begins with its format (`Handoff.header`): a binary decodes the
-formats it lists (`Handoff.formats`) and refuses any other (`decode_unknown`). A daemon writes one
-only through `save`, which refuses a session the handoff would lose part of: an ended one, one
-whose parser is partway through a sequence, one with a connection partway through a frame, or
-one that owes its program input. The new image resumes only from a session a daemon hands over
-(`load`): one within the bounds every state keeps, unended, quiescent, and holding its
-connections as a boot's trace holds them. A daemon hands its session only to a binary whose probe
-lists the format it writes and which, asked about the handoff written for it, answers that it takes
-it, its own `load` resuming a session from it (`Upgrade.takes`, `Upgrade.proceeds`). -/
+A daemon that upgrades replaces its own image with a newer linger's, by `execve`, which keeps its
+process, its program and its descriptors (the world claim `Os.Exec.Keeps`). The new image resumes
+from the handoff: the session's whole state and the descriptors and bytes the daemon kept for it
+(`World`), so the session goes on where the old image left it, carried rather than rebuilt. The
+terminal goes through the checkpoint codec, which keeps every field the emulator keeps but its
+partial parser state, so a daemon hands its session over only while its parser is quiet
+(`Vt.quiet`); every other field is written here, and the round trip is exact (`decode_encode`). A
+handoff begins with its format (`Handoff.header`): a binary decodes the formats it lists
+(`Handoff.formats`) and refuses any other (`decode_unknown`). A daemon writes one only through
+`save`, which refuses a session the handoff would lose part of: an ended one, one whose parser is
+partway through a sequence, or one that owes its program input. A state holds no part of a frame:
+each connection's framer holds it in front of the session, and the daemon starts no upgrade while
+one holds any, so the handoff writes each connection's decoder empty. The new image resumes only
+from a session a daemon hands over (`load`): one within the bounds every state keeps, unended, and
+holding its connections as a boot's trace holds them, none partway through a frame. A daemon hands
+its session only to a binary whose probe lists the format it writes and which, asked about the
+handoff written for it, answers that it takes it, its own `load` resuming a session from it
+(`Upgrade.takes`, `Upgrade.proceeds`). -/
 
 namespace Linger.Session.Handoff
 
@@ -106,18 +108,21 @@ def rDecoder : R Wire.Decoder := fun l => do
   let (errored, l) ← rBool l
   some ({ buf, errored }, l)
 
-/-- A client's record, field by field, and before its decoder a byte that once said whether the
-connection's last read had a request answered, written false: a session answers every request, and
-the format keeps the byte, so that a daemon of an earlier build reads what this one writes. -/
-def wClient (c : Client) : List UInt8 :=
+/-- A connection's record, field by field, then a byte that once said whether the connection's
+last read had a request answered, written false, since a session answers every request, and the
+empty decoder, since a state holds no part of a frame, which the connection's framer holds in front
+of the session: the format keeps both, so that a daemon of an earlier build reads what this one
+writes. -/
+def wClient (c : Peer) : List UInt8 :=
   wNat c.id ++ wU32 c.cols ++ wU32 c.rows ++ wBool c.attached ++ wMode c.mode ++ wNat c.seq ++
     wBool c.waiting ++
     wBool false ++
-    wDecoder c.decoder
+    wDecoder {}
 
 /-- Inverse of `wClient`: the byte before the decoder is read as a flag and dropped, whatever it
-says, as a daemon of an earlier build wrote it. -/
-def rClient : R Client := fun l => do
+says, as a daemon of an earlier build wrote it, and a decoder that holds part of a frame or failed
+is refused, as no daemon hands one over. -/
+def rClient : R Peer := fun l => do
   let (id, l) ← rNat l
   let (cols, l) ← rU32 l
   let (rows, l) ← rU32 l
@@ -127,7 +132,10 @@ def rClient : R Client := fun l => do
   let (waiting, l) ← rBool l
   let (_, l) ← rBool l
   let (decoder, l) ← rDecoder l
-  some ({ id, cols, rows, attached, mode, seq, waiting, decoder }, l)
+  if decoder.buf.isEmpty && !decoder.errored then
+    some ({ id, cols, rows, attached, mode, seq, waiting }, l)
+  else
+    none
 
 /-- The mediator's scanner: its kind, then what it holds. -/
 def wScan : Mediation.Scan → List UInt8
@@ -367,13 +375,9 @@ def scanFits : Mediation.Scan → Bool
   | _ => true
 
 /-- Whether a session keeps the bounds every state a daemon runs keeps (`bounded_iff`): at most
-`maxClients` connections and `maxFields` fields, each connection's decoder healthy and holding
-less than a frame, and the scanner within its caps. -/
+`maxClients` connections and `maxFields` fields, and the scanner within its caps. -/
 def bounded (s : State) : Bool :=
-  decide (s.clients.length ≤ maxClients) && decide (s.fields.length ≤ maxFields) &&
-    s.clients.all
-      (fun c => !c.decoder.errored && decide (c.decoder.buf.length ≤ 4 + Wire.maxPayload)) &&
-    scanFits s.scan
+  decide (s.clients.length ≤ maxClients) && decide (s.fields.length ≤ maxFields) && scanFits s.scan
 
 /-- Whether a session holds its connections as every state a boot's trace holds them
 (`held_iff`): one record under each identifier, each attached one ranked below the next attach,
@@ -383,11 +387,10 @@ def held (s : State) : Bool :=
     s.clients.all fun c => if c.attached then decide (c.seq < s.attachSeq) else c.mode == .writable
 
 /-- Whether a decoded session is one a daemon hands over: within the bounds every state keeps,
-unended, no connection holding part of a frame, and holding its connections as a boot's trace
-holds them. Its terminal's parser is quiet already: the terminal's codec forgets a partial
-sequence (`rTerminal`). -/
-def valid (s : State) : Bool :=
-  bounded s && s.ended.isNone && s.clients.all (·.decoder.buf.isEmpty) && held s
+unended, and holding its connections as a boot's trace holds them. Its terminal's parser is quiet
+already: the terminal's codec forgets a partial sequence (`rTerminal`); and no connection's record
+holds part of a frame, which `rClient` refuses. -/
+def valid (s : State) : Bool := bounded s && s.ended.isNone && held s
 
 /-- The session and what the daemon kept for it, from a handoff that decodes (`decode`) to a
 session a daemon hands over (`valid`), `none` for any other: a new image resumes only from a
@@ -403,14 +406,12 @@ def kept (w : World) : List Nat :=
 
 /-- The handoff a daemon writes of its session `s`, with what it kept for it (`w`), when the
 handoff loses nothing: the session unended, its terminal's parser quiet, since the terminal's
-codec forgets a partial sequence (`Vt.quiet`), every connection holding whole frames and no input
-owed to its program; none when one of them fails, and the daemon keeps its image. The new image
-loads it as the very state saved (`saveAt_load`), so it goes on as the old one would
-(`upgrade_continues`). -/
+codec forgets a partial sequence (`Vt.quiet`), and no input owed to its program; none when one of
+them fails, and the daemon keeps its image. A state holds no part of a frame: a connection's
+framer holds it, and the daemon starts no upgrade while one holds any. The new image loads it as
+the very state saved (`saveAt_load`), so it goes on as the old one would (`upgrade_continues`). -/
 def save (s : State) (w : World) : Option (List UInt8) :=
-  if s.vt.quiet && s.ended.isNone && s.clients.all (·.decoder.buf.isEmpty) && w.ptyIn.isEmpty then
-    some (encode s w)
-  else none
+  if s.vt.quiet && s.ended.isNone && w.ptyIn.isEmpty then some (encode s w) else none
 
 end Linger.Session.Handoff
 

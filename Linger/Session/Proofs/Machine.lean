@@ -486,7 +486,7 @@ the grace (`Signal.Ends`) and a signal to the group reaches each of its members
 def StopsExactly {V S W T Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
-    (client? : S → Nat → Option Client) (terminal : S → T) (ending : List Stop.Send) : Prop :=
+    (client? : S → Nat → Option Peer) (terminal : S → T) (ending : List Stop.Send) : Prop :=
   ∀ (o : Origin V) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
     (gone : UInt32 → Nat → Nat → Bool),
     Signal.Ends gone →
@@ -526,7 +526,7 @@ namespace StopsExactly
 
 variable {V S W T Plan : Type} {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
-  {client? : S → Nat → Option Client} {terminal : S → T} {ending : List Stop.Send}
+  {client? : S → Nat → Option Peer} {terminal : S → T} {ending : List Stop.Send}
 
 /-- What a machine that keeps the stop's discipline does at a state it reaches: the parts that
 read no process, instantiated with a host whose every process ends at once and whose groups hold
@@ -564,7 +564,7 @@ theorem kill_stops (h : StopsExactly boot load step client? terminal ending) {F 
     (fields :
       ∀ o pre s, reach boot load step o pre = some s → ∀ ev, fieldList (step s ev).1 = fieldList s)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    (id : Nat) {c : Client} (hc : client? s id = some c) (writable : c.mode = .writable) :
+    (id : Nat) {c : Peer} (hc : client? s id = some c) (writable : c.mode = .writable) :
     (step s (.msg id .kill)).2 = [.stopProgram, .close id] ∧
       terminal (step s (.msg id .kill)).1 = terminal s ∧
       fieldList (step s (.msg id .kill)).1 = fieldList s := by
@@ -988,7 +988,7 @@ namespace Driver.Performs
 variable {V S W T Plan World : Type}
   {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
-  {peers : S → List Peer} {client? : S → Nat → Option Client} {terminal : S → T}
+  {peers : S → List Peer} {client? : S → Nat → Option Peer} {terminal : S → T}
   {ending : List Stop.Send}
   {D :
     ∀ {m : Type → Type} [Monad m] {World : Type},
@@ -1102,7 +1102,7 @@ theorem Rights.read_watcher :
   | m :: rest => by cases m <;> simp [Rights.read, Rights.read_watcher rest]
 
 /-- A message from a connection that cannot write leaves it unable to write. -/
-theorem Rights.after_inert (client? : Nat → Option Client) (count id : Nat) (m : Wire.Msg)
+theorem Rights.after_inert (client? : Nat → Option Peer) (count id : Nat) (m : Wire.Msg)
     (inert : Rights.inert (client? id) = true) :
     (Rights.after client? count (.msg id m) id).all Rights.watcher = true := by
   simp only [Rights.after, beq_self_eq_true, ↓reduceIte]
@@ -1133,8 +1133,8 @@ theorem Size.next_eq {size p : Nat × Nat} {cols rows : UInt32}
 
 /-- A message at which the size rule gives the pty a size is an attach or a resize with no zero in
 its size, and the size it gives is that size, clamped. -/
-theorem Size.ask_sized {roster : List Client} {c : Client} {fresh : Bool} {size p : Nat × Nat}
-    {m : Wire.Msg} {c' : Client} {fresh' : Bool}
+theorem Size.ask_sized {roster : List Peer} {c : Peer} {fresh : Bool} {size p : Nat × Nat}
+    {m : Wire.Msg} {c' : Peer} {fresh' : Bool}
     (h : Size.ask roster c fresh size m = some (some p, c', fresh')) :
     ∃ mode width height,
       (m = .attach mode width height ∨ m = .resize width height) ∧
@@ -1179,8 +1179,8 @@ theorem Size.ask_sized {roster : List Client} {c : Client} {fresh : Bool} {size 
 
 /-- Every size the size rule gives the pty over a read's messages is an attach's or a resize's
 among them with no zero in its size, clamped. -/
-theorem Size.asks_sized (roster : List Client) :
-    ∀ (msgs : List Wire.Msg) (c : Client) (fresh : Bool) (size p : Nat × Nat),
+theorem Size.asks_sized (roster : List Peer) :
+    ∀ (msgs : List Wire.Msg) (c : Peer) (fresh : Bool) (size p : Nat × Nat),
       p ∈ Size.asks roster c fresh size msgs →
         ∃ m ∈ msgs,
           ∃ mode width height,
@@ -1208,7 +1208,7 @@ theorem Size.asks_sized (roster : List Client) :
 /-- **Every size a message owes the pty is a writer's, real and clamped**: it is the size, clamped,
 of an attach or a resize the message is, with no zero in it, from a connection the session holds a
 record of; and no other event owes the pty a size. -/
-theorem Size.owed_sized (client? : Nat → Option Client) (roster : List Client) (size p : Nat × Nat)
+theorem Size.owed_sized (client? : Nat → Option Peer) (roster : List Peer) (size p : Nat × Nat)
     (ev : Event) (h : p ∈ Size.owed client? roster size ev) :
     ∃ id c,
       client? id = some c ∧
@@ -1246,7 +1246,7 @@ them. -/
 def WritersOnly {V S W T Plan : Type} [DecidableEq Plan]
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
-    (client? : S → Nat → Option Client) (roster : S → List Client) (terminal : S → T)
+    (client? : S → Nat → Option Peer) (roster : S → List Peer) (terminal : S → T)
     (size : S → Nat × Nat) : Prop :=
   ∀ (o : Origin V) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
     (reach boot load step o pre).all
@@ -1276,7 +1276,7 @@ namespace WritersOnly
 variable {V S W T Plan : Type} [DecidableEq Plan]
   {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
-  {client? : S → Nat → Option Client} {roster : S → List Client} {terminal : S → T}
+  {client? : S → Nat → Option Peer} {roster : S → List Peer} {terminal : S → T}
   {size : S → Nat × Nat}
 
 /-- What a machine that keeps that authority does at a state it reaches. -/
@@ -1316,7 +1316,7 @@ theorem readonly (h : WritersOnly boot load step client? roster terminal size) {
     (fields :
       ∀ o pre s, reach boot load step o pre = some s → ∀ ev, fieldList (step s ev).1 = fieldList s)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    (id : Nat) (msgs : List Wire.Msg) {c : Client} (hc : client? s id = some c)
+    (id : Nat) (msgs : List Wire.Msg) {c : Peer} (hc : client? s id = some c)
     (attached : c.attached = true) (watcher : c.mode = .readOnly) :
     terminal (trace step s (msgs.map (Event.msg id))).1 = terminal s ∧
       fieldList (trace step s (msgs.map (Event.msg id))).1 = fieldList s ∧
@@ -1348,9 +1348,8 @@ theorem readonly (h : WritersOnly boot load step client? roster terminal size) {
 /-- **An attach takes the mode it asks for, at every state the machine reaches**: an attach from a
 connection not yet attached attaches it with the mode it asks for, whatever its size. -/
 theorem attach_mode (h : WritersOnly boot load step client? roster terminal size) {o : Origin V}
-    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (id : Nat)
-    {c : Client} {mode : Mode} {cols rows : UInt32} (hc : client? s id = some c)
-    (fresh : c.attached = false) :
+    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (id : Nat) {c : Peer}
+    {mode : Mode} {cols rows : UInt32} (hc : client? s id = some c) (fresh : c.attached = false) :
     ∃ c',
       client? (step s (.msg id (.attach mode cols rows))).1 id = some c' ∧
         c'.attached = true ∧ c'.mode = mode := by
@@ -1370,8 +1369,8 @@ theorem attach_mode (h : WritersOnly boot load step client? roster terminal size
 /-- **A resize keeps its sender's mode, at every state the machine reaches**, whatever the
 size. -/
 theorem resize_mode (h : WritersOnly boot load step client? roster terminal size) {o : Origin V}
-    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (id : Nat)
-    {c : Client} {cols rows : UInt32} (hc : client? s id = some c) :
+    {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (id : Nat) {c : Peer}
+    {cols rows : UInt32} (hc : client? s id = some c) :
     (client? (step s (.msg id (.resize cols rows))).1 id).map (·.mode) = some c.mode := by
   obtain ⟨-, -, rights, -, -, -, -⟩ := h.at_state reached (.msg id (.resize cols rows)) id .info
   simp only [Rights.after, beq_self_eq_true, ↓reduceIte, hc, Option.map_some, Rights.read] at rights
@@ -1422,7 +1421,7 @@ theorem unknown_refused (h : WritersOnly boot load step client? roster terminal 
     (fields :
       ∀ o pre s, reach boot load step o pre = some s → ∀ ev, fieldList (step s ev).1 = fieldList s)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    (id : Nat) {c : Client} {tag : UInt8} {payload : List UInt8} (hc : client? s id = some c) :
+    (id : Nat) {c : Peer} {tag : UInt8} {payload : List UInt8} (hc : client? s id = some c) :
     (step s (.msg id (.unknown tag payload))).2 =
         [.send id (.err "unknown message".toUTF8.toList)] ∧
       terminal (step s (.msg id (.unknown tag payload))).1 = terminal s ∧
@@ -1554,7 +1553,7 @@ theorem Effect.of_pty {Plan : Type} :
     | _ => simp [Effect.pty?] at h
 
 /-- No connection but `id` can type exactly when each other one is detached or watches. -/
-theorem Hears.others_eq_false {roster : List Client} {id : Nat} :
+theorem Hears.others_eq_false {roster : List Peer} {id : Nat} :
     Hears.others roster id = false ↔
       ∀ other ∈ roster, other.id ≠ id → (other.attached && other.mode == .writable) = false := by
   simp only [Hears.others, List.any_eq_false]
@@ -1568,7 +1567,7 @@ namespace HearsExactly
 
 variable {V S W Plan : Type} {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
-  {client? : S → Nat → Option Client} {roster : S → List Client} {screen : S → V}
+  {client? : S → Nat → Option Peer} {roster : S → List Peer} {screen : S → V}
   {scanner : S → Terminal.Mediation.Scan} {modes : V → Terminal.Vt.Modes}
   {mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V}
 
@@ -1599,7 +1598,7 @@ reaches, an input message from a connection that can type writes the program exa
 and asks nothing else. -/
 theorem input_exact (h : HearsExactly boot load step client? roster screen scanner modes mediate)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    {id : Nat} {bytes : List UInt8} {c : Client} (hc : client? s id = some c)
+    {id : Nat} {bytes : List UInt8} {c : Peer} (hc : client? s id = some c)
     (typist : c.mode = .writable) : (step s (.msg id (.input bytes))).2 = [.writePty bytes] := by
   rw [Effect.of_pty (typed_only h reached id bytes), at_state h reached]
   simp [Hears.owed, hc, Hears.msgs, Rights.of, typist]
@@ -1610,7 +1609,7 @@ the program asked for focus reports, the connection was not attached and asks to
 connection can type. -/
 theorem attach_focus (h : HearsExactly boot load step client? roster screen scanner modes mediate)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    {id : Nat} {c : Client} {mode : Mode} {cols rows : UInt32} (hc : client? s id = some c)
+    {id : Nat} {c : Peer} {mode : Mode} {cols rows : UInt32} (hc : client? s id = some c)
     (bytes : List UInt8) :
     Effect.writePty bytes ∈ (step s (.msg id (.attach mode cols rows))).2 ↔
       bytes = [0x1B, 0x5B, 0x49] ∧
@@ -1666,8 +1665,8 @@ theorem Size.resized {Plan : Type} {size : Nat × Nat} {next : Option (Nat × Na
 
 /-- An attach of a connection not yet attached attaches its record, at a size the size rule
 gives or at none. -/
-theorem Size.ask_attach {roster : List Client} {c : Client} {fresh : Bool} {size : Nat × Nat}
-    {mode : Mode} {w h' : UInt32} {next : Option (Nat × Nat)} {c' : Client} {fresh' : Bool}
+theorem Size.ask_attach {roster : List Peer} {c : Peer} {fresh : Bool} {size : Nat × Nat}
+    {mode : Mode} {w h' : UInt32} {next : Option (Nat × Nat)} {c' : Peer} {fresh' : Bool}
     (un : c.attached = false)
     (h : Size.ask roster c fresh size (.attach mode w h') = some (next, c', fresh')) :
     (next = none ∨ ∃ cols rows : UInt32, Size.next size cols rows = next) ∧ c'.attached = true := by
@@ -1787,7 +1786,7 @@ namespace ClientsSeeScreen
 
 variable {V S W Plan : Type} {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
-  {client? : S → Nat → Option Client} {roster : S → List Client} {screen : S → V}
+  {client? : S → Nat → Option Peer} {roster : S → List Peer} {screen : S → V}
   {scanner : S → Terminal.Mediation.Scan} {cols rows : V → Nat} {resize : V → Nat → Nat → V}
   {mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V}
   {finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan} {start : V → Plan}
@@ -1801,7 +1800,7 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
       ClientsSeeScreen boot load step client? roster screen scanner cols rows resize mediate finish
         start)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    {id : Nat} {c : Client} {mode : Mode} {w h' : UInt32} (hc : client? s id = some c)
+    {id : Nat} {c : Peer} {mode : Mode} {w h' : UInt32} (hc : client? s id = some c)
     (fresh : c.attached = false) :
     ∃ pty after,
       (step s (.msg id (.attach mode w h'))).2 =
@@ -1927,7 +1926,7 @@ namespace Bounds
 
 variable {V S W Plan : Type} {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
-  {roster : S → List Client} {fields : S → List (String × String)} {nextTick : S → Option Nat}
+  {roster : S → List Peer} {fields : S → List (String × String)} {nextTick : S → Option Nat}
 
 /-- **A message answers its connection once at most**, as the session's bounds state it, which
 `step_msg_one_reply` proves of the session's machine: at every state the machine reaches, a

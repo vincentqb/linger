@@ -66,7 +66,7 @@ theorem step_inert (s : State) (id : Nat) (m : Msg) (inert : Rights.inert (s.cli
 
 /-- A message this version does not know, from a connection the session holds, asks exactly its
 refusal, and leaves the terminal as it was. -/
-theorem step_unknown (s : State) (id : Nat) {m : Msg} {c : Client} (hc : s.client? id = some c)
+theorem step_unknown (s : State) (id : Nat) {m : Msg} {c : Peer} (hc : s.client? id = some c)
     (unknown : Unknown.is m = true) :
     (step s (.msg id m)).2 = [Unknown.refusal id] ∧
       (step s (.msg id m)).1.terminal = s.terminal := by
@@ -82,7 +82,7 @@ theorem step_unknown (s : State) (id : Nat) {m : Msg} {c : Client} (hc : s.clien
 /-- The session's size owner is the size rule's (`Size.owner`). -/
 theorem sizeOwner_eq (s : State) : sizeOwner s = Size.owner s.clients := by
   unfold sizeOwner Size.owner
-  generalize (none : Option Client) = acc
+  generalize (none : Option Peer) = acc
   generalize s.clients = l
   induction l generalizing acc with
   | nil => rfl
@@ -104,8 +104,8 @@ theorem sizeOwner_eq (s : State) : sizeOwner s = Size.owner s.clients := by
 
 /-- Once a record owns the size, it keeps it while every later record that sizes the session
 ranks below it. -/
-theorem owner_fold_keeps {c : Client} :
-    ∀ l : List Client,
+theorem owner_fold_keeps {c : Peer} :
+    ∀ l : List Peer,
       (∀ b ∈ l, Size.sizes b = true → b.id ≠ c.id → b.seq < c.seq) →
         (∀ b ∈ l, b.id = c.id → b = c) →
         l.foldl (fun best c => if Size.sizes c && best.all (·.seq ≤ c.seq) then some c else best)
@@ -130,8 +130,8 @@ theorem owner_fold_keeps {c : Client} :
         (fun x hx => same x (List.mem_cons_of_mem _ hx))
 
 /-- A record that sizes the session and ranks above every other that does owns the size. -/
-theorem owner_fold_reaches {c : Client} (sized : Size.sizes c = true) :
-    ∀ (l : List Client) (acc : Option Client),
+theorem owner_fold_reaches {c : Peer} (sized : Size.sizes c = true) :
+    ∀ (l : List Peer) (acc : Option Peer),
       c ∈ l →
         acc.all (·.seq < c.seq) = true →
         (∀ b ∈ l, Size.sizes b = true → b.id ≠ c.id → b.seq < c.seq) →
@@ -173,15 +173,15 @@ theorem owner_fold_reaches {c : Client} (sized : Size.sizes c = true) :
 
 /-- **A record that sizes the session and ranks above every other record that does owns the
 size**, whatever their order. -/
-theorem Size.owner_top {l : List Client} {c : Client} (mem : c ∈ l) (sized : Size.sizes c = true)
+theorem Size.owner_top {l : List Peer} {c : Peer} (mem : c ∈ l) (sized : Size.sizes c = true)
     (top : ∀ b ∈ l, Size.sizes b = true → b.id ≠ c.id → b.seq < c.seq)
     (same : ∀ b ∈ l, b.id = c.id → b = c) : Size.owner l = some c :=
   owner_fold_reaches sized l none mem rfl top same
 
 /-- Records that size the session alike, with the same identifiers and ranks while they do, have
 the same size owner, by identifier and rank. -/
-theorem owner_fold_keys (f g : Client → Client) :
-    ∀ (l : List Client) (a1 a2 : Option Client),
+theorem owner_fold_keys (f g : Peer → Peer) :
+    ∀ (l : List Peer) (a1 a2 : Option Peer),
       (∀ b ∈ l,
           Size.sizes (f b) = Size.sizes (g b) ∧
             (Size.sizes (f b) = true → (f b).id = (g b).id ∧ (f b).seq = (g b).seq)) →
@@ -219,7 +219,7 @@ theorem owner_fold_keys (f g : Client → Client) :
       · simp only [Bool.true_and, ↓reduceIte, Option.map_some, hid, hseq]
 
 /-- **Records that size the session alike have the same size owner**, by identifier and rank. -/
-theorem Size.owner_keys (l : List Client) (f g : Client → Client)
+theorem Size.owner_keys (l : List Peer) (f g : Peer → Peer)
     (agree :
       ∀ b ∈ l,
         Size.sizes (f b) = Size.sizes (g b) ∧
@@ -287,7 +287,7 @@ def ResizeRule (r : State) (out : State × List (Effect Plan)) (next : Option (N
 
 /-- A resize on behalf of a record gives the size the rule gives when the record sizes the session
 and owns its size, and no size otherwise. -/
-theorem resizeOwned_rule (r : State) (c : Client) (id : Nat) :
+theorem resizeOwned_rule (r : State) (c : Peer) (id : Nat) :
     ResizeRule r (resizeOwned r c)
       (if c.sizes && (sizeOwner r).any (·.id == c.id) then
         Size.next (r.vt.colCount, r.vt.rowCount) c.cols c.rows
@@ -302,7 +302,7 @@ theorem resizeOwned_rule (r : State) (c : Client) (id : Nat) :
 
 /-- A control resize gives the size the rule gives when no record sizes the session and the
 request has no zero, and no size otherwise. -/
-theorem controlResize_rule (s : State) (c : Client) (cols rows : UInt32) (id : Nat) :
+theorem controlResize_rule (s : State) (c : Peer) (cols rows : UInt32) (id : Nat) :
     ResizeRule s (controlResize s c cols rows)
       (if (sizeOwner s).isNone && cols != 0 && rows != 0 then
         Size.next (s.vt.colCount, s.vt.rowCount) cols rows
@@ -351,7 +351,7 @@ theorem filterMap_append_quiet {l rest : List (Effect Plan)}
 
 /-- The records `roster` with `b` in place of each that has `a`'s identifier, once `a` took that
 place, are the records with `b` there. -/
-theorem placed_placed (roster : List Client) {a b : Client} (h : b.id = a.id) :
+theorem placed_placed (roster : List Peer) {a b : Peer} (h : b.id = a.id) :
     Size.placed (Size.placed roster a) b = Size.placed roster b := by
   unfold Size.placed
   rw [List.map_map]
@@ -369,7 +369,7 @@ theorem placed_placed (roster : List Client) {a b : Client} (h : b.id = a.id) :
 
 /-- A record with `a`'s identifier among the records `roster` with `a` in place of each that has it
 is `a`. -/
-theorem placed_mem_id {roster : List Client} {a c : Client} (mem : c ∈ Size.placed roster a)
+theorem placed_mem_id {roster : List Peer} {a c : Peer} (mem : c ∈ Size.placed roster a)
     (hid : c.id = a.id) : c = a := by
   unfold Size.placed at mem
   obtain ⟨b, -, rfl⟩ := List.mem_map.mp mem
@@ -380,7 +380,7 @@ theorem placed_mem_id {roster : List Client} {a c : Client} (mem : c ∈ Size.pl
 
 /-- A record with another identifier among the records `roster` with `a` in place of each that has
 `a`'s is one of `roster`. -/
-theorem placed_mem_other {roster : List Client} {a c : Client} (mem : c ∈ Size.placed roster a)
+theorem placed_mem_other {roster : List Peer} {a c : Peer} (mem : c ∈ Size.placed roster a)
     (hid : c.id ≠ a.id) : c ∈ roster := by
   unfold Size.placed at mem
   obtain ⟨b, orig, rfl⟩ := List.mem_map.mp mem
@@ -392,7 +392,7 @@ theorem placed_mem_other {roster : List Client} {a c : Client} (mem : c ∈ Size
 
 /-- **A record that sizes the session, in place of its own among records each attached before it,
 owns the size.** -/
-theorem owner_placed_top {roster : List Client} {c : Client} (held : ∃ b ∈ roster, b.id = c.id)
+theorem owner_placed_top {roster : List Peer} {c : Peer} (held : ∃ b ∈ roster, b.id = c.id)
     (sized : Size.sizes c = true)
     (top : ∀ b ∈ roster, b.id ≠ c.id → b.attached = true → b.seq < c.seq) :
     Size.owner (Size.placed roster c) = some c := by
@@ -409,7 +409,7 @@ theorem owner_placed_top {roster : List Client} {c : Client} (held : ∃ b ∈ r
 
 /-- Records in place of one identifier that size the session alike, with the same rank while they
 do, leave the same size owner, by identifier and rank. -/
-theorem owner_placed_keys (roster : List Client) {a a' : Client} (hid : a.id = a'.id)
+theorem owner_placed_keys (roster : List Peer) {a a' : Peer} (hid : a.id = a'.id)
     (sizes : Size.sizes a = Size.sizes a') (seq : Size.sizes a = true → a.seq = a'.seq) :
     (Size.owner (Size.placed roster a)).map (fun c => (c.id, c.seq)) =
       (Size.owner (Size.placed roster a')).map (fun c => (c.id, c.seq)) := by
@@ -426,18 +426,18 @@ theorem owner_placed_keys (roster : List Client) {a a' : Client} (hid : a.id = a
     simp [h, h']
 
 /-- Size owners alike by identifier and rank own the size for the same identifiers. -/
-theorem keys_any {o o' : Option Client}
+theorem keys_any {o o' : Option Peer}
     (h : o.map (fun c => (c.id, c.seq)) = o'.map (fun c => (c.id, c.seq))) (x : Nat) :
     o.any (·.id == x) = o'.any (·.id == x) := by cases o <;> cases o' <;> simp_all
 
 /-- Size owners alike by identifier and rank are both none or both some. -/
-theorem keys_isNone {o o' : Option Client}
+theorem keys_isNone {o o' : Option Peer}
     (h : o.map (fun c => (c.id, c.seq)) = o'.map (fun c => (c.id, c.seq))) :
     o.isNone = o'.isNone := by cases o <;> cases o' <;> simp_all
 
 /-- Whether a record applies its size, as the session decides it from records that hold it in its
 connection's place. -/
-theorem owned_eq {s : State} {roster : List Client} {c : Client} {id : Nat}
+theorem owned_eq {s : State} {roster : List Peer} {c : Peer} {id : Nat}
     (clients : s.clients = Size.placed roster c) (hid : c.id = id) :
     (c.sizes && (sizeOwner s).any (·.id == c.id)) =
       (Size.sizes c && (Size.owner (Size.placed roster c)).any (·.id == id)) := by
@@ -447,7 +447,7 @@ theorem owned_eq {s : State} {roster : List Client} {c : Client} {id : Nat}
 /-- **The session applies a record's size exactly when the size rule does** (`Size.owns`): a
 record that sizes the session alike and, unless it attached in the read, ranks alike, and that
 ranks above every other attached record once it attached in the read. -/
-theorem owns_eq {roster : List Client} {id : Nat} (held : ∃ b ∈ roster, b.id = id) {c c' : Client}
+theorem owns_eq {roster : List Peer} {id : Nat} (held : ∃ b ∈ roster, b.id = id) {c c' : Peer}
     (fresh : Bool) (hid : c.id = id) (hid' : c'.id = id) (sizes : Size.sizes c = Size.sizes c')
     (seq : fresh = false → Size.sizes c = true → c.seq = c'.seq)
     (top : fresh = true → ∀ b ∈ roster, b.id ≠ id → b.attached = true → b.seq < c.seq) :
@@ -477,8 +477,8 @@ the connection's record as `v`, with `fresh` whether it attached in the read, wh
 `r` holds `real` in its place, with the same rights, the same size while attached, the same rank
 while it attached before the read, and a rank above every other attached record once it attached in
 the read; until it attaches, every attached record ranks below `r`'s next attach. -/
-structure ReadTracks (roster : List Client) (id : Nat) (v : Client) (fresh : Bool) (r : State)
-    (real : Client) : Prop where
+structure ReadTracks (roster : List Peer) (id : Nat) (v : Peer) (fresh : Bool) (r : State)
+    (real : Peer) : Prop where
   clients : r.clients = Size.placed roster real
   realId : real.id = id
   virtualId : v.id = id
@@ -494,7 +494,7 @@ structure ReadTracks (roster : List Client) (id : Nat) (v : Client) (fresh : Boo
 
 namespace ReadTracks
 
-variable {roster : List Client} {id : Nat} {v : Client} {fresh : Bool} {r : State} {real : Client}
+variable {roster : List Peer} {id : Nat} {v : Peer} {fresh : Bool} {r : State} {real : Peer}
 
 /-- The record the connection's identifier finds is the one the session holds in its place. -/
 theorem found (t : ReadTracks roster id v fresh r real) : r.client? id = some real := by
@@ -510,7 +510,7 @@ theorem rights (t : ReadTracks roster id v fresh r real) : Rights.of real = Righ
   simp only [Rights.of, t.attached, t.mode]
 
 /-- The session with a record in the connection's place holds `roster` with that record there. -/
-theorem setClient (t : ReadTracks roster id v fresh r real) {c : Client} (hc : c.id = id) :
+theorem setClient (t : ReadTracks roster id v fresh r real) {c : Peer} (hc : c.id = id) :
     (r.setClient c).clients = Size.placed roster c := by
   show Size.placed r.clients c = _
   rw [t.clients]
@@ -518,7 +518,7 @@ theorem setClient (t : ReadTracks roster id v fresh r real) {c : Client} (hc : c
 
 /-- A message that keeps the connection's rights, its size while attached, its rank and the next
 attach's rank keeps the records following the size rule's reading. -/
-theorem keep (t : ReadTracks roster id v fresh r real) {r' : State} {real' : Client}
+theorem keep (t : ReadTracks roster id v fresh r real) {r' : State} {real' : Peer}
     (clients : r'.clients = Size.placed roster real') (realId : real'.id = id)
     (attached : real'.attached = real.attached) (mode : real'.mode = real.mode)
     (size : v.attached = true → real'.cols = real.cols ∧ real'.rows = real.rows)
@@ -534,7 +534,7 @@ theorem keep (t : ReadTracks roster id v fresh r real) {r' : State} {real' : Cli
 
 /-- A message that sets the connection's record to one with its rights, size and rank keeps the
 records following the size rule's reading. -/
-theorem set (t : ReadTracks roster id v fresh r real) {c : Client} (hid : c.id = real.id)
+theorem set (t : ReadTracks roster id v fresh r real) {c : Peer} (hid : c.id = real.id)
     (attached : c.attached = real.attached) (mode : c.mode = real.mode) (cols : c.cols = real.cols)
     (rows : c.rows = real.rows) (seq : c.seq = real.seq) {r' : State}
     (clients : r'.clients = (r.setClient c).clients) (attachSeq : r'.attachSeq = r.attachSeq) :
@@ -567,8 +567,8 @@ end ReadTracks
 /-- What a message the size rule reads on from leaves, from the session at `r`: the pty asked the
 size `next` gives, the terminal at that size, no close of the connection, no exit, and the records
 following the size rule's reading of the connection as `v` and `fresh`. -/
-def MsgGoes (roster : List Client) (id : Nat) (r : State) (out : State × List (Effect Plan))
-    (next : Option (Nat × Nat)) (v : Client) (fresh : Bool) : Prop :=
+def MsgGoes (roster : List Peer) (id : Nat) (r : State) (out : State × List (Effect Plan))
+    (next : Option (Nat × Nat)) (v : Peer) (fresh : Bool) : Prop :=
   out.2.filterMap Effect.ptySize = next.toList ∧
     (out.1.vt.colCount, out.1.vt.rowCount) = next.getD (r.vt.colCount, r.vt.rowCount) ∧
     Effect.close id ∉ out.2 ∧ Effect.exit ∉ out.2 ∧ ∃ real, ReadTracks roster id v fresh out.1 real
@@ -579,22 +579,22 @@ def MsgStops (id : Nat) (r : State) (out : State × List (Effect Plan)) : Prop :
   out.1 = r ∧ out.2.filterMap Effect.ptySize = [] ∧ Effect.close id ∈ out.2
 
 /-- What a message leaves, from the session at `r`, as the size rule reads it. -/
-def MsgAnswers (roster : List Client) (id : Nat) (r : State) (out : State × List (Effect Plan)) :
-    Option (Option (Nat × Nat) × Client × Bool) → Prop
+def MsgAnswers (roster : List Peer) (id : Nat) (r : State) (out : State × List (Effect Plan)) :
+    Option (Option (Nat × Nat) × Peer × Bool) → Prop
   | none => MsgStops id r out
   | some (next, v, fresh) => MsgGoes roster id r out next v fresh
 
 /-- How a message changes the rights the rest of its read starts from, as the size rule reads it:
 not at all when it ends what the read does, and otherwise to the rights of the record it leaves. -/
-def MsgReads (c : Client) (m : Msg) (rest : List Msg) :
-    Option (Option (Nat × Nat) × Client × Bool) → Prop
+def MsgReads (c : Peer) (m : Msg) (rest : List Msg) :
+    Option (Option (Nat × Nat) × Peer × Bool) → Prop
   | none => Rights.read (Rights.of c) (m :: rest) = Rights.of c
   | some (_, c', _) => Rights.read (Rights.of c) (m :: rest) = Rights.read (Rights.of c') rest
 
 /-- The size rule's reading of a message changes the rights the rest of its read starts from as the
 message does (`Rights.read`). -/
-theorem Size.ask_reads (roster : List Client) (c : Client) (fresh : Bool) (size : Nat × Nat)
-    (m : Msg) (rest : List Msg) : MsgReads c m rest (Size.ask roster c fresh size m) := by
+theorem Size.ask_reads (roster : List Peer) (c : Peer) (fresh : Bool) (size : Nat × Nat) (m : Msg)
+    (rest : List Msg) : MsgReads c m rest (Size.ask roster c fresh size m) := by
   cases m with
   | attach mode cols rows =>
     cases ha : c.attached <;> simp [Size.ask, ha, MsgReads, Rights.read, Rights.of]
@@ -608,7 +608,7 @@ theorem Size.ask_reads (roster : List Client) (c : Client) (fresh : Bool) (size 
 
 section Messages
 
-variable {roster : List Client} {id : Nat} {v : Client} {fresh : Bool} {r : State} {real : Client}
+variable {roster : List Peer} {id : Nat} {v : Peer} {fresh : Bool} {r : State} {real : Peer}
 
 /-- A message other than an attach or a resize, which leaves the terminal as it was and closes the
 connection only as a stop does, asks the pty no size. -/
@@ -629,7 +629,7 @@ theorem goes_quiet (t : ReadTracks roster id v fresh r real) (m : Msg)
 
 /-- An attach of a connection not yet attached is its record's resize, as the size owner, and
 effects that resize nothing. -/
-theorem onMsg_attach_fresh (s : State) (c : Client) (mode : Mode) (cols rows : UInt32)
+theorem onMsg_attach_fresh (s : State) (c : Peer) (mode : Mode) (cols rows : UInt32)
     (h : c.attached = false) :
     (onMsg s c (.attach mode cols rows)).1 =
         (resizeOwned
@@ -993,9 +993,9 @@ theorem getLast_append_getD (o : Option (Nat × Nat)) (l : List (Nat × Nat)) (d
 follow the reading, while nothing asked the connection's close or the daemon's exit: the sizes the
 rule gives the pty, after those asked before, the terminal at the last of them, and the rights the
 messages give the connection (`Rights.read`). -/
-theorem feedMsgs_tracks (roster : List Client) (id : Nat) :
-    ∀ (msgs : List Msg) (v : Client) (fresh : Bool) (r : State) (acc : List (Effect Plan))
-      (real : Client),
+theorem feedMsgs_tracks (roster : List Peer) (id : Nat) :
+    ∀ (msgs : List Msg) (v : Peer) (fresh : Bool) (r : State) (acc : List (Effect Plan))
+      (real : Peer),
       ReadTracks roster id v fresh r real →
         Effect.close id ∉ acc →
         Effect.exit ∉ acc →
@@ -1044,7 +1044,7 @@ theorem feedMsgs_tracks (roster : List Client) (id : Nat) :
 
 /-- A message starts from the record the session holds of its connection, which the size rule
 reads as it stands, at a state whose connections are held as a boot's trace holds them. -/
-theorem msg_start {s : State} {id : Nat} {c : Client} (held : Held s) (hc : s.client? id = some c) :
+theorem msg_start {s : State} {id : Nat} {c : Peer} (held : Held s) (hc : s.client? id = some c) :
     ReadTracks s.clients id c false s c :=
   ⟨(congrArg (·.clients) (setClient_found held.1 hc)).symm, client?_id hc, client?_id hc,
     ⟨c, client?_mem hc, client?_id hc⟩, rfl, rfl, fun _ => ⟨rfl, rfl⟩, fun _ _ => rfl, fun h =>
@@ -1053,7 +1053,7 @@ theorem msg_start {s : State} {id : Nat} {c : Client} (held : Held s) (hc : s.cl
 /-- **A message asks the pty exactly the sizes the size rule gives it**, from the record the
 session holds of its connection, leaves the terminal at the last of them, and gives the connection
 the rights it gives it. -/
-theorem step_msg_read {s : State} {id : Nat} {m : Msg} {c : Client} (held : Held s)
+theorem step_msg_read {s : State} {id : Nat} {m : Msg} {c : Peer} (held : Held s)
     (hc : s.client? id = some c) :
     (step s (.msg id m)).2.filterMap Effect.ptySize =
         Size.asks s.clients c false (s.vt.colCount, s.vt.rowCount) [m] ∧
@@ -1206,7 +1206,7 @@ it; a message leaves the terminal the size the rule gives it; and bytes a framer
 the screen as it was. -/
 theorem writers_only_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Held s) :
-    WritersOnly State.boot load step State.client? State.roster State.terminal
+    WritersOnly State.boot load step State.client? State.peers State.terminal
       (fun s => (s.terminal.colCount, s.terminal.rowCount)) := by
   intro o pre ev id m
   refine ⟨?_, ?_, ?_⟩

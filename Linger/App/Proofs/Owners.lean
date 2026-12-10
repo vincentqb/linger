@@ -34,7 +34,7 @@ theorem fields_from_owners_holds {reportedFg seenFg : UInt32 → Option Foregrou
     (echo : Pty.Echo reportedEcho setEcho) {received : Nat → List (List UInt8) → List (List UInt8)}
     (whole : Os.Dgram.Whole received) :
     FieldsFromOwners cli State.boot Handoff.load step State.fieldList infoFields State.metadata
-      State.owned State.seen State.terminal State.scanner State.roster State.client?
+      State.owned State.seen State.terminal State.scanner State.peers State.client?
       Terminal.Mediation.feed Terminal.Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
       received := by
   rw [FieldsFromOwners, cli_fields]
@@ -89,8 +89,8 @@ namespace FieldsFromOwners
 variable {V S H P : Type} {C : Cli} {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × H)} {step : S → Event → S × List (Effect P)}
   {fieldList infoFields metaKv : S → List (String × String)} {owned : S → Owned} {seen : S → Seen}
-  {terminal : S → V} {scanner : S → Terminal.Mediation.Scan} {roster : S → List Client}
-  {client? : S → Nat → Option Client}
+  {terminal : S → V} {scanner : S → Terminal.Mediation.Scan} {roster : S → List Peer}
+  {client? : S → Nat → Option Peer}
   {mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V}
   {windowTitle : V → String} {reportedFg seenFg : UInt32 → Option Foreground}
   {reportedEcho setEcho : UInt32 → Option Bool}
@@ -233,7 +233,7 @@ theorem unseen_lines
           (seen (step s ev).1).unseen =
             (!seenBy (roster s) &&
               ((seen s).unseen || (mediate (terminal s) (scanner s) chunk).lines))) ∧
-      (∀ (id : Nat) (m : Wire.Msg) (c : Client),
+      (∀ (id : Nat) (m : Wire.Msg) (c : Peer),
         ev = .msg id m →
           client? s id = some c →
           c.attached = false → m.Looks → (seen (step s ev).1).unseen = false) ∧
@@ -265,7 +265,7 @@ theorem step_owned
         ev = .msg id m →
           owned (step s ev).1 = owned s ∨
             owned (step s ev).1 = (owned s).look ∧ (∃ c, client? s id = some c) ∧ m.Looks) ∧
-      (∀ (id : Nat) (m : Wire.Msg) (c : Client),
+      (∀ (id : Nat) (m : Wire.Msg) (c : Peer),
         ev = .msg id m →
           client? s id = some c →
           c.attached = false → m.Looks → owned (step s ev).1 = (owned s).look) ∧

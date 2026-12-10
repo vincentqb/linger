@@ -76,7 +76,7 @@ theorem clients_see_screen :
     ClientsSeeScreen.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
       Mediation.finish Replay.start :=
   Session.clients_see_screen_holds Handoff.load fun _ _ _ loaded =>
-    (Handoff.load_valid loaded).2.2.2.1
+    (Handoff.load_valid loaded).2.2.1
 
 theorem clients_see_screen_rejects_blank :
     ¬ClientsSeeScreen.of (Session.Machine.without Effect.replays Session.impl) Vt.Vt.colCount
@@ -98,7 +98,7 @@ theorem screen_is_output_rejects_muted :
 theorem program_hears_exactly :
     HearsExactly.of Session.impl Vt.Vt.getModes Mediation.feed :=
   Session.program_hears_exactly_holds Handoff.load fun _ _ _ loaded =>
-    (Handoff.load_valid loaded).2.2.2.1
+    (Handoff.load_valid loaded).2.2.1
 
 theorem program_hears_exactly_rejects_raw :
     ¬HearsExactly.of (Session.Machine.forwardsRaw Session.impl) Vt.Vt.getModes Mediation.feed :=

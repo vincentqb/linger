@@ -32,7 +32,7 @@ theorem upgrade_continues_holds {exec : Nat → List Nat → List Nat → Nat ×
     (keeps : Os.Exec.Keeps exec) :
     UpgradeContinues Terminal.Vt.Vt.init Terminal.Vt.Vt.feed Terminal.Vt.Vt.resize
       Terminal.Vt.Vt.quiesce Terminal.Vt.Vt.Decodable Terminal.Vt.Vt.quiet State.boot Handoff.load
-      step Handoff.save State.terminal State.fieldList infoFields State.seen State.roster
+      step Handoff.save State.terminal State.fieldList infoFields State.seen State.peers
       State.nextTick State.scanner process client exec := by
   rw [UpgradeContinues, client_handover, process_takes, process_proceeds, process_kept]
   refine
@@ -58,7 +58,7 @@ variable {V S F : Type} {init : Nat → Nat → V} {feed : V → List UInt8 → 
   {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × Handoff.World)} {step : S → Event → S × List F}
   {save : S → Handoff.World → Option (List UInt8)} {terminal : S → V}
-  {fieldList infoFields : S → List (String × String)} {seen : S → Seen} {roster : S → List Client}
+  {fieldList infoFields : S → List (String × String)} {seen : S → Seen} {roster : S → List Peer}
   {nextTick : S → Option Nat} {scanner : S → Terminal.Mediation.Scan} {P : Process}
   {K : Client.Policy V} {exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat}
 

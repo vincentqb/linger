@@ -21,11 +21,12 @@ module is the session's decision logic:
 What `step` keeps:
 * A session with zero clients still advances; detach never touches the screen; attach
   touches only the dimensions (resize).
-* Clients ≤ `maxClients`, record fields ≤ `maxFields`, every stored wire decoder holds at most
-  one frame and is not errored (a malformed peer is closed, not buffered), and the pty
-  scanner stays within its caps: `Bounded`, which every state a daemon runs keeps
-  (`reach_bounded`). The headline `bounded` (`Challenge.lean`, part 7) states the clients and the
-  fields (`Linger.Session.Bounds`); the decoders and the scanner are internal.
+* Clients ≤ `maxClients`, record fields ≤ `maxFields`, and the pty scanner stays within its
+  caps: `Bounded`, which every state a daemon runs keeps (`reach_bounded`). The headline `bounded`
+  (`Challenge.lean`, part 7) states the clients and the fields (`Linger.Session.Bounds`); the
+  scanner is internal. A state holds no part of a frame: each connection's framer holds it in
+  front of the session, and a peer whose bytes do not decode is closed (`.malformed`), not
+  buffered.
 * An `unknown` message is refused and changes nothing (`onMsg_unknown`); its event answers only
   the refusal and keeps the terminal (`step_unknown`), and at every state a daemon reaches it
   does so (`writers_only`, part 2).
@@ -93,14 +94,14 @@ and `step`ped, never forged or field-poked, so
 rather than about the states it politely constructs. `vt`, `fields`, `metaKv`, `scan` and
 `clients` stay public-read, because the parts the headline theorems name read them
 (`State.terminal`, `State.fieldList`, `State.metadata`, `snapshot`, `State.scanner`,
-`State.roster`). -/
+`State.peers`). -/
 structure StateRec where
   /-- The emulator, fed every byte the child writes. -/
   vt : Vt.Vt
   /-- One bounded scanner owned by the PTY-facing virtual terminal. -/
   scan : Terminal.Mediation.Scan := .ground
   /-- The connected clients, in arrival order. -/
-  clients : List Client := []
+  clients : List Peer := []
   /-- The fields of the session's record, at most `maxFields`, those it started with
   (`Start.started`) or a restored checkpoint holds: its starter, the description an older linger
   saved, and a tmux import's provenance. No message changes them. -/
@@ -166,15 +167,10 @@ abbrev State : Type := StateRec
 /-- The session's terminal, as the headline theorems observe it. -/
 def State.terminal (s : State) : Vt.Vt := s.vt
 
-/-- The connected clients, in arrival order, as the headline theorems observe them. -/
-def State.roster (s : State) : List Client := s.clients
-
-/-- What the protocol shows of a connection: its identifier, and whether it attached or waits for
-the session's end. -/
-def Client.peer (c : Client) : Peer := { id := c.id, attached := c.attached, waiting := c.waiting }
-
-/-- The connected clients, in arrival order, as the protocol shows them. -/
-def State.peers (s : State) : List Peer := s.clients.map Client.peer
+/-- The connected clients, in arrival order, as the protocol shows them and the headline
+theorems observe them. -/
+@[expose]
+def State.peers (s : State) : List Peer := s.clients
 
 /-- The fields of the session's record, as the headline theorems observe them. -/
 def State.fieldList (s : State) : List (String × String) := s.fields
@@ -235,11 +231,13 @@ private def chunksOf {α : Type} (n : Nat) (l : List α) : List (List α) :=
 termination_by l.length
 decreasing_by simp only [List.length_drop]; omega
 
-/-- The record of the connection with this identifier, if it is connected. -/
-def State.client? (s : State) (id : Nat) : Option Client := s.clients.find? (·.id == id)
+/-- The record of the connection with this identifier, if it is connected: the first of the
+state's peers with it, as the headlines find one (`Machine.client?`). -/
+@[expose]
+def State.client? (s : State) (id : Nat) : Option Peer := s.clients.find? (·.id == id)
 
 /-- Replace the record that has `c`'s identifier with `c`; a record is never added. -/
-private def State.setClient (s : State) (c : Client) : State :=
+private def State.setClient (s : State) (c : Peer) : State :=
   { s with clients := s.clients.map (fun c' => if c'.id == c.id then c else c') }
 
 /-- Remove the record of the connection with this identifier. -/
@@ -423,7 +421,7 @@ def notifiedFields (ready : Bool) (status : Option (List UInt8)) : List (String 
 `infoText` because the framing below is only unambiguous if no field contains a
 framing byte, and that is a claim about *these* — see `infoText_framing`. -/
 def infoFields (s : State) : List (String × String) :=
-  s.metaKv ++ [("clients", toString (s.roster.filter (·.attached)).length)]
+  s.metaKv ++ [("clients", toString (s.clients.filter (·.attached)).length)]
     -- what a client needs before sending a request this daemon may not serve
     ++
     [("wire", toString Wire.protocol), ("version", Terminal.Mediation.versionNumber),
@@ -482,12 +480,12 @@ def infoText (s : State) : List UInt8 :=
 /-- Whether a client sizes the session: attached, writable, and with a terminal that has a size.
 A watcher never does, and nor does a terminal that has no size yet, whose 0 must not reach the
 pty. -/
-private def Client.sizes (c : Client) : Bool :=
+private def Peer.sizes (c : Peer) : Bool :=
   c.attached && c.mode == .writable && c.cols != 0 && c.rows != 0
 
 /-- Resize the pty only on behalf of the size owner: of the clients that size the session, the
 most recently attached (a watcher or an older mirror must not fight the active user's size). -/
-private def sizeOwner (s : State) : Option Client :=
+private def sizeOwner (s : State) : Option Peer :=
   (s.clients.filter (·.sizes)).foldl
     (fun best c =>
       match best with
@@ -512,7 +510,7 @@ private def resize (s : State) (cols rows : UInt32) : State × List (Effect Plan
       [.resizePty (UInt32.ofNat vt.colCount) (UInt32.ofNat vt.rowCount)])
 
 /-- Only the size owner applies its size, and only a real one. -/
-private def resizeOwned (s : State) (c : Client) : State × List (Effect Plan) :=
+private def resizeOwned (s : State) (c : Peer) : State × List (Effect Plan) :=
   if c.sizes && (sizeOwner s).any (·.id == c.id) then resize s c.cols c.rows else (s, [])
 
 /-- The control-resize decision (`linger resize`, from a NON-attached
@@ -524,7 +522,7 @@ same-size branch leaves the emulator alone for the attach guard's reason:
 `Vt.resize` resets the scroll region and tab ruler unconditionally, and at an
 unchanged winsize no SIGWINCH nudges the child to re-establish them. Zero is refused: a zero
 dimension is never a size. -/
-private def controlResize (s : State) (c : Client) (cols rows : UInt32) :
+private def controlResize (s : State) (c : Peer) (cols rows : UInt32) :
     State × List (Effect Plan) :=
   if (sizeOwner s).isSome then
     (s, [.send c.id (.err "an attached client owns the size".toUTF8.toList)])
@@ -565,7 +563,7 @@ private def broadcast (s : State) (bytes : List UInt8) : List (Effect Plan) :=
 mode alone: a watcher, a client that attached read-only, may look and leave, whatever its size:
 its keystrokes are dropped and its requests to disconnect every client or end the session are
 refused. -/
-private def onMsg (s : State) (c : Client) (m : Msg) : State × List (Effect Plan) :=
+private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan) :=
   match m with
   | .attach mode cols rows =>
     if c.attached then (s, [.send c.id (.err "already attached".toUTF8.toList)])

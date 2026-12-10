@@ -83,7 +83,7 @@ theorem resize_mediated (r : State) (cols rows : UInt32) :
       List.foldl_cons, List.foldl_nil, resize_clampDim]
 
 /-- A resize on behalf of a record leaves the terminal resized at the size it asks the pty. -/
-theorem resizeOwned_mediated (r : State) (c : Client) :
+theorem resizeOwned_mediated (r : State) (c : Peer) :
     (resizeOwned r c).1.vt = resizedAt r.vt ((resizeOwned r c).2.filterMap Effect.ptySize) ∧
       (resizeOwned r c).1.scan = r.scan := by
   unfold resizeOwned
@@ -92,7 +92,7 @@ theorem resizeOwned_mediated (r : State) (c : Client) :
   · exact resize_mediated r c.cols c.rows
 
 /-- A control resize leaves the terminal resized at the size it asks the pty. -/
-theorem controlResize_mediated (s : State) (c : Client) (cols rows : UInt32) :
+theorem controlResize_mediated (s : State) (c : Peer) (cols rows : UInt32) :
     (controlResize s c cols rows).1.vt =
         resizedAt s.vt ((controlResize s c cols rows).2.filterMap Effect.ptySize) ∧
       (controlResize s c cols rows).1.scan = s.scan := by
@@ -113,7 +113,7 @@ theorem controlResize_mediated (s : State) (c : Client) (cols rows : UInt32) :
       exact v
 
 /-- A message other than an attach or a resize leaves the terminal as it was. -/
-theorem onMsg_vt_quiet (s : State) (c : Client) (m : Msg)
+theorem onMsg_vt_quiet (s : State) (c : Peer) (m : Msg)
     (attach : ∀ mode cols rows, m ≠ .attach mode cols rows)
     (resize : ∀ cols rows, m ≠ .resize cols rows) : (onMsg s c m).1.vt = s.vt := by
   cases m
@@ -126,7 +126,7 @@ theorem onMsg_vt_quiet (s : State) (c : Client) (m : Msg)
     all_goals rfl
 
 /-- **Each message leaves the terminal resized at each size it asks the pty**, in order. -/
-theorem onMsg_mediated (s : State) (c : Client) (m : Msg) :
+theorem onMsg_mediated (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.vt = resizedAt s.vt ((onMsg s c m).2.filterMap Effect.ptySize) := by
   cases m with
   | attach mode cols rows =>
@@ -294,7 +294,7 @@ theorem pty_quiet_right {l rest : List (Effect Plan)} (h : ∀ bytes, Effect.wri
   rw [List.filterMap_append, pty_nil h, List.append_nil]
 
 /-- A message other than an input or an attach writes the program nothing. -/
-theorem onMsg_no_write (s : State) (c : Client) (m : Msg)
+theorem onMsg_no_write (s : State) (c : Peer) (m : Msg)
     (attach : ∀ mode cols rows, m ≠ .attach mode cols rows) (input : ∀ bytes, m ≠ .input bytes)
     (bytes : List UInt8) : Effect.writePty bytes ∉ (onMsg s c m).2 := by
   cases m
@@ -334,7 +334,7 @@ def Hears.one (events others : Bool) (r : Rights) : Msg → List (List UInt8)
 /-- What `Hears.msgs` reads of a read's messages is the first message's own writes, then the
 rest's, from the rights the size rule's reading of the first leaves, and nothing after a message
 that ends what its read does. -/
-theorem Hears.msgs_ask (roster : List Client) (events others : Bool) (v : Client) (fresh : Bool)
+theorem Hears.msgs_ask (roster : List Peer) (events others : Bool) (v : Peer) (fresh : Bool)
     (size : Nat × Nat) (m : Msg) (rest : List Msg) :
     Hears.msgs events others (Rights.of v) (m :: rest) =
       Hears.one events others (Rights.of v) m ++
@@ -353,7 +353,7 @@ theorem Hears.msgs_ask (roster : List Client) (events others : Bool) (v : Client
 
 /-- With the connection's record unattached in its place, someone can type exactly when another
 connection can. -/
-theorem focused_placed (roster : List Client) {r : State} {real : Client} {id : Nat}
+theorem focused_placed (roster : List Peer) {r : State} {real : Peer} {id : Nat}
     (clients : r.clients = Size.placed roster real) (hid : real.id = id)
     (ha : real.attached = false) : r.focused = Hears.others roster id := by
   subst hid
@@ -363,7 +363,7 @@ theorem focused_placed (roster : List Client) {r : State} {real : Client} {id : 
   by_cases hb : b.id = real.id <;> simp [hb, ha, Bool.and_assoc]
 
 /-- With an attached writer's record in the connection's place, someone can type. -/
-theorem focused_placed_writer (roster : List Client) {r : State} {c : Client} {id : Nat}
+theorem focused_placed_writer (roster : List Peer) {r : State} {c : Peer} {id : Nat}
     (clients : r.clients = Size.placed roster c) (hid : c.id = id) (held : ∃ b ∈ roster, b.id = id)
     (ha : c.attached = true) (hm : c.mode = .writable) : r.focused = true := by
   obtain ⟨b, mem, hb⟩ := held
@@ -372,12 +372,12 @@ theorem focused_placed_writer (roster : List Client) {r : State} {c : Client} {i
 
 /-- An attach of a connection not yet attached writes the program only the focus report it
 owes. -/
-theorem onMsg_attach_pty (r : State) (c : Client) (mode : Mode) (cols rows : UInt32)
+theorem onMsg_attach_pty (r : State) (c : Peer) (mode : Mode) (cols rows : UInt32)
     (h : c.attached = false) :
     (onMsg r c (.attach mode cols rows)).2.filterMap Effect.pty? =
       (focusEffects (mode == .writable) r.focused (onMsg r c (.attach mode cols rows)).1).filterMap
         Effect.pty? := by
-  let c' : Client :=
+  let c' : Peer :=
     { c with
       attached := true, mode, seq := r.attachSeq, cols, rows }
   let s1 : State :=
@@ -403,7 +403,7 @@ theorem onMsg_attach_pty (r : State) (c : Client) (mode : Mode) (cols rows : UIn
 
 section Messages
 
-variable {roster : List Client} {id : Nat} {v : Client} {fresh : Bool} {r : State} {real : Client}
+variable {roster : List Peer} {id : Nat} {v : Peer} {fresh : Bool} {r : State} {real : Peer}
 
 /-- **Each message writes the program what `Hears.one` reads of it**: a writer's input, and the
 focus report an attach of a writer owes when nobody else could type. -/
@@ -447,9 +447,9 @@ end Messages
 /-- **A read's messages write the program what `Hears.msgs` reads of them**, after what its
 effects so far wrote, from records that follow the size rule's reading while nothing asked the
 connection's close or the daemon's exit, at a terminal whose modes are `modes`. -/
-theorem feedMsgs_hears (roster : List Client) (id : Nat) (modes : Vt.Modes) :
-    ∀ (msgs : List Msg) (v : Client) (fresh : Bool) (r : State) (acc : List (Effect Plan))
-      (real : Client),
+theorem feedMsgs_hears (roster : List Peer) (id : Nat) (modes : Vt.Modes) :
+    ∀ (msgs : List Msg) (v : Peer) (fresh : Bool) (r : State) (acc : List (Effect Plan))
+      (real : Peer),
       ReadTracks roster id v fresh r real →
         r.vt.getModes = modes →
         Effect.close id ∉ acc →
@@ -486,7 +486,7 @@ theorem feedMsgs_hears (roster : List Client) (id : Nat) (modes : Vt.Modes) :
 
 /-- At a state that holds one record under each identifier, someone can type exactly when the
 connection `id`'s record `c` can, or another connection can. -/
-theorem focused_split {s : State} {id : Nat} {c : Client} (nodup : (s.clients.map (·.id)).Nodup)
+theorem focused_split {s : State} {id : Nat} {c : Peer} (nodup : (s.clients.map (·.id)).Nodup)
     (hc : s.client? id = some c) :
     s.focused = ((c.attached && c.mode == .writable) || Hears.others s.clients id) := by
   have mem := client?_mem hc
@@ -632,7 +632,7 @@ theorem step_input_pty (s : State) (id : Nat) (bytes : List UInt8) :
 holds them (`Held`), as `Handoff.load` asks. -/
 theorem program_hears_exactly_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Held s) :
-    HearsExactly State.boot load step State.client? State.roster State.terminal State.scanner
+    HearsExactly State.boot load step State.client? State.peers State.terminal State.scanner
       Vt.Vt.getModes Mediation.feed := by
   intro o pre ev id chunk
   cases reached : reach State.boot load step o pre with
@@ -648,7 +648,7 @@ theorem program_hears_exactly_holds {W : Type} (load : List UInt8 → Option (St
 know, which it is owed nothing. -/
 theorem program_hears_exactly_rejects_raw_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
-    ¬HearsExactly State.boot load (forwardsRaw step) State.client? State.roster State.terminal
+    ¬HearsExactly State.boot load (forwardsRaw step) State.client? State.peers State.terminal
         State.scanner Vt.Vt.getModes Mediation.feed := by
   intro h
   have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] (.msg 0 (.input [])) 0 []).1
@@ -659,7 +659,7 @@ theorem program_hears_exactly_rejects_raw_holds {W : Type}
 session's query of the terminal's attributes unanswered. -/
 theorem program_hears_exactly_rejects_unanswered_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
-    ¬HearsExactly State.boot load (unanswering step) State.client? State.roster State.terminal
+    ¬HearsExactly State.boot load (unanswering step) State.client? State.peers State.terminal
         State.scanner Vt.Vt.getModes Mediation.feed := by
   intro h
   have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] (.ptyOut [0x1B, 0x5B, 0x63]) 0 []).1
@@ -689,17 +689,17 @@ theorem program_hears_exactly_rejects_unanswered_holds {W : Type}
 
 /-- Whether a message attaches the connection whose record is `c`: an attach, from a connection
 not yet attached. -/
-def attachesFresh (c : Client) : Msg → Bool
+def attachesFresh (c : Peer) : Msg → Bool
   | .attach .. => !c.attached
   | _ => false
 
 /-- Records with the same attachment read the same messages as attaching them. -/
-theorem attachesFresh_eq {c d : Client} (h : c.attached = d.attached) (m : Msg) :
+theorem attachesFresh_eq {c d : Peer} (h : c.attached = d.attached) (m : Msg) :
     attachesFresh c m = attachesFresh d m := by cases m <;> simp [attachesFresh, h]
 
 /-- The size rule attaches a record exactly at a message that attaches it. -/
-theorem Size.ask_attachesFresh {roster : List Client} {c : Client} {fresh : Bool} {size : Nat × Nat}
-    {m : Msg} {next : Option (Nat × Nat)} {c' : Client} {fresh' : Bool}
+theorem Size.ask_attachesFresh {roster : List Peer} {c : Peer} {fresh : Bool} {size : Nat × Nat}
+    {m : Msg} {next : Option (Nat × Nat)} {c' : Peer} {fresh' : Bool}
     (h : Size.ask roster c fresh size m = some (next, c', fresh')) :
     (!c.attached && c'.attached) = attachesFresh c m := by
   cases m with
@@ -741,7 +741,7 @@ theorem Size.ask_attachesFresh {roster : List Client} {c : Client} {fresh : Bool
     simp [attachesFresh]
 
 /-- The size rule reads on from no message that attaches its record. -/
-theorem Size.ask_none_attaches {roster : List Client} {c : Client} {fresh : Bool} {size : Nat × Nat}
+theorem Size.ask_none_attaches {roster : List Peer} {c : Peer} {fresh : Bool} {size : Nat × Nat}
     {m : Msg} (h : Size.ask roster c fresh size m = none) : attachesFresh c m = false := by
   cases m with
   | attach mode cols rows =>
@@ -779,7 +779,7 @@ theorem replays_false {effs : List (Effect Plan)} (h : ∀ id plan, Effect.repla
   all_goals rfl
 
 /-- A message other than an attach asks no repaint. -/
-theorem onMsg_no_replay (s : State) (c : Client) (m : Msg)
+theorem onMsg_no_replay (s : State) (c : Peer) (m : Msg)
     (attach : ∀ mode cols rows, m ≠ .attach mode cols rows) (id : Nat) (plan : Plan) :
     Effect.replay id plan ∉ (onMsg s c m).2 := by
   cases m
@@ -813,7 +813,7 @@ theorem repaint_shape {front quiet rest : List (Effect Plan)} {r : Effect Plan}
 
 /-- **A message's resizes and repaints are its resizes, then, at an attach of a connection not
 yet attached, the repaint of the screen it leaves, to that connection.** -/
-theorem onMsg_repaints (s : State) (c : Client) (m : Msg) :
+theorem onMsg_repaints (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).2.filter (fun e => e.resizes || e.replays) =
       (onMsg s c m).2.filter (·.resizes) ++
         if attachesFresh c m then [.replay c.id (Replay.start (onMsg s c m).1.vt)] else [] := by
@@ -848,9 +848,9 @@ theorem onMsg_repaints (s : State) (c : Client) (m : Msg) :
 /-- **A read's messages ask the pty's resizes and the repaints `Repaint.msgs` gives them**, after
 those its effects so far asked, from records that follow the size rule's reading while nothing
 asked the connection's close or the daemon's exit. -/
-theorem feedMsgs_repaints (roster : List Client) (id : Nat) :
-    ∀ (msgs : List Msg) (v : Client) (fresh : Bool) (r : State) (acc : List (Effect Plan))
-      (real : Client),
+theorem feedMsgs_repaints (roster : List Peer) (id : Nat) :
+    ∀ (msgs : List Msg) (v : Peer) (fresh : Bool) (r : State) (acc : List (Effect Plan))
+      (real : Peer),
       ReadTracks roster id v fresh r real →
         Effect.close id ∉ acc →
         Effect.exit ∉ acc →
@@ -999,8 +999,8 @@ theorem leads_shape {front quiet rest : List (Effect Plan)} {r : Effect Plan}
 
 /-- **An attach of a connection not yet attached asks nothing before its repaint but the pty's
 resize and the focus-in report**, and asks that repaint. -/
-theorem onMsg_attach_leads {roster : List Client} {id : Nat} {v : Client} {fresh : Bool} {r : State}
-    {real : Client} (t : ReadTracks roster id v fresh r real) (mode : Mode) (cols rows : UInt32)
+theorem onMsg_attach_leads {roster : List Peer} {id : Nat} {v : Peer} {fresh : Bool} {r : State}
+    {real : Peer} (t : ReadTracks roster id v fresh r real) (mode : Mode) (cols rows : UInt32)
     (ha : v.attached = false) :
     Repaint.leads (onMsg r real (.attach mode cols rows)).2 = true ∧
       ∃ e ∈ (onMsg r real (.attach mode cols rows)).2, e.replays = true := by
@@ -1084,7 +1084,7 @@ theorem broadcast_sent (s : State) (bytes : List UInt8) :
     · simp [hv] at hframe
 
 /-- No output frames send no bytes. -/
-theorem Output.sent_none {roster : List Client} {effs : List (Effect Plan)} (h : effs = []) :
+theorem Output.sent_none {roster : List Peer} {effs : List (Effect Plan)} (h : effs = []) :
     Output.Sent roster [] effs := ⟨[], by simp [h], rfl, by simp⟩
 
 /-- **An ending sends the attached connections the bytes the scanner held**, which `finish`
@@ -1170,7 +1170,7 @@ theorem step_sent (s : State) (ev : Event) (bytes : List UInt8)
     exact Output.sent_none (step_quiet_output s _ (by simp) (by simp) (by simp) (by simp) (by simp))
 
 /-- A message's output frames go to its own connection alone. -/
-theorem onMsg_frames_own (s : State) (c : Client) (m : Msg) (to : Nat) (bytes : List UInt8) :
+theorem onMsg_frames_own (s : State) (c : Peer) (m : Msg) (to : Nat) (bytes : List UInt8) :
     Effect.send to (.output bytes) ∈ (onMsg s c m).2 → to = c.id := by
   cases m
   all_goals
@@ -1230,7 +1230,7 @@ theorem step_msg_outputs_own (s : State) (id : Nat) (m : Msg) :
 connections as a boot's trace holds them (`Held`), as `Handoff.load` asks. -/
 theorem clients_see_screen_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Held s) :
-    ClientsSeeScreen State.boot load step State.client? State.roster State.terminal State.scanner
+    ClientsSeeScreen State.boot load step State.client? State.peers State.terminal State.scanner
       Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
   intro o pre s reached ev id m chunk
   have held := reach_held loaded reached
@@ -1241,7 +1241,7 @@ theorem clients_see_screen_holds {W : Type} (load : List UInt8 → Option (State
 /-- A transition that drops its repaints (`without Effect.replays`) answers a fresh session's
 first attach with none. -/
 theorem clients_see_screen_rejects_blank_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    ¬ClientsSeeScreen State.boot load (without Effect.replays step) State.client? State.roster
+    ¬ClientsSeeScreen State.boot load (without Effect.replays step) State.client? State.peers
         State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
         Mediation.finish Replay.start := by
   intro h
@@ -1254,7 +1254,7 @@ theorem clients_see_screen_rejects_blank_holds {W : Type} (load : List UInt8 →
   have owed := (h _ _ _ reached (.msg 1 (.attach .writable 80 24)) 0 .info []).1
   simp only [Repaint.owed, joined] at owed
   cases hask :
-    Size.ask (State.roster (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1)
+    Size.ask (State.peers (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1)
       { id := 1 } false
       (Vt.Vt.colCount
           (State.terminal (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1),
@@ -1273,7 +1273,7 @@ theorem clients_see_screen_rejects_blank_holds {W : Type} (load : List UInt8 →
 /-- A transition that drops its rendered frames (`without Effect.rendered`) sends an attached
 connection nothing of a chunk of output that releases a byte. -/
 theorem clients_see_screen_rejects_drop_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    ¬ClientsSeeScreen State.boot load (without Effect.rendered step) State.client? State.roster
+    ¬ClientsSeeScreen State.boot load (without Effect.rendered step) State.client? State.peers
         State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
         Mediation.finish Replay.start := by
   intro h
@@ -1292,7 +1292,7 @@ theorem clients_see_screen_rejects_drop_holds {W : Type} (load : List UInt8 → 
     | nil => simp at whole
     | cons first _ => exact ⟨first, List.mem_cons_self⟩
   have sent :=
-    (List.mem_flatMap (f := fun c : Client =>
+    (List.mem_flatMap (f := fun c : Peer =>
           frames.map fun frame => (Effect.send c.id (.output frame) : Effect Plan))).mpr
       ⟨c, List.mem_filter.mpr ⟨joined, attached⟩, List.mem_map_of_mem framed⟩
   rw [← effects] at sent

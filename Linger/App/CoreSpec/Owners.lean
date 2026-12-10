@@ -15,7 +15,7 @@ namespace Linger.App
 /-- **A session's fields come from their owners** (`fields_from_owners`), given the fields of the
 command line `C`, how a session boots, loads a handoff and steps, the fields it holds of its own,
 those `info` reports and the metadata it holds, what it keeps of what its program owns and what it
-sees of its program, its terminal, scanner, roster and connections by id, the terminal's mediation
+sees of its program, its terminal, scanner and connections, also by id, the terminal's mediation
 and window title, what the operating system reports of a terminal's foreground
 and echo, with what the process sees and what the program set, and what a notification socket reads
 of the datagrams sent to it: the table lists each key once and every key a human row reads, marks a
@@ -41,7 +41,7 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
     (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
     (fieldList infoFields metaKv : S → List (String × String)) (owned : S → Session.Owned)
     (seen : S → Session.Seen) (terminal : S → V) (scanner : S → Terminal.Mediation.Scan)
-    (roster : S → List Session.Client) (client? : S → Nat → Option Session.Client)
+    (peers : S → List Session.Peer) (client? : S → Nat → Option Session.Peer)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
     (windowTitle : V → String) (reportedFg seenFg : UInt32 → Option Session.Foreground)
     (reportedEcho setEcho : UInt32 → Option Bool)
@@ -89,14 +89,14 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
                       (mediate (terminal s) (scanner s) chunk).asks
                       (mediate (terminal s) (scanner s) chunk).notice
                       (mediate (terminal s) (scanner s) chunk).progress
-                      (mediate (terminal s) (scanner s) chunk).marks (Session.seenBy (roster s))) ∧
+                      (mediate (terminal s) (scanner s) chunk).marks (Session.seenBy (peers s))) ∧
               (∀ ob, ev = .observed ob → owned (step s ev).1 = (owned s).observe ob) ∧
               (∀ d, ev = .notified d → owned (step s ev).1 = (owned s).notify d) ∧
               (∀ id m,
                 ev = .msg id m →
                   owned (step s ev).1 = owned s ∨
                     owned (step s ev).1 = (owned s).look ∧ (∃ c, client? s id = some c) ∧ m.Looks) ∧
-              (∀ (id : Nat) (m : Session.Wire.Msg) (c : Session.Client),
+              (∀ (id : Nat) (m : Session.Wire.Msg) (c : Session.Peer),
                 ev = .msg id m →
                   client? s id = some c →
                   c.attached = false → m.Looks → owned (step s ev).1 = (owned s).look) ∧
@@ -107,9 +107,9 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
               (∀ chunk,
                 ev = .ptyOut chunk →
                   (seen (step s ev).1).unseen =
-                    (!Session.seenBy (roster s) &&
+                    (!Session.seenBy (peers s) &&
                       ((seen s).unseen || (mediate (terminal s) (scanner s) chunk).lines))) ∧
-              (∀ (id : Nat) (m : Session.Wire.Msg) (c : Session.Client),
+              (∀ (id : Nat) (m : Session.Wire.Msg) (c : Session.Peer),
                 ev = .msg id m →
                   client? s id = some c →
                   c.attached = false → m.Looks → (seen (step s ev).1).unseen = false) ∧

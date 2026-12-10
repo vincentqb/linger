@@ -13,14 +13,17 @@ meta import Linger.Session.Tests.Reads
 /-! # What a new image takes from a handoff
 
 `Handoff.load` takes the handoff a daemon writes as the session it handed over, and refuses one that
-decodes to a session no daemon hands over: an ended one, one whose record of a connection holds part
-of a frame, one with two records under an identifier, an attached connection ranked at or above the
-next attach or an unattached one read-only, and one past a bound every state keeps. `decode` takes
-each of them. A handoff build 257's daemon wrote as it handed its session over to this build loads,
-and is written back byte for byte but the flag that said a connection's last read had a request
-answered, which this build writes 0, since every request is answered.
+decodes to a session no daemon hands over: an ended one, one with two records under an identifier,
+an attached connection ranked at or above the next attach or an unattached one read-only, and one
+past a bound every state keeps. `decode` takes each of them, and refuses a handoff whose record of a
+connection holds part of a frame or a failed decoder, which `load` refused before a state held no
+decoder. A handoff build 257's daemon wrote as it handed its session over to this build loads, and
+is written back byte for byte but the flag that said a connection's last read had a request
+answered, which this build writes 0, since every request is answered; one build 321's daemon wrote
+for a daemon of its own build loads, and is written back byte for byte.
 
-**Friend module**: the fixtures rig rosters, scanners and decoders directly. -/
+**Friend module**: the fixtures rig connections, fields and scanners directly, and decoders in the
+bytes of a handoff. -/
 
 namespace Linger.Session.Tests.Handoff
 
@@ -56,15 +59,24 @@ example :
 /-- An ended session is refused: no daemon hands one over. -/
 example : refused (Linger.Session.run attached [.childExited .unknown]).1 = true := by native_decide
 
-/-- A record of a connection that holds part of a frame is refused: no daemon hands one over, a
-connection's framer holding what its reads sent, and no upgrade starts while one holds part of a
-frame. -/
+/-- The handoff of `s` with the decoder `d` in place of the empty one its last connection's record
+ends with. -/
+def withDecoder (s : State) (d : Wire.Decoder) : List UInt8 :=
+  let n :=
+    (Handoff.header Handoff.version ++ Handoff.wTerminal s.vt ++ Handoff.wScan s.scan ++
+        Checkpoint.wList Handoff.wClient s.clients).length
+  let e := Handoff.encode s world
+  e.take (n - (Handoff.wDecoder {}).length) ++ Handoff.wDecoder d ++ e.drop n
+
+/-- With the empty decoder in its place, it is the handoff a daemon writes. -/
+example : withDecoder attached {} = Handoff.encode attached world := by native_decide
+
+/-- A record of a connection whose decoder holds a byte of a frame is refused, `decode` refusing
+it: no daemon hands one over, a connection's framer holding what its reads sent, and no upgrade
+starts while one holds part of a frame. -/
 example :
-    refused
-        { attached with
-          clients :=
-            attached.clients.map fun c =>
-              if c.id == 2 then { c with decoder := (c.decoder.feed [0, 0]).1 } else c } =
+    ((Handoff.decode (withDecoder attached { buf := [0] })).isNone &&
+        (Handoff.load (withDecoder attached { buf := [0] })).isNone) =
       true := by
   native_decide
 
@@ -84,11 +96,11 @@ example :
       true := by
   native_decide
 
-/-- A connection whose decoder failed is refused: such a connection is closed, not kept. -/
+/-- A connection whose decoder failed is refused, `decode` refusing it: such a connection is
+closed, not kept. -/
 example :
-    refused
-        { attached with
-          clients := attached.clients.map fun c => { c with decoder := { errored := true } } } =
+    ((Handoff.decode (withDecoder attached { errored := true })).isNone &&
+        (Handoff.load (withDecoder attached { errored := true })).isNone) =
       true := by
   native_decide
 
@@ -165,6 +177,69 @@ example :
           (r.1.clients.map fun c => (c.id, c.attached, c.mode == .writable, c.cols, c.rows),
             r.2.asker)) ==
         some ([(18, true, true, 80, 24), (19, false, true, 80, 24)], 19)) =
+      true := by
+  native_decide
+
+/-- The handoff build 321's daemon wrote as it upgraded to its own build, as the binary it probed
+copied it: the session runs `/bin/sh` at 80 by 24; connection 18, which attached writable before an
+upgrade from build 257 to build 321, stays attached; and connection 20 asked for the upgrade. -/
+def build321 : List UInt8 :=
+  hexBytes
+    (String.join
+        ["4c4e474804c20b4c4e4752055018181c0173000100000000000000000001680001000000000000000000012d00",
+          "0100000000000000000001340001000000000000000000012e0001000000000000000000013200010000000000",
+          "000000000124000100000000000000000001200001000000000000000000016500010000000000000000000163",
+          "000100000000000000000001680001000000000000000000016f00010000000000000000000120000100000000",
+          "000000000001620001000000000000000000016500010000000000000000000166000100000000000000000001",
+          "6f00010000000000000000000172000100000000000000000001650001000000000000000000012d0001000000",
+          "000000000000012400010000000000000000000228000100000000000000000001340001000000000000000000",
+          "01300001000000000000000000012b000100000000000000000001320001000000000000000000022900010000",
+          "00000000000000332000010000000000000000000a016200010000000000000000000165000100000000000000",
+          "000001660001000000000000000000016f00010000000000000000000172000100000000000000000001650001",
+          "000000000000000000012d00010000000000000000000134000100000000000000000001320001000000000000",
+          "000000472000010000000000000000001b0173000100000000000000000001680001000000000000000000012d",
+          "000100000000000000000001340001000000000000000000012e00010000000000000000000132000100000000",
+          "000000000001240001000000000000000000012000010000000000000000000165000100000000000000000001",
+          "63000100000000000000000001680001000000000000000000016f000100000000000000000001200001000000",
+          "000000000000016100010000000000000000000166000100000000000000000001740001000000000000000000",
+          "0165000100000000000000000001720001000000000000000000012d0001000000000000000000012400010000",
+          "000000000000000228000100000000000000000001340001000000000000000000013000010000000000000000",
+          "00012b000100000000000000000001320001000000000000000000022900010000000000000000003420000100",
+          "000000000000000009016100010000000000000000000166000100000000000000000001740001000000000000",
+          "0000000165000100000000000000000001720001000000000000000000012d0001000000000000000000013400",
+          "010000000000000000000132000100000000000000000048200001000000000000000000080173000100000000",
+          "000000000001680001000000000000000000012d00010000000000000000000134000100000000000000000001",
+          "2e0001000000000000000000013200010000000000000000000124000100000000000000000049200001000000",
+          "000000000000015020000100000000000000000001502000010000000000000000000150200001000000000000",
+          "000000015020000100000000000000000001502000010000000000000000000150200001000000000000000000",
+          "015020000100000000000000000001502000010000000000000000000150200001000000000000000000015020",
+          "000100000000000000000001502000010000000000000000000150200001000000000000000000015020000100",
+          "000000000000000001502000010000000000000000000150200001000000000000000000015020000100000000",
+          "000000000001502000010000000000000000000150200001000000000000000000015020000100000000000000",
+          "000008040000000000000000000001000001000000000000000017500000000000000000010000000000000001",
+          "000000000000000100000000000000010000000000000001000000000000000100000000000000010000000000",
+          "000001000000000000000100000000000000000000000000000000000000000000000000000000000000021250",
+          "180100000000000014501800000000000000010a737461727465645f627903636c6905046e616d650465326532",
+          "0370696405353537353107637265617465640a3137393638383435383903636d64072f62696e2f736809737461",
+          "72745f646972012f0001b8baa2c607020f0f000000000f01a1bba2c60701a2bba2c607ed90e9d8060001c7b303",
+          "01072f62696e2f7368012f0100000000000d11c7b3030f10020b0c02120000140000000014"]).toList
+
+/-- This build takes the handoff build 321 wrote for its own build and writes it back, at its
+length, byte for byte. -/
+example :
+    ((Handoff.load build321).map fun r =>
+        (build321.length, (Handoff.encode r.1 r.2).length,
+          diffs build321 (Handoff.encode r.1 r.2))) =
+      some (1657, 1657, []) := by
+  native_decide
+
+/-- It takes the connections build 321 handed over: connection 18 attached and writable at 80 by
+24, and connection 20, which asked for the upgrade and which the new image answers. -/
+example :
+    (((Handoff.load build321).map fun r =>
+          (r.1.clients.map fun c => (c.id, c.attached, c.mode == .writable, c.cols, c.rows),
+            r.2.asker)) ==
+        some ([(18, true, true, 80, 24), (20, false, true, 80, 24)], 20)) =
       true := by
   native_decide
 

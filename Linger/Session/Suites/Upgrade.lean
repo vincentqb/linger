@@ -26,8 +26,10 @@ child in the background holding its output, which ends with it once its probe's 
 asked which formats it reads or whether it takes the handoff, which is killed with its group as soon
 as its output passes the cap; an upgrade asked while another connection's framer holds requests it
 read waits, without refusing, until the rounds have released them, and every request is answered, by
-the image that read it or by the one after it; and a daemon whose `info` names no handoff format is
-reported as started by an older linger, never asked.
+the image that read it or by the one after it; one asked while a connection has sent part of a
+frame, which its framer holds and the handoff does not carry, is refused, and the daemon keeps its
+image and the part, which the rest of the frame completes; and a daemon whose `info` names no
+handoff format is reported as started by an older linger, never asked.
 
 A writable attach by a binary of a higher build hands the daemon over to that binary first
 (`upgrade_continues`). The suite makes a binary of build 0 by rewriting the digits of the built
@@ -587,6 +589,40 @@ def run : IO UInt32 :=
           same daemon, which runs the target ({flood.dones} of {requests} done, {flood.infos} \
           info, refused {flood.refusals.take 1}; upgrade {said}; image {qImage})"
     e.killAll #["q"]
+    -- an upgrade asked while a connection has sent part of a frame is refused: its framer holds
+    -- the part in front of the session, and the handoff carries no part of a frame; the
+    -- connection writes a whole `info` request and the first two bytes of another in one write,
+    -- and once the first is answered the upgrade is asked, then the rest of the second is written
+    let (pRc, _, _) ← e.cli #["start", "p", "/bin/cat"]
+    let pDaemon ← e.daemonPid "p"
+    let pSocket := s!"{e.dir}/p.sock"
+    let pImage ← imageOf (pDaemon.getD 0)
+    let request := Linger.Session.Wire.encode .info
+    let pRaw ← unixConnect pSocket
+    let mut part : Heard := { ended := pRaw < 0 }
+    let mut partAnswer : Option String := some "not asked"
+    if pRaw ≥ 0 then
+      let fd := pRaw.toUInt64.toUInt32
+      writeAll fd (ByteArray.mk (request ++ request.take 2).toArray)
+      let deadline := (← monotonicMs) + hangMs
+      part ← hearUntil fd {} 1 deadline
+      partAnswer ← askUpgrade pSocket next
+      writeAll fd (ByteArray.mk (request.drop 2).toArray)
+      part ← hearUntil fd part 2 deadline
+      close fd
+    let pImageAfter ← imageOf (pDaemon.getD 0)
+    expect
+        (pRc == 0 && partAnswer == some "the program has input on its way; try again" &&
+          part.dones == 2 &&
+          part.infos == 2 &&
+          part.refusals.isEmpty &&
+          !part.ended &&
+          (← e.daemonPid "p") == pDaemon &&
+          pImageAfter == pImage)
+        s!"an upgrade asked while a connection has sent part of a frame is refused, and the daemon \
+          keeps its image and the part, which the rest of the frame completes ({partAnswer}; \
+          {part.dones} done, {part.infos} info; image {pImage} then {pImageAfter})"
+    e.killAll #["p"]
     -- a daemon an older linger started is never asked: it listens before `upgrade` runs, and
     -- answers every connection, the attached client's looks among them
     let oldSocket := s!"{e.dir}/old.sock"
