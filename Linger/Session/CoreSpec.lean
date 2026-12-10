@@ -1661,17 +1661,6 @@ def Hears.msgs (events others : Bool) : Rights → List Wire.Msg → List (List 
     if r.mode == .readOnly || !r.attached then Hears.msgs events others r rest else []
   | r, _ :: rest => Hears.msgs events others r rest
 
-/-- Whether a read `chunk` from the connection `c` holds only input: its frames decode, through
-`feed` from the connection's decoder, without failing, and every message it decodes is an
-`input`. -/
-@[expose]
-def Hears.typed (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) (c : Client)
-    (chunk : List UInt8) : Bool :=
-  !(feed c.decoder chunk).1.errored &&
-    (feed c.decoder chunk).2.all fun
-      | .input _ => true
-      | _ => false
-
 /-- **What the program is owed at an event**, in order, at a state whose records `client?` finds
 and whose connections are `roster`, whose program asked for focus reports when `events` says, and
 whose screen and scanner are `m`: at a read from a connection the state holds a record of, what
@@ -1703,8 +1692,7 @@ whose records `client?` finds and whose connections are `roster`, and whose scre
 terminal modes `screen`, `scanner` and `modes` observe, with the mediation `mediate` and the frame
 decoder `feed`: at every state the machine reaches, each event writes the program's terminal
 exactly what `Hears.owed` gives; a chunk of output asks those writes before any other effect
-(`Effect.ptyLeads`); and a read of only input (`Hears.typed`) asks nothing but writes to the
-program's terminal. -/
+(`Effect.ptyLeads`); and an input message asks nothing but writes to the program's terminal. -/
 @[expose, reducible]
 def HearsExactly {V S W Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
@@ -1722,17 +1710,16 @@ def HearsExactly {V S W Plan : Type}
       (reach boot load step o pre).all
           (fun s =>
             Effect.ptyLeads (step s (.ptyOut chunk)).2 &&
-              (client? s id).all fun c =>
-                !Hears.typed feed c chunk || (step s (.bytes id chunk)).2.all (·.pty?.isSome)) =
+              (step s (.msg id (.input chunk))).2.all (·.pty?.isSome)) =
         true
 
-/-- A wrong transition: `step`, which writes the program every read's bytes as they come, as a
-daemon that skipped framing and authority would. The headline that the program hears exactly
-its input, its focus reports and its answers is shown to reject it. -/
+/-- A wrong transition: `step`, which writes the program the bytes of every input message,
+whoever sent it, as a daemon that skipped authority would. The headline that the program hears
+exactly its input, its focus reports and its answers is shown to reject it. -/
 @[expose]
 def forwardsRaw {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
     Event → S × List (Effect Plan)
-  | .bytes id chunk => ((step s (.bytes id chunk)).1, [.writePty chunk])
+  | .msg id (.input bytes) => ((step s (.msg id (.input bytes))).1, [.writePty bytes])
   | ev => step s ev
 
 /-- A wrong transition: `step`, which drops what it writes the program at each chunk of output,
@@ -1791,17 +1778,12 @@ def Repaint.owed {V Plan : Type} (feed : Wire.Decoder → List UInt8 → Wire.De
     | some c => Repaint.msgs resize start roster id c false size v [m]
   | _ => []
 
-/-- Whether a read `chunk` begins with an attach, from the connection whose record `c` the
-session holds: the connection is not attached, its frames decode, through `feed` from the record's
-decoder, without failing, and the first message they decode is an attach. -/
+/-- Whether a message attaches a connection not yet attached, from the connection whose record
+`c` the session holds: the message is an attach, and the connection is not attached. -/
 @[expose]
-def Repaint.first (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
-    (c : Option Client) (chunk : List UInt8) : Bool :=
-  c.any fun c =>
-    !c.attached && !(feed c.decoder chunk).1.errored &&
-      (feed c.decoder chunk).2.head?.any fun
-        | .attach .. => true
-        | _ => false
+def Repaint.first (c : Option Client) : Wire.Msg → Bool
+  | .attach .. => c.any (!·.attached)
+  | _ => false
 
 /-- Whether effects ask nothing before their first repaint but the pty's resizes, then writes of
 the focus-in report (`focusIn`) to the program's terminal. -/
@@ -1842,13 +1824,14 @@ whose screen and scanner `screen` and `scanner` observe, with a terminal of `col
 `rows` rows that `resize` resizes, the mediation `mediate`, which `finish` ends, the repaint
 `start` of a screen and the frame decoder `feed`: at every state the machine reaches, each event
 asks the pty's resizes and the repaints `Repaint.owed` gives, in order, so that an attach is
-answered by a repaint of the screen as its size leaves it, to its connection alone; a read whose
-first message attaches its connection (`Repaint.first`) asks nothing before that repaint but the
-pty's resize and the focus-in report, in that order (`Repaint.leads`); a chunk of output asks
-nothing but writes to the program's terminal and output frames; at every event but a read, the
-output frames are the bytes the event releases (`Output.released`), the same frames to each
-attached connection, in roster order, in frames that fit (`Output.Sent`); and a read's output
-frames go to its own connection alone. -/
+answered by a repaint of the screen as its size leaves it, to its connection alone; an attach of
+a connection not yet attached (`Repaint.first`) asks nothing before its repaint but the pty's
+resize and the focus-in report, in that order (`Repaint.leads`); a chunk of output asks nothing
+but writes to the program's terminal and output frames; at every event but a connection's read,
+message or bytes its framer cannot read, the output frames are the bytes the event releases
+(`Output.released`), the same frames to each attached connection, in roster order, in frames that
+fit (`Output.Sent`); and the output frames of a message, and of bytes a framer cannot read, go to
+its connection alone. -/
 @[expose, reducible]
 def ClientsSeeScreen {V S W Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
@@ -1860,17 +1843,17 @@ def ClientsSeeScreen {V S W Plan : Type}
     (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) : Prop :=
   ∀ (o : Origin V) (pre : List Event) (s : S),
     reach boot load step o pre = some s →
-      ∀ (ev : Event) (id : Nat) (chunk : List UInt8),
+      ∀ (ev : Event) (id : Nat) (m : Wire.Msg) (chunk : List UInt8),
         (step s ev).2.filter (fun e => e.resizes || e.replays) =
             Repaint.owed feed resize start (client? s) (roster s) (cols (screen s), rows (screen s))
               (screen s) ev ∧
-          (Repaint.first feed (client? s id) chunk = true →
-            Repaint.leads (step s (.bytes id chunk)).2 = true) ∧
+          (Repaint.first (client? s id) m = true → Repaint.leads (step s (.msg id m)).2 = true) ∧
           (step s (.ptyOut chunk)).2.all (fun e => e.pty?.isSome || e.isOutput) = true ∧
           (∀ bytes,
             Output.released mediate finish (screen s, scanner s) ev = some bytes →
               Output.Sent (roster s) bytes ((step s ev).2.filter Effect.isOutput)) ∧
-          ((step s (.bytes id chunk)).2.filter Effect.isOutput).all (Effect.only id) = true
+          ((step s (.msg id m)).2.filter Effect.isOutput).all (Effect.only id) = true ∧
+          ((step s (.malformed id)).2.filter Effect.isOutput).all (Effect.only id) = true
 
 /-- **The session's bounds**, at every state a daemon runs, given how it boots, how it loads a
 handoff and its transition, read through its roster, its fields and its next tick: it holds at
@@ -3294,9 +3277,9 @@ rejects it. -/
 def mutesScreen {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.mutesScreen M.step }
 
-/-- A wrong machine: `M`, which writes the program every read's bytes as they come
-(`Session.forwardsRaw`). The headline that the program hears exactly its input, its focus reports
-and its answers rejects it. -/
+/-- A wrong machine: `M`, which writes the program the bytes of every input message, whoever sent
+it (`Session.forwardsRaw`). The headline that the program hears exactly its input, its focus
+reports and its answers rejects it. -/
 @[expose]
 def forwardsRaw {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.forwardsRaw M.step }

@@ -3803,24 +3803,38 @@ theorem attached_client_witness :
   rw [step_attach_record connected_client_witness.1 rfl (feed_encode_fresh _ trivial) rfl]
   rfl
 
-/-- In that session the connection is attached and the scanner idle, so a plain byte of program
-output is released as it is: the witness the kill of a step that drops output starts from. -/
+/-- A booted session's first connection, once its attach at 80×24 is stepped, is attached, and the
+scanner idle, so a plain byte of program output is released as it is: the witness the kill of a
+step that drops output starts from. -/
 theorem attached_output_witness :
     let s :=
       (trace step (State.boot (Vt.Vt.init 1 1) [] [])
-          [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1
+          [.connected 1, .msg 1 (.attach .writable 80 24)]).1
     (∃ c ∈ s.roster, c.attached = true) ∧
       (Mediation.feed s.terminal s.scanner [0x41]).visible = [0x41] := by
   intro s
-  refine ⟨⟨_, client?_mem attached_client_witness, rfl⟩, ?_⟩
+  have attached :
+    s.client? 1 =
+      some
+        { ({ id := 1 } : Client) with
+          attached := true, mode := .writable,
+          seq := (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1.attachSeq,
+          cols := 80, rows := 24 } := by
+    change
+      (step (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
+              (.msg 1 (.attach .writable 80 24))).1.client?
+          1 =
+        _
+    simp only [step, connected_client_witness.1]
+    exact onMsg_attach_record _ _ .writable 80 24 connected_client_witness.1 rfl
+  refine ⟨⟨_, client?_mem attached, rfl⟩, ?_⟩
   have hscan : s.scanner = .ground := by
     change
       (step (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
-            (.bytes 1 (Wire.encode (.attach .writable 80 24)))).1.scan =
+            (.msg 1 (.attach .writable 80 24))).1.scan =
         .ground
-    rw [step_bytes_single connected_client_witness.1
-        (feed_encode_fresh (.attach .writable 80 24) trivial) rfl,
-      onMsg_scan]
+    simp only [step, connected_client_witness.1]
+    rw [onMsg_scan]
     rfl
   rw [hscan]
   simp [Mediation.feed, Mediation.Scan.step, Mediation.ESC]

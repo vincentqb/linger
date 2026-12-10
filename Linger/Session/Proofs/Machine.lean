@@ -1610,53 +1610,39 @@ theorem at_state (h : HearsExactly boot load step client? roster screen scanner 
   rw [reached] at k
   exact Option.some.inj k
 
-/-- At every state the machine reaches, a read of only input asks nothing but writes to the
-program's terminal. -/
+/-- At every state the machine reaches, an input message asks nothing but writes to the program's
+terminal. -/
 theorem typed_only
     (h : HearsExactly boot load step client? roster screen scanner modes mediate feed)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    {id : Nat} {chunk : List UInt8} {c : Client} (hc : client? s id = some c)
-    (typed : Hears.typed feed c chunk = true) :
-    (step s (.bytes id chunk)).2.all (·.pty?.isSome) = true := by
-  have k := (h o pre (.bytes id chunk) id chunk).2
+    (id : Nat) (bytes : List UInt8) :
+    (step s (.msg id (.input bytes))).2.all (·.pty?.isSome) = true := by
+  have k := (h o pre (.msg id (.input bytes)) id bytes).2
   rw [reached] at k
-  simp only [Option.all_some, Bool.and_eq_true, hc] at k
-  simpa [typed] using k.2
+  simp only [Option.all_some, Bool.and_eq_true] at k
+  exact k.2
 
 /-- **`step_input_exact`, which `program_hears_exactly` replaced**: at every state the machine
-reaches, a healthy read of only input from a connection that can type writes the program exactly
-that input, and asks nothing else. -/
+reaches, an input message from a connection that can type writes the program exactly that input,
+and asks nothing else. -/
 theorem input_exact
     (h : HearsExactly boot load step client? roster screen scanner modes mediate feed)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    {id : Nat} {chunk : List UInt8} {c : Client} {dec : Wire.Decoder} {inputs : List (List UInt8)}
-    (hc : client? s id = some c) (typist : c.mode = .writable)
-    (read : feed c.decoder chunk = (dec, inputs.map Wire.Msg.input))
-    (healthy : dec.errored = false) :
-    (step s (.bytes id chunk)).2 = inputs.map Effect.writePty := by
-  have typed : Hears.typed feed c chunk = true := by simp [Hears.typed, read, healthy]
-  rw [Effect.of_pty (typed_only h reached hc typed), at_state h reached]
-  simp only [Hears.owed, hc, Option.elim_some, read, healthy, Bool.false_eq_true, ↓reduceIte]
-  congr 1
-  clear read
-  induction inputs with
-  | nil => rfl
-  | cons bytes rest ih =>
-    simp only [List.map_cons, Hears.msgs, ih]
-    simp [Rights.of, typist]
+    {id : Nat} {bytes : List UInt8} {c : Client} (hc : client? s id = some c)
+    (typist : c.mode = .writable) : (step s (.msg id (.input bytes))).2 = [.writePty bytes] := by
+  rw [Effect.of_pty (typed_only h reached id bytes), at_state h reached]
+  simp [Hears.owed, hc, Hears.msgs, Rights.of, typist]
 
 /-- **`step_attach_focus`, which `program_hears_exactly` replaced**: at every state the machine
-reaches, a healthy read of one attach writes the program the focus-in report, and nothing else,
-exactly when the program asked for focus reports, the connection was not attached and asks to
-write, and no other connection can type. -/
+reaches, an attach writes the program the focus-in report, and nothing else, exactly when the
+program asked for focus reports, the connection was not attached and asks to write, and no other
+connection can type. -/
 theorem attach_focus
     (h : HearsExactly boot load step client? roster screen scanner modes mediate feed)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    {id : Nat} {chunk : List UInt8} {c : Client} {dec : Wire.Decoder} {mode : Mode}
-    {cols rows : UInt32} (hc : client? s id = some c)
-    (read : feed c.decoder chunk = (dec, [.attach mode cols rows])) (healthy : dec.errored = false)
+    {id : Nat} {c : Client} {mode : Mode} {cols rows : UInt32} (hc : client? s id = some c)
     (bytes : List UInt8) :
-    Effect.writePty bytes ∈ (step s (.bytes id chunk)).2 ↔
+    Effect.writePty bytes ∈ (step s (.msg id (.attach mode cols rows))).2 ↔
       bytes = [0x1B, 0x5B, 0x49] ∧
         (modes (screen s)).focusEvents = true ∧
         c.attached = false ∧
@@ -1664,11 +1650,11 @@ theorem attach_focus
         ∀ other ∈ roster s,
           other.id ≠ id → (other.attached && other.mode == .writable) = false := by
   rw [Effect.writePty_mem, at_state h reached, ← Hears.others_eq_false]
-  simp only [Hears.owed, hc, Option.elim_some, read, healthy, Bool.false_eq_true, ↓reduceIte,
-    Hears.msgs, Rights.of]
-  cases c.attached <;> cases mode <;> cases (modes (screen s)).focusEvents <;>
+  simp only [Hears.owed, hc, Option.elim_some, Hears.msgs, Rights.of]
+  rcases Bool.eq_false_or_eq_true c.attached with attached | attached <;> cases mode <;>
+    cases (modes (screen s)).focusEvents <;>
     cases Hears.others (roster s) id <;>
-    simp [focusIn]
+    simp [focusIn, attached]
 
 end HearsExactly
 
@@ -1838,27 +1824,27 @@ variable {V S W Plan : Type} {boot : V → List (String × String) → List (Str
   {feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg}
 
 /-- **An attach repaints, the headline `clients_see_screen` replaced, which `step_attach_repaint`
-proves of the session's machine**: at every state the machine reaches, a read that completes
-exactly one attach, from a connection not yet attached, streams it the repaint of the screen as
-the read leaves it, and only the pty's resizes and writes to the program's terminal come
-first. -/
+proves of the session's machine**: at every state the machine reaches, an attach from a
+connection not yet attached streams it the repaint of the screen as the attach leaves it, and
+only the pty's resizes and writes to the program's terminal come first. -/
 theorem attach_repaint {vfeed : V → List UInt8 → V}
     (screened : ScreenIsOutput boot load step screen scanner vfeed resize mediate)
     (h :
       ClientsSeeScreen boot load step client? roster screen scanner cols rows resize mediate finish
         start feed)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
-    {id : Nat} {chunk : List UInt8} {c : Client} {dec : Wire.Decoder} {mode : Mode} {w h' : UInt32}
-    (hc : client? s id = some c) (fresh : c.attached = false)
-    (read : feed c.decoder chunk = (dec, [.attach mode w h'])) (healthy : dec.errored = false) :
+    {id : Nat} {c : Client} {mode : Mode} {w h' : UInt32} (hc : client? s id = some c)
+    (fresh : c.attached = false) :
     ∃ pty after,
-      (step s (.bytes id chunk)).2 =
-          pty ++ Effect.replay id (start (screen (step s (.bytes id chunk)).1)) :: after ∧
+      (step s (.msg id (.attach mode w h'))).2 =
+          pty ++
+            Effect.replay id (start (screen (step s (.msg id (.attach mode w h'))).1)) :: after ∧
         ∀ eff ∈ pty,
           (∃ bytes, eff = .writePty bytes) ∨ ∃ cols rows, eff = .resizePty cols rows := by
-  obtain ⟨owed, leads, -, -, -⟩ := h o pre s reached (.bytes id chunk) id chunk
-  have first : Repaint.first feed (client? s id) chunk = true := by
-    simp [Repaint.first, hc, fresh, read, healthy]
+  obtain ⟨owed, leads, -, -, -, -⟩ :=
+    h o pre s reached (.msg id (.attach mode w h')) id (.attach mode w h') []
+  have first : Repaint.first (client? s id) (.attach mode w h') = true := by
+    simp [Repaint.first, hc, fresh]
   have led := leads first
   cases hask :
     Size.ask (roster s) c false (cols (screen s), rows (screen s)) (.attach mode w h') with
@@ -1868,20 +1854,20 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
     obtain ⟨asked, attached⟩ := Size.ask_attach fresh hask
     have attaches : (!c.attached && c'.attached) = true := by simp [fresh, attached]
     have shown :
-      (step s (.bytes id chunk)).2.filter (fun e => e.resizes || e.replays) =
+      (step s (.msg id (.attach mode w h'))).2.filter (fun e => e.resizes || e.replays) =
         next.toList.map
             (fun size : Nat × Nat =>
               Effect.resizePty (UInt32.ofNat size.1) (UInt32.ofNat size.2)) ++
           [Effect.replay id
               (start (next.elim (screen s) fun size => resize (screen s) size.1 size.2))] := by
       rw [owed]
-      simp only [Repaint.owed, hc, read, healthy, Bool.false_eq_true, ↓reduceIte, Repaint.msgs,
-        hask, attaches, List.append_nil]
+      simp only [Repaint.owed, hc, Repaint.msgs, hask, attaches, ↓reduceIte, List.append_nil]
     obtain ⟨pty, after, split, pq, ps, quiet⟩ :=
       Effect.split_repaint (r :=
         Effect.replay id (start (next.elim (screen s) fun size => resize (screen s) size.1 size.2)))
         rfl (by simp [Effect.replays]) shown
-    have sizes : (step s (.bytes id chunk)).2.filterMap Effect.ptySize = next.toList := by
+    have sizes :
+      (step s (.msg id (.attach mode w h'))).2.filterMap Effect.ptySize = next.toList := by
       have none_after : after.filter (·.resizes) = [] :=
         List.filter_eq_nil_iff.mpr fun e mem => by
           have := List.all_eq_true.mp quiet e mem
@@ -1891,9 +1877,10 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
         List.filter_cons_of_neg (by simp [Effect.resizes]), none_after, List.append_nil, ps]
       exact Size.resized asked
     have after_screen :
-      screen (step s (.bytes id chunk)).1 =
+      screen (step s (.msg id (.attach mode w h'))).1 =
         next.elim (screen s) fun size => resize (screen s) size.1 size.2 := by
-      have e := congrArg Prod.fst (ScreenIsOutput.at_state screened reached (.bytes id chunk))
+      have e :=
+        congrArg Prod.fst (ScreenIsOutput.at_state screened reached (.msg id (.attach mode w h')))
       simp only [Mediated.after, sizes] at e
       rw [e]
       cases next <;> rfl
@@ -1901,7 +1888,7 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
       ⟨pty, after, by
         rw [after_screen]; exact split, ?_⟩
     intro eff mem
-    have taken : (step s (.bytes id chunk)).2.takeWhile (!·.replays) = pty := by
+    have taken : (step s (.msg id (.attach mode w h'))).2.takeWhile (!·.replays) = pty := by
       rw [split, List.takeWhile_append_of_pos fun x hx => List.all_eq_true.mp pq x hx]
       simp [Effect.replays]
     simp only [Repaint.leads, taken] at led
@@ -1940,7 +1927,7 @@ theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Termina
           frames.flatten = (mediate (screen s) (scanner s) chunk).visible ∧
           ∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536 := by
   refine ⟨congrArg Prod.fst (ScreenIsOutput.at_state screened reached (.ptyOut chunk)), ?_⟩
-  obtain ⟨-, -, only, sent, -⟩ := h o pre s reached (.ptyOut chunk) 0 chunk
+  obtain ⟨-, -, only, sent, -, -⟩ := h o pre s reached (.ptyOut chunk) 0 .info chunk
   obtain ⟨frames, delivered, whole, fit⟩ := sent _ rfl
   have writes := HearsExactly.at_state hears reached (.ptyOut chunk)
   have leads : Effect.ptyLeads (step s (.ptyOut chunk)).2 = true := by

@@ -652,24 +652,16 @@ theorem ptyOut_leads (s : State) (chunk : List UInt8) :
     obtain ⟨_, _, rfl⟩ := broadcast_sends s _ e mem
     rfl
 
-/-- **A read of only input asks nothing but writes to the program's terminal.** -/
-theorem step_typed (s : State) {id : Nat} {chunk : List UInt8} {c : Client}
-    (hc : s.client? id = some c) (typed : Hears.typed Wire.Decoder.feed c chunk = true) :
-    (step s (.bytes id chunk)).2.all (·.pty?.isSome) = true := by
-  simp only [Hears.typed, Bool.and_eq_true, Bool.not_eq_true'] at typed
-  obtain ⟨healthy, inputs⟩ := typed
-  rw [step_bytes_read hc healthy]
-  apply feedMsgs_induct (P := fun acc => acc.2.all (·.pty?.isSome) = true)
-  · rintro ⟨st, effs⟩ c' m mem - - - prev
-    have hm := List.all_eq_true.mp inputs m mem
-    cases m with
-    | input bytes =>
-      simp only [List.all_append, prev, Bool.true_and]
-      unfold onMsg
-      dsimp only
-      split <;> rfl
-    | _ => simp at hm
-  · rfl
+/-- **An input message asks nothing but writes to the program's terminal.** -/
+theorem step_input_pty (s : State) (id : Nat) (bytes : List UInt8) :
+    (step s (.msg id (.input bytes))).2.all (·.pty?.isSome) = true := by
+  cases hc : s.client? id with
+  | none => simp [step, hc]
+  | some c =>
+    simp only [step, hc]
+    unfold onMsg
+    dsimp only
+    split <;> rfl
 
 /-- **The program hears exactly its input, its focus reports and its answers**
 (`HearsExactly`), booted or loaded from a handoff that holds its connections as a boot's trace
@@ -685,23 +677,17 @@ theorem program_hears_exactly_holds {W : Type} (load : List UInt8 → Option (St
     have held := reach_held loaded reached
     refine ⟨congrArg some (step_hears s held ev), ?_⟩
     simp only [Option.all_some, Bool.and_eq_true]
-    refine ⟨ptyOut_leads s chunk, ?_⟩
-    cases hc : s.client? id with
-    | none => rfl
-    | some c =>
-      show (!Hears.typed Wire.Decoder.feed c chunk || _) = true
-      cases ht : Hears.typed Wire.Decoder.feed c chunk
-      · rfl
-      · exact step_typed s hc ht
+    exact ⟨ptyOut_leads s chunk, step_input_pty s id chunk⟩
 
-/-- A transition that writes the program every read's bytes (`forwardsRaw`) writes a fresh
-session's program an empty read from a connection it does not know, which it is owed nothing. -/
+/-- A transition that writes the program the bytes of every input message, whoever sent it
+(`forwardsRaw`), writes a fresh session's program an empty input from a connection it does not
+know, which it is owed nothing. -/
 theorem program_hears_exactly_rejects_raw_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬HearsExactly State.boot load (forwardsRaw step) State.client? State.roster State.terminal
         State.scanner Vt.Vt.getModes Mediation.feed Wire.Decoder.feed := by
   intro h
-  have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] (.bytes 0 []) 0 []).1
+  have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] (.msg 0 (.input [])) 0 []).1
   change some [[]] = some [] at k
   exact List.cons_ne_nil _ _ (Option.some.inj k)
 
@@ -1109,45 +1095,20 @@ theorem onMsg_attach_leads {roster : List Client} {id : Nat} {v : Client} {fresh
     · cases mem
   · rfl
 
-/-- **A read whose first message attaches its connection asks nothing before its repaint but the
-pty's resize and the focus-in report**, at a state that holds its connections as a boot's trace
-does. -/
-theorem step_first_leads (s : State) (held : Held s) (id : Nat) (chunk : List UInt8)
-    (first : Repaint.first Wire.Decoder.feed (s.client? id) chunk = true) :
-    Repaint.leads (step s (.bytes id chunk)).2 = true := by
-  cases hc : s.client? id with
-  | none => simp [Repaint.first, hc] at first
-  | some
-    c =>
-    simp only [Repaint.first, hc, Option.any_some, Bool.and_eq_true, Bool.not_eq_true'] at first
-    obtain ⟨⟨fresh, healthy⟩, heads⟩ := first
-    rw [step_bytes_read hc healthy]
-    have t := step_start held hc (c.decoder.feed chunk).1
-    cases hm : (c.decoder.feed chunk).2 with
-    | nil => simp [hm] at heads
-    | cons m rest =>
-      cases m with
-      | attach mode cols
-        rows =>
-        have split :
-          feedMsgs id (.attach mode cols rows :: rest)
-              (s.setClient { c with decoder := (c.decoder.feed chunk).1 }, []) =
-            feedMsgs id rest
-              (feedMsgs id [.attach mode cols rows]
-                (s.setClient { c with decoder := (c.decoder.feed chunk).1 }, [])) :=
-          feedMsgs_append id [_] rest _
-        rw [split, feedMsgs_one id _ _ List.not_mem_nil List.not_mem_nil t.found]
-        obtain ⟨more, grows⟩ :=
-          feedMsgs_grows id rest
-            ((onMsg (s.setClient { c with decoder := (c.decoder.feed chunk).1 })
-                  { c with decoder := (c.decoder.feed chunk).1 } (.attach mode cols rows)).1,
-              [] ++
-                (onMsg (s.setClient { c with decoder := (c.decoder.feed chunk).1 })
-                    { c with decoder := (c.decoder.feed chunk).1 } (.attach mode cols rows)).2)
-        obtain ⟨leads, e, mem, he⟩ := onMsg_attach_leads t mode cols rows fresh
-        rw [grows, List.nil_append, Repaint.leads_append ⟨e, mem, he⟩]
-        exact leads
-      | _ => simp [hm] at heads
+/-- **An attach of a connection not yet attached asks nothing before its repaint but the pty's
+resize and the focus-in report**, at a state that holds its connections as a boot's trace does. -/
+theorem step_first_leads (s : State) (held : Held s) (id : Nat) (m : Msg)
+    (first : Repaint.first (s.client? id) m = true) :
+    Repaint.leads (step s (.msg id m)).2 = true := by
+  cases m with
+  | attach mode cols rows =>
+    cases hc : s.client? id with
+    | none => simp [Repaint.first, hc] at first
+    | some c =>
+      have fresh : c.attached = false := by simpa [Repaint.first, hc] using first
+      simp only [step, hc]
+      exact (onMsg_attach_leads (msg_start held hc) mode cols rows fresh).1
+  | _ => simp [Repaint.first] at first
 
 /-- **A chunk of output asks nothing but writes to the program's terminal and output frames.** -/
 theorem ptyOut_writes_frames (s : State) (chunk : List UInt8) :
@@ -1307,24 +1268,22 @@ theorem closeClient_no_output (s : State) (id : Nat) :
   repeat' split
   all_goals simp [Effect.isOutput]
 
-/-- **A read's output frames go to its own connection alone.** -/
-theorem step_read_outputs_own (s : State) (id : Nat) (chunk : List UInt8) :
-    ((step s (.bytes id chunk)).2.filter Effect.isOutput).all (Effect.only id) = true := by
-  cases hc : s.client? id with
-  | none => simp [step, hc]
-  | some c =>
-    cases hfail : (c.decoder.feed chunk).1.errored
-    · rw [step_bytes_read hc hfail]
-      apply
-        feedMsgs_induct (P := fun acc => (acc.2.filter Effect.isOutput).all (Effect.only id) = true)
-      · rintro ⟨st, effs⟩ c' m - - - found prev
-        have hid : c'.id = id := client?_id found
-        rw [List.filter_append, List.all_append, Bool.and_eq_true]
-        refine ⟨prev, frames_only fun to bytes mem => ?_⟩
-        rw [← hid]
-        exact onMsg_frames_own st c' m to bytes mem
-      · rfl
-    · rw [step_bytes_failed hc hfail, List.all_eq_true]
+/-- **A message's output frames, and those of bytes its connection's framer cannot read, go to its
+own connection alone.** -/
+theorem step_msg_outputs_own (s : State) (id : Nat) (m : Msg) :
+    ((step s (.msg id m)).2.filter Effect.isOutput).all (Effect.only id) = true ∧
+      ((step s (.malformed id)).2.filter Effect.isOutput).all (Effect.only id) = true := by
+  constructor
+  · cases hc : s.client? id with
+    | none => simp [step, hc]
+    | some c =>
+      simp only [step, hc]
+      exact
+        frames_only fun to bytes mem => (onMsg_frames_own s c m to bytes mem).trans (client?_id hc)
+  · cases hc : s.client? id with
+    | none => simp [step_malformed_none s id hc]
+    | some c =>
+      rw [step_malformed s id c hc, List.all_eq_true]
       intro e mem
       rw [List.mem_filter] at mem
       obtain ⟨mem, out⟩ := mem
@@ -1339,11 +1298,11 @@ theorem clients_see_screen_holds {W : Type} (load : List UInt8 → Option (State
     ClientsSeeScreen State.boot load step State.client? State.roster State.terminal State.scanner
       Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
       Wire.Decoder.feed := by
-  intro o pre s reached ev id chunk
+  intro o pre s reached ev id m chunk
   have held := reach_held loaded reached
   exact
-    ⟨step_repaints s held ev, step_first_leads s held id chunk, ptyOut_writes_frames s chunk,
-      step_sent s ev, step_read_outputs_own s id chunk⟩
+    ⟨step_repaints s held ev, step_first_leads s held id m, ptyOut_writes_frames s chunk,
+      step_sent s ev, (step_msg_outputs_own s id m).1, (step_msg_outputs_own s id m).2⟩
 
 /-- A transition that drops its repaints (`without Effect.replays`) answers a fresh session's
 first attach with none. -/
@@ -1358,8 +1317,8 @@ theorem clients_see_screen_rejects_blank_holds {W : Type} (load : List UInt8 →
         [.connected 1] =
       some (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 := by
     rw [reach_boot, trace_states step (without Effect.replays step) fun _ _ => rfl]
-  have owed := (h _ _ _ reached (.bytes 1 (Wire.encode (.attach .writable 80 24))) 0 []).1
-  simp only [Repaint.owed, joined, feed_encode_fresh (.attach .writable 80 24) trivial] at owed
+  have owed := (h _ _ _ reached (.msg 1 (.attach .writable 80 24)) 0 .info []).1
+  simp only [Repaint.owed, joined] at owed
   cases hask :
     Size.ask (State.roster (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1)
       { id := 1 } false
@@ -1372,8 +1331,8 @@ theorem clients_see_screen_rejects_blank_holds {W : Type} (load : List UInt8 →
   | some a =>
     obtain ⟨next, c', fresh'⟩ := a
     obtain ⟨-, attached⟩ := Size.ask_attach rfl hask
-    simp only [Bool.false_eq_true, ↓reduceIte, Repaint.msgs, hask, attached, Bool.not_false,
-      Bool.and_self, List.append_nil] at owed
+    simp only [↓reduceIte, Repaint.msgs, hask, attached, Bool.not_false, Bool.and_self,
+      List.append_nil] at owed
     have repainted := List.mem_iff_append.mpr ⟨_, [], owed⟩
     simp [without, Effect.replays] at repainted
 
@@ -1387,12 +1346,12 @@ theorem clients_see_screen_rejects_drop_holds {W : Type} (load : List UInt8 → 
   obtain ⟨⟨c, joined, attached⟩, plain⟩ := attached_output_witness
   have reached :
     reach State.boot load (without Effect.rendered step) (.boot (Vt.Vt.init 1 1) [] [])
-        [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))] =
+        [.connected 1, .msg 1 (.attach .writable 80 24)] =
       some
         (trace step (State.boot (Vt.Vt.init 1 1) [] [])
-            [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1 := by
+            [.connected 1, .msg 1 (.attach .writable 80 24)]).1 := by
     rw [reach_boot, trace_states step (without Effect.rendered step) fun _ _ => rfl]
-  obtain ⟨frames, effects, whole, -⟩ := (h _ _ _ reached (.ptyOut [0x41]) 0 []).2.2.2.1 _ rfl
+  obtain ⟨frames, effects, whole, -⟩ := (h _ _ _ reached (.ptyOut [0x41]) 0 .info []).2.2.2.1 _ rfl
   rw [plain] at whole
   obtain ⟨frame, framed⟩ : ∃ frame, frame ∈ frames := by
     cases frames with
