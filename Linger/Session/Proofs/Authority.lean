@@ -8,11 +8,11 @@ import Linger.Session.Proofs.Machine
 
 /-! # Only a writer changes the session, and the pty has the size the size rule gives it
 
-A read from a connection that cannot write asks only effects addressed to it and leaves the screen
-as it was; a read of messages this version does not know asks exactly their refusals; a
-connection's messages alone give it its rights; and every event asks the pty exactly the sizes the
-size rule owes it, read from the records the session holds and the terminal's size, at every state
-a daemon runs (`writers_only_holds`). What a writer types reaches no state and no effect but its
+A message from a connection that cannot write, and bytes from it its framer cannot read, ask only
+effects addressed to it, and the message leaves the screen as it was; a message this version does
+not know asks exactly its refusal; a connection's messages alone give it its rights; and every
+event asks the pty exactly the sizes the size rule owes it, read from the records the session holds
+and the terminal's size, at every state a daemon runs (`writers_only_holds`). What a writer types reaches no state and no effect but its
 own delivery, from every origin (`input_unrecorded_holds`).
 
 **Friend module**, as `Linger.Session.Proofs.Session` is: these statements read the session's
@@ -38,15 +38,28 @@ theorem watches_of_inert {s : State} {id : Nat} (inert : Rights.inert (s.client?
   intro c hc
   simpa [Rights.inert, hc, Rights.of, Rights.watcher] using inert
 
-/-- A read from a connection that cannot write asks only effects addressed to it and saves, and
-leaves the terminal as it was. -/
-theorem step_inert (s : State) (id : Nat) (chunk : List UInt8)
-    (inert : Rights.inert (s.client? id) = true) :
-    (step s (.bytes id chunk)).2.all (Effect.only id) = true ∧
-      (step s (.bytes id chunk)).1.terminal = s.terminal := by
-  obtain ⟨-, vt, -, effects⟩ := step_bytes_watcher s id chunk (watches_of_inert inert)
-  rw [← watcherEffect_eq_only]
-  exact ⟨effects, vt⟩
+/-- A message from a connection that cannot write asks only effects addressed to it and saves, and
+leaves the terminal as it was; so do bytes from it its framer cannot read. -/
+theorem step_inert (s : State) (id : Nat) (m : Msg) (inert : Rights.inert (s.client? id) = true) :
+    (step s (.msg id m)).2.all (Effect.only id) = true ∧
+      (step s (.msg id m)).1.terminal = s.terminal ∧
+      (step s (.malformed id)).2.all (Effect.only id) = true := by
+  have hw := watches_of_inert inert
+  rw [← watcherEffect_eq_only, step_msg]
+  obtain ⟨-, vt, -, effects⟩ := feedMsgs_watcher id [m] (s, []) hw rfl
+  refine ⟨effects, vt, ?_⟩
+  cases hc : s.client? id with
+  | none =>
+    rw [step_malformed_none s id hc]
+    rfl
+  | some c =>
+    rw [step_malformed s id c hc]
+    have hcl := closeClient_watcher s id hc (hw c hc).2
+    simp only [List.all_cons, watcherEffect, beq_self_eq_true, Bool.true_and]
+    rw [List.all_eq_true]
+    intro e he
+    rw [hcl e he]
+    rfl
 
 /-! ## A read's messages -/
 
@@ -73,54 +86,18 @@ theorem step_bytes_failed {s : State} {id : Nat} {chunk : List UInt8} {c : Clien
 
 /-! ## Messages this version does not know -/
 
-/-- A read of only messages this version does not know decodes, and each message it decodes is
-one. -/
-theorem Unknown.only_msgs {feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Msg} {c : Client}
-    {chunk : List UInt8} (h : Unknown.only feed c chunk = true) :
-    (feed c.decoder chunk).1.errored = false ∧
-      ∀ m ∈ (feed c.decoder chunk).2, ∃ t p, m = .unknown t p := by
-  simp only [Unknown.only, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true,
-    List.all_eq_true] at h
-  refine ⟨h.1, fun m mem => ?_⟩
-  have hm := h.2 m mem
+/-- A message this version does not know, from a connection the session holds, asks exactly its
+refusal, and leaves the terminal as it was. -/
+theorem step_unknown (s : State) (id : Nat) {m : Msg} {c : Client} (hc : s.client? id = some c)
+    (unknown : Unknown.is m = true) :
+    (step s (.msg id m)).2 = [Unknown.refusal id] ∧
+      (step s (.msg id m)).1.terminal = s.terminal := by
   cases m with
-  | unknown t p => exact ⟨t, p, rfl⟩
-  | _ => simp at hm
-
-/-- Messages this version does not know, from a connection the session holds, are each refused,
-and change nothing. -/
-theorem feedMsgs_unknown (id : Nat) :
-    ∀ (msgs : List Msg) (r : State) (acc : List (Effect Plan)) (c : Client),
-      r.client? id = some c →
-        Effect.close id ∉ acc →
-        Effect.exit ∉ acc →
-        (∀ m ∈ msgs, ∃ t p, m = .unknown t p) →
-        feedMsgs id msgs (r, acc) = (r, acc ++ msgs.map fun _ => Unknown.refusal id)
-  | [], r, acc, _, _, _, _, _ => by simp [feedMsgs]
-  | m :: rest, r, acc, c, hc, hclose, hexit, unknown => by
-    obtain ⟨t, p, rfl⟩ := unknown m List.mem_cons_self
+  | unknown t p =>
     have hid : c.id = id := client?_id hc
-    rw [show Msg.unknown t p :: rest = [Msg.unknown t p] ++ rest from rfl, feedMsgs_append,
-      feedMsgs_one id (Msg.unknown t p) (r, acc) hclose hexit hc, onMsg_unknown, hid,
-      feedMsgs_unknown id rest r _ c hc (by simp [hclose]) (by simp [hexit])
-        (fun m mem => unknown m (List.mem_cons_of_mem _ mem))]
-    simp [Unknown.refusal]
-
-/-- A read of only messages this version does not know, from a connection the session holds,
-asks exactly their refusals, and leaves the terminal as it was. -/
-theorem step_unknown_only (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    (hc : s.client? id = some c) (only : Unknown.only Wire.Decoder.feed c chunk = true) :
-    (step s (.bytes id chunk)).2 = Unknown.refusals Wire.Decoder.feed c id chunk ∧
-      (step s (.bytes id chunk)).1.terminal = s.terminal := by
-  obtain ⟨healthy, unknown⟩ := Unknown.only_msgs only
-  have hid : c.id = id := client?_id hc
-  have found :
-    (s.setClient { c with decoder := (c.decoder.feed chunk).1 }).client? id =
-      some { c with decoder := (c.decoder.feed chunk).1 } := by
-    rw [← hid]
-    exact client?_setClient (hid ▸ hc)
-  rw [step_bytes_read hc healthy, feedMsgs_unknown id _ _ [] _ found (by simp) (by simp) unknown]
-  exact ⟨by simp [Unknown.refusals], rfl⟩
+    simp only [step, hc, onMsg_unknown, hid]
+    constructor <;> trivial
+  | _ => simp [Unknown.is] at unknown
 
 /-! ## The size owner -/
 
@@ -1289,38 +1266,34 @@ theorem step_owed (s : State) (held : Held s) (ev : Event) :
     obtain ⟨_, _, _, _, src, -⟩ := step_resizePty_source s _ cols rows mem
     rcases src with ⟨_, h, -⟩ | h <;> cases h
 
-/-- **A read leaves the terminal the size the size rule gives it** (`Size.after`). -/
-theorem step_after (s : State) (held : Held s) (id : Nat) (chunk : List UInt8) :
-    ((step s (.bytes id chunk)).1.vt.colCount, (step s (.bytes id chunk)).1.vt.rowCount) =
+/-- **A message leaves the terminal the size the size rule gives it** (`Size.after`). -/
+theorem step_after (s : State) (held : Held s) (id : Nat) (m : Msg) :
+    ((step s (.msg id m)).1.vt.colCount, (step s (.msg id m)).1.vt.rowCount) =
       Size.after Wire.Decoder.feed s.client? s.clients (s.vt.colCount, s.vt.rowCount)
-        (.bytes id chunk) := by
+        (.msg id m) := by
   unfold Size.after
   cases hc : s.client? id with
   | none => simp [step, hc, Size.owed]
   | some c =>
     simp only [Size.owed, hc]
-    cases hfail : (c.decoder.feed chunk).1.errored
-    · simp only [Bool.false_eq_true, ↓reduceIte]
-      exact (step_read held hc hfail).2.1
-    · simp only [↓reduceIte, List.getLast?_nil, Option.getD_none]
-      rw [step_bytes_failed hc hfail]
-      simp only [closeClient_vt]
+    exact (step_msg_read held hc).2.1
 
 /-! ## The derivations -/
 
 /-- **The session keeps `writers_only`'s authority** (`WritersOnly`), booted or loaded from a
 handoff that holds its connections as a boot's trace holds them (`Held`), as `Handoff.load` asks:
-at every state it reaches, a read from a connection that cannot write asks only effects addressed
-to it and saves, a read of messages this version does not know asks exactly their refusals, and
-both leave the screen as it was; every event leaves a connection the rights its messages give it,
-and asks the pty exactly the sizes the size rule owes it; and a read leaves the terminal the size
-the rule gives it. -/
+at every state it reaches, a message from a connection that cannot write, and bytes from it its
+framer cannot read, ask only effects addressed to it and saves, a message this version does not
+know asks exactly its refusal, and both messages leave the screen as it was; every event leaves a
+connection the rights its messages give it, and asks the pty exactly the sizes the size rule owes
+it; a message leaves the terminal the size the rule gives it; and bytes a framer cannot read leave
+the screen as it was. -/
 theorem writers_only_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Held s) :
     WritersOnly State.boot load step State.client? State.roster State.terminal
       (fun s => (s.terminal.colCount, s.terminal.rowCount)) Wire.Decoder.feed := by
-  intro o pre ev id chunk
-  refine ⟨?_, ?_⟩
+  intro o pre ev id m
+  refine ⟨?_, ?_, ?_⟩
   · cases reached : reach State.boot load step o pre with
     | none => rfl
     | some s =>
@@ -1329,38 +1302,43 @@ theorem writers_only_holds {W : Type} (load : List UInt8 → Option (State × W)
       refine ⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩
       · cases hi : Rights.inert (s.client? id)
         · rfl
-        · simp only [Bool.not_true, Bool.false_or]
-          exact (step_inert s id chunk hi).1
+        · obtain ⟨msg, -, malformed⟩ := step_inert s id m hi
+          simp [msg, malformed]
       · cases hc : s.client? id with
         | none => rfl
         | some c =>
           simp only [Option.all_some]
-          cases hu : Unknown.only Wire.Decoder.feed c chunk
+          cases hu : Unknown.is m
           · rfl
           · simp only [Bool.not_true, Bool.false_or, beq_iff_eq]
-            exact (step_unknown_only s id chunk hc hu).1
+            exact (step_unknown s id hc hu).1
       · exact beq_iff_eq.mpr (step_rights s held ev id)
       · exact beq_iff_eq.mpr (step_owed s held ev)
-      · exact beq_iff_eq.mpr (step_after s held id chunk)
+      · exact beq_iff_eq.mpr (step_after s held id m)
   · rw [reach_snoc, Option.map_map]
     cases reached : reach State.boot load step o pre with
     | none => rfl
     | some s =>
       simp only [Option.map_some, Function.comp_apply]
-      cases hk :
-        (Rights.inert (s.client? id) || (s.client? id).any (Unknown.only Wire.Decoder.feed · chunk))
+      cases hk : (Rights.inert (s.client? id) || Unknown.is m)
       · rfl
       · simp only [Bool.cond_true]
         simp only [Bool.or_eq_true] at hk
         rcases hk with inert | known
-        · exact congrArg some (step_inert s id chunk inert).2
+        · exact congrArg some (step_inert s id m inert).2.1
         · cases hc : s.client? id with
-          | none =>
-            rw [hc] at known
-            cases known
-          | some c =>
-            rw [hc] at known
-            exact congrArg some (step_unknown_only s id chunk hc known).2
+          | none => simp [step, hc]
+          | some c => exact congrArg some (step_unknown s id hc known).2
+  · rw [reach_snoc, Option.map_map]
+    cases reached : reach State.boot load step o pre with
+    | none => rfl
+    | some s =>
+      simp only [Option.map_some, Function.comp_apply]
+      cases hc : s.client? id with
+      | none => simp [step_malformed_none s id hc]
+      | some c =>
+        rw [step_malformed s id c hc]
+        exact congrArg some (closeClient_vt s id)
 
 /-- A loaded session's decoders hold nothing. -/
 theorem load_whole {l : List UInt8} {s : State} {w : Handoff.World}

@@ -1120,42 +1120,12 @@ def Kill.chunk (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire
     (chunk : List UInt8) : Bool :=
   !(feed c.decoder chunk).1.errored && Kill.reached c.attached c.mode (feed c.decoder chunk).2
 
-/-- Whether a read `chunk` from the connection `c` opens with a kill the connection may send: its
-frames decode without failing, the first of its messages is a kill, and the connection is no
-watcher. -/
-@[expose]
-def Kill.first (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) (c : Client)
-    (chunk : List UInt8) : Bool :=
-  !(feed c.decoder chunk).1.errored && c.mode != .readOnly &&
-    match (feed c.decoder chunk).2 with
-    | .kill :: _ => true
-    | _ => false
-
-/-- Whether effects end with the stop of the session's processes and then the close of the
-connection `id`, and ask the stop only there. -/
-@[expose]
-def Kill.ends {Plan : Type} (id : Nat) : List (Effect Plan) → Bool
-  | [.stopProgram, .close closed] => closed == id
-  | e :: rest => !e.stops && Kill.ends id rest
-  | [] => false
-
 /-- Whether effects are exactly the stop of the session's processes and then the close of the
 connection `id`. -/
 @[expose]
 def Kill.only {Plan : Type} (id : Nat) : List (Effect Plan) → Bool
   | [.stopProgram, .close closed] => closed == id
   | _ => false
-
-/-- Whether effects heed a kill in the read `chunk` from the connection `id`, whose record is
-`client`: when the chunk kills (`Kill.chunk`), they end with the stop of the session's processes
-and the close of the connection, asking the stop once, after what the chunk's earlier messages
-asked, and they are exactly those two when the kill opens the chunk (`Kill.first`). -/
-@[expose]
-def Kill.heeded {Plan : Type} (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
-    (client : Option Client) (id : Nat) (chunk : List UInt8) (effs : List (Effect Plan)) : Bool :=
-  client.all fun c =>
-    !Kill.chunk feed c chunk ||
-      (Kill.ends id effs && (!Kill.first feed c chunk || Kill.only id effs))
 
 /-- Whether an event is a writer's kill: a read from a connection, which `client?` finds, that
 kills the session (`Kill.chunk`), its frames decoded and its messages read in order as
@@ -1263,28 +1233,16 @@ def Rights.after (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wi
   | .closed i => if i == id then none else (client? id).map Rights.of
   | _ => (client? id).map Rights.of
 
-/-- Whether a read `chunk` from the connection `c` holds only messages this version does not know:
-its frames decode, through `feed` from the connection's decoder, without failing, and every
-message it decodes, if any, is `unknown`. -/
+/-- Whether a message is one this version does not know: an `unknown`. -/
 @[expose]
-def Unknown.only (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) (c : Client)
-    (chunk : List UInt8) : Bool :=
-  !(feed c.decoder chunk).1.errored &&
-    (feed c.decoder chunk).2.all fun
-      | .unknown _ _ => true
-      | _ => false
+def Unknown.is : Wire.Msg → Bool
+  | .unknown _ _ => true
+  | _ => false
 
 /-- The refusal of a message this version does not know, to the connection `id` that sent it. -/
 @[expose]
 def Unknown.refusal {Plan : Type} (id : Nat) : Effect Plan :=
   .send id (.err "unknown message".toUTF8.toList)
-
-/-- The refusals a read `chunk` from the connection `c`, whose identifier is `id`, is owed: one for
-each message it decodes, through `feed` from the connection's decoder, in order. -/
-@[expose]
-def Unknown.refusals {Plan : Type} (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
-    (c : Client) (id : Nat) (chunk : List UInt8) : List (Effect Plan) :=
-  (feed c.decoder chunk).2.map fun _ => Unknown.refusal id
 
 /-- Whether a connection's record sizes the session: attached, writable, and with a terminal that
 has a size. A watcher never does, nor does a terminal with no size yet. -/
@@ -1539,16 +1497,15 @@ def closesFirst {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (
     S × List (Effect Plan) :=
   ((step s ev).1, (step s ev).2.filter Effect.closes ++ (step s ev).2.filter (!Effect.closes ·))
 
-/-- A wrong transition: `step`, which at a read that asks the stop of the session's processes asks
-the daemon's exit in its place, as a daemon that took a client's kill for its own end would: it
-leaves the program running. The headline that only an ending or a writer's kill asks the stop,
+/-- A wrong transition: `step`, which at a message that asks the stop of the session's processes
+asks the daemon's exit in its place, as a daemon that took a client's kill for its own end would:
+it leaves the program running. The headline that only an ending or a writer's kill asks the stop,
 which a kill heeds, is shown to reject it. -/
 @[expose]
 def killExits {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
     Event → S × List (Effect Plan)
-  | .bytes id chunk =>
-    ((step s (.bytes id chunk)).1,
-      (step s (.bytes id chunk)).2.map fun e => if e.stops then .exit else e)
+  | .msg id m =>
+    ((step s (.msg id m)).1, (step s (.msg id m)).2.map fun e => if e.stops then .exit else e)
   | ev => step s ev
 
 /-- A wrong transition: `step`, which also stops the session's processes when a connection
@@ -1579,29 +1536,28 @@ def outputNotifies {S F : Type} (step : S → Event → S × List F) (s : S) : E
       (step s (.ptyOut chunk)).2 ++ (step (step s (.ptyOut chunk)).1 (.notified chunk)).2)
   | ev => step s ev
 
-/-- A wrong transition: `step`, after which a read's bytes reach the terminal as the program's
-output does, as a checkpoint that appended the last input would keep them. The headlines that
-input is never recorded and that a connection that cannot write leaves the screen as it was are
-shown to reject it. -/
+/-- A wrong transition: `step`, after which the bytes an `input` message carries, and a read's
+bytes, reach the terminal as the program's output does, as a checkpoint that appended the last
+input would keep them. The headlines that input is never recorded and that a connection that
+cannot write leaves the screen as it was are shown to reject it. -/
 @[expose]
 def keepsInput {S F : Type} (step : S → Event → S × List F) (s : S) : Event → S × List F
   | .bytes id chunk =>
     ((step (step s (.bytes id chunk)).1 (.ptyOut chunk)).1, (step s (.bytes id chunk)).2)
+  | .msg id (.input bytes) =>
+    ((step (step s (.msg id (.input bytes))).1 (.ptyOut bytes)).1,
+      (step s (.msg id (.input bytes))).2)
   | ev => step s ev
 
-/-- A wrong transition: `step`, which also resizes the pty at each resize a read holds, decoding
-the read itself through `feed` from a fresh decoder, whoever sent it, as a daemon that let a
-watcher size the session would. The headline that a connection that cannot write asks only
-effects addressed to it is shown to reject it. -/
+/-- A wrong transition: `step`, which also resizes the pty at each resize message, whoever sent
+it, as a daemon that let a watcher size the session would. The headline that a connection that
+cannot write asks only effects addressed to it is shown to reject it. -/
 @[expose]
-def watcherSizes {S Plan : Type} (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
-    (step : S → Event → S × List (Effect Plan)) (s : S) : Event → S × List (Effect Plan)
-  | .bytes id chunk =>
-    ((step s (.bytes id chunk)).1,
-      (step s (.bytes id chunk)).2 ++
-        (feed {} chunk).2.filterMap fun
-          | .resize cols rows => some (.resizePty cols rows)
-          | _ => none)
+def watcherSizes {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .msg id (.resize cols rows) =>
+    ((step s (.msg id (.resize cols rows))).1,
+      (step s (.msg id (.resize cols rows))).2 ++ [.resizePty cols rows])
   | ev => step s ev
 
 /-- A wrong lookup: `client?`, which reads each record whose terminal has no size as a watcher's,
@@ -3366,9 +3322,10 @@ it. -/
 def forgetsProgress {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.forgetsProgress M.step }
 
-/-- A wrong machine: `M`, after which a read's bytes reach the terminal as the program's output
-does (`Session.keepsInput`). The headlines that input is never recorded and that a connection
-that cannot write leaves the screen as it was reject it. -/
+/-- A wrong machine: `M`, after which the bytes an `input` message carries, and a read's bytes,
+reach the terminal as the program's output does (`Session.keepsInput`). The headlines that input
+is never recorded and that a connection that cannot write leaves the screen as it was reject
+it. -/
 @[expose]
 def keepsInput {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.keepsInput M.step }
@@ -3393,7 +3350,7 @@ def tellsAlways {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
 def closesFirst {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.closesFirst M.step }
 
-/-- A wrong machine: `M`, which at a read that asks the stop asks the daemon's exit in its place
+/-- A wrong machine: `M`, which at a message that asks the stop asks the daemon's exit in its place
 (`Session.killExits`). The headline that a session stops exactly as asked rejects it. -/
 @[expose]
 def killExits {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
@@ -3411,12 +3368,12 @@ def stopsOnClose {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
 def exitsOnClose {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.exitsOnClose M.step }
 
-/-- A wrong machine: `M`, which also resizes the pty at each resize a read holds, decoding the
-read itself through `feed`, whoever sent it (`Session.watcherSizes`). The headline that a
-connection that cannot write asks only effects addressed to it rejects it. -/
+/-- A wrong machine: `M`, which also resizes the pty at each resize message, whoever sent it
+(`Session.watcherSizes`). The headline that a connection that cannot write asks only effects
+addressed to it rejects it. -/
 @[expose]
-def watcherSizes {V Plan : Type} (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
-    (M : Machine V Plan) : Machine V Plan := { M with step := Session.watcherSizes feed M.step }
+def watcherSizes {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.watcherSizes M.step }
 
 /-- A wrong machine: `M`, whose state a client's bytes, an attach among them, then rewrite into a
 boot from its terminal with the fields the process `P` gives a session that `"attach"` started

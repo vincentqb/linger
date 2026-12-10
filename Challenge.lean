@@ -310,52 +310,51 @@ theorem fields_from_owners_rejects_any_output :
                     reportedEcho setEcho received := by
   sorry
 
-theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat)
-    (chunk : List UInt8) :
+theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg) :
     (Session.impl.reach o pre).all
           (fun s =>
             (!Rights.inert (Session.impl.client? s id) ||
-                (Session.impl.step s (.bytes id chunk)).2.all (Effect.only id)) &&
+                (Session.impl.step s (.msg id m)).2.all (Effect.only id) &&
+                  (Session.impl.step s (.malformed id)).2.all (Effect.only id)) &&
               (Session.impl.client? s id).all
-                (fun c =>
-                  !Unknown.only Session.wire.feed c chunk ||
-                    (Session.impl.step s (.bytes id chunk)).2 ==
-                      Unknown.refusals Session.wire.feed c id chunk) &&
+                (fun _ =>
+                  !Unknown.is m || (Session.impl.step s (.msg id m)).2 == [Unknown.refusal id]) &&
               (Session.impl.client? (Session.impl.step s ev).1 id).map Rights.of ==
                 Rights.after Session.wire.feed (Session.impl.client? s)
                   (Session.impl.roster s).length ev id &&
               (Session.impl.step s ev).2.filterMap Effect.ptySize ==
                 Size.owed Session.wire.feed (Session.impl.client? s) (Session.impl.roster s)
                   ((Session.impl.screen s).colCount, (Session.impl.screen s).rowCount) ev &&
-              ((Session.impl.screen (Session.impl.step s (.bytes id chunk)).1).colCount,
-                  (Session.impl.screen (Session.impl.step s (.bytes id chunk)).1).rowCount) ==
+              ((Session.impl.screen (Session.impl.step s (.msg id m)).1).colCount,
+                  (Session.impl.screen (Session.impl.step s (.msg id m)).1).rowCount) ==
                 Size.after Session.wire.feed (Session.impl.client? s) (Session.impl.roster s)
                   ((Session.impl.screen s).colCount, (Session.impl.screen s).rowCount)
-                  (.bytes id chunk)) =
+                  (.msg id m)) =
         true ∧
-      (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.screen =
+      (Session.impl.reach o (pre ++ [.msg id m])).map Session.impl.screen =
         (Session.impl.reach o pre).map
           (fun s =>
-            bif
-                Rights.inert (Session.impl.client? s id) ||
-                  (Session.impl.client? s id).any (Unknown.only Session.wire.feed · chunk) then
-              Session.impl.screen s
-            else Session.impl.screen (Session.impl.step s (.bytes id chunk)).1) := by
+            bif Rights.inert (Session.impl.client? s id) || Unknown.is m then Session.impl.screen s
+            else Session.impl.screen (Session.impl.step s (.msg id m)).1) ∧
+      (Session.impl.reach o (pre ++ [.malformed id])).map Session.impl.screen =
+        (Session.impl.reach o pre).map Session.impl.screen := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_kept :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
         ((Session.Machine.keepsInput Session.impl).reach o pre).all
               (fun s =>
                 (!Rights.inert ((Session.Machine.keepsInput Session.impl).client? s id) ||
-                    ((Session.Machine.keepsInput Session.impl).step s (.bytes id chunk)).2.all
-                      (Effect.only id)) &&
+                    ((Session.Machine.keepsInput Session.impl).step s (.msg id m)).2.all
+                        (Effect.only id) &&
+                      ((Session.Machine.keepsInput Session.impl).step s (.malformed id)).2.all
+                        (Effect.only id)) &&
                   ((Session.Machine.keepsInput Session.impl).client? s id).all
-                    (fun c =>
-                      !Unknown.only Session.wire.feed c chunk ||
-                        ((Session.Machine.keepsInput Session.impl).step s (.bytes id chunk)).2 ==
-                          Unknown.refusals Session.wire.feed c id chunk) &&
+                    (fun _ =>
+                      !Unknown.is m ||
+                        ((Session.Machine.keepsInput Session.impl).step s (.msg id m)).2 ==
+                          [Unknown.refusal id]) &&
                   ((Session.Machine.keepsInput Session.impl).client?
                           ((Session.Machine.keepsInput Session.impl).step s ev).1 id).map
                       Rights.of ==
@@ -372,119 +371,111 @@ theorem writers_only_rejects_kept :
                       ev &&
                   (((Session.Machine.keepsInput Session.impl).screen
                           ((Session.Machine.keepsInput Session.impl).step s
-                              (.bytes id chunk)).1).colCount,
+                              (.msg id m)).1).colCount,
                       ((Session.Machine.keepsInput Session.impl).screen
                           ((Session.Machine.keepsInput Session.impl).step s
-                              (.bytes id chunk)).1).rowCount) ==
+                              (.msg id m)).1).rowCount) ==
                     Size.after Session.wire.feed
                       ((Session.Machine.keepsInput Session.impl).client? s)
                       ((Session.Machine.keepsInput Session.impl).roster s)
                       (((Session.Machine.keepsInput Session.impl).screen s).colCount,
                         ((Session.Machine.keepsInput Session.impl).screen s).rowCount)
-                      (.bytes id chunk)) =
+                      (.msg id m)) =
             true ∧
-          ((Session.Machine.keepsInput Session.impl).reach o (pre ++ [.bytes id chunk])).map
+          ((Session.Machine.keepsInput Session.impl).reach o (pre ++ [.msg id m])).map
               (Session.Machine.keepsInput Session.impl).screen =
             ((Session.Machine.keepsInput Session.impl).reach o pre).map
               (fun s =>
                 bif
                     Rights.inert ((Session.Machine.keepsInput Session.impl).client? s id) ||
-                      ((Session.Machine.keepsInput Session.impl).client? s id).any
-                        (Unknown.only Session.wire.feed · chunk) then
+                      Unknown.is m then
                   (Session.Machine.keepsInput Session.impl).screen s
                 else
                   (Session.Machine.keepsInput Session.impl).screen
-                    ((Session.Machine.keepsInput Session.impl).step s (.bytes id chunk)).1) := by
+                    ((Session.Machine.keepsInput Session.impl).step s (.msg id m)).1) ∧
+          ((Session.Machine.keepsInput Session.impl).reach o (pre ++ [.malformed id])).map
+              (Session.Machine.keepsInput Session.impl).screen =
+            ((Session.Machine.keepsInput Session.impl).reach o pre).map
+              (Session.Machine.keepsInput Session.impl).screen := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_watched :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
-        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).reach o pre).all
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
+        ((Session.Machine.watcherSizes Session.impl).reach o pre).all
               (fun s =>
-                (!Rights.inert
-                        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s
-                          id) ||
-                    ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
-                          (.bytes id chunk)).2.all
-                      (Effect.only id)) &&
-                  ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s id).all
-                    (fun c =>
-                      !Unknown.only Session.wire.feed c chunk ||
-                        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
-                              (.bytes id chunk)).2 ==
-                          Unknown.refusals Session.wire.feed c id chunk) &&
-                  ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client?
-                          ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
-                              ev).1
-                          id).map
+                (!Rights.inert ((Session.Machine.watcherSizes Session.impl).client? s id) ||
+                    ((Session.Machine.watcherSizes Session.impl).step s (.msg id m)).2.all
+                        (Effect.only id) &&
+                      ((Session.Machine.watcherSizes Session.impl).step s (.malformed id)).2.all
+                        (Effect.only id)) &&
+                  ((Session.Machine.watcherSizes Session.impl).client? s id).all
+                    (fun _ =>
+                      !Unknown.is m ||
+                        ((Session.Machine.watcherSizes Session.impl).step s (.msg id m)).2 ==
+                          [Unknown.refusal id]) &&
+                  ((Session.Machine.watcherSizes Session.impl).client?
+                          ((Session.Machine.watcherSizes Session.impl).step s ev).1 id).map
                       Rights.of ==
                     Rights.after Session.wire.feed
-                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s)
-                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).roster
-                          s).length
-                      ev id &&
-                  ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
-                          ev).2.filterMap
+                      ((Session.Machine.watcherSizes Session.impl).client? s)
+                      ((Session.Machine.watcherSizes Session.impl).roster s).length ev id &&
+                  ((Session.Machine.watcherSizes Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
                     Size.owed Session.wire.feed
-                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s)
-                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).roster s)
-                      (((Session.Machine.watcherSizes Session.wire.feed Session.impl).screen
-                            s).colCount,
-                        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).screen
-                            s).rowCount)
+                      ((Session.Machine.watcherSizes Session.impl).client? s)
+                      ((Session.Machine.watcherSizes Session.impl).roster s)
+                      (((Session.Machine.watcherSizes Session.impl).screen s).colCount,
+                        ((Session.Machine.watcherSizes Session.impl).screen s).rowCount)
                       ev &&
-                  (((Session.Machine.watcherSizes Session.wire.feed Session.impl).screen
-                          ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
-                              (.bytes id chunk)).1).colCount,
-                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).screen
-                          ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
-                              (.bytes id chunk)).1).rowCount) ==
+                  (((Session.Machine.watcherSizes Session.impl).screen
+                          ((Session.Machine.watcherSizes Session.impl).step s
+                              (.msg id m)).1).colCount,
+                      ((Session.Machine.watcherSizes Session.impl).screen
+                          ((Session.Machine.watcherSizes Session.impl).step s
+                              (.msg id m)).1).rowCount) ==
                     Size.after Session.wire.feed
-                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s)
-                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).roster s)
-                      (((Session.Machine.watcherSizes Session.wire.feed Session.impl).screen
-                            s).colCount,
-                        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).screen
-                            s).rowCount)
-                      (.bytes id chunk)) =
+                      ((Session.Machine.watcherSizes Session.impl).client? s)
+                      ((Session.Machine.watcherSizes Session.impl).roster s)
+                      (((Session.Machine.watcherSizes Session.impl).screen s).colCount,
+                        ((Session.Machine.watcherSizes Session.impl).screen s).rowCount)
+                      (.msg id m)) =
             true ∧
-          ((Session.Machine.watcherSizes Session.wire.feed Session.impl).reach o
-                  (pre ++ [.bytes id chunk])).map
-              (Session.Machine.watcherSizes Session.wire.feed Session.impl).screen =
-            ((Session.Machine.watcherSizes Session.wire.feed Session.impl).reach o pre).map
+          ((Session.Machine.watcherSizes Session.impl).reach o (pre ++ [.msg id m])).map
+              (Session.Machine.watcherSizes Session.impl).screen =
+            ((Session.Machine.watcherSizes Session.impl).reach o pre).map
               (fun s =>
                 bif
-                    Rights.inert
-                        ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s
-                          id) ||
-                      ((Session.Machine.watcherSizes Session.wire.feed Session.impl).client? s
-                            id).any
-                        (Unknown.only Session.wire.feed · chunk) then
-                  (Session.Machine.watcherSizes Session.wire.feed Session.impl).screen s
+                    Rights.inert ((Session.Machine.watcherSizes Session.impl).client? s id) ||
+                      Unknown.is m then
+                  (Session.Machine.watcherSizes Session.impl).screen s
                 else
-                  (Session.Machine.watcherSizes Session.wire.feed Session.impl).screen
-                    ((Session.Machine.watcherSizes Session.wire.feed Session.impl).step s
-                        (.bytes id chunk)).1) := by
+                  (Session.Machine.watcherSizes Session.impl).screen
+                    ((Session.Machine.watcherSizes Session.impl).step s (.msg id m)).1) ∧
+          ((Session.Machine.watcherSizes Session.impl).reach o (pre ++ [.malformed id])).map
+              (Session.Machine.watcherSizes Session.impl).screen =
+            ((Session.Machine.watcherSizes Session.impl).reach o pre).map
+              (Session.Machine.watcherSizes Session.impl).screen := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_unsized :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
         ((Session.Machine.without Effect.resizes Session.impl).reach o pre).all
               (fun s =>
                 (!Rights.inert
                         ((Session.Machine.without Effect.resizes Session.impl).client? s id) ||
-                    ((Session.Machine.without Effect.resizes Session.impl).step s
-                          (.bytes id chunk)).2.all
-                      (Effect.only id)) &&
+                    ((Session.Machine.without Effect.resizes Session.impl).step s (.msg id m)).2.all
+                        (Effect.only id) &&
+                      ((Session.Machine.without Effect.resizes Session.impl).step s
+                            (.malformed id)).2.all
+                        (Effect.only id)) &&
                   ((Session.Machine.without Effect.resizes Session.impl).client? s id).all
-                    (fun c =>
-                      !Unknown.only Session.wire.feed c chunk ||
+                    (fun _ =>
+                      !Unknown.is m ||
                         ((Session.Machine.without Effect.resizes Session.impl).step s
-                              (.bytes id chunk)).2 ==
-                          Unknown.refusals Session.wire.feed c id chunk) &&
+                              (.msg id m)).2 ==
+                          [Unknown.refusal id]) &&
                   ((Session.Machine.without Effect.resizes Session.impl).client?
                           ((Session.Machine.without Effect.resizes Session.impl).step s ev).1
                           id).map
@@ -503,48 +494,51 @@ theorem writers_only_rejects_unsized :
                       ev &&
                   (((Session.Machine.without Effect.resizes Session.impl).screen
                           ((Session.Machine.without Effect.resizes Session.impl).step s
-                              (.bytes id chunk)).1).colCount,
+                              (.msg id m)).1).colCount,
                       ((Session.Machine.without Effect.resizes Session.impl).screen
                           ((Session.Machine.without Effect.resizes Session.impl).step s
-                              (.bytes id chunk)).1).rowCount) ==
+                              (.msg id m)).1).rowCount) ==
                     Size.after Session.wire.feed
                       ((Session.Machine.without Effect.resizes Session.impl).client? s)
                       ((Session.Machine.without Effect.resizes Session.impl).roster s)
                       (((Session.Machine.without Effect.resizes Session.impl).screen s).colCount,
                         ((Session.Machine.without Effect.resizes Session.impl).screen s).rowCount)
-                      (.bytes id chunk)) =
+                      (.msg id m)) =
             true ∧
-          ((Session.Machine.without Effect.resizes Session.impl).reach o
-                  (pre ++ [.bytes id chunk])).map
+          ((Session.Machine.without Effect.resizes Session.impl).reach o (pre ++ [.msg id m])).map
               (Session.Machine.without Effect.resizes Session.impl).screen =
             ((Session.Machine.without Effect.resizes Session.impl).reach o pre).map
               (fun s =>
                 bif
                     Rights.inert
                         ((Session.Machine.without Effect.resizes Session.impl).client? s id) ||
-                      ((Session.Machine.without Effect.resizes Session.impl).client? s id).any
-                        (Unknown.only Session.wire.feed · chunk) then
+                      Unknown.is m then
                   (Session.Machine.without Effect.resizes Session.impl).screen s
                 else
                   (Session.Machine.without Effect.resizes Session.impl).screen
-                    ((Session.Machine.without Effect.resizes Session.impl).step s
-                        (.bytes id chunk)).1) := by
+                    ((Session.Machine.without Effect.resizes Session.impl).step s (.msg id m)).1) ∧
+          ((Session.Machine.without Effect.resizes Session.impl).reach o
+                  (pre ++ [.malformed id])).map
+              (Session.Machine.without Effect.resizes Session.impl).screen =
+            ((Session.Machine.without Effect.resizes Session.impl).reach o pre).map
+              (Session.Machine.without Effect.resizes Session.impl).screen := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_moded :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
         ((Session.Machine.watchesUnsized Session.impl).reach o pre).all
               (fun s =>
                 (!Rights.inert ((Session.Machine.watchesUnsized Session.impl).client? s id) ||
-                    ((Session.Machine.watchesUnsized Session.impl).step s (.bytes id chunk)).2.all
-                      (Effect.only id)) &&
+                    ((Session.Machine.watchesUnsized Session.impl).step s (.msg id m)).2.all
+                        (Effect.only id) &&
+                      ((Session.Machine.watchesUnsized Session.impl).step s (.malformed id)).2.all
+                        (Effect.only id)) &&
                   ((Session.Machine.watchesUnsized Session.impl).client? s id).all
-                    (fun c =>
-                      !Unknown.only Session.wire.feed c chunk ||
-                        ((Session.Machine.watchesUnsized Session.impl).step s
-                              (.bytes id chunk)).2 ==
-                          Unknown.refusals Session.wire.feed c id chunk) &&
+                    (fun _ =>
+                      !Unknown.is m ||
+                        ((Session.Machine.watchesUnsized Session.impl).step s (.msg id m)).2 ==
+                          [Unknown.refusal id]) &&
                   ((Session.Machine.watchesUnsized Session.impl).client?
                           ((Session.Machine.watchesUnsized Session.impl).step s ev).1 id).map
                       Rights.of ==
@@ -561,48 +555,52 @@ theorem writers_only_rejects_moded :
                       ev &&
                   (((Session.Machine.watchesUnsized Session.impl).screen
                           ((Session.Machine.watchesUnsized Session.impl).step s
-                              (.bytes id chunk)).1).colCount,
+                              (.msg id m)).1).colCount,
                       ((Session.Machine.watchesUnsized Session.impl).screen
                           ((Session.Machine.watchesUnsized Session.impl).step s
-                              (.bytes id chunk)).1).rowCount) ==
+                              (.msg id m)).1).rowCount) ==
                     Size.after Session.wire.feed
                       ((Session.Machine.watchesUnsized Session.impl).client? s)
                       ((Session.Machine.watchesUnsized Session.impl).roster s)
                       (((Session.Machine.watchesUnsized Session.impl).screen s).colCount,
                         ((Session.Machine.watchesUnsized Session.impl).screen s).rowCount)
-                      (.bytes id chunk)) =
+                      (.msg id m)) =
             true ∧
-          ((Session.Machine.watchesUnsized Session.impl).reach o (pre ++ [.bytes id chunk])).map
+          ((Session.Machine.watchesUnsized Session.impl).reach o (pre ++ [.msg id m])).map
               (Session.Machine.watchesUnsized Session.impl).screen =
             ((Session.Machine.watchesUnsized Session.impl).reach o pre).map
               (fun s =>
                 bif
                     Rights.inert ((Session.Machine.watchesUnsized Session.impl).client? s id) ||
-                      ((Session.Machine.watchesUnsized Session.impl).client? s id).any
-                        (Unknown.only Session.wire.feed · chunk) then
+                      Unknown.is m then
                   (Session.Machine.watchesUnsized Session.impl).screen s
                 else
                   (Session.Machine.watchesUnsized Session.impl).screen
-                    ((Session.Machine.watchesUnsized Session.impl).step s
-                        (.bytes id chunk)).1) := by
+                    ((Session.Machine.watchesUnsized Session.impl).step s (.msg id m)).1) ∧
+          ((Session.Machine.watchesUnsized Session.impl).reach o (pre ++ [.malformed id])).map
+              (Session.Machine.watchesUnsized Session.impl).screen =
+            ((Session.Machine.watchesUnsized Session.impl).reach o pre).map
+              (Session.Machine.watchesUnsized Session.impl).screen := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_silent :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
         ((Session.Machine.without Effect.refuses Session.impl).reach o pre).all
               (fun s =>
                 (!Rights.inert
                         ((Session.Machine.without Effect.refuses Session.impl).client? s id) ||
-                    ((Session.Machine.without Effect.refuses Session.impl).step s
-                          (.bytes id chunk)).2.all
-                      (Effect.only id)) &&
+                    ((Session.Machine.without Effect.refuses Session.impl).step s (.msg id m)).2.all
+                        (Effect.only id) &&
+                      ((Session.Machine.without Effect.refuses Session.impl).step s
+                            (.malformed id)).2.all
+                        (Effect.only id)) &&
                   ((Session.Machine.without Effect.refuses Session.impl).client? s id).all
-                    (fun c =>
-                      !Unknown.only Session.wire.feed c chunk ||
+                    (fun _ =>
+                      !Unknown.is m ||
                         ((Session.Machine.without Effect.refuses Session.impl).step s
-                              (.bytes id chunk)).2 ==
-                          Unknown.refusals Session.wire.feed c id chunk) &&
+                              (.msg id m)).2 ==
+                          [Unknown.refusal id]) &&
                   ((Session.Machine.without Effect.refuses Session.impl).client?
                           ((Session.Machine.without Effect.refuses Session.impl).step s ev).1
                           id).map
@@ -621,32 +619,34 @@ theorem writers_only_rejects_silent :
                       ev &&
                   (((Session.Machine.without Effect.refuses Session.impl).screen
                           ((Session.Machine.without Effect.refuses Session.impl).step s
-                              (.bytes id chunk)).1).colCount,
+                              (.msg id m)).1).colCount,
                       ((Session.Machine.without Effect.refuses Session.impl).screen
                           ((Session.Machine.without Effect.refuses Session.impl).step s
-                              (.bytes id chunk)).1).rowCount) ==
+                              (.msg id m)).1).rowCount) ==
                     Size.after Session.wire.feed
                       ((Session.Machine.without Effect.refuses Session.impl).client? s)
                       ((Session.Machine.without Effect.refuses Session.impl).roster s)
                       (((Session.Machine.without Effect.refuses Session.impl).screen s).colCount,
                         ((Session.Machine.without Effect.refuses Session.impl).screen s).rowCount)
-                      (.bytes id chunk)) =
+                      (.msg id m)) =
             true ∧
-          ((Session.Machine.without Effect.refuses Session.impl).reach o
-                  (pre ++ [.bytes id chunk])).map
+          ((Session.Machine.without Effect.refuses Session.impl).reach o (pre ++ [.msg id m])).map
               (Session.Machine.without Effect.refuses Session.impl).screen =
             ((Session.Machine.without Effect.refuses Session.impl).reach o pre).map
               (fun s =>
                 bif
                     Rights.inert
                         ((Session.Machine.without Effect.refuses Session.impl).client? s id) ||
-                      ((Session.Machine.without Effect.refuses Session.impl).client? s id).any
-                        (Unknown.only Session.wire.feed · chunk) then
+                      Unknown.is m then
                   (Session.Machine.without Effect.refuses Session.impl).screen s
                 else
                   (Session.Machine.without Effect.refuses Session.impl).screen
-                    ((Session.Machine.without Effect.refuses Session.impl).step s
-                        (.bytes id chunk)).1) := by
+                    ((Session.Machine.without Effect.refuses Session.impl).step s (.msg id m)).1) ∧
+          ((Session.Machine.without Effect.refuses Session.impl).reach o
+                  (pre ++ [.malformed id])).map
+              (Session.Machine.without Effect.refuses Session.impl).screen =
+            ((Session.Machine.without Effect.refuses Session.impl).reach o pre).map
+              (Session.Machine.without Effect.refuses Session.impl).screen := by
   sorry
 
 theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event)
@@ -1553,10 +1553,10 @@ theorem ending_protocol_rejects_unvalidated :
                   true)) := by
   sorry
 
-theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat)
-    (chunk : List UInt8) (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone)
-    (member reaches : Nat → Nat → Bool) (group : Os.Signal.Group member reaches) (program : Nat)
-    (alive : List Nat) (members : alive.all (member program) = true) :
+theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+    (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone) (member reaches : Nat → Nat → Bool)
+    (group : Os.Signal.Group member reaches) (program : Nat) (alive : List Nat)
+    (members : alive.all (member program) = true) :
     (Session.impl.reach o pre).all
           (fun s =>
             !((Session.impl.step s ev).2.any Effect.stops) ||
@@ -1571,15 +1571,15 @@ theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : N
         true ∧
       (Session.impl.reach o pre).all
           (fun s =>
-            Kill.heeded Session.wire.feed (Session.impl.client? s id) id chunk
-              (Session.impl.step s (.bytes id chunk)).2) =
+            !(Event.msg id m).kills Session.wire.feed (Session.impl.client? s) ||
+              Kill.only id (Session.impl.step s (.msg id m)).2) =
         true ∧
-      (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.screen =
+      (Session.impl.reach o (pre ++ [.msg id m])).map Session.impl.screen =
         (Session.impl.reach o pre).map
           (fun s =>
-            bif (Session.impl.client? s id).any (Kill.first Session.wire.feed · chunk) then
+            bif (Event.msg id m).kills Session.wire.feed (Session.impl.client? s) then
               Session.impl.screen s
-            else Session.impl.screen (Session.impl.step s (.bytes id chunk)).1) ∧
+            else Session.impl.screen (Session.impl.step s (.msg id m)).1) ∧
       (Session.impl.reach o pre).all
           (fun s => (Session.impl.step s (.closed id)).2.all Effect.closeOnly) =
         true ∧
@@ -1592,7 +1592,7 @@ theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : N
 
 @[kills stops_exactly]
 theorem stops_exactly_rejects_exits :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
         (gone : UInt32 → Nat → Nat → Bool),
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
@@ -1621,23 +1621,22 @@ theorem stops_exactly_rejects_exits :
                       true ∧
                     ((Session.Machine.killExits Session.impl).reach o pre).all
                         (fun s =>
-                          Kill.heeded Session.wire.feed
-                            ((Session.Machine.killExits Session.impl).client? s id) id chunk
-                            ((Session.Machine.killExits Session.impl).step s (.bytes id chunk)).2) =
+                          !(Event.msg id m).kills Session.wire.feed
+                                ((Session.Machine.killExits Session.impl).client? s) ||
+                            Kill.only id
+                              ((Session.Machine.killExits Session.impl).step s (.msg id m)).2) =
                       true ∧
-                    ((Session.Machine.killExits Session.impl).reach o
-                            (pre ++ [.bytes id chunk])).map
+                    ((Session.Machine.killExits Session.impl).reach o (pre ++ [.msg id m])).map
                         (Session.Machine.killExits Session.impl).screen =
                       ((Session.Machine.killExits Session.impl).reach o pre).map
                         (fun s =>
                           bif
-                              ((Session.Machine.killExits Session.impl).client? s id).any
-                                (Kill.first Session.wire.feed · chunk) then
+                              (Event.msg id m).kills Session.wire.feed
+                                ((Session.Machine.killExits Session.impl).client? s) then
                             (Session.Machine.killExits Session.impl).screen s
                           else
                             (Session.Machine.killExits Session.impl).screen
-                              ((Session.Machine.killExits Session.impl).step s
-                                  (.bytes id chunk)).1) ∧
+                              ((Session.Machine.killExits Session.impl).step s (.msg id m)).1) ∧
                     ((Session.Machine.killExits Session.impl).reach o pre).all
                         (fun s =>
                           ((Session.Machine.killExits Session.impl).step s (.closed id)).2.all
@@ -1655,7 +1654,7 @@ theorem stops_exactly_rejects_exits :
 
 @[kills stops_exactly]
 theorem stops_exactly_rejects_closed :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
         (gone : UInt32 → Nat → Nat → Bool),
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
@@ -1684,24 +1683,22 @@ theorem stops_exactly_rejects_closed :
                       true ∧
                     ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
                         (fun s =>
-                          Kill.heeded Session.wire.feed
-                            ((Session.Machine.stopsOnClose Session.impl).client? s id) id chunk
-                            ((Session.Machine.stopsOnClose Session.impl).step s
-                                (.bytes id chunk)).2) =
+                          !(Event.msg id m).kills Session.wire.feed
+                                ((Session.Machine.stopsOnClose Session.impl).client? s) ||
+                            Kill.only id
+                              ((Session.Machine.stopsOnClose Session.impl).step s (.msg id m)).2) =
                       true ∧
-                    ((Session.Machine.stopsOnClose Session.impl).reach o
-                            (pre ++ [.bytes id chunk])).map
+                    ((Session.Machine.stopsOnClose Session.impl).reach o (pre ++ [.msg id m])).map
                         (Session.Machine.stopsOnClose Session.impl).screen =
                       ((Session.Machine.stopsOnClose Session.impl).reach o pre).map
                         (fun s =>
                           bif
-                              ((Session.Machine.stopsOnClose Session.impl).client? s id).any
-                                (Kill.first Session.wire.feed · chunk) then
+                              (Event.msg id m).kills Session.wire.feed
+                                ((Session.Machine.stopsOnClose Session.impl).client? s) then
                             (Session.Machine.stopsOnClose Session.impl).screen s
                           else
                             (Session.Machine.stopsOnClose Session.impl).screen
-                              ((Session.Machine.stopsOnClose Session.impl).step s
-                                  (.bytes id chunk)).1) ∧
+                              ((Session.Machine.stopsOnClose Session.impl).step s (.msg id m)).1) ∧
                     ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
                         (fun s =>
                           ((Session.Machine.stopsOnClose Session.impl).step s (.closed id)).2.all
@@ -1719,7 +1716,7 @@ theorem stops_exactly_rejects_closed :
 
 @[kills stops_exactly]
 theorem stops_exactly_rejects_exits_on_close :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
         (gone : UInt32 → Nat → Nat → Bool),
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
@@ -1748,24 +1745,22 @@ theorem stops_exactly_rejects_exits_on_close :
                       true ∧
                     ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
                         (fun s =>
-                          Kill.heeded Session.wire.feed
-                            ((Session.Machine.exitsOnClose Session.impl).client? s id) id chunk
-                            ((Session.Machine.exitsOnClose Session.impl).step s
-                                (.bytes id chunk)).2) =
+                          !(Event.msg id m).kills Session.wire.feed
+                                ((Session.Machine.exitsOnClose Session.impl).client? s) ||
+                            Kill.only id
+                              ((Session.Machine.exitsOnClose Session.impl).step s (.msg id m)).2) =
                       true ∧
-                    ((Session.Machine.exitsOnClose Session.impl).reach o
-                            (pre ++ [.bytes id chunk])).map
+                    ((Session.Machine.exitsOnClose Session.impl).reach o (pre ++ [.msg id m])).map
                         (Session.Machine.exitsOnClose Session.impl).screen =
                       ((Session.Machine.exitsOnClose Session.impl).reach o pre).map
                         (fun s =>
                           bif
-                              ((Session.Machine.exitsOnClose Session.impl).client? s id).any
-                                (Kill.first Session.wire.feed · chunk) then
+                              (Event.msg id m).kills Session.wire.feed
+                                ((Session.Machine.exitsOnClose Session.impl).client? s) then
                             (Session.Machine.exitsOnClose Session.impl).screen s
                           else
                             (Session.Machine.exitsOnClose Session.impl).screen
-                              ((Session.Machine.exitsOnClose Session.impl).step s
-                                  (.bytes id chunk)).1) ∧
+                              ((Session.Machine.exitsOnClose Session.impl).step s (.msg id m)).1) ∧
                     ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
                         (fun s =>
                           ((Session.Machine.exitsOnClose Session.impl).step s (.closed id)).2.all
@@ -1783,7 +1778,7 @@ theorem stops_exactly_rejects_exits_on_close :
 
 @[kills stops_exactly]
 theorem stops_exactly_rejects_pid :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8)
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
         (gone : UInt32 → Nat → Nat → Bool),
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
@@ -1806,17 +1801,15 @@ theorem stops_exactly_rejects_pid :
                       true ∧
                     (Session.impl.reach o pre).all
                         (fun s =>
-                          Kill.heeded Session.wire.feed (Session.impl.client? s id) id chunk
-                            (Session.impl.step s (.bytes id chunk)).2) =
+                          !(Event.msg id m).kills Session.wire.feed (Session.impl.client? s) ||
+                            Kill.only id (Session.impl.step s (.msg id m)).2) =
                       true ∧
-                    (Session.impl.reach o (pre ++ [.bytes id chunk])).map Session.impl.screen =
+                    (Session.impl.reach o (pre ++ [.msg id m])).map Session.impl.screen =
                       (Session.impl.reach o pre).map
                         (fun s =>
-                          bif
-                              (Session.impl.client? s id).any
-                                (Kill.first Session.wire.feed · chunk) then
+                          bif (Event.msg id m).kills Session.wire.feed (Session.impl.client? s) then
                             Session.impl.screen s
-                          else Session.impl.screen (Session.impl.step s (.bytes id chunk)).1) ∧
+                          else Session.impl.screen (Session.impl.step s (.msg id m)).1) ∧
                     (Session.impl.reach o pre).all
                         (fun s => (Session.impl.step s (.closed id)).2.all Effect.closeOnly) =
                       true ∧

@@ -1404,154 +1404,6 @@ theorem feedMsgs_stops_reached (id : Nat) (msgs : List Msg) (acc : State × List
           simp [Kill.reached, reached]
       | _ => simpa [Kill.reached] using plain (by simp) (by simp)
 
-/-- **A kill its sender may send is heeded**: when a batch from the connection whose record is
-`c`, in a state that holds one record under each identifier, reaches a kill while the connection
-may write (`Kill.reached`), the batch ends with the stop and the close of the connection, after
-effects that ask no stop. -/
-theorem feedMsgs_kill_ends (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
-    (c : Client) (held : Held acc.1) (found : acc.1.client? id = some c)
-    (unclosed : Effect.close id ∉ acc.2) (running : Effect.exit ∉ acc.2)
-    (reached : Kill.reached c.attached c.mode msgs = true) :
-    ∃ front,
-      (feedMsgs id msgs acc).2 = acc.2 ++ front ++ [.stopProgram, .close id] ∧
-        front.all (!·.stops) = true := by
-  induction msgs generalizing acc c with
-  | nil => simp [Kill.reached] at reached
-  | cons m rest ih =>
-    have he := client?_id found
-    have hc : acc.1.client? c.id = some c := by
-      rw [he]; exact found
-    have halted : (acc.2.contains (.close id) || acc.2.contains .exit) = false := by
-      simp [unclosed, running]
-    rw [feedMsgs_cons]
-    simp only [halted, Bool.false_eq_true, ↓reduceIte, found]
-    have heldNext : Held (onMsg acc.1 c m).1 :=
-      onMsg_held acc.1 c m held (held.2 c (client?_mem found))
-    have next :
-      ∀ c',
-        (onMsg acc.1 c m).1.client? c.id = some c' →
-          Effect.close id ∉ (onMsg acc.1 c m).2 →
-          (onMsg acc.1 c m).2.all (!·.stops) = true →
-          Kill.reached c'.attached c'.mode rest = true →
-          ∃ front,
-            (feedMsgs id rest ((onMsg acc.1 c m).1, acc.2 ++ (onMsg acc.1 c m).2)).2 =
-                acc.2 ++ front ++ [.stopProgram, .close id] ∧
-              front.all (!·.stops) = true := by
-      intro c' found' unclosed' quiet' reached'
-      obtain ⟨front, eq, quiet⟩ :=
-        ih ((onMsg acc.1 c m).1, acc.2 ++ (onMsg acc.1 c m).2) c' heldNext
-          (by
-            rw [← he]; exact found')
-          (by simp [unclosed, unclosed']) (by simp [running, onMsg_no_exit]) reached'
-      exact
-        ⟨(onMsg acc.1 c m).2 ++ front, by
-          rw [eq]; simp, by simp_all⟩
-    have unstopped : m ≠ .kill → (onMsg acc.1 c m).2.all (!·.stops) = true := fun nk => by
-      cases h : (onMsg acc.1 c m).2.any Effect.stops
-      · simpa [List.any_eq_false] using h
-      · exact absurd (onMsg_stops _ _ _ h).1 nk
-    have open' : m ≠ .kill → m ≠ .detachAll → Effect.close id ∉ (onMsg acc.1 c m).2 :=
-      fun nk nd h => by
-      rcases onMsg_closes _ _ _ _ h with ⟨k, _⟩ | ⟨d, _⟩
-      · exact nk k
-      · exact nd d
-    have plain :
-      (∀ mode cols rows, m ≠ .attach mode cols rows) →
-        m ≠ .kill →
-        m ≠ .detachAll →
-        Kill.reached c.attached c.mode rest = true →
-        ∃ front,
-          (feedMsgs id rest ((onMsg acc.1 c m).1, acc.2 ++ (onMsg acc.1 c m).2)).2 =
-              acc.2 ++ front ++ [.stopProgram, .close id] ∧
-            front.all (!·.stops) = true :=
-      fun na nk nd r => by
-      obtain ⟨c', found', att', mode'⟩ := onMsg_rights acc.1 c m hc na
-      exact
-        next c' found' (open' nk nd) (unstopped nk)
-          (by
-            rw [att', mode']; exact r)
-    cases m with
-    | kill =>
-      cases hm : c.mode
-      · have killed : onMsg acc.1 c .kill = (acc.1, [.stopProgram, .close id]) := by
-          rw [onMsg_kill, hm, he]
-          rfl
-        rw [killed, feedMsgs_after_close id rest _ (by simp)]
-        exact ⟨[], by simp, rfl⟩
-      · have refused :
-          onMsg acc.1 c .kill = (acc.1, [.send c.id (.err "read-only".toUTF8.toList)]) := by
-          rw [onMsg_kill, hm]
-          rfl
-        rw [hm] at reached
-        simp only [Kill.reached] at reached
-        exact
-          next c
-            (by
-              rw [refused]; exact hc)
-            (by
-              rw [refused]; simp)
-            (by
-              rw [refused]; rfl)
-            (by
-              rw [hm]; simpa using reached)
-    | attach mode cols rows =>
-      cases attached : c.attached
-      · obtain ⟨c', found', att', mode'⟩ := onMsg_attach_rights acc.1 c mode cols rows hc attached
-        rw [attached] at reached
-        simp only [Kill.reached] at reached
-        exact
-          next c' found' (open' (by simp) (by simp)) (unstopped (by simp))
-            (by
-              rw [att', mode']; simpa using reached)
-      · have refused := onMsg_attach_already acc.1 c mode cols rows attached
-        rw [attached] at reached
-        simp only [Kill.reached] at reached
-        exact
-          next c
-            (by
-              rw [refused]; exact hc)
-            (open' (by simp) (by simp)) (unstopped (by simp))
-            (by
-              rw [attached]; simpa using reached)
-    | detachAll =>
-      cases hm : c.mode
-      · cases attached : c.attached
-        · have same : (onMsg acc.1 c .detachAll).1 = acc.1 := by rw [onMsg_detachAll _ _ hm]
-          have noSelf : Effect.close id ∉ (onMsg acc.1 c .detachAll).2 := by
-            rw [onMsg_detachAll _ _ hm]
-            simp only [List.mem_append, List.mem_map, List.mem_filter, List.mem_singleton,
-              Effect.close.injEq, reduceCtorEq, or_false]
-            rintro ⟨c'', ⟨mem, attached''⟩, rfl⟩
-            have one := eq_of_id_eq held.1 mem (client?_mem found) he.symm
-            rw [one, attached] at attached''
-            cases attached''
-          rw [attached, hm] at reached
-          simp only [Kill.reached] at reached
-          exact
-            next c
-              (by
-                rw [same]; exact hc)
-              noSelf (unstopped (by simp))
-              (by
-                rw [attached, hm]; simpa using reached)
-        · rw [attached, hm] at reached
-          simp [Kill.reached] at reached
-      · have refused :
-          onMsg acc.1 c .detachAll = (acc.1, [.send c.id (.err "read-only".toUTF8.toList)]) := by
-          simp [onMsg, hm]
-        rw [hm] at reached
-        simp only [Kill.reached] at reached
-        exact
-          next c
-            (by
-              rw [refused]; exact hc)
-            (by
-              rw [refused]; simp)
-            (unstopped (by simp))
-            (by
-              rw [hm]; simpa using reached)
-    | _ => exact plain (by simp) (by simp) (by simp) (by simpa [Kill.reached] using reached)
-
 /-- A read from a connection whose frames decode is its batch of messages, answered from its record
 with the decoder it reached. -/
 theorem step_bytes_batch (s : State) (id : Nat) (chunk : List UInt8) (c : Client)
@@ -1755,83 +1607,25 @@ theorem step_closed_closeOnly (s : State) (id : Nat) :
 theorem step_closed_terminal (s : State) (id : Nat) :
     (step s (.closed id)).1.terminal = s.terminal := closeClient_vt s id
 
-/-- Effects that ask no stop before the stop and the close of a connection end as a kill's. -/
-theorem Kill.ends_append {Plan : Type} (id : Nat) (front : List (Effect Plan))
-    (quiet : front.all (!·.stops) = true) :
-    Kill.ends id (front ++ [.stopProgram, .close id]) = true := by
-  induction front with
-  | nil => simp [Kill.ends]
-  | cons e front ih =>
-    simp only [List.all_cons, Bool.and_eq_true] at quiet
-    rcases front with _ | ⟨f, front⟩
-    · simp_all [Kill.ends]
-    · simp_all [Kill.ends]
-
-/-- A read that opens with a kill its sender may send (`Kill.first`) asks exactly the stop and the
-close of its connection, and leaves the terminal as it was (`step_kill_stops`). -/
-theorem step_kill_first (s : State) (id : Nat) (chunk : List UInt8) (c : Client)
-    (hc : s.client? id = some c) (first : Kill.first Wire.Decoder.feed c chunk = true) :
-    (step s (.bytes id chunk)).2 = [.stopProgram, .close id] ∧
-      (step s (.bytes id chunk)).1.terminal = s.terminal := by
-  simp only [Kill.first, Bool.and_eq_true, Bool.not_eq_true'] at first
-  obtain ⟨⟨healthy, writer⟩, opens⟩ := first
-  have writable : c.mode = .writable := by cases hm : c.mode <;> simp_all
-  cases fed : c.decoder.feed chunk with
-  | mk dec msgs =>
-    rw [fed] at opens healthy
-    cases msgs with
-    | nil => cases opens
-    | cons m rest =>
-      cases m <;> simp at opens
-      have stops := step_kill_stops s id chunk hc writable fed healthy
-      exact ⟨stops.1, stops.2.1⟩
-
-/-- **A kill is heeded**: at a state that holds one record under each identifier, a read from a
-connection whose messages reach a kill while it may write (`Kill.chunk`) ends with the stop and
-the close of the connection, asking the stop once, after what the read's earlier messages asked,
-and asks exactly those two when the kill opens the read (`Kill.first`). -/
-theorem step_kill_heeded (s : State) (held : Held s) (id : Nat) (chunk : List UInt8) :
-    Kill.heeded Wire.Decoder.feed (s.client? id) id chunk (step s (.bytes id chunk)).2 = true := by
+/-- **A writer's kill is heeded at once**: a message that kills the session (`Event.kills` at
+`.msg`), a kill from a connection that may write, asks exactly the stop of the session's processes
+and the close of its connection, and leaves the session as it was. -/
+theorem step_kill_msg (s : State) (id : Nat) (m : Msg)
+    (kills : (Event.msg id m).kills Wire.Decoder.feed s.client? = true) :
+    step s (.msg id m) = (s, [.stopProgram, .close id]) := by
   cases hc : s.client? id with
-  | none => rfl
+  | none => simp [Event.kills, hc] at kills
   | some c =>
-    simp only [Kill.heeded, Option.all_some]
-    cases kills : Kill.chunk Wire.Decoder.feed c chunk
-    · rfl
-    · simp only [Kill.chunk, Bool.and_eq_true, Bool.not_eq_true'] at kills
-      obtain ⟨healthy, reached⟩ := kills
-      have he := client?_id hc
-      have ends : Kill.ends id (step s (.bytes id chunk)).2 = true := by
-        rw [step_bytes_batch s id chunk c hc healthy]
-        have ranked := held.2 c (client?_mem hc)
-        obtain ⟨front, effects, quiet⟩ :=
-          feedMsgs_kill_ends id (c.decoder.feed chunk).2
-            (s.setClient
-                { c with
-                  decoder := (c.decoder.feed chunk).1 },
-              [])
-            { c with
-              decoder := (c.decoder.feed chunk).1 }
-            (setClient_held held ⟨ranked.1, ranked.2⟩)
-            (by
-              rw [← he];
-              exact
-                client?_setClient
-                  (by
-                    rw [he]; exact hc))
-            (by simp) (by simp) reached
-        rw [effects, List.nil_append]
-        exact Kill.ends_append id front quiet
-      have only :
-        Kill.first Wire.Decoder.feed c chunk = true →
-          Kill.only id (step s (.bytes id chunk)).2 = true :=
-        fun first => by
-        rw [(step_kill_first s id chunk c hc first).1]
-        simp [Kill.only]
-      simp only [ends, Bool.true_and, Bool.not_true, Bool.false_or]
-      cases first : Kill.first Wire.Decoder.feed c chunk
-      · rfl
-      · simpa using only first
+    have hid : c.id = id := client?_id hc
+    simp only [Event.kills, hc, Option.any_some] at kills
+    cases m with
+    | kill =>
+      have writable : c.mode = .writable := by
+        cases hm : c.mode <;> simp_all [Kill.reached]
+      simp only [step, hc]
+      rw [onMsg_kill]
+      simp [writable, hid]
+    | _ => simp [Kill.reached] at kills
 
 /-- **Every state a daemon runs holds its connections as a boot's trace does**, booted or loaded
 from a handoff that holds them so (`Held`): one record under each identifier, each ranked as
@@ -1870,17 +1664,15 @@ theorem ending_clean (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.End
   simp [Stop.reach, group program pid inGroup, ends pid Stop.grace (Nat.le_refl _)]
 
 /-- **The session's machine keeps the stop's discipline** (`StopsExactly`), whatever a handoff
-loads, so long as it loads a session that holds its connections as a boot's trace does
-(`Held`), as `Handoff.load` does (`load_valid`): at every state it reaches, only an ending or a
-read whose messages reach a kill its sender may send asks the stop, which such a read heeds,
-leaving the terminal as it was when the kill opens it; only a tick, a connection's leaving and an
-ending save, and only an ending deletes the checkpoint; a connection's close asks at most a save
-and the report that the program lost focus, and leaves the terminal as it was; and its stop
-sequence sends SIGHUP first and ends every process of the program's group. -/
-theorem stops_exactly_holds {W : Type} (load : List UInt8 → Option (State × W))
-    (loaded : ∀ l s w, load l = some (s, w) → Held s) :
+loads: at every state it reaches, only an ending or a writer's kill asks the stop, and a writer's
+kill message asks exactly the stop and the close of its connection, leaving the terminal as it
+was; only a tick, a connection's leaving and an ending save, and only an ending deletes the
+checkpoint; a connection's close asks at most a save and the report that the program lost focus,
+and leaves the terminal as it was; and its stop sequence sends SIGHUP first and ends every
+process of the program's group. -/
+theorem stops_exactly_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     StopsExactly State.boot load step State.client? State.terminal Wire.Decoder.feed ending := by
-  intro o pre ev id chunk gone ends member reaches group program alive members
+  intro o pre ev id m gone ends member reaches group program alive members
   have clean :=
     ending_clean gone ends member reaches group program alive (List.all_eq_true.mp members)
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, clean.1, clean.2⟩
@@ -1908,22 +1700,23 @@ theorem stops_exactly_holds {W : Type} (load : List UInt8 → Option (State × W
       · cases drops : (step s ev).2.any Effect.drops
         · rfl
         · simp [dropped drops]
-  · cases reached : reach State.boot load step o pre with
+  · cases reach State.boot load step o pre with
     | none => rfl
-    | some s => exact step_kill_heeded s (reach_held loaded reached) id chunk
+    | some s =>
+      simp only [Option.all_some]
+      cases kills : (Event.msg id m).kills Wire.Decoder.feed s.client?
+      · rfl
+      · simp [step_kill_msg s id m kills, Kill.only]
   · rw [reach_snoc, Option.map_map]
     cases reach State.boot load step o pre with
     | none => rfl
     | some s =>
       simp only [Option.map_some, Function.comp_apply]
       congr 1
-      cases first : (s.client? id).any (Kill.first Wire.Decoder.feed · chunk)
+      cases kills : (Event.msg id m).kills Wire.Decoder.feed s.client?
       · rfl
-      · cases hc : s.client? id with
-        | none => simp [hc] at first
-        | some c =>
-          rw [hc, Option.any_some] at first
-          exact (step_kill_first s id chunk c hc first).2
+      · rw [step_kill_msg s id m kills]
+        rfl
   · cases reach State.boot load step o pre with
     | none => rfl
     | some s => exact step_closed_closeOnly s id
