@@ -23,7 +23,8 @@ so the shim is smaller for them. A process's words and directory are read from L
 Lean (`cmdlineOf`, and `dirOf` through `readLink`); on a host without it, the command line asks a
 tool for a process's directory (`Tool.run`, `getcwdOf`), and a daemon, which runs no tool, tells
 neither (`Os.Lack`). A detached start runs `/bin/sh` through Lean's spawn (`spawnDetached`), and a
-fresh daemon closes what it was left open reading `/proc` (`closeInherited`).
+fresh daemon closes what it was left open reading `/proc` (`closeInherited`). A terminal's raw mode
+is `/bin/stty`'s, which runs once the process is in the terminal's foreground (`termRaw`).
 
 Strings passed to the shim are checked for NUL before conversion to C strings.
 Rejecting an unrepresentable value prevents a path or argument from silently
@@ -208,14 +209,6 @@ POSIX. A failed TIOCSWINSZ throws. -/
 def winsizeSet (fd cols rows : UInt32) : IO Unit := do
   checkWinsize cols rows
   Boundary.winsizeSet fd cols rows
-
-/-- Put `fd` in raw mode; returns the prior termios as an opaque blob. Throws when
-tcgetattr or tcsetattr fails, for example on a descriptor that is not a terminal. -/
-def termRaw (fd : UInt32) : IO ByteArray := Boundary.termRaw fd
-
-/-- Restore a termios blob that `termRaw` returned for the same terminal. A blob of the
-wrong size, or a failed tcsetattr, throws. -/
-def termRestore (fd : UInt32) (saved : ByteArray) : IO Unit := Boundary.termRestore fd saved
 
 /-- Bind + listen on a unix socket path; returns the listening fd, close-on-exec and
 blocking. Throws on an empty or over-long path, or when socket, bind or listen fails.
@@ -975,22 +968,22 @@ private def Tool.drain (handle : IO.FS.Handle) (cap : Nat) : IO ByteArray := do
   return kept
 
 /-- Run the tool at the absolute path `exe` with `args`, in `/`, with this process's environment
-as `env` changes it, its standard input `/dev/null` and both outputs on pipes, in this process's
-group and session: what it gave, once it has ended and both its outputs have closed within
-`patienceMs`. A tool still running then is killed (SIGKILL) while it is unreaped, so the kill
-reaches no other process, and reaped, so that nothing it was asked happens after linger gave it
-up, and the call gives `none`, as it does when its outputs stay open past the deadline; a tool
-that SIGKILL leaves running for a second more, as one stuck in the kernel, is left to a task that
-reaps it. -/
+as `env` changes it, its standard input `/dev/null`, or with `terminal` this process's own, as
+`stty` sets the terminal it reads, and both outputs on pipes, in this process's group and session:
+what it gave, once it has ended and both its outputs have closed within `patienceMs`. A tool still
+running then is killed (SIGKILL) while it is unreaped, so the kill reaches no other process, and
+reaped, so that nothing it was asked happens after linger gave it up, and the call gives `none`,
+as it does when its outputs stay open past the deadline; a tool that SIGKILL leaves running for a
+second more, as one stuck in the kernel, is left to a task that reaps it. -/
 def Tool.run (exe : String) (args : Array String) (env : Array (String × Option String) := #[])
-    (patienceMs : Nat := Tool.patienceMs) : IO (Option Tool.Ran) := do
+    (patienceMs : Nat := Tool.patienceMs) (terminal : Bool := false) : IO (Option Tool.Ran) := do
   unless exe.startsWith "/" do
     throw (IO.userError s!"Tool.run: {exe} is not an absolute path")
   checkCommand "Tool.run" exe args
   let child ←
     IO.Process.spawn
-        { cmd := exe, args, cwd := some (System.FilePath.mk "/"), env, stdin := .null,
-          stdout := .piped, stderr := .piped }
+        { cmd := exe, args, cwd := some (System.FilePath.mk "/"), env,
+          stdin := if terminal then .inherit else .null, stdout := .piped, stderr := .piped }
   let out ← IO.asTask (Tool.drain child.stdout Tool.cap) Task.Priority.dedicated
   let err ← IO.asTask (Tool.drain child.stderr Tool.cap) Task.Priority.dedicated
   let deadline := (← monotonicMs) + patienceMs
@@ -1134,5 +1127,224 @@ def stdinFd : UInt32 := 0
 
 /-- Standard output's descriptor. -/
 def stdoutFd : UInt32 := 1
+
+/-- SIGTTOU, with which a terminal's driver stops a process in its background that sets the
+terminal: 22 on Linux and on macOS. -/
+private def sigttou : UInt32 := 22
+
+/-- What a Linux `/proc/<pid>/stat` states of its process after the process's name, which may hold
+any byte and ends at the line's last `)`: its state, its parent's id, its process group and its
+session. -/
+private def statFields (stat : String) : Option (String × Nat × Nat × Nat) :=
+  match stat.splitOn ")" with
+  | [] | [_] => none
+  | pieces =>
+    match ((pieces.getLast?.getD "").splitOn " ").filter (· != "") with
+    | state :: parent :: group :: session :: _ => do
+      return (state, ← parent.toNat?, ← group.toNat?, ← session.toNat?)
+    | _ => none
+
+/-- What Linux's `/proc/<pid>/stat` states of the process `pid` (`statFields`): `none` when it
+tells nothing, as of a process that has ended. -/
+private def statOf (pid : Nat) : IO (Option (String × Nat × Nat × Nat)) := do
+  match ← (IO.FS.readFile s!"/proc/{pid}/stat").toBaseIO with
+  | .ok text =>
+    return statFields text
+  | .error _ =>
+    return none
+
+/-- The hexadecimal number on the line of a Linux `/proc/self/status` that begins with `key`, as it
+writes each of a process's signal masks, in lowercase. -/
+private def statusHex (status key : String) : Option Nat :=
+  (status.splitOn "\n").findSome? fun line =>
+    (line.dropPrefix? key).bind fun rest =>
+      let digits := rest.toString.trimAscii.toString
+      let digit (c : Char) : Option Nat :=
+        if c.isDigit then some (c.toNat - '0'.toNat)
+        else if 'a' ≤ c && c ≤ 'f' then some (c.toNat - 'a'.toNat + 10) else none
+      if digits.isEmpty then none
+      else digits.foldl (fun n c => n.bind fun n => (digit c).map (16 * n + ·)) (some 0)
+
+/-- What `/bin/ps` prints of this process's `field`, a number, when it answers within
+`Tool.patienceMs`: on a host without `/proc`, as macOS. -/
+private def psNumber (field : String) : IO (Option Nat) := do
+  let some ran ← Tool.run "/bin/ps" #["-o", s!"{field}=", "-p", toString (← getpid)] | return none
+  if ran.status != 0 then
+    return none
+  return ((String.fromUTF8? ran.out).getD "").trimAscii.toString.toNat?
+
+/-- This process's process group, once this process has read it (`ownGroup`). -/
+private initialize groupProbe : IO.Ref (Option UInt32) ←
+  IO.mkRef none
+
+/-- This process's process group, read once a process, since no process of linger calls
+setpgid(2) or setsid(2) on itself: the one Linux's `/proc/self/stat` states, and on a host without
+`/proc`, as macOS, the one `/bin/ps` prints. Throws when neither tells. -/
+private def ownGroup : IO UInt32 := do
+  if let some group← groupProbe.get then
+    return group
+  let group ←
+    if ← procfs then
+      pure ((← statOf (← getpid).toNat).map (·.2.2.1))
+    else
+      psNumber "pgid"
+  let some group := group.filter (fun g => 0 < g && g ≤ 0x7FFFFFFF)
+    | throw (IO.userError "ownGroup: neither /proc nor /bin/ps tells this process's group")
+  groupProbe.set (some group.toUInt32)
+  return group.toUInt32
+
+/-- Whether SIGTTOU sent to `group`, this process's process group, stops this process, which the
+kernel asks before tcsetattr(3) signals a process in its terminal's background (Linux's
+`tty_check_change`, XNU's `ttioctl`): the signal is neither ignored nor blocked, nor caught, and
+the group is not orphaned, since a member has its parent in another group of the same session,
+which can continue it. On Linux `/proc/thread-self/status` tells the signal's disposition and the
+mask of the calling thread, which `stty`, the child it starts, inherits, as it inherits an ignored
+signal, and the members looked at are this process and its ancestors in its group. On a host
+without `/proc`, as macOS, `/bin/ps` tells only the group's job control count (`jobc`), naught
+when the group is orphaned: Apple's `ps` builds no keyword for what a process ignores, and XNU's
+`kinfo_proc` holds no thread's mask. -/
+private def ttouStops (group : UInt32) : IO Bool := do
+  unless ← procfs do
+    return (← psNumber "jobc").any (0 < ·)
+  let status ←
+    try
+      IO.FS.readFile "/proc/thread-self/status"
+    catch _ =>
+      IO.FS.readFile "/proc/self/status"
+  let bit := 1 <<< (sigttou.toNat - 1)
+  for key in ["SigBlk:", "SigIgn:", "SigCgt:"] do
+    let some mask := statusHex status key | return false
+    if mask &&& bit != 0 then
+      return false
+  let me := (← getpid).toNat
+  let some (_, _, _, session) ← statOf me | return false
+  let mut member := me
+  let mut seen : List Nat := []
+  while !seen.contains member do
+    seen := member :: seen
+    let some (_, parent, _, _) ← statOf member | return false
+    let some (_, _, parentGroup, parentSession) ← statOf parent | return false
+    if parentGroup != group.toNat then
+      return parentSession == session
+    member := parent
+  return false
+
+/-- Send SIGTTOU to `group`, this process's own, as the kernel sends it before tcsetattr(3) in a
+terminal's background, and on Linux return once this process has been continued, which it sees as
+SIGCONT, or once the signal no longer stops it (`ttouStops`), as when its group has been orphaned
+meanwhile. Linux gives a signal sent to a process first to the process's main thread, on which
+Lean's runtime waits for the thread that runs `main`, so the thread that sent it runs on until the
+stop reaches it: without the wait it would look at the terminal again before it stopped, and once
+continued act on what it saw then. XNU stops a process as the signal is sent, the sender with it. -/
+private def stopSelf (group : UInt32) : IO Unit := do
+  let send : IO Unit :=
+    if 1 < group then discard <| signalGroup group sigttou
+    else do
+      kill (← getpid) sigttou
+  unless ← procfs do
+    send
+    return
+  let waiter ← Std.Async.Signal.Waiter.mk .sigcont false
+  try
+    let continued ← waiter.wait
+    send
+    while (← continued.getState) != IO.TaskState.finished do
+      unless ← ttouStops group do
+        return
+      pause 10
+  finally
+    waiter.stop
+
+/-- Return once this process may set the terminal open on `fd` as tcsetattr(3) lets a process set
+it: at once when the terminal is not its controlling terminal or has no foreground process group
+(`foregroundGroup` is `none`), and when the terminal's foreground group is this process's own.
+Otherwise this process is in the terminal's background, and it stops as tcsetattr would have
+stopped it, by SIGTTOU to its whole group, as the kernel sends it, and looks again once it is
+continued (`stopSelf`), so that a shell's `bg` stops it again and its `fg` lets it go on. When the
+signal would not stop it (`ttouStops`), it returns, and what then happens is the kernel's, as for
+tcsetattr: a setting goes through when SIGTTOU is ignored or blocked, which a child inherits, and
+fails with EIO in an orphaned group, which no shell can continue. On a host without `/proc`, which
+tells no mask, it stops at most once. -/
+private def holdForeground (fd : UInt32) : IO Unit := do
+  let me ← getpid
+  let mut stopped := false
+  while true do
+    let some front ← foregroundGroup fd | return
+    if front == me then
+      return
+    let own ← ownGroup
+    if front == own || (stopped && !(← procfs)) then
+      return
+    unless ← ttouStops own do
+      return
+    stopped := true
+    stopSelf own
+
+/-- Run `/bin/stty` with `args` on the terminal open on this process's standard input, once this
+process may set it (`holdForeground`): what it printed. Throws with what it said when it fails, and
+when it does not end within `Tool.patienceMs`. -/
+private def stty (args : Array String) : IO String := do
+  holdForeground stdinFd
+  let hung := IO.userError s!"stty did not end within {Tool.patienceMs} ms"
+  let some ran ← Tool.run "/bin/stty" args (terminal := true) | throw hung
+  unless ran.status == 0 do
+    let said := ((String.fromUTF8? ran.err).getD "").trimAscii.toString
+    throw (IO.userError s!"stty exited {ran.status}: {said}")
+  return (String.fromUTF8? ran.out).getD ""
+
+/-- A terminal's settings as `termRaw` found them, which `termRestore` puts back: what `stty -g`
+printed of them, one word that `stty` reads back. -/
+structure TermState where
+  /-- What `stty -g` printed, without its newline. -/
+  saved : String
+
+/-- Whether `text` is one word that `stty` reads as settings, as `stty -g` prints them: printable
+ASCII without a blank, and no option. -/
+private def settingsWord (text : String) : Bool :=
+  !text.isEmpty && !text.startsWith "-" && text.all fun c => '!' ≤ c && c ≤ '~'
+
+/-- The operands that put a terminal in raw mode as cfmakeraw(3) does, its reads returning once a
+byte has come: on macOS `raw`, which calls it (Apple's adv_cmds, `f_raw`); elsewhere the flags
+glibc's clears, and its character size, one by one, since GNU's `raw` leaves echo on. -/
+private def rawOperands : Array String :=
+  if System.Platform.isOSX then #["raw"]
+  else
+    #["-ignbrk", "-brkint", "-parmrk", "-istrip", "-inlcr", "-igncr", "-icrnl", "-ixon", "-opost",
+      "-echo", "-echonl", "-icanon", "-isig", "-iexten", "-parenb", "cs8", "min", "1", "time", "0"]
+
+/-- Put the terminal open on standard input, `fd`, in raw mode as cfmakeraw(3) does
+(`rawOperands`), and return what its settings were: `/bin/stty -g`, then `/bin/stty` with the raw
+operands, each once this process may set the terminal (`holdForeground`), so that in the
+terminal's background it stops, as tcsetattr(3) would have stopped it, until it is brought to the
+foreground. Linux's `stty` sets a terminal once it has written what it was given (TCSADRAIN),
+macOS's at once. Throws when `fd` is not standard input, which `stty` sets, and when `stty` fails,
+as on a descriptor that is no terminal, or does not end within `Tool.patienceMs`; when the raw
+operands fail, the settings it found are put back first, as far as `stty` can. -/
+def termRaw (fd : UInt32) : IO TermState := do
+  unless fd == stdinFd do
+    throw (IO.userError s!"termRaw: {fd} is not standard input, which stty sets")
+  let saved := (← stty #["-g"]).trimAscii.toString
+  unless settingsWord saved do
+    throw (IO.userError s!"termRaw: stty -g printed no settings: {saved}")
+  try
+    discard <| stty rawOperands
+  catch err =>
+    try
+      discard <| stty #[saved]
+    catch _ =>
+      pure ()
+    throw err
+  return { saved }
+
+/-- Put back the settings `termRaw` found on the terminal open on standard input, `fd`: `/bin/stty`
+with them, once this process may set the terminal (`holdForeground`). Throws when `fd` is not
+standard input, when `state` holds no settings as `stty -g` prints them, and when `stty` fails or
+does not end within `Tool.patienceMs`. -/
+def termRestore (fd : UInt32) (state : TermState) : IO Unit := do
+  unless fd == stdinFd do
+    throw (IO.userError s!"termRestore: {fd} is not standard input, which stty sets")
+  unless settingsWord state.saved do
+    throw (IO.userError "termRestore: no settings as stty -g prints them")
+  discard <| stty #[state.saved]
 
 end Os.Shell

@@ -57,12 +57,6 @@ private opaque winsizeGet (fd : UInt32) : IO UInt64
 @[extern "linger_winsize_set"]
 private opaque winsizeSet (fd cols rows : UInt32) : IO Unit
 
-@[extern "linger_term_raw"]
-private opaque termRaw (fd : UInt32) : IO ByteArray
-
-@[extern "linger_term_restore"]
-private opaque termRestore (fd : UInt32) (saved : @& ByteArray) : IO Unit
-
 @[extern "linger_unix_listen"]
 private opaque unixListen (path : @& String) : IO UInt32
 

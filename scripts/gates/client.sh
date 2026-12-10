@@ -144,8 +144,11 @@ for tie in \
   flat_has "$client_code" "$tie" \
     || fail "an attached client ends on a signal other than as a detach does: $tie"
 done
+# The attach client starts no process but its terminal's `/bin/stty`, through `Os.Shell.termRaw`
+# and `Os.Shell.termRestore`, at its start and its end: it samples title attention in its own
+# process.
 ! code_grep 'IO[.]Process|Command[.]|spawnDetached|spawnPty|appPath' Linger/Session/WorldCode/Client.lean \
-  || fail "the attach client starts processes; it samples title attention in its own process"
+  || fail "the attach client starts a process other than its terminal's stty; it samples title attention in its own process"
 [ "$(code_count 'observer := observer[.]observe' Linger/Session/WorldCode/Client.lean)" -eq 1 ] \
   || fail "title observer must consume application output exactly once"
 [ "$(code_count '(^|[[:space:]])observer([[:space:]]+:[^=]*)?[[:space:]]*(:=|←)' Linger/Session/WorldCode/Client.lean)" -eq 2 ] \

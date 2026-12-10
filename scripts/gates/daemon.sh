@@ -186,9 +186,11 @@ flat_has "$daemon_code" 'def Offloop[.]ask [(]w : Offloop[)] [(]write : IO Unit[
 # Every wait sleeps through `Os.Shell.nap`, as `Os.Wait.next` decides (`wait_ends`, over the world
 # claim `Wait.Lasts`, which its check tests): at least 1 ms and at most its step, never past its
 # deadline, and `false` once that has passed, when the wait reports what it missed. The one wait
-# with no deadline that sleeps, `start` or `resume` waiting on a daemon that took the request's
-# ticket, sleeps through `Os.Shell.pause`. No timer task stands in for a deadline. The program
-# is every module but proofs, tests, suites and checks, which run apart from it.
+# of linger's modules with no deadline that sleeps, `start` or `resume` waiting on a daemon that
+# took the request's ticket, sleeps through `Os.Shell.pause`, as the os package's does, a process
+# waiting to be continued once it stopped itself in its terminal's background (`stopSelf`). No
+# timer task stands in for a deadline. The program is every module but proofs, tests, suites and
+# checks, which run apart from it.
 sleeps="$(code_grep '(^|[^A-Za-z0-9_.])IO[.]sleep([^A-Za-z0-9_]|$)' 'Linger/*.lean' 'packages/*.lean' \
   | grep -v -e '^Linger/[^/]*/Proofs/' -e '^Linger/[^/]*/Tests/' -e '^Linger/[^/]*/Suites/' \
       -e '^packages/[^/]*/[^/]*/Proofs/' -e '^packages/[^/]*/[^/]*/Tests/' -e '^packages/[^/]*/[^/]*/Suites/' \
@@ -280,3 +282,13 @@ tool_bad="$(code_grep '(^|[^[:alnum:]_])(getcwdOf|Tool[.]run)([^[:alnum:]_]|$)' 
 [ "$(code_count '(^|[^[:alnum:]_])(getcwdOf|Tool[.]run)([^[:alnum:]_]|$)' Linger/Import/WorldCode.lean)" -eq 1 ] \
   && code_grep '^[[:space:]]+Os[.]Shell[.]getcwdOf pid[.]toUInt32$' Linger/Import/WorldCode.lean > /dev/null \
   || fail "the export asks getcwdOf for a live session's directory once, and runs no tool itself"
+# `termRaw` and `termRestore` run `/bin/stty`, so only what runs on a person's terminal sets one:
+# the attach client (`Linger/Session/WorldCode/Client.lean`) and the chooser
+# (`Linger/Selector/WorldCode.lean`), never a daemon, `serve` or the Lean API.
+stty_bad="$(code_grep '(^|[^[:alnum:]_])(termRaw|termRestore)([^[:alnum:]_]|$)' 'Linger/*.lean' \
+    'packages/*.lean' ':!packages/os/Os/WorldCode.lean' ':!Linger/Session/WorldCode/Client.lean' \
+    ':!Linger/Selector/WorldCode.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' \
+    ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' || true)"
+[ -z "$stty_bad" ] || {
+  printf '%s\n' "$stty_bad" >&2
+  fail "a module other than the attach client and the chooser sets a terminal (termRaw, termRestore), which runs stty"; }

@@ -49,7 +49,12 @@
 # and its output on the log, made with its mode first, once it has closed descriptors 3 to 9; a
 # fresh daemon closes the rest it was left reading /proc, which macOS lacks (`Os.Lack`). The
 # program keeps what its starter ignores, and SIGINT and SIGQUIT, as an `&` job does.
-SHIM_CAP=35
+# 33: a terminal's raw mode gives way to `/bin/stty`, cfmakeraw's flags one by one on Linux and
+# `raw` on macOS, which calls it, run once linger is in the terminal's foreground: in its
+# background linger stops itself with SIGTTOU to its group, as tcsetattr would have stopped it,
+# and on Linux, where another thread may take the signal, looks again once SIGCONT says it was
+# continued; what the signal would not stop, as an orphaned group, it leaves to the kernel.
+SHIM_CAP=33
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

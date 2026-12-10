@@ -634,34 +634,6 @@ LEAN_EXPORT lean_obj_res linger_winsize_set(uint32_t fd, uint32_t cols, uint32_t
 }
 
 /* -------------------------------------------------------------------- */
-/* termios                                                               */
-
-/* linger_term_raw : UInt32 -> IO ByteArray
- * cfmakeraw the fd; returns the prior termios as opaque bytes. */
-LEAN_EXPORT lean_obj_res linger_term_raw(uint32_t fd) {
-    struct termios old, raw;
-    if (tcgetattr((int)fd, &old) < 0) return io_err("tcgetattr");
-    raw = old;
-    cfmakeraw(&raw);
-    raw.c_cc[VMIN] = 1;
-    raw.c_cc[VTIME] = 0;
-    if (tcsetattr((int)fd, TCSANOW, &raw) < 0) return io_err("tcsetattr(raw)");
-    lean_object *arr = lean_alloc_sarray(1, sizeof old, sizeof old);
-    memcpy(lean_sarray_cptr(arr), &old, sizeof old);
-    return lean_io_result_mk_ok(arr);
-}
-
-/* linger_term_restore : UInt32 -> @& ByteArray -> IO Unit */
-LEAN_EXPORT lean_obj_res linger_term_restore(uint32_t fd, b_lean_obj_arg saved) {
-    if (lean_sarray_size(saved) != sizeof(struct termios))
-        return io_msg("term_restore: bad termios blob");
-    struct termios t;
-    memcpy(&t, lean_sarray_cptr(saved), sizeof t);
-    if (tcsetattr((int)fd, TCSANOW, &t) < 0) return io_err("tcsetattr(restore)");
-    return io_ok_unit();
-}
-
-/* -------------------------------------------------------------------- */
 /* unix sockets                                                          */
 
 static int fill_sockaddr(const char *path, struct sockaddr_un *sa) {
@@ -1235,8 +1207,8 @@ LEAN_EXPORT lean_obj_res linger_signal_session(uint32_t sid, uint32_t sig) {
 /* misc                                                                  */
 
 /* getpid, chmod, both clocks, hostname, stdin tty detection, the
- * full-write loop and a detached start, by /bin/sh, are Lean/core; see
- * packages/os/Os/WorldCode.lean. */
+ * full-write loop, a detached start, by /bin/sh, and a terminal's raw
+ * mode, by /bin/stty, are Lean/core; see packages/os/Os/WorldCode.lean. */
 
 /* linger_tcgetpgrp : UInt32 -> IO Int64
  * The foreground process group of the terminal open on fd, the session's pty

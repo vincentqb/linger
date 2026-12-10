@@ -277,7 +277,7 @@ tail -1 "$shim_out" | grep -q '^ALL PASS$' || fail "lingertest"
 shim_n="$(grep -c '^PASS ' "$shim_out")"
 # where there is no /proc, as on macOS, the check of `environNames` and the three of what a
 # detached start leaves its program do not run
-if [ -d /proc/self ]; then shim_want=104; else shim_want=100; fi
+if [ -d /proc/self ]; then shim_want=112; else shim_want=108; fi
 [ "$shim_n" -eq "$shim_want" ] \
   || fail "lingertest ran $shim_n checks (expected exactly $shim_want)"
 

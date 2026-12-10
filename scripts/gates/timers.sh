@@ -62,8 +62,11 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     descriptor to take more (`writeAll`), with no deadline, on its reader, as a blocking
 #     write's; a tool's end and then its outputs', every 5 ms for at most its patience
 #     (`Tool.patienceMs`, 10 s), and the reap of one still running then, which it kills, every
-#     5 ms for at most 1 s; Os/WorldCode/Command: a stopped command's output, every 5 ms for its
-#     grace period.
+#     5 ms for at most 1 s; on Linux, a process that stopped itself in its terminal's background
+#     before it sets the terminal (`stopSelf`), every 10 ms with no deadline (`pause`) until it
+#     has been continued, which SIGCONT tells, or SIGTTOU no longer stops it: it looks only until
+#     the stop takes it and once it is continued; Os/WorldCode/Command: a stopped command's
+#     output, every 5 ms for its grace period.
 #   Selector/WorldCode: the picker, every 50 ms while it is open, for keys, the escape deadline and
 #     a listing each second.
 #   Session/WorldCode/Client: a one-shot reply, until replySilenceMs (10 s) of silence; a saved view
@@ -122,6 +125,7 @@ packages/os/Os/WorldCode.lean: def pause (ms : Nat) : IO Unit := IO.sleep ms.toU
 packages/os/Os/WorldCode.lean: unless ← nap deadline 5 do
 packages/os/Os/WorldCode.lean: unless ← nap reaped 5 do
 packages/os/Os/WorldCode.lean: unless ← nap deadline 5 do
+packages/os/Os/WorldCode.lean: pause 10
 packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 5 do'
 [ "$timers" = "$expected_timers" ] \
   || fail "the program's timers changed; name each here with its bound, or wait on an event instead:

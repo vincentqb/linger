@@ -379,6 +379,211 @@ def testSignalSession : IO Unit := do
     kill leader 9
     discard <| reap leader
 
+/-- What `/bin/stty -g` prints of the terminal on this process's standard input, through Lean's
+spawn rather than the code under test: `""` when it fails. -/
+def sttySettings : IO String := do
+  let child ←
+    IO.Process.spawn
+        { cmd := "/bin/stty", args := #["-g"], stdin := .inherit, stdout := .piped,
+          stderr := .null }
+  let out ← child.stdout.readToEnd
+  let status ← child.wait
+  return if status == 0 then out.trimAscii.toString else ""
+
+/-- What follows the first `key` in `text`, up to the end of its line. -/
+def lineAfter (text key : String) : Option String :=
+  match text.splitOn key with
+  | _ :: rest :: _ => some ((((rest.splitOn "\n").headD "").splitOn "\r").headD "")
+  | _ => none
+
+/-- The bytes typed at a raw terminal: a letter, CR, NL, ^C, ^Z, ^\, ^S and a byte with its high bit
+set, each of which a terminal that is not raw translates, acts on or strips. -/
+def rawTyped : List UInt8 := [97, 13, 10, 3, 26, 28, 19, 195]
+
+/-- How the child of a raw terminal reports the bytes typed at it: their numbers, by commas. -/
+def typedText (bytes : List UInt8) : String := ",".intercalate (bytes.map (toString ·.toNat))
+
+/-- The child of `testTermRaw` and `testTermBackground`, on a pty: put the terminal in raw mode,
+say so, read what is typed then, put the terminal back, and say what came, whether `stty -g` then
+prints what `termRaw` found, whether that is what it printed before, and whether `termRaw` of
+standard output and `termRestore` of settings `stty -g` does not print both throw. -/
+def termRawProbe : IO UInt32 := do
+  try
+    let before ← sttySettings
+    let state ← termRaw stdinFd
+    writeAll stdoutFd "RAW-READY\n".toUTF8
+    let mut got : List UInt8 := []
+    while got.length < rawTyped.length do
+      match ← read stdinFd 64 with
+      | none =>
+        break
+      | some bytes =>
+        got := got ++ bytes.toList
+    termRestore stdinFd state
+    let after ← sttySettings
+    let refused :=
+      (← throws (termRaw stdoutFd)) && (← throws (termRestore stdinFd { saved := "-echo" }))
+    let said :=
+      s!"GOT:{typedText got}\nRESTORED:{after == state.saved}\nSAVED:{before == state.saved}\n" ++
+        s!"REFUSED:{refused}\n"
+    writeAll stdoutFd said.toUTF8
+    return 0
+  catch err =>
+    writeAll stdoutFd s!"THREW:{err}\n".toUTF8
+    return 1
+
+/-- A terminal `termRaw` sets is raw as cfmakeraw(3) makes one: what is typed reaches the program
+byte by byte as it was typed, unechoed, and what the program writes reaches the terminal as it was
+written; `termRestore` puts back the settings `termRaw` found, which `stty -g` printed before; and
+neither sets a descriptor other than standard input, or settings `stty -g` does not print. -/
+def testTermRaw : IO Unit := do
+  let (pid, master) ← spawnPty 80 24 "/" (← IO.appPath).toString #["--term-raw"] #[]
+  let deadline := (← monotonicMs) + hangMs
+  let ready ← drainUntil master "RAW-READY" deadline
+  let _ ← write master (ByteArray.mk rawTyped.toArray) 0
+  let out ← drain master deadline ready
+  Os.Shell.close master
+  let _ ← reap pid
+  let text := (String.fromUTF8? out).getD ""
+  check "raw mode shows what a program writes as written and echoes nothing typed"
+      (text.contains "RAW-READY\nGOT:")
+  check "raw mode passes each byte typed as typed: CR, NL, ^C, ^Z, ^\\, ^S and a high byte"
+      (lineAfter text "GOT:" == some (typedText rawTyped))
+  check "termRestore puts back what termRaw found, what stty -g printed before"
+      (lineAfter text "RESTORED:" == some "true" && lineAfter text "SAVED:" == some "true")
+  check "termRaw sets standard input alone, and termRestore no settings stty -g does not print"
+      (lineAfter text "REFUSED:" == some "true")
+
+/-- The state `ps` shows of the process `pid`, by its first letter, `T` while it is stopped: a
+test's view, which Linux and macOS both give. -/
+def psState (pid : UInt32) : IO String := do
+  let out ← IO.Process.output { cmd := "ps", args := #["-o", "stat=", "-p", toString pid] }
+  return (out.stdout.trimAscii.toString.take 1).toString
+
+/-- The processes whose parent is `pid`, as `ps` lists them. -/
+def childrenOf (pid : UInt32) : IO (List String) := do
+  let out ← IO.Process.output { cmd := "ps", args := #["-A", "-o", "ppid=", "-o", "pid="] }
+  return (out.stdout.splitOn "\n").filterMap fun line =>
+      match (line.splitOn " ").filter (· != "") with
+      | parent :: child :: _ => if parent == toString pid then some child else none
+      | _ => none
+
+/-- A job in its terminal's background that sets the terminal stops itself, as tcsetattr(3) would
+have stopped it, before it runs `stty`: the background job of a shell with job control, on a pty,
+is seen stopped with no child, and once the shell has brought it to the foreground its terminal is
+raw as `testTermRaw` sees one. -/
+def testTermBackground : IO Unit := do
+  let script := "set -m; \"$0\" --term-raw & echo \"job=$!\"; read go; fg %1 > /dev/null"
+  let app := (← IO.appPath).toString
+  let (pid, master) ← spawnPty 80 24 "/" "/bin/bash" #["-c", script, app] #[]
+  let deadline := (← monotonicMs) + hangMs
+  let job ← readJob master
+  let mut state := ""
+  let mut children : List String := []
+  if let some job := job then
+    state ← psState job
+    while state != "T" && (← monotonicMs) < deadline do
+      IO.sleep 20
+      state ← psState job
+    children ← childrenOf job
+  check "a background job that sets its terminal stops itself before it runs stty"
+      (job.isSome && state == "T" && children.isEmpty)
+  -- the shell's `read`, then its `fg`
+  let _ ← write master "\n".toUTF8 0
+  let ready ← drainUntil master "RAW-READY" deadline
+  let _ ← write master (ByteArray.mk rawTyped.toArray) 0
+  let out ← drain master deadline ready
+  let text := (String.fromUTF8? out).getD ""
+  let raw := lineAfter text "GOT:" == some (typedText rawTyped)
+  check "a background job brought to the foreground sets its terminal raw, and back"
+      (raw && lineAfter text "RESTORED:" == some "true")
+  if let some job := job then
+    unless raw do
+      kill job 9
+  Os.Shell.close master
+  kill pid 9
+  let _ ← reap pid
+
+/-- The child of `testTermIgnored`: put the terminal in raw mode and back, and say whether `stty -g`
+printed other settings between and what `termRaw` found after. -/
+def termSetProbe : IO UInt32 := do
+  try
+    let state ← termRaw stdinFd
+    let raw ← sttySettings
+    termRestore stdinFd state
+    let after ← sttySettings
+    let said := s!"SET:{!raw.isEmpty && raw != state.saved}\nRESTORED:{after == state.saved}\n"
+    writeAll stdoutFd (said ++ "PROBE-END\n").toUTF8
+    return 0
+  catch err =>
+    writeAll stdoutFd s!"THREW:{err}\nPROBE-END\n".toUTF8
+    return 1
+
+/-- A job in its terminal's background that ignores SIGTTOU sets its terminal, unstopped, as
+tcsetattr(3) lets it: the background job of a shell with job control that ignores the signal,
+which the job and its `stty` inherit, on a pty. -/
+def testTermIgnored : IO Unit := do
+  let script := "set -m; trap '' TTOU; \"$0\" --term-set & echo \"job=$!\"; wait"
+  let app := (← IO.appPath).toString
+  let (pid, master) ← spawnPty 80 24 "/" "/bin/bash" #["-c", script, app] #[]
+  -- the job may print before `readJob` has read its number, so one read takes both
+  let out ← drainUntil master "PROBE-END" ((← monotonicMs) + hangMs)
+  let text := (String.fromUTF8? out).getD ""
+  let job := ((lineAfter text "job=").bind (·.toNat?)).map (·.toUInt32)
+  check "a background job that ignores SIGTTOU sets its terminal, and back, unstopped"
+      (job.isSome && lineAfter text "SET:" == some "true" &&
+        lineAfter text "RESTORED:" == some "true")
+  if let some job := job then
+    unless text.contains "PROBE-END" do
+      kill job 9
+  Os.Shell.close master
+  kill pid 9
+  let _ ← reap pid
+
+/-- The child of `testTermOrphaned`: once `trigger` is there, try to set the terminal raw, and say
+whether that threw. -/
+def termOrphanProbe (trigger : String) : IO UInt32 := do
+  let deadline := (← monotonicMs) + hangMs
+  while !(← System.FilePath.pathExists trigger) && (← monotonicMs) < deadline do
+    IO.sleep 20
+  try
+    termRestore stdinFd (← termRaw stdinFd)
+    writeAll stdoutFd "SET\nPROBE-END\n".toUTF8
+  catch err =>
+    writeAll stdoutFd s!"THREW:{err}\nPROBE-END\n".toUTF8
+  return 0
+
+/-- A job in its terminal's background whose group is orphaned, which no shell can continue, does
+not stop itself, and setting its terminal fails as tcsetattr(3) fails there, with EIO: the child of
+a subshell that has ended, on a pty whose shell has taken its terminal back, reading the terminal,
+where an `&` job of a shell without job control would read `/dev/null`. -/
+def testTermOrphaned : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let trigger := (dir / "go").toString
+    let script :=
+      "set -m; exec 3<&0; ( \"$0\" --term-orphan \"$1\" <&3 3<&- & echo \"job=$!\" ); read go"
+    let app := (← IO.appPath).toString
+    let (pid, master) ← spawnPty 80 24 "/" "/bin/bash" #["-c", script, app, trigger] #[]
+    let deadline := (← monotonicMs) + hangMs
+    let job ← readJob master
+    -- the subshell has ended once its shell has the terminal back
+    let mut front ← foregroundGroup master
+    while front != some pid && (← monotonicMs) < deadline do
+      IO.sleep 20
+      front ← foregroundGroup master
+    IO.FS.writeFile trigger ""
+    let out ← drainUntil master "PROBE-END" deadline
+    let text := (String.fromUTF8? out).getD ""
+    let failed := (lineAfter text "THREW:").any (·.contains "Input/output error")
+    check "a background job of an orphaned group fails to set its terminal, with EIO, unstopped"
+        (job.isSome && front == some pid && failed)
+    if let some job := job then
+      unless text.contains "PROBE-END" do
+        kill job 9
+    let _ ← write master "\n".toUTF8 0
+    Os.Shell.close master
+    let _ ← reap pid
+
 /-- A zero-length read is not EOF: `read(fd, buf, 0)` returns 0 without testing
 for end of file, and `none` publicly means EOF.
 
@@ -1130,6 +1335,12 @@ public def main (args : List String) : IO UInt32 := do
     return ← detachedOptionProbe logPath
   if let ["--detached-locale", logPath] := args then
     return ← detachedLocaleProbe logPath
+  if let ["--term-raw"] := args then
+    return ← termRawProbe
+  if let ["--term-set"] := args then
+    return ← termSetProbe
+  if let ["--term-orphan", trigger] := args then
+    return ← termOrphanProbe trigger
   if let ["--detached-path-child", logPath] := args then
     return if (← throws (spawnDetached 0o600 "detached-plain" #["two words", ""] logPath)) then 1
       else 0
@@ -1140,6 +1351,10 @@ public def main (args : List String) : IO UInt32 := do
   testFullWrite
   testFullWriteAll
   testWinsize
+  testTermRaw
+  testTermBackground
+  testTermIgnored
+  testTermOrphaned
   testForeground
   testWords
   testUnreadableDir
