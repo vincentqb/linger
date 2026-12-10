@@ -5,18 +5,20 @@ import all Linger.Session.CoreCode.Handoff
 -- These fixtures run compiled under `native_decide`.
 import all Terminal.CoreCode.Vt
 import all Linger.Session.CoreCode.Wire
+import Linger.Session.Tests.Reads
 meta import Linger.Session.CoreCode
 meta import Linger.Session.CoreCode.Handoff
+meta import Linger.Session.Tests.Reads
 
 /-! # What a new image takes from a handoff
 
-`Handoff.load` takes the handoff a daemon writes as the session it handed over, and refuses one
-that decodes to a session no daemon hands over: an ended one, one whose connection holds part of
-a frame, one with two records under an identifier, an attached connection ranked at or above the
-next attach or an unattached one read-only, and one past a bound every state keeps. `decode`
-takes each of them. A handoff build 257's daemon wrote as it handed its session over to this
-build loads, and is written back byte for byte but the flag that said a connection's last read had
-a request answered, which this build writes 0, since every request is answered.
+`Handoff.load` takes the handoff a daemon writes as the session it handed over, and refuses one that
+decodes to a session no daemon hands over: an ended one, one whose record of a connection holds part
+of a frame, one with two records under an identifier, an attached connection ranked at or above the
+next attach or an unattached one read-only, and one past a bound every state keeps. `decode` takes
+each of them. A handoff build 257's daemon wrote as it handed its session over to this build loads,
+and is written back byte for byte but the flag that said a connection's last read had a request
+answered, which this build writes 0, since every request is answered.
 
 **Friend module**: the fixtures rig rosters, scanners and decoders directly. -/
 
@@ -32,7 +34,7 @@ def world : Handoff.World :=
 
 /-- A session with connection 1 attached and writable, and connection 2 open. -/
 def attached : State :=
-  (Linger.Session.run { vt := Vt.Vt.init 20 5 }
+  (Reads.run { vt := Vt.Vt.init 20 5 }
       [.connected 1, .bytes 1 (encode (.attach .writable 20 5)), .connected 2]).1
 
 /-- The handoff of `s`, as the new image takes it, written back: `none` for one it refuses. -/
@@ -54,8 +56,17 @@ example :
 /-- An ended session is refused: no daemon hands one over. -/
 example : refused (Linger.Session.run attached [.childExited .unknown]).1 = true := by native_decide
 
-/-- A connection holding part of a frame is refused: no daemon hands its session over then. -/
-example : refused (Linger.Session.run attached [.bytes 2 [0, 0]]).1 = true := by native_decide
+/-- A record of a connection that holds part of a frame is refused: no daemon hands one over, a
+connection's framer holding what its reads sent, and no upgrade starts while one holds part of a
+frame. -/
+example :
+    refused
+        { attached with
+          clients :=
+            attached.clients.map fun c =>
+              if c.id == 2 then { c with decoder := (c.decoder.feed [0, 0]).1 } else c } =
+      true := by
+  native_decide
 
 /-- Two records under one identifier are refused: no boot's trace holds them. -/
 example : refused { attached with clients := attached.clients ++ [{ id := 2 }] } = true := by

@@ -16,8 +16,8 @@ operations, which they take as parameters: which messages fit a frame or look at
 what a decoder reads from a chunked stream, the bounds a state keeps, what every format linger
 writes reads back as, the events a session handles when every effect succeeds, where the state a
 daemon runs comes from and the states it reaches, what a session does as an event ends it, what a
-connection may do after its messages and the sizes a read owes the pty, what changes the screen and
-what reaches the program, the reachable states and histories of the daemon's byte queues, and a
+connection may do after its messages and the sizes a message owes the pty, what changes the screen
+and what reaches the program, the reachable states and histories of the daemon's byte queues, and a
 model of how daemons and offline readers claim a session's resources, and the names that lead to
 sessions' IDs; and the wrong transitions, decision, drivers, queues, renames, start, resolution and
 sockets the kills put in place of the program's. Bodies are exposed: each definition here is its own
@@ -649,8 +649,6 @@ runtime converts at the fd boundary. -/
 inductive Event where
   /-- A connection was accepted. -/
   | connected (id : Nat)
-  /-- A connection sent bytes. -/
-  | bytes (id : Nat) (chunk : List UInt8)
   /-- A connection sent this message: its framer, the decoder of `Session.wire`, read it from the
   connection's bytes. -/
   | msg (id : Nat) (m : Wire.Msg)
@@ -1095,14 +1093,6 @@ def Kill.reached (attached : Bool) (mode : Mode) : List Wire.Msg → Bool
   | .detachAll :: rest => (mode == .readOnly || !attached) && Kill.reached attached mode rest
   | _ :: rest => Kill.reached attached mode rest
 
-/-- Whether a read `chunk` from the connection `c` kills the session: its frames decode, through
-`feed` from the connection's decoder, without failing, and its messages reach a kill while the
-connection may write (`Kill.reached`). -/
-@[expose]
-def Kill.chunk (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) (c : Client)
-    (chunk : List UInt8) : Bool :=
-  !(feed c.decoder chunk).1.errored && Kill.reached c.attached c.mode (feed c.decoder chunk).2
-
 /-- Whether effects are exactly the stop of the session's processes and then the close of the
 connection `id`. -/
 @[expose]
@@ -1110,31 +1100,24 @@ def Kill.only {Plan : Type} (id : Nat) : List (Effect Plan) → Bool
   | [.stopProgram, .close closed] => closed == id
   | _ => false
 
-/-- Whether an event is a writer's kill: a read from a connection, which `client?` finds, that
-kills the session (`Kill.chunk`), its frames decoded and its messages read in order as
-`Kill.reached` reads each; or a message from it that `Kill.reached` reads as a kill, from the
-connection's record. -/
+/-- Whether an event is a writer's kill: a message from a connection, which `client?` finds, that
+`Kill.reached` reads as a kill, from the connection's record. -/
 @[expose]
-def Event.kills (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
-    (client? : Nat → Option Client) : Event → Bool
-  | .bytes id chunk => (client? id).any (Kill.chunk feed · chunk)
+def Event.kills (client? : Nat → Option Client) : Event → Bool
   | .msg id m => (client? id).any fun c => Kill.reached c.attached c.mode [m]
   | _ => false
 
-/-- Whether an event is a connection's leaving: its close, or a read from a connection, which
-`client?` finds, whose frames fail to decode, or bytes from it its framer cannot read, either of
-which the session closes. -/
+/-- Whether an event is a connection's leaving: its close, or bytes from a connection, which
+`client?` finds, that its framer cannot read, which the session closes. -/
 @[expose]
-def Event.leaves (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
-    (client? : Nat → Option Client) : Event → Bool
+def Event.leaves (client? : Nat → Option Client) : Event → Bool
   | .closed _ => true
-  | .bytes id chunk => (client? id).any fun c => (feed c.decoder chunk).1.errored
   | .malformed id => (client? id).isSome
   | _ => false
 
-/-- Whether an effect is one a read from a connection that cannot write may ask: a message to the
-connection `id`, its close, or a save of the checkpoint, which a last attached watcher's close
-asks of a session that changed. -/
+/-- Whether an effect is one a message from a connection that cannot write, or bytes its framer
+cannot read, may ask: a message to the connection `id`, its close, or a save of the checkpoint,
+which a last attached watcher's close asks of a session that changed. -/
 @[expose]
 def Effect.only {Plan : Type} (id : Nat) : Effect Plan → Bool
   | .send to _ | .close to => to == id
@@ -1190,24 +1173,17 @@ def Rights.read : Rights → List Wire.Msg → Rights
 
 /-- **The rights of the connection `id` after an event**, at a state whose records `client?` finds
 and which holds `count` connections: a connection the session holds no record of gains a writer's
-rights, unattached, when it connects while the session holds fewer than `maxClients`; a read from
-the connection gives it the rights its messages give it (`Rights.read`), through `feed` from its
-record's decoder, and none when its frames fail to decode, since the session closes it; a message
+rights, unattached, when it connects while the session holds fewer than `maxClients`; a message
 from it gives it the rights `Rights.read` gives that message from its record's, and bytes its
-framer cannot read leave it none; its close ends its rights; and no other event changes them. -/
+framer cannot read leave it none, since the session closes it; its close ends its rights; and no
+other event changes them. -/
 @[expose]
-def Rights.after (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
-    (client? : Nat → Option Client) (count : Nat) (ev : Event) (id : Nat) : Option Rights :=
+def Rights.after (client? : Nat → Option Client) (count : Nat) (ev : Event) (id : Nat) :
+    Option Rights :=
   match ev with
   | .connected i =>
     if i == id && (client? id).isNone then
       if count < maxClients then some ⟨false, .writable⟩ else none
-    else (client? id).map Rights.of
-  | .bytes i chunk =>
-    if i == id then
-      (client? id).bind fun c =>
-        if (feed c.decoder chunk).1.errored then none
-        else some (Rights.read (Rights.of c) (feed c.decoder chunk).2)
     else (client? id).map Rights.of
   | .msg i m =>
     if i == id then (client? id).map fun c => Rights.read (Rights.of c) [m]
@@ -1248,7 +1224,7 @@ def Size.placed (roster : List Client) (c : Client) : List Client :=
 
 /-- Whether the record `c` of an attached connection, in place of its own among the records
 `roster` (`Size.placed`), applies its size: it sizes the session and owns the size, which it does
-at once when it attached in the read at hand (`fresh`), since an attach ranks above every
+at once when it attached in the messages at hand (`fresh`), since an attach ranks above every
 connection attached before it. -/
 @[expose]
 def Size.owns (roster : List Client) (c : Client) (fresh : Bool) : Bool :=
@@ -1266,11 +1242,11 @@ def Size.next (size : Nat × Nat) (cols rows : UInt32) : Option (Nat × Nat) :=
     none
   else some (Terminal.Vt.clampDim cols.toNat, Terminal.Vt.clampDim rows.toNat)
 
-/-- **The size rule**, at one message of a read, from the connection whose record reads as `c`,
-among the records `roster` the session held as the read began, with `fresh` whether the
-connection attached in this read, and `size` the terminal's size: the size the message gives the
-pty, if any, and the record and `fresh` after it; none when the message ends what the read does,
-as a kill from a connection that is no watcher does, or a `detachAll` from one that is attached.
+/-- **The size rule**, at one message, from the connection whose record reads as `c`, among the
+records `roster` the session held before the messages at hand, with `fresh` whether the connection
+attached in them, and `size` the terminal's size: the size the message gives the pty, if any, and
+the record and `fresh` after it; none when the message ends what the connection does, as a kill from
+a connection that is no watcher does, or a `detachAll` from one that is attached.
 An attach of a connection not yet attached, or a resize from an attached one, applies its size
 when its record owns the size after it (`Size.owns`); a resize from a connection not attached
 applies its size, when it has no zero, while no record sizes the session. -/
@@ -1314,8 +1290,8 @@ def Size.ask (roster : List Client) (c : Client) (fresh : Bool) (size : Nat × N
   | .detachAll => if c.mode == .readOnly || !c.attached then some (none, c, fresh) else none
   | _ => some (none, c, fresh)
 
-/-- The sizes the size rule gives the pty at a read's messages, in order (`Size.ask`), each from
-the terminal's size the sizes before it leave. -/
+/-- The sizes the size rule gives the pty at messages, in order (`Size.ask`), each from the
+terminal's size the sizes before it leave. -/
 @[expose]
 def Size.asks (roster : List Client) : Client → Bool → Nat × Nat → List Wire.Msg → List (Nat × Nat)
   | _, _, _, [] => []
@@ -1325,34 +1301,24 @@ def Size.asks (roster : List Client) : Client → Bool → Nat × Nat → List W
     | some (next, c', fresh') => next.toList ++ Size.asks roster c' fresh' (next.getD size) rest
 
 /-- **The sizes the pty is owed at an event**, at a state whose records `client?` finds and whose
-connections are `roster`, with a terminal whose size is `size`: at a read from a connection the
-state holds a record of, whose frames decode, the sizes the size rule gives its messages, read
-from the messages `feed` decodes from its record's decoder and never from what the session asks;
-at a message from such a connection, the size the size rule gives that message alone, from its
-record; none at any other event. -/
+connections are `roster`, with a terminal whose size is `size`: at a message from a connection the
+state holds a record of, the size the size rule gives that message, from its record and never from
+what the session asks; none at any other event. -/
 @[expose]
-def Size.owed (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
-    (client? : Nat → Option Client) (roster : List Client) (size : Nat × Nat) :
+def Size.owed (client? : Nat → Option Client) (roster : List Client) (size : Nat × Nat) :
     Event → List (Nat × Nat)
-  | .bytes id chunk =>
-    match client? id with
-    | none => []
-    | some c =>
-      if (feed c.decoder chunk).1.errored then []
-      else Size.asks roster c false size (feed c.decoder chunk).2
   | .msg id m =>
     match client? id with
     | none => []
     | some c => Size.asks roster c false size [m]
   | _ => []
 
-/-- **The terminal's size after a read**, or any event, as the size rule gives it, at a state whose
-records `client?` finds and whose connections are `roster`, with a terminal whose size is `size`:
-the last size the pty is owed at the event (`Size.owed`), and `size` when it is owed none. -/
+/-- **The terminal's size after an event**, as the size rule gives it, at a state whose records
+`client?` finds and whose connections are `roster`, with a terminal whose size is `size`: the last
+size the pty is owed at the event (`Size.owed`), and `size` when it is owed none. -/
 @[expose]
-def Size.after (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
-    (client? : Nat → Option Client) (roster : List Client) (size : Nat × Nat) (ev : Event) :
-    Nat × Nat := (Size.owed feed client? roster size ev).getLast?.getD size
+def Size.after (client? : Nat → Option Client) (roster : List Client) (size : Nat × Nat)
+    (ev : Event) : Nat × Nat := (Size.owed client? roster size ev).getLast?.getD size
 
 /-- The session after a trace of events, given its transition: each event starts from the state
 the previous one left, and the effects come out in the order the events asked for them. -/
@@ -1620,13 +1586,12 @@ when it was the last that could. -/
 def Hears.left (events others : Bool) (c : Client) : List (List UInt8) :=
   if events && !others && c.attached && c.mode == .writable then [focusOut] else []
 
-/-- **What a read's messages write the program**, read in order from the rights `r` of the
-connection that sent them, to a program that asked for focus reports when `events` says, when
-`others` says whether another connection can type: the bytes of each input message from a
-connection that is no watcher; `focusIn` when an attach of a connection not yet attached, asking
-to write, makes it the first that can; and nothing after a message that ends what its read does,
-a kill from a connection that is no watcher or a `detachAll` from an attached one
-(`Rights.read`). -/
+/-- **What messages write the program**, read in order from the rights `r` of the connection that
+sent them, to a program that asked for focus reports when `events` says, when `others` says
+whether another connection can type: the bytes of each input message from a connection that is no
+watcher; `focusIn` when an attach of a connection not yet attached, asking to write, makes it the
+first that can; and nothing after a message that ends what the connection does, a kill from a
+connection that is no watcher or a `detachAll` from an attached one (`Rights.read`). -/
 @[expose]
 def Hears.msgs (events others : Bool) : Rights → List Wire.Msg → List (List UInt8)
   | _, [] => []
@@ -1644,22 +1609,16 @@ def Hears.msgs (events others : Bool) : Rights → List Wire.Msg → List (List 
 
 /-- **What the program is owed at an event**, in order, at a state whose records `client?` finds
 and whose connections are `roster`, whose program asked for focus reports when `events` says, and
-whose screen and scanner are `m`: at a read from a connection the state holds a record of, what
-its messages write (`Hears.msgs`), read through `feed` from its record's decoder, or the report
-it owes as it leaves (`Hears.left`) when its frames fail to decode, since the session then closes
-it; at a message from such a connection, what `Hears.msgs` gives that message from the rights of
-its record; at bytes from it its framer cannot read, and at its close, the report it owes as it
-leaves; at a chunk of output, in one write, the answers the mediation `mediate` gives to the
-queries in it, if any; and nothing at any other event. -/
+whose screen and scanner are `m`: at a message from a connection the state holds a record of, what
+`Hears.msgs` gives that message from the rights of its record; at bytes from it its framer cannot
+read, which the session closes, and at its close, the report it owes as it leaves (`Hears.left`);
+at a chunk of output, in one write, the answers the mediation `mediate` gives to the queries in
+it, if any; and nothing at any other event. -/
 @[expose]
-def Hears.owed {V : Type} (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
+def Hears.owed {V : Type}
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
     (events : Bool) (client? : Nat → Option Client) (roster : List Client)
     (m : V × Terminal.Mediation.Scan) : Event → List (List UInt8)
-  | .bytes id chunk =>
-    (client? id).elim [] fun c =>
-      if (feed c.decoder chunk).1.errored then Hears.left events (Hears.others roster id) c
-      else Hears.msgs events (Hears.others roster id) (Rights.of c) (feed c.decoder chunk).2
   | .msg id m =>
     (client? id).elim [] fun c => Hears.msgs events (Hears.others roster id) (Rights.of c) [m]
   | .malformed id | .closed id => (client? id).elim [] (Hears.left events (Hears.others roster id))
@@ -1670,8 +1629,8 @@ def Hears.owed {V : Type} (feed : Wire.Decoder → List UInt8 → Wire.Decoder �
 /-- **The program hears exactly its input, its focus reports and its answers**
 (`program_hears_exactly`), of a machine, how it boots, how it loads a handoff and its transition,
 whose records `client?` finds and whose connections are `roster`, and whose screen, scanner and
-terminal modes `screen`, `scanner` and `modes` observe, with the mediation `mediate` and the frame
-decoder `feed`: at every state the machine reaches, each event writes the program's terminal
+terminal modes `screen`, `scanner` and `modes` observe, with the mediation `mediate`: at every
+state the machine reaches, each event writes the program's terminal
 exactly what `Hears.owed` gives; a chunk of output asks those writes before any other effect
 (`Effect.ptyLeads`); and an input message asks nothing but writes to the program's terminal. -/
 @[expose, reducible]
@@ -1680,13 +1639,12 @@ def HearsExactly {V S W Plan : Type}
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
     (client? : S → Nat → Option Client) (roster : S → List Client) (screen : S → V)
     (scanner : S → Terminal.Mediation.Scan) (modes : V → Terminal.Vt.Modes)
-    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
-    (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) : Prop :=
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V) : Prop :=
   ∀ (o : Origin V) (pre : List Event) (ev : Event) (id : Nat) (chunk : List UInt8),
     (reach boot load step o pre).map (fun s => (step s ev).2.filterMap Effect.pty?) =
         (reach boot load step o pre).map
           (fun s =>
-            Hears.owed feed mediate (modes (screen s)).focusEvents (client? s) (roster s)
+            Hears.owed mediate (modes (screen s)).focusEvents (client? s) (roster s)
               (screen s, scanner s) ev) ∧
       (reach boot load step o pre).all
           (fun s =>
@@ -1714,13 +1672,13 @@ def unanswering {S Plan : Type} (step : S → Event → S × List (Effect Plan))
 
 /-! ## What clients see of the screen -/
 
-/-- **The pty's resizes and the repaints a read's messages ask**, in order, read from the record
-`c` of the connection `id` that sent them, among the records `roster` the session held as the
-read began, with `fresh` whether the connection attached in this read, and `size` and `v` the
-terminal's size and screen: at each message, the new size the size rule gives it, if any
+/-- **The pty's resizes and the repaints messages ask**, in order, read from the record `c` of the
+connection `id` that sent them, among the records `roster` the session held before them, with
+`fresh` whether the connection attached in them, and `size` and `v` the terminal's size and
+screen: at each message, the new size the size rule gives it, if any
 (`Size.ask`), as a resize of the pty, then, at the message that attaches the connection, the
 repaint (`start`) of the screen as that size leaves it (`resize`), to that connection; and nothing
-after a message that ends what its read does. -/
+after a message that ends what the connection does. -/
 @[expose]
 def Repaint.msgs {V Plan : Type} (resize : V → Nat → Nat → V) (start : V → Plan)
     (roster : List Client) (id : Nat) :
@@ -1739,20 +1697,12 @@ def Repaint.msgs {V Plan : Type} (resize : V → Nat → Nat → V) (start : V �
 
 /-- **The pty's resizes and the repaints owed at an event**, in order, at a state whose records
 `client?` finds and whose connections are `roster`, with a terminal whose size is `size` and whose
-screen is `v`: at a read from a connection the state holds a record of, whose frames decode, what
-its messages ask (`Repaint.msgs`), read through `feed` from its record's decoder; at a message
-from such a connection, what that message alone asks, from its record; none at any other
-event. -/
+screen is `v`: at a message from a connection the state holds a record of, what that message asks
+(`Repaint.msgs`), from its record; none at any other event. -/
 @[expose]
-def Repaint.owed {V Plan : Type} (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
-    (resize : V → Nat → Nat → V) (start : V → Plan) (client? : Nat → Option Client)
-    (roster : List Client) (size : Nat × Nat) (v : V) : Event → List (Effect Plan)
-  | .bytes id chunk =>
-    match client? id with
-    | none => []
-    | some c =>
-      if (feed c.decoder chunk).1.errored then []
-      else Repaint.msgs resize start roster id c false size v (feed c.decoder chunk).2
+def Repaint.owed {V Plan : Type} (resize : V → Nat → Nat → V) (start : V → Plan)
+    (client? : Nat → Option Client) (roster : List Client) (size : Nat × Nat) (v : V) :
+    Event → List (Effect Plan)
   | .msg id m =>
     match client? id with
     | none => []
@@ -1774,9 +1724,9 @@ def Repaint.leads {Plan : Type} (effs : List (Effect Plan)) : Bool :=
 
 /-- **The bytes an event releases to the attached connections**, from the screen and the scanner
 `m` before it: at a chunk of output, the visible bytes the mediation `mediate` gives of it; at an
-ending, those the scanner held, which `finish` releases; no bytes at any other event but a read, a
-message, or bytes a connection's framer cannot read, of which it says nothing (`none`), since a
-read's output frames answer its own connection's captures. -/
+ending, those the scanner held, which `finish` releases; no bytes at any other event but a message,
+or bytes a connection's framer cannot read, of which it says nothing (`none`), since a message's
+output frames answer its own connection's captures. -/
 @[expose]
 def Output.released {V : Type}
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
@@ -1784,7 +1734,7 @@ def Output.released {V : Type}
     (m : V × Terminal.Mediation.Scan) : Event → Option (List UInt8)
   | .ptyOut chunk => some (mediate m.1 m.2 chunk).visible
   | .childExited _ | .stopped _ | .signal _ => some (finish m.2).1
-  | .bytes _ _ | .msg _ _ | .malformed _ => none
+  | .msg _ _ | .malformed _ => none
   | _ => some []
 
 /-- **Bytes sent to the attached connections** among the records `roster`, as the effects `effs`:
@@ -1802,14 +1752,14 @@ def Output.Sent {Plan : Type} (roster : List Client) (bytes : List UInt8)
 /-- **Clients see the screen** (`clients_see_screen`), of a machine, how it boots, how it loads a
 handoff and its transition, whose records `client?` finds and whose connections are `roster`,
 whose screen and scanner `screen` and `scanner` observe, with a terminal of `cols` columns and
-`rows` rows that `resize` resizes, the mediation `mediate`, which `finish` ends, the repaint
-`start` of a screen and the frame decoder `feed`: at every state the machine reaches, each event
+`rows` rows that `resize` resizes, the mediation `mediate`, which `finish` ends, and the repaint
+`start` of a screen: at every state the machine reaches, each event
 asks the pty's resizes and the repaints `Repaint.owed` gives, in order, so that an attach is
 answered by a repaint of the screen as its size leaves it, to its connection alone; an attach of
 a connection not yet attached (`Repaint.first`) asks nothing before its repaint but the pty's
 resize and the focus-in report, in that order (`Repaint.leads`); a chunk of output asks nothing
-but writes to the program's terminal and output frames; at every event but a connection's read,
-message or bytes its framer cannot read, the output frames are the bytes the event releases
+but writes to the program's terminal and output frames; at every event but a connection's message
+or bytes its framer cannot read, the output frames are the bytes the event releases
 (`Output.released`), the same frames to each attached connection, in roster order, in frames that
 fit (`Output.Sent`); and the output frames of a message, and of bytes a framer cannot read, go to
 its connection alone. -/
@@ -1820,13 +1770,13 @@ def ClientsSeeScreen {V S W Plan : Type}
     (client? : S → Nat → Option Client) (roster : S → List Client) (screen : S → V)
     (scanner : S → Terminal.Mediation.Scan) (cols rows : V → Nat) (resize : V → Nat → Nat → V)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
-    (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan)
-    (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) : Prop :=
+    (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan) :
+    Prop :=
   ∀ (o : Origin V) (pre : List Event) (s : S),
     reach boot load step o pre = some s →
       ∀ (ev : Event) (id : Nat) (m : Wire.Msg) (chunk : List UInt8),
         (step s ev).2.filter (fun e => e.resizes || e.replays) =
-            Repaint.owed feed resize start (client? s) (roster s) (cols (screen s), rows (screen s))
+            Repaint.owed resize start (client? s) (roster s) (cols (screen s), rows (screen s))
               (screen s) ev ∧
           (Repaint.first (client? s id) m = true → Repaint.leads (step s (.msg id m)).2 = true) ∧
           (step s (.ptyOut chunk)).2.all (fun e => e.pty?.isSome || e.isOutput) = true ∧
@@ -3511,9 +3461,8 @@ of a session machine `M`: its connections, its screen, the terminal its snapshot
 scanner. -/
 @[expose, reducible]
 def HearsExactly.of {V Plan : Type} (M : Machine V Plan) (modes : V → Terminal.Vt.Modes)
-    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
-    (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) : Prop :=
-  HearsExactly M.boot M.load M.step M.client? M.roster M.screen M.scan modes mediate feed
+    (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V) : Prop :=
+  HearsExactly M.boot M.load M.step M.client? M.roster M.screen M.scan modes mediate
 
 /-- **Clients see the screen** (`ClientsSeeScreen`), of a session machine `M`: its connections, its
 screen, the terminal its snapshot holds, and its scanner. -/
@@ -3521,10 +3470,10 @@ screen, the terminal its snapshot holds, and its scanner. -/
 def ClientsSeeScreen.of {V Plan : Type} (M : Machine V Plan) (cols rows : V → Nat)
     (resize : V → Nat → Nat → V)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
-    (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan)
-    (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg) : Prop :=
+    (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan) :
+    Prop :=
   ClientsSeeScreen M.boot M.load M.step M.client? M.roster M.screen M.scan cols rows resize mediate
-    finish start feed
+    finish start
 
 /-- **Every format linger writes reads back to what it wrote, and names its version**
 (`FormatsRoundTrip`), of a session machine `M`: its record, which its `info` answer lists, how it

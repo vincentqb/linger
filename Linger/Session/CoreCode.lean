@@ -26,10 +26,9 @@ What `step` keeps:
   scanner stays within its caps: `Bounded`, which every state a daemon runs keeps
   (`reach_bounded`). The headline `bounded` (`Challenge.lean`, part 7) states the clients and the
   fields (`Linger.Session.Bounds`); the decoders and the scanner are internal.
-* An `unknown` message is refused and changes nothing (`onMsg_unknown`); the event that
-  carries it answers only the refusal and keeps the terminal and the record's fields
-  (`step_unknown_refused`), and at every state a daemon reaches a read of such messages alone
-  answers each with its refusal and keeps the terminal (`writers_only`, part 2).
+* An `unknown` message is refused and changes nothing (`onMsg_unknown`); its event answers only
+  the refusal and keeps the terminal (`step_unknown`), and at every state a daemon reaches it
+  does so (`writers_only`, part 2).
 -/
 
 namespace Linger.Session
@@ -583,7 +582,7 @@ private def onMsg (s : State) (c : Client) (m : Msg) : State × List (Effect Pla
           attachSeq := s.attachSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
           finished := none, unseenLines := false }
       let (s, effs) := resizeOwned s c
-      -- Capture here: feedMsgs can change the VT again before effects run.
+      -- the repaint is of the screen as the attach's resize leaves it
       (s,
         effs ++ focusEffects typist before s ++ [.replay c.id (Replay.start s.vt)] ++
           (match s.ended with
@@ -663,69 +662,6 @@ private def conclude (s : State) (ending : Ending) (keep : Bool) : State × List
 
 /-! ## The step function -/
 
-/-- Fold decoded messages through `onMsg`, threading state + effects.
-The client record is re-read each round (attach mutates it); a message
-after a close for this sender or an exit stops affecting state, even before
-the runtime executes those effects. Named so the preservation and stopping
-theorems can target it. -/
-private def feedMsgs (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)) :
-    State × List (Effect Plan) :=
-  msgs.foldl
-    (fun (acc : State × List (Effect Plan)) m =>
-      if acc.2.contains (.close id) || acc.2.contains .exit then acc
-      else
-        match acc.1.client? id with
-        | none => acc
-        | some c' =>
-          let r := onMsg acc.1 c' m
-          (r.1, acc.2 ++ r.2))
-    acc
-
-/-- `feedMsgs` in time linear in the messages and effects. It checks the incoming
-effects for a stop once and then only each message's own, and conses each
-message's effects onto a reversed list, where `feedMsgs` rescans and copies every
-effect so far for each message. -/
-private def feedMsgsTR (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)) :
-    State × List (Effect Plan) :=
-  let r :=
-    msgs.foldl
-      (fun (r : State × List (Effect Plan) × Bool) m =>
-        if r.2.2 then r
-        else
-          match r.1.client? id with
-          | none => r
-          | some c' =>
-            let out := onMsg r.1 c' m
-            (out.1, out.2.reverseAux r.2.1, out.2.contains (.close id) || out.2.contains .exit))
-      (acc.1, [], acc.2.contains (.close id) || acc.2.contains .exit)
-  (r.1, acc.2 ++ r.2.1.reverse)
-
-/-- `feedMsgs` and `feedMsgsTR` are the same function, so `step`, their only compiled
-caller, runs the latter. Local, because a `@[csimp]` theorem must otherwise be public. -/
-@[local csimp]
-private theorem feedMsgs_eq_feedMsgsTR : @feedMsgs = @feedMsgsTR := by
-  funext id msgs acc
-  simp only [feedMsgs, feedMsgsTR]
-  -- Related accumulators hold the same state, the incoming effects followed by
-  -- the reversed ones, and a flag equal to the specification's stop test.
-  refine
-    (List.foldl_rel (r :=
-        fun (b : State × List (Effect Plan)) (c : State × List (Effect Plan) × Bool) =>
-        b = (c.1, acc.2 ++ c.2.1.reverse) ∧
-          c.2.2 = (b.2.contains (.close id) || b.2.contains .exit))
-        ⟨by simp, rfl⟩ ?_).1
-  rintro m - b ⟨s, rev, stop⟩ ⟨rfl, hstop⟩
-  dsimp only at hstop ⊢
-  subst hstop
-  split
-  · exact ⟨rfl, rfl⟩
-  · split
-    · exact ⟨rfl, rfl⟩
-    · rename_i hx _ _ _
-      refine ⟨by simp, ?_⟩
-      simp only [List.contains_append, Bool.not_eq_true, Bool.or_eq_false_iff] at hx ⊢
-      simp only [hx, Bool.false_or]
-
 /-- The daemon's transition: one event in, the next state and the effects to run. -/
 def step (s : State) (ev : Event) : State × List (Effect Plan) :=
   match ev with
@@ -737,15 +673,6 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
       if s.clients.length ≥ maxClients then
         (s, [.send id (.err "too many clients".toUTF8.toList), .close id])
       else ({ s with clients := s.clients ++ [{ id }] }, [])
-  | .bytes id chunk =>
-    match s.client? id with
-    | none => (s, []) -- late bytes from a dropped client
-    | some c =>
-      let (dec, msgs) := c.decoder.feed chunk
-      if dec.errored then
-        let (s, effs) := closeClient s id
-        (s, .close id :: effs)
-      else feedMsgs id msgs (s.setClient { c with decoder := dec }, [])
   | .msg id m =>
     -- one message the connection's framer read from its bytes: its request, answered as the
     -- connection's record stands; a message from a dropped client changes nothing
@@ -753,8 +680,7 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
     | none => (s, [])
     | some c => onMsg s c m
   | .malformed id =>
-    -- bytes the connection's framer cannot read close the connection, as a read does whose frames
-    -- fail to decode
+    -- bytes the connection's framer cannot read close the connection
     match s.client? id with
     | none => (s, [])
     | some _ =>

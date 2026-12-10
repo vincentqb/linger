@@ -6,6 +6,8 @@ import Linger.Display.CoreCode.Alert
 import Linger.Display.CoreCode.Status
 import Linger.Session.WorldCode.Client
 import Linger.Session.WorldCode.Daemon
+import Linger.Session.Suites.Delivery
+import Linger.Session.Tests.Reads
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Wire
@@ -58,7 +60,7 @@ def closeFeedback (e : Env) : IO Unit := do
       let saved ← IO.mkRef (0 : Nat)
       let dropped ← IO.mkRef (0 : Nat)
       let st :=
-        (Linger.Session.run (.boot (Terminal.Vt.Vt.init 20 5) [] [])
+        (Linger.Session.Tests.Reads.run (.boot (Terminal.Vt.Vt.init 20 5) [] [])
             [.connected fd.toNat,
               .bytes fd.toNat (Linger.Session.Wire.encode (.attach .writable 20 5)),
               .ptyOut "pending checkpoint".toUTF8.toList]).1
@@ -69,10 +71,12 @@ def closeFeedback (e : Env) : IO Unit := do
           ending := if exiting then some (.exited 0) else none,
           saveCkpt := fun _ => saved.modify (· + 1), dropCkpt := dropped.modify (· + 1) }
       try
-        let events :=
-          if exiting then [.childExited (.exited 0), .tick Linger.Session.ckptIntervalMs]
-          else [.bytes fd.toNat (Linger.Session.Wire.encode .detachAll)]
-        let after ← Linger.Session.Shell.Daemon.pump rt events
+        let after ←
+          if exiting then
+            Linger.Session.Shell.Daemon.pump rt
+                [.childExited (.exited 0), .tick Linger.Session.ckptIntervalMs]
+          else
+            Linger.Session.Suites.Delivery.deliver rt fd (Linger.Session.Wire.encode .detachAll)
         -- saves run on their own thread; wait for them as the daemon does before exiting
         let after ← Linger.Session.Shell.Daemon.finishSaves after
         let clients := (Linger.Session.infoFields after.st).lookup "clients"

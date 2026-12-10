@@ -4,6 +4,7 @@ import Verify.Harness
 public import Linger.Session.WorldCode.Daemon
 public import Linger.Session.CoreCode.Machine
 import Linger.Session.Tests.Delivery
+import Linger.Session.Tests.Reads
 
 public section
 
@@ -78,6 +79,29 @@ def stall (rt : Rt Session.impl) (fd : UInt32) : IO (Rt Session.impl) := do
       break
     | some c =>
       rt := rt.setConn c
+  return rt
+
+/-- What a connection's bytes do, read as the daemon reads them: the connection's framer takes them
+(`Framer.take`), then gives one release a round (`Framer.release`), each pumped through the effect
+interpreter, until it holds nothing or the connection closes, which drops what it holds. A closing
+connection reads nothing, and one the runtime holds no transport for, which a check planted in
+the session only, reads through a framer of its own. -/
+def deliver (rt : Rt Session.impl) (fd : UInt32) (bytes : List UInt8) : IO (Rt Session.impl) := do
+  let owned : Option Conn := rt.conn? fd
+  if owned.any (·.closing) then
+    return rt
+  let mut f : Session.Framer := (owned.elim {} (·.framer)).take bytes
+  let mut rt := rt
+  for _ in [:f.held.length + 1] do
+    if !f.holds then
+      break
+    let (rest, released) := f.release fd.toNat
+    f := rest
+    if let some c := rt.conn? fd then
+      rt := rt.setConn { c with framer := rest }
+    rt ← pump rt released
+    if owned.isSome && !(rt.conn? fd).any (!·.closing) then
+      break
   return rt
 
 /-- Once the peer resumes, drive production polling and effect execution until
@@ -169,7 +193,7 @@ private def largeReplay (dir : String) (marks : Bool) : IO Unit := do
 
 private def exitTail (dir : String) : IO Unit :=
   withPair dir "exit" (Terminal.Vt.Vt.init 20 5) fun rt peer fd => do
-    let st := (Session.step rt.st (.bytes fd.toNat (Wire.encode (.attach .writable 20 5)))).1
+    let st := (Tests.Reads.run rt.st [.bytes fd.toNat (Wire.encode (.attach .writable 20 5))]).1
     let mut rt := { rt with st }
     let mut expected := ByteArray.empty
     for i in [:16] do
@@ -187,15 +211,14 @@ private def exitTail (dir : String) : IO Unit :=
         "delivery/exit/ending-follows-tail"
     expect (got.eof && !got.decoder.errored && got.decoder.buf.isEmpty) "delivery/exit/clean-eof"
 
-/-- Both messages are decoded before effects run. A replay read from the final
-runtime state would paint the resized screen instead of the attach snapshot. -/
+/-- An attach and a resize in one read: the framer releases the attach in one round and the
+resize in the next, so the peer is painted the screen the attach found, and the session then
+takes the resize. -/
 def snapshotOrder (dir : String) : IO Unit := do
   let vt := (Terminal.Vt.Vt.init 20 5).feed "snapshot".toUTF8.toList
   let expected := ByteArray.mk (Render.synced vt).toArray
   withPair dir "snapshot" vt fun rt peer fd => do
-      let rt ←
-        pump rt
-            [.bytes fd.toNat (Wire.encode (.attach .writable 20 5) ++ Wire.encode (.resize 21 6))]
+      let rt ← deliver rt fd (Wire.encode (.attach .writable 20 5) ++ Wire.encode (.resize 21 6))
       let (_, got) ← collect rt peer expected.size
       expect (got.bytes == expected && rt.st.vt.colCount == 21 && rt.st.vt.rowCount == 6)
           "delivery/snapshot/attach-event-point"
@@ -212,8 +235,8 @@ def pendingWrap (dir : String) : IO Unit := do
       let live := after.toUTF8
       let expected := ByteArray.mk (Render.synced vt).toArray ++ live
       withPair dir s!"pending-{slot}-{glyph}" vt fun rt peer fd => do
-          let rt ←
-            pump rt [.bytes fd.toNat (Wire.encode (.attach .readOnly 0 0)), .ptyOut live.toList]
+          let rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
+          let rt ← pump rt [.ptyOut live.toList]
           let (_, got) ← collect rt peer expected.size
           let received := (Vt.Vt.init 4 2).feed got.bytes.toList
           let continued := vt.feed live.toList
@@ -228,7 +251,7 @@ private def repeatedAttach (dir : String) : IO Unit := do
   let expected := ByteArray.mk (Render.synced vt).toArray
   withPair dir "repeat" vt fun rt peer fd => do
       let request := Wire.encode (.attach .writable 20 5)
-      let rt ← pump rt [.bytes fd.toNat (request ++ request)]
+      let rt ← deliver rt fd (request ++ request)
       -- An error is behind the repaint, so collect until the connection has
       -- produced both responses rather than stopping at the first frame.
       let rt ← stall rt fd
@@ -243,7 +266,7 @@ throwing out of the serving loop. Ordinary repeated attach never emits it. -/
 def duplicateEffect (dir : String) : IO Unit := do
   let vt := Terminal.Vt.Vt.init 20 5
   withPair dir "duplicate-effect" vt fun rt _peer fd => do
-      let rt ← pump rt [.bytes fd.toNat (Wire.encode (.attach .readOnly 0 0))]
+      let rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
       let cleaned ←
         try
           let (rt, feedback) ← runEffect rt (.replay fd.toNat (Replay.start vt))
@@ -267,7 +290,8 @@ def prefixOrder (dir : String) : IO Unit := do
         let (rt', events) ←
           runEffect rt (.send fd.toNat (.output (List.replicate Session.outputChunk 0x41)))
         rt ← pump rt' events
-      rt ← pump rt [.bytes fd.toNat (Wire.encode (.attach .readOnly 0 0)), .ptyOut [0x5A]]
+      rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
+      rt ← pump rt [.ptyOut [0x5A]]
       let expected := preceding ++ ByteArray.mk (Render.synced vt).toArray ++ "Z".toUTF8
       let (_, got) ← collect rt peer expected.size
       expect (got.bytes == expected && !got.eof && !got.decoder.errored)
@@ -279,7 +303,7 @@ def titleChunks (dir : String) : IO Unit := do
   let some vt := Linger.Session.Tests.Delivery.acceptedTitle
     | throw (IO.userError "delivery title fixture was refused")
   withPair dir "title" vt fun rt peer fd => do
-      let rt ← pump rt [.bytes fd.toNat (Wire.encode (.attach .readOnly 0 0))]
+      let rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
       let expected := ByteArray.mk (Render.synced vt).toArray
       let (_, got) ← collect rt peer expected.size
       expect (got.bytes == expected && !got.decoder.errored && got.bounded)
@@ -291,7 +315,7 @@ def liveBound (dir : String) : IO Unit := do
   let some vt := Linger.Session.Tests.Delivery.acceptedScreen false
     | throw (IO.userError "large delivery fixture was refused")
   withPair dir "bound" vt fun rt _peer fd => do
-      let mut rt ← pump rt [.bytes fd.toNat (Wire.encode (.attach .readOnly 0 0))]
+      let mut rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
       rt ← stall rt fd
       let mut bounded := true
       let mut queued := false
@@ -338,7 +362,7 @@ def closingBound (dir : String) : IO Unit := do
       let peers ← IO.mkRef ([] : List UInt32)
       let latest ← IO.mkRef rt
       try
-        let mut rt ← pump rt [.bytes fd.toNat (Wire.encode (.attach .readOnly 0 0))]
+        let mut rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
         rt ← stall rt fd
         let (rt', more) ← runEffect rt (.close fd.toNat)
         rt ← pump rt' more
@@ -353,7 +377,7 @@ def closingBound (dir : String) : IO Unit := do
           rt ← pump rt' events
           let added := rt.conns.filter (fun c => !old.contains c.fd)
           for c in added do
-            rt ← pump rt [.bytes c.fd.toNat (Wire.encode (.attach .readOnly 0 0))]
+            rt ← deliver rt c.fd (Wire.encode (.attach .readOnly 0 0))
             rt ← stall rt c.fd
             let (rt', more) ← runEffect rt (.close c.fd.toNat)
             rt ← pump rt' more
@@ -452,14 +476,15 @@ private def serveTail (dir : String) : IO Unit := do
     reapOrKill server 0
     IO.FS.removeDirAll dir
 
-/-- A retained transport is already logically closed. Exercise both decoded
-commands in one packet and bytes already waiting in the event queue. -/
+/-- A retained transport is already logically closed. Exercise a request behind the close in the
+same read, which the framer drops with what it holds, a later read, which the daemon never makes
+of a closing connection, and a close another connection asks for. -/
 def closeOrder (dir : String) : IO Unit := do
   for variant in ["packet", "queued", "other-client"] do
     withPair dir s!"close-order-{variant}" (Vt.Vt.init 20 5) fun rt _ fd => do
         let id := fd.toNat
         let control := id + 1
-        let attached := (Session.step rt.st (.bytes id (Wire.encode (.attach .writable 20 5)))).1
+        let attached := (Tests.Reads.run rt.st [.bytes id (Wire.encode (.attach .writable 20 5))]).1
         let dirty := (Session.step attached (.ptyOut [0x41])).1
         let st :=
           if variant == "other-client" then (Session.step dirty (.connected control)).1 else dirty
@@ -471,10 +496,14 @@ def closeOrder (dir : String) : IO Unit := do
             saveCkpt := fun s => saved.modify (· ++ [s.fields]) }
         let detach := Wire.encode .detachAll
         let later := Wire.encode (.resize 33 7)
-        let events :=
-          if variant == "packet" then [.bytes id (detach ++ later)]
-          else [.bytes (if variant == "other-client" then control else id) detach, .bytes id later]
-        let rt ← pump rt events
+        let rt ←
+          if variant == "packet" then
+            deliver rt fd (detach ++ later)
+          else
+            do
+              let rt ←
+                deliver rt (if variant == "other-client" then UInt32.ofNat control else fd) detach
+              deliver rt fd later
         -- saves run on their own thread; wait for them as the daemon does before exiting
         let rt ← finishSaves rt
         expect
@@ -484,11 +513,13 @@ def closeOrder (dir : String) : IO Unit := do
             s!"delivery/close-order/{variant}"
 
 /-- Exercise the compiled monadic driver with a batch large enough to expose
-stack growth, and observe a real command at the end of that batch. -/
+stack growth, and observe a real command, which the connection's framer released, at the end of
+that batch. -/
 def largeBatch (dir : String) : IO Unit :=
   withPair dir "large-batch" (Vt.Vt.init 20 5) fun rt _ fd => do
-    let events := List.replicate 100000 (.tick 0) ++ [.bytes fd.toNat (Wire.encode (.resize 30 6))]
-    let rt ← pump rt events
+    let some c := rt.conn? fd | throw (IO.userError "delivery/large-batch: no connection")
+    let (framer, released) := (c.framer.take (Wire.encode (.resize 30 6))).release fd.toNat
+    let rt ← pump (rt.setConn { c with framer }) (List.replicate 100000 (.tick 0) ++ released)
     expect
         (!rt.exiting && rt.st.vt.colCount == 30 && rt.st.vt.rowCount == 6 && (rt.conn? fd).isSome)
         "delivery/large-batch/reaches-final-command"
@@ -497,7 +528,7 @@ def largeBatch (dir : String) : IO Unit :=
 must settle before stale client input, leaving persistence eligible to retry. -/
 def failureFeedback (dir : String) : IO Unit :=
   withPair dir "failure-feedback" (Vt.Vt.init 20 5) fun rt peer fd => do
-    let st := (Session.step rt.st (.bytes fd.toNat (Wire.encode (.attach .writable 20 5)))).1
+    let st := (Tests.Reads.run rt.st [.bytes fd.toNat (Wire.encode (.attach .writable 20 5))]).1
     let saved ← IO.mkRef ([] : List (List (String × String)))
     let rt : Rt Session.impl :=
       { rt with
@@ -506,7 +537,11 @@ def failureFeedback (dir : String) : IO Unit :=
           saved.modify (· ++ [Session.infoFields st])
           throw (IO.userError "injected feedback save failure") }
     close peer
-    let rt ← pump rt [.ptyOut [0x41], .bytes fd.toNat (Wire.encode (.resize 31 6))]
+    -- the round reads the program's output, then the connection's resize, which its framer
+    -- releases: stale once the output's send has lost the connection
+    let some c := rt.conn? fd | throw (IO.userError "delivery/feedback: no connection")
+    let (framer, stale) := (c.framer.take (Wire.encode (.resize 31 6))).release fd.toNat
+    let rt ← pump (rt.setConn { c with framer }) (.ptyOut [0x41] :: stale)
     -- the save runs on its own thread, and its failure comes back as the next round's event
     let (rt, failed) ← collectSave rt true
     let rt ← pump rt failed
@@ -540,7 +575,8 @@ def unwritable (dir : String) : IO Unit :=
     let bad ← unixListen path
     let id := bad.toNat
     let rt := { rt with conns := rt.conns ++ [{ fd := bad }] }
-    let rt ← pump rt [.connected id, .bytes id (Wire.encode (.attach .readOnly 0 0))]
+    let rt ← pump rt [.connected id]
+    let rt ← deliver rt bad (Wire.encode (.attach .readOnly 0 0))
     let probe ← unixConnect path
     let retired := probe < 0
     unless retired do

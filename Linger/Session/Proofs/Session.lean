@@ -43,7 +43,7 @@ Proved here:
   event stream; `bounded` (`Challenge.lean`, part 7) states the first two at every state a
   daemon runs (`bounds_holds`).
 * An `unknown` wire message is refused with an error reply and produces no state change
-  (`onMsg_unknown`, `step_unknown_refused`; `writers_only`, part 2).
+  (`onMsg_unknown`; `writers_only`, part 2).
 -/
 
 namespace Linger.Session
@@ -221,23 +221,39 @@ theorem closeClient_labels (s : State) (id : Nat) : (closeClient s id).1.fields 
   dsimp only
   split <;> rfl
 
-/-- A malformed peer takes the same persistence transition as EOF, then asks
-the runtime to close its fd. No buffered malformed decoder survives. -/
-theorem step_bytes_malformed_close (s : State) (id : Nat) (chunk : List UInt8) (c : Client)
-    (hc : s.client? id = some c) (he : (c.decoder.feed chunk).1.errored = true) :
-    step s (.bytes id chunk) = ((closeClient s id).1, .close id :: (closeClient s id).2) := by
-  simp [step, hc, he]
+/-- One connection's messages, answered in order through `onMsg` from its record as each finds
+it, threading state and effects, until one asks the connection's close or the daemon's exit,
+after which none acts: the fold over a connection's messages that the models' functions of a list
+of messages read (`Rights.read`, `Size.asks`, `Hears.msgs`, `Repaint.msgs`, `Kill.reached`), at
+which a message steps as the fold of it alone (`step_msg`). -/
+def feedMsgs (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)) :
+    State × List (Effect Plan) :=
+  msgs.foldl
+    (fun (acc : State × List (Effect Plan)) m =>
+      if acc.2.contains (.close id) || acc.2.contains .exit then acc
+      else
+        match acc.1.client? id with
+        | none => acc
+        | some c' =>
+          let r := onMsg acc.1 c' m
+          (r.1, acc.2 ++ r.2))
+    acc
 
-/-- A message is a read of it alone but for the decoder a read advances: the batch of that one
-message, from no effects. -/
+/-- A message steps as the fold of it alone, from no effects: as `onMsg` answers it from the
+connection's record, and as nothing when the session holds no record of the connection. -/
 theorem step_msg (s : State) (id : Nat) (m : Msg) :
     step s (.msg id m) = feedMsgs id [m] (s, []) := by
   simp only [step, feedMsgs, List.foldl_cons, List.foldl_nil, List.contains_nil, Bool.or_self,
     Bool.false_eq_true, ↓reduceIte]
   split <;> simp_all
 
-/-- Bytes a connection's framer cannot read close the connection, as a read whose frames fail to
-decode does: the close first, then what the connection's close asks. -/
+/-- A message from a connection the session holds a record of is answered as `onMsg` answers it,
+from that record. -/
+theorem step_msg_some {s : State} {id : Nat} {c : Client} (hc : s.client? id = some c) (m : Msg) :
+    step s (.msg id m) = onMsg s c m := by simp [step, hc]
+
+/-- Bytes a connection's framer cannot read close the connection: the close first, then what the
+connection's close asks. -/
 theorem step_malformed (s : State) (id : Nat) (c : Client) (hc : s.client? id = some c) :
     step s (.malformed id) = ((closeClient s id).1, .close id :: (closeClient s id).2) := by
   simp [step, hc]
@@ -973,31 +989,6 @@ theorem step_bounded (s : State) (ev : Event) (h : Bounded s) : Bounded (step s 
         · simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
           subst hm
           exact ⟨rfl, by simp [Wire.maxPayload]⟩
-  · -- bytes
-    rename_i id chunk
-    split
-    · exact h'
-    · rename_i c hfind
-      dsimp only
-      split
-      · -- decoder errored: client dropped
-        exact closeClient_bounded s id h'
-      · rename_i herr
-        apply feedMsgs_bounded
-        dsimp only
-        have hcmem := client?_mem hfind
-        have hcok := hdec c hcmem
-        -- the new decoder is healthy: not errored (guard) and capped
-        refine ⟨?_, hlb, ?_, hscan⟩
-        · simpa [setClient_length] using hcl
-        · refine decOk_setClient s _ ⟨?_, ?_⟩ hdec
-          · dsimp only
-            simpa using herr
-          · dsimp only
-            have := Wire.Decoder.feed_buf_le c.decoder chunk (by simp [hcok.1])
-            rcases hsplit : c.decoder.feed chunk with ⟨d2, ms2⟩
-            rw [hsplit] at this
-            simpa [hsplit] using this
   · -- msg: one message, answered as the connection's record stands
     split
     · exact h'
@@ -1150,17 +1141,6 @@ theorem step_held (s : State) (ev : Event) (h : Held s) : Held (step s ev).1 := 
         · simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
           subst hc
           exact ⟨fun a => by simp at a, fun _ => rfl⟩
-  · -- bytes
-    split
-    · exact h
-    · rename_i c hfind
-      dsimp only
-      split
-      · exact closeClient_held s _ h
-      · apply feedMsgs_preserves (P := Held)
-        · intro s' c' m hc' hs'
-          exact onMsg_held s' c' m hs' (hs'.2 c' (client?_mem hc'))
-        · exact setClient_held h (h.2 c (client?_mem hfind))
   · -- msg
     split
     · exact h
@@ -1197,8 +1177,7 @@ theorem onMsg_vt_preserves {P : Vt.Vt → Prop}
   grind
 
 /-- Resize and feed are the only terminal transitions a session performs.
-This lifts either kind of terminal invariant through the actual message batch
-and mediator, retaining their stop behavior and VT projection. -/
+This lifts either kind of terminal invariant through a message and the mediator. -/
 theorem step_vt_preserves {P : Vt.Vt → Prop}
     (hresize : ∀ vt cols rows, P vt → P (vt.resize cols rows))
     (hfeed : ∀ vt bytes, P vt → P (vt.feed bytes)) (s : State) (ev : Event) (h : P s.vt) :
@@ -1210,15 +1189,6 @@ theorem step_vt_preserves {P : Vt.Vt → Prop}
     split
     · exact h
     · exact h
-  · split
-    · exact h
-    · dsimp only
-      split
-      · simpa only [closeClient_vt] using h
-      · apply
-          feedMsgs_preserves _ _ _ (P := fun s => P s.vt)
-            (fun _ _ m _ hs => onMsg_vt_preserves hresize m hs)
-        simpa [State.setClient] using h
   · split
     · exact h
     · exact onMsg_vt_preserves hresize _ h
@@ -1318,12 +1288,6 @@ theorem onMsg_lookSeq_le (s : State) (c : Client) (m : Msg) (h : s.lookSeq ≤ s
   unfold onMsg
   grind
 
-theorem feedMsgs_lookSeq_le (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
-    (h : acc.1.lookSeq ≤ acc.1.outSeq) :
-    (feedMsgs id msgs acc).1.lookSeq ≤ (feedMsgs id msgs acc).1.outSeq :=
-  feedMsgs_preserves id msgs acc (P := fun s => s.lookSeq ≤ s.outSeq)
-    (fun _ _ _ _ hs => onMsg_lookSeq_le _ _ _ hs) h
-
 /-- One event keeps `behind` honest, whatever it is. -/
 theorem step_lookSeq_le (s : State) (ev : Event) (h : s.lookSeq ≤ s.outSeq) :
     (step s ev).1.lookSeq ≤ (step s ev).1.outSeq := by
@@ -1333,7 +1297,6 @@ theorem step_lookSeq_le (s : State) (ev : Event) (h : s.lookSeq ≤ s.outSeq) :
   all_goals
     first
     | exact h
-    | (apply feedMsgs_lookSeq_le; exact h)
     | exact onMsg_lookSeq_le _ _ _ h
     | (dsimp only; omega)
 
@@ -1352,16 +1315,15 @@ theorem run_lookSeq_le (s : State) (evs : List Event) (h : s.lookSeq ≤ s.outSe
 
 The concurrency question, at the layer where it is answerable. The
 daemon is single-threaded: `poll` reports several ready fds, the
-runtime reads each into its own `.bytes` event, and `step` serializes
-them — so there are no data races by construction. What remains is
-*interleaving*, and the hazard is cross-talk: could bytes from client A
-corrupt client B's frame boundaries, or rewrite B's record?
+runtime feeds each read to its connection's own framer, and `step` serializes
+the `.msg` and `.malformed` events the framers release — so there are no data races by
+construction. What remains is *interleaving*, and the hazard is cross-talk: could bytes from
+client A corrupt client B's frame boundaries, or rewrite B's record?
 
-It cannot: `.bytes id` touches only client `id`'s record. Every
-other client's decoder — mid-frame or not — is bit-identical
-afterwards, whatever bytes arrive and however they were chunked (the wire's
-re-chunking invariance, `Wire.Decoder.feed_append`, supplies the per-connection half: any
-split of A's stream yields the same messages in the same order).
+It cannot: each connection's bytes feed its own framer, and `.msg id` and `.malformed id` touch
+only client `id`'s record. Every other client's record is bit-identical afterwards, whatever
+messages arrive (the framer's stream law, `Framer.run_stream`, supplies the per-connection half:
+any split of A's stream yields the same messages in the same order).
 -/
 
 theorem client?_id {s : State} {id : Nat} {c : Client} (h : s.client? id = some c) : c.id = id := by
@@ -1417,26 +1379,22 @@ theorem feedMsgs_other (id : Nat) (msgs : List Msg) (acc : State × List (Effect
         rw [client?_id hc]; exact h)]
   exact hs
 
-/-- Isolation: bytes from one client cannot alter another client's
-record — including its wire decoder, so a peer stuck mid-frame stays
-mid-frame and resumes correctly on its next chunk. Daemon-level
-concurrency safety is this, plus re-chunking invariance (per-connection ordering),
-plus single-threadedness. -/
-theorem step_bytes_isolates (s : State) (id : Nat) (chunk : List UInt8) {other : Nat}
-    (h : other ≠ id) : (step s (.bytes id chunk)).1.client? other = s.client? other := by
+/-- Isolation: a message from one client cannot alter another client's record. Daemon-level
+concurrency safety is this, plus the framer's per-connection ordering, plus
+single-threadedness. -/
+theorem step_msg_isolates (s : State) (id : Nat) (m : Msg) {other : Nat} (h : other ≠ id) :
+    (step s (.msg id m)).1.client? other = s.client? other := by
+  rw [step_msg, feedMsgs_other id _ _ h]
+
+/-- …nor can bytes its framer cannot read, which close its connection alone. -/
+theorem step_malformed_isolates (s : State) (id : Nat) {other : Nat} (h : other ≠ id) :
+    (step s (.malformed id)).1.client? other = s.client? other := by
   unfold step
   dsimp only
   split
   · rfl
-  · rename_i c hfind
-    split
-    · dsimp only [closeClient]
-      split <;> exact dropClient_other h
-    · rw [feedMsgs_other id _ _ h]
-      exact
-        setClient_other
-          (by
-            rw [client?_id hfind]; exact h)
+  · dsimp only [closeClient]
+    split <;> exact dropClient_other h
 
 /-! ## Trace lift — the per-step theorems over the daemon's whole life
 
@@ -1484,16 +1442,14 @@ break the bounds or the screen invariant. -/
 theorem run_wf (s : State) (evs : List Event) (h : WF s) : WF (run s evs).1 :=
   run_preserves s evs (fun s ev _ hs => step_wf s ev hs) h
 
-/-- Isolation over a whole trace, as the headline of this name (`Challenge.lean`, part 2)
-states it over `Session.trace`: one client's entire byte stream,
-however chunked, leaves every other client's record — decoder included
-— bit-identical. -/
-theorem run_bytes_isolates (s : State) (id : Nat) (chunks : List (List UInt8)) {other : Nat}
-    (h : other ≠ id) : (run s (chunks.map (Event.bytes id))).1.client? other = s.client? other := by
+/-- Isolation over a whole trace: one client's every message, however many, leaves every other
+client's record bit-identical. -/
+theorem run_msgs_isolates (s : State) (id : Nat) (msgs : List Msg) {other : Nat} (h : other ≠ id) :
+    (run s (msgs.map (Event.msg id))).1.client? other = s.client? other := by
   apply run_preserves _ _ (P := fun t => t.client? other = s.client? other) ?_ rfl
   intro t ev hev ht
-  obtain ⟨chunk, _, rfl⟩ := List.mem_map.mp hev
-  rw [step_bytes_isolates t id chunk h]
+  obtain ⟨m, _, rfl⟩ := List.mem_map.mp hev
+  rw [step_msg_isolates t id m h]
   exact ht
 
 /-! ## Renderability lifted to the daemon's whole life
@@ -2374,13 +2330,13 @@ theorem events_observed (s : State) (id : Nat) (chunk : List UInt8) :
 
 /-! ## Read-only clients
 
-A client that attached read-only is a watcher, whatever its terminal's size. Whatever bytes it
-sends, however chunked, leave the terminal and the labels alone, and every effect they cause is a
+A client that attached read-only is a watcher, whatever its terminal's size. Whatever messages it
+sends, however many, leave the terminal and the labels alone, and every effect they cause is a
 message to it, its own disconnection or a checkpoint: it can look and leave, and nothing else.
-Its records stay watchers' across the trace: no message detaches it or makes it writable, and a
-decoder error removes every record with its identifier. -/
+Its records stay watchers' across the trace: no message detaches it or makes it writable, and
+bytes its framer cannot read remove every record with its identifier. -/
 
-/-- An effect a watcher's bytes may cause: a message to it, its own disconnection, or a
+/-- An effect a watcher's messages may cause: a message to it, its own disconnection, or a
 checkpoint. -/
 def watcherEffect (id : Nat) : Effect Plan → Bool
   | .send to _ | .close to => to == id
@@ -2502,67 +2458,36 @@ theorem feedMsgs_watcher (id : Nat) (msgs : List Msg) (acc : State × List (Effe
   · rw [onMsg_watcher_labels r.1 c m ha hs, hlb]
   · simp [List.all_append, hq', onMsg_watcher_own r.1 c m ha hs]
 
-/-- One read from a watcher keeps its records watchers', leaves the terminal and the labels
-alone, and adds only effects a watcher may cause. -/
-theorem step_bytes_watcher (s : State) (id : Nat) (chunk : List UInt8) (hw : Watches s id) :
-    Watches (step s (.bytes id chunk)).1 id ∧
-      (step s (.bytes id chunk)).1.vt = s.vt ∧
-      (step s (.bytes id chunk)).1.fields = s.fields ∧
-      (step s (.bytes id chunk)).2.all (watcherEffect id) = true := by
-  unfold step
-  dsimp only
-  split
-  · exact ⟨hw, rfl, rfl, rfl⟩
-  · rename_i c hc
-    obtain ⟨ha, hs⟩ := hw c hc
-    have hid : c.id = id := client?_id hc
-    split
-    · refine ⟨fun c' h' => ?_, closeClient_vt s id, closeClient_labels s id, ?_⟩
-      · rw [closeClient_client?] at h'
-        cases h'
-      · have hcl := closeClient_watcher s id hc hs
-        have hq : (closeClient s id).2.all (watcherEffect id) = true := by
-          rw [List.all_eq_true]
-          intro e he
-          rw [hcl e he]
-          rfl
-        simp [List.all_cons, hq, watcherEffect]
-    · have hw0 :=
-        watches_setClient (c := { c with decoder := (c.decoder.feed chunk).1 }) hid hc ha hs
-      exact
-        feedMsgs_watcher id (c.decoder.feed chunk).2
-          (s.setClient { c with decoder := (c.decoder.feed chunk).1 }, []) hw0 rfl
-
-/-- Bytes from a watcher, however chunked, leave the terminal and the labels alone and add only
+/-- Messages from a watcher, however many, leave the terminal and the labels alone and add only
 effects a watcher may cause. -/
-theorem run_bytes_watcher (s : State) (id : Nat) (chunks : List (List UInt8)) (hw : Watches s id) :
-    (run s (chunks.map (Event.bytes id))).1.vt = s.vt ∧
-      (run s (chunks.map (Event.bytes id))).1.fields = s.fields ∧
-      (run s (chunks.map (Event.bytes id))).2.all (watcherEffect id) = true := by
-  induction chunks generalizing s with
+theorem run_msgs_watcher (s : State) (id : Nat) (msgs : List Msg) (hw : Watches s id) :
+    (run s (msgs.map (Event.msg id))).1.vt = s.vt ∧
+      (run s (msgs.map (Event.msg id))).1.fields = s.fields ∧
+      (run s (msgs.map (Event.msg id))).2.all (watcherEffect id) = true := by
+  induction msgs generalizing s with
   | nil => exact ⟨rfl, rfl, rfl⟩
-  | cons chunk rest
-    ih =>
-    obtain ⟨hw', hvt, hlb, hq⟩ := step_bytes_watcher s id chunk hw
-    obtain ⟨hvt', hlb', hq'⟩ := ih (step s (.bytes id chunk)).1 hw'
+  | cons m rest ih =>
+    obtain ⟨hw', hvt, hlb, hq⟩ := feedMsgs_watcher id [m] (s, []) hw rfl
+    rw [← step_msg] at hw' hvt hlb hq
+    obtain ⟨hvt', hlb', hq'⟩ := ih (step s (.msg id m)).1 hw'
     simp only [List.map_cons, run]
     exact ⟨hvt'.trans hvt, hlb'.trans hlb, by simp [List.all_append, hq, hq']⟩
 
-/-- **A watcher can look and leave, and nothing else**: whatever bytes it sends, however
-chunked, and whatever its terminal's size, leave the terminal and the labels unchanged, and every
-effect they cause is a message to the watcher, its own disconnection or a checkpoint. -/
-theorem run_readonly (s : State) (id : Nat) (chunks : List (List UInt8)) {c : Client}
+/-- **A watcher can look and leave, and nothing else**: whatever messages it sends, however many,
+and whatever its terminal's size, leave the terminal and the labels unchanged, and every effect
+they cause is a message to the watcher, its own disconnection or a checkpoint. -/
+theorem run_readonly (s : State) (id : Nat) (msgs : List Msg) {c : Client}
     (hc : s.client? id = some c) (attached : c.attached = true) (watcher : c.mode = .readOnly) :
-    (run s (chunks.map (Event.bytes id))).1.terminal = s.terminal ∧
-      (run s (chunks.map (Event.bytes id))).1.fieldList = s.fieldList ∧
-      ∀ eff ∈ (run s (chunks.map (Event.bytes id))).2,
+    (run s (msgs.map (Event.msg id))).1.terminal = s.terminal ∧
+      (run s (msgs.map (Event.msg id))).1.fieldList = s.fieldList ∧
+      ∀ eff ∈ (run s (msgs.map (Event.msg id))).2,
         (∃ m, eff = .send id m) ∨ eff = .close id ∨ eff = .checkpoint := by
   have hw : Watches s id := by
     intro c' h
     rw [hc] at h
     cases h
     exact ⟨attached, watcher⟩
-  obtain ⟨hvt, hlb, hq⟩ := run_bytes_watcher s id chunks hw
+  obtain ⟨hvt, hlb, hq⟩ := run_msgs_watcher s id msgs hw
   refine ⟨hvt, hlb, fun eff he => ?_⟩
   have own := List.all_eq_true.mp hq eff he
   cases eff with
@@ -2571,25 +2496,11 @@ theorem run_readonly (s : State) (id : Nat) (chunks : List (List UInt8)) {c : Cl
   | checkpoint => exact .inr (.inr rfl)
   | _ => simp [watcherEffect] at own
 
-/-! ## One read and one close, as the headlines state them
+/-! ## One message and one close, as the headlines state them
 
-The headline theorems name `step`, not the handlers it calls. A read that completes exactly one
-message is that message's answer (`step_bytes_single`), so the focus reports and the refusal of an
-unknown request restate as `step` events. -/
-
-/-- A read that completes exactly one message, with a healthy decoder, is that message's answer
-from the sender's record with its decoder advanced. -/
-theorem step_bytes_single {s : State} {id : Nat} {chunk : List UInt8} {c : Client}
-    {dec : Wire.Decoder} {m : Msg} (hc : s.client? id = some c)
-    (read : c.decoder.feed chunk = (dec, [m])) (healthy : dec.errored = false) :
-    step s (.bytes id chunk) =
-      onMsg (s.setClient { c with decoder := dec }) { c with decoder := dec } m := by
-  have he : ({ c with decoder := dec } : Client).id = id := (client?_id hc : c.id = id)
-  have h1 :
-    (s.setClient { c with decoder := dec }).client? id = some { c with decoder := dec } := by
-    rw [← he]; exact client?_setClient (he ▸ hc)
-  simp only [step, hc, read, healthy, Bool.false_eq_true, ↓reduceIte, feedMsgs, List.foldl_cons,
-    List.foldl_nil, List.contains_nil, Bool.or_self, h1, List.nil_append]
+The headline theorems name `step`, not the handlers it calls. A message from a connection the
+session holds a record of is its answer from that record (`step_msg_some`), so the focus reports
+restate as `step` events. -/
 
 /-- A resize by the size owner asks the runtime for nothing but a pty resize. -/
 theorem resizeOwned_effects (s : State) (c : Client) :
@@ -2661,74 +2572,6 @@ theorem onMsg_attach_writePty (t : State) (c : Client) (mode : Mode) (cols rows 
       exact Or.inl (Or.inr hm)
   · simp
 
-/-- **Focus follows typing, on attach**: a read that completes exactly one attach writes to the
-program only `CSI I`, and exactly when the program enabled focus reporting, the attach comes from
-a connection not yet attached and asks to be writable, whatever its terminal's size, and nobody
-else could type. -/
-theorem step_attach_focus (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {mode : Mode} {cols rows : UInt32} (hc : s.client? id = some c)
-    (read : c.decoder.feed chunk = (dec, [.attach mode cols rows])) (healthy : dec.errored = false)
-    (bytes : List UInt8) :
-    Effect.writePty bytes ∈ (step s (.bytes id chunk)).2 ↔
-      bytes = [0x1B, 0x5B, 0x49] ∧
-        s.terminal.getModes.focusEvents = true ∧
-        c.attached = false ∧
-        mode = .writable ∧
-        ∀ other ∈ s.roster,
-          other.id ≠ id → (other.attached && other.mode == .writable) = false := by
-  have hid : c.id = id := client?_id hc
-  have hc' : s.client? c.id = some c := by
-    rw [hid]; exact hc
-  rw [step_bytes_single hc read healthy, onMsg_attach_writePty]
-  let c1 : Client := { c with decoder := dec }
-  let t := s.setClient c1
-  let c' : Client :=
-    { c1 with
-      attached := true, mode, seq := t.attachSeq, cols, rows }
-  let t1 : State :=
-    { t.setClient c' with
-      attachSeq := t.attachSeq + 1, lookSeq := t.outSeq, asking := false, notice := none,
-      finished := none, unseenLines := false }
-  show
-    (c1.attached = false ∧
-        Effect.writePty bytes ∈ focusEffects (mode == .writable) t.focused (resizeOwned t1 c').1) ↔
-      _
-  have h1 : t.client? c'.id = some c1 := client?_setClient (c := c1) hc'
-  have hmodes : (resizeOwned t1 c').1.vt.getModes = s.vt.getModes := (resizeOwned_frame t1 c').2
-  have hafter (hs : mode = .writable) : (resizeOwned t1 c').1.focused = true := by
-    have hf : (t.setClient c').focused = true := focused_setClient (c := c') h1 rfl hs
-    simp only [State.focused, (resizeOwned_frame t1 c').1]
-    exact hf
-  cases ha : c.attached
-  · have hbefore :
-      t.focused = s.clients.any (fun x => x.id != id && (x.attached && x.mode == .writable)) := by
-      rw [focused_setClient_unattached s c1 ha]
-      simp only [c1, hid]
-    unfold focusEffects
-    rw [hbefore]
-    rcases (by cases mode <;> simp : mode = .readOnly ∨ mode = .writable) with hm | hm
-    · simp only [hm, mode_beq, reduceCtorEq, decide_false, Bool.false_and, Bool.false_eq_true,
-        ↓reduceIte, List.not_mem_nil, and_false, false_and]
-    · rw [hafter hm, hmodes, hm]
-      have key :
-        s.clients.any (fun x => x.id != id && (x.attached && x.mode == .writable)) = false ↔
-          ∀ other ∈ s.clients,
-            other.id ≠ id → (other.attached && other.mode == .writable) = false := by
-        rw [List.any_eq_false]
-        constructor
-        · intro h other hother hne
-          simpa [bne_iff_ne, hne] using h other hother
-        · intro h other hother
-          by_cases hne : other.id = id
-          · simp [hne]
-          · simpa [bne_iff_ne, hne] using h other hother hne
-      simp only [State.terminal, State.roster]
-      rw [← key]
-      generalize s.clients.any (fun x => x.id != id && (x.attached && x.mode == .writable)) = A
-      generalize s.vt.getModes.focusEvents = fe
-      cases A <;> cases fe <;> simp [focusReport]
-  · simp
-
 /-- **…and on close**: closing a connection writes to the program only `CSI O`, and exactly when
 the program enabled focus reporting and the connection, which was writable, was the last
 through which someone could type. -/
@@ -2784,48 +2627,6 @@ theorem step_closed_focus (s : State) (id : Nat) (bytes : List UInt8) :
     rw [htyp, hb, ha, hm]
     rfl
 
-/-- **An unknown request is refused**: a read that completes exactly one message this version does
-not know gets the reason, and the session's terminal and labels stay as they were. -/
-theorem step_unknown_refused (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {tag : UInt8} {payload : List UInt8} (hc : s.client? id = some c)
-    (read : c.decoder.feed chunk = (dec, [.unknown tag payload])) (healthy : dec.errored = false) :
-    (step s (.bytes id chunk)).2 = [.send id (.err "unknown message".toUTF8.toList)] ∧
-      (step s (.bytes id chunk)).1.terminal = s.terminal ∧
-      (step s (.bytes id chunk)).1.fieldList = s.fieldList := by
-  have hid : c.id = id := client?_id hc
-  rw [step_bytes_single hc read healthy, onMsg_unknown]
-  exact ⟨by simp [hid], rfl, rfl⟩
-
-/-- **A kill stops the program, and nothing after it takes effect**: a read whose first message
-is a kill, from a client that may send one, stops the program and closes the client's
-connection, whatever the read holds after the kill, and the session's terminal and labels stay
-as they were. -/
-theorem step_kill_stops (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {rest : List Msg} (hc : s.client? id = some c)
-    (writable : c.mode = .writable) (read : c.decoder.feed chunk = (dec, .kill :: rest))
-    (healthy : dec.errored = false) :
-    (step s (.bytes id chunk)).2 = [.stopProgram, .close id] ∧
-      (step s (.bytes id chunk)).1.terminal = s.terminal ∧
-      (step s (.bytes id chunk)).1.fieldList = s.fieldList := by
-  have he : ({ c with decoder := dec } : Client).id = id := (client?_id hc : c.id = id)
-  have h1 :
-    (s.setClient { c with decoder := dec }).client? id = some { c with decoder := dec } := by
-    rw [← he]; exact client?_setClient (he ▸ hc)
-  have killed :
-    onMsg (s.setClient { c with decoder := dec }) { c with decoder := dec } .kill =
-      (s.setClient { c with decoder := dec }, [.stopProgram, .close id]) := by
-    rw [onMsg_kill]
-    simp [writable, ← he]
-  have first :
-    step s (.bytes id chunk) =
-      feedMsgs id rest (s.setClient { c with decoder := dec }, [.stopProgram, .close id]) := by
-    simp only [step, hc, read, healthy, Bool.false_eq_true, ↓reduceIte]
-    rw [show (Msg.kill :: rest) = [.kill] ++ rest from rfl, feedMsgs_append]
-    simp only [feedMsgs, List.foldl_cons, List.foldl_nil, List.contains_nil, Bool.or_self,
-      Bool.false_eq_true, ↓reduceIte, h1, killed, List.nil_append]
-  rw [first, feedMsgs_after_close id rest _ (by simp)]
-  exact ⟨rfl, rfl, rfl⟩
-
 /-- No message stops the daemon: only the end of its program does. -/
 theorem onMsg_no_exit (s : State) (c : Client) (m : Msg) : Effect.exit ∉ (onMsg s c m).2 := by
   cases m
@@ -2834,25 +2635,6 @@ theorem onMsg_no_exit (s : State) (c : Client) (m : Msg) : Effect.exit ∉ (onMs
     dsimp only
     repeat' split
   all_goals simp
-
-/-- A read never stops the daemon. -/
-theorem step_bytes_no_exit (s : State) (id : Nat) (chunk : List UInt8) :
-    Effect.exit ∉ (step s (.bytes id chunk)).2 := by
-  simp only [step]
-  split
-  · simp
-  · split
-    · intro h
-      rcases List.mem_cons.mp h with h | h
-      · cases h
-      · rcases closed_effects s id _ (by simpa only [step] using h) with h | h <;> cases h
-    · exact
-        feedMsgs_induct _ _ _ (P := fun acc => Effect.exit ∉ acc.2)
-          (fun acc c m _ _ _ _ hacc h => by
-            rcases List.mem_append.mp h with h | h
-            · exact hacc h
-            · exact onMsg_no_exit acc.1 c m h)
-          (by simp)
 
 /-- **A session ends only through an ending**: an event stops the daemon exactly when it ends the
 session (`Event.ends`): the end of the program, by itself or once the daemon stopped it, or a stop
@@ -2865,7 +2647,6 @@ theorem step_exit_iff (s : State) (ev : Event) (seen : Bool) :
     | childExited o => rfl
     | stopped o => rfl
     | signal n => rfl
-    | bytes id chunk => exact absurd h (step_bytes_no_exit s id chunk)
     | msg id m =>
       simp only [step] at h
       split at h
@@ -3016,76 +2797,7 @@ theorem step_msg_one_reply (s : State) (id : Nat) (m : Msg) :
           ⟨[], frames, [], by
             rw [hfr, hid]; simp, hall, rfl⟩
 
-/-- A fresh connection's decoder reads a message the encoder may send back from its bytes in one
-chunk: the read the per-read headlines' kills are shown with. -/
-theorem feed_encode_fresh (m : Msg) (hm : m.Fits) :
-    ({ id := 1 } : Client).decoder.feed (Wire.encode m) = ({}, [m]) := by
-  have := Wire.decode_encode_stream [m] (by simpa using Wire.fits_wf m hm)
-  simpa [Wire.decode] using this
-
-/-! ## A read is its framer, then its messages
-
-The step's `.bytes` case is the connection's framer, `wire`'s decoder, followed by the steps of the
-messages it decodes, each a `.msg` event; bytes the framer cannot read step as `.malformed`. -/
-
-/-- The framer reads a frame of a message that fits one, from a decoder that holds nothing, as that
-message, and leaves the decoder holding nothing. -/
-theorem wire_feed_frame {d : Wire.Decoder} (empty : d = {}) {m : Msg} (fits : m.Fits) :
-    wire.feed d (wire.encode m) = ({}, [m]) := by
-  subst empty
-  have := Wire.decode_encode_stream [m] (by simpa using Wire.fits_wf m fits)
-  simpa [Wire.decode] using this
-
-/-- A batch of messages steps each as a `.msg`, in order, from the state the one before left,
-until one asks the sender's close or the daemon's exit. -/
-theorem feedMsgs_steps (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)) :
-    feedMsgs id msgs acc =
-      msgs.foldl
-        (fun acc m =>
-          if acc.2.contains (.close id) || acc.2.contains .exit then acc
-          else ((step acc.1 (.msg id m)).1, acc.2 ++ (step acc.1 (.msg id m)).2))
-        acc := by
-  unfold feedMsgs
-  congr 1
-  funext acc m
-  split
-  · rfl
-  · simp only [step]
-    split <;> simp_all
-
-/-- **A read is its framer, then the steps of the messages it decodes**: a read from a connection
-the session holds no record of changes nothing; one whose frames fail to decode, through the
-connection's framer (`wire.feed`, from its record's decoder), steps as bytes the framer cannot read
-(`.malformed`); and any other gives the record the decoder the read leaves, then steps each message
-the read decodes as a `.msg`, in order, from the state the one before left, until one asks the
-connection's close or the daemon's exit. -/
-theorem step_bytes_frames (s : State) (id : Nat) (chunk : List UInt8) :
-    step s (.bytes id chunk) =
-      match s.client? id with
-      | none => (s, [])
-      | some c =>
-        if (wire.feed c.decoder chunk).1.errored then step s (.malformed id)
-        else
-          (wire.feed c.decoder chunk).2.foldl
-            (fun acc m =>
-              if acc.2.contains (.close id) || acc.2.contains .exit then acc
-              else ((step acc.1 (.msg id m)).1, acc.2 ++ (step acc.1 (.msg id m)).2))
-            (s.setClient { c with decoder := (wire.feed c.decoder chunk).1 }, []) := by
-  cases hc : s.client? id with
-  | none => simp [step, hc]
-  | some c =>
-    have hfeed : wire.feed c.decoder chunk = c.decoder.feed chunk := rfl
-    rcases hdm : c.decoder.feed chunk with ⟨dec, msgs⟩
-    dsimp only
-    rw [hfeed, hdm]
-    dsimp only
-    cases h : dec.errored
-    · simp only [Bool.false_eq_true, ↓reduceIte]
-      rw [← feedMsgs_steps]
-      simp only [step, hc, hdm, h, Bool.false_eq_true, ↓reduceIte]
-    · simp only [↓reduceIte]
-      rw [step_malformed s id c hc]
-      exact step_bytes_malformed_close s id chunk c hc (by simp [hdm, h])
+/-! ## Records under distinct identifiers -/
 
 /-- A roster that holds one record under each identifier holds no other record with a member's
 identifier. -/
@@ -3118,20 +2830,6 @@ theorem setClient_found {s : State} {id : Nat} {c : Client} (nodup : (s.clients.
     exact List.map_congr_left keep
   simp only [State.setClient, kept]
 
-/-- At a record whose decoder holds nothing, among records with distinct identifiers, a read of a
-message's one frame steps as that message: the framer leaves the record as it was. -/
-theorem step_frame_msg {s : State} {id : Nat} {c : Client} (nodup : (s.clients.map (·.id)).Nodup)
-    (hc : s.client? id = some c) (empty : c.decoder = {}) {m : Msg} (fits : m.Fits) :
-    step s (.bytes id (wire.encode m)) = step s (.msg id m) := by
-  have read : c.decoder.feed (Wire.encode m) = ({}, [m]) := by
-    simpa using wire_feed_frame empty fits
-  rw [wire_encode, step_bytes_single hc read rfl]
-  have same : ({ c with decoder := {} } : Client) = c := by
-    cases c
-    simp_all
-  rw [same, setClient_found nodup hc]
-  simp [step, hc]
-
 /-! ## One source for what a session reports
 
 No event changes the session record's fields, which a restored checkpoint gave it, the boot
@@ -3152,15 +2850,6 @@ them. -/
 theorem step_fields_kept (s : State) (ev : Event) : (step s ev).1.fieldList = s.fieldList := by
   simp only [State.fieldList]
   cases ev with
-  | bytes id chunk =>
-    dsimp only [step]
-    split
-    · rfl
-    · split
-      · simp
-      · exact
-          feedMsgs_preserves _ _ _ (P := fun t => t.fields = s.fields)
-            (fun t _ m _ ht => (onMsg_fields t _ m).trans ht) rfl
   | msg id m =>
     dsimp only [step]
     split
@@ -3196,15 +2885,6 @@ theorem onMsg_metaKv (s : State) (c : Client) (m : Msg) : (onMsg s c m).1.metaKv
 /-- No event changes the boot metadata. -/
 theorem step_metaKv (s : State) (ev : Event) : (step s ev).1.metaKv = s.metaKv := by
   cases ev with
-  | bytes id chunk =>
-    dsimp only [step]
-    split
-    · rfl
-    · split
-      · simp [closeClient_metaKv]
-      · exact
-          feedMsgs_preserves _ _ _ (P := fun t => t.metaKv = s.metaKv)
-            (fun t _ m _ ht => (onMsg_metaKv t _ m).trans ht) rfl
   | msg id m =>
     dsimp only [step]
     split
@@ -3254,17 +2934,6 @@ theorem step_vt_sources (s : State) (ev : Event) :
   have kept : Sized s.vt := ⟨[], rfl⟩
   cases ev with
   | ptyOut chunk => exact .inl ⟨chunk, rfl, step_ptyOut_vt s chunk⟩
-  | bytes id chunk =>
-    right
-    show Sized (step s (.bytes id chunk)).1.vt
-    dsimp only [step]
-    split
-    · exact kept
-    · split
-      · simpa only [closeClient_vt] using kept
-      · exact
-          feedMsgs_preserves _ _ _ (P := fun t => Sized t.vt)
-            (fun _ _ m _ hs => onMsg_vt_preserves hresize m hs) kept
   | msg id m =>
     right
     show Sized (step s (.msg id m)).1.vt
@@ -3311,40 +2980,6 @@ theorem foldl_resize_origin (v : Vt.Vt) (h : v.cursorPos = (0, 0)) (sizes : List
     simp only [Vt.Vt.cursorPos, Prod.mk.injEq] at h ⊢
     simp [Vt.Vt.resize, h.1, h.2]
 
-/-! ## A typist's input is written exactly -/
-
-/-- Input messages from a client that may type become one write each, in order. -/
-theorem feedMsgs_inputs (id : Nat) (inputs : List (List UInt8)) (t : State) (c : Client)
-    (hc : t.client? id = some c) (typist : c.mode = .writable) (effs : List (Effect Plan))
-    (clean : Effect.close id ∉ effs ∧ Effect.exit ∉ effs) :
-    feedMsgs id (inputs.map Msg.input) (t, effs) = (t, effs ++ inputs.map Effect.writePty) := by
-  induction inputs generalizing effs with
-  | nil => simp [feedMsgs]
-  | cons bytes inputs
-    ih =>
-    have stays : onMsg t c (.input bytes) = (t, [.writePty bytes]) := onMsg_input t c bytes typist
-    have next := ih (effs ++ [.writePty bytes]) (by simpa using clean)
-    simp only [feedMsgs, List.map_cons, List.foldl_cons] at next ⊢
-    simp only [List.contains_eq_mem, decide_eq_true_eq, clean.1, clean.2, Bool.or_self, ↓reduceIte,
-      hc, stays] at ⊢
-    simpa using next
-
-/-- **A typist's input is written exactly**: a read of input messages from a client that may
-type is one write per message, its bytes, in order, and nothing else. -/
-theorem step_input_exact (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {inputs : List (List UInt8)} (hc : s.client? id = some c)
-    (typist : c.mode = .writable) (read : c.decoder.feed chunk = (dec, inputs.map Msg.input))
-    (healthy : dec.errored = false) :
-    (step s (.bytes id chunk)).2 = inputs.map Effect.writePty := by
-  have he : ({ c with decoder := dec } : Client).id = id := (client?_id hc : c.id = id)
-  have h1 :
-    (s.setClient { c with decoder := dec }).client? id = some { c with decoder := dec } := by
-    rw [← he]; exact client?_setClient (he ▸ hc)
-  have :=
-    feedMsgs_inputs id inputs (s.setClient { c with decoder := dec }) { c with decoder := dec } h1
-      typist [] (by simp)
-  simp only [step, hc, read, healthy, Bool.false_eq_true, ↓reduceIte, this, List.nil_append]
-
 /-! ## Rights follow the mode, and only a real size reaches the pty
 
 A connection's rights are the mode it attached with: an attach records the mode it asks for,
@@ -3370,193 +3005,6 @@ theorem onMsg_attach_record (s : State) (c : Client) (mode : Mode) (cols rows : 
   split
   · simp only [State.client?, resize_clients]; exact h1
   · exact h1
-
-/-- **The rights after an attach are the mode asked for, whatever the size**: a read that
-completes exactly one attach, from a connection not yet attached, leaves its record attached with
-the mode and size the attach gives, the next attach order and its decoder advanced. -/
-theorem step_attach_record {s : State} {id : Nat} {chunk : List UInt8} {c : Client}
-    {dec : Wire.Decoder} {mode : Mode} {cols rows : UInt32} (hc : s.client? id = some c)
-    (fresh : c.attached = false) (read : c.decoder.feed chunk = (dec, [.attach mode cols rows]))
-    (healthy : dec.errored = false) :
-    (step s (.bytes id chunk)).1.client? id =
-      some
-        { c with
-          decoder := dec, attached := true, mode, seq := s.attachSeq, cols, rows } := by
-  have he : ({ c with decoder := dec } : Client).id = id := (client?_id hc : c.id = id)
-  have h1 :
-    (s.setClient { c with decoder := dec }).client? ({ c with decoder := dec } : Client).id =
-      some { c with decoder := dec } :=
-    client?_setClient (he ▸ hc)
-  rw [step_bytes_single hc read healthy, ← he]
-  exact onMsg_attach_record _ _ mode cols rows h1 fresh
-
-/-- The rights after an attach are exactly the mode it asks for, for every size. -/
-theorem step_attach_mode (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {mode : Mode} {cols rows : UInt32} (hc : s.client? id = some c)
-    (fresh : c.attached = false) (read : c.decoder.feed chunk = (dec, [.attach mode cols rows]))
-    (healthy : dec.errored = false) :
-    ∃ c', (step s (.bytes id chunk)).1.client? id = some c' ∧ c'.attached = true ∧ c'.mode = mode :=
-  ⟨_, step_attach_record hc fresh read healthy, rfl, rfl⟩
-
-/-- An attach from a connection not yet attached streams it the repaint of the terminal the
-attach leaves, after only the pty's resize and the program's focus report. -/
-theorem onMsg_attach_repaint (t : State) (c : Client) (mode : Mode) (cols rows : UInt32)
-    (fresh : c.attached = false) :
-    ∃ pty,
-      pty ++ [Effect.replay c.id (Replay.start (onMsg t c (.attach mode cols rows)).1.vt)] <+:
-          (onMsg t c (.attach mode cols rows)).2 ∧
-        ∀ eff ∈ pty,
-          (∃ bytes, eff = .writePty bytes) ∨ ∃ cols rows, eff = .resizePty cols rows := by
-  let c' : Client :=
-    { c with
-      attached := true, mode, seq := t.attachSeq, cols, rows }
-  let t1 : State :=
-    { t.setClient c' with
-      attachSeq := t.attachSeq + 1, lookSeq := t.outSeq, asking := false, notice := none,
-      finished := none, unseenLines := false }
-  have hro := resizeOwned_effects t1 c'
-  unfold onMsg
-  simp only [fresh, Bool.false_eq_true, ↓reduceIte]
-  refine
-    ⟨(resizeOwned t1 c').2 ++ focusEffects (mode == .writable) t.focused (resizeOwned t1 c').1,
-      List.prefix_append _ _, ?_⟩
-  intro eff h
-  rcases List.mem_append.mp h with h | h
-  · right
-    have := hro eff h
-    cases eff <;> simp_all [Effect.resizes]
-  · left
-    unfold focusEffects at h
-    split at h
-    · exact ⟨_, List.mem_singleton.mp h⟩
-    · simp at h
-
-/-- **An attach repaints**: a read that completes exactly one attach, from a connection not yet
-attached, streams it the repaint of the session's terminal as the attach leaves it, and nothing
-the session sends it comes first: only the pty's resize and the program's focus report precede
-the repaint. -/
-theorem step_attach_repaint (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {mode : Mode} {cols rows : UInt32} (hc : s.client? id = some c)
-    (fresh : c.attached = false) (read : c.decoder.feed chunk = (dec, [.attach mode cols rows]))
-    (healthy : dec.errored = false) :
-    ∃ pty after,
-      (step s (.bytes id chunk)).2 =
-          pty ++ Effect.replay id (Replay.start (step s (.bytes id chunk)).1.terminal) :: after ∧
-        ∀ eff ∈ pty,
-          (∃ bytes, eff = .writePty bytes) ∨ ∃ cols rows, eff = .resizePty cols rows := by
-  have he : ({ c with decoder := dec } : Client).id = id := (client?_id hc : c.id = id)
-  rw [step_bytes_single hc read healthy]
-  obtain ⟨pty, ⟨after, effects⟩, front⟩ :=
-    onMsg_attach_repaint (s.setClient { c with decoder := dec }) { c with decoder := dec } mode cols
-      rows fresh
-  refine ⟨pty, after, ?_, front⟩
-  rw [← effects, he, List.append_assoc, List.singleton_append]
-  rfl
-
-/-- A resize records its size, 0 included, and keeps the sender's mode, whether its connection
-is attached or not. -/
-theorem onMsg_resize_mode (s : State) (c : Client) (cols rows : UInt32)
-    (hc : s.client? c.id = some c) :
-    ∃ c', (onMsg s c (.resize cols rows)).1.client? c.id = some c' ∧ c'.mode = c.mode := by
-  unfold onMsg
-  dsimp only
-  let c1 : Client :=
-    { c with
-      cols, rows }
-  have h1 : (s.setClient c1).client? c.id = some c1 := client?_setClient (c := c1) hc
-  refine ⟨c1, ?_, rfl⟩
-  split
-  · unfold resizeOwned
-    split
-    · simp only [State.client?, resize_clients]; exact h1
-    · exact h1
-  · unfold controlResize
-    split
-    · exact h1
-    · split
-      · exact h1
-      · simp only [State.client?, resize_clients]; exact h1
-
-/-- An attached client's resize records the size it gives, 0 included, and changes nothing else
-of its record. -/
-theorem onMsg_resize_record (s : State) (c : Client) (cols rows : UInt32)
-    (hc : s.client? c.id = some c) (attached : c.attached = true) :
-    (onMsg s c (.resize cols rows)).1.client? c.id =
-      some
-        { c with
-          cols, rows } := by
-  have h1 :
-    (s.setClient
-            { c with
-              cols, rows }).client?
-        c.id =
-      some
-        { c with
-          cols, rows } :=
-    client?_setClient hc
-  unfold onMsg
-  dsimp only
-  split
-  · unfold resizeOwned
-    split
-    · simp only [State.client?, resize_clients]; exact h1
-    · exact h1
-  · rename_i detached
-    exact absurd attached detached
-
-/-- A read that completes exactly one resize, from an attached client, records the size it gives,
-0 included, and leaves the rest of the record as it was, its decoder advanced. -/
-theorem step_resize_record {s : State} {id : Nat} {chunk : List UInt8} {c : Client}
-    {dec : Wire.Decoder} {cols rows : UInt32} (hc : s.client? id = some c)
-    (attached : c.attached = true) (read : c.decoder.feed chunk = (dec, [.resize cols rows]))
-    (healthy : dec.errored = false) :
-    (step s (.bytes id chunk)).1.client? id =
-      some
-        { c with
-          decoder := dec, cols, rows } := by
-  have he : ({ c with decoder := dec } : Client).id = id := (client?_id hc : c.id = id)
-  have h1 :
-    (s.setClient { c with decoder := dec }).client? ({ c with decoder := dec } : Client).id =
-      some { c with decoder := dec } :=
-    client?_setClient (he ▸ hc)
-  rw [step_bytes_single hc read healthy, ← he]
-  exact onMsg_resize_record _ _ cols rows h1 attached
-
-/-- **A resize never changes a client's rights**: a read of resize messages, whatever sizes they
-give, 0 included, leaves the sender's mode as it was. -/
-theorem step_resize_mode (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {sizes : List (UInt32 × UInt32)} (hc : s.client? id = some c)
-    (read : c.decoder.feed chunk = (dec, sizes.map fun size => .resize size.1 size.2))
-    (healthy : dec.errored = false) :
-    ((step s (.bytes id chunk)).1.client? id).map (·.mode) = some c.mode := by
-  have he : ({ c with decoder := dec } : Client).id = id := (client?_id hc : c.id = id)
-  have h1 :
-    (s.setClient { c with decoder := dec }).client? id = some { c with decoder := dec } := by
-    rw [← he]; exact client?_setClient (he ▸ hc)
-  have kept :
-    ∃ c',
-      (feedMsgs id (sizes.map fun size => .resize size.1 size.2)
-                (s.setClient { c with decoder := dec }, [])).1.client?
-            id =
-          some c' ∧
-        c'.mode = c.mode := by
-    refine
-      feedMsgs_induct id _ _ (P := fun acc => ∃ c', acc.1.client? id = some c' ∧ c'.mode = c.mode)
-        ?_ ⟨_, h1, rfl⟩
-    intro acc c0 m hm _ _ hc0 ⟨c', hc', hmode⟩
-    obtain ⟨size, -, rfl⟩ := List.mem_map.mp hm
-    have same : c0 = c' := Option.some.inj (hc0.symm.trans hc')
-    subst same
-    have hid0 : c0.id = id := client?_id hc0
-    obtain ⟨c'', h'', hmode''⟩ := onMsg_resize_mode acc.1 c0 size.1 size.2 (hid0 ▸ hc0)
-    exact ⟨c'', hid0 ▸ h'', hmode''.trans hmode⟩
-  obtain ⟨c', hc', hmode⟩ := kept
-  have first :
-    step s (.bytes id chunk) =
-      feedMsgs id (sizes.map fun size => .resize size.1 size.2)
-        (s.setClient { c with decoder := dec }, []) := by
-    simp only [step, hc, read, healthy, Bool.false_eq_true, ↓reduceIte]
-  rw [first, hc', Option.map_some, hmode]
 
 /-- A resize asks the pty for the size it is given, clamped by `Vt.clampDim`. -/
 theorem resize_source (s : State) (cols rows ec er : UInt32)
@@ -3667,63 +3115,26 @@ theorem conclude_no_resize (s : State) (ending : Ending) (keep : Bool) (cols row
   · exact (front_quiet only).2.2.2.2 cols rows h
   · cases keep <;> simp at h
 
-/-- Only a read or a message asks for a pty resize, from a connection the session holds a record
-of, and each is a real size an attach or a resize in the read, or the message, gives, clamped. -/
+/-- Only a message asks for a pty resize, from a connection the session holds a record of, and
+each is a real size an attach or a resize message gives, clamped. -/
 theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
     (resized : Effect.resizePty cols rows ∈ (step s ev).2) :
     ∃ id c,
       s.client? id = some c ∧
         ∃ m,
-          ((∃ chunk, ev = .bytes id chunk ∧ m ∈ (c.decoder.feed chunk).2) ∨ ev = .msg id m) ∧
+          ev = .msg id m ∧
             ∃ mode width height,
               (m = .attach mode width height ∨ m = .resize width height) ∧
                 width ≠ 0 ∧
                 height ≠ 0 ∧
                 cols.toNat = Vt.clampDim width.toNat ∧ rows.toNat = Vt.clampDim height.toNat := by
   cases ev with
-  | bytes id chunk =>
-    cases hc : s.client? id with
-    | none => simp [step, hc] at resized
-    | some
-      c =>
-      suffices
-        ∃ m ∈ (c.decoder.feed chunk).2,
-          ∃ mode width height,
-            (m = .attach mode width height ∨ m = .resize width height) ∧
-              width ≠ 0 ∧
-              height ≠ 0 ∧
-              cols.toNat = Vt.clampDim width.toNat ∧ rows.toNat = Vt.clampDim height.toNat
-        by
-        obtain ⟨m, hm, sized⟩ := this
-        exact ⟨id, c, hc, m, .inl ⟨chunk, rfl, hm⟩, sized⟩
-      revert resized
-      simp only [step, hc]
-      split
-      · intro h
-        rcases List.mem_cons.mp h with h | h
-        · cases h
-        · rcases closed_effects s id _ (by simpa only [step] using h) with h | h <;> cases h
-      · intro h
-        exact
-          feedMsgs_induct _ _ _ (P := fun acc =>
-            Effect.resizePty cols rows ∈ acc.2 →
-              ∃ m ∈ (c.decoder.feed chunk).2,
-                ∃ mode width height,
-                  (m = .attach mode width height ∨ m = .resize width height) ∧
-                    width ≠ 0 ∧
-                    height ≠ 0 ∧
-                    cols.toNat = Vt.clampDim width.toNat ∧ rows.toNat = Vt.clampDim height.toNat)
-            (fun acc c' m hm _ _ _ hacc h => by
-              rcases List.mem_append.mp h with h | h
-              · exact hacc h
-              · exact ⟨m, hm, onMsg_resizePty_source acc.1 c' m cols rows h⟩)
-            (by simp) h
   | msg id m =>
     cases hc : s.client? id with
     | none => simp [step, hc] at resized
     | some c =>
       simp only [step, hc] at resized
-      exact ⟨id, c, hc, m, .inr rfl, onMsg_resizePty_source s c m cols rows resized⟩
+      exact ⟨id, c, hc, m, rfl, onMsg_resizePty_source s c m cols rows resized⟩
   | malformed id =>
     cases hc : s.client? id with
     | none => simp [step, hc] at resized
@@ -3764,9 +3175,8 @@ theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
   | notified d => simp [step] at resized
 
 /-- **No pty resize has a zero dimension**: whatever event arrives, every resize the session asks
-for has positive dimensions, and is the size, clamped, of an attach or resize in the read, or the
-message, that asked for it, a size with no zero, so a terminal with no size yet never reaches the
-pty. -/
+for has positive dimensions, and is the size, clamped, of the attach or resize message that asked
+for it, a size with no zero, so a terminal with no size yet never reaches the pty. -/
 theorem step_resizes_sized (s : State) (ev : Event) (cols rows : UInt32)
     (resized : Effect.resizePty cols rows ∈ (step s ev).2) :
     0 < cols ∧
@@ -3774,7 +3184,7 @@ theorem step_resizes_sized (s : State) (ev : Event) (cols rows : UInt32)
       ∃ id c,
         s.client? id = some c ∧
           ∃ m,
-            ((∃ chunk, ev = .bytes id chunk ∧ m ∈ (c.decoder.feed chunk).2) ∨ ev = .msg id m) ∧
+            ev = .msg id m ∧
               ∃ mode width height,
                 (m = .attach mode width height ∨ m = .resize width height) ∧
                   width ≠ 0 ∧
@@ -3792,16 +3202,16 @@ theorem step_resizes_sized (s : State) (ev : Event) (cols rows : UInt32)
 the witness the kill of a resize that drops typing starts from. -/
 theorem attached_client_witness :
     (trace step (State.boot (Vt.Vt.init 1 1) [] [])
-            [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1.client?
+            [.connected 1, .msg 1 (.attach .writable 80 24)]).1.client?
         1 =
       some { id := 1, attached := true, cols := 80, rows := 24 } := by
   change
     (step (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
-            (.bytes 1 (Wire.encode (.attach .writable 80 24)))).1.client?
+            (.msg 1 (.attach .writable 80 24))).1.client?
         1 =
       _
-  rw [step_attach_record connected_client_witness.1 rfl (feed_encode_fresh _ trivial) rfl]
-  rfl
+  simp only [step, connected_client_witness.1]
+  exact onMsg_attach_record _ _ .writable 80 24 connected_client_witness.1 rfl
 
 /-- A booted session's first connection, once its attach at 80×24 is stepped, is attached, and the
 scanner idle, so a plain byte of program output is released as it is: the witness the kill of a
@@ -3988,24 +3398,6 @@ theorem step_changed_dirty (s : State) (ev : Event)
   | tick now =>
     simp only [step] at h
     split at h <;> simp [State.ticked] at h
-  | bytes id chunk =>
-    simp only [step] at h ⊢
-    split at h
-    · simp at h
-    · rename_i c _
-      split at h
-      · simp [closeClient_vt, closeClient_labels] at h
-      · rename_i hok
-        simp only [hok] at ⊢
-        rcases
-          (feedMsgs_unsaved id (c.decoder.feed chunk).2
-              (s.setClient { c with decoder := (c.decoder.feed chunk).1 }, [])).2 with
-          dirty | ⟨-, vt, labels⟩
-        · exact dirty
-        · simp only [State.setClient] at vt labels
-          rcases h with h | h
-          · exact absurd vt h
-          · exact absurd labels h
 
 /-- A step that asks for no save keeps the save clock and does not clear the unsaved mark. -/
 theorem step_unsaved_kept (s : State) (ev : Event) (h : Effect.checkpoint ∉ (step s ev).2) :
@@ -4043,22 +3435,6 @@ theorem step_unsaved_kept (s : State) (ev : Event) (h : Effect.checkpoint ∉ (s
   | closed i =>
     simp only [step, closeClient] at h ⊢
     split <;> simp_all [State.dropClient]
-  | bytes i chunk =>
-    simp only [step] at h ⊢
-    split
-    · exact ⟨rfl, fun d => d⟩
-    · rename_i c _
-      split
-      · simp only [closeClient] at h ⊢
-        split <;> simp_all [State.dropClient]
-      · rename_i hok
-        obtain ⟨clock, mark⟩ :=
-          feedMsgs_unsaved i (c.decoder.feed chunk).2
-            (s.setClient { c with decoder := (c.decoder.feed chunk).1 }, [])
-        refine ⟨clock, fun dirty => ?_⟩
-        rcases mark with marked | ⟨clean, -⟩
-        · exact marked
-        · simp [State.setClient, dirty] at clean
 
 /-- Only a periodic save moves the save clock, to its tick's time. -/
 theorem step_lastCkptMs (s : State) (ev : Event) :
@@ -4090,15 +3466,6 @@ theorem step_lastCkptMs (s : State) (ev : Event) :
     left
     simp only [step, closeClient]
     split <;> rfl
-  | bytes i chunk =>
-    left
-    simp only [step]
-    split
-    · rfl
-    · split
-      · simp only [closeClient]
-        split <;> rfl
-      · exact (feedMsgs_unsaved i _ _).1
   | ptyOut chunk => exact .inl rfl
   | childExited o => exact .inl rfl
   | stopped o => exact .inl rfl
@@ -4199,21 +3566,6 @@ theorem resizeOwned_asking (s : State) (c : Client) :
   repeat' split
   all_goals exact ⟨rfl, rfl⟩
 
-/-- **A look clears the ask**: an attach from a connection not yet attached, or a capture, read
-alone from a healthy decoder, leaves the session asking nothing, and no notification's text. -/
-theorem step_look_clears (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {m : Msg} (hc : s.client? id = some c) (fresh : c.attached = false)
-    (read : c.decoder.feed chunk = (dec, [m])) (healthy : dec.errored = false) (looks : m.Looks) :
-    (step s (.bytes id chunk)).1.seen.asks = false ∧
-      (step s (.bytes id chunk)).1.notice = none := by
-  rw [step_bytes_single hc read healthy]
-  cases m <;> simp only [Msg.Looks] at looks
-  · unfold onMsg
-    simp only [fresh, Bool.false_eq_true, ↓reduceIte, State.seen]
-    exact ⟨(resizeOwned_asking _ _).1, (resizeOwned_asking _ _).2⟩
-  · rw [onMsg_screen]
-    exact ⟨rfl, rfl⟩
-
 /-- A message that is no look leaves the ask and its text as they were. -/
 theorem onMsg_asking_kept (s : State) (c : Client) (m : Msg) (h : ¬m.Looks) :
     (onMsg s c m).1.asking = s.asking ∧ (onMsg s c m).1.notice = s.notice := by
@@ -4265,30 +3617,6 @@ theorem feedMsgs_notice_le (id : Nat) (msgs : List Msg) (acc : State × List (Ef
   feedMsgs_induct id msgs acc (P := fun r => r.1.notice = some text → acc.1.notice = some text)
     (fun current c m _ _ _ _ hs hr => hs (onMsg_notice_le current.1 c m text hr)) (fun h => h) h
 
-/-- What a read changes of the session it reaches through no message: closing an errored peer,
-or ignoring a peer the session no longer holds, keeps the ask and its text. -/
-theorem step_bytes_cases (s : State) (id : Nat) (chunk : List UInt8) :
-    ((step s (.bytes id chunk)).1.asking = s.asking ∧
-        (step s (.bytes id chunk)).1.notice = s.notice) ∨
-      ∃ c,
-        s.client? id = some c ∧
-          (c.decoder.feed chunk).1.errored = false ∧
-          (step s (.bytes id chunk)).1 =
-            (feedMsgs id (c.decoder.feed chunk).2
-                (s.setClient { c with decoder := (c.decoder.feed chunk).1 }, [])).1 := by
-  unfold step
-  dsimp only
-  split
-  · exact .inl ⟨rfl, rfl⟩
-  · rename_i c hc
-    split
-    · left
-      unfold closeClient
-      dsimp only
-      split <;> exact ⟨rfl, rfl⟩
-    · rename_i hok
-      exact .inr ⟨c, hc, by simpa using hok, rfl⟩
-
 /-- **Only output raises an ask**: an event after which the session asks is output, or the session
 asked already. -/
 theorem step_asking_raised (s : State) (ev : Event) (h : (step s ev).1.seen.asks = true) :
@@ -4310,12 +3638,6 @@ theorem step_asking_raised (s : State) (ev : Event) (h : (step s ev).1.seen.asks
       dsimp only
       split <;> exact fun h => h
   | ptyOut chunk => exact .inr ⟨chunk, rfl⟩
-  | bytes id chunk =>
-    left
-    rcases step_bytes_cases s id chunk with ⟨ha, -⟩ | ⟨c, -, -, heq⟩
-    · rwa [ha] at h
-    · rw [heq] at h
-      simpa [State.setClient] using feedMsgs_asking_le id _ _ h
   | closed id =>
     left
     revert h
@@ -4349,20 +3671,16 @@ theorem feedMsgs_asking (id : Nat) (msgs : List Msg) (acc : State × List (Effec
       (fun current c m hm _ _ _ hs => (onMsg_asking_kept current.1 c m (none m hm)).1.trans hs) rfl
 
 /-- **Only a look clears an ask**: an event after which a session that asked asks no longer is
-output, which a client attached saw, or a read, from a connection the session holds, that holds
-an attach or a capture, or such a message from such a connection. -/
+output, which a client attached saw, or an attach or a capture from a connection the session
+holds. -/
 theorem step_asking_cleared (s : State) (ev : Event) (was : s.seen.asks = true)
     (cleared : (step s ev).1.seen.asks = false) :
-    (∃ chunk, ev = .ptyOut chunk) ∨
-      (∃ id chunk c,
-        ev = .bytes id chunk ∧ s.client? id = some c ∧ ∃ m ∈ (c.decoder.feed chunk).2, m.Looks) ∨
-      ∃ id m c, ev = .msg id m ∧ s.client? id = some c ∧ m.Looks := by
+    (∃ chunk, ev = .ptyOut chunk) ∨ ∃ id m c, ev = .msg id m ∧ s.client? id = some c ∧ m.Looks := by
   simp only [State.seen] at was cleared
   have kept : (step s ev).1.asking = s.asking → False := fun h => by simp_all
   cases ev with
   | ptyOut chunk => exact .inl ⟨chunk, rfl⟩
   | msg id m =>
-    right
     right
     cases hc : s.client? id with
     | none => exact absurd (by simp [step, hc]) kept
@@ -4382,25 +3700,6 @@ theorem step_asking_cleared (s : State) (ev : Event) (was : s.seen.asks = true)
       unfold closeClient
       dsimp only
       split <;> rfl
-  | bytes id chunk =>
-    right
-    left
-    cases hc : s.client? id with
-    | none => exact absurd (by simp [step, hc]) kept
-    | some c =>
-      refine ⟨id, chunk, c, rfl, hc, ?_⟩
-      apply Classical.byContradiction
-      intro hnone
-      apply kept
-      simp only [not_exists, not_and] at hnone
-      simp only [step, hc]
-      split
-      · unfold closeClient
-        dsimp only
-        split <;> rfl
-      · rw [feedMsgs_asking]
-        · simp [State.setClient]
-        · exact fun m hm => hnone m hm
   | closed id =>
     refine absurd ?_ kept
     unfold step closeClient
@@ -4454,13 +3753,6 @@ theorem step_notice_le (s : State) (ev : Event) (hs : s.scan.Bounded)
       | none =>
         rw [hr, Option.none_or] at h
         exact hn text h
-  | bytes id chunk =>
-    intro text h
-    rcases step_bytes_cases s id chunk with ⟨-, hkept⟩ | ⟨c, -, -, heq⟩
-    · rw [hkept] at h
-      exact hn text h
-    · rw [heq] at h
-      exact hn text (by simpa [State.setClient] using feedMsgs_notice_le id _ _ text h)
   | closed id =>
     unfold step closeClient
     dsimp only
@@ -4537,21 +3829,6 @@ theorem resizeOwned_commands (s : State) (c : Client) :
   repeat' split
   all_goals exact ⟨rfl, rfl⟩
 
-/-- **A look clears the ending**: an attach from a connection not yet attached, or a capture, read
-alone from a healthy decoder, leaves no ending to tell, and the running command as it was. -/
-theorem step_look_clears_finished (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {m : Msg} (hc : s.client? id = some c) (fresh : c.attached = false)
-    (read : c.decoder.feed chunk = (dec, [m])) (healthy : dec.errored = false) (looks : m.Looks) :
-    (step s (.bytes id chunk)).1.commands.finished = none ∧
-      (step s (.bytes id chunk)).1.commands.running = s.commands.running := by
-  rw [step_bytes_single hc read healthy]
-  cases m <;> simp only [Msg.Looks] at looks
-  · unfold onMsg
-    simp only [fresh, Bool.false_eq_true, ↓reduceIte, State.commands]
-    exact ⟨(resizeOwned_commands _ _).2, (resizeOwned_commands _ _).1⟩
-  · rw [onMsg_screen]
-    exact ⟨rfl, rfl⟩
-
 /-- A message that is no look leaves the commands as they were. -/
 theorem onMsg_commands_kept (s : State) (c : Client) (m : Msg) (h : ¬m.Looks) :
     (onMsg s c m).1.running = s.running ∧ (onMsg s c m).1.finished = s.finished := by
@@ -4596,30 +3873,6 @@ theorem feedMsgs_finished (id : Nat) (msgs : List Msg) (acc : State × List (Eff
   feedMsgs_induct id msgs acc (P := fun r => r.1.finished = acc.1.finished)
     (fun current c m hm _ _ _ hs => (onMsg_commands_kept current.1 c m (none m hm)).2.trans hs) rfl
 
-/-- What a read changes of the commands through no message: closing an errored peer, or ignoring a
-peer the session no longer holds, keeps them. -/
-theorem step_bytes_commands_cases (s : State) (id : Nat) (chunk : List UInt8) :
-    ((step s (.bytes id chunk)).1.running = s.running ∧
-        (step s (.bytes id chunk)).1.finished = s.finished) ∨
-      ∃ c,
-        s.client? id = some c ∧
-          (c.decoder.feed chunk).1.errored = false ∧
-          (step s (.bytes id chunk)).1 =
-            (feedMsgs id (c.decoder.feed chunk).2
-                (s.setClient { c with decoder := (c.decoder.feed chunk).1 }, [])).1 := by
-  unfold step
-  dsimp only
-  split
-  · exact .inl ⟨rfl, rfl⟩
-  · rename_i c hc
-    split
-    · left
-      unfold closeClient
-      dsimp only
-      split <;> exact ⟨rfl, rfl⟩
-    · rename_i hok
-      exact .inr ⟨c, hc, by simpa using hok, rfl⟩
-
 /-- **Only output changes the running command.** -/
 theorem step_running_kept (s : State) (ev : Event) (h : ∀ chunk, ev ≠ .ptyOut chunk) :
     (step s ev).1.commands.running = s.commands.running := by
@@ -4637,12 +3890,6 @@ theorem step_running_kept (s : State) (ev : Event) (h : ∀ chunk, ev ≠ .ptyOu
       dsimp only
       split <;> rfl
   | ptyOut chunk => exact absurd rfl (h chunk)
-  | bytes id
-    chunk =>
-    rcases step_bytes_commands_cases s id chunk with ⟨hr, -⟩ | ⟨c, -, -, heq⟩
-    · exact hr
-    · rw [heq]
-      simpa [State.setClient] using (feedMsgs_commands id _ _).1
   | closed id =>
     unfold step closeClient
     dsimp only
@@ -4661,16 +3908,13 @@ theorem step_running_kept (s : State) (ev : Event) (h : ∀ chunk, ev ≠ .ptyOu
   | checkpointFailed => rfl
 
 /-- **Only output and looks change the ending, and a look clears it**: an event after which the
-ending differs is output, or a read, from a connection the session holds, that holds an attach or
-a capture, or such a message from such a connection, after which no ending is told. -/
+ending differs is output, or an attach or a capture from a connection the session holds, after
+which no ending is told. -/
 theorem step_finished_changed (s : State) (ev : Event)
     (changed : (step s ev).1.commands.finished ≠ s.commands.finished) :
     (∃ chunk, ev = .ptyOut chunk) ∨
       (step s ev).1.commands.finished = none ∧
-        ((∃ id chunk c,
-            ev = .bytes id chunk ∧
-              s.client? id = some c ∧ ∃ m ∈ (c.decoder.feed chunk).2, m.Looks) ∨
-          ∃ id m c, ev = .msg id m ∧ s.client? id = some c ∧ m.Looks) := by
+        ∃ id m c, ev = .msg id m ∧ s.client? id = some c ∧ m.Looks := by
   simp only [State.commands] at changed ⊢
   cases ev with
   | ptyOut chunk => exact .inl ⟨chunk, rfl⟩
@@ -4680,7 +3924,7 @@ theorem step_finished_changed (s : State) (ev : Event)
     | none => exact absurd (by simp [step, hc]) changed
     | some c =>
       simp only [step, hc] at changed ⊢
-      refine ⟨?_, .inr ⟨id, m, c, rfl, hc, ?_⟩⟩
+      refine ⟨?_, id, m, c, rfl, hc, ?_⟩
       · rcases (onMsg_commands s c m).2 with hf | hf
         · exact absurd hf changed
         · exact hf
@@ -4696,25 +3940,6 @@ theorem step_finished_changed (s : State) (ev : Event)
       unfold closeClient
       dsimp only
       split <;> rfl
-  | bytes id chunk =>
-    right
-    rcases step_bytes_commands_cases s id chunk with ⟨-, hf⟩ | ⟨c, hc, -, heq⟩
-    · exact absurd hf changed
-    · rw [heq] at changed ⊢
-      refine ⟨?_, .inl ⟨id, chunk, c, rfl, hc, ?_⟩⟩
-      · rcases
-          (feedMsgs_commands id (c.decoder.feed chunk).2
-              (s.setClient { c with decoder := (c.decoder.feed chunk).1 }, [])).2 with
-          hf | hf
-        · exact absurd (by simpa [State.setClient] using hf) changed
-        · exact hf
-      · apply Classical.byContradiction
-        intro hnone
-        apply changed
-        simp only [not_exists, not_and] at hnone
-        rw [feedMsgs_finished]
-        · simp [State.setClient]
-        · exact fun m hm => hnone m hm
   | closed id =>
     refine absurd ?_ changed
     unfold step closeClient
@@ -4898,67 +4123,11 @@ theorem onMsg_owned (s : State) (c : Client) (m : Msg) :
 /-- A look twice is a look once. -/
 theorem Owned.look_look (o : Owned) : o.look.look = o.look := rfl
 
-/-- A batch of messages keeps what the program owns, or is a look, which only a message that looks
-makes. -/
-theorem feedMsgs_owned (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)) :
-    (feedMsgs id msgs acc).1.owned = acc.1.owned ∨
-      ((feedMsgs id msgs acc).1.owned = acc.1.owned.look ∧ ∃ m ∈ msgs, m.Looks) :=
-  feedMsgs_induct id msgs acc (P := fun r =>
-    r.1.owned = acc.1.owned ∨ (r.1.owned = acc.1.owned.look ∧ ∃ m ∈ msgs, m.Looks))
-    (fun current c m hm _ _ _ hs => by
-      rcases onMsg_owned current.1 c m with h | ⟨h, hl⟩
-      · rcases hs with hs | ⟨hs, hx⟩
-        · exact .inl (h.trans hs)
-        · exact .inr ⟨h.trans hs, hx⟩
-      · rcases hs with hs | ⟨hs, -⟩
-        · exact .inr ⟨h.trans (by rw [hs]), m, hm, hl⟩
-        · exact
-            .inr
-              ⟨h.trans
-                  (by
-                    rw [hs]; rfl),
-                m, hm, hl⟩)
-    (.inl rfl)
-
 /-- Closing a connection keeps what the program owns. -/
 theorem closeClient_owned (s : State) (id : Nat) : (closeClient s id).1.owned = s.owned := by
   unfold closeClient
   dsimp only
   split <;> rfl
-
-/-- A read keeps what the program owns, or is a look, which only a read that holds a message that
-looks makes. -/
-theorem step_bytes_owned (s : State) (id : Nat) (chunk : List UInt8) :
-    (step s (.bytes id chunk)).1.owned = s.owned ∨
-      (step s (.bytes id chunk)).1.owned = s.owned.look ∧
-        ∃ c, s.client? id = some c ∧ ∃ m ∈ (c.decoder.feed chunk).2, m.Looks := by
-  unfold step
-  dsimp only
-  split
-  · exact .inl rfl
-  · rename_i c hc
-    split
-    · exact .inl (by simp only [closeClient_owned])
-    · rcases
-        feedMsgs_owned id (c.decoder.feed chunk).2
-          (s.setClient { c with decoder := (c.decoder.feed chunk).1 }, []) with
-        h | ⟨h, hl⟩
-      · exact .inl h
-      · exact .inr ⟨h, c, hc, hl⟩
-
-/-- A read that holds one look alone, from a connection not yet attached and a healthy decoder, is
-a look. -/
-theorem step_look_owned (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {m : Msg} (hc : s.client? id = some c) (fresh : c.attached = false)
-    (read : c.decoder.feed chunk = (dec, [m])) (healthy : dec.errored = false) (looks : m.Looks) :
-    (step s (.bytes id chunk)).1.owned = s.owned.look := by
-  rw [step_bytes_single hc read healthy]
-  cases m <;> simp only [Msg.Looks] at looks
-  · unfold onMsg
-    simp only [fresh, Bool.false_eq_true, ↓reduceIte]
-    exact (resizeOwned_owned _ _).trans rfl
-  · rw [onMsg_screen]
-    rfl
 
 /-- A message keeps what the program owns, or is a look, which only a message that looks, from a
 connection the session holds, makes. -/
@@ -5009,9 +4178,8 @@ theorem step_observed_owned (s : State) (o : Observation) :
 
 /-- No other event changes what the program owns. -/
 theorem step_owned_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .ptyOut chunk)
-    (seen : ∀ o, ev ≠ .observed o) (read : ∀ id chunk, ev ≠ .bytes id chunk)
-    (message : ∀ id m, ev ≠ .msg id m) (heard : ∀ d, ev ≠ .notified d) :
-    (step s ev).1.owned = s.owned := by
+    (seen : ∀ o, ev ≠ .observed o) (message : ∀ id m, ev ≠ .msg id m)
+    (heard : ∀ d, ev ≠ .notified d) : (step s ev).1.owned = s.owned := by
   cases ev with
   | msg id m => exact absurd rfl (message id m)
   | malformed id =>
@@ -5023,7 +4191,6 @@ theorem step_owned_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .ptyOu
   | ptyOut chunk => exact absurd rfl (out chunk)
   | observed o => exact absurd rfl (seen o)
   | notified d => exact absurd rfl (heard d)
-  | bytes id chunk => exact absurd rfl (read id chunk)
   | connected id =>
     unfold step
     dsimp only

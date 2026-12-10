@@ -398,12 +398,10 @@ structure Burst where
   /-- The daemon's write(2) calls meanwhile, where `/proc` counts them. -/
   writes : Option Nat
 
-/-- Eight reads' worth of one-byte input frames: each 64 KiB read holds 10,922 and
-becomes one `.bytes` event. Compiled code folds a read's frames through
-`Session.feedMsgsTR` (`feedMsgs_eq_feedMsgsTR`), in time linear in the frames;
-the specification `Session.feedMsgs` rescans and copies the effects so far for each
-frame, which cost 1.2 s a read. An `info` sent after the burst on the same
-connection is answered after every frame before it, and the daemon makes fewer than
+/-- Eight reads' worth of one-byte input frames: each 64 KiB read holds 10,922, which
+the connection's framer releases in one round, all of them input, each a `.msg` event
+the session steps. An `info` sent after the burst on the same connection is answered
+after every frame before it, and the daemon makes fewer than
 `inputBurstWriteBudget` write(2) calls meanwhile. The answer's deadline is `hangMs`,
 which only a hang outlasts; `Linger.Session.Suites.Perf` reports how long it took. -/
 def burstRun (e : Env) : IO Burst := do

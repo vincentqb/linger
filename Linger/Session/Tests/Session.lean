@@ -6,13 +6,16 @@ import all Terminal.CoreCode.Vt
 import all Linger.Session.CoreCode.Wire
 import Linger.Session.WorldSpec
 import Os.WorldSpec
+import Linger.Session.Tests.Reads
 meta import Linger.Session.CoreCode
+meta import Linger.Session.Tests.Reads
 
 /-! # Session state-machine scenario tests
 
 Whole client conversations at the pure level: events in, effects out —
-no sockets involved. Frames are built with the real `Wire.encode`, so
-these also exercise the per-client decoder path the daemon runs.
+no sockets involved. Frames are built with the real `Wire.encode` and read
+through each connection's framer (`Reads.run`), as the daemon reads them, so
+these also exercise the decoding path the daemon runs.
 
 **Friend module**: the fixtures that rig rosters and
 scanners directly (`{ s0 with clients := …, scan := … }`) are legitimate test
@@ -25,14 +28,15 @@ open Terminal
 open Terminal.Mediation
 open Linger.Session.Wire (Msg encode)
 open Terminal.Replay (Plan)
+open Linger.Session.Tests.Reads (Input)
 
 def s0 : State := { vt := Vt.Vt.init 20 5, metaKv := [("name", "t")] }
 
-/-- Run a list of events, collecting effects — `Linger.Session.run` (so every
-scenario below concretely pins its state threading + effect order),
-with the test-friendly argument order. -/
-def run (evs : List Event) (s : State := s0) : State × List (Effect Plan) :=
-  Linger.Session.run s evs
+/-- Run a list of inputs, collecting effects — `Reads.run`, which reads each connection's bytes
+through its framer, as the daemon does, and steps every other event as it comes (so every
+scenario below concretely pins its state threading + effect order), with the test-friendly
+argument order. -/
+def run (ins : List Input) (s : State := s0) : State × List (Effect Plan) := Reads.run s ins
 
 /-- Attach: client connects, sends attach frame, gets a restore
 (output frames) and the pty is resized. -/
@@ -191,7 +195,7 @@ wire decoder must accept the entire reply, including every byte of both fields. 
 example :
     (let fields := largeInfoFields 2
      let (s, _) := storeInfoFields fields
-      let (after, effs) := step s (.bytes 1 (encode .info))
+      let (after, effs) := run [.bytes 1 (encode .info)] s
       let msgs := infoReplies effs
       let (dec, received) := Wire.decode (msgs.flatMap encode)
       fields.all (fun (k, v) => s!"{k}={v}".toUTF8.size ≤ Wire.maxPayload) && s.fields == fields &&
@@ -217,7 +221,7 @@ Refuse that request without sending a prefix, reporting done, or losing fields. 
 example :
     (let fields := largeInfoFields 9
      let (s, _) := storeInfoFields fields
-      let (after, effs) := step s (.bytes 1 (encode .info))
+      let (after, effs) := run [.bytes 1 (encode .info)] s
       fields.all (fun (k, v) => s!"{k}={v}".toUTF8.size ≤ Wire.maxPayload) && s.fields == fields &&
         after.fields == fields &&
         infoReplyCap < (infoText s).length &&
@@ -271,7 +275,8 @@ example :
           [.connected 1, .bytes 1 (encode .history), .bytes 1 (encode .screen),
             .bytes 1 (encode .info), .bytes 1 (encode (.resize 30 10))]
       let (read, batched) := run [.connected 2, .bytes 2 batch]
-      let (framed, messages) := run (.connected 3 :: released (Framer.take {} batch) 3 4)
+      let (framed, messages) :=
+        run (.connected 3 :: (released (Framer.take {} batch) 3 4).map .event)
       alone.count (.send 1 .done) == 4 && batched.count (.send 2 .done) == 4 &&
         messages.count (.send 3 .done) == 4 &&
         waited.vt.cols == 30 &&
@@ -349,7 +354,7 @@ example :
      let packet :=
         encode .detachAll ++ encode (.input [0x77]) ++ encode (.input [0x78]) ++
           encode (.resize 21 6)
-      let r := step s (.bytes 1 packet)
+      let r := run [.bytes 1 packet] s
       r.1.fields.isEmpty && r.1.vt.colCount == 20 && r.1.vt.rowCount == 5 &&
         r.2 == [.close 1, .send 1 .done]) =
       true := by
@@ -358,7 +363,7 @@ example :
 /-- Detaching someone else does not stop a control connection's next command. -/
 example :
     (let s := (run [.connected 1, .bytes 1 (encode (.attach .writable 20 5)), .connected 2]).1
-     let r := step s (.bytes 2 (encode .detachAll ++ encode (.input [0x78])))
+     let r := run [.bytes 2 (encode .detachAll ++ encode (.input [0x78]))] s
      r.2 == [.close 1, .send 2 .done, .writePty [0x78]]) = true := by
   native_decide
 
@@ -367,7 +372,7 @@ it. -/
 example :
     (let s := (run [.connected 1]).1
      let packet := encode .kill ++ encode (.resize 21 6) ++ encode (.input [0x78])
-      let r := step s (.bytes 1 packet)
+      let r := run [.bytes 1 packet] s
       r.1.fields.isEmpty && r.2 == [.stopProgram, .close 1]) =
       true := by
   native_decide
@@ -380,7 +385,7 @@ example :
       let packet :=
         (List.replicate n (encode (.input [0x61]))).flatten ++ encode .kill ++
           encode (.input [0x62])
-      let r := step s (.bytes 1 packet)
+      let r := run [.bytes 1 packet] s
       packet.length ≤ 65536 &&
         r.2 == List.replicate n (.writePty [0x61]) ++ [.stopProgram, .close 1]) =
       true := by
@@ -513,7 +518,7 @@ example :
           [.connected 1, .bytes 1 (encode .wait), .connected 2,
             .bytes 2 (encode (.attach .writable 80 24)), .connected 3]
      let r := step s (.signal 15)
-      let late := step r.1 (.bytes 3 (encode .wait))
+      let late := run [.bytes 3 (encode .wait)] r.1
       r.2.head? == some .stopProgram && r.2.contains (.send 1 (.saved 15)) &&
         r.2.contains (.send 2 (.saved 15)) &&
         !r.2.any
@@ -539,7 +544,7 @@ example :
 
 /-- The 17th client is refused (`maxClients` = 16). -/
 example :
-    (let evs := (List.range 17).map Event.connected
+    (let evs := (List.range 17).map Input.connected
      let (s, effs) := run evs
      s.clients.length == 16
        && effs.contains (.close 16)
@@ -557,7 +562,7 @@ example :
 /-- At the cap, a repeated `.connected` under an open identifier still asks nothing: the refusal
 a new connection gets there would hang up the open one. -/
 example :
-    (let (s1, _) := run ((List.range 16).map Event.connected)
+    (let (s1, _) := run ((List.range 16).map Input.connected)
      let (s2, effs) := run [.connected 3] s1
      s2.clients.length == 16 && effs.isEmpty) = true := by
   native_decide
@@ -604,7 +609,7 @@ example :
 The decoder must be removed immediately, before runtime close feedback. -/
 example :
     (let (s, _) := run [.connected 1, .bytes 1 (encode (.attach .writable 20 5)), .ptyOut [65]]
-     let (s, effs) := step s (.bytes 1 [255, 255, 255, 255, 255])
+     let (s, effs) := run [.bytes 1 [255, 255, 255, 255, 255]] s
      s.clients.isEmpty && effs == [.close 1, .checkpoint] &&
        (step s (.closed 1)).2.isEmpty) = true := by
   native_decide
@@ -726,7 +731,7 @@ emulator alone at an unchanged size. -/
 /-- Every resize path sends the model's effective dimensions, even when a wire
 dimension exceeds both the emulator cap and the kernel's winsize field. -/
 example :
-    ([[Event.connected 1, .bytes 1 (encode (.attach .writable 65536 5))],
+    ([[Input.connected 1, .bytes 1 (encode (.attach .writable 65536 5))],
             [.connected 1, .bytes 1 (encode (.resize 65536 5))],
             [.connected 1, .bytes 1 (encode (.attach .writable 20 5)),
               .bytes 1 (encode (.resize 65536 5))]].all
@@ -857,9 +862,9 @@ second typist, and `CSI O` when the last typist leaves. -/
 example :
     (let focusOn := [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x30, 0x34, 0x68]
      let (s1, _) := run [.ptyOut focusOn, .connected 1, .connected 2, .connected 3]
-      let (s2, watch) := step s1 (.bytes 1 (encode (.attach .readOnly 80 24)))
-      let (s3, first) := step s2 (.bytes 2 (encode (.attach .writable 0 0)))
-      let (s4, second) := step s3 (.bytes 3 (encode (.attach .writable 80 24)))
+      let (s2, watch) := run [.bytes 1 (encode (.attach .readOnly 80 24))] s1
+      let (s3, first) := run [.bytes 2 (encode (.attach .writable 0 0))] s2
+      let (s4, second) := run [.bytes 3 (encode (.attach .writable 80 24))] s3
       let (s5, leaveOne) := step s4 (.closed 2)
       let (s6, leaveLast) := step s5 (.closed 3)
       let (_, leaveWatcher) := step s6 (.closed 1)

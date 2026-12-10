@@ -180,15 +180,11 @@ theorem step_mediated (s : State) (ev : Event) :
       Mediated.after Vt.Vt.feed Vt.Vt.resize Mediation.feed (s.terminal, s.scanner) (step s ev).2
         ev := by
   have quiet :
-    ∀ ev : Event,
-      (∀ id chunk, ev ≠ .bytes id chunk) →
-        (∀ id m, ev ≠ .msg id m) → (step s ev).2.filterMap Effect.ptySize = [] :=
-    fun ev other other' =>
+    ∀ ev : Event, (∀ id m, ev ≠ .msg id m) → (step s ev).2.filterMap Effect.ptySize = [] :=
+    fun ev other =>
     ptySizes_nil fun cols rows mem => by
       obtain ⟨id, c, -, m, src, -⟩ := step_resizePty_source s ev cols rows mem
-      rcases src with ⟨chunk, h, -⟩ | h
-      · exact other id chunk h
-      · exact other' id m h
+      exact other id m src
   cases ev with
   | ptyOut chunk =>
     show ((step s (.ptyOut chunk)).1.vt, (step s (.ptyOut chunk)).1.scan) = _
@@ -206,24 +202,6 @@ theorem step_mediated (s : State) (ev : Event) :
     show (s.vt, (conclude s (.saved signal) true).1.scan) = _
     simp only [conclude, Terminal.Mediation.finish]
     rfl
-  | bytes id
-    chunk =>
-    show _ = (resizedAt s.vt ((step s (.bytes id chunk)).2.filterMap Effect.ptySize), s.scan)
-    cases hc : s.client? id with
-    | none => simp [step, hc, State.terminal, State.scanner]
-    | some c =>
-      cases hfail : (c.decoder.feed chunk).1.errored
-      · rw [step_bytes_read hc hfail]
-        obtain ⟨v, sc⟩ :=
-          feedMsgs_mediated id (c.decoder.feed chunk).2
-            (s.setClient { c with decoder := (c.decoder.feed chunk).1 }) [] s.vt s.scan rfl rfl
-        exact Prod.ext v sc
-      · rw [step_bytes_failed hc hfail]
-        rw [ptySizes_nil fun cols rows mem => by
-            rcases List.mem_cons.mp mem with h | h
-            · cases h
-            · exact closeClient_unsized s id cols rows h]
-        exact Prod.ext (closeClient_vt s id) (closeClient_scan s id)
   | msg id
     m =>
     show _ = (resizedAt s.vt ((step s (.msg id m)).2.filterMap Effect.ptySize), s.scan)
@@ -247,12 +225,12 @@ theorem step_mediated (s : State) (ev : Event) :
     show
       ((closeClient s id).1.vt, (closeClient s id).1.scan) =
         (resizedAt s.vt ((step s (.closed id)).2.filterMap Effect.ptySize), s.scan)
-    rw [closeClient_vt, closeClient_scan, quiet _ (by simp) (by simp)]
+    rw [closeClient_vt, closeClient_scan, quiet _ (by simp)]
     rfl
   | connected
     id =>
     show _ = (resizedAt s.vt ((step s (.connected id)).2.filterMap Effect.ptySize), s.scan)
-    rw [quiet _ (by simp) (by simp)]
+    rw [quiet _ (by simp)]
     show ((step s (.connected id)).1.vt, (step s (.connected id)).1.scan) = (s.vt, s.scan)
     simp only [step]
     split
@@ -261,7 +239,7 @@ theorem step_mediated (s : State) (ev : Event) :
   | tick
     now =>
     show _ = (resizedAt s.vt ((step s (.tick now)).2.filterMap Effect.ptySize), s.scan)
-    rw [quiet _ (by simp) (by simp)]
+    rw [quiet _ (by simp)]
     show ((step s (.tick now)).1.vt, (step s (.tick now)).1.scan) = (s.vt, s.scan)
     simp only [step]
     split <;> rfl
@@ -328,14 +306,13 @@ theorem onMsg_no_write (s : State) (c : Client) (m : Msg)
     repeat' split
   all_goals simp
 
-/-- An event other than a read, a message, bytes the framer cannot read, a close or a chunk of
-output writes the program nothing. -/
-theorem step_no_write (s : State) (ev : Event) (read : ∀ id chunk, ev ≠ .bytes id chunk)
-    (close : ∀ id, ev ≠ .closed id) (output : ∀ chunk, ev ≠ .ptyOut chunk)
-    (message : ∀ id m, ev ≠ .msg id m) (malformed : ∀ id, ev ≠ .malformed id) (bytes : List UInt8) :
+/-- An event other than a message, bytes the framer cannot read, a close or a chunk of output
+writes the program nothing. -/
+theorem step_no_write (s : State) (ev : Event) (close : ∀ id, ev ≠ .closed id)
+    (output : ∀ chunk, ev ≠ .ptyOut chunk) (message : ∀ id m, ev ≠ .msg id m)
+    (malformed : ∀ id, ev ≠ .malformed id) (bytes : List UInt8) :
     Effect.writePty bytes ∉ (step s ev).2 := by
   cases ev
-  case bytes id chunk => exact absurd rfl (read id chunk)
   case closed id => exact absurd rfl (close id)
   case ptyOut chunk => exact absurd rfl (output chunk)
   case msg id m => exact absurd rfl (message id m)
@@ -568,22 +545,9 @@ theorem closeClient_hears (s : State) (id : Nat) (nodup : (s.clients.map (·.id)
 connections as a boot's trace does. -/
 theorem step_hears (s : State) (held : Held s) (ev : Event) :
     (step s ev).2.filterMap Effect.pty? =
-      Hears.owed Wire.Decoder.feed Mediation.feed s.vt.getModes.focusEvents s.client? s.clients
-        (s.vt, s.scan) ev := by
+      Hears.owed Mediation.feed s.vt.getModes.focusEvents s.client? s.clients (s.vt, s.scan)
+        ev := by
   cases ev with
-  | bytes id chunk =>
-    cases hc : s.client? id with
-    | none => simp [step, hc, Hears.owed]
-    | some c =>
-      cases hfail : (c.decoder.feed chunk).1.errored
-      · rw [step_bytes_read hc hfail,
-          feedMsgs_hears s.clients id s.vt.getModes _ c false _ [] _
-            (step_start held hc (c.decoder.feed chunk).1) rfl List.not_mem_nil List.not_mem_nil]
-        simp [Hears.owed, hc, hfail]
-      · rw [step_bytes_failed hc hfail]
-        show (closeClient s id).2.filterMap Effect.pty? = _
-        rw [closeClient_hears s id held.1]
-        simp [Hears.owed, hc, hfail]
   | msg id m =>
     cases hc : s.client? id with
     | none => simp [step, hc, Hears.owed]
@@ -617,7 +581,7 @@ theorem step_hears (s : State) (held : Held s) (ev : Event) :
     simp only [Hears.owed]
     split <;> rfl
   | _ =>
-    rw [pty_nil (step_no_write s _ (by simp) (by simp) (by simp) (by simp) (by simp))]
+    rw [pty_nil (step_no_write s _ (by simp) (by simp) (by simp) (by simp))]
     rfl
 
 /-- Writes to the program's terminal followed by other effects lead them. -/
@@ -669,7 +633,7 @@ holds them (`Held`), as `Handoff.load` asks. -/
 theorem program_hears_exactly_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Held s) :
     HearsExactly State.boot load step State.client? State.roster State.terminal State.scanner
-      Vt.Vt.getModes Mediation.feed Wire.Decoder.feed := by
+      Vt.Vt.getModes Mediation.feed := by
   intro o pre ev id chunk
   cases reached : reach State.boot load step o pre with
   | none => exact ⟨rfl, rfl⟩
@@ -685,7 +649,7 @@ know, which it is owed nothing. -/
 theorem program_hears_exactly_rejects_raw_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬HearsExactly State.boot load (forwardsRaw step) State.client? State.roster State.terminal
-        State.scanner Vt.Vt.getModes Mediation.feed Wire.Decoder.feed := by
+        State.scanner Vt.Vt.getModes Mediation.feed := by
   intro h
   have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] (.msg 0 (.input [])) 0 []).1
   change some [[]] = some [] at k
@@ -696,7 +660,7 @@ session's query of the terminal's attributes unanswered. -/
 theorem program_hears_exactly_rejects_unanswered_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬HearsExactly State.boot load (unanswering step) State.client? State.roster State.terminal
-        State.scanner Vt.Vt.getModes Mediation.feed Wire.Decoder.feed := by
+        State.scanner Vt.Vt.getModes Mediation.feed := by
   intro h
   have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] (.ptyOut [0x1B, 0x5B, 0x63]) 0 []).1
   change
@@ -934,12 +898,10 @@ theorem closeClient_no_replay (s : State) (id : Nat) (to : Nat) (plan : Plan) :
   repeat' split
   all_goals simp
 
-/-- Only a read or a message asks a repaint. -/
-theorem step_no_replay (s : State) (ev : Event) (read : ∀ id chunk, ev ≠ .bytes id chunk)
-    (message : ∀ id m, ev ≠ .msg id m) (to : Nat) (plan : Plan) :
-    Effect.replay to plan ∉ (step s ev).2 := by
+/-- Only a message asks a repaint. -/
+theorem step_no_replay (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg id m) (to : Nat)
+    (plan : Plan) : Effect.replay to plan ∉ (step s ev).2 := by
   cases ev
-  case bytes id chunk => exact absurd rfl (read id chunk)
   case msg id m => exact absurd rfl (message id m)
   case closed id => exact closeClient_no_replay s id to plan
   case malformed id =>
@@ -959,44 +921,21 @@ theorem step_no_replay (s : State) (ev : Event) (read : ∀ id chunk, ev ≠ .by
 holds its connections as a boot's trace does. -/
 theorem step_repaints (s : State) (held : Held s) (ev : Event) :
     (step s ev).2.filter (fun e => e.resizes || e.replays) =
-      Repaint.owed Wire.Decoder.feed Vt.Vt.resize Replay.start s.client? s.clients
-        (s.vt.colCount, s.vt.rowCount) s.vt ev := by
+      Repaint.owed Vt.Vt.resize Replay.start s.client? s.clients (s.vt.colCount, s.vt.rowCount) s.vt
+        ev := by
   have quiet :
     ∀ ev : Event,
-      (∀ id chunk, ev ≠ .bytes id chunk) →
-        (∀ id m, ev ≠ .msg id m) → (step s ev).2.filter (fun e => e.resizes || e.replays) = [] :=
-    fun ev other other' =>
+      (∀ id m, ev ≠ .msg id m) → (step s ev).2.filter (fun e => e.resizes || e.replays) = [] :=
+    fun ev other =>
     List.filter_eq_nil_iff.mpr fun e mem => by
-      have r := replays_false (step_no_replay s ev other other') e mem
+      have r := replays_false (step_no_replay s ev other) e mem
       cases e
       case resizePty cols
         rows =>
         obtain ⟨id, c, -, m, src, -⟩ := step_resizePty_source s ev cols rows mem
-        rcases src with ⟨chunk, h, -⟩ | h
-        · exact absurd h (other id chunk)
-        · exact absurd h (other' id m)
+        exact absurd src (other id m)
       all_goals simp_all [Effect.resizes]
   cases ev with
-  | bytes id chunk =>
-    cases hc : s.client? id with
-    | none => simp [step, hc, Repaint.owed]
-    | some c =>
-      cases hfail : (c.decoder.feed chunk).1.errored
-      · rw [step_bytes_read hc hfail,
-          feedMsgs_repaints s.clients id _ c false _ [] _
-            (step_start held hc (c.decoder.feed chunk).1) List.not_mem_nil List.not_mem_nil]
-        simp only [Repaint.owed, hc, hfail]
-        rfl
-      · rw [step_bytes_failed hc hfail]
-        simp only [Repaint.owed, hc, hfail, ↓reduceIte]
-        apply List.filter_eq_nil_iff.mpr
-        intro e mem
-        rcases List.mem_cons.mp mem with rfl | mem
-        · simp [Effect.resizes, Effect.replays]
-        · have r := replays_false (closeClient_no_replay s id) e mem
-          cases e with
-          | resizePty cols rows => exact absurd mem (closeClient_unsized s id cols rows)
-          | _ => simp_all [Effect.resizes]
   | msg id m =>
     cases hc : s.client? id with
     | none => simp [step, hc, Repaint.owed]
@@ -1007,7 +946,7 @@ theorem step_repaints (s : State) (held : Held s) (ev : Event) :
           List.not_mem_nil]
       simp only [Repaint.owed, hc]
       rfl
-  | _ => exact quiet _ (by simp) (by simp)
+  | _ => exact quiet _ (by simp)
 
 /-- Effects that stop being taken somewhere among the first are taken as the first are, whatever
 follows them. -/
@@ -1175,13 +1114,12 @@ theorem conclude_sent (s : State) (ending : Ending) (keep : Bool) :
 
 /-- A connection, a close, bytes the framer cannot read, a tick, an observation, a failed save and a
 notification ask no output frame. -/
-theorem step_quiet_output (s : State) (ev : Event) (read : ∀ id chunk, ev ≠ .bytes id chunk)
-    (message : ∀ id m, ev ≠ .msg id m) (output : ∀ chunk, ev ≠ .ptyOut chunk)
-    (exited : ∀ o, ev ≠ .childExited o) (stopped : ∀ o, ev ≠ .stopped o)
-    (signal : ∀ n, ev ≠ .signal n) : (step s ev).2.filter Effect.isOutput = [] := by
+theorem step_quiet_output (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg id m)
+    (output : ∀ chunk, ev ≠ .ptyOut chunk) (exited : ∀ o, ev ≠ .childExited o)
+    (stopped : ∀ o, ev ≠ .stopped o) (signal : ∀ n, ev ≠ .signal n) :
+    (step s ev).2.filter Effect.isOutput = [] := by
   apply List.filter_eq_nil_iff.mpr
   cases ev
-  case bytes id chunk => exact absurd rfl (read id chunk)
   case msg id m => exact absurd rfl (message id m)
   case ptyOut chunk => exact absurd rfl (output chunk)
   case childExited o => exact absurd rfl (exited o)
@@ -1192,8 +1130,8 @@ theorem step_quiet_output (s : State) (ev : Event) (read : ∀ id chunk, ev ≠ 
     repeat' split
   all_goals simp [Effect.isOutput]
 
-/-- **At every event but a read, the output frames are the bytes the event releases**
-(`Output.released`), the same frames to each attached connection, in frames that fit. -/
+/-- **At every event that releases bytes, the output frames are those bytes** (`Output.released`),
+the same frames to each attached connection, in frames that fit. -/
 theorem step_sent (s : State) (ev : Event) (bytes : List UInt8)
     (released : Output.released Mediation.feed Mediation.finish (s.vt, s.scan) ev = some bytes) :
     Output.Sent s.clients bytes ((step s ev).2.filter Effect.isOutput) := by
@@ -1225,14 +1163,11 @@ theorem step_sent (s : State) (ev : Event) (bytes : List UInt8)
   | signal n =>
     cases released
     exact conclude_sent s _ _
-  | bytes id chunk => cases released
   | msg id m => cases released
   | malformed id => cases released
   | _ =>
     cases released
-    exact
-      Output.sent_none
-        (step_quiet_output s _ (by simp) (by simp) (by simp) (by simp) (by simp) (by simp))
+    exact Output.sent_none (step_quiet_output s _ (by simp) (by simp) (by simp) (by simp) (by simp))
 
 /-- A message's output frames go to its own connection alone. -/
 theorem onMsg_frames_own (s : State) (c : Client) (m : Msg) (to : Nat) (bytes : List UInt8) :
@@ -1296,8 +1231,7 @@ connections as a boot's trace holds them (`Held`), as `Handoff.load` asks. -/
 theorem clients_see_screen_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Held s) :
     ClientsSeeScreen State.boot load step State.client? State.roster State.terminal State.scanner
-      Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
-      Wire.Decoder.feed := by
+      Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
   intro o pre s reached ev id m chunk
   have held := reach_held loaded reached
   exact
@@ -1309,7 +1243,7 @@ first attach with none. -/
 theorem clients_see_screen_rejects_blank_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (without Effect.replays step) State.client? State.roster
         State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start Wire.Decoder.feed := by
+        Mediation.finish Replay.start := by
   intro h
   obtain ⟨joined, -⟩ := connected_client_witness
   have reached :
@@ -1341,7 +1275,7 @@ connection nothing of a chunk of output that releases a byte. -/
 theorem clients_see_screen_rejects_drop_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (without Effect.rendered step) State.client? State.roster
         State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start Wire.Decoder.feed := by
+        Mediation.finish Replay.start := by
   intro h
   obtain ⟨⟨c, joined, attached⟩, plain⟩ := attached_output_witness
   have reached :

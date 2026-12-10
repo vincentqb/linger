@@ -65,8 +65,8 @@ theorem fields_from_owners_holds {reportedFg seenFg : UInt32 → Option Foregrou
         subst hev
         exact step_msg_owned s id m, fun id m c hev hc fresh looks => by
         subst hev
-        exact step_msg_look_owned s id hc fresh looks, fun out seen read message heard =>
-        step_owned_kept s ev out seen read message heard, fun chunk hev => by
+        exact step_msg_look_owned s id hc fresh looks, fun out seen message heard =>
+        step_owned_kept s ev out seen message heard, fun chunk hev => by
         subst hev
         exact step_ptyOut_unseen s chunk, fun id m c hev hc fresh looks => by
         subst hev
@@ -83,46 +83,6 @@ theorem fields_from_owners_holds {reportedFg seenFg : UInt32 → Option Foregrou
         (by
           rw [Fields.trace_metaKv]; exact kept),
       owned]
-
-/-! ## A message reads as a read of its one frame -/
-
-/-- A read of a message's one frame holds a look exactly when the message is one: from a
-connection `client?` finds, whose frames `feed` decodes from its record's decoder to exactly that
-message. -/
-theorem FieldsFromOwners.look_msg (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
-    (client? : Nat → Option Client) {id : Nat} {c : Client} {chunk : List UInt8}
-    {dec : Wire.Decoder} {m : Wire.Msg} (hc : client? id = some c)
-    (read : feed c.decoder chunk = (dec, [m])) :
-    (∃ c, client? id = some c ∧ ∃ m' ∈ (feed c.decoder chunk).2, m'.Looks) ↔
-      (∃ c, client? id = some c) ∧ m.Looks := by
-  constructor
-  · rintro ⟨c', hc', m', mem, looks⟩
-    rw [hc] at hc'
-    cases hc'
-    rw [read] at mem
-    rw [List.mem_singleton.mp mem] at looks
-    exact ⟨⟨c, hc⟩, looks⟩
-  · rintro ⟨-, looks⟩
-    refine ⟨c, hc, m, ?_, looks⟩
-    rw [read]
-    exact List.mem_singleton_self m
-
-/-- **A read of a message's one frame is the message, look and all**, of linger's session: at a
-record whose decoder holds nothing, among records with distinct identifiers, the framer reads a
-message's frame as that message alone, a read of the frame steps as the message does
-(`Session.step_frame_msg`), and it holds a look exactly when the message is one, so that the look
-conjuncts `fields_from_owners` states of a message say of a read of its one frame what the read's
-said. -/
-theorem look_frame_msg {s : State} (nodup : (s.clients.map (·.id)).Nodup) {id : Nat} {c : Client}
-    (hc : s.client? id = some c) (empty : c.decoder = {}) {m : Wire.Msg} (fits : m.Fits) :
-    Wire.Decoder.feed c.decoder (wire.encode m) = ({}, [m]) ∧
-      step s (.bytes id (wire.encode m)) = step s (.msg id m) ∧
-      ((∃ c,
-          s.client? id = some c ∧
-            ∃ m' ∈ (Wire.Decoder.feed c.decoder (wire.encode m)).2, m'.Looks) ↔
-        (∃ c, s.client? id = some c) ∧ m.Looks) :=
-  ⟨wire_feed_frame empty fits, step_frame_msg nodup hc empty fits,
-    FieldsFromOwners.look_msg Wire.Decoder.feed s.client? hc (wire_feed_frame empty fits)⟩
 
 namespace FieldsFromOwners
 
@@ -282,8 +242,7 @@ theorem unseen_lines
   ((h.2.2.2.2.2.2.1 o pre s reached).2.2.2.2.2 ev).2.2.2.2.2.2.2
 
 /-- **`step_owned`, which `fields_from_owners` replaced, at every state the machine reaches**:
-at every event but a read's bytes, which the daemon does not step, what the program owns changes
-only by its own signals, and a status that declares what it shows
+what the program owns changes only by its own signals, and a status that declares what it shows
 asks exactly when the program asked since the last look. -/
 theorem step_owned
     (h :
@@ -312,7 +271,6 @@ theorem step_owned
           c.attached = false → m.Looks → owned (step s ev).1 = (owned s).look) ∧
       ((∀ chunk, ev ≠ .ptyOut chunk) →
         (∀ ob, ev ≠ .observed ob) →
-        (∀ id chunk, ev ≠ .bytes id chunk) →
         (∀ id m, ev ≠ .msg id m) → (∀ d, ev ≠ .notified d) → owned (step s ev).1 = owned s) ∧
       ((statuses.classify
               { progress := (seen s).progress, running := (seen s).running,
@@ -351,8 +309,8 @@ theorem working_declared
 
 /-- **`progress_status`, which `fields_from_owners` replaced, at every state the machine
 reaches**: the progress a session sees is the last its program declared, no event but output
-and a read's bytes, which the daemon does not step, changes it, and each declared state has its
-own status, of a status that declares what it shows. -/
+changes it, and each declared state has its own status, of a status that declares what it
+shows. -/
 theorem progress_status
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
@@ -364,8 +322,7 @@ theorem progress_status
         ev = .ptyOut chunk →
           (seen (step s ev).1).progress =
             ((mediate (terminal s) (scanner s) chunk).progress).getD (seen s).progress) ∧
-      ((∀ chunk, ev ≠ .ptyOut chunk) →
-        (∀ id chunk, ev ≠ .bytes id chunk) → (seen (step s ev).1).progress = (seen s).progress) ∧
+      ((∀ chunk, ev ≠ .ptyOut chunk) → (seen (step s ev).1).progress = (seen s).progress) ∧
       (((seen s).progress = some .error →
           (statuses.classify
                 { progress := (seen s).progress, running := (seen s).running,
@@ -390,7 +347,7 @@ theorem progress_status
   refine
     ⟨fun chunk hev => by
       rw [hb'.1, heard chunk hev, hb.1]
-      rfl, fun out read => ?_,
+      rfl, fun out => ?_,
       ⟨fun herr => (d.state_iff _ .errored).mpr (by simp [Display.Status.State.Is, herr]),
         fun hpaused => (d.state_iff _ .paused).mpr (by simp [Display.Status.State.Is, hpaused]),
         fun hwork =>
@@ -401,11 +358,10 @@ theorem progress_status
   case ptyOut chunk => exact absurd rfl (out chunk)
   case observed ob => simp only [observed ob rfl, Owned.observe]
   case notified datagram => simp only [notified datagram rfl, Owned.notify]
-  case bytes id chunk => exact absurd rfl (read id chunk)
   case msg id m => rcases msg id m rfl with e | ⟨e, -⟩ <;> simp only [e, Owned.look]
   all_goals
     rw [kept (fun _ h => by cases h) (fun _ h => by cases h) (fun _ _ h => by cases h)
-        (fun _ _ h => by cases h) (fun _ h => by cases h)]
+        (fun _ h => by cases h)]
 
 end FieldsFromOwners
 

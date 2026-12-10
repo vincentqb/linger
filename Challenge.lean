@@ -69,21 +69,19 @@ namespace Linger
 
 theorem clients_see_screen :
     ClientsSeeScreen.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-      Mediation.finish Replay.start Session.wire.feed := by
+      Mediation.finish Replay.start := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_blank :
     ¬ClientsSeeScreen.of (Session.Machine.without Effect.replays Session.impl) Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
-        Session.wire.feed := by
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_drop :
     ¬ClientsSeeScreen.of (Session.Machine.without Effect.rendered Session.impl) Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
-        Session.wire.feed := by
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
   sorry
 
 theorem screen_is_output :
@@ -95,19 +93,17 @@ theorem screen_is_output_rejects_muted :
         Mediation.feed := by
   sorry
 
-theorem program_hears_exactly :
-    HearsExactly.of Session.impl Vt.Vt.getModes Mediation.feed Session.wire.feed := by sorry
+theorem program_hears_exactly : HearsExactly.of Session.impl Vt.Vt.getModes Mediation.feed := by
+  sorry
 
 @[kills program_hears_exactly]
 theorem program_hears_exactly_rejects_raw :
-    ¬HearsExactly.of (Session.Machine.forwardsRaw Session.impl) Vt.Vt.getModes Mediation.feed
-        Session.wire.feed := by
+    ¬HearsExactly.of (Session.Machine.forwardsRaw Session.impl) Vt.Vt.getModes Mediation.feed := by
   sorry
 
 @[kills program_hears_exactly]
 theorem program_hears_exactly_rejects_unanswered :
-    ¬HearsExactly.of (Session.Machine.unanswering Session.impl) Vt.Vt.getModes Mediation.feed
-        Session.wire.feed := by
+    ¬HearsExactly.of (Session.Machine.unanswering Session.impl) Vt.Vt.getModes Mediation.feed := by
   sorry
 
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
@@ -317,14 +313,13 @@ theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Na
                 (fun _ =>
                   !Unknown.is m || (Session.impl.step s (.msg id m)).2 == [Unknown.refusal id]) &&
               (Session.impl.client? (Session.impl.step s ev).1 id).map Rights.of ==
-                Rights.after Session.wire.feed (Session.impl.client? s)
-                  (Session.impl.roster s).length ev id &&
+                Rights.after (Session.impl.client? s) (Session.impl.roster s).length ev id &&
               (Session.impl.step s ev).2.filterMap Effect.ptySize ==
-                Size.owed Session.wire.feed (Session.impl.client? s) (Session.impl.roster s)
+                Size.owed (Session.impl.client? s) (Session.impl.roster s)
                   ((Session.impl.screen s).colCount, (Session.impl.screen s).rowCount) ev &&
               ((Session.impl.screen (Session.impl.step s (.msg id m)).1).colCount,
                   (Session.impl.screen (Session.impl.step s (.msg id m)).1).rowCount) ==
-                Size.after Session.wire.feed (Session.impl.client? s) (Session.impl.roster s)
+                Size.after (Session.impl.client? s) (Session.impl.roster s)
                   ((Session.impl.screen s).colCount, (Session.impl.screen s).rowCount)
                   (.msg id m)) =
         true ∧
@@ -355,13 +350,11 @@ theorem writers_only_rejects_kept :
                   ((Session.Machine.keepsInput Session.impl).client?
                           ((Session.Machine.keepsInput Session.impl).step s ev).1 id).map
                       Rights.of ==
-                    Rights.after Session.wire.feed
-                      ((Session.Machine.keepsInput Session.impl).client? s)
+                    Rights.after ((Session.Machine.keepsInput Session.impl).client? s)
                       ((Session.Machine.keepsInput Session.impl).roster s).length ev id &&
                   ((Session.Machine.keepsInput Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
-                    Size.owed Session.wire.feed
-                      ((Session.Machine.keepsInput Session.impl).client? s)
+                    Size.owed ((Session.Machine.keepsInput Session.impl).client? s)
                       ((Session.Machine.keepsInput Session.impl).roster s)
                       (((Session.Machine.keepsInput Session.impl).screen s).colCount,
                         ((Session.Machine.keepsInput Session.impl).screen s).rowCount)
@@ -372,8 +365,7 @@ theorem writers_only_rejects_kept :
                       ((Session.Machine.keepsInput Session.impl).screen
                           ((Session.Machine.keepsInput Session.impl).step s
                               (.msg id m)).1).rowCount) ==
-                    Size.after Session.wire.feed
-                      ((Session.Machine.keepsInput Session.impl).client? s)
+                    Size.after ((Session.Machine.keepsInput Session.impl).client? s)
                       ((Session.Machine.keepsInput Session.impl).roster s)
                       (((Session.Machine.keepsInput Session.impl).screen s).colCount,
                         ((Session.Machine.keepsInput Session.impl).screen s).rowCount)
@@ -414,13 +406,11 @@ theorem writers_only_rejects_watched :
                   ((Session.Machine.watcherSizes Session.impl).client?
                           ((Session.Machine.watcherSizes Session.impl).step s ev).1 id).map
                       Rights.of ==
-                    Rights.after Session.wire.feed
-                      ((Session.Machine.watcherSizes Session.impl).client? s)
+                    Rights.after ((Session.Machine.watcherSizes Session.impl).client? s)
                       ((Session.Machine.watcherSizes Session.impl).roster s).length ev id &&
                   ((Session.Machine.watcherSizes Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
-                    Size.owed Session.wire.feed
-                      ((Session.Machine.watcherSizes Session.impl).client? s)
+                    Size.owed ((Session.Machine.watcherSizes Session.impl).client? s)
                       ((Session.Machine.watcherSizes Session.impl).roster s)
                       (((Session.Machine.watcherSizes Session.impl).screen s).colCount,
                         ((Session.Machine.watcherSizes Session.impl).screen s).rowCount)
@@ -431,8 +421,7 @@ theorem writers_only_rejects_watched :
                       ((Session.Machine.watcherSizes Session.impl).screen
                           ((Session.Machine.watcherSizes Session.impl).step s
                               (.msg id m)).1).rowCount) ==
-                    Size.after Session.wire.feed
-                      ((Session.Machine.watcherSizes Session.impl).client? s)
+                    Size.after ((Session.Machine.watcherSizes Session.impl).client? s)
                       ((Session.Machine.watcherSizes Session.impl).roster s)
                       (((Session.Machine.watcherSizes Session.impl).screen s).colCount,
                         ((Session.Machine.watcherSizes Session.impl).screen s).rowCount)
@@ -477,14 +466,12 @@ theorem writers_only_rejects_unsized :
                           ((Session.Machine.without Effect.resizes Session.impl).step s ev).1
                           id).map
                       Rights.of ==
-                    Rights.after Session.wire.feed
-                      ((Session.Machine.without Effect.resizes Session.impl).client? s)
+                    Rights.after ((Session.Machine.without Effect.resizes Session.impl).client? s)
                       ((Session.Machine.without Effect.resizes Session.impl).roster s).length ev
                       id &&
                   ((Session.Machine.without Effect.resizes Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
-                    Size.owed Session.wire.feed
-                      ((Session.Machine.without Effect.resizes Session.impl).client? s)
+                    Size.owed ((Session.Machine.without Effect.resizes Session.impl).client? s)
                       ((Session.Machine.without Effect.resizes Session.impl).roster s)
                       (((Session.Machine.without Effect.resizes Session.impl).screen s).colCount,
                         ((Session.Machine.without Effect.resizes Session.impl).screen s).rowCount)
@@ -495,8 +482,7 @@ theorem writers_only_rejects_unsized :
                       ((Session.Machine.without Effect.resizes Session.impl).screen
                           ((Session.Machine.without Effect.resizes Session.impl).step s
                               (.msg id m)).1).rowCount) ==
-                    Size.after Session.wire.feed
-                      ((Session.Machine.without Effect.resizes Session.impl).client? s)
+                    Size.after ((Session.Machine.without Effect.resizes Session.impl).client? s)
                       ((Session.Machine.without Effect.resizes Session.impl).roster s)
                       (((Session.Machine.without Effect.resizes Session.impl).screen s).colCount,
                         ((Session.Machine.without Effect.resizes Session.impl).screen s).rowCount)
@@ -539,13 +525,11 @@ theorem writers_only_rejects_moded :
                   ((Session.Machine.watchesUnsized Session.impl).client?
                           ((Session.Machine.watchesUnsized Session.impl).step s ev).1 id).map
                       Rights.of ==
-                    Rights.after Session.wire.feed
-                      ((Session.Machine.watchesUnsized Session.impl).client? s)
+                    Rights.after ((Session.Machine.watchesUnsized Session.impl).client? s)
                       ((Session.Machine.watchesUnsized Session.impl).roster s).length ev id &&
                   ((Session.Machine.watchesUnsized Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
-                    Size.owed Session.wire.feed
-                      ((Session.Machine.watchesUnsized Session.impl).client? s)
+                    Size.owed ((Session.Machine.watchesUnsized Session.impl).client? s)
                       ((Session.Machine.watchesUnsized Session.impl).roster s)
                       (((Session.Machine.watchesUnsized Session.impl).screen s).colCount,
                         ((Session.Machine.watchesUnsized Session.impl).screen s).rowCount)
@@ -556,8 +540,7 @@ theorem writers_only_rejects_moded :
                       ((Session.Machine.watchesUnsized Session.impl).screen
                           ((Session.Machine.watchesUnsized Session.impl).step s
                               (.msg id m)).1).rowCount) ==
-                    Size.after Session.wire.feed
-                      ((Session.Machine.watchesUnsized Session.impl).client? s)
+                    Size.after ((Session.Machine.watchesUnsized Session.impl).client? s)
                       ((Session.Machine.watchesUnsized Session.impl).roster s)
                       (((Session.Machine.watchesUnsized Session.impl).screen s).colCount,
                         ((Session.Machine.watchesUnsized Session.impl).screen s).rowCount)
@@ -602,14 +585,12 @@ theorem writers_only_rejects_silent :
                           ((Session.Machine.without Effect.refuses Session.impl).step s ev).1
                           id).map
                       Rights.of ==
-                    Rights.after Session.wire.feed
-                      ((Session.Machine.without Effect.refuses Session.impl).client? s)
+                    Rights.after ((Session.Machine.without Effect.refuses Session.impl).client? s)
                       ((Session.Machine.without Effect.refuses Session.impl).roster s).length ev
                       id &&
                   ((Session.Machine.without Effect.refuses Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
-                    Size.owed Session.wire.feed
-                      ((Session.Machine.without Effect.refuses Session.impl).client? s)
+                    Size.owed ((Session.Machine.without Effect.refuses Session.impl).client? s)
                       ((Session.Machine.without Effect.refuses Session.impl).roster s)
                       (((Session.Machine.without Effect.refuses Session.impl).screen s).colCount,
                         ((Session.Machine.without Effect.refuses Session.impl).screen s).rowCount)
@@ -620,8 +601,7 @@ theorem writers_only_rejects_silent :
                       ((Session.Machine.without Effect.refuses Session.impl).screen
                           ((Session.Machine.without Effect.refuses Session.impl).step s
                               (.msg id m)).1).rowCount) ==
-                    Size.after Session.wire.feed
-                      ((Session.Machine.without Effect.refuses Session.impl).client? s)
+                    Size.after ((Session.Machine.without Effect.refuses Session.impl).client? s)
                       ((Session.Machine.without Effect.refuses Session.impl).roster s)
                       (((Session.Machine.without Effect.refuses Session.impl).screen s).colCount,
                         ((Session.Machine.without Effect.refuses Session.impl).screen s).rowCount)
@@ -1547,25 +1527,23 @@ theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : N
     (Session.impl.reach o pre).all
           (fun s =>
             !((Session.impl.step s ev).2.any Effect.stops) ||
-              ((ev.ends true).isSome || ev.kills Session.wire.feed (Session.impl.client? s))) =
+              ((ev.ends true).isSome || ev.kills (Session.impl.client? s))) =
         true ∧
       (Session.impl.reach o pre).all
           (fun s =>
             (!((Session.impl.step s ev).2.any Effect.saves) ||
-                (ev.isTick || ev.leaves Session.wire.feed (Session.impl.client? s) ||
-                  (ev.ends true).isSome)) &&
+                (ev.isTick || ev.leaves (Session.impl.client? s) || (ev.ends true).isSome)) &&
               (!((Session.impl.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
         true ∧
       (Session.impl.reach o pre).all
           (fun s =>
-            !(Event.msg id m).kills Session.wire.feed (Session.impl.client? s) ||
+            !(Event.msg id m).kills (Session.impl.client? s) ||
               Kill.only id (Session.impl.step s (.msg id m)).2) =
         true ∧
       (Session.impl.reach o (pre ++ [.msg id m])).map Session.impl.screen =
         (Session.impl.reach o pre).map
           (fun s =>
-            bif (Event.msg id m).kills Session.wire.feed (Session.impl.client? s) then
-              Session.impl.screen s
+            bif (Event.msg id m).kills (Session.impl.client? s) then Session.impl.screen s
             else Session.impl.screen (Session.impl.step s (.msg id m)).1) ∧
       (Session.impl.reach o pre).all
           (fun s => (Session.impl.step s (.closed id)).2.all Effect.closeOnly) =
@@ -1591,16 +1569,14 @@ theorem stops_exactly_rejects_exits :
                           !(((Session.Machine.killExits Session.impl).step s ev).2.any
                                 Effect.stops) ||
                             ((ev.ends true).isSome ||
-                              ev.kills Session.wire.feed
-                                ((Session.Machine.killExits Session.impl).client? s))) =
+                              ev.kills ((Session.Machine.killExits Session.impl).client? s))) =
                       true ∧
                     ((Session.Machine.killExits Session.impl).reach o pre).all
                         (fun s =>
                           (!(((Session.Machine.killExits Session.impl).step s ev).2.any
                                   Effect.saves) ||
                               (ev.isTick ||
-                                ev.leaves Session.wire.feed
-                                  ((Session.Machine.killExits Session.impl).client? s) ||
+                                ev.leaves ((Session.Machine.killExits Session.impl).client? s) ||
                                 (ev.ends true).isSome)) &&
                             (!(((Session.Machine.killExits Session.impl).step s ev).2.any
                                   Effect.drops) ||
@@ -1608,7 +1584,7 @@ theorem stops_exactly_rejects_exits :
                       true ∧
                     ((Session.Machine.killExits Session.impl).reach o pre).all
                         (fun s =>
-                          !(Event.msg id m).kills Session.wire.feed
+                          !(Event.msg id m).kills
                                 ((Session.Machine.killExits Session.impl).client? s) ||
                             Kill.only id
                               ((Session.Machine.killExits Session.impl).step s (.msg id m)).2) =
@@ -1618,7 +1594,7 @@ theorem stops_exactly_rejects_exits :
                       ((Session.Machine.killExits Session.impl).reach o pre).map
                         (fun s =>
                           bif
-                              (Event.msg id m).kills Session.wire.feed
+                              (Event.msg id m).kills
                                 ((Session.Machine.killExits Session.impl).client? s) then
                             (Session.Machine.killExits Session.impl).screen s
                           else
@@ -1653,16 +1629,14 @@ theorem stops_exactly_rejects_closed :
                           !(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any
                                 Effect.stops) ||
                             ((ev.ends true).isSome ||
-                              ev.kills Session.wire.feed
-                                ((Session.Machine.stopsOnClose Session.impl).client? s))) =
+                              ev.kills ((Session.Machine.stopsOnClose Session.impl).client? s))) =
                       true ∧
                     ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
                         (fun s =>
                           (!(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any
                                   Effect.saves) ||
                               (ev.isTick ||
-                                ev.leaves Session.wire.feed
-                                  ((Session.Machine.stopsOnClose Session.impl).client? s) ||
+                                ev.leaves ((Session.Machine.stopsOnClose Session.impl).client? s) ||
                                 (ev.ends true).isSome)) &&
                             (!(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any
                                   Effect.drops) ||
@@ -1670,7 +1644,7 @@ theorem stops_exactly_rejects_closed :
                       true ∧
                     ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
                         (fun s =>
-                          !(Event.msg id m).kills Session.wire.feed
+                          !(Event.msg id m).kills
                                 ((Session.Machine.stopsOnClose Session.impl).client? s) ||
                             Kill.only id
                               ((Session.Machine.stopsOnClose Session.impl).step s (.msg id m)).2) =
@@ -1680,7 +1654,7 @@ theorem stops_exactly_rejects_closed :
                       ((Session.Machine.stopsOnClose Session.impl).reach o pre).map
                         (fun s =>
                           bif
-                              (Event.msg id m).kills Session.wire.feed
+                              (Event.msg id m).kills
                                 ((Session.Machine.stopsOnClose Session.impl).client? s) then
                             (Session.Machine.stopsOnClose Session.impl).screen s
                           else
@@ -1715,16 +1689,14 @@ theorem stops_exactly_rejects_exits_on_close :
                           !(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any
                                 Effect.stops) ||
                             ((ev.ends true).isSome ||
-                              ev.kills Session.wire.feed
-                                ((Session.Machine.exitsOnClose Session.impl).client? s))) =
+                              ev.kills ((Session.Machine.exitsOnClose Session.impl).client? s))) =
                       true ∧
                     ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
                         (fun s =>
                           (!(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any
                                   Effect.saves) ||
                               (ev.isTick ||
-                                ev.leaves Session.wire.feed
-                                  ((Session.Machine.exitsOnClose Session.impl).client? s) ||
+                                ev.leaves ((Session.Machine.exitsOnClose Session.impl).client? s) ||
                                 (ev.ends true).isSome)) &&
                             (!(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any
                                   Effect.drops) ||
@@ -1732,7 +1704,7 @@ theorem stops_exactly_rejects_exits_on_close :
                       true ∧
                     ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
                         (fun s =>
-                          !(Event.msg id m).kills Session.wire.feed
+                          !(Event.msg id m).kills
                                 ((Session.Machine.exitsOnClose Session.impl).client? s) ||
                             Kill.only id
                               ((Session.Machine.exitsOnClose Session.impl).step s (.msg id m)).2) =
@@ -1742,7 +1714,7 @@ theorem stops_exactly_rejects_exits_on_close :
                       ((Session.Machine.exitsOnClose Session.impl).reach o pre).map
                         (fun s =>
                           bif
-                              (Event.msg id m).kills Session.wire.feed
+                              (Event.msg id m).kills
                                 ((Session.Machine.exitsOnClose Session.impl).client? s) then
                             (Session.Machine.exitsOnClose Session.impl).screen s
                           else
@@ -1775,26 +1747,25 @@ theorem stops_exactly_rejects_pid :
                   (Session.impl.reach o pre).all
                         (fun s =>
                           !((Session.impl.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome ||
-                              ev.kills Session.wire.feed (Session.impl.client? s))) =
+                            ((ev.ends true).isSome || ev.kills (Session.impl.client? s))) =
                       true ∧
                     (Session.impl.reach o pre).all
                         (fun s =>
                           (!((Session.impl.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves Session.wire.feed (Session.impl.client? s) ||
+                              (ev.isTick || ev.leaves (Session.impl.client? s) ||
                                 (ev.ends true).isSome)) &&
                             (!((Session.impl.step s ev).2.any Effect.drops) ||
                               (ev.ends true).isSome)) =
                       true ∧
                     (Session.impl.reach o pre).all
                         (fun s =>
-                          !(Event.msg id m).kills Session.wire.feed (Session.impl.client? s) ||
+                          !(Event.msg id m).kills (Session.impl.client? s) ||
                             Kill.only id (Session.impl.step s (.msg id m)).2) =
                       true ∧
                     (Session.impl.reach o (pre ++ [.msg id m])).map Session.impl.screen =
                       (Session.impl.reach o pre).map
                         (fun s =>
-                          bif (Event.msg id m).kills Session.wire.feed (Session.impl.client? s) then
+                          bif (Event.msg id m).kills (Session.impl.client? s) then
                             Session.impl.screen s
                           else Session.impl.screen (Session.impl.step s (.msg id m)).1) ∧
                     (Session.impl.reach o pre).all

@@ -308,7 +308,7 @@ private theorem ending_protocol_rejects_silent_parts :
   have effects :=
     Option.some.inj
       ((h (.boot (Vt.Vt.init 1 1) [] [])
-              [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]
+              [.connected 1, .msg 1 (.attach .writable 80 24)]
               (.childExited .unknown)).1
           rfl).1
   dsimp only at effects
@@ -318,7 +318,7 @@ private theorem ending_protocol_rejects_silent_parts :
   have attached := Session.attached_peer_witness
   generalize
     (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] [])
-        [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1 =
+        [.connected 1, .msg 1 (.attach .writable 80 24)]).1 =
     s at effects attached
   have told :
     Effect.send 1 (.ended .unknown) ∈
@@ -363,7 +363,7 @@ private theorem ending_protocol_rejects_hung_up_parts :
   have effects :=
     Option.some.inj
       ((h (.boot (Vt.Vt.init 1 1) [] [])
-              [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]
+              [.connected 1, .msg 1 (.attach .writable 80 24)]
               (.childExited .unknown)).1
           rfl).1
   dsimp only at effects
@@ -372,7 +372,7 @@ private theorem ending_protocol_rejects_hung_up_parts :
   have attached := Session.attached_peer_witness
   generalize
     (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] [])
-        [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1 =
+        [.connected 1, .msg 1 (.attach .writable 80 24)]).1 =
     s at effects attached
   have closed : Effect.close 1 ∈ (Session.step s (.childExited .unknown)).2 := by
     rw [Session.step_ending_effects s _ rfl, Session.Ending.effects_of _ _ _ rfl]
@@ -425,7 +425,7 @@ private theorem ending_protocol_rejects_unvalidated_parts :
   -- connection that waits how it ended, though no event it stepped ended it
   obtain ⟨s, w, decoded, -, told⟩ := Handoff.ended_handoff
   have silent :=
-    ((h (.handed (Handoff.encode s w)) [] (.bytes 1 (Wire.encode .wait))).2 rfl).2 (by simp)
+    ((h (.handed (Handoff.encode s w)) [] (.msg 1 .wait)).2 rfl).2 (by simp)
   simp only [Session.reach, Origin.start, decoded, Option.map_some, Session.trace,
     Option.all_some] at silent
   obtain ⟨e, mem, yes⟩ := List.any_eq_true.mp told
@@ -443,24 +443,24 @@ theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : N
     (Session.impl.reach o pre).all
           (fun s =>
             !((Session.impl.step s ev).2.any Effect.stops) ||
-              ((ev.ends true).isSome || ev.kills Session.wire.feed (Session.impl.client? s))) =
+              ((ev.ends true).isSome || ev.kills (Session.impl.client? s))) =
         true ∧
       (Session.impl.reach o pre).all
           (fun s =>
             (!((Session.impl.step s ev).2.any Effect.saves) ||
-                (ev.isTick || ev.leaves Session.wire.feed (Session.impl.client? s) ||
+                (ev.isTick || ev.leaves (Session.impl.client? s) ||
                   (ev.ends true).isSome)) &&
               (!((Session.impl.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
         true ∧
       (Session.impl.reach o pre).all
           (fun s =>
-            !(Event.msg id m).kills Session.wire.feed (Session.impl.client? s) ||
+            !(Event.msg id m).kills (Session.impl.client? s) ||
               Kill.only id (Session.impl.step s (.msg id m)).2) =
         true ∧
       (Session.impl.reach o (pre ++ [.msg id m])).map Session.impl.screen =
         (Session.impl.reach o pre).map
           (fun s =>
-            bif (Event.msg id m).kills Session.wire.feed (Session.impl.client? s) then
+            bif (Event.msg id m).kills (Session.impl.client? s) then
               Session.impl.screen s
             else Session.impl.screen (Session.impl.step s (.msg id m)).1) ∧
       (Session.impl.reach o pre).all
@@ -487,7 +487,7 @@ theorem stops_exactly_rejects_exits :
                           !(((Session.Machine.killExits Session.impl).step s ev).2.any
                                 Effect.stops) ||
                             ((ev.ends true).isSome ||
-                              ev.kills Session.wire.feed
+                              ev.kills
                                 ((Session.Machine.killExits Session.impl).client? s))) =
                       true ∧
                     ((Session.Machine.killExits Session.impl).reach o pre).all
@@ -495,7 +495,7 @@ theorem stops_exactly_rejects_exits :
                           (!(((Session.Machine.killExits Session.impl).step s ev).2.any
                                   Effect.saves) ||
                               (ev.isTick ||
-                                ev.leaves Session.wire.feed
+                                ev.leaves
                                   ((Session.Machine.killExits Session.impl).client? s) ||
                                 (ev.ends true).isSome)) &&
                             (!(((Session.Machine.killExits Session.impl).step s ev).2.any
@@ -504,7 +504,7 @@ theorem stops_exactly_rejects_exits :
                       true ∧
                     ((Session.Machine.killExits Session.impl).reach o pre).all
                         (fun s =>
-                          !(Event.msg id m).kills Session.wire.feed
+                          !(Event.msg id m).kills
                                 ((Session.Machine.killExits Session.impl).client? s) ||
                             Kill.only id
                               ((Session.Machine.killExits Session.impl).step s (.msg id m)).2) =
@@ -514,7 +514,7 @@ theorem stops_exactly_rejects_exits :
                       ((Session.Machine.killExits Session.impl).reach o pre).map
                         (fun s =>
                           bif
-                              (Event.msg id m).kills Session.wire.feed
+                              (Event.msg id m).kills
                                 ((Session.Machine.killExits Session.impl).client? s) then
                             (Session.Machine.killExits Session.impl).screen s
                           else
@@ -554,7 +554,7 @@ theorem stops_exactly_rejects_closed :
                           !(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any
                                 Effect.stops) ||
                             ((ev.ends true).isSome ||
-                              ev.kills Session.wire.feed
+                              ev.kills
                                 ((Session.Machine.stopsOnClose Session.impl).client? s))) =
                       true ∧
                     ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
@@ -562,7 +562,7 @@ theorem stops_exactly_rejects_closed :
                           (!(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any
                                   Effect.saves) ||
                               (ev.isTick ||
-                                ev.leaves Session.wire.feed
+                                ev.leaves
                                   ((Session.Machine.stopsOnClose Session.impl).client? s) ||
                                 (ev.ends true).isSome)) &&
                             (!(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any
@@ -571,7 +571,7 @@ theorem stops_exactly_rejects_closed :
                       true ∧
                     ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
                         (fun s =>
-                          !(Event.msg id m).kills Session.wire.feed
+                          !(Event.msg id m).kills
                                 ((Session.Machine.stopsOnClose Session.impl).client? s) ||
                             Kill.only id
                               ((Session.Machine.stopsOnClose Session.impl).step s (.msg id m)).2) =
@@ -581,7 +581,7 @@ theorem stops_exactly_rejects_closed :
                       ((Session.Machine.stopsOnClose Session.impl).reach o pre).map
                         (fun s =>
                           bif
-                              (Event.msg id m).kills Session.wire.feed
+                              (Event.msg id m).kills
                                 ((Session.Machine.stopsOnClose Session.impl).client? s) then
                             (Session.Machine.stopsOnClose Session.impl).screen s
                           else
@@ -620,7 +620,7 @@ theorem stops_exactly_rejects_exits_on_close :
                           !(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any
                                 Effect.stops) ||
                             ((ev.ends true).isSome ||
-                              ev.kills Session.wire.feed
+                              ev.kills
                                 ((Session.Machine.exitsOnClose Session.impl).client? s))) =
                       true ∧
                     ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
@@ -628,7 +628,7 @@ theorem stops_exactly_rejects_exits_on_close :
                           (!(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any
                                   Effect.saves) ||
                               (ev.isTick ||
-                                ev.leaves Session.wire.feed
+                                ev.leaves
                                   ((Session.Machine.exitsOnClose Session.impl).client? s) ||
                                 (ev.ends true).isSome)) &&
                             (!(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any
@@ -637,7 +637,7 @@ theorem stops_exactly_rejects_exits_on_close :
                       true ∧
                     ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
                         (fun s =>
-                          !(Event.msg id m).kills Session.wire.feed
+                          !(Event.msg id m).kills
                                 ((Session.Machine.exitsOnClose Session.impl).client? s) ||
                             Kill.only id
                               ((Session.Machine.exitsOnClose Session.impl).step s (.msg id m)).2) =
@@ -647,7 +647,7 @@ theorem stops_exactly_rejects_exits_on_close :
                       ((Session.Machine.exitsOnClose Session.impl).reach o pre).map
                         (fun s =>
                           bif
-                              (Event.msg id m).kills Session.wire.feed
+                              (Event.msg id m).kills
                                 ((Session.Machine.exitsOnClose Session.impl).client? s) then
                             (Session.Machine.exitsOnClose Session.impl).screen s
                           else
@@ -686,25 +686,25 @@ theorem stops_exactly_rejects_pid :
                         (fun s =>
                           !((Session.impl.step s ev).2.any Effect.stops) ||
                             ((ev.ends true).isSome ||
-                              ev.kills Session.wire.feed (Session.impl.client? s))) =
+                              ev.kills (Session.impl.client? s))) =
                       true ∧
                     (Session.impl.reach o pre).all
                         (fun s =>
                           (!((Session.impl.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves Session.wire.feed (Session.impl.client? s) ||
+                              (ev.isTick || ev.leaves (Session.impl.client? s) ||
                                 (ev.ends true).isSome)) &&
                             (!((Session.impl.step s ev).2.any Effect.drops) ||
                               (ev.ends true).isSome)) =
                       true ∧
                     (Session.impl.reach o pre).all
                         (fun s =>
-                          !(Event.msg id m).kills Session.wire.feed (Session.impl.client? s) ||
+                          !(Event.msg id m).kills (Session.impl.client? s) ||
                             Kill.only id (Session.impl.step s (.msg id m)).2) =
                       true ∧
                     (Session.impl.reach o (pre ++ [.msg id m])).map Session.impl.screen =
                       (Session.impl.reach o pre).map
                         (fun s =>
-                          bif (Event.msg id m).kills Session.wire.feed (Session.impl.client? s) then
+                          bif (Event.msg id m).kills (Session.impl.client? s) then
                             Session.impl.screen s
                           else Session.impl.screen (Session.impl.step s (.msg id m)).1) ∧
                     (Session.impl.reach o pre).all

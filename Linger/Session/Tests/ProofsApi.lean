@@ -24,11 +24,10 @@ example := @step_stops_before
 
 example := @step_told_iff_recorded
 
-example := @trace_bytes_wait_waiting
+example := @trace_msg_wait_waiting
 
 example :
     ∀ (vt : Vt.Vt) (fields metadata : List (String × String)) (id : Nat),
-      ((trace step (State.boot vt fields metadata)
-              [.connected id, .bytes id (Wire.encode .wait)]).1.roster.any
+      ((trace step (State.boot vt fields metadata) [.connected id, .msg id .wait]).1.roster.any
           fun c => c.id == id && (c.attached || c.waiting)) =
         true := trace_wait_waiting

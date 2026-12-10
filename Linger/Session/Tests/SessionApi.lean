@@ -36,10 +36,6 @@ example (s : State) : State := s.dropClient 0
 #guard_msgs (error, substring := true) in
 #check onMsg
 
-/-- Unknown identifier `feedMsgs` -/
-#guard_msgs (error, substring := true) in
-#check feedMsgs
-
 /-- Unknown constant `Linger.Session.Buf.BufRec.mk` -/
 #guard_msgs (error, substring := true) in
 #check Buf.BufRec.mk

@@ -61,25 +61,6 @@ theorem onMsg_no_record (s : State) (c : Client) (m : Msg) (r : Record) :
     repeat' split
   all_goals simp
 
-/-- A read never leaves an end record. -/
-theorem step_bytes_no_record (s : State) (id : Nat) (chunk : List UInt8) (r : Record) :
-    Effect.record r ∉ (step s (.bytes id chunk)).2 := by
-  simp only [step]
-  split
-  · simp
-  · split
-    · intro h
-      rcases List.mem_cons.mp h with h | h
-      · cases h
-      · rcases closed_effects s id _ (by simpa only [step] using h) with h | h <;> cases h
-    · exact
-        feedMsgs_induct _ _ _ (P := fun acc => Effect.record r ∉ acc.2)
-          (fun acc c m _ _ _ _ hacc h => by
-            rcases List.mem_append.mp h with h | h
-            · exact hacc h
-            · exact onMsg_no_record acc.1 c m r h)
-          (by simp)
-
 /-- A message never leaves an end record. -/
 theorem step_msg_no_record (s : State) (id : Nat) (m : Msg) (r : Record) :
     Effect.record r ∉ (step s (.msg id m)).2 := by
@@ -121,7 +102,6 @@ public theorem step_record_iff (s : State) (ev : Event) (r : Record) :
   | signal n =>
     rw [step_signal_effects, List.mem_cons, conclude_record_iff]
     simp [Event.ends]
-  | bytes id chunk => simp [step_bytes_no_record, Event.ends]
   | msg id m => simp [step_msg_no_record, Event.ends]
   | malformed id => simp [step_malformed_no_record, Event.ends]
   | closed id =>
@@ -171,25 +151,6 @@ theorem onMsg_no_final (s : State) (c : Client) (m : Msg) :
     repeat' split
   all_goals simp
 
-/-- A read never saves a final screen. -/
-theorem step_bytes_no_final (s : State) (id : Nat) (chunk : List UInt8) :
-    Effect.finalScreen ∉ (step s (.bytes id chunk)).2 := by
-  simp only [step]
-  split
-  · simp
-  · split
-    · intro h
-      rcases List.mem_cons.mp h with h | h
-      · cases h
-      · rcases closed_effects s id _ (by simpa only [step] using h) with h | h <;> cases h
-    · exact
-        feedMsgs_induct _ _ _ (P := fun acc => Effect.finalScreen ∉ acc.2)
-          (fun acc c m _ _ _ _ hacc h => by
-            rcases List.mem_append.mp h with h | h
-            · exact hacc h
-            · exact onMsg_no_final acc.1 c m h)
-          (by simp)
-
 /-- A message never saves a final screen. -/
 theorem step_msg_no_final (s : State) (id : Nat) (m : Msg) :
     Effect.finalScreen ∉ (step s (.msg id m)).2 := by
@@ -234,9 +195,6 @@ theorem step_final_screen (s : State) (ev : Event) :
     rcases List.mem_cons.mp h with h | h
     · cases h
     · exact conclude_no_final s _ _ h
-  | bytes id chunk =>
-    simp only [reduceCtorEq, exists_false, iff_false]
-    exact step_bytes_no_final s id chunk
   | msg id m =>
     simp only [reduceCtorEq, exists_false, iff_false]
     exact step_msg_no_final s id m
@@ -401,15 +359,6 @@ theorem step_unended (s : State) (ev : Event) (unended : s.ended = none)
   | childExited o => simp [Event.ends] at quiet
   | stopped o => simp [Event.ends] at quiet
   | signal n => simp [Event.ends] at quiet
-  | bytes cid chunk =>
-    simp only [step]
-    split
-    · exact unended
-    · split
-      · exact (closeClient_ended _ _).trans unended
-      · exact
-          feedMsgs_preserves _ _ _ (P := (·.ended = none))
-            (fun s c m _ h => (onMsg_ended s c m).trans h) ((setClient_ended _ _).trans unended)
   | msg cid m =>
     rw [step_msg]
     exact
@@ -440,23 +389,6 @@ theorem step_untold (s : State) (ev : Event) (unended : s.ended = none)
   | childExited o => simp [Event.ends] at quiet
   | stopped o => simp [Event.ends] at quiet
   | signal n => simp [Event.ends] at quiet
-  | bytes cid chunk =>
-    simp only [step]
-    split
-    · simp
-    · split
-      · intro h
-        rcases List.mem_cons.mp h with h | h
-        · cases h
-        · rcases closed_effects s cid _ (by simpa only [step] using h) with h | h <;> cases h
-      · exact
-          (feedMsgs_induct _ _ _ (P := fun acc => acc.1.ended = none ∧ Effect.send id m ∉ acc.2)
-              (fun acc c m' _ _ _ _ hacc =>
-                ⟨(onMsg_ended _ _ _).trans hacc.1, fun h => by
-                  rcases List.mem_append.mp h with h | h
-                  · exact hacc.2 h
-                  · exact onMsg_untold acc.1 c m' hacc.1 id m tells h⟩)
-              ⟨(setClient_ended s _).trans unended, by simp⟩).2
   | msg cid m' =>
     rw [step_msg]
     exact
@@ -556,8 +488,6 @@ theorem step_told_iff (s : State) (unended : s.ended = none) (ev : Event) (id : 
   | signal n =>
     rw [step_signal_effects, List.mem_cons, conclude_told_iff _ _ _ _ _ tells]
     simp [Event.ends, conclude_record_iff]
-  | bytes cid chunk =>
-    simpa [Event.ends] using step_untold s (.bytes cid chunk) unended rfl id m tells
   | msg cid m' => simpa [Event.ends] using step_untold s (.msg cid m') unended rfl id m tells
   | malformed cid => simpa [Event.ends] using step_untold s (.malformed cid) unended rfl id m tells
   | closed cid => simpa [Event.ends] using step_untold s (.closed cid) unended rfl id m tells
@@ -590,15 +520,6 @@ theorem step_ended_eq (s : State) (ev : Event) (quiet : (ev.ends true).isNone) :
   | childExited o => simp [Event.ends] at quiet
   | stopped o => simp [Event.ends] at quiet
   | signal n => simp [Event.ends] at quiet
-  | bytes cid chunk =>
-    simp only [step]
-    split
-    · rfl
-    · split
-      · exact closeClient_ended _ _
-      · exact
-          feedMsgs_preserves _ _ _ (P := (·.ended = s.ended))
-            (fun s c m _ h => (onMsg_ended s c m).trans h) (setClient_ended _ _)
   | msg cid m =>
     rw [step_msg]
     exact
@@ -731,8 +652,8 @@ theorem onMsg_wait (s : State) (c : Client) (hc : s.client? c.id = some c)
   simp only [unended]
   exact client?_setClient (c := { c with waiting := true }) hc
 
-/-- A message read while its sender is connected and nothing before it stopped the read is
-handled. -/
+/-- A message from a connection the session holds, after effects that ask neither the
+connection's close nor the daemon's exit, is answered as `onMsg` answers it. -/
 theorem feedMsgs_one (id : Nat) (m : Msg) (acc : State × List (Effect Plan)) {c : Client}
     (open' : Effect.close id ∉ acc.2) (live : Effect.exit ∉ acc.2)
     (hc : acc.1.client? id = some c) :
@@ -742,14 +663,14 @@ theorem feedMsgs_one (id : Nat) (m : Msg) (acc : State × List (Effect Plan)) {c
   simp only [feedMsgs, List.foldl_cons, List.foldl_nil, h1, h2, Bool.or_false, Bool.false_eq_true,
     ↓reduceIte, hc]
 
-/-- A read only adds effects after those before it. -/
+/-- A batch of messages only adds effects after those before it. -/
 theorem feedMsgs_grows (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)) :
     ∃ more, (feedMsgs id msgs acc).2 = acc.2 ++ more :=
   feedMsgs_induct id msgs acc (P := fun r => ∃ more, r.2 = acc.2 ++ more)
     (fun current c m _ _ _ _ ⟨more, h⟩ => ⟨more ++ (onMsg current.1 c m).2, by simp [h]⟩)
     ⟨[], by simp⟩
 
-/-- A read leaves a connection attached or waiting if it was. -/
+/-- A batch of messages leaves a connection attached or waiting if it was. -/
 theorem feedMsgs_heard (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
     (heard : (acc.1.client? id).any (fun c => c.attached || c.waiting) = true) :
     ((feedMsgs id msgs acc).1.client? id).any (fun c => c.attached || c.waiting) = true :=
@@ -762,8 +683,8 @@ theorem feedMsgs_heard (id : Nat) (msgs : List Msg) (acc : State × List (Effect
       exact onMsg_heard s c m hc h)
     heard
 
-/-- A read that decodes a `wait` before the session ended, and asks no close of its connection,
-leaves the connection attached or waiting. -/
+/-- A batch of messages that holds a `wait`, before the session ended, and asks no close of its
+connection, leaves the connection attached or waiting. -/
 theorem feedMsgs_wait (id : Nat) (msgs : List Msg) (s : State) {c : Client}
     (hc : s.client? id = some c) (unended : s.ended = none) (read : Msg.wait ∈ msgs)
     (kept : Effect.close id ∉ (feedMsgs id msgs (s, [])).2) :
@@ -826,33 +747,6 @@ theorem step_heard (s : State) (ev : Event) (id : Nat)
       cases h : s.clients.find? (·.id == id) with
       | none => rw [h] at heard; simp at heard
       | some c => rw [h] at heard; simpa using heard
-  | bytes cid chunk =>
-    simp only [step]
-    split
-    · exact fun _ => heard
-    · rename_i c hc
-      split
-      · intro kept
-        by_cases same : cid = id
-        · subst same; simp at kept
-        · rw [dropped cid (Ne.symm same)]
-          exact heard
-      · intro _
-        by_cases same : cid = id
-        · subst same
-          apply feedMsgs_heard
-          dsimp only
-          have hid := client?_id hc
-          have hc' : s.client? c.id = some c := by rw [hid]; exact hc
-          rw [← hid, client?_setClient (c := { c with decoder := (c.decoder.feed chunk).1 }) hc']
-          rw [hc] at heard
-          exact heard
-        · have other : id ≠ c.id := by rw [client?_id hc]; exact Ne.symm same
-          rw [feedMsgs_other cid _ _ (Ne.symm same)]
-          dsimp only
-          rw [setClient_other
-              (c := { c with decoder := (c.decoder.feed chunk).1 }) other]
-          exact heard
   | msg cid m =>
     intro _
     rw [step_msg]
@@ -906,21 +800,19 @@ theorem roster_heard (s : State) (id : Nat)
     exact List.any_eq_true.mpr
       ⟨c, client?_mem hc, by rw [client?_id hc, beq_self_eq_true, Bool.true_and]; exact h⟩
 
-/-- **A connection that asked to wait is waiting**: along a trace from boot, once a read of a
-connection decodes `wait` (`Msg.wait`) before any event ended the session, the connection is in
-the roster attached or waiting after every later event, as long as it does not hang up
-(`Event.closed`) and the daemon asks no close of it (`Effect.close`) from that read on, as an
-ending, a malformed read and a `kill` from it do. -/
-public theorem trace_bytes_wait_waiting (vt : Vt.Vt) (fields metadata : List (String × String))
-    (pre : List Event) (quiet : ∀ e ∈ pre, (e.ends true).isNone) (id : Nat) (chunk : List UInt8)
-    (post : List Event) {c : Client}
-    (connected : (trace step (State.boot vt fields metadata) pre).1.client? id = some c)
-    (read : Msg.wait ∈ (c.decoder.feed chunk).2)
+/-- **A connection that asked to wait is waiting**: along a trace from boot, once a connection's
+`wait` (`Msg.wait`) is stepped before any event ended the session, the connection is in the roster
+attached or waiting after every later event, as long as it does not hang up (`Event.closed`) and
+the daemon asks no close of it (`Effect.close`) from that message on, as an ending, bytes its
+framer cannot read and a `kill` from it do. -/
+public theorem trace_msg_wait_waiting (vt : Vt.Vt) (fields metadata : List (String × String))
+    (pre : List Event) (quiet : ∀ e ∈ pre, (e.ends true).isNone) (id : Nat) (post : List Event)
+    {c : Client} (connected : (trace step (State.boot vt fields metadata) pre).1.client? id = some c)
     (kept :
       Effect.close id ∉
-        (trace step (trace step (State.boot vt fields metadata) pre).1 (.bytes id chunk :: post)).2)
+        (trace step (trace step (State.boot vt fields metadata) pre).1 (.msg id .wait :: post)).2)
     (held : Event.closed id ∉ post) :
-    ((trace step (State.boot vt fields metadata) (pre ++ .bytes id chunk :: post)).1.roster.any
+    ((trace step (State.boot vt fields metadata) (pre ++ .msg id .wait :: post)).1.roster.any
         fun c => c.id == id && (c.attached || c.waiting)) = true := by
   have unended := trace_unended vt fields metadata pre quiet
   rw [trace_append]
@@ -928,49 +820,22 @@ public theorem trace_bytes_wait_waiting (vt : Vt.Vt) (fields metadata : List (St
   simp only [trace, List.mem_append, not_or] at kept ⊢
   apply trace_heard _ post id _ kept.2 held
   have now := kept.1
-  revert now
-  simp only [step, connected]
-  split
-  · intro now
-    simp at now
-  · intro now
-    have hid := client?_id connected
-    have hc : (trace step (State.boot vt fields metadata) pre).1.client? c.id = some c := by
-      rw [hid]; exact connected
-    refine
-      feedMsgs_wait id _ _ (c := { c with decoder := (c.decoder.feed chunk).1 })
-        ?_ ((setClient_ended _ _).trans unended) read now
-    rw [← hid]
-    exact
-      client?_setClient (c := { c with decoder := (c.decoder.feed chunk).1 }) hc
+  rw [step_msg] at now ⊢
+  exact feedMsgs_wait id _ _ connected unended (List.mem_singleton_self _) now
 
 /-- A connection that connects to a booted session and sends `wait` is waiting: the case of
-`trace_bytes_wait_waiting` with nothing before the connection and nothing after its `wait`. -/
+`trace_msg_wait_waiting` with nothing before the connection and nothing after its `wait`. -/
 public theorem trace_wait_waiting (vt : Vt.Vt) (fields metadata : List (String × String))
     (id : Nat) :
-    ((trace step (State.boot vt fields metadata)
-            [.connected id, .bytes id (Wire.encode .wait)]).1.roster.any
+    ((trace step (State.boot vt fields metadata) [.connected id, .msg id .wait]).1.roster.any
         fun c => c.id == id && (c.attached || c.waiting)) =
       true := by
-  have dec :
-      ({} : Wire.Decoder).feed (Wire.encode .wait) =
-        ({ buf := [], errored := false }, [.wait]) := by
-    have :=
-      Wire.decode_encode_stream [.wait] (by
-        intro m hm
-        simp at hm
-        subst hm
-        exact ⟨by decide, trivial⟩)
-    simpa [Wire.decode] using this
   have connected :
       (trace step (State.boot vt fields metadata) [.connected id]).1.client? id = some { id } := by
     simp [trace, step, State.boot, State.client?, maxClients]
   exact
-    trace_bytes_wait_waiting vt fields metadata [.connected id] (by simp [Event.ends]) id _ []
-      connected (by simp [dec])
-      (by
-        simp [trace, step, State.boot, State.client?, dec, feedMsgs, onMsg, State.setClient,
-          maxClients])
+    trace_msg_wait_waiting vt fields metadata [.connected id] (by simp [Event.ends]) id []
+      connected (by simp [trace, step, State.boot, State.client?, onMsg, State.setClient, maxClients])
       (by simp)
 
 /-! ## What a session does as an event ends it -/
@@ -1139,7 +1004,7 @@ first, start from. -/
 theorem attached_peer_witness :
     ({ id := 1, attached := true, waiting := false } : Peer) ∈
       (trace step (State.boot (Vt.Vt.init 1 1) [] [])
-          [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1.peers := by
+          [.connected 1, .msg 1 (.attach .writable 80 24)]).1.peers := by
   simp only [State.peers]
   exact List.mem_map.mpr ⟨_, client?_mem attached_client_witness, rfl⟩
 
@@ -1404,54 +1269,15 @@ theorem feedMsgs_stops_reached (id : Nat) (msgs : List Msg) (acc : State × List
           simp [Kill.reached, reached]
       | _ => simpa [Kill.reached] using plain (by simp) (by simp)
 
-/-- A read from a connection whose frames decode is its batch of messages, answered from its record
-with the decoder it reached. -/
-theorem step_bytes_batch (s : State) (id : Nat) (chunk : List UInt8) (c : Client)
-    (hc : s.client? id = some c) (healthy : (c.decoder.feed chunk).1.errored = false) :
-    step s (.bytes id chunk) =
-      feedMsgs id (c.decoder.feed chunk).2
-        (s.setClient
-            { c with
-              decoder := (c.decoder.feed chunk).1 },
-          []) := by
-  simp [step, hc, healthy]
-
 /-- **Only an ending or a writer's kill asks the stop**: an event whose effects ask the stop of the
-session's processes ends the session, or is a read from a connection whose messages reach a kill
-while it may write. -/
+session's processes ends the session, or is a message, from a connection the session holds, that
+reaches a kill while the connection may write. -/
 theorem step_stops_only (s : State) (ev : Event) (stops : (step s ev).2.any Effect.stops = true) :
-    (ev.ends true).isSome = true ∨ ev.kills Wire.Decoder.feed s.client? = true := by
+    (ev.ends true).isSome = true ∨ ev.kills s.client? = true := by
   cases ev with
   | childExited _
   | stopped _
   | signal _ => exact .inl rfl
-  | bytes id chunk =>
-    right
-    cases hc : s.client? id with
-    | none => simp [step, hc] at stops
-    | some
-      c =>
-      simp only [Event.kills, hc, Option.any_some, Kill.chunk, Bool.and_eq_true, Bool.not_eq_true']
-      cases healthy : (c.decoder.feed chunk).1.errored
-      · rw [step_bytes_batch s id chunk c hc healthy] at stops
-        have he := client?_id hc
-        refine ⟨rfl, ?_⟩
-        exact
-          feedMsgs_stops_reached id _ _
-            { c with
-              decoder := (c.decoder.feed chunk).1 }
-            (by
-              rw [← he];
-              exact
-                client?_setClient
-                  (by
-                    rw [he]; exact hc))
-            rfl stops
-      · rw [step_bytes_malformed_close s id chunk c hc healthy] at stops
-        obtain ⟨e, mem, se⟩ := List.any_eq_true.mp stops
-        rcases List.mem_cons.mp mem with rfl | mem
-        · cases se
-        · rcases closed_effects s id e (by simpa only [step] using mem) with rfl | rfl <;> cases se
   | msg id m =>
     right
     cases hc : s.client? id with
@@ -1495,11 +1321,11 @@ theorem step_stops_only (s : State) (ev : Event) (stops : (step s ev).2.any Effe
   | notified _ => simp [step] at stops
 
 /-- **Only a tick, a connection's leaving and an ending save, and only an ending drops the
-checkpoint**: a read's messages ask neither, and the rest of the events neither. -/
+checkpoint**: a connection's messages ask neither, and the rest of the events neither. -/
 theorem step_saves_only (s : State) (ev : Event) :
     ((step s ev).2.any Effect.saves = true →
         ev.isTick = true ∨
-          ev.leaves Wire.Decoder.feed s.client? = true ∨ (ev.ends true).isSome = true) ∧
+          ev.leaves s.client? = true ∨ (ev.ends true).isSome = true) ∧
       ((step s ev).2.any Effect.drops = true → (ev.ends true).isSome = true) := by
   have batch :
     ∀ (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)),
@@ -1532,28 +1358,6 @@ theorem step_saves_only (s : State) (ev : Event) :
     refine ⟨fun _ => .inr (.inl rfl), fun drops => ?_⟩
     obtain ⟨e, mem, de⟩ := List.any_eq_true.mp drops
     rcases closed_effects s id e mem with rfl | rfl <;> cases de
-  | bytes id chunk =>
-    cases hc : s.client? id with
-    | none => simp [step, hc]
-    | some c =>
-      cases healthy : (c.decoder.feed chunk).1.errored
-      · rw [step_bytes_batch s id chunk c hc healthy]
-        have quiet :=
-          none_of _
-            (batch id (c.decoder.feed chunk).2
-              (s.setClient
-                  { c with
-                    decoder := (c.decoder.feed chunk).1 },
-                [])
-              rfl)
-        rw [quiet.1, quiet.2]
-        exact ⟨nofun, nofun⟩
-      · refine ⟨fun _ => .inr (.inl (by simp [Event.leaves, hc, healthy])), fun drops => ?_⟩
-        rw [step_bytes_malformed_close s id chunk c hc healthy] at drops
-        obtain ⟨e, mem, de⟩ := List.any_eq_true.mp drops
-        rcases List.mem_cons.mp mem with rfl | mem
-        · cases de
-        · rcases closed_effects s id e (by simpa only [step] using mem) with rfl | rfl <;> cases de
   | msg id m =>
     rw [step_msg]
     have quiet := none_of _ (batch id [m] (s, []) rfl)
@@ -1611,7 +1415,7 @@ theorem step_closed_terminal (s : State) (id : Nat) :
 `.msg`), a kill from a connection that may write, asks exactly the stop of the session's processes
 and the close of its connection, and leaves the session as it was. -/
 theorem step_kill_msg (s : State) (id : Nat) (m : Msg)
-    (kills : (Event.msg id m).kills Wire.Decoder.feed s.client? = true) :
+    (kills : (Event.msg id m).kills s.client? = true) :
     step s (.msg id m) = (s, [.stopProgram, .close id]) := by
   cases hc : s.client? id with
   | none => simp [Event.kills, hc] at kills
@@ -1671,7 +1475,7 @@ checkpoint; a connection's close asks at most a save and the report that the pro
 and leaves the terminal as it was; and its stop sequence sends SIGHUP first and ends every
 process of the program's group. -/
 theorem stops_exactly_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    StopsExactly State.boot load step State.client? State.terminal Wire.Decoder.feed ending := by
+    StopsExactly State.boot load step State.client? State.terminal ending := by
   intro o pre ev id m gone ends member reaches group program alive members
   have clean :=
     ending_clean gone ends member reaches group program alive (List.all_eq_true.mp members)
@@ -1704,7 +1508,7 @@ theorem stops_exactly_holds {W : Type} (load : List UInt8 → Option (State × W
     | none => rfl
     | some s =>
       simp only [Option.all_some]
-      cases kills : (Event.msg id m).kills Wire.Decoder.feed s.client?
+      cases kills : (Event.msg id m).kills s.client?
       · rfl
       · simp [step_kill_msg s id m kills, Kill.only]
   · rw [reach_snoc, Option.map_map]
@@ -1713,7 +1517,7 @@ theorem stops_exactly_holds {W : Type} (load : List UInt8 → Option (State × W
     | some s =>
       simp only [Option.map_some, Function.comp_apply]
       congr 1
-      cases kills : (Event.msg id m).kills Wire.Decoder.feed s.client?
+      cases kills : (Event.msg id m).kills s.client?
       · rfl
       · rw [step_kill_msg s id m kills]
         rfl

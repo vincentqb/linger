@@ -394,8 +394,7 @@ handoff that decodes breaks the ending protocol. -/
 theorem ended_handoff :
     ∃ (s : State) (w : World),
       decode (encode s w) = some (s, w) ∧
-        load (encode s w) = none ∧
-        (step s (.bytes 1 (Wire.encode .wait))).2.any (·.tells) = true := by
+        load (encode s w) = none ∧ (step s (.msg 1 .wait)).2.any (·.tells) = true := by
   let s := (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .childExited .unknown]).1
   let w : World :=
     { listenFd := 0, ptyFd := 0, childPid := 0, signals := (0, 0), locks := [], conns := [],
@@ -406,9 +405,9 @@ theorem ended_handoff :
     decode_encode s w (.init 1 1) (Vt.quiesce_of_quiet rfl)
   refine ⟨s, w, decoded, ?_, ?_⟩
   · simp [load, decoded, valid, ended]
-  · rw [step_bytes_single hc (feed_encode_fresh .wait (by simp [Wire.Msg.Fits])) rfl]
+  · rw [step_msg_some hc]
     unfold onMsg
-    simp [State.setClient, ended, Ending.told, Effect.tells]
+    simp [ended, Ending.told, Effect.tells]
 
 /-- A handoff begins with the header of the format this version writes. -/
 theorem encode_header (s : State) (w : World) :

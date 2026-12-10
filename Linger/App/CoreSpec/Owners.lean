@@ -24,17 +24,16 @@ of its operation, which writes no other field; a boot holds the start's own fiel
 capped, and the record of every state a boot's trace reaches begins with its metadata, past which
 its entries under the record's own keys are the session's own fields. At every state a daemon runs,
 the progress the session sees, whether it sees a command run and whether it asks are what its
-program owns; no event changes its own fields; at every event but a read's bytes, which the daemon
-does not step, what its program owns changes only by the program's own signals: output, as the
-terminal's mediation hears it after the screen and scanner the state holds, the daemon's reading
-of the world, a notification, or a message that is a look, which clears what was told, as a look
-from a connection not yet attached does; it sees unseen lines once output adds lines to its history
-while nobody is attached, those looks clear them, and no other event raises them; and
-the record of a reading of the world holds the foreground and the echo the operating system
-reported of the terminal, as the process sees them and as the program set it. The readiness and
-status every state a boot's trace reaches holds are those its program sent, read whole; and two
-boots with the same metadata, which names no field of the program's, whose programs own the same,
-report the same program fields. A boot holds the start's metadata, and at every state
+program owns; no event changes its own fields; what its program owns changes only by the program's
+own signals: output, as the terminal's mediation hears it after the screen and scanner the state
+holds, the daemon's reading of the world, a notification, or a message that is a look, which clears
+what was told, as a look from a connection not yet attached does; it sees unseen lines once output
+adds lines to its history while nobody is attached, those looks clear them, and no other event
+raises them; and the record of a reading of the world holds the foreground and the echo the
+operating system reported of the terminal, as the process sees them and as the program set it. The
+readiness and status every state a boot's trace reaches holds are those its program sent, read
+whole; and two boots with the same metadata, which names no field of the program's, whose programs
+own the same, report the same program fields. A boot holds the start's metadata, and at every state
 a daemon runs the record begins with the metadata the state holds, which no event changes. -/
 @[expose, reducible]
 def FieldsFromOwners {V S H P : Type} (C : Cli)
@@ -103,7 +102,6 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
                   c.attached = false → m.Looks → owned (step s ev).1 = (owned s).look) ∧
               ((∀ chunk, ev ≠ .ptyOut chunk) →
                 (∀ ob, ev ≠ .observed ob) →
-                (∀ id chunk, ev ≠ .bytes id chunk) →
                 (∀ id m, ev ≠ .msg id m) →
                 (∀ d, ev ≠ .notified d) → owned (step s ev).1 = owned s) ∧
               (∀ chunk,

@@ -74,36 +74,38 @@ open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem clients_see_screen :
     ClientsSeeScreen.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-      Mediation.finish Replay.start Session.wire.feed :=
+      Mediation.finish Replay.start :=
   Session.clients_see_screen_holds Handoff.load fun _ _ _ loaded =>
     (Handoff.load_valid loaded).2.2.2.1
 
 theorem clients_see_screen_rejects_blank :
-    ¬ClientsSeeScreen.of (Session.Machine.without Effect.replays Session.impl) Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Session.wire.feed :=
+    ¬ClientsSeeScreen.of (Session.Machine.without Effect.replays Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start :=
   Session.clients_see_screen_rejects_blank_holds Handoff.load
 
 theorem clients_see_screen_rejects_drop :
-    ¬ClientsSeeScreen.of (Session.Machine.without Effect.rendered Session.impl) Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Session.wire.feed :=
+    ¬ClientsSeeScreen.of (Session.Machine.without Effect.rendered Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start :=
   Session.clients_see_screen_rejects_drop_holds Handoff.load
 
-theorem screen_is_output :
-    ScreenIsOutput.of Session.impl Vt.Vt.feed Vt.Vt.resize Mediation.feed := Session.screen_is_output_holds Handoff.load
+theorem screen_is_output : ScreenIsOutput.of Session.impl Vt.Vt.feed Vt.Vt.resize Mediation.feed :=
+  Session.screen_is_output_holds Handoff.load
 
 theorem screen_is_output_rejects_muted :
     ¬ScreenIsOutput.of (Session.Machine.mutesScreen Session.impl) Vt.Vt.feed Vt.Vt.resize Mediation.feed :=
   Session.screen_is_output_rejects_muted_holds Handoff.load
 
 theorem program_hears_exactly :
-    HearsExactly.of Session.impl Vt.Vt.getModes Mediation.feed Session.wire.feed :=
+    HearsExactly.of Session.impl Vt.Vt.getModes Mediation.feed :=
   Session.program_hears_exactly_holds Handoff.load fun _ _ _ loaded =>
     (Handoff.load_valid loaded).2.2.2.1
 
 theorem program_hears_exactly_rejects_raw :
-    ¬HearsExactly.of (Session.Machine.forwardsRaw Session.impl) Vt.Vt.getModes Mediation.feed Session.wire.feed :=
+    ¬HearsExactly.of (Session.Machine.forwardsRaw Session.impl) Vt.Vt.getModes Mediation.feed :=
   Session.program_hears_exactly_rejects_raw_holds Handoff.load
 
 theorem program_hears_exactly_rejects_unanswered :
-    ¬HearsExactly.of (Session.Machine.unanswering Session.impl) Vt.Vt.getModes Mediation.feed Session.wire.feed :=
+    ¬HearsExactly.of (Session.Machine.unanswering Session.impl) Vt.Vt.getModes Mediation.feed :=
   Session.program_hears_exactly_rejects_unanswered_holds Handoff.load
 
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :

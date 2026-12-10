@@ -308,7 +308,7 @@ private theorem fields_from_owners_rejects_counted_parts :
     (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) []).1.owned =
       (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 0]).1.owned :=
     (Session.step_owned_kept _ _ (fun _ h => by cases h) (fun _ h => by cases h)
-        (fun _ _ h => by cases h) (fun _ _ h => by cases h) (fun _ h => by cases h)).symm
+        (fun _ _ h => by cases h) (fun _ h => by cases h)).symm
   have :=
     (App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.1 (Vt.Vt.init 1 1) (Vt.Vt.init 1 1) [] [] [] [] [.connected 0]
       (by simp) owned
@@ -410,14 +410,14 @@ theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Na
                 (fun _ =>
                   !Unknown.is m || (Session.impl.step s (.msg id m)).2 == [Unknown.refusal id]) &&
               (Session.impl.client? (Session.impl.step s ev).1 id).map Rights.of ==
-                Rights.after Session.wire.feed (Session.impl.client? s)
+                Rights.after (Session.impl.client? s)
                   (Session.impl.roster s).length ev id &&
               (Session.impl.step s ev).2.filterMap Effect.ptySize ==
-                Size.owed Session.wire.feed (Session.impl.client? s) (Session.impl.roster s)
+                Size.owed (Session.impl.client? s) (Session.impl.roster s)
                   ((Session.impl.screen s).colCount, (Session.impl.screen s).rowCount) ev &&
               ((Session.impl.screen (Session.impl.step s (.msg id m)).1).colCount,
                   (Session.impl.screen (Session.impl.step s (.msg id m)).1).rowCount) ==
-                Size.after Session.wire.feed (Session.impl.client? s) (Session.impl.roster s)
+                Size.after (Session.impl.client? s) (Session.impl.roster s)
                   ((Session.impl.screen s).colCount, (Session.impl.screen s).rowCount)
                   (.msg id m)) =
         true ∧
@@ -448,12 +448,12 @@ theorem writers_only_rejects_kept :
                   ((Session.Machine.keepsInput Session.impl).client?
                           ((Session.Machine.keepsInput Session.impl).step s ev).1 id).map
                       Rights.of ==
-                    Rights.after Session.wire.feed
+                    Rights.after
                       ((Session.Machine.keepsInput Session.impl).client? s)
                       ((Session.Machine.keepsInput Session.impl).roster s).length ev id &&
                   ((Session.Machine.keepsInput Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
-                    Size.owed Session.wire.feed
+                    Size.owed
                       ((Session.Machine.keepsInput Session.impl).client? s)
                       ((Session.Machine.keepsInput Session.impl).roster s)
                       (((Session.Machine.keepsInput Session.impl).screen s).colCount,
@@ -465,7 +465,7 @@ theorem writers_only_rejects_kept :
                       ((Session.Machine.keepsInput Session.impl).screen
                           ((Session.Machine.keepsInput Session.impl).step s
                               (.msg id m)).1).rowCount) ==
-                    Size.after Session.wire.feed
+                    Size.after
                       ((Session.Machine.keepsInput Session.impl).client? s)
                       ((Session.Machine.keepsInput Session.impl).roster s)
                       (((Session.Machine.keepsInput Session.impl).screen s).colCount,
@@ -512,12 +512,12 @@ theorem writers_only_rejects_watched :
                   ((Session.Machine.watcherSizes Session.impl).client?
                           ((Session.Machine.watcherSizes Session.impl).step s ev).1 id).map
                       Rights.of ==
-                    Rights.after Session.wire.feed
+                    Rights.after
                       ((Session.Machine.watcherSizes Session.impl).client? s)
                       ((Session.Machine.watcherSizes Session.impl).roster s).length ev id &&
                   ((Session.Machine.watcherSizes Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
-                    Size.owed Session.wire.feed
+                    Size.owed
                       ((Session.Machine.watcherSizes Session.impl).client? s)
                       ((Session.Machine.watcherSizes Session.impl).roster s)
                       (((Session.Machine.watcherSizes Session.impl).screen s).colCount,
@@ -529,7 +529,7 @@ theorem writers_only_rejects_watched :
                       ((Session.Machine.watcherSizes Session.impl).screen
                           ((Session.Machine.watcherSizes Session.impl).step s
                               (.msg id m)).1).rowCount) ==
-                    Size.after Session.wire.feed
+                    Size.after
                       ((Session.Machine.watcherSizes Session.impl).client? s)
                       ((Session.Machine.watcherSizes Session.impl).roster s)
                       (((Session.Machine.watcherSizes Session.impl).screen s).colCount,
@@ -578,13 +578,13 @@ theorem writers_only_rejects_unsized :
                           ((Session.Machine.without Effect.resizes Session.impl).step s ev).1
                           id).map
                       Rights.of ==
-                    Rights.after Session.wire.feed
+                    Rights.after
                       ((Session.Machine.without Effect.resizes Session.impl).client? s)
                       ((Session.Machine.without Effect.resizes Session.impl).roster s).length ev
                       id &&
                   ((Session.Machine.without Effect.resizes Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
-                    Size.owed Session.wire.feed
+                    Size.owed
                       ((Session.Machine.without Effect.resizes Session.impl).client? s)
                       ((Session.Machine.without Effect.resizes Session.impl).roster s)
                       (((Session.Machine.without Effect.resizes Session.impl).screen s).colCount,
@@ -596,7 +596,7 @@ theorem writers_only_rejects_unsized :
                       ((Session.Machine.without Effect.resizes Session.impl).screen
                           ((Session.Machine.without Effect.resizes Session.impl).step s
                               (.msg id m)).1).rowCount) ==
-                    Size.after Session.wire.feed
+                    Size.after
                       ((Session.Machine.without Effect.resizes Session.impl).client? s)
                       ((Session.Machine.without Effect.resizes Session.impl).roster s)
                       (((Session.Machine.without Effect.resizes Session.impl).screen s).colCount,
@@ -645,12 +645,12 @@ theorem writers_only_rejects_moded :
                   ((Session.Machine.watchesUnsized Session.impl).client?
                           ((Session.Machine.watchesUnsized Session.impl).step s ev).1 id).map
                       Rights.of ==
-                    Rights.after Session.wire.feed
+                    Rights.after
                       ((Session.Machine.watchesUnsized Session.impl).client? s)
                       ((Session.Machine.watchesUnsized Session.impl).roster s).length ev id &&
                   ((Session.Machine.watchesUnsized Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
-                    Size.owed Session.wire.feed
+                    Size.owed
                       ((Session.Machine.watchesUnsized Session.impl).client? s)
                       ((Session.Machine.watchesUnsized Session.impl).roster s)
                       (((Session.Machine.watchesUnsized Session.impl).screen s).colCount,
@@ -662,7 +662,7 @@ theorem writers_only_rejects_moded :
                       ((Session.Machine.watchesUnsized Session.impl).screen
                           ((Session.Machine.watchesUnsized Session.impl).step s
                               (.msg id m)).1).rowCount) ==
-                    Size.after Session.wire.feed
+                    Size.after
                       ((Session.Machine.watchesUnsized Session.impl).client? s)
                       ((Session.Machine.watchesUnsized Session.impl).roster s)
                       (((Session.Machine.watchesUnsized Session.impl).screen s).colCount,
@@ -714,13 +714,13 @@ theorem writers_only_rejects_silent :
                           ((Session.Machine.without Effect.refuses Session.impl).step s ev).1
                           id).map
                       Rights.of ==
-                    Rights.after Session.wire.feed
+                    Rights.after
                       ((Session.Machine.without Effect.refuses Session.impl).client? s)
                       ((Session.Machine.without Effect.refuses Session.impl).roster s).length ev
                       id &&
                   ((Session.Machine.without Effect.refuses Session.impl).step s ev).2.filterMap
                       Effect.ptySize ==
-                    Size.owed Session.wire.feed
+                    Size.owed
                       ((Session.Machine.without Effect.refuses Session.impl).client? s)
                       ((Session.Machine.without Effect.refuses Session.impl).roster s)
                       (((Session.Machine.without Effect.refuses Session.impl).screen s).colCount,
@@ -732,7 +732,7 @@ theorem writers_only_rejects_silent :
                       ((Session.Machine.without Effect.refuses Session.impl).screen
                           ((Session.Machine.without Effect.refuses Session.impl).step s
                               (.msg id m)).1).rowCount) ==
-                    Size.after Session.wire.feed
+                    Size.after
                       ((Session.Machine.without Effect.refuses Session.impl).client? s)
                       ((Session.Machine.without Effect.refuses Session.impl).roster s)
                       (((Session.Machine.without Effect.refuses Session.impl).screen s).colCount,

@@ -63,17 +63,6 @@ theorem step_progress_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
       dsimp only
       split <;> rfl
   | ptyOut chunk => exact absurd rfl (out chunk)
-  | bytes id chunk =>
-    unfold step
-    dsimp only
-    split
-    · rfl
-    · rename_i c hc
-      split
-      · unfold closeClient; dsimp only; split <;> rfl
-      · exact
-          feedMsgs_preserves id (c.decoder.feed chunk).2 _ (P := fun t => t.progress = s.progress)
-            (fun t c' m _ ht => (onMsg_progress t c' m).trans ht) rfl
   | connected id =>
     unfold step; dsimp only; split <;> (try split) <;> rfl
   | closed id =>
@@ -134,20 +123,6 @@ theorem step_unseen_raised (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
       dsimp only
       split <;> exact fun x => x
   | ptyOut chunk => exact absurd rfl (out chunk)
-  | bytes id chunk =>
-    revert h
-    unfold step
-    dsimp only
-    split
-    · exact fun x => x
-    · rename_i c hc
-      split
-      · unfold closeClient; dsimp only; split <;> exact fun x => x
-      · intro h
-        exact
-          feedMsgs_preserves id (c.decoder.feed chunk).2 _ (P := fun t =>
-            t.unseenLines = true → s.unseenLines = true)
-            (fun t c' m _ ht hm => ht (onMsg_unseen t c' m hm)) (fun hx => hx) h
   | connected id =>
     revert h; unfold step; dsimp only; split <;> (try split) <;> exact fun x => x
   | closed id =>
@@ -171,21 +146,6 @@ theorem step_ptyOut_unseen (s : State) (chunk : List UInt8) :
       (!seenBy s.roster &&
         (s.seen.unseen || (Terminal.Mediation.feed s.terminal s.scanner chunk).lines)) :=
   unseen_ptyOut s chunk
-
-/-- A read that holds one look alone, from a connection not yet attached and a healthy decoder,
-leaves no line unseen. -/
-theorem step_look_unseen (s : State) (id : Nat) (chunk : List UInt8) {c : Client}
-    {dec : Wire.Decoder} {m : Msg} (hc : s.client? id = some c) (fresh : c.attached = false)
-    (read : c.decoder.feed chunk = (dec, [m])) (healthy : dec.errored = false) (looks : m.Looks) :
-    (step s (.bytes id chunk)).1.seen.unseen = false := by
-  rw [step_bytes_single hc read healthy]
-  simp only [State.seen, unseen]
-  cases m <;> simp only [Msg.Looks] at looks
-  · unfold onMsg resizeOwned resize
-    simp only [fresh, Bool.false_eq_true, ↓reduceIte]
-    repeat' split
-    all_goals rfl
-  · rw [onMsg_screen]
 
 /-- A look, from a connection not yet attached, leaves no line unseen. -/
 theorem step_msg_look_unseen (s : State) (id : Nat) {m : Msg} {c : Client}
@@ -434,9 +394,6 @@ theorem step_notified_fields (s : State) (ev : Event) :
   | ptyOut chunk =>
     rw [step_ptyOut_owned]
     simp [Owned.hear, Notify.heard, none]
-  | bytes id chunk =>
-    rcases step_bytes_owned s id chunk with h | ⟨h, -⟩ <;> rw [h] <;>
-      simp [Owned.look, Notify.heard, none]
   | msg id m =>
     rcases step_msg_owned s id m with h | ⟨h, -⟩ <;> rw [h] <;>
       simp [Owned.look, Notify.heard, none]
@@ -445,7 +402,7 @@ theorem step_notified_fields (s : State) (ev : Event) :
     simp [Owned.observe, Notify.heard, none]
   | _ =>
     rw [step_owned_kept s _ (fun _ h => by cases h) (fun _ h => by cases h)
-        (fun _ _ h => by cases h) (fun _ _ h => by cases h) (fun _ h => by cases h)]
+        (fun _ _ h => by cases h) (fun _ h => by cases h)]
     simp [Notify.heard, none]
 
 /-- **A program is ready once it said so, and its status is the last it gave**: a trace leaves the

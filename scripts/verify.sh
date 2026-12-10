@@ -161,10 +161,9 @@ abi_prefix="$(./lake env lean --print-prefix)"
 rm -r "$abi_dir"
 trap - EXIT HUP TERM
 # A lost `@[csimp]` leaves every caller on the specification and passes every proof, so
-# check the generated C: each fast twin is still called, outside its own boxed wrapper.
-# Private mangling keeps the suffix, so the module-local feedMsgsTR is matched too. A symbol
+# check the generated C: each fast twin is still called, outside its own boxed wrapper. A symbol
 # is `lp_<package>_<name>`, whichever package compiled it.
-for twin in Linger_Session_feedMsgsTR Terminal_Vt_Row_mendFast Terminal_Render_rowAnsiLinear; do
+for twin in Terminal_Vt_Row_mendFast Terminal_Render_rowAnsiLinear; do
   # shellcheck disable=SC2086  # one path per word
   awk -v twin="$twin" '
     /^(LEAN_EXPORT|static) .*[)][{]$/ { fn = $0 }

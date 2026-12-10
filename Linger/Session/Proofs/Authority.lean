@@ -62,29 +62,6 @@ theorem step_inert (s : State) (id : Nat) (m : Msg) (inert : Rights.inert (s.cli
     rw [hcl e he]
     rfl
 
-/-! ## A read's messages -/
-
-/-- A read whose frames decode, from a connection the session holds, is its messages' answers,
-from the connection's record with its decoder advanced. -/
-theorem step_bytes_read {s : State} {id : Nat} {chunk : List UInt8} {c : Client}
-    (hc : s.client? id = some c) (healthy : (c.decoder.feed chunk).1.errored = false) :
-    step s (.bytes id chunk) =
-      feedMsgs id (c.decoder.feed chunk).2
-        (s.setClient { c with decoder := (c.decoder.feed chunk).1 }, []) := by
-  rcases hfeed : c.decoder.feed chunk with ⟨dec, msgs⟩
-  have h : dec.errored = false := by
-    rw [hfeed] at healthy; exact healthy
-  simp only [step, hc, hfeed, h, Bool.false_eq_true, ↓reduceIte]
-
-/-- A read whose frames fail to decode closes its connection. -/
-theorem step_bytes_failed {s : State} {id : Nat} {chunk : List UInt8} {c : Client}
-    (hc : s.client? id = some c) (failed : (c.decoder.feed chunk).1.errored = true) :
-    step s (.bytes id chunk) = ((closeClient s id).1, .close id :: (closeClient s id).2) := by
-  rcases hfeed : c.decoder.feed chunk with ⟨dec, msgs⟩
-  have h : dec.errored = true := by
-    rw [hfeed] at failed; exact failed
-  simp only [step, hc, hfeed, h, ↓reduceIte]
-
 /-! ## Messages this version does not know -/
 
 /-- A message this version does not know, from a connection the session holds, asks exactly its
@@ -1065,16 +1042,6 @@ theorem feedMsgs_tracks (roster : List Client) (id : Nat) :
       · rw [ihd, getLast_append_getD]
       · rw [ihr, reads]
 
-/-- A read starts from records that follow the size rule's reading of the record it is from, at a
-state whose connections are held as a boot's trace holds them. -/
-theorem step_start {s : State} {id : Nat} {c : Client} (held : Held s) (hc : s.client? id = some c)
-    (dec : Wire.Decoder) :
-    ReadTracks s.clients id c false (s.setClient { c with decoder := dec })
-      { c with decoder := dec } :=
-  ⟨rfl, (client?_id hc : c.id = id), (client?_id hc : c.id = id),
-    ⟨c, client?_mem hc, client?_id hc⟩, rfl, rfl, fun _ => ⟨rfl, rfl⟩, fun _ _ => rfl, fun h =>
-    absurd h Bool.false_ne_true, fun _ b mem hb => (held.2 b mem).1 hb⟩
-
 /-- A message starts from the record the session holds of its connection, which the size rule
 reads as it stands, at a state whose connections are held as a boot's trace holds them. -/
 theorem msg_start {s : State} {id : Nat} {c : Client} (held : Held s) (hc : s.client? id = some c) :
@@ -1082,25 +1049,6 @@ theorem msg_start {s : State} {id : Nat} {c : Client} (held : Held s) (hc : s.cl
   ⟨(congrArg (·.clients) (setClient_found held.1 hc)).symm, client?_id hc, client?_id hc,
     ⟨c, client?_mem hc, client?_id hc⟩, rfl, rfl, fun _ => ⟨rfl, rfl⟩, fun _ _ => rfl, fun h =>
     absurd h Bool.false_ne_true, fun _ b mem hb => (held.2 b mem).1 hb⟩
-
-/-- **A read whose frames decode asks the pty exactly the sizes the size rule gives its messages**,
-leaves the terminal at the last of them, and gives the connection the rights its messages give
-it. -/
-theorem step_read {s : State} {id : Nat} {chunk : List UInt8} {c : Client} (held : Held s)
-    (hc : s.client? id = some c) (healthy : (c.decoder.feed chunk).1.errored = false) :
-    (step s (.bytes id chunk)).2.filterMap Effect.ptySize =
-        Size.asks s.clients c false (s.vt.colCount, s.vt.rowCount) (c.decoder.feed chunk).2 ∧
-      ((step s (.bytes id chunk)).1.vt.colCount, (step s (.bytes id chunk)).1.vt.rowCount) =
-        (Size.asks s.clients c false (s.vt.colCount, s.vt.rowCount)
-              (c.decoder.feed chunk).2).getLast?.getD
-          (s.vt.colCount, s.vt.rowCount) ∧
-      ((step s (.bytes id chunk)).1.client? id).map Rights.of =
-        some (Rights.read (Rights.of c) (c.decoder.feed chunk).2) := by
-  rw [step_bytes_read hc healthy]
-  obtain ⟨p, d, rights⟩ :=
-    feedMsgs_tracks s.clients id (c.decoder.feed chunk).2 c false _ [] _
-      (step_start held hc (c.decoder.feed chunk).1) List.not_mem_nil List.not_mem_nil
-  exact ⟨p, d, rights⟩
 
 /-- **A message asks the pty exactly the sizes the size rule gives it**, from the record the
 session holds of its connection, leaves the terminal at the last of them, and gives the connection
@@ -1131,8 +1079,7 @@ theorem closeClient_unsized (s : State) (id : Nat) (cols rows : UInt32) :
 
 /-- **Every event leaves a connection the rights `Rights.after` gives it.** -/
 theorem step_rights (s : State) (held : Held s) (ev : Event) (id : Nat) :
-    ((step s ev).1.client? id).map Rights.of =
-      Rights.after Wire.Decoder.feed s.client? s.clients.length ev id := by
+    ((step s ev).1.client? id).map Rights.of = Rights.after s.client? s.clients.length ev id := by
   cases ev with
   | connected i =>
     simp only [Rights.after]
@@ -1157,23 +1104,6 @@ theorem step_rights (s : State) (held : Held s) (ev : Event) (id : Nat) :
         · subst hi
           simp [fresh, cap]
         · simp [hi]
-  | bytes i chunk =>
-    simp only [Rights.after]
-    by_cases hi : i = id
-    · subst hi
-      cases hc : s.client? i with
-      | none => simp [step, hc]
-      | some c =>
-        simp only [beq_self_eq_true, ↓reduceIte, Option.bind_some]
-        cases hfail : (c.decoder.feed chunk).1.errored
-        · simp only [Bool.false_eq_true, ↓reduceIte]
-          exact (step_read held hc hfail).2.2
-        · simp only [↓reduceIte]
-          rw [step_bytes_failed hc hfail]
-          simp [closeClient_client?]
-    · have hne : (i == id) = false := by simpa using hi
-      simp only [hne, Bool.false_eq_true, ↓reduceIte]
-      rw [step_bytes_isolates s i chunk (Ne.symm hi)]
   | msg i m =>
     simp only [Rights.after]
     by_cases hi : i = id
@@ -1229,22 +1159,8 @@ theorem step_rights (s : State) (held : Held s) (ev : Event) (id : Nat) :
 /-- **Every event asks the pty exactly the sizes the size rule owes it** (`Size.owed`). -/
 theorem step_owed (s : State) (held : Held s) (ev : Event) :
     (step s ev).2.filterMap Effect.ptySize =
-      Size.owed Wire.Decoder.feed s.client? s.clients (s.vt.colCount, s.vt.rowCount) ev := by
+      Size.owed s.client? s.clients (s.vt.colCount, s.vt.rowCount) ev := by
   cases ev with
-  | bytes id chunk =>
-    cases hc : s.client? id with
-    | none => simp [step, hc, Size.owed]
-    | some c =>
-      simp only [Size.owed, hc]
-      cases hfail : (c.decoder.feed chunk).1.errored
-      · simp only [Bool.false_eq_true, ↓reduceIte]
-        exact (step_read held hc hfail).1
-      · simp only [↓reduceIte]
-        rw [step_bytes_failed hc hfail]
-        refine ptySizes_nil fun cols rows mem => ?_
-        rcases List.mem_cons.mp mem with h | h
-        · cases h
-        · exact closeClient_unsized s id cols rows h
   | msg id m =>
     cases hc : s.client? id with
     | none => simp [step, hc, Size.owed]
@@ -1265,13 +1181,12 @@ theorem step_owed (s : State) (held : Held s) (ev : Event) :
     simp only [Size.owed]
     refine ptySizes_nil fun cols rows mem => ?_
     obtain ⟨_, _, _, _, src, -⟩ := step_resizePty_source s _ cols rows mem
-    rcases src with ⟨_, h, -⟩ | h <;> cases h
+    cases src
 
 /-- **A message leaves the terminal the size the size rule gives it** (`Size.after`). -/
 theorem step_after (s : State) (held : Held s) (id : Nat) (m : Msg) :
     ((step s (.msg id m)).1.vt.colCount, (step s (.msg id m)).1.vt.rowCount) =
-      Size.after Wire.Decoder.feed s.client? s.clients (s.vt.colCount, s.vt.rowCount)
-        (.msg id m) := by
+      Size.after s.client? s.clients (s.vt.colCount, s.vt.rowCount) (.msg id m) := by
   unfold Size.after
   cases hc : s.client? id with
   | none => simp [step, hc, Size.owed]
@@ -1292,7 +1207,7 @@ the screen as it was. -/
 theorem writers_only_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Held s) :
     WritersOnly State.boot load step State.client? State.roster State.terminal
-      (fun s => (s.terminal.colCount, s.terminal.rowCount)) Wire.Decoder.feed := by
+      (fun s => (s.terminal.colCount, s.terminal.rowCount)) := by
   intro o pre ev id m
   refine ⟨?_, ?_, ?_⟩
   · cases reached : reach State.boot load step o pre with
