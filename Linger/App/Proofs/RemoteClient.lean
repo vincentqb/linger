@@ -39,4 +39,8 @@ theorem remote_relay : remote.relay = Remote.relay := rfl
 @[simp]
 theorem remote_keys : remote.keys = Remote.keys := rfl
 
+/-- linger refuses an attach or a table on the hosts `Remote.refusing` names. -/
+@[simp]
+theorem remote_refusing : remote.refusing = Remote.refusing := rfl
+
 end Linger.App.Serve

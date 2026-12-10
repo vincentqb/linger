@@ -209,6 +209,42 @@ theorem one_request_rejects_remote_crossed :
     App.Serve.Remote.call_performed] at crossed
   simp [App.Serve.Remote.asked] at crossed
 
+/-- Some host's `serve` is of a build before the fence: one that welcomes as the build before
+`Remote.fencedBuild`, request 1's answer. -/
+private theorem stale_hello :
+    ∃ messages, App.Serve.Remote.Stale messages (App.Serve.Remote.fencedBuild - 1) :=
+  ⟨[.table
+        #[("id", .integer 1),
+          ("result",
+            (App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0"
+                (App.Serve.Remote.fencedBuild - 1)).json)]],
+    App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" (App.Serve.Remote.fencedBuild - 1), by
+    simp [App.Serve.Remote.answerOf, App.Serve.member?, ExactJSON.RPC.RequestId.of?, List.lookup],
+    List.mem_singleton.mpr rfl, rfl, by decide⟩
+
+theorem one_request_rejects_lenient :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.lenient App.Serve.remote) Target.impl := by
+  intro h
+  -- a client that refuses no open would open a writable attach on a host before the fence
+  obtain ⟨messages, stale⟩ := stale_hello
+  have refused :=
+    (h.2.2.2.2.2.2.1 false messages (App.Serve.Remote.fencedBuild - 1)).mpr ⟨rfl, stale⟩
+  simp [App.Serve.RemoteClient.lenient] at refused
+
+theorem one_request_rejects_modeless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.modeless App.Serve.remote) Target.impl := by
+  intro h
+  -- a client that refuses a read-only open as a writable one refuses one there too
+  obtain ⟨messages, stale⟩ := stale_hello
+  have refused :=
+    (h.2.2.2.2.2.2.1 true messages (App.Serve.Remote.fencedBuild - 1)).mp
+      (by
+        simp only [App.Serve.RemoteClient.modeless, App.Serve.remote_refusing]
+        exact (App.Serve.Remote.refusing_iff false messages _).mpr ⟨rfl, stale⟩)
+  exact Bool.noConfusion refused.1
+
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
       Terminal.Mediation.versionNumber App.cli := App.Serve.is_jsonrpc_holds

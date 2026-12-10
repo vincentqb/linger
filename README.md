@@ -203,10 +203,13 @@ session is resumed and streams; an ended one whose ending nobody saw streams the
 screen its program left, then `closed` with how its program ended, and its checkpoint is
 discarded, its ending kept for `wait` and `ls` and its final screen for `capture`; a
 read-only attach of a saved one shows its screen until the client detaches, and keeps it saved;
-and a `name@host` session streams from its host's `session/attach`. A client that stops reading is
-cut off as an attach client is: `serve` stops reading the daemon while 64 KiB wait for the client,
-the daemon closes the connection once it owes the client its cap, the attach refuses the client's
-keys and size with -32001 from then on, and the last update carries `closed`.
+and a `name@host` session streams from its host's `session/attach`. A writable attach or table of a
+`name@host` session whose host's `serve` is of a build before 335, which answers a control once it
+wrote it, is refused, `HOST runs build N of linger, whose serve answers a key before its session's
+daemon takes it; upgrade it, or attach read-only`; a read-only one opens as before. A client that
+stops reading is cut off as an attach client is: `serve` stops reading the daemon while 64 KiB wait
+for the client, the daemon closes the connection once it owes the client its cap, the attach refuses
+the client's keys and size with -32001 from then on, and the last update carries `closed`.
 
 A client that draws a grid follows a session's terminal as serve-table 1's table, the protocol
 whose text is `protocol/serve-table-1.txt`. `session/table` (`name`, optional `readOnly`) attaches

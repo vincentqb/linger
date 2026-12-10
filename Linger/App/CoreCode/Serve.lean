@@ -1317,11 +1317,6 @@ def Remote.shook (messages : List ExactJSON.Value) : Bool :=
   | some welcome => versions.contains welcome.protocolVersion
   | none => false
 
-/-- The first build whose `serve` answers a control of an attach or a table `done` only once the
-session's daemon stepped it, and refuses one past the controls that may await it (`awaitCap`): the
-step that brought that, which `scripts/gates.sh` reads in the commit that first wrote this. -/
-def Remote.fencedBuild : Nat := 335
-
 /-- Whether a host's `serve` shook hands (`Remote.shook`) as a build of `Remote.fencedBuild` or
 later, as its welcome's `serverInfo` names its build. -/
 def Remote.fenced (messages : List ExactJSON.Value) : Bool :=
@@ -1329,6 +1324,29 @@ def Remote.fenced (messages : List ExactJSON.Value) : Bool :=
   | some welcome =>
     versions.contains welcome.protocolVersion && Remote.fencedBuild ≤ welcome.serverInfo.build
   | none => false
+
+/-- **The build of a host's `serve` on which linger refuses an attach or a table of `serve`'s**: a
+writable one on a host that shook hands (`Remote.shook`) as a build before `Remote.fencedBuild`,
+whose `serve` answers a control `done` once it wrote it, which `serve` would relay as its own; none
+for a read-only one, or a host of a later build (`Remote.Stale`). -/
+def Remote.refusing (readOnly : Bool) (messages : List ExactJSON.Value) : Option Nat :=
+  if readOnly then none
+  else
+    match (Remote.answerOf messages 1 "result").bind (Remote.exactly (α := Welcome)) with
+    | some welcome =>
+      if
+          versions.contains welcome.protocolVersion ∧
+            welcome.serverInfo.build < Remote.fencedBuild then
+        some welcome.serverInfo.build
+      else none
+    | none => none
+
+/-- What linger says of a host whose `serve` is of the build `build`, before
+`Remote.fencedBuild`, as it refuses a writable attach or table there (`Remote.refusing`): the one
+refusal, which tells what to do. -/
+def Remote.staleRefusal (host : String) (build : Nat) : String :=
+  s!"{Linger.Target.Remote.scrub host} runs build {build} of linger, whose serve answers a key \
+    before its session's daemon takes it; upgrade it, or attach read-only"
 
 /-- Whether a host's `serve` answered `initialize` with a result that is no `Welcome` of a version
 this linger speaks, as another build of linger answers: its welcome holds another `serverInfo`, as a

@@ -3364,6 +3364,21 @@ def Remote.Shook (messages : List Value) : Prop :=
   ∃ welcome : Welcome,
     Remote.answerOf messages 1 "result" = some welcome.json ∧ welcome.protocolVersion ∈ versions
 
+/-- The first build whose `serve` answers a control of an attach or a table `done` only once the
+session's daemon stepped it, and refuses one past the controls that may await it (`awaitCap`): the
+step that brought that, which `scripts/gates.sh` reads in the commit that first wrote this. -/
+@[expose]
+def Remote.fencedBuild : Nat := 335
+
+/-- **A host's `serve` is of the build `build`, one before `Remote.fencedBuild`**: it shook hands
+as that build, whose `serve` answers a control `done` once it wrote it. -/
+@[expose]
+def Remote.Stale (messages : List Value) (build : Nat) : Prop :=
+  ∃ welcome : Welcome,
+    Remote.answerOf messages 1 "result" = some welcome.json ∧
+      welcome.protocolVersion ∈ versions ∧
+      welcome.serverInfo.build = build ∧ build < Remote.fencedBuild
+
 /-- **What a host answered the call**, request 2, of the answers whose codes `code` gives: its
 result, exactly a `Result` whose `answer` and `code` are the answer's name and code, and which shows
 `shows`; or, where no result answered it and an error did, as a method a `serve` does not answer or
@@ -3461,8 +3476,9 @@ def Remote.unshaken (messages : List Value) (_ : UInt32) : Remote.Heard :=
 
 /-- What linger does as the client of a remote host's `serve`: how it writes a remote call, reads
 what the host wrote and its command's exit status, finds and says what the host answered and
-makes the host's rows of the records it listed, and how it relays the host's attach and writes the
-keys typed into it. linger's is `Linger.App.Serve.remote`. -/
+makes the host's rows of the records it listed, how it relays the host's attach and writes the keys
+typed into it, and on which hosts it opens no writable attach or table. linger's is
+`Linger.App.Serve.remote`. -/
 structure RemoteClient where
   /-- The method and params of the call that asks a host a request, of the session it names and
   the input it carries, or none when the request takes no remote call (`Remote.call`). -/
@@ -3483,6 +3499,9 @@ structure RemoteClient where
   /-- The params of the `session/input` linger writes of keys typed into an attach
   (`Remote.keys`). -/
   keys : Id → List UInt8 → Value
+  /-- The build of a host's `serve` on which linger refuses an attach or a table of `serve`'s, of
+  whether it is read-only and what the host wrote, or none (`Remote.refusing`). -/
+  refusing : Bool → List Value → Option Nat
 
 /-- A wrong remote client: one that reads request 2's result as `done`, listing no records, when its
 `answer` says so, whatever request 1 got (`Remote.unshaken`). -/
@@ -3497,6 +3516,15 @@ def RemoteClient.crossed (R : RemoteClient) : RemoteClient :=
     call := fun request name input =>
       R.call (if request.op = .detach then .kill name else request) name input }
 
+/-- A wrong remote client: one that opens a writable attach or table on a host of any build. -/
+@[expose]
+def RemoteClient.lenient (R : RemoteClient) : RemoteClient := { R with refusing := fun _ _ => none }
+
+/-- A wrong remote client: one that refuses a read-only attach or table as a writable one. -/
+@[expose]
+def RemoteClient.modeless (R : RemoteClient) : RemoteClient :=
+  { R with refusing := fun _ messages => R.refusing false messages }
+
 /-- **A call names one request and gets one answer**, of what `serve` reads and writes as JSON,
 `J`, whose `request?` reads a call's request and input, whose `result` is the result `serve` gives
 of what a request found and what it shows and whose `reader` reads methods, the command line `C`,
@@ -3505,8 +3533,9 @@ whose `parse` reads its words, whose `answer` gives the answer of what a request
 `M.phase`, client, `M.client`, and step, `M.step`, what linger does as a remote host's client, `R`
 (`RemoteClient`), whose `call` writes a remote call, whose `heard` reads what a host's `serve` wrote
 and its command's exit status, whose `found` gives what a command finds of a host's answer, whose
-`said` the lines a command says of what a host said and whose `rows` makes a host's rows of the
-records it listed, and linger's targets, `T`, whose `scrub` makes a name or a line clean text, whose
+`said` the lines a command says of what a host said, whose `rows` makes a host's rows of the
+records it listed and whose `refusing` names the build of a host it opens no attach or table on,
+and linger's targets, `T`, whose `scrub` makes a name or a line clean text, whose
 `accept` says which names a command takes and whose `argv` gives the words a transport runs: a call
 reads as the request its words parse as, with its input, exactly when it carries that input, and its
 method names the request's operation; a result says the answer's name and code and what the request
@@ -3514,7 +3543,9 @@ shows (`Result.json`); at every state a connection holds (`Reached`), it perform
 its client, whose name only an `initialize` in a fresh connection that takes its clean name changes,
 and an `initialize` with a name that is not clean is refused with invalid params and changes
 nothing; a remote call is exact (`Remote.Exact`) and a host's rows are what its `sessions/list`
-returns (`Remote.Rows`); and a transport runs `linger serve` after its command. -/
+returns (`Remote.Rows`); a writable attach or table is refused on exactly a host whose `serve` is
+of a build before `Remote.fencedBuild`, naming that build (`Remote.Stale`), and a read-only one on
+none; and a transport runs `linger serve` after its command. -/
 @[expose, reducible]
 def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R : RemoteClient)
     (T : Linger.Target.Targets) : Prop :=
@@ -3561,6 +3592,8 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
         name input messages status replied shows host) ∧
     (∀ (host : String) (messages : List Value) (status : UInt32) (records : List Record),
       Remote.Rows R.heard R.rows T.accept C.code host messages status records) ∧
+    (∀ (readOnly : Bool) (messages : List Value) (build : Nat),
+      R.refusing readOnly messages = some build ↔ readOnly = false ∧ Remote.Stale messages build) ∧
     ∀ t : Linger.Target.Remote.Transport, T.argv t = t.command ++ ["linger", "serve"]
 
 /-- The notification that carries an update of an attach's stream, `session/output`, with these

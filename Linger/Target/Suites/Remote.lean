@@ -1432,6 +1432,92 @@ private def priorChecks (e : Env) (h : Hosts) : IO Unit := do
   finally
     c.bye (sendDetach := false)
 
+/-- The methods of the messages written to the file at `path`, a message a line, in order. -/
+private def methodsIn (path : System.FilePath) : IO (List String) := do
+  let text ←
+    (try
+        IO.FS.readFile path
+      catch _ =>
+        pure "")
+  return (text.splitOn "\n").filterMap fun line =>
+      (Json.parse line).toOption.bind fun message => (message.member? "method").bind Json.text?
+
+/-- `serve` opens no writable attach or table of a session on a host whose `serve` is of a build
+before `Serve.Remote.fencedBuild`, which answers a control `done` once it wrote it, where `serve`
+would relay that `done` as its own: it refuses each, naming the host's build, and writes the host
+nothing past the handshake; a read-only attach there opens as before. The host is the prior host
+(`priorChecks`). -/
+private def staleChecks (e : Env) (h : Hosts) : IO Unit := do
+  let child0 ←
+    IO.Process.spawn
+        { cmd := e.bin, args := #["serve"], env := e.procEnv ++ h.procPath, stdin := .piped,
+          stdout := .piped, stderr := .null }
+  let (handle, child) ← child0.takeStdin
+  let input ← IO.mkRef (some handle)
+  let lines ← IO.mkRef (#[] : Array String)
+  let out := child.stdout
+  let reader ←
+    IO.asTask
+        (do
+          let mut reading := true
+          while reading do
+            let line ← out.getLine
+            if line.isEmpty then
+              reading := false
+            else
+              lines.modify (·.push (line.dropSuffix "\n").copy))
+        Task.Priority.dedicated
+  let say (line : String) : IO Unit := do
+    if let some handle← input.get then
+      handle.putStr (line ++ "\n")
+      handle.flush
+  -- the line that answers request `n`, once `serve` wrote it
+  let answer (n : Nat) : IO String := do
+    let id := s!"\"id\":{n},"
+    discard <| await s!"serve to answer request {n}" (return (← lines.get).any (has · id))
+    return ((← lines.get).find? (has · id)).getD ""
+  let fenced := Linger.App.Serve.Remote.fencedBuild
+  let refusal := Linger.App.Serve.Remote.staleRefusal priorHost (fenced - 1)
+  -- refused as a host that refused `serve` is (`Found.refused`), saying the one refusal
+  let refused (line : String) : Bool := has line "\"answer\":\"notDone\"" && has line refusal
+  let handshake := ["initialize", "initialized"]
+  try
+    say
+        "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"remote-suite\"},\"protocolVersion\":\"1\"}}"
+    say "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}"
+    IO.FS.writeFile h.priorInput ""
+    say
+        s!"\{\"id\":2,\"jsonrpc\":\"2.0\",\"method\":\"session/attach\",\"params\":\{\"name\":\"x@{priorHost}\"}}"
+    let attached ← answer 2
+    let attachWrote ← methodsIn h.priorInput
+    IO.FS.writeFile h.priorInput ""
+    say
+        s!"\{\"id\":3,\"jsonrpc\":\"2.0\",\"method\":\"session/table\",\"params\":\{\"name\":\"x@{priorHost}\"}}"
+    let tabled ← answer 3
+    let tableWrote ← methodsIn h.priorInput
+    expect
+        (refused attached && refused tabled && attachWrote == handshake && tableWrote == handshake)
+        s!"serve refuses a writable attach and a writable table of a session on a host of a build before {fenced}, naming its build, and writes that host nothing past the handshake ({attachWrote}, {tableWrote})"
+    say
+        s!"\{\"id\":4,\"jsonrpc\":\"2.0\",\"method\":\"session/attach\",\"params\":\{\"name\":\"x@{priorHost}\",\"readOnly\":true}}"
+    let shown ←
+      await "the read-only attach to show the prior host's screen"
+          (return hasText (outputOf (← lines.get)) "PRIOR-SCREEN")
+    say
+        "{\"id\":5,\"jsonrpc\":\"2.0\",\"method\":\"session/detach\",\"params\":{\"subscription\":4}}"
+    let detached ←
+      await "serve to answer request 5, session/detach, done" do
+          return (← lines.get).any fun line => has line "\"id\":5" && has line "\"done\""
+    input.set none
+    let exited ← awaitProcess child "serve to end once its input has"
+    expect (shown && detached && exited == some 0)
+        s!"serve's read-only attach of a session on a host of a build before {fenced} opens and shows its screen, as before ({exited})"
+  finally
+    input.set none
+    -- a child the check already reaped counts as finished
+    reapOrKill child hangMs
+    discard <| IO.wait reader
+
 /-- What is refused before anything runs on a host, or by the host. -/
 private def refusalChecks (e : Env) (h : Hosts) : IO Unit := do
   IO.FS.writeFile h.olderLog ""
@@ -1643,6 +1729,7 @@ def run : IO UInt32 :=
       serveChecks e hosts
       burstChecks e hosts
       priorChecks e hosts
+      staleChecks e hosts
       refusalChecks e hosts
       fileChecks e hosts remotes query configured
       homeChecks e hosts

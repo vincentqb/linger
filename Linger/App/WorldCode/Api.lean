@@ -1288,10 +1288,15 @@ private def remoteShown (request : Request) (host : String) (shows : Serve.Shows
 host's answer, as it gave it (`Serve.Remote.found`), what the host said said as its host's
 (`Serve.Remote.said`), and what the request shows of its result (`remoteShown`). A host that
 refused `serve` or welcomed as another build does is refused with the one refusal that says what
-to do (`remoteRefusal`, `remoteUnwelcomed`), and one that answered nothing linger reads is refused,
-saying what its transport wrote. -/
+to do (`remoteRefusal`, `remoteUnwelcomed`), as is a writable attach or table of `serve`'s on a
+host whose `serve` is of a build before `Serve.Remote.fencedBuild`, naming that build
+(`Serve.Remote.staleRefusal`), and one that answered nothing linger reads is refused, saying what
+its transport wrote. -/
 private def remoteReply (env : Env) (request : Request) (host : String)
     (asked : Linger.App.Remote.Asked) : IO Reply := do
+  if let some build := asked.stale then
+    say env (Serve.Remote.staleRefusal host build)
+    return { found := .refused }
   match asked.heard with
   | .answered answer shows =>
     for line in Linger.App.Serve.remote.said host shows do
@@ -1326,7 +1331,7 @@ private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Targe
       Linger.App.Remote.tableBridge transport remote.terminal env.client name readOnly grids
           (env.tty.bind (·.asks))
     | none =>
-      Linger.App.Remote.bridge transport remote.terminal env.client name command
+      Linger.App.Remote.bridge transport remote.terminal env.client name readOnly command
           (env.tty.bind (·.asks))
   match bridged with
   | .error asked =>

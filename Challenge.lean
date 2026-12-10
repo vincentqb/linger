@@ -740,6 +740,18 @@ theorem one_request_rejects_remote_crossed :
         (App.Serve.RemoteClient.crossed App.Serve.remote) Target.impl := by
   sorry
 
+@[kills one_request]
+theorem one_request_rejects_lenient :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.lenient App.Serve.remote) Target.impl := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_modeless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.modeless App.Serve.remote) Target.impl := by
+  sorry
+
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
       Terminal.Mediation.versionNumber App.cli := by

@@ -72,6 +72,49 @@ theorem Remote.shook_iff (messages : List Value) :
         subst this
         simpa [versions] using speaks
 
+/-- **The build linger refuses an attach or a table on**: `Remote.refusing` names a build exactly
+when the open is writable and the host's `serve` is of that build, one before the fence
+(`Remote.Stale`). -/
+theorem Remote.refusing_iff (readOnly : Bool) (messages : List Value) (build : Nat) :
+    Remote.refusing readOnly messages = some build ↔
+      readOnly = false ∧ Remote.Stale messages build := by
+  unfold Remote.refusing Remote.Stale
+  cases readOnly with
+  | true => simp
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte, true_and]
+    cases answered : Remote.answerOf messages 1 "result" with
+    | none => simp
+    | some result =>
+      simp only [Option.bind_some, Option.some.injEq]
+      cases read : (exactly result : Option Welcome) with
+      | none =>
+        simp only [reduceCtorEq, false_iff, not_exists, not_and]
+        intro welcome same _ _ _
+        rw [same, (exactly_iff _ welcome).mpr (toValue_welcome welcome)] at read
+        cases read
+      | some welcome =>
+        have written := (exactly_iff result welcome).mp read
+        rw [toValue_welcome] at written
+        -- the host's one welcome is `welcome`
+        have only : ∀ other : Welcome, result = other.json → other = welcome := by
+          intro other same
+          rw [same, (exactly_iff _ other).mpr (toValue_welcome other)] at read
+          exact Option.some.inj read
+        by_cases fits :
+          versions.contains welcome.protocolVersion = true ∧ welcome.serverInfo.build < fencedBuild
+        · simp only [fits, and_self, ↓reduceIte, Option.some.injEq]
+          constructor
+          · intro built
+            exact ⟨welcome, written.symm, by simpa [versions] using fits.1, built, built ▸ fits.2⟩
+          · rintro ⟨other, same, _, built, _⟩
+            rw [← only other same]
+            exact built
+        · simp only [fits, ↓reduceIte, reduceCtorEq, false_iff, not_exists, not_and]
+          intro other same speaks built before
+          cases only other same
+          exact fits ⟨by simpa [versions] using speaks, built ▸ before⟩
+
 /-- **Whether a host refused `serve` with a usage answer is `Remote.Usage`.** -/
 theorem Remote.usage_iff (messages : List Value) (status : UInt32) :
     Remote.usage messages status = true ↔ Remote.Usage messages status := by
