@@ -900,6 +900,24 @@ theorem formats_round_trip_rejects_dropped :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of (Wire.Codec.dropsProtocol Session.wire) Session.impl Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
   formats_round_trip_rejects_dropped_parts
 
+private theorem formats_round_trip_rejects_broken_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip (Wire.Codec.broken Session.wire) State.boot Handoff.load
+            Session.step Session.infoFields Handoff.save Handoff.decode Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  intro h
+  -- no message, cut into no chunk: the decoder of a connection that brought nothing has failed
+  have fresh := ((h some (fun _ => rfl)).1 [] (by simp) [] rfl).2
+  simp [Wire.Codec.broken] at fresh
+
+theorem formats_round_trip_rejects_broken :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of (Wire.Codec.broken Session.wire) Session.impl Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_broken_parts
+
 private theorem formats_round_trip_rejects_empty_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →

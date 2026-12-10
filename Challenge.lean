@@ -1087,6 +1087,14 @@ theorem formats_round_trip_rejects_dropped :
   sorry
 
 @[kills formats_round_trip]
+theorem formats_round_trip_rejects_broken :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of (Wire.Codec.broken Session.wire) Session.impl Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
 theorem formats_round_trip_rejects_empty :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →

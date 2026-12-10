@@ -536,6 +536,11 @@ def asSent (W : Codec) : Codec := { W with named := fun fields => fields }
 def dropsProtocol (W : Codec) : Codec :=
   { W with named := fun fields => fields.filter (·.1 != "protocol") }
 
+/-- A wrong codec: `W`, whose every decoder has failed, the one of a connection that brought
+nothing included, so that both ends drop each connection before it brings a frame. -/
+@[expose]
+def broken (W : Codec) : Codec := { W with failed := fun _ => true }
+
 end Codec
 
 end Linger.Session.Wire
