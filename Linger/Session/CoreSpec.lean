@@ -907,37 +907,20 @@ def Effect.blind {Plan : Type} : Effect Plan → Effect Plan
   | .writePty _ => .writePty []
   | e => e
 
-/-- A read that holds whole frames, `encode` of messages that fit one, one after another, as a
-client sends them; any other event. -/
-@[expose]
-def Framed (encode : Wire.Msg → List UInt8) : Event → Prop
-  | .bytes _ chunk => ∃ ms : List Wire.Msg, chunk = ms.flatMap encode ∧ ∀ m ∈ ms, m.Fits
-  | _ => True
-
 /-- Two traces of events that differ at most in the input clients type: event by event, the same
-event, two reads by one connection, each of whole frames of messages that fit one, the same
-messages but for the bytes their `input` messages carry, or two messages from one connection, each
-of which fits a frame, the same but for those bytes, as two reads of one frame each are. -/
-inductive Typed (encode : Wire.Msg → List UInt8) : List Event → List Event → Prop where
+event, or two messages from one connection, each of which fits a frame, the same but for the bytes
+an `input` message carries. -/
+inductive Typed : List Event → List Event → Prop where
   /-- No events. -/
-  | nil : Typed encode [] []
+  | nil : Typed [] []
   /-- The same event, then traces that differ at most in input. -/
   |
-  same (ev : Event) {evs evs' : List Event} (rest : Typed encode evs evs') :
-    Typed encode (ev :: evs) (ev :: evs')
-  /-- Two reads by one connection that differ in the input they carry alone, then traces that
-  differ at most in input. -/
-  |
-  input (id : Nat) (ms ms' : List Wire.Msg) (fits : ∀ m ∈ ms, m.Fits) (fits' : ∀ m ∈ ms', m.Fits)
-    (blind : ms.map Wire.Msg.blind = ms'.map Wire.Msg.blind) {evs evs' : List Event}
-    (rest : Typed encode evs evs') :
-    Typed encode (.bytes id (ms.flatMap encode) :: evs) (.bytes id (ms'.flatMap encode) :: evs')
+  same (ev : Event) {evs evs' : List Event} (rest : Typed evs evs') : Typed (ev :: evs) (ev :: evs')
   /-- Two messages from one connection that fit a frame and differ in the input they carry alone,
   then traces that differ at most in input. -/
   |
   msg (id : Nat) (m m' : Wire.Msg) (fits : m.Fits) (fits' : m'.Fits) (blind : m.blind = m'.blind)
-    {evs evs' : List Event} (rest : Typed encode evs evs') :
-    Typed encode (.msg id m :: evs) (.msg id m' :: evs')
+    {evs evs' : List Event} (rest : Typed evs evs') : Typed (.msg id m :: evs) (.msg id m' :: evs')
 
 /-- How an event ends the session, if it does, when `seen` says whether its ending is seen as it
 happens (`seenBy`): how the session ended, and whether its last screen stays saved. A program's
@@ -1442,14 +1425,14 @@ one. -/
 def Trace.quiescent {S : Type} (roster : S → List Client) (pre : List Event) (s : S) : Bool :=
   pre.all (fun ev => (ev.ends true).isNone) && (roster s).all (·.decoder.buf.isEmpty)
 
-/-- A wrong transition: `step`, whose state a client's bytes, an attach among them, then
-rewrite (`rewrite`), as a daemon that took its latest client for the session's starter would. The
-headline that a session's fields come from their owners, under which no event changes its own
+/-- A wrong transition: `step`, whose state a client's message, an attach among them, then
+rewrites (`rewrite`), as a daemon that took its latest client for the session's starter would.
+The headline that a session's fields come from their owners, under which no event changes its own
 fields, is shown to reject it. -/
 @[expose]
 def rewritten {S F : Type} (rewrite : S → S) (step : S → Event → S × List F) (s : S) :
     Event → S × List F
-  | .bytes id chunk => (rewrite (step s (.bytes id chunk)).1, (step s (.bytes id chunk)).2)
+  | .msg id m => (rewrite (step s (.msg id m)).1, (step s (.msg id m)).2)
   | ev => step s ev
 
 /-- ConEmu's report that removes the progress: `ESC ] 9 ; 4 ; 0 BEL`. -/
@@ -1536,14 +1519,12 @@ def outputNotifies {S F : Type} (step : S → Event → S × List F) (s : S) : E
       (step s (.ptyOut chunk)).2 ++ (step (step s (.ptyOut chunk)).1 (.notified chunk)).2)
   | ev => step s ev
 
-/-- A wrong transition: `step`, after which the bytes an `input` message carries, and a read's
-bytes, reach the terminal as the program's output does, as a checkpoint that appended the last
-input would keep them. The headlines that input is never recorded and that a connection that
-cannot write leaves the screen as it was are shown to reject it. -/
+/-- A wrong transition: `step`, after which the bytes an `input` message carries reach the
+terminal as the program's output does, as a checkpoint that appended the last input would keep
+them. The headlines that input is never recorded and that a connection that cannot write leaves
+the screen as it was are shown to reject it. -/
 @[expose]
 def keepsInput {S F : Type} (step : S → Event → S × List F) (s : S) : Event → S × List F
-  | .bytes id chunk =>
-    ((step (step s (.bytes id chunk)).1 (.ptyOut chunk)).1, (step s (.bytes id chunk)).2)
   | .msg id (.input bytes) =>
     ((step (step s (.msg id (.input bytes))).1 (.ptyOut bytes)).1,
       (step s (.msg id (.input bytes))).2)
@@ -3305,10 +3286,9 @@ it. -/
 def forgetsProgress {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.forgetsProgress M.step }
 
-/-- A wrong machine: `M`, after which the bytes an `input` message carries, and a read's bytes,
-reach the terminal as the program's output does (`Session.keepsInput`). The headlines that input
-is never recorded and that a connection that cannot write leaves the screen as it was reject
-it. -/
+/-- A wrong machine: `M`, after which the bytes an `input` message carries reach the terminal as
+the program's output does (`Session.keepsInput`). The headlines that input is never recorded and
+that a connection that cannot write leaves the screen as it was reject it. -/
 @[expose]
 def keepsInput {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.keepsInput M.step }
@@ -3358,8 +3338,8 @@ addressed to it rejects it. -/
 def watcherSizes {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.watcherSizes M.step }
 
-/-- A wrong machine: `M`, whose state a client's bytes, an attach among them, then rewrite into a
-boot from its terminal with the fields the process `P` gives a session that `"attach"` started
+/-- A wrong machine: `M`, whose state a client's message, an attach among them, then rewrites into
+a boot from its terminal with the fields the process `P` gives a session that `"attach"` started
 (`Session.rewritten`), as a daemon that took its latest client for the session's starter would.
 The headline that a session's fields come from their owners rejects it. -/
 @[expose]

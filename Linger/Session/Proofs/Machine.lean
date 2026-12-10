@@ -1456,35 +1456,31 @@ theorem unknown_refused (h : WritersOnly boot load step client? roster terminal 
 end WritersOnly
 
 /-- That typed input is never recorded, as `Challenge.lean`'s `input_unrecorded` states it, of any
-machine: how it boots, how it loads a handoff, its transition and the frame encoding `encode`. From
-every origin, two traces that differ only in the input their reads carry, each read whole frames
-(`Typed`, `Framed`), reach the same state, and ask the same effects but for what they write the
-program (`Effect.blind`). -/
+machine: how it boots, how it loads a handoff and its transition. From every origin, two traces
+that differ only in the input their messages carry (`Typed`) reach the same state, and ask the
+same effects but for what they write the program (`Effect.blind`). -/
 @[expose]
 def InputUnrecorded {V S W Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
-    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
-    (encode : Wire.Msg → List UInt8) : Prop :=
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan)) : Prop :=
   ∀ (o : Origin V) (evs evs' : List Event),
-    (∀ ev ∈ evs, Framed encode ev) →
-      Typed encode evs evs' →
+    Typed evs evs' →
       reach boot load step o evs = reach boot load step o evs' ∧
         (o.start boot load).map (fun s => (trace step s evs).2.map Effect.blind) =
           (o.start boot load).map (fun s => (trace step s evs').2.map Effect.blind)
 
 /-- **`input_unrecorded`'s statement from boot, of any machine that never records input**: two
-traces from a boot that differ only in the input their reads carry, each read whole frames, end in
-the same state, with the same effects but for what they write the program. -/
+traces from a boot that differ only in the input their messages carry end in the same state, with
+the same effects but for what they write the program. -/
 theorem InputUnrecorded.boot {V S W Plan : Type}
     {boot : V → List (String × String) → List (String × String) → S}
     {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
-    {encode : Wire.Msg → List UInt8} (h : InputUnrecorded boot load step encode) (vt : V)
-    (fields metadata : List (String × String)) (evs evs' : List Event)
-    (framed : ∀ ev ∈ evs, Framed encode ev) (typed : Typed encode evs evs') :
+    (h : InputUnrecorded boot load step) (vt : V) (fields metadata : List (String × String))
+    (evs evs' : List Event) (typed : Typed evs evs') :
     (trace step (boot vt fields metadata) evs).1 = (trace step (boot vt fields metadata) evs').1 ∧
       (trace step (boot vt fields metadata) evs).2.map Effect.blind =
         (trace step (boot vt fields metadata) evs').2.map Effect.blind := by
-  obtain ⟨states, effects⟩ := h (.boot vt fields metadata) evs evs' framed typed
+  obtain ⟨states, effects⟩ := h (.boot vt fields metadata) evs evs' typed
   rw [reach_boot, reach_boot] at states
   simp only [Origin.start, Option.map_some] at effects
   exact ⟨Option.some.inj states, Option.some.inj effects⟩

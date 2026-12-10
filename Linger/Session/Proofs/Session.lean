@@ -5051,108 +5051,9 @@ theorem rung_asks :
 /-! ## Input is never recorded
 
 A person's input reaches the program and nothing else of the session: an `input` message leaves
-the state as it was and asks only for a write to the program. A read of whole frames leaves its
-connection's decoder holding nothing, so two runs whose reads differ only in the bytes of their
-`input` messages end in the same state, with the same effects but for those writes. -/
-
-/-- No client's decoder holds part of a frame. -/
-def Whole (s : State) : Prop := ∀ c ∈ s.clients, c.decoder = {}
-
-/-- Rewriting one client whose decoder holds nothing keeps every decoder holding nothing. -/
-theorem whole_setClient (s : State) (c0 : Client) (hc0 : c0.decoder = {}) (h : Whole s) :
-    Whole (s.setClient c0) := by
-  intro c hc
-  simp only [State.setClient, List.mem_map] at hc
-  obtain ⟨w, hw, rfl⟩ := hc
-  split
-  · exact hc0
-  · exact h w hw
-
-/-- A message keeps every decoder holding nothing. -/
-theorem onMsg_whole (s : State) (c : Client) (m : Msg) (hc : c.decoder = {}) (h : Whole s) :
-    Whole (onMsg s c m).1 := by
-  unfold onMsg controlResize resizeOwned resize
-  dsimp only
-  repeat' split
-  all_goals
-    first
-    | exact h
-    | exact whole_setClient _ _ hc h
-
-/-- A batch of messages keeps every decoder holding nothing. -/
-theorem feedMsgs_whole (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
-    (h : Whole acc.1) : Whole (feedMsgs id msgs acc).1 :=
-  feedMsgs_preserves id msgs acc (P := Whole)
-    (fun s c m hc hs => onMsg_whole s c m (hs c (client?_mem hc)) hs) h
-
-/-- Closing a connection keeps every decoder holding nothing. -/
-theorem closeClient_whole (s : State) (id : Nat) (h : Whole s) : Whole (closeClient s id).1 := by
-  have hd : Whole (s.dropClient id) := fun c hc => h c (List.mem_filter.mp hc).1
-  unfold closeClient
-  dsimp only
-  split
-  · exact hd
-  · exact hd
-
-/-- Whole frames, from a decoder that holds nothing, decode to their messages and leave it
-holding nothing. -/
-theorem feed_whole (ms : List Msg) (fits : ∀ m ∈ ms, m.Fits) :
-    ({} : Wire.Decoder).feed (ms.flatMap Wire.encode) = ({}, ms) := by
-  have := Wire.decode_encode_stream ms fun m hm => Wire.fits_wf m (fits m hm)
-  simpa [Wire.decode] using this
-
-/-- A booted session holds no client. -/
-theorem boot_whole (vt : Vt.Vt) (fields metaKv : List (String × String)) :
-    Whole (State.boot vt fields metaKv) := fun _ h => by simp [State.boot] at h
-
-/-- An event of whole frames keeps every decoder holding nothing. -/
-theorem step_whole (s : State) (ev : Event) (framed : Framed Wire.encode ev) (h : Whole s) :
-    Whole (step s ev).1 := by
-  cases ev with
-  | msg id m =>
-    rw [step_msg]
-    exact feedMsgs_whole _ _ _ h
-  | malformed id =>
-    cases hc : s.client? id with
-    | none =>
-      rw [step_malformed_none s id hc]
-      exact h
-    | some c =>
-      rw [step_malformed s id c hc]
-      exact closeClient_whole s id h
-  | connected id =>
-    unfold step
-    dsimp only
-    split
-    · exact h
-    split
-    · exact h
-    · intro c hc
-      simp only [List.mem_append, List.mem_singleton] at hc
-      rcases hc with hc | rfl
-      · exact h c hc
-      · rfl
-  | bytes id chunk =>
-    obtain ⟨ms, rfl, fits⟩ := framed
-    unfold step
-    dsimp only
-    split
-    · exact h
-    · rename_i c hc
-      rw [h c (client?_mem hc), feed_whole ms fits]
-      exact feedMsgs_whole _ _ _ (whole_setClient _ _ rfl h)
-  | closed id => exact closeClient_whole s id h
-  | ptyOut chunk => exact h
-  | childExited o => exact h
-  | stopped o => exact h
-  | signal n => exact h
-  | tick now =>
-    unfold step
-    dsimp only
-    split <;> exact h
-  | observed o => exact h
-  | notified d => exact h
-  | checkpointFailed => exact h
+the state as it was and asks only for a write to the program, so two runs whose messages differ
+only in the bytes of their `input` messages end in the same state, with the same effects but for
+those writes. -/
 
 /-- Two messages that read the same but for their input are the same, or both inputs. -/
 theorem Msg.blind_cases {m m' : Msg} (h : m.blind = m'.blind) :
@@ -5235,23 +5136,6 @@ theorem feedMsgs_blind (id : Nat) (ms ms' : List Msg) (h : ms.map Msg.blind = ms
           · exact he
           · simp only [List.map_append, he, (onMsg_blind _ _ hm).2]
 
-/-- Two reads of whole frames by one connection, which read the same but for their input, leave
-the same state, and ask for the same effects but for what they write the program. -/
-theorem step_typed (s : State) (h : Whole s) (id : Nat) (ms ms' : List Msg)
-    (fits : ∀ m ∈ ms, m.Fits) (fits' : ∀ m ∈ ms', m.Fits)
-    (blind : ms.map Msg.blind = ms'.map Msg.blind) :
-    (step s (.bytes id (ms.flatMap Wire.encode))).1 =
-        (step s (.bytes id (ms'.flatMap Wire.encode))).1 ∧
-      (step s (.bytes id (ms.flatMap Wire.encode))).2.map Effect.blind =
-        (step s (.bytes id (ms'.flatMap Wire.encode))).2.map Effect.blind := by
-  unfold step
-  dsimp only
-  split
-  · exact ⟨rfl, rfl⟩
-  · rename_i c hc
-    rw [h c (client?_mem hc), feed_whole ms fits, feed_whole ms' fits']
-    exact feedMsgs_blind id ms ms' blind _ _ rfl rfl
-
 /-- Two messages from one connection, which read the same but for their input, leave the same
 state, and ask for the same effects but for what they write the program. -/
 theorem step_typed_msg (s : State) (id : Nat) {m m' : Msg} (blind : m.blind = m'.blind) :
@@ -5260,55 +5144,43 @@ theorem step_typed_msg (s : State) (id : Nat) {m m' : Msg} (blind : m.blind = m'
   rw [step_msg, step_msg]
   exact feedMsgs_blind id [m] [m'] (by simp [blind]) _ _ rfl rfl
 
-/-- **Input is never recorded**: two traces from one state whose decoders hold nothing, whose
-events differ only in the input their reads and messages carry, each read whole frames, end in the
-same state, with the same effects but for what they write the program. -/
-theorem trace_typed (s : State) (h : Whole s) (evs evs' : List Event)
-    (framed : ∀ ev ∈ evs, Framed Wire.encode ev) (typed : Typed Wire.encode evs evs') :
+/-- **Input is never recorded**: two traces from one state, whose events differ only in the input
+their messages carry, end in the same state, with the same effects but for what they write the
+program. -/
+theorem trace_typed (s : State) (evs evs' : List Event) (typed : Typed evs evs') :
     (trace step s evs).1 = (trace step s evs').1 ∧
       (trace step s evs).2.map Effect.blind = (trace step s evs').2.map Effect.blind := by
   induction typed generalizing s with
   | nil => exact ⟨rfl, rfl⟩
-  | @same ev evs evs' _
-    ih =>
-    have framedTail : ∀ e ∈ evs, Framed Wire.encode e := fun e he =>
-      framed e (List.mem_cons_of_mem _ he)
-    obtain ⟨h1, h2⟩ :=
-      ih (step s ev).1 (step_whole s ev (framed ev List.mem_cons_self) h) framedTail
+  | @same ev evs evs' _ ih =>
+    obtain ⟨h1, h2⟩ := ih (step s ev).1
     simp only [trace, List.map_append]
     exact ⟨h1, by rw [h2]⟩
-  | @input id ms ms' fits fits' blind evs evs' _
-    ih =>
-    have framedTail : ∀ e ∈ evs, Framed Wire.encode e := fun e he =>
-      framed e (List.mem_cons_of_mem _ he)
-    obtain ⟨hs, he⟩ := step_typed s h id ms ms' fits fits' blind
-    obtain ⟨h1, h2⟩ := ih (step s _).1 (step_whole s _ (framed _ List.mem_cons_self) h) framedTail
-    simp only [trace, List.map_append]
-    rw [← hs]
-    exact ⟨h1, by rw [h2, he]⟩
   | @msg id m m' _ _ blind evs evs' _
     ih =>
-    have framedTail : ∀ e ∈ evs, Framed Wire.encode e := fun e he =>
-      framed e (List.mem_cons_of_mem _ he)
     obtain ⟨hs, he⟩ := step_typed_msg s id blind
-    obtain ⟨h1, h2⟩ := ih (step s _).1 (step_whole s _ (framed _ List.mem_cons_self) h) framedTail
+    obtain ⟨h1, h2⟩ := ih (step s _).1
     simp only [trace, List.map_append]
     rw [← hs]
     exact ⟨h1, by rw [h2, he]⟩
 
-/-- A session that keeps each read's bytes in its terminal, as a checkpoint that appended the last
-input would keep them, shows a connection's typed input there: the kill's witness. -/
-theorem keepsInput_terminal (bytes : List UInt8) (fits : bytes.length ≤ Wire.maxPayload) :
+/-- A session that keeps the bytes of each `input` message in its terminal, as a checkpoint that
+appended the last input would keep them, shows a connection's typed input there: the kill's
+witness. -/
+theorem keepsInput_terminal (bytes : List UInt8) :
     (trace (keepsInput step) (State.boot (Vt.Vt.init 10 1) [] [])
-          [.connected 0, .bytes 0 ([Msg.input bytes].flatMap Wire.encode)]).1.terminal =
-      (Vt.Vt.init 10 1).feed (Wire.encode (.input bytes)) := by
+          [.connected 0, .msg 0 (.input bytes)]).1.terminal =
+      (Vt.Vt.init 10 1).feed bytes := by
   have hc :
     (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1.client? 0 = some { id := 0 } := by
     simp [step, State.boot, State.client?, maxClients]
-  have read := feed_whole [Msg.input bytes] (by simpa [Msg.Fits] using fits)
+  have typed :
+    (step (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1 (.msg 0 (.input bytes))).1 =
+      (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1 := by
+    generalize (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1 = s at hc ⊢
+    simp only [step, hc, onMsg_input s { id := 0 } bytes rfl]
   simp only [trace, keepsInput, List.append_nil, State.terminal]
-  rw [step_ptyOut_vt, step_bytes_single hc read rfl]
-  simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
-  simp [onMsg, State.setClient, step, State.boot, maxClients]
+  rw [step_ptyOut_vt, typed]
+  simp [step, State.boot, maxClients]
 
 end Linger.Session

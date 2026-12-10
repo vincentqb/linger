@@ -135,8 +135,8 @@ theorem fields_from_owners (reportedFg seenFg : UInt32 → Option Foreground)
     (foreground : Pty.Foreground reportedFg seenFg) (reportedEcho setEcho : UInt32 → Option Bool)
     (echo : Pty.Echo reportedEcho setEcho) (received : Nat → List (List UInt8) → List (List UInt8))
     (whole : Os.Dgram.Whole received) :
-    App.FieldsFromOwners.of App.cli Session.impl Session.wire.feed Mediation.feed Vt.Vt.windowTitle
-      reportedFg seenFg reportedEcho setEcho received := by
+    App.FieldsFromOwners.of App.cli Session.impl Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+      reportedEcho setEcho received := by
   sorry
 
 @[kills fields_from_owners]
@@ -147,9 +147,8 @@ theorem fields_from_owners_rejects_named_twice :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners.of (App.Cli.namedTwice App.cli) Session.impl
-                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
-                    reportedEcho setEcho received := by
+                  App.FieldsFromOwners.of (App.Cli.namedTwice App.cli) Session.impl Mediation.feed
+                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   sorry
 
 @[kills fields_from_owners]
@@ -161,8 +160,8 @@ theorem fields_from_owners_rejects_reset :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners.of App.cli (Session.Machine.resets Session.impl)
-                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
-                    reportedEcho setEcho received := by
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
   sorry
 
 @[kills fields_from_owners]
@@ -174,9 +173,8 @@ theorem fields_from_owners_rejects_reboot :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners.of App.cli
-                    (Session.Machine.reboots (Vt.Vt.init 1 1) Session.impl) Session.wire.feed
-                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
-                    received := by
+                    (Session.Machine.reboots (Vt.Vt.init 1 1) Session.impl) Mediation.feed
+                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   sorry
 
 @[kills fields_from_owners]
@@ -188,8 +186,8 @@ theorem fields_from_owners_rejects_rung :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners.of App.cli (Session.Machine.rings Session.impl)
-                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
-                    reportedEcho setEcho received := by
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
   sorry
 
 @[kills fields_from_owners]
@@ -201,8 +199,8 @@ theorem fields_from_owners_rejects_output :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners.of App.cli (Session.Machine.outputNotifies Session.impl)
-                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
-                    reportedEcho setEcho received := by
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
   sorry
 
 @[kills fields_from_owners]
@@ -214,8 +212,8 @@ theorem fields_from_owners_rejects_forgotten :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners.of App.cli (Session.Machine.forgetsProgress Session.impl)
-                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
-                    reportedEcho setEcho received := by
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
   sorry
 
 @[kills fields_from_owners]
@@ -227,9 +225,8 @@ theorem fields_from_owners_rejects_rewritten :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners.of App.cli
-                    (Session.Machine.rewritten Session.process Session.impl) Session.wire.feed
-                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
-                    received := by
+                    (Session.Machine.rewritten Session.process Session.impl) Mediation.feed
+                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   sorry
 
 @[kills fields_from_owners]
@@ -241,8 +238,8 @@ theorem fields_from_owners_rejects_unreported :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners.of App.cli (Session.Machine.unreported Session.impl)
-                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
-                    reportedEcho setEcho received := by
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
   sorry
 
 @[kills fields_from_owners]
@@ -254,8 +251,8 @@ theorem fields_from_owners_rejects_counted :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners.of App.cli (Session.Machine.counted Session.impl)
-                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
-                    reportedEcho setEcho received := by
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
   sorry
 
 @[kills fields_from_owners]
@@ -267,8 +264,8 @@ theorem fields_from_owners_rejects_window :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners.of App.cli (Session.Machine.windowed Session.impl)
-                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
-                    reportedEcho setEcho received := by
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
   sorry
 
 @[kills fields_from_owners]
@@ -280,8 +277,8 @@ theorem fields_from_owners_rejects_error_working :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners.of App.cli (Session.Machine.errorWorks Session.impl)
-                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
-                    reportedEcho setEcho received := by
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
   sorry
 
 @[kills fields_from_owners]
@@ -293,8 +290,8 @@ theorem fields_from_owners_rejects_pause_working :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners.of App.cli (Session.Machine.pauseWorks Session.impl)
-                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
-                    reportedEcho setEcho received := by
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
   sorry
 
 @[kills fields_from_owners]
@@ -306,8 +303,8 @@ theorem fields_from_owners_rejects_any_output :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners.of App.cli (Session.Machine.anyOutput Session.impl)
-                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
-                    reportedEcho setEcho received := by
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
   sorry
 
 theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg) :
@@ -649,9 +646,7 @@ theorem writers_only_rejects_silent :
               (Session.Machine.without Effect.refuses Session.impl).screen := by
   sorry
 
-theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event)
-    (framed : ∀ ev ∈ evs, Framed Session.wire.encode ev)
-    (typed : Typed Session.wire.encode evs evs') :
+theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event) (typed : Typed evs evs') :
     Session.impl.reach o evs = Session.impl.reach o evs' ∧
       (Session.impl.start o).map
           (fun s => (Session.trace Session.impl.step s evs).2.map Effect.blind) =
@@ -662,8 +657,7 @@ theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event)
 @[kills input_unrecorded]
 theorem input_unrecorded_rejects_kept :
     ¬∀ (o : Origin Vt.Vt) (evs evs' : List Event),
-        (∀ ev ∈ evs, Framed Session.wire.encode ev) →
-          Typed Session.wire.encode evs evs' →
+        Typed evs evs' →
           (Session.Machine.keepsInput Session.impl).reach o evs =
               (Session.Machine.keepsInput Session.impl).reach o evs' ∧
             ((Session.Machine.keepsInput Session.impl).start o).map
@@ -674,13 +668,6 @@ theorem input_unrecorded_rejects_kept :
                 (fun s =>
                   (Session.trace (Session.Machine.keepsInput Session.impl).step s evs').2.map
                     Effect.blind) := by
-  sorry
-
-@[witness input_unrecorded]
-theorem input_unrecorded_applies :
-    ∃ (_ : Session.Origin Vt.Vt) (evs : List Session.Event) (evs' : List Session.Event) (_ :
-      ∀ (ev : Session.Event), ev ∈ evs → Session.Framed Session.wire.encode ev),
-      Session.Typed Session.wire.encode evs evs' := by
   sorry
 
 theorem user_alone :

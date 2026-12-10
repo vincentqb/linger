@@ -136,9 +136,9 @@ theorem Output.released_msg {V : Type}
       Output.released mediate finish v (.bytes id chunk) =
         Output.released mediate finish v (.malformed id) := ⟨rfl, rfl⟩
 
-/-- Two messages differ only in input (`Typed.msg`) under the premises two reads differ only in
-input under (`Typed.input`), each read the frame of one of them: they fit a frame, and read the
-same but for the bytes their input carries. -/
+/-- Two reads of one frame each, whose messages fit a frame and read the same but for the bytes
+their input carries, are two messages that differ only in input (`Typed.msg`): the premises of the
+one are those of the other. -/
 theorem Typed.msg_premises (m m' : Wire.Msg) :
     ((∀ x ∈ [m], x.Fits) ∧
         (∀ x ∈ [m'], x.Fits) ∧ [m].map Wire.Msg.blind = [m'].map Wire.Msg.blind) ↔

@@ -35,8 +35,8 @@ theorem fields_from_owners_holds {reportedFg seenFg : UInt32 → Option Foregrou
     (whole : Os.Dgram.Whole received) :
     FieldsFromOwners cli State.boot Handoff.load step State.fieldList infoFields State.metadata
       State.owned State.seen State.terminal State.scanner State.roster State.client?
-      Wire.Decoder.feed Terminal.Mediation.feed Terminal.Vt.Vt.windowTitle reportedFg seenFg
-      reportedEcho setEcho received := by
+      Terminal.Mediation.feed Terminal.Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+      received := by
   rw [FieldsFromOwners, cli_fields]
   refine
     ⟨Fields.keys_nodup, Fields.sources_listed, Fields.kind_shown, Fields.user_one_writer,
@@ -61,22 +61,14 @@ theorem fields_from_owners_holds {reportedFg seenFg : UInt32 → Option Foregrou
         subst hev
         exact step_observed_owned s o, fun d hev => by
         subst hev
-        exact step_notified_owned s d, fun id chunk hev => by
-        subst hev
-        exact step_bytes_owned s id chunk, fun id chunk c dec m hev hc fresh read healthy looks =>
-        by
-        subst hev
-        exact step_look_owned s id chunk hc fresh read healthy looks, fun id m hev => by
+        exact step_notified_owned s d, fun id m hev => by
         subst hev
         exact step_msg_owned s id m, fun id m c hev hc fresh looks => by
         subst hev
         exact step_msg_look_owned s id hc fresh looks, fun out seen read message heard =>
         step_owned_kept s ev out seen read message heard, fun chunk hev => by
         subst hev
-        exact step_ptyOut_unseen s chunk, fun id chunk c dec m hev hc fresh read healthy looks => by
-        subst hev
-        exact step_look_unseen s id chunk hc fresh read healthy looks,
-        fun id m c hev hc fresh looks => by
+        exact step_ptyOut_unseen s chunk, fun id m c hev hc fresh looks => by
         subst hev
         exact step_msg_look_unseen s id hc fresh looks, fun out raised =>
         step_unseen_raised s ev out raised⟩
@@ -94,9 +86,9 @@ theorem fields_from_owners_holds {reportedFg seenFg : UInt32 → Option Foregrou
 
 /-! ## A message reads as a read of its one frame -/
 
-/-- The look `fields_from_owners` reads in a message is the one it reads in a read of the message's
-one frame: from a connection `client?` finds, whose frames `feed` decodes from its record's decoder
-to exactly that message, the read holds a look exactly when the message is one. -/
+/-- A read of a message's one frame holds a look exactly when the message is one: from a
+connection `client?` finds, whose frames `feed` decodes from its record's decoder to exactly that
+message. -/
 theorem FieldsFromOwners.look_msg (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
     (client? : Nat → Option Client) {id : Nat} {c : Client} {chunk : List UInt8}
     {dec : Wire.Decoder} {m : Wire.Msg} (hc : client? id = some c)
@@ -115,12 +107,12 @@ theorem FieldsFromOwners.look_msg (feed : Wire.Decoder → List UInt8 → Wire.D
     rw [read]
     exact List.mem_singleton_self m
 
-/-- **The look conjuncts of `fields_from_owners` read a message as a read of its one frame**, of
-linger's session: at a record whose decoder holds nothing, among records with distinct
-identifiers, the framer reads a message's frame as that message alone, a read
-of the frame steps as the message does (`Session.step_frame_msg`), and it holds a look exactly
-when the message is one, so that each look conjunct over the message says what the one over the
-read says. -/
+/-- **A read of a message's one frame is the message, look and all**, of linger's session: at a
+record whose decoder holds nothing, among records with distinct identifiers, the framer reads a
+message's frame as that message alone, a read of the frame steps as the message does
+(`Session.step_frame_msg`), and it holds a look exactly when the message is one, so that the look
+conjuncts `fields_from_owners` states of a message say of a read of its one frame what the read's
+said. -/
 theorem look_frame_msg {s : State} (nodup : (s.clients.map (·.id)).Nodup) {id : Nat} {c : Client}
     (hc : s.client? id = some c) (empty : c.decoder = {}) {m : Wire.Msg} (fits : m.Fits) :
     Wire.Decoder.feed c.decoder (wire.encode m) = ({}, [m]) ∧
@@ -139,7 +131,6 @@ variable {V S H P : Type} {C : Cli} {boot : V → List (String × String) → Li
   {fieldList infoFields metaKv : S → List (String × String)} {owned : S → Owned} {seen : S → Seen}
   {terminal : S → V} {scanner : S → Terminal.Mediation.Scan} {roster : S → List Client}
   {client? : S → Nat → Option Client}
-  {feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg}
   {mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V}
   {windowTitle : V → String} {reportedFg seenFg : UInt32 → Option Foreground}
   {reportedEcho setEcho : UInt32 → Option Bool}
@@ -157,11 +148,11 @@ theorem quiet
               ∀ received : Nat → List (List UInt8) → List (List UInt8),
                 Os.Dgram.Whole received →
                   FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal
-                    scanner roster client? feed mediate windowTitle reportedFg seenFg reportedEcho
+                    scanner roster client? mediate windowTitle reportedFg seenFg reportedEcho
                     setEcho received) :
     FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner roster
-      client? feed mediate windowTitle (fun _ => none) (fun _ => none) (fun _ => none)
-      (fun _ => none) (fun _ sent => sent) :=
+      client? mediate windowTitle (fun _ => none) (fun _ => none) (fun _ => none) (fun _ => none)
+      (fun _ sent => sent) :=
   h _ _ (fun _ _ found => found) _ _ (fun _ _ found => found) _ fun _ _ _ => rfl
 
 /-- **`step_fields_kept`, which `fields_from_owners` replaced, at every state the machine
@@ -169,7 +160,7 @@ reaches**: no event changes the session's own fields. -/
 theorem step_fields_kept
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
-        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+        roster client? mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (ev : Event) : fieldList (step s ev).1 = fieldList s :=
   ((h.2.2.2.2.2.2.1 o pre s reached).2.2.2.2.2 ev).1
@@ -181,7 +172,7 @@ fields that one kept, as a resume boots, through every trace of its own. -/
 theorem started_by_kept
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
-        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+        roster client? mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {version : String} {Q : Session.Process} (asked : Start.RunsWhatWasAsked version Q) (vt vt' : V)
     (starter name pid created cmd dir pid' created' : String) (saved saved' : Option String)
     (evs evs' : List Event) :
@@ -243,7 +234,7 @@ reported, as the process sees it. -/
 theorem info_foreground
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
-        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+        roster client? mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (master : UInt32) (ob : Observation) (read : ob.foreground = reportedFg master)
     {fg : Foreground} (found : reportedFg master = some fg) :
@@ -260,7 +251,7 @@ once the daemon reads the world, `info` says whether the terminal echoes, as the
 theorem info_echo
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
-        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+        roster client? mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (master : UInt32) (ob : Observation) (read : ob.echo = reportedEcho master) {on : Bool}
     (found : reportedEcho master = some on) :
@@ -269,11 +260,12 @@ theorem info_echo
 
 /-- **`unseen_lines`, which `fields_from_owners` replaced, at every state the machine reaches**:
 output while nobody is attached raises the unseen lines exactly when it adds lines to the
-history, a lone look clears them, in a read or in a message, and no other event raises them. -/
+history, a look from a connection not yet attached clears them, and no other event raises them.
+-/
 theorem unseen_lines
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
-        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+        roster client? mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (ev : Event) :
     (∀ chunk,
@@ -281,27 +273,22 @@ theorem unseen_lines
           (seen (step s ev).1).unseen =
             (!seenBy (roster s) &&
               ((seen s).unseen || (mediate (terminal s) (scanner s) chunk).lines))) ∧
-      (∀ (id : Nat) (chunk : List UInt8) (c : Client) (dec : Wire.Decoder) (m : Wire.Msg),
-        ev = .bytes id chunk →
-          client? s id = some c →
-          c.attached = false →
-          feed c.decoder chunk = (dec, [m]) →
-          dec.errored = false → m.Looks → (seen (step s ev).1).unseen = false) ∧
       (∀ (id : Nat) (m : Wire.Msg) (c : Client),
         ev = .msg id m →
           client? s id = some c →
           c.attached = false → m.Looks → (seen (step s ev).1).unseen = false) ∧
       ((∀ chunk, ev ≠ .ptyOut chunk) →
         (seen (step s ev).1).unseen = true → (seen s).unseen = true) :=
-  ((h.2.2.2.2.2.2.1 o pre s reached).2.2.2.2.2 ev).2.2.2.2.2.2.2.2.2
+  ((h.2.2.2.2.2.2.1 o pre s reached).2.2.2.2.2 ev).2.2.2.2.2.2.2
 
 /-- **`step_owned`, which `fields_from_owners` replaced, at every state the machine reaches**:
-what the program owns changes only by its own signals, and a status that declares what it shows
+at every event but a read's bytes, which the daemon does not step, what the program owns changes
+only by its own signals, and a status that declares what it shows
 asks exactly when the program asked since the last look. -/
 theorem step_owned
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
-        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+        roster client? mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {statuses : Display.Statuses} {listings : Display.Listings}
     (d : StatusDeclared statuses listings) {o : Origin V} {pre : List Event} {s : S}
     (reached : reach boot load step o pre = some s) (ev : Event) :
@@ -315,17 +302,6 @@ theorem step_owned
               (mediate (terminal s) (scanner s) chunk).marks (seenBy (roster s))) ∧
       (∀ ob, ev = .observed ob → owned (step s ev).1 = (owned s).observe ob) ∧
       (∀ d, ev = .notified d → owned (step s ev).1 = (owned s).notify d) ∧
-      (∀ id chunk,
-        ev = .bytes id chunk →
-          owned (step s ev).1 = owned s ∨
-            owned (step s ev).1 = (owned s).look ∧
-              ∃ c, client? s id = some c ∧ ∃ m ∈ (feed c.decoder chunk).2, m.Looks) ∧
-      (∀ (id : Nat) (chunk : List UInt8) (c : Client) (dec : Wire.Decoder) (m : Wire.Msg),
-        ev = .bytes id chunk →
-          client? s id = some c →
-          c.attached = false →
-          feed c.decoder chunk = (dec, [m]) →
-          dec.errored = false → m.Looks → owned (step s ev).1 = (owned s).look) ∧
       (∀ id m,
         ev = .msg id m →
           owned (step s ev).1 = owned s ∨
@@ -344,10 +320,8 @@ theorem step_owned
           .asked ↔
         (owned s).asks = true) := by
   have hb := h.2.2.2.2.2.2.1 o pre s reached
-  obtain ⟨-, heard, observed, notified, bytes, look, msg, msgLook, kept, -⟩ := hb.2.2.2.2.2 ev
-  refine
-    ⟨heard, observed, notified, bytes, look, msg, msgLook, kept,
-      (d.attention_iff _ .asked).trans ?_⟩
+  obtain ⟨-, heard, observed, notified, msg, msgLook, kept, -⟩ := hb.2.2.2.2.2 ev
+  refine ⟨heard, observed, notified, msg, msgLook, kept, (d.attention_iff _ .asked).trans ?_⟩
   rw [← hb.2.2.1]
   exact Iff.rfl
 
@@ -357,7 +331,7 @@ none while its shell's marks say a command runs, of a status that declares what 
 theorem working_declared
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
-        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+        roster client? mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {statuses : Display.Statuses} {listings : Display.Listings}
     (d : StatusDeclared statuses listings) {o : Origin V} {pre : List Event} {s : S}
     (reached : reach boot load step o pre = some s) :
@@ -377,12 +351,12 @@ theorem working_declared
 
 /-- **`progress_status`, which `fields_from_owners` replaced, at every state the machine
 reaches**: the progress a session sees is the last its program declared, no event but output
-changes it, and each declared state has its own status, of a status that declares what it
-shows. -/
+and a read's bytes, which the daemon does not step, changes it, and each declared state has its
+own status, of a status that declares what it shows. -/
 theorem progress_status
     (h :
       FieldsFromOwners C boot load step fieldList infoFields metaKv owned seen terminal scanner
-        roster client? feed mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
+        roster client? mediate windowTitle reportedFg seenFg reportedEcho setEcho received)
     {statuses : Display.Statuses} {listings : Display.Listings}
     (d : StatusDeclared statuses listings) {o : Origin V} {pre : List Event} {s : S}
     (reached : reach boot load step o pre = some s) (ev : Event) :
@@ -390,7 +364,8 @@ theorem progress_status
         ev = .ptyOut chunk →
           (seen (step s ev).1).progress =
             ((mediate (terminal s) (scanner s) chunk).progress).getD (seen s).progress) ∧
-      ((∀ chunk, ev ≠ .ptyOut chunk) → (seen (step s ev).1).progress = (seen s).progress) ∧
+      ((∀ chunk, ev ≠ .ptyOut chunk) →
+        (∀ id chunk, ev ≠ .bytes id chunk) → (seen (step s ev).1).progress = (seen s).progress) ∧
       (((seen s).progress = some .error →
           (statuses.classify
                 { progress := (seen s).progress, running := (seen s).running,
@@ -411,11 +386,11 @@ theorem progress_status
     rw [reach_snoc, reached]
     rfl
   have hb' := h.2.2.2.2.2.2.1 o (pre ++ [ev]) _ next
-  obtain ⟨-, heard, observed, notified, bytes, -, msg, -, kept, -⟩ := hb.2.2.2.2.2 ev
+  obtain ⟨-, heard, observed, notified, msg, -, kept, -⟩ := hb.2.2.2.2.2 ev
   refine
     ⟨fun chunk hev => by
       rw [hb'.1, heard chunk hev, hb.1]
-      rfl, fun out => ?_,
+      rfl, fun out read => ?_,
       ⟨fun herr => (d.state_iff _ .errored).mpr (by simp [Display.Status.State.Is, herr]),
         fun hpaused => (d.state_iff _ .paused).mpr (by simp [Display.Status.State.Is, hpaused]),
         fun hwork =>
@@ -426,7 +401,7 @@ theorem progress_status
   case ptyOut chunk => exact absurd rfl (out chunk)
   case observed ob => simp only [observed ob rfl, Owned.observe]
   case notified datagram => simp only [notified datagram rfl, Owned.notify]
-  case bytes id chunk => rcases bytes id chunk rfl with e | ⟨e, -⟩ <;> simp only [e, Owned.look]
+  case bytes id chunk => exact absurd rfl (read id chunk)
   case msg id m => rcases msg id m rfl with e | ⟨e, -⟩ <;> simp only [e, Owned.look]
   all_goals
     rw [kept (fun _ h => by cases h) (fun _ h => by cases h) (fun _ _ h => by cases h)

@@ -12,8 +12,9 @@ A message from a connection that cannot write, and bytes from it its framer cann
 effects addressed to it, and the message leaves the screen as it was; a message this version does
 not know asks exactly its refusal; a connection's messages alone give it its rights; and every
 event asks the pty exactly the sizes the size rule owes it, read from the records the session holds
-and the terminal's size, at every state a daemon runs (`writers_only_holds`). What a writer types reaches no state and no effect but its
-own delivery, from every origin (`input_unrecorded_holds`).
+and the terminal's size, at every state a daemon runs (`writers_only_holds`). What a writer types
+reaches no state and no effect but its own delivery, from every origin
+(`input_unrecorded_holds`).
 
 **Friend module**, as `Linger.Session.Proofs.Session` is: these statements read the session's
 private handlers, its records and its size owner. -/
@@ -1340,45 +1341,17 @@ theorem writers_only_holds {W : Type} (load : List UInt8 → Option (State × W)
         rw [step_malformed s id c hc]
         exact congrArg some (closeClient_vt s id)
 
-/-- A loaded session's decoders hold nothing. -/
-theorem load_whole {l : List UInt8} {s : State} {w : Handoff.World}
-    (h : Handoff.load l = some (s, w)) : Whole s := by
-  obtain ⟨bounded, -, empty, -⟩ := Handoff.load_valid h
-  intro c mem
-  have e := (bounded.decOk c mem).1
-  have b := empty c mem
-  cases hd : c.decoder with
-  | mk buf errored =>
-    rw [hd] at e b
-    simp only at e b
-    subst e
-    subst b
-    rfl
-
-/-- **The session never records typed input** (`InputUnrecorded`), booted or loaded from a handoff
-whose decoders hold nothing, as `Handoff.load`'s do: from every origin, two traces that differ only
-in the input their reads carry, each read whole frames, reach the same state and ask the same
-effects but for what they write the program. -/
-theorem input_unrecorded_holds {W : Type} (load : List UInt8 → Option (State × W))
-    (whole : ∀ l s w, load l = some (s, w) → Whole s) :
-    InputUnrecorded State.boot load step Wire.encode := by
-  intro o evs evs' framed typed
-  have start : ∀ s, o.start State.boot load = some s → Whole s := by
-    intro s h
-    cases o with
-    | boot vt fields metadata =>
-      simp only [Origin.start, Option.some.injEq] at h
-      subst h
-      exact boot_whole vt fields metadata
-    | handed bytes =>
-      simp only [Origin.start, Option.map_eq_some_iff] at h
-      obtain ⟨⟨s', w⟩, l, rfl⟩ := h
-      exact whole bytes s' w l
+/-- **The session never records typed input** (`InputUnrecorded`), booted or loaded from a
+handoff: from every origin, two traces that differ only in the input their messages carry reach
+the same state and ask the same effects but for what they write the program. -/
+theorem input_unrecorded_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    InputUnrecorded State.boot load step := by
+  intro o evs evs' typed
   unfold reach
-  cases hs : o.start State.boot load with
+  cases o.start State.boot load with
   | none => exact ⟨rfl, rfl⟩
   | some s =>
-    obtain ⟨st, eff⟩ := trace_typed s (start s hs) evs evs' framed typed
+    obtain ⟨st, eff⟩ := trace_typed s evs evs' typed
     refine ⟨?_, ?_⟩ <;> simp only [Option.map_some, st, eff]
 
 end Linger.Session

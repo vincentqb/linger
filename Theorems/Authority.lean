@@ -94,7 +94,7 @@ theorem fields_from_owners (reportedFg seenFg : UInt32 → Option Foreground)
     (foreground : Pty.Foreground reportedFg seenFg) (reportedEcho setEcho : UInt32 → Option Bool)
     (echo : Pty.Echo reportedEcho setEcho) (received : Nat → List (List UInt8) → List (List UInt8))
     (whole : Os.Dgram.Whole received) :
-    App.FieldsFromOwners.of App.cli Session.impl Session.wire.feed Mediation.feed Vt.Vt.windowTitle
+    App.FieldsFromOwners.of App.cli Session.impl Mediation.feed Vt.Vt.windowTitle
       reportedFg seenFg reportedEcho setEcho received :=
   App.fields_from_owners_holds foreground echo whole
 
@@ -108,7 +108,7 @@ private theorem fields_from_owners_rejects_named_twice_parts :
                   App.FieldsFromOwners (App.Cli.namedTwice App.cli) State.boot Handoff.load
                     Session.step State.fieldList Session.infoFields State.metadata State.owned
                     State.seen State.terminal State.scanner State.roster State.client?
-                    Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
                     reportedEcho setEcho received := by
   -- a table that names `status` twice lists one of the keys a listing reads under no row
   intro h
@@ -117,7 +117,7 @@ private theorem fields_from_owners_rejects_named_twice_parts :
   decide
 
 theorem fields_from_owners_rejects_named_twice :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of (App.Cli.namedTwice App.cli) Session.impl Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of (App.Cli.namedTwice App.cli) Session.impl Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_named_twice_parts
 
 private theorem fields_from_owners_rejects_reset_parts :
@@ -127,7 +127,7 @@ private theorem fields_from_owners_rejects_reset_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load (fun (s : State) (_ : Event) => (State.boot s.terminal [] [], ([] : List (Effect Replay.Plan)))) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load (fun (s : State) (_ : Event) => (State.boot s.terminal [] [], ([] : List (Effect Replay.Plan)))) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a transition that boots afresh at every event loses the fields the session started with
   intro h
   obtain ⟨-, -, -, -, labelled, -⟩ :=
@@ -142,7 +142,7 @@ private theorem fields_from_owners_rejects_reset_parts :
   simp [maxFields, recordField] at kept
 
 theorem fields_from_owners_rejects_reset :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.resets Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.resets Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_reset_parts
 
 private theorem fields_from_owners_rejects_reboot_parts :
@@ -152,7 +152,7 @@ private theorem fields_from_owners_rejects_reboot_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load (fun (_ : State) (_ : Event) => (State.boot (Vt.Vt.init 1 1) [] [], ([] : List (Effect Replay.Plan)))) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load (fun (_ : State) (_ : Event) => (State.boot (Vt.Vt.init 1 1) [] [], ([] : List (Effect Replay.Plan)))) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a transition that boots afresh at every event loses the metadata the record began with
   intro h
   obtain ⟨rest, named⟩ := (App.FieldsFromOwners.quiet h).2.2.2.2.2.1 (Vt.Vt.init 1 1) [] [("name", "a")] [.tick 0]
@@ -168,7 +168,7 @@ private theorem fields_from_owners_rejects_reboot_parts :
   simp at named
 
 theorem fields_from_owners_rejects_reboot :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.reboots (Vt.Vt.init 1 1) Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.reboots (Vt.Vt.init 1 1) Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_reboot_parts
 
 private theorem fields_from_owners_rejects_rung_parts :
@@ -178,13 +178,14 @@ private theorem fields_from_owners_rejects_rung_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load (fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a session that rings the bell on a client's read asks, with no output and no look
+                  App.FieldsFromOwners App.cli State.boot Handoff.load (fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+  -- a session that rings the bell on a client's message asks, with no output and no look
   intro h
   rcases
     (((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 80 24) [] []) []
-          (State.boot (Vt.Vt.init 80 24) [] []) rfl).2.2.2.2.2 (.bytes 0 [])).2.2.2.2.1 0 [] rfl with
-    kept | ⟨-, c, hc, -⟩
+          (State.boot (Vt.Vt.init 80 24) [] []) rfl).2.2.2.2.2 (.msg 0 .info)).2.2.2.2.1 0 .info
+        rfl with
+    kept | ⟨-, ⟨c, hc⟩, -⟩
   · have := congrArg Owned.asks kept
     simp only at this
     rw [Session.rung_asks] at this
@@ -192,7 +193,7 @@ private theorem fields_from_owners_rejects_rung_parts :
   · cases hc
 
 theorem fields_from_owners_rejects_rung :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.rings Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.rings Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_rung_parts
 
 private theorem fields_from_owners_rejects_output_parts :
@@ -202,7 +203,7 @@ private theorem fields_from_owners_rejects_output_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load (Session.outputNotifies Session.step) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load (Session.outputNotifies Session.step) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a session that reads its program's output as notifications is ready once it prints `READY=1`
   intro h
   have :=
@@ -212,7 +213,7 @@ private theorem fields_from_owners_rejects_output_parts :
   cases this
 
 theorem fields_from_owners_rejects_output :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.outputNotifies Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.outputNotifies Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_output_parts
 
 private theorem fields_from_owners_rejects_forgotten_parts :
@@ -222,7 +223,7 @@ private theorem fields_from_owners_rejects_forgotten_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load (Session.forgetsProgress Session.step) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load (Session.forgetsProgress Session.step) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- an error the program never removed is lost at its next output
   intro h
   have reached :
@@ -240,7 +241,7 @@ private theorem fields_from_owners_rejects_forgotten_parts :
   exact Session.forgets_forgotError heard
 
 theorem fields_from_owners_rejects_forgotten :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.forgetsProgress Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.forgetsProgress Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_forgotten_parts
 
 private theorem fields_from_owners_rejects_rewritten_parts :
@@ -255,19 +256,19 @@ private theorem fields_from_owners_rejects_rewritten_parts :
                       (fun (s : State) => State.boot s.terminal (Session.process.started "attach") [])
                       Session.step)
                     State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal
-                    State.scanner State.roster State.client? Session.wire.feed Mediation.feed
+                    State.scanner State.roster State.client? Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a client's bytes, as an attach sends, would make the session's starter `attach`
+  -- a client's message, as an attach is, would make the session's starter `attach`
   intro h
   have kept :=
     App.FieldsFromOwners.step_fields_kept (App.FieldsFromOwners.quiet h)
       (Session.reach_boot State.boot Handoff.load _ (Vt.Vt.init 1 1) (Start.started "cli") [] [])
-      (.bytes 0 [])
+      (.msg 0 .info)
   simp only [Session.trace, Session.rewritten, (Session.boot_observed _ _ _).2.2.2.2.1] at kept
   simp [Start.started, recordField, maxFields] at kept
 
 theorem fields_from_owners_rejects_rewritten :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.rewritten Session.process Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.rewritten Session.process Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_rewritten_parts
 
 private theorem fields_from_owners_rejects_unreported_parts :
@@ -277,7 +278,7 @@ private theorem fields_from_owners_rejects_unreported_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList (fun (_ : State) => ([] : List (String × String))) State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList (fun (_ : State) => ([] : List (String × String))) State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a report that leaves the foreground out
   intro h
   have shell : Foreground := ⟨1, ["sh"], "/"⟩
@@ -290,7 +291,7 @@ private theorem fields_from_owners_rejects_unreported_parts :
   simp at missing
 
 theorem fields_from_owners_rejects_unreported :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.unreported Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.unreported Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_unreported_parts
 
 private theorem fields_from_owners_rejects_counted_parts :
@@ -300,7 +301,7 @@ private theorem fields_from_owners_rejects_counted_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList (fun (s : State) => [("title", toString s.roster.length)]) State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList (fun (s : State) => [("title", toString s.roster.length)]) State.metadata State.owned State.seen State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a title read from the clients changes with a connection, which no source of it is
   intro h
   have owned :
@@ -316,7 +317,7 @@ private theorem fields_from_owners_rejects_counted_parts :
     Session.maxClients]
 
 theorem fields_from_owners_rejects_counted :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.counted Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.counted Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_counted_parts
 
 private theorem fields_from_owners_rejects_window_parts :
@@ -326,7 +327,7 @@ private theorem fields_from_owners_rejects_window_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.windowed Session.infoFields State.seen) State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.windowed Session.infoFields State.seen) State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a program that wrote a moment ago, and declared nothing, reads working by the window
   intro h
   have reached :
@@ -340,7 +341,7 @@ private theorem fields_from_owners_rejects_window_parts :
   cases this
 
 theorem fields_from_owners_rejects_window :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.windowed Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.windowed Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_window_parts
 
 private theorem fields_from_owners_rejects_error_working_parts :
@@ -350,7 +351,7 @@ private theorem fields_from_owners_rejects_error_working_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.errorWorks State.seen) State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.errorWorks State.seen) State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- an error read as progress under way is not the error the program declared
   intro h
   exact Session.errorWorks_declaredError
@@ -358,7 +359,7 @@ private theorem fields_from_owners_rejects_error_working_parts :
         [.ptyOut (Session.report 0x32)] Session.declaredError rfl).1
 
 theorem fields_from_owners_rejects_error_working :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.errorWorks Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.errorWorks Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_error_working_parts
 
 private theorem fields_from_owners_rejects_pause_working_parts :
@@ -368,7 +369,7 @@ private theorem fields_from_owners_rejects_pause_working_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.pauseWorks State.seen) State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.pauseWorks State.seen) State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- a pause read as progress under way is not the pause the program declared
   intro h
   exact Session.pauseWorks_declaredPause
@@ -376,7 +377,7 @@ private theorem fields_from_owners_rejects_pause_working_parts :
         [.ptyOut (Session.report 0x34)] Session.declaredPause rfl).1
 
 theorem fields_from_owners_rejects_pause_working :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.pauseWorks Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.pauseWorks Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_pause_working_parts
 
 private theorem fields_from_owners_rejects_any_output_parts :
@@ -386,17 +387,17 @@ private theorem fields_from_owners_rejects_any_output_parts :
             Pty.Echo reportedEcho setEcho →
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
-                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.anyOutput Session.infoFields State.seen) State.terminal State.scanner State.roster State.client? Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+                  App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.anyOutput Session.infoFields State.seen) State.terminal State.scanner State.roster State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
   -- output that adds no line to the history, here none at all, is unseen by any output
   intro h
   have :=
     (((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 2 1) [] []) []
-          (State.boot (Vt.Vt.init 2 1) [] []) rfl).2.2.2.2.2 (.ptyOut [])).2.2.2.2.2.2.2.2.2.1 [] rfl
+          (State.boot (Vt.Vt.init 2 1) [] []) rfl).2.2.2.2.2 (.ptyOut [])).2.2.2.2.2.2.2.1 [] rfl
   rw [Session.anyOutput_output, Session.anyOutput_boot, Session.feed_nil_lines] at this
   simp at this
 
 theorem fields_from_owners_rejects_any_output :
-    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.anyOutput Session.impl) Session.wire.feed Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.anyOutput Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_any_output_parts
 
 theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg) :
@@ -761,17 +762,13 @@ theorem writers_only_rejects_silent :
     absurd (h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] (.connected 2) 1 (.unknown 200 [])).1
       (by decide +kernel)
 
-theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event)
-    (framed : ∀ ev ∈ evs, Framed Session.wire.encode ev)
-    (typed : Typed Session.wire.encode evs evs') :
+theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event) (typed : Typed evs evs') :
     Session.impl.reach o evs = Session.impl.reach o evs' ∧ (Session.impl.start o).map (fun s => (Session.trace Session.impl.step s evs).2.map Effect.blind) = (Session.impl.start o).map (fun s => (Session.trace Session.impl.step s evs').2.map Effect.blind) :=
-  Session.input_unrecorded_holds Handoff.load (fun _ _ _ => Session.load_whole) o evs evs' framed
-    typed
+  Session.input_unrecorded_holds Handoff.load o evs evs' typed
 
 private theorem input_unrecorded_rejects_kept_parts :
     ¬∀ (o : Origin Vt.Vt) (evs evs' : List Event),
-        (∀ ev ∈ evs, Framed Session.wire.encode ev) →
-          Typed Session.wire.encode evs evs' →
+        Typed evs evs' →
           Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o evs =
               Session.reach State.boot Handoff.load (Session.keepsInput Session.step) o evs' ∧
             (o.start State.boot Handoff.load).map
@@ -782,33 +779,22 @@ private theorem input_unrecorded_rejects_kept_parts :
                   (Session.trace (Session.keepsInput Session.step) s evs').2.map Effect.blind) := by
   -- a session that keeps what a client typed in its terminal tells two typings apart
   intro h
-  have fits : ∀ bytes : List UInt8, bytes.length ≤ 2 → ∀ m ∈ [Wire.Msg.input bytes], m.Fits := by
-    intro bytes hb m hm
-    simp only [List.mem_singleton] at hm
-    subst hm
+  have fits : ∀ bytes : List UInt8, bytes.length ≤ 2 → (Wire.Msg.input bytes).Fits := by
+    intro bytes hb
     simp only [Wire.Msg.Fits]
     exact Nat.le_trans hb (by decide)
   have typed :
-    Typed Wire.encode [.connected 0, .bytes 0 ([Wire.Msg.input [0x41]].flatMap Wire.encode)]
-      [.connected 0, .bytes 0 ([Wire.Msg.input [0x41, 0x41]].flatMap Wire.encode)] :=
-    .same _ (.input 0 _ _ (fits [0x41] (by decide)) (fits [0x41, 0x41] (by decide)) rfl .nil)
-  have framed :
-    ∀ ev ∈ [Event.connected 0, .bytes 0 ([Wire.Msg.input [0x41]].flatMap Wire.encode)],
-      Framed Session.wire.encode ev := by
-    intro ev hev
-    simp only [List.mem_cons, List.not_mem_nil, or_false] at hev
-    rcases hev with rfl | rfl
-    · trivial
-    · exact ⟨_, rfl, fits [0x41] (by decide)⟩
-  have same := (h (.boot (Vt.Vt.init 10 1) [] []) _ _ framed typed).1
+    Typed [.connected 0, .msg 0 (.input [0x41])] [.connected 0, .msg 0 (.input [0x41, 0x41])] :=
+    .same _ (.msg 0 _ _ (fits [0x41] (by decide)) (fits [0x41, 0x41] (by decide)) rfl .nil)
+  have same := (h (.boot (Vt.Vt.init 10 1) [] []) _ _ typed).1
   simp only [Session.reach_boot, Option.some.injEq] at same
   have shown := congrArg (fun s => s.terminal.cursorPos) same
-  rw [Session.keepsInput_terminal _ (by decide), Session.keepsInput_terminal _ (by decide)] at shown
+  rw [Session.keepsInput_terminal, Session.keepsInput_terminal] at shown
   revert shown
   decide +kernel
 
 theorem input_unrecorded_rejects_kept :
-    ¬∀ (o : Origin Vt.Vt) (evs evs' : List Event), (∀ ev ∈ evs, Framed Session.wire.encode ev) → Typed Session.wire.encode evs evs' → (Session.Machine.keepsInput Session.impl).reach o evs = (Session.Machine.keepsInput Session.impl).reach o evs' ∧ ((Session.Machine.keepsInput Session.impl).start o).map (fun s => (Session.trace (Session.Machine.keepsInput Session.impl).step s evs).2.map Effect.blind) = ((Session.Machine.keepsInput Session.impl).start o).map (fun s => (Session.trace (Session.Machine.keepsInput Session.impl).step s evs').2.map Effect.blind) :=
+    ¬∀ (o : Origin Vt.Vt) (evs evs' : List Event), Typed evs evs' → (Session.Machine.keepsInput Session.impl).reach o evs = (Session.Machine.keepsInput Session.impl).reach o evs' ∧ ((Session.Machine.keepsInput Session.impl).start o).map (fun s => (Session.trace (Session.Machine.keepsInput Session.impl).step s evs).2.map Effect.blind) = ((Session.Machine.keepsInput Session.impl).start o).map (fun s => (Session.trace (Session.Machine.keepsInput Session.impl).step s evs').2.map Effect.blind) :=
   input_unrecorded_rejects_kept_parts
 
 end Linger
