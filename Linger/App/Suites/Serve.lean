@@ -43,7 +43,9 @@ drains, reading nothing, never reaches its program and is never answered `done`;
 size of an attach or a table is answered `done` only once its daemon answered the `info` after its
 frames: through a daemon that reads nothing until the suite lets it, keys go unanswered while it
 reads nothing, then are answered once each, in order, past 64 awaiting one is refused at once, and
-those it never reads are answered -32803 when it hangs up. A method `serve` does not
+those it never reads are answered -32803 when it hangs up; and an attach under the id of one
+detached while its daemon read nothing takes none of that daemon's late answers for its own, its
+key unanswered until its own daemon reads it. A method `serve` does not
 answer, params it does not take and a line that is no JSON get JSON-RPC's errors, as ExactJSON's
 JSON-RPC writes them; a request whose JSON is no canonical text, one with a space, keys out of
 order, a raw line separator or an escape in uppercase, is read as any JSON text is and served, as is
@@ -1436,8 +1438,9 @@ writes the phase to `{base}.ack` once it does it: `read`, or no phase, reads the
 writing to `{base}.record` a line for each input, with its text, each size and each `info`, before
 it answers what follows; `mute` reads and records as `read` does, but answers no `info`, as a
 daemon that has yet to step what came before one; `hold` reads nothing, and hangs up after
-`outlastMs` rather than read; `note` reads nothing either and sends `NOTE-AFTER-HOLD` once; and
-`close` hangs up. -/
+`outlastMs` rather than read; `note` reads nothing either and sends `NOTE-AFTER-HOLD` once;
+`first` has the daemon's first writable attach read as `read` does, recording `parted` once `serve`
+lets its connection go, and every later one hold; and `close` hangs up. -/
 def fenceDaemon (base : String) : IO UInt32 := do
   let lfd ← Os.Shell.unixListen s!"{base}.sock"
   Os.Shell.setNonblock lfd
@@ -1452,6 +1455,8 @@ def fenceDaemon (base : String) : IO UInt32 := do
     let handle ← IO.FS.Handle.mk s!"{base}.record" .append
     handle.putStrLn line
     handle.flush
+  -- how many connections attached writable so far, which tells the first from the later ones
+  let writables ← IO.mkRef 0
   let serveOne (fd : UInt32) : IO Unit := do
     let send (m : Linger.Session.Wire.Msg) : IO Unit := do
       try
@@ -1459,8 +1464,10 @@ def fenceDaemon (base : String) : IO UInt32 := do
       catch _ =>
         pure ()
     let mut dec : Linger.Session.Wire.Decoder := {}
-    -- whether the connection attached writable, which the phases steer
+    -- whether the connection attached writable, which the phases steer, and whether it was the
+    -- first to
     let mut writable := false
+    let mut first := false
     let mut acked := ""
     let mut holdUntil := 0
     -- whether the phase is `mute`, which answers no `info`
@@ -1479,7 +1486,7 @@ def fenceDaemon (base : String) : IO UInt32 := do
             acked := now
           if now == "close" then
             break
-          if now == "hold" || now == "note" then
+          if now == "hold" || now == "note" || now == "first" && !first then
             unless ← Os.Shell.nap holdUntil 20 do
               break
             continue
@@ -1492,8 +1499,10 @@ def fenceDaemon (base : String) : IO UInt32 := do
             Os.Shell.read fd 65536
           catch _ =>
             pure none
-        let some bytes := received | break
+        let bytes := received.getD ByteArray.empty
         if bytes.isEmpty then
+          if first && (← phase) == "first" then
+            record "parted"
           break
         let (next, msgs) := dec.feed bytes.toList
         dec := next
@@ -1507,6 +1516,8 @@ def fenceDaemon (base : String) : IO UInt32 := do
               send .done
           | .attach mode _ _ =>
             writable := mode == .writable
+            if writable then
+              first := (← writables.modifyGet fun n => (n, n + 1)) == 0
             send
                 (.output
                   (Terminal.Render.syncBegin ++ "FENCED-SCREEN".toUTF8.toList ++
@@ -1693,6 +1704,82 @@ private def fenceChecks (e : Env) (p : Peer) : IO Unit := do
       catch _ =>
         pure ()
 
+/-- A subscription's id names one attach at a time: an attach detached while its daemon reads
+nothing answers its key that its daemon did not confirm it, and another attach under the same id
+opens while the first one's connection is still open, its daemon having read nothing; once that
+daemon reads what was written to it and answers each `info` there, `serve` lets the connection go
+and takes none of those answers for the second attach's, whose key stays unanswered while its own
+daemon reads nothing, and once it reads is answered `done` once, after its frames and an `info`.
+The daemon is the fence's (`fenceDaemon`), whose phase `first` has its first writable attach read
+and every later one hold. -/
+private def reuseChecks (e : Env) (p : Peer) : IO Unit := do
+  let name := "reused"
+  let base := s!"{e.dir}/{name}"
+  let server ←
+    IO.Process.spawn
+        { cmd := (← IO.appPath).toString, args := #["--fence-daemon", base], stdout := .null,
+          stderr := .null }
+  let done := some ("done", "0")
+  let input (attach id : Nat) (text : String) : String :=
+    request id "session/input" (onAttach attach [("data", .str (Base64.encode text.toUTF8.toList))])
+  -- a method serve does not have, answered at once, after every line before it was stepped
+  let mark (id : Nat) : String := request id "session/zoom" (.obj [])
+  let answers (ids : List Nat) : IO (List (Option (String × String))) := do
+    return (← p.answersTo ids).map fun (_, m) => answerOf (some m)
+  try
+    let ready ← await s!"{base}.ready to exist" (System.FilePath.pathExists s!"{base}.ready")
+    p.say (request 3701 "session/attach" (named name))
+    let opened ← p.answer 3701
+    let held ← phaseTo base "hold"
+    p.say (input 3701 3702 "old-key")
+    p.say (mark 3703)
+    let _ ← p.answer 3703
+    let waited := (← p.answersTo [3702]).isEmpty
+    p.say (request 3704 "session/detach" (onAttach 3701))
+    let detached ← p.answer 3704
+    let lost ← p.answer 3702
+    p.say (request 3701 "session/attach" (named name))
+    let reopened ←
+      await "the attach under the id 3701 again to be answered"
+          (return (← p.answersTo [3701]).length == 2)
+    let again := ((← p.answersTo [3701]).drop 1).head?.map (·.2)
+    p.say (input 3701 3705 "new-key")
+    p.say (mark 3706)
+    let _ ← p.answer 3706
+    let pending := (← p.answersTo [3705]).isEmpty
+    expect
+        (ready && answerOf opened == done && held && waited && answerOf detached == done &&
+          errorText lost == rendered Linger.App.Serve.unconfirmed &&
+          reopened &&
+          answerOf again == done &&
+          pending)
+        s!"an attach detached while its daemon reads nothing answers its key -32803, and an attach under its id opens, its key unanswered while its own daemon reads nothing ({answerOf opened}, {waited}, {answerOf detached}, {errorText lost}, {answerOf again}, {pending})"
+    let firstReads ← phaseTo base "first"
+    let settled ←
+      await "the first attach's connection to be let go or the second attach's key answered" do
+          return (← recordOf base).contains "parted" || !(← p.answersTo [3705]).isEmpty
+    let early ← answers [3705]
+    let record ← recordOf base
+    expect
+        (firstReads && settled && early.isEmpty &&
+          record == ["input:old-key", "info", "info", "parted"])
+        s!"once the first attach's daemon reads what was written to it and answers each info, serve lets its connection go, and the key of the attach under the same id stays unanswered ({early}, {record})"
+    let released ← phaseTo base "read"
+    let _ ← p.answerAll "the answer to the second attach's key" [3705]
+    let typed ← answers [3705]
+    let after ← recordOf base
+    expect (released && typed == [done] && after.drop record.length == ["input:new-key", "info"])
+        s!"once the second attach's daemon reads, its key is answered done once, after its frames and an info ({typed}, {after.drop record.length})"
+    setPhase base "close"
+  finally
+    IO.FS.writeFile s!"{base}.stop" ""
+    reapOrKill server hangMs
+    for suffix in [".sock", ".ready", ".stop", ".phase", ".ack", ".record"] do
+      try
+        IO.FS.removeFile s!"{base}{suffix}"
+      catch _ =>
+        pure ()
+
 /-- The suite. -/
 def run : IO UInt32 :=
   Env.suite "serve" fun e => do
@@ -1715,6 +1802,7 @@ def run : IO UInt32 :=
       resubscribe e p
       previousChecks e p
       fenceChecks e p
+      reuseChecks e p
       let rc ← p.close
       expect (rc == some 0) s!"once its standard input ends, serve exits 0 ({rc})"
     finally
