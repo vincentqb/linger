@@ -1,6 +1,6 @@
 module
 
-public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.Commands
 import all Linger.App.CoreCode.Api
 import all Linger.App.CoreCode.Commands
 import all Linger.App.CoreCode.Entry

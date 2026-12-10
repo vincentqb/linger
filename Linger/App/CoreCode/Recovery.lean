@@ -1,6 +1,6 @@
 module
 
-public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.Commands
 public import Terminal.CoreCode.Vt
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Record

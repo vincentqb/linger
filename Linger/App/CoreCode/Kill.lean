@@ -1,6 +1,6 @@
 module
 
-public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.Commands
 import Linger.App.CoreCode.Wait
 
 public section

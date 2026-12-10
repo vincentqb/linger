@@ -1,6 +1,7 @@
 module
 
 import all Linger.App.CoreCode.Entry
+import Std.Data.DTreeMap.Internal.Operations
 
 /-! Entry selection and exact command forwarding. -/
 

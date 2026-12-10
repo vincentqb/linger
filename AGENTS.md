@@ -106,6 +106,8 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   screens, serve-table 1's tables and the logs of `CoreSpec/Screen.lean`, which `CoreSpec.lean`
   imports, and serve-table 1's peer, one bundle, `Linger.App.Serve.peer`, of the spec's
   `Serve.Table.Peer.Machine` (`CoreCode/Peer.lean`), and `WorldCode/Serve.lean` its executor;
+  `CoreSpec/Commands.lean`, which `CoreSpec.lean` imports, states the route, the operations and
+  their commands, a record's fields, the requests, and the spec's `Cli` and `Client.Policy`;
   `CoreSpec/Owners.lean` states where a session's fields come from, `FieldsFromOwners`, over a
   session's parts, and `CoreSpec/Session.lean` the predicates of `CoreSpec.lean` and of
   `CoreSpec/Owners.lean` that read a session of a `Session.Machine`, over its fields.
@@ -218,8 +220,8 @@ size: Lean erases proofs regardless of file placement.
   alternative private enforces it. IO behavior is tested, not proved. Start behavioral
   fixes with a failing check and verify that new assertions detect a deliberate break;
   a check of a failure or cleanup path also asserts that the path was reached.
-- A command exists only for an `Op` of `Linger/App/CoreSpec.lean`, with one spelling and each
-  option one parameter of its `Api.Request`: adding one changes the owned `Op` and `Request`, a
+- A command exists only for an `Op` of `Linger/App/CoreSpec/Commands.lean`, with one spelling and
+  each option one parameter of its `Api.Request`: adding one changes the owned `Op` and `Request`, a
   claim change (`commands_minimal`, `op_meaning`).
 - One signal, one meaning: every signal that crosses linger's boundary means what its standard
   says, and linger gives none a meaning of its own. That covers a sequence a program writes

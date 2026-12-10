@@ -2,6 +2,7 @@ module
 
 import Linger.Os.CoreCode.Answer
 import Linger.App.CoreCode.Commands
+import Linger.App.CoreSpec
 import Linger.Selector.WorldCode
 import Linger.Selector.CoreCode.Picker
 import Linger.Import.WorldCode

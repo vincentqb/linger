@@ -1,6 +1,7 @@
 module
 
 import all Linger.App.CoreSpec
+import all Linger.App.CoreSpec.Commands
 import all Linger.App.CoreCode.Commands
 import all Linger.Session.CoreCode.Build
 

@@ -3,6 +3,7 @@ module
 import all Linger.App.CoreCode.Recovery
 import Linger.Session.Proofs.Machine
 import all Linger.Session.Proofs.Record
+import Linger.App.CoreSpec
 
 /-! # What a command does with a saved session
 

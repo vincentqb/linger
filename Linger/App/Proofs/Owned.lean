@@ -3,7 +3,8 @@ module
 import all Linger.Session.CoreCode
 import all Linger.App.CoreCode.Fields
 import all Linger.Session.Proofs.Session
-public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.Commands
+import Std.Data.DTreeMap.Internal.Operations
 
 /-! # A listing's program fields are readings of what the program owns
 

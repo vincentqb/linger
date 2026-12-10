@@ -1,6 +1,6 @@
 module
 
-public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.Commands
 import all Linger.App.CoreCode.Capture
 
 /-! # What `capture` of a saved session waits on while it holds the name
