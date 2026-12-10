@@ -1629,7 +1629,7 @@ private def cmdSendStdin (env : Env) (s : Names.Ref) : IO Found := do
     noSession env s.name
   | some fd =>
     try
-      let mut dec : Linger.Session.Wire.Decoder := {}
+      let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
       let mut go := true
       while go do
         let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] (-1)
@@ -1642,7 +1642,7 @@ private def cmdSendStdin (env : Env) (s : Names.Ref) : IO Found := do
             if !bs.isEmpty then
               let (dec', msgs) := Linger.Session.wire.feed dec bs.toList
               dec := dec'
-              if dec.errored then
+              if Linger.Session.wire.failed dec then
                 say env s!"invalid response from daemon for '{s.name}'"
                 return .refused
               for m in msgs do

@@ -170,6 +170,16 @@ def encode (m : Msg) : List UInt8 := m.tag :: writeU32 (UInt32.ofNat m.payload.l
 
 /-! ## Incremental decoder -/
 
+/-- **linger's decoder** of a connection's frames (`wire`'s `D`): the bytes of the frame its chunks
+began and have not completed, and whether a frame past the cap failed it. Both ends drop a
+connection whose decoder errored, rather than buffer its input without bound. -/
+structure Decoder where
+  /-- Bytes of the incomplete frame; decoding keeps them within `4 + maxPayload`. -/
+  buf : List UInt8 := []
+  /-- An oversize frame arrived. The flag never clears, and no later chunk is decoded. -/
+  errored : Bool := false
+  deriving Repr, DecidableEq, Inhabited
+
 /-- Greedily peel complete frames off `bytes`. Returns
 (remaining-partial-bytes, errored, messages in arrival order). -/
 private def takeFrames (bytes : List UInt8) : List UInt8 × Bool × List Msg :=
@@ -260,12 +270,16 @@ end Linger.Session.Wire
 namespace Linger.Session
 
 /-- **linger's codec**, which every client and daemon frames and reads its messages with: a frame
-of `Wire.encode`, read back by `Wire.Decoder.feed`, typed bytes in `Wire.inputFrames`, an attach
-only to a daemon of this version's protocol level (`Wire.admits`), and an `info` answer read under
-this version's names (`Wire.named`). -/
+of `Wire.encode`, read back by `Wire.Decoder.feed` from the empty decoder, which fails as it errs
+(`Wire.Decoder.errored`), typed bytes in `Wire.inputFrames`, an attach only to a daemon of this
+version's protocol level (`Wire.admits`), and an `info` answer read under this version's names
+(`Wire.named`). -/
 @[expose]
 def wire : Wire.Codec where
   encode := Wire.encode
+  D := Wire.Decoder
+  start := {}
+  failed := Wire.Decoder.errored
   feed := Wire.Decoder.feed
   inputFrames := Wire.inputFrames
   admits := Wire.admits

@@ -150,8 +150,8 @@ theorem Output.update_closed (id : Id) (bytes : List UInt8) (found : Api.Found) 
 /-- **A read of an attach's connection is `Streamed`**, for an attach the connection holds. -/
 theorem streamed_spec (s : State) (id : Id) (readOnly : Bool) (far : Option Far)
     (dec : Session.Wire.Decoder) (pending bytes : List UInt8) (held : (s.watching id).isSome) :
-    Streamed readOnly far Session.Wire.Decoder.feed id dec pending bytes
-      (streamed s id readOnly far dec pending bytes).2
+    Streamed readOnly far Session.Wire.Decoder.feed Session.Wire.Decoder.errored id dec pending
+      bytes (streamed s id readOnly far dec pending bytes).2
       ((streamed s id readOnly far dec pending bytes).1.watching id) := by
   unfold Streamed
   split
@@ -290,7 +290,8 @@ theorem attach_stream (s : State) (version : String) (id : Id) (dec : Session.Wi
     (pending bytes screen : List UInt8) (found : Api.Found) (said : Log String)
     (ready : s.phase = .ready version) :
     AttachStream State.watching step result Api.answer Os.Answer.code paint
-      Session.Wire.Decoder.feed s id dec pending bytes screen found said := by
+      Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s id dec pending bytes screen found
+      said := by
   intro readOnly host far
   refine ⟨fun asked => ?_, fun holds => ?_⟩
   · obtain ⟨answered, dropped⟩ :=

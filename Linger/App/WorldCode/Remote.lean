@@ -6,7 +6,7 @@ import Linger.App.CoreCode.Serve
 import Linger.App.CoreCode.Base64
 import Linger.App.CoreCode.Codec
 import Linger.Target.CoreCode.Remote
-import Linger.Session.CoreCode.Wire
+public import Linger.Session.CoreCode.Wire -- shake: keep (the compiler unfolds `wire.D` publicly)
 import Os.WorldCode
 import Os.WorldCode.Command
 import Std.Sync.Mutex
@@ -275,7 +275,7 @@ request's id awaited (`awaited`) before it is written. -/
 private def relayUp (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id : Id)
     (up : Nat → Linger.Session.Wire.Msg → List String) (asks : Option Asks)
     (awaited : IO.Ref (List Nat)) : IO Unit := do
-  let mut dec : Linger.Session.Wire.Decoder := {}
+  let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
   let mut next := 3
   repeat
     let _ ← poll #[ours] #[POLLIN] (-1)
@@ -288,7 +288,7 @@ private def relayUp (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32
       continue
     let (decoder, messages) := Linger.Session.wire.feed dec bytes.toList
     dec := decoder
-    if dec.errored then
+    if Linger.Session.wire.failed dec then
       break
     for message in messages do
       if message == .info then

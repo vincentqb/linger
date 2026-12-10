@@ -42,7 +42,7 @@ earlier linger started names its wire level `protocol`, which an attach, a watch
 def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × String)) := do
   Client.sendMsg fd .info
   let deadline := stopAt.getD ((← monotonicMs) + 2000)
-  let mut dec : Linger.Session.Wire.Decoder := {}
+  let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
   let mut acc : Linger.Session.Buf.Buf := Linger.Session.queue.empty
   let mut go := true
   -- what the reader has read since the window passed
@@ -69,7 +69,7 @@ def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × S
         lateBytes := lateBytes + bs.size
       let (dec', msgs) := Linger.Session.wire.feed dec bs.toList
       dec := dec'
-      if dec.errored then
+      if Linger.Session.wire.failed dec then
         throw (IO.userError "invalid response from daemon")
       else
         for m in msgs do

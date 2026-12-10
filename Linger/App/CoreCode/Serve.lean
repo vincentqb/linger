@@ -6,7 +6,7 @@ import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Api
 import Linger.Os.CoreCode.Answer
 import Linger.Session.CoreCode
-import Linger.Session.CoreCode.Wire
+public import Linger.Session.CoreCode.Wire
 import Linger.Display.CoreCode.Listing
 import Linger.Target.CoreCode.Remote
 import Terminal.CoreCode.Mediation
@@ -77,7 +77,7 @@ structure StateRec where
   /-- The records the latest listing found. -/
   latestRecords : Option (List Record) := none
   /-- The watches, each under the id of the request that asked for it. -/
-  watches : List (Id × Watch) := []
+  watches : List (Id × Watch Session.Wire.Decoder) := []
   /-- The tables that took a look since the writer last flushed them, by id, by which the writer
   finds a table due without reading its grids (`State.dueOf`). -/
   looked : List Id := []
@@ -107,7 +107,8 @@ def State.told (s : State) : Option (List Record) := s.toldRecords
 def State.latest (s : State) : Option (List Record) := s.latestRecords
 
 /-- What the connection holds for the watch with this id. -/
-def State.watching (s : State) (id : Id) : Option Watch := s.watches.lookup id
+def State.watching (s : State) (id : Id) : Option (Watch Session.Wire.Decoder) :=
+  s.watches.lookup id
 
 /-- The name the client gave in `initialize`, as which the connection performs each request
 (`Effect.perform`), which only an `initialize` that takes it sets: a connection performs nothing
@@ -126,7 +127,7 @@ def cleanName (name : String) : Bool :=
 def maxWatches : Nat := 16
 
 /-- The connection with the watch under `id` set to `w`. -/
-def State.setWatch (s : State) (id : Id) (w : Watch) : State :=
+def State.setWatch (s : State) (id : Id) (w : Watch Session.Wire.Decoder) : State :=
   { s with watches := s.watches.map fun entry => if entry.1 = id then (id, w) else entry }
 
 /-- The connection without the watch under `id`, nor its mark (`State.look`). -/
@@ -457,7 +458,7 @@ an open attach with bytes waiting for its subscriber, or an open table that took
 writer last flushed it (`looked`), whether or not the look found another grid than the one its
 subscriber holds, since the flush of a table whose two grids are one sends nothing and changes no
 watch (`flushed`). -/
-def State.dueOf (s : State) (entry : Id × Watch) : Bool :=
+def State.dueOf (s : State) (entry : Id × Watch Session.Wire.Decoder) : Bool :=
   match entry.2 with
   | .screen told latest => told != latest
   | .history pending => !pending.tail.isEmpty || pending.dropped != 0
@@ -541,7 +542,8 @@ def readsOnly : Api.Request → Bool
 /-- What a watch's request asks for, read-only or not, of a session on `host` or on this one: an
 attach for `session/attach`, a table for `session/table`, and otherwise a watch of a history, for
 `session/history`, or of a screen. -/
-def Watch.asking (method : String) (readOnly : Bool) (host : Option String) : Watch :=
+def Watch.asking (method : String) (readOnly : Bool) (host : Option String) :
+    Watch Session.Wire.Decoder :=
   if method = "session/attach" then .attaching readOnly host
   else
     if method = "session/table" then .tabling readOnly host else .asked (method = "session/history")
@@ -598,8 +600,8 @@ the host already, it is refused (`farFull`) and nothing is written, so a host th
 holds back no attach or table but its own; a notification is forwarded as notifications, which
 await nothing; and a control in a batch is refused (`farAlone`), since the batch's response would
 wait on the host's answers. -/
-def forward (s : State) (ctx : Option (Option Id)) (key : Id) (w : Watch) (far : Far)
-    (messages : List Session.Wire.Msg) : State × List Effect × Slot :=
+def forward (s : State) (ctx : Option (Option Id)) (key : Id) (w : Watch Session.Wire.Decoder)
+    (far : Far) (messages : List Session.Wire.Msg) : State × List Effect × Slot :=
   match ctx with
   | some (some n) =>
     if far.awaiting.length < awaitCap then
@@ -1562,7 +1564,7 @@ state: its states are `State`, and each other field is the function of its name,
 code calls by that name and the `WorldCode` modules through the bundle; exposed, as the peer is, so
 that a `WorldCode` module reads a state the bundle gives as a `State`. -/
 @[expose]
-def impl : Machine where
+def impl : Machine Session.wire where
   State := State
   init := State.init
   phase := State.phase

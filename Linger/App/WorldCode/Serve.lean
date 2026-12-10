@@ -364,7 +364,7 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (history : Bool)
   let mut left : Log Line := {}
   let mut info := ByteArray.empty
   let mut ending : Option Api.Found := none
-  let mut dec : Linger.Session.Wire.Decoder := {}
+  let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
   repeat
     let _ ← poll #[fd] #[POLLIN] (-1)
     let chunk ←
@@ -383,7 +383,7 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (history : Bool)
         return .over .refused
     let (next, messages) := Linger.Session.wire.feed dec bytes.toList
     dec := next
-    if dec.errored then
+    if Linger.Session.wire.failed dec then
       return .over .refused
     for message in messages do
       match message with
@@ -541,7 +541,7 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
         (modify fun s => { s with attached := s.attached.filter (·.1 != id) ++ [(id, fd)] })
     Linger.Session.Shell.Client.sendMsg fd (.attach mode 0 0)
     onAttached
-    let mut dec : Linger.Session.Wire.Decoder := {}
+    let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
     -- whether the daemon sent anything: one that closes first never let the attach in
     let mut heard := false
     repeat
@@ -573,7 +573,7 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
       wake.notifyAll
       let (next, messages) := Linger.Session.wire.feed dec bytes.toList
       dec := next
-      if dec.errored then
+      if Linger.Session.wire.failed dec then
         return .lost "invalid response from daemon"
       if let some outcome := endingIn messages then
         return outcome

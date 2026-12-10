@@ -422,15 +422,6 @@ inductive Msg where
   | unknown (tag : UInt8) (payload : List UInt8)
   deriving Repr, DecidableEq, Inhabited
 
-/-- Decoder state. Both ends drop a connection whose decoder errored, rather than buffer
-its input without bound. -/
-structure Decoder where
-  /-- Bytes of the incomplete frame; decoding keeps them within `4 + maxPayload`. -/
-  buf : List UInt8 := []
-  /-- An oversize frame arrived. The flag never clears, and no later chunk is decoded. -/
-  errored : Bool := false
-  deriving Repr, DecidableEq, Inhabited
-
 /-- A message the encoder may send: its bytes fit one frame's payload, and an `unknown` message
 carries a tag this version leaves unassigned, 3, the attach of levels 1 and 2, 11 to 13, the
 label requests of versions before the session record had fields of its own, 21, the description
@@ -462,8 +453,8 @@ def Msg.blind : Msg → Msg
 runtime's read loop feeds one chunk each poll round: the state after the last chunk, and every
 message read, in order. -/
 @[expose]
-def feedAll (feed : Decoder → List UInt8 → Decoder × List Msg) (d : Decoder) :
-    List (List UInt8) → Decoder × List Msg
+def feedAll {D : Type} (feed : D → List UInt8 → D × List Msg) (d : D) :
+    List (List UInt8) → D × List Msg
   | [] => (d, [])
   | c :: cs =>
     let r := feed d c
@@ -494,16 +485,24 @@ def shown : List Msg → List UInt8
   | m :: rest => if m.ends then [] else shown rest
 
 /-- **A codec**: how linger frames each message a client and its daemon exchange (`encode`) and
-reads messages back from the bytes a connection brings, one chunk after another (`feed`), how the
-bytes a person types travel to a session's program (`inputFrames`), which protocol levels an
+reads messages back from the bytes a connection brings, with a decoder (`D`) that starts as one
+that read nothing (`start`), reads one chunk after another (`feed`) and may fail (`failed`), how
+the bytes a person types travel to a session's program (`inputFrames`), which protocol levels an
 attach admits (`admits`), and how the fields of a daemon's `info` answer read under this
 version's names (`named`). -/
 structure Codec where
   /-- The bytes of one message's frame. -/
   encode : Msg → List UInt8
+  /-- What a decoder holds of the frames a connection's bytes brought. -/
+  D : Type
+  /-- The decoder of a connection that brought nothing. -/
+  start : D
+  /-- Whether a decoder failed, its connection's framing broken: both ends drop a connection whose
+  decoder failed, rather than hold its bytes without bound. -/
+  failed : D → Bool
   /-- Read one chunk with a decoder: the decoder after it, and the messages the chunk completed,
   in order. -/
-  feed : Decoder → List UInt8 → Decoder × List Msg
+  feed : D → List UInt8 → D × List Msg
   /-- The `input` messages that carry typed bytes to a session's program, in order. -/
   inputFrames : List UInt8 → List Msg
   /-- Whether an attach goes to a daemon whose `info` answer reports the protocol level `level`,
@@ -2382,7 +2381,8 @@ steps, and the fields its `info` answer lists (`infoFields`); how a state's hand
 checkpoint is written (`save`) and read (`load`), given the terminal's operations and the states its
 decoder's door admits (`decodable`), and how a name's end record is written and read, where
 `afterSave` is what a reader finds once linger saved one. Messages that fit their frames read back
-exactly, however the stream is cut into chunks; typed bytes go as `input` messages that fit,
+exactly, however the stream is cut into chunks, from a decoder that read nothing (`start`), which
+has not failed (`failed`), and leave it as it started; typed bytes go as `input` messages that fit,
 carrying them exactly and in order; an attach admits exactly this version's protocol; an older
 daemon's fields read under this version's names, its `protocol` as `wire` and every other field as
 it was; at every state a daemon runs, its `info` answer lists the wire's protocol and a handoff it
@@ -2405,7 +2405,8 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
       (∀ m ∈ ms, m.Fits) →
         ∀ (chunks : List (List UInt8)),
           chunks.flatten = ms.flatMap codec.encode →
-            Wire.feedAll codec.feed {} chunks = ({ buf := [], errored := false }, ms)) ∧
+            Wire.feedAll codec.feed codec.start chunks = (codec.start, ms) ∧
+              codec.failed codec.start = false) ∧
     (∀ (bytes : List UInt8),
       ∃ chunks : List (List UInt8),
         codec.inputFrames bytes = chunks.map Wire.Msg.input ∧

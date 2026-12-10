@@ -1,7 +1,7 @@
 module
 
 import Os.WorldCode
-import Linger.Session.CoreCode.Wire
+public import Linger.Session.CoreCode.Wire -- shake: keep (the compiler unfolds `wire.D` publicly)
 public import Linger.Session.CoreSpec
 public import Terminal.CoreCode.Vt
 import Linger.Os.CoreCode.Env
@@ -106,7 +106,7 @@ hang the untimed drain forever, so the deadline has to be owned here. Output pay
 that keeps arriving never trips it. -/
 private def drainReplies (fd : UInt32) (untilDone : Bool) (sink : ByteArray → IO Unit)
     (silenceMs : Int32 := -1) : IO Drained := do
-  let mut dec : Decoder := {}
+  let mut dec : Decoder := Linger.Session.wire.start
   repeat
     let revs ← poll #[fd] #[POLLIN] silenceMs
     if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) == 0 then
@@ -127,7 +127,7 @@ private def drainReplies (fd : UInt32) (untilDone : Bool) (sink : ByteArray → 
         continue
       let (dec', msgs) := Linger.Session.wire.feed dec bs.toList
       dec := dec'
-      if dec.errored then
+      if Linger.Session.wire.failed dec then
         return .lost "invalid response from daemon"
       for m in msgs do
         match m with
@@ -307,7 +307,7 @@ private def converse (name : String) (fd : UInt32)
         sendMsg fd (.attach mode cols rows)
         let saved ← termRaw stdinFd
         let mut lastSize := (cols, rows)
-        let mut dec : Decoder := {}
+        let mut dec : Decoder := Linger.Session.wire.start
         let mut result : Outcome := .detached
         let mut leaving := false
         let mut nextSummary : Nat := 0
@@ -367,7 +367,7 @@ private def converse (name : String) (fd : UInt32)
                   heard := true
                   let (dec', msgs) := Linger.Session.wire.feed dec bs.toList
                   dec := dec'
-                  if dec.errored then
+                  if Linger.Session.wire.failed dec then
                     result := .lost "invalid response from daemon"
                     leaving := true
                   else if !leaving then

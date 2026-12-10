@@ -671,6 +671,17 @@ that a statement over `wire` reads, once simplified, as one over the parts. -/
 @[simp]
 theorem wire_encode : wire.encode = Wire.encode := rfl
 
+/-- linger's codec decodes with a `Wire.Decoder`. -/
+theorem wire_D : wire.D = Wire.Decoder := rfl
+
+/-- linger's codec starts a connection's decoder empty. -/
+@[simp]
+theorem wire_start : wire.start = ({} : Wire.Decoder) := rfl
+
+/-- linger's codec's decoder fails as it errs. -/
+@[simp]
+theorem wire_failed : wire.failed = Wire.Decoder.errored := rfl
+
 /-- linger's codec reads a chunk as `Wire.Decoder.feed` does. -/
 @[simp]
 theorem wire_feed : wire.feed = Wire.Decoder.feed := rfl
@@ -871,8 +882,8 @@ theorem Framer.run_stream (id : Nat) (ops : List (Option (List UInt8))) :
   have h := Framer.run_pending id {} ops
   have hf :
     Wire.feedAll wire.feed ({} : Wire.Decoder) (ops.filterMap (·)) =
-      wire.feed {} (ops.filterMap (·)).flatten := by
-    rw [wire_feed, Wire.feedAll_feed, Wire.Decoder.feedAll_flatten _ _ (by simp)]
+      wire.feed {} (ops.filterMap (·)).flatten :=
+    (Wire.feedAll_feed _ _).trans (Wire.Decoder.feedAll_flatten _ _ (by simp))
   rw [hf] at h
   simp only [List.map_nil, List.nil_append, Bool.not_false, Bool.and_true] at h
   exact h

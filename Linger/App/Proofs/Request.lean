@@ -28,7 +28,8 @@ public section
 namespace Linger.App.Serve
 
 open ExactJSON (Value FromValue)
-variable {J : Json} {C : Cli} {M : Machine} {R : RemoteClient} {T : Linger.Target.Targets}
+variable {W : Session.Wire.Codec} {J : Json} {C : Cli} {M : Machine W} {R : RemoteClient}
+  {T : Linger.Target.Targets}
 
 /-- **`serve_renders_api`, which `one_request` replaced**: of any parts that name one request, a
 call reads as the request its words parse as, with its input, exactly when it carries that input,

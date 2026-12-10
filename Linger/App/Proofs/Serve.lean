@@ -529,7 +529,7 @@ theorem clientName_leanvim : ClientName "leanvim" := (cleanName_iff _).mp (by de
 /-! ## Watches held -/
 
 /-- A watch set or dropped, or one more asked for, leaves the rest of a connection as it was. -/
-theorem setWatch_eq (s : State) (id : Id) (w : Watch) :
+theorem setWatch_eq (s : State) (id : Id) (w : Watch Session.Wire.Decoder) :
     ∃ ws, s.setWatch id w = { s with watches := ws } := ⟨_, rfl⟩
 
 /-- A watch dropped, with its mark, leaves the rest of a connection as it was. -/
@@ -591,7 +591,7 @@ theorem lookup_drop {β : Type} (id : Id) :
 
 /-- What a connection holds for a watch once one is set: the watch, where it held one, and for
 every other id what it held. -/
-theorem setWatch_watching (s : State) (id : Id) (w : Watch) (key : Id) :
+theorem setWatch_watching (s : State) (id : Id) (w : Watch Session.Wire.Decoder) (key : Id) :
     (s.setWatch id w).watching key =
       if key = id then (s.watching key).map fun _ => w else s.watching key :=
   lookup_set id w s.watches key
@@ -1036,7 +1036,7 @@ def Relays (s : State) (id : Id) : Prop :=
     ∃ version told latest far, s.watching id = some (.table false version told latest far)
 
 /-- A watch that converses writable is one the connection relays to. -/
-theorem Relays.of {s : State} {id : Id} {w : Watch} (held : s.watching id = some w)
+theorem Relays.of {s : State} {id : Id} {w : Watch Session.Wire.Decoder} (held : s.watching id = some w)
     (writable : w.converses = some false) : Relays s id := by
   cases w <;> simp only [Watch.converses, reduceCtorEq, Option.some.injEq] at writable
   · subst writable
@@ -1087,7 +1087,7 @@ theorem Later.right (a : List Effect) {b : List Effect} (h : Later b) : Later (a
   · exact .inr ⟨key, asker, messages, List.mem_append_right _ held⟩
 
 /-- A watch that takes another bridge is the watch it was in every other field. -/
-theorem withFar_table {w : Watch} {far : Far} {r : Bool} {v : Nat} {t : Option Table.Grid}
+theorem withFar_table {w : Watch Session.Wire.Decoder} {far : Far} {r : Bool} {v : Nat} {t : Option Table.Grid}
     {l : Table.Grid} {g : Option Far} (h : w.withFar far = .table r v t l g) :
     ∃ was, w = .table r v t l was := by
   cases w with
@@ -1100,14 +1100,14 @@ theorem withFar_table {w : Watch} {far : Far} {r : Bool} {v : Nat} {t : Option T
   | _ => simp [Watch.withFar] at h
 
 /-- A watch that takes another bridge converses as it did. -/
-theorem withFar_converses (w : Watch) (far : Far) : (w.withFar far).converses = w.converses := by
+theorem withFar_converses (w : Watch Session.Wire.Decoder) (far : Far) : (w.withFar far).converses = w.converses := by
   cases w with
   | stream r d p g => cases g <;> rfl
   | table r v t l g => cases g <;> rfl
   | _ => rfl
 
 /-- A connection relays to what it relayed to before a watch it holds takes another bridge. -/
-theorem Relays.withFar {s : State} {key k : Id} {w : Watch} {far : Far}
+theorem Relays.withFar {s : State} {key k : Id} {w : Watch Session.Wire.Decoder} {far : Far}
     (held : s.watching key = some w) (h : Relays (s.setWatch key (w.withFar far)) k) :
     Relays s k := by
   by_cases same : k = key
@@ -1224,7 +1224,7 @@ theorem Tables.drop {s s' : State} {key : Id} (same : s'.watches = s.watches)
       exact ⟨marked, by simpa using other⟩
 
 /-- One more watch asked for, which is no table, keeps the connection's tables. -/
-theorem Tables.asked {s : State} {key : Id} {w : Watch}
+theorem Tables.asked {s : State} {key : Id} {w : Watch Session.Wire.Decoder}
     (other : ∀ r v t l g, w ≠ .table r v t l g) :
     Tables s { s with watches := s.watches ++ [(key, w)] } := by
   refine
@@ -1252,7 +1252,7 @@ theorem Tables.asked {s : State} {key : Id} {w : Watch}
       · simp at held
 
 /-- A watch the connection holds that takes another bridge keeps the connection's tables. -/
-theorem Tables.withFar {s : State} {key : Id} {w : Watch} (far : Far)
+theorem Tables.withFar {s : State} {key : Id} {w : Watch Session.Wire.Decoder} (far : Far)
     (held : s.watching key = some w) : Tables s (s.setWatch key (w.withFar far)) := by
   refine ⟨List.Sublist.refl _, fun id _ h => ?_, fun id r v t l g h => ⟨?_, fun marked => marked⟩⟩
   · rw [setWatch_watching]
@@ -1288,28 +1288,28 @@ theorem asking_near (method : String) (readOnly : Bool) (host : Option String) :
   · split <;> rfl
 
 /-- **A watch's bridge awaits at most `awaitCap` controls**, when it has one. -/
-def Watch.Within (w : Watch) : Prop := ∀ far, w.far? = some far → far.awaiting.length ≤ awaitCap
+def Watch.Within (w : Watch Session.Wire.Decoder) : Prop := ∀ far, w.far? = some far → far.awaiting.length ≤ awaitCap
 
 /-- **Every bridge of a connection awaits at most `awaitCap` controls** (`awaits_bounded`). -/
 def Awaits (s : State) : Prop := ∀ id w, s.watching id = some w → w.Within
 
 /-- A watch with no bridge is within the cap. -/
-theorem Watch.Within.near {w : Watch} (near : w.far? = none) : w.Within := fun _ h => by
+theorem Watch.Within.near {w : Watch Session.Wire.Decoder} (near : w.far? = none) : w.Within := fun _ h => by
   rw [near] at h
   cases h
 
 /-- A watch whose bridge, when it has one, is another's is within the cap when that one is. -/
-theorem Watch.Within.same {w w' : Watch} (within : w.Within) (same : w'.far? = w.far?) :
+theorem Watch.Within.same {w w' : Watch Session.Wire.Decoder} (within : w.Within) (same : w'.far? = w.far?) :
     w'.Within := fun far h => within far (same ▸ h)
 
 /-- A watch whose bridge, when it has one, awaits nothing is within the cap. -/
-theorem Watch.Within.empty {w : Watch} (empty : ∀ far, w.far? = some far → far.awaiting = []) :
+theorem Watch.Within.empty {w : Watch Session.Wire.Decoder} (empty : ∀ far, w.far? = some far → far.awaiting = []) :
     w.Within := fun far h => by
   rw [empty far h]
   exact Nat.zero_le _
 
 /-- A watch's bridge replaced by one within the cap is within it. -/
-theorem Watch.withFar_within (w : Watch) {next : Far} (bound : next.awaiting.length ≤ awaitCap) :
+theorem Watch.withFar_within (w : Watch Session.Wire.Decoder) {next : Far} (bound : next.awaiting.length ≤ awaitCap) :
     (w.withFar next).Within := by
   intro far h
   cases w with
@@ -1342,7 +1342,7 @@ theorem Awaits.drop {s s' : State} (same : s'.watches = s.watches) (key : Id) (a
   · exact Awaits.of same awaits id w held
 
 /-- A watch set within the cap keeps a connection's bridges within it. -/
-theorem Awaits.set {s : State} {key : Id} {w : Watch} (within : w.Within) (awaits : Awaits s) :
+theorem Awaits.set {s : State} {key : Id} {w : Watch Session.Wire.Decoder} (within : w.Within) (awaits : Awaits s) :
     Awaits (s.setWatch key w) := fun id w' held => by
   rw [setWatch_watching] at held
   split at held
@@ -1352,7 +1352,7 @@ theorem Awaits.set {s : State} {key : Id} {w : Watch} (within : w.Within) (await
   · exact awaits id w' held
 
 /-- A watch added within the cap keeps a connection's bridges within it. -/
-theorem Awaits.asked {s : State} {key : Id} {w : Watch} (within : w.Within) (awaits : Awaits s) :
+theorem Awaits.asked {s : State} {key : Id} {w : Watch Session.Wire.Decoder} (within : w.Within) (awaits : Awaits s) :
     Awaits { s with watches := s.watches ++ [(key, w)] } := fun id w' held => by
   change (s.watches ++ [(key, w)]).lookup id = some w' at held
   rw [lookup_append_one] at held
@@ -1531,7 +1531,7 @@ theorem relayed_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s
 
 /-- A control forwarded over the bridge of a writable attach or table to its host, handled. -/
 theorem forward_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State)
-    (key : Id) (w : Watch) (far : Far) (messages : List Session.Wire.Msg)
+    (key : Id) (w : Watch Session.Wire.Decoder) (far : Far) (messages : List Session.Wire.Msg)
     (ready : ∃ version, s.stage = .ready version) (held : s.watching key = some w)
     (writable : w.converses = some false) :
     Handled ctx limit m s (forward s ctx key w far messages).1

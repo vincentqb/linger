@@ -613,8 +613,9 @@ theorem LooksMarked.kept {s s' : State} (marked : LooksMarked s) (kept : Tables 
 
 /-- A watch set to what is no table, or to a table whose latest grid its subscriber holds, keeps the
 marks every table needs. -/
-theorem LooksMarked.set {s : State} {key : Id} {w : Watch} (marked : LooksMarked s)
-    (synced : ∀ r v t l g, w = .table r v t l g → t = some l) : LooksMarked (s.setWatch key w) := by
+theorem LooksMarked.set {s : State} {key : Id} {w : Watch Session.Wire.Decoder}
+    (marked : LooksMarked s) (synced : ∀ r v t l g, w = .table r v t l g → t = some l) :
+    LooksMarked (s.setWatch key w) := by
   intro id r v t l g held differs
   rw [setWatch_watching] at held
   split at held
@@ -628,8 +629,8 @@ theorem LooksMarked.set {s : State} {key : Id} {w : Watch} (marked : LooksMarked
   · exact marked id r v t l g held differs
 
 /-- A watch set and marked keeps the marks every table needs. -/
-theorem LooksMarked.look {s : State} {key : Id} {w : Watch} (marked : LooksMarked s) :
-    LooksMarked ((s.setWatch key w).look key) := by
+theorem LooksMarked.look {s : State} {key : Id} {w : Watch Session.Wire.Decoder}
+    (marked : LooksMarked s) : LooksMarked ((s.setWatch key w).look key) := by
   intro id r v t l g held differs
   rw [look_watching, setWatch_watching] at held
   change id ∈ s.looked.insert key
@@ -822,7 +823,7 @@ theorem LooksHeld.kept {s s' : State} (held : LooksHeld s) (kept : Tables s s') 
   ⟨kept.1.nodup held.1, fun id marked => kept.2.1 id marked (held.2 id (kept.1.subset marked))⟩
 
 /-- A watch set keeps every mark of a watch held. -/
-theorem LooksHeld.set {s : State} {key : Id} {w : Watch} (held : LooksHeld s) :
+theorem LooksHeld.set {s : State} {key : Id} {w : Watch Session.Wire.Decoder} (held : LooksHeld s) :
     LooksHeld (s.setWatch key w) := by
   refine ⟨held.1, fun id marked => ?_⟩
   rw [setWatch_watching]
@@ -857,8 +858,8 @@ theorem LooksHeld.drop {s : State} {key : Id} (held : LooksHeld s) : LooksHeld (
   held.kept (Tables.drop rfl rfl)
 
 /-- A watch set where the connection holds one is held. -/
-theorem setWatch_holds {s : State} {key : Id} {w w' : Watch} (at_ : s.watching key = some w') :
-    ((s.setWatch key w).watching key).isSome := by
+theorem setWatch_holds {s : State} {key : Id} {w w' : Watch Session.Wire.Decoder}
+    (at_ : s.watching key = some w') : ((s.setWatch key w).watching key).isSome := by
   rw [setWatch_watching, ite_eq_left rfl, at_]
   rfl
 
@@ -1155,8 +1156,9 @@ theorem converse_local (s : State) (ctx : Option (Option Id)) (key : Id)
 /-- **A conversation's control of an attach or a table that converses writable over a bridge to a
 host**: forwarded as `forward` forwards it. -/
 theorem converse_far (s : State) (ctx : Option (Option Id)) (key : Id)
-    (messages : List Session.Wire.Msg) (w : Watch) (far : Far) (held : s.watching key = some w)
-    (writable : w.converses = some false) (bridged : w.far? = some far) :
+    (messages : List Session.Wire.Msg) (w : Watch Session.Wire.Decoder) (far : Far)
+    (held : s.watching key = some w) (writable : w.converses = some false)
+    (bridged : w.far? = some far) :
     converse s ctx key false (.ok messages) = forward s ctx key w far messages := by
   unfold converse
   rw [held]
@@ -1375,7 +1377,7 @@ theorem step_sizing_streams (s : State) (version : String) (ready : s.phase = .r
 
 /-- **A control forwarded over a bridge, as a line's request alone**, whose step answers it as
 `forward` answers it and otherwise writes what `forward` writes, does what `Forwards` says. -/
-theorem forward_forwards (s : State) (n key : Id) (w : Watch) (far : Far)
+theorem forward_forwards (s : State) (n key : Id) (w : Watch Session.Wire.Decoder) (far : Far)
     (messages : List Session.Wire.Msg) (after : State × List Effect)
     (held : s.watching key = some w)
     (answered :
@@ -1410,7 +1412,8 @@ theorem forward_forwards (s : State) (n key : Id) (w : Watch) (far : Far)
 parting answers every control its bridge awaits that its host gave no answer, its bridge awaiting
 nothing more. -/
 theorem parted_converses (s : State) (version : String) (ready : s.phase = .ready version)
-    (key : Id) (w : Watch) (held : s.watching key = some w) (converses : w.converses ≠ none) :
+    (key : Id) (w : Watch Session.Wire.Decoder) (held : s.watching key = some w)
+    (converses : w.converses ≠ none) :
     (step s (.parted key none)).2 = Far.settle w.far? ∧
       ((step s (.parted key none)).1.watching key).bind Watch.converses = some true ∧
       ((step s (.parted key none)).1.watching key).bind Watch.far? = Far.drained w.far? := by
@@ -1427,7 +1430,7 @@ theorem parted_converses (s : State) (version : String) (ready : s.phase = .read
 
 /-- **A host's answer of a watch with a bridge** is taken as `Far.hear` takes it. -/
 theorem replied_far (s : State) (version : String) (ready : s.phase = .ready version) (key : Id)
-    (answer : Except ExactJSON.RPC.Error Value) (w : Watch) (far : Far)
+    (answer : Except ExactJSON.RPC.Error Value) (w : Watch Session.Wire.Decoder) (far : Far)
     (held : s.watching key = some w) (bridged : w.far? = some far) :
     (step s (.replied key answer)).2 = (Far.hear (result .done {}) far answer).2 ∧
       (step s (.replied key answer)).1.watching key =
@@ -1451,8 +1454,9 @@ theorem replied_near (s : State) (key : Id) (answer : Except ExactJSON.RPC.Error
 /-- An attach's or a table's request, performed, opens a watch under no id held yet only of the
 session on the host it names. -/
 theorem performs_host (s : State) (ctx : Option (Option Id)) (limit : Nat) (method : String)
-    (req : Api.Request) (bytes : List UInt8) (host : Option String) (n : Id) (w : Watch)
-    (fresh : s.watching n = none) (watched : method = "session/attach" ∨ method = "session/table")
+    (req : Api.Request) (bytes : List UInt8) (host : Option String) (n : Id)
+    (w : Watch Session.Wire.Decoder) (fresh : s.watching n = none)
+    (watched : method = "session/attach" ∨ method = "session/table")
     (opened : (performs s ctx limit method req bytes host).1.watching n = some w) :
     w.host? = host := by
   unfold performs at opened
@@ -1483,7 +1487,7 @@ theorem performs_host (s : State) (ctx : Option (Option Id)) (limit : Nat) (meth
 /-- **`session/table` opens a table of the session its target names**, on the host after its first
 `@` or on this one. -/
 theorem table_host (s : State) (version : String) (ready : s.phase = .ready version) (n : Id)
-    (tabling : Tabling) (w : Watch) (fresh : s.watching n = none)
+    (tabling : Tabling) (w : Watch Session.Wire.Decoder) (fresh : s.watching n = none)
     (opened :
       (step s (.received (.ok (request n "session/table" tabling.json)))).1.watching n = some w) :
     w.host? = targetHost tabling.name := by
@@ -1508,7 +1512,7 @@ theorem table_host (s : State) (version : String) (ready : s.phase = .ready vers
 /-- **`session/attach` opens an attach of the session its target names**, on the host after its
 first `@` or on this one. -/
 theorem attach_host (s : State) (version : String) (ready : s.phase = .ready version) (n : Id)
-    (attaching : Attaching) (w : Watch) (fresh : s.watching n = none)
+    (attaching : Attaching) (w : Watch Session.Wire.Decoder) (fresh : s.watching n = none)
     (opened :
       (step s (.received (.ok (request n "session/attach" attaching.json)))).1.watching n =
         some w) :
@@ -1643,9 +1647,9 @@ theorem controls_reach_rejects_typesAlways (s : State)
 as `hasty` does, at any state that holds a writable attach or table over a bridge that awaits fewer
 than `awaitCap` controls: its size is answered and never forwarded. -/
 theorem controls_reach_rejects_hasty (r : Api.Found → Shows → Value) (s : State) (key : Id)
-    (w : Watch) (far : Far) (held : s.watching key = some w) (writable : w.converses = some false)
-    (bridged : w.far? = some far) (room : far.awaiting.length < awaitCap) :
-    ¬ControlsReach State.watching (hasty r step) r s := by
+    (w : Watch Session.Wire.Decoder) (far : Far) (held : s.watching key = some w)
+    (writable : w.converses = some false) (bridged : w.far? = some far)
+    (room : far.awaiting.length < awaitCap) : ¬ControlsReach State.watching (hasty r step) r s := by
   intro h
   have forwards :=
     ((h key (.integer 3) "" [] 1 1 (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.1
@@ -1666,8 +1670,8 @@ theorem controls_reach_rejects_hasty (r : Api.Found → Shows → Value) (s : St
 holds an attach or a table whose bridge awaits one control that became one request: an error the
 host answers is taken for `done`. -/
 theorem controls_reach_rejects_agreeable (r : Api.Found → Shows → Value) (s : State) (key : Id)
-    (w : Watch) (far : Far) (held : s.watching key = some w) (bridged : w.far? = some far)
-    (one : far.awaiting = [{ asker := .integer 3, owed := 1 }]) :
+    (w : Watch Session.Wire.Decoder) (far : Far) (held : s.watching key = some w)
+    (bridged : w.far? = some far) (one : far.awaiting = [{ asker := .integer 3, owed := 1 }]) :
     ¬ControlsReach State.watching (agreeable r step) r s := by
   intro h
   have done :=

@@ -24,7 +24,8 @@ public section
 namespace Linger.App.Serve
 
 open ExactJSON (Value FromValue)
-variable {J : Json} {valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value} {M : Machine}
+variable {W : Session.Wire.Codec} {J : Json}
+  {valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value} {M : Machine W}
   {versionNumber : String} {C : Cli}
 
 /-- **`methods_read`, which `serve_is_jsonrpc` replaced**: of any connection that speaks JSON-RPC,
