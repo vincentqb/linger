@@ -18,7 +18,7 @@ Every binding of `Os.WorldSpec`, in namespace `Os.Boundary`, is private, and eac
 under its own name, so this module is the program's only route to `packages/os/c/shim.c`. The
 wrappers check what the C side cannot represent and state the binding's contract. A few operations
 are thin wrappers over Lean core's own primitives rather than our shim — `getpid`, `chmod`,
-`monotonicMs`, `realtimeS`, `stdinIsTty`, `gethostname`, `linkNew`, `environNames` and `getuid` —
+`monotonicMs`, `realtimeS`, `stdinIsTty`, `gethostname`, `linkNew`, `environment` and `getuid` —
 so the shim is smaller for them. A process's words and directory are read from Linux's `/proc` in
 Lean (`cmdlineOf`, and `dirOf` through `readLink`); on a host without it, the command line asks a
 tool for a process's directory (`Tool.run`, `getcwdOf`), and a daemon, which runs no tool, tells
@@ -436,22 +436,27 @@ def createFile (mode : UInt32) (path : String) (bytes : ByteArray) : IO Bool := 
     let _ ← fsyncPath (if dir.isEmpty then "." else dir) (directory := true)
   return linked
 
-/-- What `spawnDetached`'s `/bin/sh` runs, its words after it the log and a umask that leaves no
-permission the log's mode does not give, then the program and the program's words. It exits 127,
+/-- What `spawnDetached`'s `/bin/sh` runs, its words after it the log, a umask that leaves no
+permission the log's mode does not give and what the program holds on descriptor 3, `0` for the
+shell's input and `-` for nothing, then the program and the program's words. It exits 127,
 starting nothing, unless the program is an executable file, at its path or, for a name without a
 slash, one `command -v` finds; else it ignores SIGHUP, closes descriptors 3 to 9, those a POSIX
-shell can name, starts the program as an `&` job by `exec`, which runs a file and never a builtin
-or a function, its input `/dev/null` and its output and errors appended to the log, and writes the
-job's pid. The job opens the log under that umask, so that a log removed since `readyLog` made it
-is made again with no permission its mode does not give, and then takes back the shell's own umask
-before it execs. It first unsets any function the environment gave it by the name of a regular
-builtin it runs. -/
+shell can name, and starts the program as an `&` job by `exec`, which runs a file and never a
+builtin or a function, its input `/dev/null` and its output and errors appended to the log, in a
+group whose redirection puts on descriptor 3 what the third word says, and writes the job's pid. A
+shell gives an `&` job `/dev/null` for input before any redirection of its own, so the shell's
+input reaches the job only on another descriptor, and a group's redirection, unlike one `exec`
+makes alone, stays open in every command the group runs, as POSIX says. The job opens the log under
+that umask, so that a log removed since `readyLog` made it is made again with no permission its
+mode does not give, and then takes back the shell's own umask before it execs. It first unsets any
+function the environment gave it by the name of a regular builtin it runs. -/
 private def detachScript : String :=
-  "log=$1 mask=$2; shift 2; unset -f command echo test umask; case $1 in " ++
+  "log=$1 mask=$2 hand=$3; shift 3; unset -f command echo test umask; case $1 in " ++
     "*/*) test -f \"$1\" && test -x \"$1\" ;; *) command -v \"$1\" >/dev/null 2>&1 ;; " ++
     "esac || exit 127; trap '' HUP; exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; " ++
     "own=$(umask); umask \"$mask\"; " ++
-    "{ umask \"$own\"; exec \"$@\"; } </dev/null >>\"$log\" 2>&1 & echo \"$!\""
+    "{ { umask \"$own\"; exec \"$@\"; } </dev/null >>\"$log\" 2>&1 & } 3<&\"$hand\"; " ++
+    "echo \"$!\""
 
 /-- `act`, with each of descriptors 0, 1 and 2 that this process has closed taken meanwhile by an
 end of a socket pair, which closes on exec: Lean's runtime makes a spawn's pipes in this process
@@ -500,12 +505,20 @@ again with no permission that mode does not give should it be removed before the
 or to `/dev/null` when `logPath` is empty; its umask is this process's. It starts with SIGHUP
 ignored, and SIGINT and SIGQUIT, as an `&` job of a shell without job control is, besides what this
 process ignores, SIGPIPE among them, which Lean's runtime ignores, and it blocks what the calling
-thread blocks; it holds no descriptor from 3 to 9, and those from 10 up that this process holds open
-across exec, which only a process that started this one leaves, since linger and Lean's runtime open
-each of theirs close-on-exec (a fresh daemon closes them, `closeInherited`). Its environment is this
-process's as the shell's `exec` passes it on, which a shell may change: bash 4.2, for one, adds
-`SHLVL=0` where it has no `SHLVL`, sets `PWD` to the directory it runs in where `PWD` names another
-or none, drops `OLDPWD` and resets an exported `IFS`.
+thread blocks; it holds no descriptor from 3 to 9 but what it is handed, and those from 10 up that
+this process holds open across exec, which only a process that started this one leaves, since linger
+and Lean's runtime open each of theirs close-on-exec (a fresh daemon closes them, `closeInherited`).
+Its environment is this process's as the shell's `exec` passes it on, which a shell may change: bash
+4.2, for one, adds `SHLVL=0` where it has no `SHLVL`, sets `PWD` to the directory it runs in where
+`PWD` names another or none, drops `OLDPWD` and resets an exported `IFS`; a program that must read
+this process's own is handed it.
+
+With `handed`, the program holds on descriptor 3 the reading end of a pipe, the shell's input, to
+which this process writes `handed`, on a thread of its own, and then closes it, so that a program
+that reads it to its end (`takeHanded`) reads exactly `handed`, however long, and neither this
+process nor the shell waits for it to: a program that ends first leaves it unread, and one that
+holds it open unread, as a stopped one does, holds up that thread, and this process's end, which
+waits for its threads, only once `handed` outgrows what the pipe holds.
 
 Returns the program's pid once the shell that started it has ended, which may be before the program
 is exec'd. A program that is no executable file throws, its shell's 127, and starts nothing, as
@@ -513,8 +526,8 @@ does one whose name begins with `-`, which a shell reads as an option; a shell t
 another status but 0, or writes no pid, throws with what it wrote on its errors, which a shell
 that writes a pid may also have written to, as bash warns of a locale it lacks; an exec that fails
 after the shell looked reaches the log alone. -/
-def spawnDetached (logMode : UInt32) (prog : String) (args : Array String) (logPath : String) :
-    IO UInt32 := do
+def spawnDetached (logMode : UInt32) (prog : String) (args : Array String) (logPath : String)
+    (handed : Option ByteArray := none) : IO UInt32 := do
   checkCommand "spawnDetached" prog args
   checkCString "spawnDetached log path" logPath
   if prog.startsWith "-" then
@@ -526,8 +539,21 @@ def spawnDetached (logMode : UInt32) (prog : String) (args : Array String) (logP
   let child ←
     holdingStdio <|
         IO.Process.spawn
-          { cmd := "/bin/sh", args := #["-c", detachScript, "sh", log, mask, prog] ++ args,
-            stdout := .piped, stderr := .piped, setsid := true }
+          { cmd := "/bin/sh",
+            args :=
+              #["-c", detachScript, "sh", log, mask, if handed.isSome then "0" else "-", prog] ++
+                args,
+            stdin := .piped, stdout := .piped, stderr := .piped, setsid := true }
+  -- the write holds the pipe's one writing end, which closes once it has written all it hands, and
+  -- here at once when it hands nothing
+  let (input, child) ← child.takeStdin
+  if let some bytes := handed then
+    discard <|
+        IO.asTask
+          (do
+            input.write bytes
+            input.flush)
+          Task.Priority.dedicated
   let errors ← IO.asTask child.stderr.readBinToEnd Task.Priority.dedicated
   let out ← child.stdout.readBinToEnd
   let status ← child.wait
@@ -539,6 +565,32 @@ def spawnDetached (logMode : UInt32) (prog : String) (args : Array String) (logP
     let said := (String.fromUTF8? errors).getD s!"{errors.size} bytes, not UTF-8"
     throw (IO.userError s!"spawnDetached: /bin/sh exited {status}: {said.trimAscii.toString}")
   return pid.toUInt32
+
+/-- What the process that started this one handed it on descriptor 3 (`spawnDetached`'s
+`handed`), which a caller reads only when told it was handed something, as a word of its command
+line can tell it: a program started otherwise may find there a descriptor its runtime opened, as
+Lean's runtime opens one where 3 is free. The read runs to the end, at most `cap` bytes, and then
+closes descriptor 3; more than `cap` bytes throws, with descriptor 3 closed too, and a read that
+fails throws and leaves it open, since it may be none this process was handed. A descriptor 3
+that another process holds open without ever closing holds the read up, as a pipe does whose
+writer neither writes nor ends. -/
+def takeHanded (cap : Nat) : IO ByteArray := do
+  let mut got := ByteArray.empty
+  repeat
+    match ← read 3 65536 with
+    | none =>
+      close 3
+      return got
+    | some bytes =>
+      if bytes.isEmpty then
+        -- a descriptor left nonblocking: wait until it holds more or ends
+        let _ ← poll #[3] #[POLLIN] (-1)
+      else
+        got := got ++ bytes
+        if got.size > cap then
+          close 3
+          throw (IO.userError s!"takeHanded: descriptor 3 holds more than {cap} bytes")
+  return got
 
 /-- POSIX reads `0` as "every process in my group" and a negative `pid_t` as a
 process group, so the process bindings take a proof that the pid is neither, which this check
@@ -632,9 +684,10 @@ def signalGroup (pgid sig : UInt32) : IO Bool := do
   else
     throw (IO.userError s!"signalGroup: {pgid} is not a process group linger may signal")
 
-/-- The names of this process's environment, in its order, as Lean's runtime lists it; an entry
-without `=`, which names no variable, has none. -/
-def environNames : IO (Array String) := return (← Std.Internal.UV.System.osEnviron).map (·.1)
+/-- This process's environment, each variable's name and value, in its order, as Lean's runtime
+lists it: an entry without `=`, or with nothing before it, names no variable and has none. -/
+def environment : IO (Array (String × String)) :=
+  return (← Std.Internal.UV.System.osEnviron).filter (!·.1.isEmpty)
 
 /-- Send `sig` to every process whose session id is `sid`, other than `sid` itself, and return
 how many it reached; signal 0 only counts them. The caller keeps the session's leader, its
@@ -1264,7 +1317,10 @@ continued (`stopSelf`), so that a shell's `bg` stops it again and its `fg` lets 
 signal would not stop it (`ttouStops`), it returns, and what then happens is the kernel's, as for
 tcsetattr: a setting goes through when SIGTTOU is ignored or blocked, which a child inherits, and
 fails with EIO in an orphaned group, which no shell can continue. On a host without `/proc`, which
-tells no mask, it stops at most once. -/
+tells no mask, it stops at most once, and stops its whole group even when it ignores or blocks
+SIGTTOU, where the kernel would stop none of the group's other members: sent to this process
+alone, the signal would stop it, when it neither ignores nor blocks it, and leave the rest of a
+background pipeline running, a job that bash's and zsh's `fg` wait on without continuing it. -/
 private def holdForeground (fd : UInt32) : IO Unit := do
   let me ← getpid
   let mut stopped := false

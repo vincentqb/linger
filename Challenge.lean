@@ -1326,6 +1326,10 @@ theorem runs_what_was_asked_rejects_passing :
     ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.unsetsNone Session.process) := by sorry
 
 @[kills runs_what_was_asked]
+theorem runs_what_was_asked_rejects_own :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.keepsOwn Session.process) := by sorry
+
+@[kills runs_what_was_asked]
 theorem runs_what_was_asked_rejects_inherited :
     ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.inheritsIgnored Session.process) := by
   sorry

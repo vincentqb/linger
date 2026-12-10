@@ -78,6 +78,20 @@ def sendBytes (e : Env) (name : String) (payload : ByteArray) : IO (Option UInt3
       pure child
   waitOrKill sender hangMs
 
+/-- The program of `startChecks`' check of a program that is no shell: the environment it started
+with, each variable as `KEY=VALUE` followed by NUL, to `path`, Linux's `/proc/self/environ` as it
+is, and elsewhere each variable Lean's runtime lists. -/
+def envProbe (path : String) : IO UInt32 := do
+  let bytes ←
+    if ← System.FilePath.pathExists "/proc/self/environ" then
+      IO.FS.readBinFile "/proc/self/environ"
+    else
+      pure <|
+          (← Os.Shell.environment).foldl
+            (fun acc (key, value) => (acc ++ s!"{key}={value}".toUTF8).push 0) ByteArray.empty
+  IO.FS.writeBinFile path bytes
+  return 0
+
 /-- One fake daemon: accept a connection, send an over-cap frame header, close.
 The CLI must report protocol loss rather than a successful request. -/
 def malformedServer (socketPath readyPath : String) : IO UInt32 := do
@@ -284,6 +298,37 @@ private def startChecks (e : Env) : IO Unit := do
         expected.all seen.contains)
       s!"start passes the caller's environment exactly, without linger's own variables and \
         with TERM*, COLORTERM, LINGER_SESSION and the session's own NOTIFY_SOCKET ({seen})"
+  -- a program that is no shell sees the caller's environment and nothing a shell between the
+  -- caller and the daemon changed: of a caller with OLDPWD and IFS and without SHLVL, PWD or `_`,
+  -- which bash, for one, adds, sets, drops or resets
+  let probeFile := s!"{work}/probe.env"
+  let probeCallers := callers ++ [s!"OLDPWD={e.dir}", "IFS=:"]
+  let probed ←
+    IO.Process.output
+        { cmd := "/usr/bin/env",
+          args :=
+            #["-i"] ++ probeCallers.toArray ++
+              #[s!"LINGER_DIR={e.dir}", s!"LINGER_TMUX_CALLS={work}/calls",
+                "NOTIFY_SOCKET=/run/caller.sock"] ++
+              #[e.bin, "start", "st2", (← IO.appPath).toString, "--env-probe", probeFile],
+          cwd := some work }
+  let (probeRc, _, _) ← e.cli #["wait", "st2"]
+  let probeSeen ←
+    try
+      pure (((← IO.FS.readFile probeFile).splitOn "\x00").filter (!·.isEmpty))
+    catch _ =>
+      pure []
+  let probeExpected :=
+    probeCallers ++
+      ["LINGER_SESSION=st2", "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=linger",
+        s!"TERM_PROGRAM_VERSION={Terminal.Mediation.versionNumber}",
+        s!"NOTIFY_SOCKET={e.dir}/st2.notify"]
+  expect
+      (probed.exitCode == 0 && probeRc == 0 && probeSeen.length == probeExpected.length &&
+        probeExpected.all probeSeen.contains)
+      s!"a program that is no shell sees exactly the caller's environment, without linger's own \
+        variables and with the session's, whatever the shell that started its daemon passed on \
+        ({probeSeen})"
   let (liveRc, liveErr) ← startIn e work #[] #["st1", "true"]
   expect (liveRc == 1 && has liveErr "is running" && (← e.info "st1" "pid") == pid)
       "start refuses a name a live session holds, and says so"

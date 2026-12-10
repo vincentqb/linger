@@ -116,11 +116,16 @@ flat_has "$daemon_code" 'for _ in List[.]range Linger[.]Session[.]Notify[.]perRo
   || fail "a notified event comes from outside a round's bounded notification reads"
 # A session runs exactly the program and words it was given (the process's `programOf`, the
 # `runs_what_was_asked` headline), and without a command Env.shellOf's program, which an unset or
-# empty SHELL makes sh (shellOf_absent). Linger.Session.Suites.Agent creates sessions with both.
-flat_has "$daemon_code" 'let [(]prog, args[)] := Linger[.]Session[.]process[.]programOf [(]Linger[.]Os[.]Env[.]shellOf [(]← IO[.]getEnv "SHELL"[)][)] argv' \
+# empty SHELL makes sh (shellOf_absent): the SHELL of the command that began the daemon, which
+# that command handed it, as `serve`'s `handed`, and never the daemon's own.
+# Linger.Session.Suites.Agent creates sessions with both.
+flat_has "$daemon_code" 'let [(]prog, args[)] := Linger[.]Session[.]process[.]programOf [(]Linger[.]Os[.]Env[.]shellOf [(]command[.]lookup "SHELL"[)][)] argv' \
   || fail "a session's program bypasses Session.process.programOf or Env.shellOf"
-# The program reads the session's variables as `Start.environment` sets them, its notification
-# socket's path among them, of the daemon's own environment's names, which it reads once for the start (`start_runs`, over
+# The program reads each variable as the command that began its daemon had it, which that command
+# handed the daemon, whatever the shell that started the daemon changed of the daemon's own
+# environment, which the daemon reads once for the start, as `Start.fromCommand` sets and unsets
+# them, and the session's variables as `Start.environment` sets them over the command's names, its
+# notification socket's path among them (`start_runs`, over
 # the world claim `Spawn.Runs`, which its check and the agent and resume suites test), and starts
 # without what `Start.reset` resets (`start_clean`, over the world claim `Spawn.Clean`, which its
 # check and the agent suite test); a program that cannot start reports `Start.failureStatus`
@@ -129,7 +134,7 @@ flat_has "$daemon_code" 'let [(]prog, args[)] := Linger[.]Session[.]process[.]pr
 # it, a resumed one the fields it saved (`started_by_kept`). The daemon asks the operating system
 # with exactly these, each through the process, `Linger.Session.process`.
 for tie in \
-  'trySpawnPty [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]colCount[)][)] [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]rowCount[)][)] cwd prog args [(][(]Linger[.]Session[.]process[.]environment id notifyPath [(]← environNames[)][.]toList[)][.]toArray[.]map fun [|] [(]key, some value[)] => s!"[{]key[}]=[{]value[}]" [|] [(]key, none[)] => key[)] [(]resetOf Linger[.]Session[.]process[.]reset[)]' \
+  'trySpawnPty [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]colCount[)][)] [(]UInt32[.]ofNat [(]Terminal[.]Vt[.]clampDim vt0[.]rowCount[)][)] cwd prog args [(][(]Linger[.]Session[.]process[.]fromCommand own command [+][+] Linger[.]Session[.]process[.]environment id notifyPath [(]command[.]map [(]·[.]1[)][)][)][.]toArray[.]map fun [|] [(]key, some value[)] => s!"[{]key[}]=[{]value[}]" [|] [(]key, none[)] => key[)] [(]resetOf Linger[.]Session[.]process[.]reset[)]' \
   'private def resetOf [(]reset : Linger[.]Session[.]Spawn[.]Reset[)] : SpawnReset := [{] dispositions := reset[.]dispositions, mask := reset[.]mask, descriptors := reset[.]descriptors [}]' \
   'req[.]tell [(][.]failed [(]Linger[.]Session[.]process[.]failureStatus failure[)] why[.]toUTF8[.]toList[)]' \
   'private def failureOf : SpawnFailure → Linger[.]Session[.]Spawn[.]Failure [|] [.]directory why => [.]directory why [|] [.]notFound why => [.]notFound why [|] [.]notRunnable why => [.]notRunnable why' \
@@ -205,9 +210,9 @@ code_grep '^[[:space:]]+match Os[.]Wait[.]next deadline step [(]← monotonicMs[
   && code_grep '^[[:space:]]+pause 10$' Linger/App/WorldCode/Api.lean >/dev/null \
   || fail "a wait with no deadline sleeps other than where start and resume wait on their daemon"
 # A resume runs in its saved directory, else in a nonempty HOME, else nowhere
-# (resumeDir_absent): the daemon reads HOME for it into Env.resumeDir, and the resume suite
-# runs it with HOME unset and empty.
-flat_has "$daemon_code" 'match Linger[.]Os[.]Env[.]resumeDir [(]← IO[.]getEnv "HOME"[)] dir [(]← System[.]FilePath[.]isDir dir[)] with' \
+# (resumeDir_absent): the daemon reads the HOME of the command that began it, which that command
+# handed it, into Env.resumeDir, and the resume suite runs it with HOME unset and empty.
+flat_has "$daemon_code" 'match Linger[.]Os[.]Env[.]resumeDir [(]command[.]lookup "HOME"[)] dir [(]← System[.]FilePath[.]isDir dir[)] with' \
   || fail "a resume chooses its directory outside Env.resumeDir"
 
 # Descriptor exhaustion must suspend admission without stopping existing work.

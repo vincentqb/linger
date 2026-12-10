@@ -6,8 +6,8 @@ public section
 
 namespace Verify.Runner
 
-/-- The words a linger process serves a session under, after its program and any `__dirs`: its
-daemon's, whatever started it, and the image an upgrade carries it over to. -/
+/-- The words a linger process serves a session under, after its program, any `__handed` and any
+`__dirs`: its daemon's, whatever started it, and the image an upgrade carries it over to. -/
 def daemonVerbs : List String := ["__daemon", "__start", "__resume", "__upgraded"]
 
 /-- Whether a scratch directory's name carries one of `pids`, as each suite names the directories

@@ -86,6 +86,8 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Quiet.pollProbe path ready
   | ["--malformed-server", socketPath, readyPath] =>
     Linger.Session.Suites.Agent.malformedServer socketPath readyPath
+  | ["--env-probe", path] =>
+    Linger.Session.Suites.Agent.envProbe path
   | "--notify" :: lines =>
     Linger.Display.Suites.Status.notifyProbe lines
   | ["--info-server", socketPath, readyPath, mode] =>

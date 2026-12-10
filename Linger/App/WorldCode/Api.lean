@@ -193,15 +193,21 @@ private def say (env : Env) (text : String) : IO Unit := env.say { text }
 /-- Say `text` on a terminal just handed back. -/
 private def sayFresh (env : Env) (text : String) : IO Unit := env.say { text, fresh := true }
 
-/-- Start `name`'s daemon detached, running `Env.exe` as `__daemon id name cwd client cmd...`, in
-this namespace (`Paths.childArgs`), with its output appended to `Paths.logPath`, for the client
-`Env.client`. Returns the daemon's pid once that program has started, without waiting for it to
-listen; `connectUpsert` waits for the socket. -/
+/-- Begin a daemon detached, `Env.exe` with `args` in this namespace (`Paths.childArgs`), with its
+output appended to `log`, and hand it this process's environment, which it reads as its command's
+(`Start.handEnvironment`, `Daemon.handedEnvironment`): `__handed`, its first word, says it was
+handed one. Returns the daemon's pid once that program has started. -/
+private def beginDaemon (env : Env) (log : String) (args : List String) : IO UInt32 := do
+  spawnDetached Linger.Os.Env.fileMode env.exe ("__handed" :: (← Paths.childArgs) ++ args).toArray
+      log (some (Linger.Session.Start.handEnvironment (← environment).toList))
+
+/-- Start `name`'s daemon detached, running `Env.exe` as `__daemon id name cwd client cmd...`, with
+its output appended to `Paths.logPath`, for the client `Env.client` (`beginDaemon`). Returns the
+daemon's pid once that program has started, without waiting for it to listen; `connectUpsert`
+waits for the socket. -/
 private def spawnDaemon (env : Env) (s : Names.Ref) (cwd : String) (cmd : List String) :
     IO UInt32 := do
-  let log ← Paths.logPath s.id
-  spawnDetached Linger.Os.Env.fileMode env.exe
-      ((← Paths.childArgs) ++ ["__daemon", s.id, s.name, cwd, env.client] ++ cmd).toArray log
+  beginDaemon env (← Paths.logPath s.id) (["__daemon", s.id, s.name, cwd, env.client] ++ cmd)
 
 /-- How long `connectUpsert` waits for the socket whether or not the daemon it spawned
 still lives: a concurrent start whose daemon lost the name to another one still loading
@@ -300,15 +306,17 @@ private def daemonRequest (report : String) : IO Daemon.Request := do
   return { take, tell }
 
 /-- The daemon of the session `name`, with ID `id`, its program `cmd` run in `cwd`, as `__daemon`
-runs it for the client `client`. -/
-def serveDaemon (id name cwd client : String) (cmd : List String) : IO Unit := do
+runs it for the client `client`, with the environment its command handed it, `handed`, if any. -/
+def serveDaemon (id name cwd client : String) (cmd : List String)
+    (handed : Option (List (String × String))) : IO Unit := do
   Daemon.serve Session.impl id name cwd cmd (← Resume.saver Session.impl id) (Resume.dropCkpt id)
-      (recoverFor { name, id }) (recordFile id) client
+      (recoverFor { name, id }) (recordFile id) client (handed := handed)
 
-/-- The daemon `start` began for the client `client`. It reports what it did once, and a failure
-before that is reported too: as `running` when a live session took the name first, else as
-linger's own failure. -/
-def serveStart (report id name cwd client : String) (argv : List String) : IO Unit := do
+/-- The daemon `start` began for the client `client`, with the environment its command handed it,
+`handed`, if any. It reports what it did once, and a failure before that is reported too: as
+`running` when a live session took the name first, else as linger's own failure. -/
+def serveStart (report id name cwd client : String) (argv : List String)
+    (handed : Option (List (String × String))) : IO Unit := do
   let req ← daemonRequest report
   let told ← IO.mkRef false
   let tell (r : Linger.Session.Start.Report) : IO Unit := do
@@ -316,7 +324,7 @@ def serveStart (report id name cwd client : String) (argv : List String) : IO Un
     req.tell r
   try
     Daemon.serve Session.impl id name cwd argv (← Resume.saver Session.impl id) (Resume.dropCkpt id)
-        (recoverFor { name, id }) (recordFile id) client (some { req with tell })
+        (recoverFor { name, id }) (recordFile id) client (some { req with tell }) (handed := handed)
   catch err =>
     unless ← told.get do
       match ← Client.connect id with
@@ -372,12 +380,12 @@ private def awaitReport (pid : UInt32) (report : String) : IO Waited := do
       pause 10
   return .silent
 
-/-- Make the ticket of the request at `report`, then begin its daemon, `Env.exe` with `args` in
-this namespace (`Paths.childArgs`); a daemon that could not begin leaves no ticket. -/
+/-- Make the ticket of the request at `report`, then begin its daemon, `Env.exe` with `args`
+(`beginDaemon`); a daemon that could not begin leaves no ticket. -/
 private def beginRequest (env : Env) (report log : String) (args : List String) : IO UInt32 := do
   Os.Shell.writeFile Linger.Os.Env.fileMode (ticketPath report) ByteArray.empty (fresh := true)
   try
-    spawnDetached Linger.Os.Env.fileMode env.exe ((← Paths.childArgs) ++ args).toArray log
+    beginDaemon env log args
   catch err =>
     discard <| takeTicket report
     throw err
@@ -469,9 +477,11 @@ private def cmdStart (env : Env) (s : Names.Ref) (argv : List String) : IO Found
       beginRequest env report log (["__start", report, s.id, s.name, cwd, env.client] ++ argv)
     startStatus env s log (← awaitReport pid report)
 
-/-- The daemon `resume` began for the client `client`: `serveStart`'s, running only a saved
-session's program again, which keeps the fields it saved. -/
-def serveResume (report id name cwd client : String) : IO Unit := do
+/-- The daemon `resume` began for the client `client`, with the environment its command handed it,
+`handed`, if any: `serveStart`'s, running only a saved session's program again, which keeps the
+fields it saved. -/
+def serveResume (report id name cwd client : String) (handed : Option (List (String × String))) :
+    IO Unit := do
   let req ← daemonRequest report
   let told ← IO.mkRef false
   let tell (r : Linger.Session.Start.Report) : IO Unit := do
@@ -480,6 +490,7 @@ def serveResume (report id name cwd client : String) : IO Unit := do
   try
     Daemon.serve Session.impl id name cwd [] (← Resume.saver Session.impl id) (Resume.dropCkpt id)
         (recoverFor { name, id }) (recordFile id) client (some { req with tell }) (resume := true)
+        (handed := handed)
   catch err =>
     unless ← told.get do
       match ← Client.connect id with

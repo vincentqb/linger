@@ -90,7 +90,7 @@ def callsRun : IO (List (String × Bool × Nat)) := do
           answered := (← act i) && answered
         return (label, answered, ((← IO.monoNanosNow) - start) / 1000 / callCount)
       return [← time "getuid" fun _ => return some (← Os.Shell.getuid).toNat == real,
-          ← time "environNames" fun _ => return !(← Os.Shell.environNames).isEmpty,
+          ← time "environment" fun _ => return !(← Os.Shell.environment).isEmpty,
           ←
             time "linkNew" fun i =>
                 Os.Shell.linkNew (dir / "file").toString (dir / s!"link{i}").toString]

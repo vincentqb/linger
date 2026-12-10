@@ -20,21 +20,32 @@ namespace Linger.Session.Start
 
 variable {version : String} {P : Process}
 
+/-- A name that no pair of a list names finds nothing there. -/
+theorem lookup_eq_none_of_not_mem {key : String} {l : List (String × String)}
+    (absent : key ∉ l.map (·.1)) : l.lookup key = none := by
+  induction l with
+  | nil => rfl
+  | cons pair rest ih =>
+    obtain ⟨k, v⟩ := pair
+    simp only [List.map_cons, List.mem_cons, not_or] at absent
+    simp [List.lookup, beq_eq_false_iff_ne.2 absent.1, ih absent.2]
+
 /-- **`start_runs`, which `runs_what_was_asked` replaced**: of any parts that run what was asked, a
-program the operating system starts as linger asks (`Spawn.Runs`) sees the command's words, or
-the shell alone, runs in the directory asked, reads the session's variables as the start sets
-them, none of linger's own, and every other as the command that asked had it. -/
+program the operating system starts as linger asks (`Spawn.Runs`), in a daemon whose environment
+is `own`, for a command whose environment is `command`, sees the command's words, or the shell
+alone, runs in the directory asked, reads the session's variables as the start sets them, none of
+linger's own, and every other as the command had it, whatever `own` holds. -/
 theorem RunsWhatWasAsked.start_runs (h : RunsWhatWasAsked version P)
     (inherited : String → Option String)
     (start :
       String →
         String → Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started)
-    (runs : Spawn.Runs inherited start) (names : List String)
-    (named : ∀ key, (inherited key).isSome → key ∈ names) (id notify dir shell : String)
+    (runs : Spawn.Runs inherited start) (own command : List (String × String))
+    (owned : ∀ key, inherited key = own.lookup key) (id notify dir shell : String)
     (argv : List String) {program : Spawn.Started}
     (ok :
       start dir (P.programOf shell argv).1 (P.programOf shell argv).2
-          (P.environment id notify names) P.reset =
+          (P.fromCommand own command ++ P.environment id notify (command.map (·.1))) P.reset =
         some program) :
     program.argv = argv.headD shell :: argv.drop 1 ∧
       program.dir = dir ∧
@@ -48,11 +59,22 @@ theorem RunsWhatWasAsked.start_runs (h : RunsWhatWasAsked version P)
         key ∉
             ["LINGER_SESSION", "TERM", "COLORTERM", "TERM_PROGRAM", "TERM_PROGRAM_VERSION",
               "NOTIFY_SOCKET"] →
-          program.env key = if lingers key then none else inherited key := by
+          program.env key = if lingers key then none else command.lookup key := by
   obtain ⟨hargv, hdir, henv⟩ := runs _ _ _ _ _ _ ok
   rw [h.1] at hargv
+  -- the session's variables first, then the command's over the daemon's own
+  have reads :
+    ∀ key,
+      program.env key =
+        ((P.environment id notify (command.map (·.1))).reverse.lookup key).getD
+          (command.lookup key) := by
+    intro key
+    rw [henv, List.reverse_append, List.lookup_append, owned]
+    cases (P.environment id notify (command.map (·.1))).reverse.lookup key with
+    | some _ => rfl
+    | none => exact h.2.2.1 own command key
   refine ⟨by simpa using hargv, hdir, ?_, ?_, ?_, ?_, ?_, ?_, fun key hkey => ?_⟩
-  all_goals rw [henv, h.2.1]
+  all_goals rw [reads, h.2.1]
   · simp [envOf]
   · simp [envOf]
   · simp [envOf]
@@ -63,33 +85,29 @@ theorem RunsWhatWasAsked.start_runs (h : RunsWhatWasAsked version P)
     simp only [envOf, hkey.1, hkey.2.1, hkey.2.2.1, hkey.2.2.2.1, hkey.2.2.2.2.1, hkey.2.2.2.2.2,
       ite_false]
     by_cases own : lingers key = true
-    · by_cases listed : key ∈ names
+    · by_cases listed : key ∈ command.map (·.1)
       · simp [listed, own]
-      · have absent : inherited key = none := by
-          cases e : inherited key with
-          | none => rfl
-          | some _ => exact absurd (named key (by simp [e])) listed
-        simp [listed, own, absent]
+      · simp [listed, own, lookup_eq_none_of_not_mem listed]
     · simp [own]
 
 /-- **`start_clean`, which `runs_what_was_asked` replaced**: of any parts that run what was asked,
 a program the operating system starts as clean as linger asks (`Spawn.Clean`) ignores no signal,
-blocks none, and has only its terminal open, on descriptors 0, 1 and 2. -/
+blocks none, and has only its terminal open, on descriptors 0, 1 and 2, whatever variables the
+start sets. -/
 theorem RunsWhatWasAsked.start_clean (h : RunsWhatWasAsked version P)
     (start :
       String →
         String → Array String → List (String × Option String) → Spawn.Reset → Option Spawn.Started)
-    (clean : Spawn.Clean start) (name notify dir shell : String) (names argv : List String)
-    {program : Spawn.Started}
+    (clean : Spawn.Clean start) (dir shell : String) (argv : List String)
+    (extra : List (String × Option String)) {program : Spawn.Started}
     (ok :
-      start dir (P.programOf shell argv).1 (P.programOf shell argv).2
-          (P.environment name notify names) P.reset =
+      start dir (P.programOf shell argv).1 (P.programOf shell argv).2 extra P.reset =
         some program) :
     (∀ sig, program.ignored sig = false) ∧
       (∀ sig, program.blocked sig = false) ∧
       ∀ fd, program.descriptor fd = if fd < 3 then some .terminal else none := by
   obtain ⟨terminal, ignored, blocked, closed⟩ := clean _ _ _ _ _ _ ok
-  rw [h.2.2.1] at ignored blocked closed
+  rw [h.2.2.2.1] at ignored blocked closed
   refine ⟨ignored rfl, blocked rfl, fun fd => ?_⟩
   by_cases low : fd < 3
   · rw [ite_eq_left low]
@@ -128,7 +146,7 @@ theorem RunsWhatWasAsked.metadata_dirs (h : RunsWhatWasAsked version P)
       ∀ d,
         ("saved_dir", d) ∈ P.metadata name pid created cmd dir saved ↔
           saved = some d ∧ d ≠ dir := by
-  rw [h.2.2.2.1]
+  rw [h.2.2.2.2.1]
   exact metadataOf_dirs name pid created cmd dir saved
 
 end Linger.Session.Start
@@ -185,6 +203,69 @@ theorem environment_envOf (id notify : String) (names : List String) (key : Stri
     · simp [listed, own]
   · simp [own]
 
+/-- A name finds something in a list exactly when a pair of it names it. -/
+theorem lookup_isSome_iff (key : String) (l : List (String × String)) :
+    (l.lookup key).isSome ↔ key ∈ l.map (·.1) := by
+  induction l with
+  | nil => simp
+  | cons pair rest ih =>
+    obtain ⟨k, v⟩ := pair
+    by_cases e : key = k
+    · subst e
+      simp [List.lookup]
+    · simp [List.lookup, beq_eq_false_iff_ne.2 e, e, ih]
+
+/-- Of names each paired with a value of its own, those of `keys` that `p` keeps, a name finds its
+value when `keys` holds it and `p` keeps it, and nothing otherwise, whichever pair counts. -/
+theorem lookup_keyed (key : String) (keys : List String) (p : String → Bool)
+    (value : String → Option String) :
+    (((keys.filter p).map fun k => (k, value k)).reverse.lookup key) =
+      if key ∈ keys ∧ p key = true then some (value key) else none := by
+  have keyedIn :
+    ∀ ks : List String,
+      ((ks.filter p).map fun k => (k, value k)).lookup key =
+        if key ∈ ks ∧ p key = true then some (value key) else none := by
+    intro ks
+    induction ks with
+    | nil => simp
+    | cons k rest ih =>
+      by_cases e : key = k
+      · subst e
+        by_cases kept : p key = true
+        · simp [kept]
+        · simp only [Bool.not_eq_true] at kept
+          simp [kept, ih]
+      · by_cases kept : p k = true
+        · simp [kept, List.lookup, beq_eq_false_iff_ne.2 e, e, ih]
+        · simp only [Bool.not_eq_true] at kept
+          simp [kept, e, ih]
+  rw [← List.map_reverse, ← List.filter_reverse, keyedIn]
+  simp only [List.mem_reverse]
+
+/-- The variables linger's start sets and unsets for the command's environment leave each as the
+command has it, the first pair of a name counting, whatever its daemon's environment holds. -/
+theorem fromCommand_lookup (own command : List (String × String)) (key : String) :
+    ((fromCommand own command).reverse.lookup key).getD (own.lookup key) = command.lookup key := by
+  unfold fromCommand
+  rw [List.reverse_append, List.lookup_append, lookup_keyed, lookup_keyed]
+  have inOwn := lookup_isSome_iff key own
+  have inCommand := lookup_isSome_iff key command
+  cases hc : command.lookup key with
+  | some v =>
+    have listed : key ∈ command.map (·.1) := inCommand.1 (by simp [hc])
+    by_cases same : own.lookup key = some v
+    · simp [listed, same]
+    · simp [listed, same]
+  | none =>
+    have unlisted : key ∉ command.map (·.1) := fun h => by simpa [hc] using inCommand.2 h
+    cases ho : own.lookup key with
+    | some w =>
+      have listed : key ∈ own.map (·.1) := inOwn.1 (by simp [ho])
+      simp [unlisted, listed]
+    | none =>
+      have unlistedOwn : key ∉ own.map (·.1) := fun h => by simpa [ho] using inOwn.2 h
+      simp [unlisted, unlistedOwn]
+
 /-- linger's start metadata is `metadataOf`'s. -/
 theorem metadata_metadataOf (name pid created cmd dir : String) (saved : Option String) :
     metadata name pid created cmd dir saved = metadataOf name pid created cmd dir saved := by
@@ -198,6 +279,6 @@ theorem metadata_metadataOf (name pid created cmd dir : String) (saved : Option 
 
 /-- linger's start runs what was asked. -/
 theorem runs_what_was_asked_holds : RunsWhatWasAsked Terminal.Mediation.versionNumber process :=
-  ⟨programOf_exact, environment_envOf, rfl, metadata_metadataOf, fun _ => rfl⟩
+  ⟨programOf_exact, environment_envOf, fromCommand_lookup, rfl, metadata_metadataOf, fun _ => rfl⟩
 
 end Linger.Session.Start

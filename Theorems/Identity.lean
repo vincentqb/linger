@@ -311,18 +311,26 @@ theorem runs_what_was_asked_rejects_passing :
   simp [Process.unsetsNone, Start.envOf, Start.lingers, Start.environment, Start.session,
     List.lookup] at passed
 
+theorem runs_what_was_asked_rejects_own :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.keepsOwn Session.process) := by
+  -- the `SHLVL` its daemon has and the command lacks, which a start that keeps its daemon's
+  -- environment leaves set
+  intro h
+  have kept := h.2.2.1 [("SHLVL", "0")] [] "SHLVL"
+  simp [Process.keepsOwn, List.lookup] at kept
+
 theorem runs_what_was_asked_rejects_inherited :
     ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.inheritsIgnored Session.process) := by
   -- a start that leaves ignored the signals the command ignored
   intro h
-  have reset := congrArg Spawn.Reset.dispositions h.2.2.1
+  have reset := congrArg Spawn.Reset.dispositions h.2.2.2.1
   simp [Process.inheritsIgnored, Start.cleanReset] at reset
 
 theorem runs_what_was_asked_rejects_silent :
     ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.dirOnly Session.process) := by
   -- metadata that names the directory alone
   intro h
-  have said := congrArg List.length (h.2.2.2.1 "a" "1" "0" "sh" "/" none)
+  have said := congrArg List.length (h.2.2.2.2.1 "a" "1" "0" "sh" "/" none)
   simp [Process.dirOnly, Start.metadataOf] at said
 
 end Linger

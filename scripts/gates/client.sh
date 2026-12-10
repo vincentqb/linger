@@ -50,7 +50,8 @@ for tie in \
 done
 # Environment policies decide unset and empty values for every input. The runtime
 # reads SHELL, LINGER_NO_DETACH_KEY and the chooser's LINGER_SESSION once each, and HOME once for remote hosts, into
-# their policies. An unset or empty HOME configures no remote hosts
+# their policies: SHELL as the command that began a session's daemon had it, which that command
+# handed the daemon, and never as the daemon's own environment has it. An unset or empty HOME configures no remote hosts
 # (remotesFile_eq_none_iff): a fallback such as world-writable `/tmp` would let another
 # account choose them, and a suite cannot create `/tmp/.config`. The remotes file's lines mean
 # what `Remote.config` reads them as, or refuse the whole file, and `remoteConfig` alone reads it.
@@ -60,10 +61,13 @@ flat_has "$cli_code" 'else pure [[][]] match Linger[.]Target[.]Remote[.]config l
   || fail "remote configuration bypasses Remote.config, which reads each line of the remotes file as one meaning"
 [ "$(code_count 'Env[.]remotesFile' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/Os/CoreCode/Env.lean')" -eq 1 ] \
   || fail "the remotes file is read outside remoteConfig, which reads it through Env.remotesFile and Remote.config"
-for var in SHELL LINGER_NO_DETACH_KEY LINGER_SESSION; do
+for var in LINGER_NO_DETACH_KEY LINGER_SESSION; do
   [ "$(code_count "getEnv \"$var\"" 'Linger/*' 'packages/*')" -eq 1 ] \
     || fail "$var is read more than once or not at all; read it once, into its Env policy"
 done
+[ "$(code_count 'getEnv "SHELL"' 'Linger/*' 'packages/*')" -eq 0 ] \
+  && [ "$(code_count 'lookup "SHELL"' 'Linger/*' 'packages/*')" -eq 1 ] \
+  || fail "SHELL is read more than once, or from a daemon's own environment; read the command's once, into its Env policy"
 # Linger colors its own listings exactly where Env.withColor allows it (withColor_iff): `ls` and
 # the chooser each read whether standard output is a terminal, NO_COLOR and TERM once, into it. A NO_COLOR of any nonempty value turns color off, as no-color.org says, and an
 # unset, empty or `dumb` TERM names no terminal that takes escape sequences.

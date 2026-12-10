@@ -1466,9 +1466,24 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
     for fd in (← latest.get).locks do
       close fd
 
+/-- The environment of the command that began this daemon, which that command handed it on
+descriptor 3 (`Start.handEnvironment`, `Os.Shell.takeHanded`), as the word `__handed` before the
+daemon's own words says it did: each variable's name and value, in its order. Bytes that are no such
+environment throw, as bytes cut short by a command that ended before it had handed them all. -/
+def handedEnvironment : IO (List (String × String)) := do
+  match Linger.Session.Start.takeEnvironment (← takeHanded Linger.Session.Start.handedCap) with
+  | some vars =>
+    return vars
+  | none =>
+    throw (IO.userError "descriptor 3 holds no environment a command handed this daemon")
+
 /-- Run a session of the machine `M`, holding both ownership locks from before recovery through
 final cleanup. First it closes each descriptor the command that started it left open across exec
-(`Os.Shell.closeInherited`), which an image an upgrade started does not (`adopt`).
+(`Os.Shell.closeInherited`), which an image an upgrade started does not (`adopt`). `handed` is the
+environment of the command that began it, as that command handed it (`handedEnvironment`), and
+for a daemon begun otherwise its own: its program reads each variable as `handed` has it,
+whatever the shell that started the daemon changed of the daemon's own environment
+(`Start.fromCommand`), and the daemon reads `handed`'s `SHELL` and `HOME`.
 Loading under the locks prevents a second runtime namespace from reading or
 overwriting a checkpoint that another daemon is still using. The claim waits
 out an offline reader (`claimRetry`) but not a live owner. The name's end record says the
@@ -1490,8 +1505,11 @@ nothing when the command took it first (`Start.proceeds`). -/
 def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : String)
     (argv : List String) (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit)
     (recover : Bool → IO Recovered) (record : RecordFile M) (client : String)
-    (start : Option Request := none) (resume : Bool := false) : IO Unit := do
+    (start : Option Request := none) (resume : Bool := false)
+    (handed : Option (List (String × String)) := none) : IO Unit := do
   closeInherited
+  let own := (← environment).toList
+  let command := handed.getD own
   let deadline := (← monotonicMs) + claimWaitMs
   let reported ← IO.mkRef false
   let retry := claimRetry name (← Paths.socketPath id) deadline reported
@@ -1553,7 +1571,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
       -- `Start.metadata`, in the info field saved_dir.
       let mut cwd := cwd
       if let some (_, dir, _) := saved then
-        match Linger.Os.Env.resumeDir (← IO.getEnv "HOME") dir (← System.FilePath.isDir dir) with
+        match Linger.Os.Env.resumeDir (command.lookup "HOME") dir (← System.FilePath.isDir dir) with
         | some run =>
           cwd := run
           if run != dir then
@@ -1581,7 +1599,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
       try
         setNonblock listenFd
         let (prog, args) :=
-          Linger.Session.process.programOf (Linger.Os.Env.shellOf (← IO.getEnv "SHELL")) argv
+          Linger.Session.process.programOf (Linger.Os.Env.shellOf (command.lookup "SHELL")) argv
         -- Preserve the checkpoint's terminal state and dimensions. Clamp only at
         -- the syscall boundary; resizing the restored VT would reset its margins.
         let vt0 := M.bootVt (restore.map (·.1))
@@ -1634,8 +1652,9 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
           try
             trySpawnPty (UInt32.ofNat (Terminal.Vt.clampDim vt0.colCount))
                 (UInt32.ofNat (Terminal.Vt.clampDim vt0.rowCount)) cwd prog args
-                ((Linger.Session.process.environment id notifyPath
-                      (← environNames).toList).toArray.map
+                ((Linger.Session.process.fromCommand own command ++
+                      Linger.Session.process.environment id notifyPath
+                        (command.map (·.1))).toArray.map
                   fun
                   | (key, some value) => s!"{key}={value}"
                   | (key, none) => key)

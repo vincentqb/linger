@@ -939,6 +939,75 @@ def testDetachedLocale : IO Unit :=
     check "a detached start whose shell warns of a locale it lacks starts its program"
         (probe.exitCode == 0 && logged)
 
+/-- Whether descriptor 3 is open, as poll(2) tells, which reports one that is not as `POLLNVAL` and
+opens nothing. -/
+def thirdOpen : IO Bool := return ((← poll #[3] #[POLLIN] 0)[0]! &&& POLLNVAL) == 0
+
+/-- The probe of `testDetachedHanded`, as the program `spawnDetached` starts, whose words say
+whether it was handed anything: what `takeHanded` makes of descriptor 3, with at most `cap` bytes,
+written to `out`. Handed something: `closed` or `open`, as descriptor 3 is once it returned or
+threw, then `some` and the bytes it read, or `threw`. Handed nothing, where Linux's `/proc` shows
+descriptor 3 closed or on the runtime's epoll, which a read refuses at once: `kept threw` when it
+threw and left descriptor 3 as it was, else `moved`, and `unsure` for anything else there. -/
+def handedProbe (out : String) (cap : Nat) (handed : Bool) : IO UInt32 := do
+  let result ←
+    if handed then
+      let taken ←
+        try
+          pure ("some ".toUTF8 ++ (← takeHanded cap))
+        catch _ =>
+          pure "threw".toUTF8
+      pure ((if ← thirdOpen then "open " else "closed ").toUTF8 ++ taken)
+    else
+      let before ← readLink "/proc/self/fd/3"
+      if before.isNone || before == some "anon_inode:[eventpoll]" then
+        let threw ← throws (takeHanded cap)
+        let kept := (← readLink "/proc/self/fd/3") == before
+        pure (if threw && kept then "kept threw" else "moved").toUTF8
+      else
+        pure s!"unsure {before}".toUTF8
+  IO.FS.writeBinFile s!"{out}.part" result
+  IO.FS.rename s!"{out}.part" out
+  return 0
+
+/-- What a detached start hands its program on descriptor 3, as `takeHanded` reads it there: of
+200 KiB that hold every byte, NUL and those UTF-8 never uses among them, more than a pipe holds at
+once, exactly those bytes, with descriptor 3 then closed; of more bytes than its cap, nothing, for
+it throws, with descriptor 3 closed too; and, where Linux's `/proc` shows it, of a start that
+hands nothing, nothing either, for it throws and leaves descriptor 3 as it was. -/
+def testDetachedHanded : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let payload := ByteArray.mk ((List.range (200 * 1024)).map (·.toUInt8)).toArray
+    let runs : List (String × Option ByteArray × Nat) :=
+      [("handed", some payload, 1024 * 1024), ("over", some payload, 1024)] ++
+        if ← procfs then [("nothing", none, 1024 * 1024)] else []
+    for (name, handed, cap) in runs do
+      discard <|
+          spawnDetached 0o600 (← IO.appPath).toString
+            #["--handed-probe", (dir / name).toString, toString cap, toString handed.isSome] ""
+            handed
+    let read (name : String) : IO ByteArray := do
+      let path := dir / name
+      let deadline := (← monotonicMs) + hangMs
+      while !(← path.pathExists) && (← monotonicMs) < deadline do
+        IO.sleep 20
+      try
+        IO.FS.readBinFile path
+      catch _ =>
+        pure ByteArray.empty
+    check
+        "spawnDetached hands its program exactly the bytes it is given on descriptor 3, which \
+        takeHanded reads to their end and closes"
+        ((← read "handed").data == ("closed some ".toUTF8 ++ payload).data)
+    check "takeHanded throws on more bytes than its cap, and closes descriptor 3"
+        ((← read "over").data == "closed threw".toUTF8.data)
+    if ← procfs then
+      let nothing ← read "nothing"
+      unless nothing.data == "kept threw".toUTF8.data do
+        IO.eprintln s!"takeHanded of nothing handed: {String.fromUTF8? nothing}"
+      check "takeHanded throws where nothing was handed, and leaves descriptor 3 as it was"
+          (nothing.data == "kept threw".toUTF8.data)
+
 /-- POSIX strings cannot contain NUL: truncating one can name a different
 resource or execute different arguments. Each fixture has a valid prefix so a
 missing guard succeeds instead of accidentally passing on an unrelated error. -/
@@ -1175,8 +1244,9 @@ def testWriteOnce : IO Unit :=
         (made.exitCode == 0 && finished && wrote && got == "whole")
 
 /-- What Lean's runtime answers where a binding did: `getuid` is the real user id, as `id -ru`
-prints it, and, where `/proc` holds this process's environment, `environNames` is the name of each
-of its entries that names a variable, the part before its first `=`, in its order. -/
+prints it, and, where `/proc` holds this process's environment, `environment` is each of its
+entries that names a variable, the name before its first `=` and the value after it, in its
+order. -/
 def testRuntimeAnswers : IO Unit := do
   let printed ← IO.Process.output { cmd := "id", args := #["-ru"] }
   check "getuid is the real user id, as id -ru prints it"
@@ -1184,14 +1254,15 @@ def testRuntimeAnswers : IO Unit := do
   let environ : System.FilePath := "/proc/self/environ"
   if ← environ.pathExists then
     let entries := (String.fromUTF8? (← IO.FS.readBinFile environ)).map (·.splitOn "\x00")
-    let names :=
+    let vars :=
       entries.map fun entries =>
         entries.filterMap fun entry =>
           match entry.splitOn "=" with
-          | name :: _ :: _ => some name
+          | name :: first :: more =>
+            if name.isEmpty then none else some (name, "=".intercalate (first :: more))
           | _ => none
-    check "environNames names each variable of the environment, in its order"
-        (names == some (← environNames).toList)
+    check "environment is each variable of the environment, its name and value, in its order"
+        (vars == some (← environment).toList)
 
 /-- The public UInt32 dimensions must fit the kernel's unsigned-short fields
 without wrapping. Zero retains POSIX's unspecified-size meaning. -/
@@ -1341,6 +1412,8 @@ public def main (args : List String) : IO UInt32 := do
     return ← termSetProbe
   if let ["--term-orphan", trigger] := args then
     return ← termOrphanProbe trigger
+  if let ["--handed-probe", out, cap, handed] := args then
+    return ← handedProbe out (cap.toNat?.getD 0) (handed == "true")
   if let ["--detached-path-child", logPath] := args then
     return if (← throws (spawnDetached 0o600 "detached-plain" #["two words", ""] logPath)) then 1
       else 0
@@ -1370,6 +1443,7 @@ public def main (args : List String) : IO UInt32 := do
   testDetachedState
   testDetachedOption
   testDetachedLocale
+  testDetachedHanded
   testCStringInputs
   testWinsizeBounds
   testDeepCwd

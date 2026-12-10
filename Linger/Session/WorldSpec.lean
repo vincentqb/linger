@@ -76,10 +76,10 @@ def Pty.Echo (reported set : UInt32 → Option Bool) : Prop :=
 /-- The operating system runs what linger asks, and nothing else. A program that `start dir prog
 args extra reset` starts sees the words `prog` and then `args`, runs in `dir`, and reads each
 variable as the last pair of `extra` that names it says, its value or, for `none`, no such
-variable, or else as `inherited` has it: the environment of the command that asked for the
-session, which its daemon runs with. A program that cannot start is `none`. A started program
-that sees other words, another directory, another value or a variable `extra` unsets falsifies
-it. -/
+variable, or else as `inherited` has it: the environment its daemon runs with, which the shell
+that started the daemon passed on and may have changed from the command's that asked for the
+session. A program that cannot start is `none`. A started program that sees other words, another
+directory, another value or a variable `extra` unsets falsifies it. -/
 @[expose, reducible]
 def Spawn.Runs (inherited : String → Option String)
     (start :

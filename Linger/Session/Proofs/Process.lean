@@ -59,6 +59,11 @@ does. -/
 @[simp]
 theorem process_environment : process.environment = Start.environment := rfl
 
+/-- linger's session process sets and unsets its program's variables for the command's environment
+as `Start.fromCommand` does. -/
+@[simp]
+theorem process_fromCommand : process.fromCommand = Start.fromCommand := rfl
+
 /-- linger's session process resets what `Start.reset` resets. -/
 @[simp]
 theorem process_reset : process.reset = Start.reset := rfl

@@ -11,6 +11,7 @@ import Linger.App.CoreCode.Api
 import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Commands
 import Linger.Session.CoreCode.Process
+import Linger.Session.WorldCode.Daemon
 import Linger.Display.CoreCode.Status
 
 public section
@@ -25,7 +26,8 @@ the API the namespace the environment names (`Paths.dirs`), this executable, the
 tmux-resurrect source and the remote hosts of the remotes file, whose transports may share this
 process's terminal, as ssh asking for a password needs. `main` routes terminal selection and import before entering this
 session backend. Bare invocation reaches help. `__daemon` and its kin are the internal re-exec
-targets of the detached spawn, and `__dirs` names the namespace they work in.
+targets of the detached spawn, `__dirs` names the namespace they work in, and `__handed` says the
+command that began them handed them its environment.
 -/
 
 namespace Linger.App.Shell
@@ -155,21 +157,25 @@ usage line (`Commands.usageLine`) when its first word names one and the command 
 `peer`, which `main` passes, with this command line's namespace and its remote hosts, whose
 transports reach no terminal: the one `serve` may have is its client's, and `serve-table`'s its
 pane's. `main` routes interactive selection and tmux interchange elsewhere; `__daemon` and its kin
-run a session's daemon in this process, in the namespace a leading `__dirs` names. -/
+run a session's daemon in this process, in the namespace a leading `__dirs` names, with the
+environment of the command that began it, `handed`, which that command handed it as a leading
+`__handed` says (`Daemon.handedEnvironment`), and its own otherwise. -/
 def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Linger.App.Api.Found)
-    (peer : Linger.App.Api.Env → String → Bool → IO Linger.App.Api.Found) (args : List String) :
-    IO Answer := do
+    (peer : Linger.App.Api.Env → String → Bool → IO Linger.App.Api.Found) (args : List String)
+    (handed : Option (List (String × String)) := none) : IO Answer := do
   match args with
+  | "__handed" :: rest =>
+    main source server peer rest (some (← Linger.Session.Shell.Daemon.handedEnvironment))
   | "__dirs" :: sockets :: state :: rest =>
-    Paths.withDirs { sockets, state } (main source server peer rest)
+    Paths.withDirs { sockets, state } (main source server peer rest handed)
   | "__daemon" :: id :: name :: cwd :: client :: cmd =>
-    Linger.App.Api.serveDaemon id name cwd client cmd
+    Linger.App.Api.serveDaemon id name cwd client cmd handed
     return .done
   | "__start" :: report :: id :: name :: cwd :: client :: argv =>
-    Linger.App.Api.serveStart report id name cwd client argv
+    Linger.App.Api.serveStart report id name cwd client argv handed
     return .done
   | ["__resume", report, id, name, cwd, client] =>
-    Linger.App.Api.serveResume report id name cwd client
+    Linger.App.Api.serveResume report id name cwd client handed
     return .done
   | ["__upgraded", id, path, pid] =>
     -- an older image names the session's ID too: a name, which was every session's ID

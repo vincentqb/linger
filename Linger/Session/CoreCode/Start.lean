@@ -100,6 +100,45 @@ def environment (id notify : String) (names : List String) : List (String × Opt
   (names.filter lingers).map (fun key => (key, none)) ++
     (session id notify).map fun (key, value) => (key, some value)
 
+/-- What a session's program reads as the command that asked for the session had it, though its
+daemon runs with another environment, `own`, as the shell that started the daemon passed it on:
+each of `own`'s variables that the command's environment, `command`, lacks, unset, and each of
+`command`'s that `own` lacks or holds otherwise, set as `command` has it, the first pair of a name
+counting in each. -/
+def fromCommand (own command : List (String × String)) : List (String × Option String) :=
+  ((own.map (·.1)).filter fun key => (command.lookup key).isNone).map (fun key => (key, none)) ++
+    ((command.map (·.1)).filter fun key => own.lookup key != command.lookup key).map fun key =>
+      (key, command.lookup key)
+
+/-- The words that begin the bytes in which a command hands its environment to the daemon it
+begins (`handEnvironment`): the format's name and version, and how many variables follow. -/
+def handedHeader (count : Nat) : String := s!"linger-env 1 {count}"
+
+/-- The most bytes a daemon reads of the environment handed to it, more than an exec takes of
+words and environment together: at most 6 MiB on Linux and 1 MiB on macOS. -/
+def handedCap : Nat := 8 * 1024 * 1024
+
+/-- The bytes in which a command hands its environment, `vars`, to the daemon it begins, which
+reads them on its descriptor 3: the header (`handedHeader`) and then each variable as
+`NAME=VALUE`, each followed by NUL. `takeEnvironment` reads them back. -/
+def handEnvironment (vars : List (String × String)) : ByteArray :=
+  vars.foldl (fun bytes (key, value) => (bytes ++ s!"{key}={value}".toUTF8).push 0)
+    ((handedHeader vars.length).toUTF8.push 0)
+
+/-- The environment `handEnvironment` handed in `bytes`, its variables in order, `none` for bytes
+it did not write: UTF-8 that NUL ends, in parts that NUL separates, the first the header, which
+counts the others, and each other a name of at least one character, `=`, and its value. -/
+def takeEnvironment (bytes : ByteArray) : Option (List (String × String)) := do
+  let header :: rest := (← String.fromUTF8? bytes).splitOn "\x00" | none
+  guard (rest.getLast? == some "")
+  let entries := rest.dropLast
+  guard (header == handedHeader entries.length)
+  entries.mapM fun entry =>
+      match entry.splitOn "=" with
+      | key :: first :: more =>
+        if key.isEmpty then none else some (key, "=".intercalate (first :: more))
+      | _ => none
+
 /-- What a session's program starts without, of the process state its daemon would pass on, and
 through the daemon the command that asked for the session: every signal goes back to its default
 action, none stays blocked, and no descriptor stays open past the three of its terminal. -/

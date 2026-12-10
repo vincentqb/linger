@@ -50,7 +50,7 @@ flat_has "$client_code" 'try Paths[.]checkSpelling path return some fd catch err
   || fail "successful connects must reject case-folded aliases and close on failure"
 # A daemon started fresh first closes what the command that started it left open across exec
 # (`Os.Shell.closeInherited`), and then runs its recovery and lifetime inside both ownership locks.
-flat_has "$daemon_code" 'IO Unit := do closeInherited let deadline := [(]← monotonicMs[)] [+] claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
+flat_has "$daemon_code" 'IO Unit := do closeInherited let own := [(]← environment[)][.]toList let command := handed[.]getD own let deadline := [(]← monotonicMs[)] [+] claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
   || fail "daemon recovery and lifetime must execute inside both ownership locks, once the name still leads to the ID"
 # What linger keeps and listens on is its user's alone (`user_alone`): the directories it keeps
 # its sessions in are `Linger.Os.Env.dirMode` and every file it writes there
@@ -207,7 +207,7 @@ done
 for tie in \
   'private def takeTicket [(]report : String[)] : IO Bool := do try IO[.]FS[.]removeFile [(]ticketPath report[)] return true catch _ => return false' \
   'let take : IO Bool := do if let some held← took[.]get then return held let held ← takeTicket report took[.]set [(]some held[)] return held let tell [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do if ← take then writeReport report r return [{] take, tell [}]' \
-  'Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode [(]ticketPath report[)] ByteArray[.]empty [(]fresh := true[)] try spawnDetached Linger[.]Os[.]Env[.]fileMode env[.]exe [(][(]← Paths[.]childArgs[)] [+][+] args[)][.]toArray log catch err => discard <[|] takeTicket report throw err' \
+  'Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode [(]ticketPath report[)] ByteArray[.]empty [(]fresh := true[)] try beginDaemon env log args catch err => discard <[|] takeTicket report throw err' \
   'if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else pause 10' \
   'match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] [(]waited matches [.]told [(]some [.]started[)][)], waited with [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
   'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] runs, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
@@ -218,11 +218,30 @@ for tie in \
 done
 [ "$(code_count 'takeTicket report' Linger/App/WorldCode/Api.lean)" -eq 4 ] \
   || fail "only the daemon's take-once, a failed begin and the command's wait take a request's ticket"
+# A command hands the daemon it begins its environment, `start`'s, `resume`'s and an attach's alike,
+# as the first word, `__handed`, says to it, and the daemon then reads that environment as its
+# command's (`Daemon.handedEnvironment`) and its own only when begun otherwise, as the suites begin
+# some: what its program reads rests on it (`start_runs`), and the agent suite checks it.
+for tie in \
+  'spawnDetached Linger[.]Os[.]Env[.]fileMode env[.]exe [(]"__handed" :: [(]← Paths[.]childArgs[)] [+][+] args[)][.]toArray log [(]some [(]Linger[.]Session[.]Start[.]handEnvironment [(]← environment[)][.]toList[)][)]' \
+  'beginDaemon env [(]← Paths[.]logPath s[.]id[)] [(][[]"__daemon", s[.]id, s[.]name, cwd, env[.]client[]] [+][+] cmd[)]' \
+  '[|] "__handed" :: rest => main source server peer rest [(]some [(]← Linger[.]Session[.]Shell[.]Daemon[.]handedEnvironment[)][)]' \
+  '[|] "__dirs" :: sockets :: state :: rest => Paths[.]withDirs [{] sockets, state [}] [(]main source server peer rest handed[)]' \
+  'Linger[.]App[.]Api[.]serveDaemon id name cwd client cmd handed return [.]done' \
+  'Linger[.]App[.]Api[.]serveStart report id name cwd client argv handed return [.]done' \
+  'Linger[.]App[.]Api[.]serveResume report id name cwd client handed return [.]done'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "a command begins a daemon without handing it its environment, or a daemon reads it unasked or drops it: $tie"
+done
+[ "$(code_count 'spawnDetached' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
+  && [ "$(code_count 'handedEnvironment' 'Linger/*.lean')" -eq 2 ] \
+  && [ "$(code_count '[(]handed := handed[)]' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
+  || fail "a daemon begins other than through beginDaemon, reads descriptor 3 other than as __handed says, or serves without what it was handed"
 # The runtime calls each part of the session's process through the bundle the headlines state,
 # `Linger.Session.process`, as the ties above pin, and none by the name the bundle is built of: the
 # `Offloop.ask` the daemon defines is its own, which runs on a thread the write the process's `ask`
 # lets start.
-! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|pollTimeout|Start[.](plan|result|programOf|proceeds|answer|environment|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|pollTimeout|Start[.](plan|result|programOf|proceeds|answer|environment|fromCommand|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of the session's process by its name: call it through Linger.Session.process, the process the headlines state"
 # The runtime calls each part of the session machine through the bundle the headlines state,
 # `Linger.Session.impl`, which the Lean API hands the daemon and its checkpoint hooks, as the ties
@@ -333,7 +352,7 @@ for tie in \
   'let fd ← Boundary[.]flock path mode' \
   'private def readyLog [(]mode : UInt32[)] [(]path : String[)] : IO Unit := do unless ← System[.]FilePath[.]pathExists path do try writeFile mode path ByteArray[.]empty [(]fresh := true[)] return catch err => unless ← System[.]FilePath[.]pathExists path do throw err if ← System[.]FilePath[.]isDir path then throw [(]IO[.]userError s!"spawnDetached: the log [{]path[}] is a directory"[)] IO[.]Prim[.]setAccessRights path mode' \
   'unless logPath[.]isEmpty do readyLog logMode logPath let log := if logPath[.]isEmpty then "/dev/null" else logPath let mask := String[.]ofList [(]Nat[.]toDigits 8 [(]0o777 - [(]logMode[.]toNat &&& 0o777[)][)][)]' \
-  '"own=[$][(]umask[)]; umask ."[$]mask."; " [+][+] "[{] umask ."[$]own."; exec ."[$]@."; [}] </dev/null >>."[$]log." 2>&1 & echo ."[$]!.""'; do
+  '"own=[$][(]umask[)]; umask ."[$]mask."; " [+][+] "[{] [{] umask ."[$]own."; exec ."[$]@."; [}] </dev/null >>."[$]log." 2>&1 & [}] 3<&."[$]hand."; " [+][+] "echo ."[$]!.""'; do
   flat_has "$os_shell_code" "$tie" \
     || fail "an os writer makes a file or a directory other than with exactly the mode it is passed: $tie"
 done

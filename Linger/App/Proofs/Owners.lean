@@ -178,14 +178,14 @@ theorem started_by_kept
       kept]
   have unstarted (pid created : String) (saved : Option String) :
     (Q.metadata name pid created cmd dir saved).lookup "started_by" = none := by
-    rw [asked.2.2.2.1]
+    rw [asked.2.2.2.2.1]
     cases saved with
     | none => simp [Start.metadataOf]
     | some d => by_cases same : d = dir <;> simp [Start.metadataOf, Option.filter, same]
   refine ⟨?_, ?_⟩
-  · rw [reads _ _ _ _ (unstarted pid created saved), asked.2.2.2.2]
+  · rw [reads _ _ _ _ (unstarted pid created saved), asked.2.2.2.2.2]
     simp [recordField, maxFields]
-  · rw [reads _ _ _ _ (unstarted pid' created' saved'), kept, asked.2.2.2.2]
+  · rw [reads _ _ _ _ (unstarted pid' created' saved'), kept, asked.2.2.2.2.2]
     simp [recordField, maxFields]
 
 /-- **`info_foreground`, which `fields_from_owners` replaced, at every state the machine

@@ -2960,6 +2960,10 @@ structure Process where
   daemon reads the program's notifications at and the names of the variables of the command that
   asked for the session: each name with its value, `none` for one it unsets. -/
   environment : String → String → List String → List (String × Option String)
+  /-- The variables a start sets and unsets for its program so that it reads them as the command
+  that asked for the session had them, of its daemon's environment and the command's, each a
+  list of names with their values: each name with its value, `none` for one it unsets. -/
+  fromCommand : List (String × String) → List (String × String) → List (String × Option String)
   /-- What a program's start resets of the process state it would otherwise inherit. -/
   reset : Spawn.Reset
   /-- The status `start` returns for a program that could not start, from why. -/
@@ -3017,6 +3021,12 @@ asked rejects it. -/
 @[expose]
 def unsetsNone (P : Process) : Process :=
   { P with environment := fun id notify _ => P.environment id notify [] }
+
+/-- A wrong process: a start sets and unsets none of its program's variables for the command's
+environment, so that the program reads them as its daemon has them, as the shell that started the
+daemon passed them on. The headline that a start runs what was asked rejects it. -/
+@[expose]
+def keepsOwn (P : Process) : Process := { P with fromCommand := fun _ _ => [] }
 
 /-- A wrong process: a start leaves its program ignoring the signals the command ignored. The
 headline that a start runs what was asked rejects it. -/
@@ -3084,14 +3094,18 @@ namespace Linger.Session.Start
 operating system for, the variables it sets and unsets, what it resets, the metadata its `info`
 reports and the fields its record holds from its start: the program is the command's first word
 and its words the rest, verbatim and with no shell between, or without a command the shell, alone;
-the variables are `envOf`'s, the last pair of a name counting; the start resets as `cleanReset`
-does; the metadata is `metadataOf`'s; and the record's fields name who started the session, and
-nothing else. -/
+the variables are `envOf`'s, the last pair of a name counting; of a daemon whose environment is
+`own`, those it sets and unsets for the command's environment, `command`, leave each variable as
+`command` has it, the first pair of a name counting, whatever `own` holds; the start resets as
+`cleanReset` does; the metadata is `metadataOf`'s; and the record's fields name who started the
+session, and nothing else. -/
 @[expose, reducible]
 def RunsWhatWasAsked (version : String) (P : Process) : Prop :=
   (∀ shell argv, P.programOf shell argv = (argv.headD shell, (argv.drop 1).toArray)) ∧
     (∀ id notify names key,
       (P.environment id notify names).reverse.lookup key = envOf version id notify names key) ∧
+    (∀ own command key,
+      ((P.fromCommand own command).reverse.lookup key).getD (own.lookup key) = command.lookup key) ∧
     P.reset = cleanReset ∧
     (∀ name pid created cmd dir saved,
       P.metadata name pid created cmd dir saved = metadataOf name pid created cmd dir saved) ∧

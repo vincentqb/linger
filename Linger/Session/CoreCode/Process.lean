@@ -36,6 +36,7 @@ def process : Process where
   runs := Start.proceeds
   answer := Start.answer
   environment := Start.environment
+  fromCommand := Start.fromCommand
   reset := Start.reset
   failureStatus := Start.failureStatus
   metadata := Start.metadata
