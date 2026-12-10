@@ -93,10 +93,6 @@ private opaque namesHeld (fd : UInt32) (path : @& String) : IO Bool
 @[extern "linger_fsync_path"]
 private opaque fsyncPath (path : @& String) (directory : Bool) : IO Bool
 
-@[extern "linger_spawn_detached"]
-private opaque spawnDetached (prog : @& String) (args : @& Array String) (logPath : @& String)
-    (logMode : UInt32) : IO UInt32
-
 @[extern "linger_kill"]
 private opaque kill (pid sig : UInt32) (valid : 0 < pid ∧ pid ≤ 0x7FFFFFFF) : IO Unit
 

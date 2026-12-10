@@ -48,7 +48,9 @@ done
   || fail "a lock file is deleted other than by its holder as withOwnership lets each lock go"
 flat_has "$client_code" 'try Paths[.]checkSpelling path return some fd catch err => close fd throw err' \
   || fail "successful connects must reject case-folded aliases and close on failure"
-flat_has "$daemon_code" 'IO Unit := do let deadline := [(]← monotonicMs[)] [+] claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
+# A daemon started fresh first closes what the command that started it left open across exec
+# (`Os.Shell.closeInherited`), and then runs its recovery and lifetime inside both ownership locks.
+flat_has "$daemon_code" 'IO Unit := do closeInherited let deadline := [(]← monotonicMs[)] [+] claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
   || fail "daemon recovery and lifetime must execute inside both ownership locks, once the name still leads to the ID"
 # What linger keeps and listens on is its user's alone (`user_alone`): the directories it keeps
 # its sessions in are `Linger.Os.Env.dirMode` and every file it writes there
@@ -319,14 +321,19 @@ flat_has "$os_shell_code" 'def replaceFile [(]mode : UInt32[)] [(]path : String[
 # Each writer of the os package gives what it makes exactly the mode it is passed (`user_alone`):
 # a file is opened by `writeFile`'s binding, which makes it with the mode and then sets it before a
 # byte goes in, and written through that one descriptor, a directory by `makeDir`'s, which makes it
-# with the mode and then sets it, and a lock file and a daemon's log by bindings that do the same.
+# with the mode and then sets it, a lock file by a binding that does the same, and a daemon's log
+# by `writeFile` where there is none and chmod(2) where there is one, before the shell that starts
+# the daemon opens it under a umask that leaves no permission the mode does not give, should it
+# have gone meanwhile, and takes back its own umask before the daemon's exec.
 for tie in \
   'def writeFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] [(]fresh : Bool := false[)] : IO Unit := do checkCString "writeFile path" path let fd ← Boundary[.]openFile path mode fresh try writeAll fd bytes finally close fd' \
   'def makeDir [(]mode : UInt32[)] [(]path : String[)] : IO Bool := do checkCString "makeDir path" path Boundary[.]makeDir path mode' \
   'unless ← System[.]FilePath[.]isDir above do unless ← makeDir mode above do unless ← System[.]FilePath[.]isDir above do throw [(]IO[.]userError s!"makeDirs: [{]above[}] is not a directory"[)] IO[.]Prim[.]setAccessRights path mode' \
   'def createFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] : IO Bool := do let tmp := s!"[{]path[}][.][{]← IO[.]Process[.]getPID[}]-[{]← IO[.]rand 0 0xFFFFFFFF[}][.]new" writeFile mode tmp bytes [(]fresh := true[)]' \
   'let fd ← Boundary[.]flock path mode' \
-  'Boundary[.]spawnDetached prog args logPath logMode'; do
+  'private def readyLog [(]mode : UInt32[)] [(]path : String[)] : IO Unit := do unless ← System[.]FilePath[.]pathExists path do try writeFile mode path ByteArray[.]empty [(]fresh := true[)] return catch err => unless ← System[.]FilePath[.]pathExists path do throw err if ← System[.]FilePath[.]isDir path then throw [(]IO[.]userError s!"spawnDetached: the log [{]path[}] is a directory"[)] IO[.]Prim[.]setAccessRights path mode' \
+  'unless logPath[.]isEmpty do readyLog logMode logPath let log := if logPath[.]isEmpty then "/dev/null" else logPath let mask := String[.]ofList [(]Nat[.]toDigits 8 [(]0o777 - [(]logMode[.]toNat &&& 0o777[)][)][)]' \
+  '"own=[$][(]umask[)]; umask ."[$]mask."; " [+][+] "[{] umask ."[$]own."; exec ."[$]@."; [}] </dev/null >>."[$]log." 2>&1 & echo ."[$]!.""'; do
   flat_has "$os_shell_code" "$tie" \
     || fail "an os writer makes a file or a directory other than with exactly the mode it is passed: $tie"
 done

@@ -1267,7 +1267,7 @@ to the program, and asks the name's end record to say what the daemon sees. Once
 exits it drains the connections; however the loop ends, it closes every connection, stops the
 program if it still runs, ends what of the program's process group and terminal session outlives
 it, writes the end record, waits for the saves, reaps the program, and closes the pty and the
-signal pipe. First it logs what the host does not let it tell (`Os.Shell.lacks`), once an image. -/
+signal pipe. First it logs what the host keeps from it (`Os.Shell.lacks`), once an image. -/
 private def run (id : String) (login : Bool) (record : RecordFile M) (latest : IO.Ref (Rt M)) :
     IO Unit := do
   try
@@ -1467,7 +1467,8 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
       close fd
 
 /-- Run a session of the machine `M`, holding both ownership locks from before recovery through
-final cleanup.
+final cleanup. First it closes each descriptor the command that started it left open across exec
+(`Os.Shell.closeInherited`), which an image an upgrade started does not (`adopt`).
 Loading under the locks prevents a second runtime namespace from reading or
 overwriting a checkpoint that another daemon is still using. The claim waits
 out an offline reader (`claimRetry`) but not a live owner. The name's end record says the
@@ -1490,6 +1491,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
     (argv : List String) (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit)
     (recover : Bool → IO Recovered) (record : RecordFile M) (client : String)
     (start : Option Request := none) (resume : Bool := false) : IO Unit := do
+  closeInherited
   let deadline := (← monotonicMs) + claimWaitMs
   let reported ← IO.mkRef false
   let retry := claimRetry name (← Paths.socketPath id) deadline reported

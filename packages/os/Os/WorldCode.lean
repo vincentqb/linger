@@ -22,7 +22,8 @@ are thin wrappers over Lean core's own primitives rather than our shim — `getp
 so the shim is smaller for them. A process's words and directory are read from Linux's `/proc` in
 Lean (`cmdlineOf`, and `dirOf` through `readLink`); on a host without it, the command line asks a
 tool for a process's directory (`Tool.run`, `getcwdOf`), and a daemon, which runs no tool, tells
-neither (`Os.Lack`).
+neither (`Os.Lack`). A detached start runs `/bin/sh` through Lean's spawn (`spawnDetached`), and a
+fresh daemon closes what it was left open reading `/proc` (`closeInherited`).
 
 Strings passed to the shim are checked for NUL before conversion to C strings.
 Rejecting an unrepresentable value prevents a path or argument from silently
@@ -442,20 +443,109 @@ def createFile (mode : UInt32) (path : String) (bytes : ByteArray) : IO Bool := 
     let _ ← fsyncPath (if dir.isEmpty then "." else dir) (directory := true)
   return linked
 
-/-- Double-fork + setsid + exec, with stdin on /dev/null and stdout and stderr appended
-to `logPath`, created with the mode `logMode` if missing and given exactly that mode, as
-`writeFile` gives one, or on /dev/null when it is empty, every signal at its default
-action but SIGHUP, which it ignores, none blocked and no other descriptor open, so the program
-holds nothing the command that started this process left open. Returns the program's pid
-once it is exec'd and the intermediate child is reaped: no zombie, and not our child.
+/-- What `spawnDetached`'s `/bin/sh` runs, its words after it the log and a umask that leaves no
+permission the log's mode does not give, then the program and the program's words. It exits 127,
+starting nothing, unless the program is an executable file, at its path or, for a name without a
+slash, one `command -v` finds; else it ignores SIGHUP, closes descriptors 3 to 9, those a POSIX
+shell can name, starts the program as an `&` job by `exec`, which runs a file and never a builtin
+or a function, its input `/dev/null` and its output and errors appended to the log, and writes the
+job's pid. The job opens the log under that umask, so that a log removed since `readyLog` made it
+is made again with no permission its mode does not give, and then takes back the shell's own umask
+before it execs. It first unsets any function the environment gave it by the name of a regular
+builtin it runs. -/
+private def detachScript : String :=
+  "log=$1 mask=$2; shift 2; unset -f command echo test umask; case $1 in " ++
+    "*/*) test -f \"$1\" && test -x \"$1\" ;; *) command -v \"$1\" >/dev/null 2>&1 ;; " ++
+    "esac || exit 127; trap '' HUP; exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; " ++
+    "own=$(umask); umask \"$mask\"; " ++
+    "{ umask \"$own\"; exec \"$@\"; } </dev/null >>\"$log\" 2>&1 & echo \"$!\""
 
-Setup and exec failures in the child reach us as an error rather than a silently dead
-daemon: the C side reports them over the same close-on-exec pipe `spawnPty` uses. -/
+/-- `act`, with each of descriptors 0, 1 and 2 that this process has closed taken meanwhile by an
+end of a socket pair, which closes on exec: Lean's runtime makes a spawn's pipes in this process
+and moves them onto the child's 0, 1 and 2 with `dup2`, so a pipe it made on one of those could
+end up closed in the child, by a `dup2` onto itself, which leaves it close-on-exec, or by the close
+of the pipe's other end. The ends from 3 up are closed at once. -/
+private def holdingStdio {α : Type} (act : IO α) : IO α := do
+  let mut held := #[]
+  -- two pairs take three descriptors
+  for _ in [0:2] do
+    let (first, second) ← socketPair
+    for fd in [first, second] do
+      if fd < 3 then
+        held := held.push fd
+      else
+        close fd
+  try
+    act
+  finally
+    for fd in held do
+      close fd
+
+/-- Give the log at `path` exactly the mode `mode`: make it empty with that mode where there is
+none (`writeFile`, with `fresh`), and give one already there that mode, unless it is a directory,
+which throws. -/
+private def readyLog (mode : UInt32) (path : String) : IO Unit := do
+  unless ← System.FilePath.pathExists path do
+    try
+      writeFile mode path ByteArray.empty (fresh := true)
+      return
+    catch err =>
+      unless ← System.FilePath.pathExists path do
+        throw err
+  if ← System.FilePath.isDir path then
+    throw (IO.userError s!"spawnDetached: the log {path} is a directory")
+  IO.Prim.setAccessRights path mode
+
+/-- Start `prog` with `args` detached from this process, by `/bin/sh`, which Lean's spawn starts in
+a session and a process group of its own and which starts the program as an `&` job and ends
+(`detachScript`): the program runs in that session and group, leading neither, and is the child of
+no process of this one, so no zombie of it stays here. A program named without a slash is looked up
+on `PATH`, and an executable file that is not an image runs as a shell script, as `execvp` runs one.
+Its input is `/dev/null`, and its output and errors are appended to `logPath`, made with exactly the
+mode `logMode` where there is none and given that mode where there is one (`readyLog`), and made
+again with no permission that mode does not give should it be removed before the program opens it,
+or to `/dev/null` when `logPath` is empty; its umask is this process's. It starts with SIGHUP
+ignored, and SIGINT and SIGQUIT, as an `&` job of a shell without job control is, besides what this
+process ignores, SIGPIPE among them, which Lean's runtime ignores, and it blocks what the calling
+thread blocks; it holds no descriptor from 3 to 9, and those from 10 up that this process holds open
+across exec, which only a process that started this one leaves, since linger and Lean's runtime open
+each of theirs close-on-exec (a fresh daemon closes them, `closeInherited`). Its environment is this
+process's as the shell's `exec` passes it on, which a shell may change: bash 4.2, for one, adds
+`SHLVL=0` where it has no `SHLVL`, sets `PWD` to the directory it runs in where `PWD` names another
+or none, drops `OLDPWD` and resets an exported `IFS`.
+
+Returns the program's pid once the shell that started it has ended, which may be before the program
+is exec'd. A program that is no executable file throws, its shell's 127, and starts nothing, as
+does one whose name begins with `-`, which a shell reads as an option; a shell that ends with
+another status but 0, or writes no pid, throws with what it wrote on its errors, which a shell
+that writes a pid may also have written to, as bash warns of a locale it lacks; an exec that fails
+after the shell looked reaches the log alone. -/
 def spawnDetached (logMode : UInt32) (prog : String) (args : Array String) (logPath : String) :
     IO UInt32 := do
   checkCommand "spawnDetached" prog args
   checkCString "spawnDetached log path" logPath
-  Boundary.spawnDetached prog args logPath logMode
+  if prog.startsWith "-" then
+    throw (IO.userError s!"spawnDetached: {prog} begins with '-', which a shell reads as an option")
+  unless logPath.isEmpty do
+    readyLog logMode logPath
+  let log := if logPath.isEmpty then "/dev/null" else logPath
+  let mask := String.ofList (Nat.toDigits 8 (0o777 - (logMode.toNat &&& 0o777)))
+  let child ←
+    holdingStdio <|
+        IO.Process.spawn
+          { cmd := "/bin/sh", args := #["-c", detachScript, "sh", log, mask, prog] ++ args,
+            stdout := .piped, stderr := .piped, setsid := true }
+  let errors ← IO.asTask child.stderr.readBinToEnd Task.Priority.dedicated
+  let out ← child.stdout.readBinToEnd
+  let status ← child.wait
+  let errors ← IO.ofExcept (← IO.wait errors)
+  if status == 127 then
+    throw (IO.userError s!"spawnDetached: {prog} is no executable file")
+  let pid := ((String.fromUTF8? out).bind fun text => text.trimAscii.toString.toNat?).getD 0
+  unless status == 0 && 0 < pid && pid ≤ 0x7FFFFFFF do
+    let said := (String.fromUTF8? errors).getD s!"{errors.size} bytes, not UTF-8"
+    throw (IO.userError s!"spawnDetached: /bin/sh exited {status}: {said.trimAscii.toString}")
+  return pid.toUInt32
 
 /-- POSIX reads `0` as "every process in my group" and a negative `pid_t` as a
 process group, so the process bindings take a proof that the pid is neither, which this check
@@ -652,9 +742,38 @@ def procfs : IO Bool := do
   procProbe.set (some found)
   return found
 
-/-- What this host does not let a session's daemon tell (`Os.Lack.of`): both lacks without
-`/proc`, none with it. -/
+/-- What this host keeps from a session's daemon (`Os.Lack.of`): every lack without `/proc`, none
+with it. -/
 def lacks : IO (List Os.Lack) := return Os.Lack.of (← procfs)
+
+/-- The flags of a descriptor, from the octal `flags:` line of its `/proc/self/fdinfo` entry. -/
+private def fdFlags (info : String) : Option Nat :=
+  (info.splitOn "\n").findSome? fun line =>
+    (line.dropPrefix? "flags:").bind fun rest =>
+      let digits := rest.toString.trimAscii.toString
+      if !digits.isEmpty && digits.all (fun c => '0' ≤ c && c ≤ '7') then
+        some (digits.foldl (fun n c => 8 * n + (c.toNat - '0'.toNat)) 0)
+      else none
+
+/-- Close each descriptor from 3 up that this process holds open across exec, as Linux's
+`/proc/self/fdinfo` tells, whose flags hold `02000000`, `O_CLOEXEC` on x86 and Arm, for one that
+closes on exec: one the process that started this one left open, since linger and Lean's runtime
+open each of theirs close-on-exec. A daemon started fresh does it first, so it holds nothing of the
+command that started it, of which `spawnDetached` closes 3 to 9 alone; an image an upgrade started
+keeps every descriptor, which it adopts. It reads `/proc` itself and runs nothing; on a host without
+`/proc` it closes none (`Os.Lack.descriptors`). -/
+def closeInherited : IO Unit := do
+  unless ← procfs do
+    return
+  for entry in ← System.FilePath.readDir "/proc/self/fd" do
+    let some fd := entry.fileName.toNat? | continue
+    if fd < 3 then
+      continue
+    -- the listing's own descriptor is gone, or its number is this read's, which closes on exec
+    let some info := (← (IO.FS.readFile s!"/proc/self/fdinfo/{fd}").toBaseIO).toOption | continue
+    if let some flags := fdFlags info then
+      if (flags &&& 0o2000000) == 0 then
+        close fd.toUInt32
 
 /-- The account's home directory, as the account database has it, `""` when it has none. It
 reads no environment variable. -/

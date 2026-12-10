@@ -972,102 +972,6 @@ LEAN_EXPORT lean_obj_res linger_rename_new(b_lean_obj_arg src, b_lean_obj_arg ds
 /* -------------------------------------------------------------------- */
 /* processes                                                             */
 
-/* linger_spawn_detached : @& String -> @& Array String -> @& String -> UInt32 -> IO UInt32
- * Double-fork + setsid; grandchild execve's with PATH lookup and stdio on logPath
- * (append, created with the mode `log_mode` and given exactly that mode, as
- * linger_open_file gives one; /dev/null if logPath == ""), every signal at its default action but
- * SIGHUP, ignored, none blocked and no descriptor from 3 up (spawn_reset). No zombie
- * remains. Returns the grandchild's pid, which the intermediate child writes before it
- * exits. */
-LEAN_EXPORT lean_obj_res linger_spawn_detached(b_lean_obj_arg prog, b_lean_obj_arg args,
-                                            b_lean_obj_arg log_path, uint32_t log_mode) {
-    size_t nargs = lean_array_size(args);
-    char **argv = exec_argv(prog, args);
-    if (!argv) return io_err("calloc");
-    char **shargv = shell_argv(argv, nargs);
-    if (!shargv) { int e = errno; free(argv); return io_err_code("calloc", e); }
-    const char *logp = lean_string_cstr(log_path);
-    extern char **environ;
-    const char *path = env_value(environ, "PATH=");
-
-    int errPipe[2];
-    int held = spawn_pipe(errPipe);
-    if (held < 0) {
-        int e = errno;
-        free(argv); free(shargv);
-        return io_err_code("spawn_pipe", e);
-    }
-    /* fds 0-2 are occupied while `held`, so neither end can land on stdio. A failed
-     * pipe leaves the array unmodified, so -1 marks that nothing was opened. */
-    int pidPipe[2] = { -1, -1 };
-    if (pipe(pidPipe) < 0 || fcntl(pidPipe[1], F_SETFD, FD_CLOEXEC) < 0) {
-        int e = errno;
-        release_stdio((unsigned)held);
-        if (pidPipe[0] >= 0) { close(pidPipe[0]); close(pidPipe[1]); }
-        close(errPipe[0]); close(errPipe[1]); free(argv); free(shargv);
-        return io_err_code("pid pipe", e);
-    }
-    int limit = fd_limit();
-
-    pid_t pid = fork();
-    if (pid != 0) release_stdio((unsigned)held);
-    if (pid < 0) {
-        int e = errno;
-        close(pidPipe[0]); close(pidPipe[1]);
-        close(errPipe[0]); close(errPipe[1]); free(argv); free(shargv);
-        return io_err_code("fork", e);
-    }
-    if (pid == 0) { /* child */
-        close(errPipe[0]);
-        close(pidPipe[0]);
-        if (setsid() < 0) spawn_fail(errPipe[1], "setsid", errno);
-        pid_t pid2 = fork();
-        if (pid2 < 0) spawn_fail(errPipe[1], "fork", errno);
-        if (pid2 != 0) {
-            ssize_t n;
-            do { n = write(pidPipe[1], &pid2, sizeof pid2); } while (n < 0 && errno == EINTR);
-            _exit(0);
-        }
-        /* grandchild: no ctty, own session. stdin first, so a closed fd 0
-         * cannot alias the log descriptor. */
-        int devnull = open("/dev/null", O_RDONLY);
-        if (devnull < 0) spawn_fail(errPipe[1], "open(/dev/null)", errno);
-        if (dup2(devnull, 0) < 0) spawn_fail(errPipe[1], "dup2(stdin)", errno);
-        if (devnull > 0) close(devnull);
-        int fd = logp[0] ? open(logp, O_WRONLY | O_CREAT | O_APPEND, (mode_t)log_mode)
-                         : open("/dev/null", O_WRONLY);
-        if (fd < 0) spawn_fail(errPipe[1], "open(log)", errno);
-        if (logp[0] && fchmod(fd, (mode_t)log_mode) < 0)
-            spawn_fail(errPipe[1], "fchmod(log)", errno);
-        if (dup2(fd, 1) < 0 || dup2(fd, 2) < 0) spawn_fail(errPipe[1], "dup2(stdout)", errno);
-        if (fd > 2) close(fd);
-        spawn_reset(1, 1, 1, errPipe[1], limit);
-        signal(SIGHUP, SIG_IGN);
-        exec_search(argv, shargv, environ, path);
-        spawn_fail(errPipe[1], "execve", errno);
-    }
-    close(errPipe[1]);
-    close(pidPipe[1]);
-    pid_t grandchild = 0;
-    size_t got = read_full(pidPipe[0], &grandchild, sizeof grandchild);
-    close(pidPipe[0]);
-    struct spawn_err rec;
-    int failed = spawn_report(errPipe[0], &rec);
-    close(errPipe[0]);
-    int status;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-    free(argv);
-    free(shargv);
-    if (failed) {
-        char buf[128];
-        snprintf(buf, sizeof buf, "spawn_detached: %s", rec.stage);
-        return io_err_code(buf, rec.code);
-    }
-    if (got != sizeof grandchild || grandchild <= 0)
-        return io_msg("spawn_detached: no pid reported");
-    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)grandchild));
-}
-
 /* linger_kill : UInt32 -> UInt32 -> IO Unit  (ESRCH is not an error) */
 LEAN_EXPORT lean_obj_res linger_kill(uint32_t pid, uint32_t sig) {
     if (kill((pid_t)pid, (int)sig) < 0 && errno != ESRCH) return io_err("kill");
@@ -1330,8 +1234,9 @@ LEAN_EXPORT lean_obj_res linger_signal_session(uint32_t sid, uint32_t sig) {
 /* -------------------------------------------------------------------- */
 /* misc                                                                  */
 
-/* getpid, chmod, both clocks, hostname, stdin tty detection, and the
- * full-write loop are Lean/core; see packages/os/Os/WorldCode.lean. */
+/* getpid, chmod, both clocks, hostname, stdin tty detection, the
+ * full-write loop and a detached start, by /bin/sh, are Lean/core; see
+ * packages/os/Os/WorldCode.lean. */
 
 /* linger_tcgetpgrp : UInt32 -> IO Int64
  * The foreground process group of the terminal open on fd, the session's pty

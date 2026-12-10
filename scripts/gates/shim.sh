@@ -44,7 +44,12 @@
 # /proc: its words by `IO.FS`, its directory by readlink(2), which `listening` binds and which never
 # cuts a path short. macOS has no /proc: there a command asks `/usr/sbin/lsof` for a directory, and
 # a daemon, which runs no tool, tells neither, and says so once (`Os.Lack`).
-SHIM_CAP=36
+# 35: a detached start gives way to `/bin/sh`, which Lean's spawn starts in a session of its own
+# and which starts the program as an `&` job by `exec` and ends, the program's input /dev/null
+# and its output on the log, made with its mode first, once it has closed descriptors 3 to 9; a
+# fresh daemon closes the rest it was left reading /proc, which macOS lacks (`Os.Lack`). The
+# program keeps what its starter ignores, and SIGINT and SIGQUIT, as an `&` job does.
+SHIM_CAP=35
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

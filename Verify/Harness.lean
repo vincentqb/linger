@@ -1080,8 +1080,8 @@ def Env.crashDaemon (e : Env) (name : String) : IO Bool := do
     if !(← alive dpid) then
       return false
     kill dpid 9 -- SIGKILL: no cleanup, no checkpoint drop — a crash, not an exit
-    -- the daemon is double-forked (init's child, not ours), so a SIGKILLed one is
-    -- reaped by init and `kill(pid, 0)` genuinely goes ESRCH — no zombie to make
+    -- the daemon is the job of a shell that has ended (init's child, not ours), so a SIGKILLed
+    -- one is reaped by init and `kill(pid, 0)` genuinely goes ESRCH — no zombie to make
     -- `alive` lie the way it would for one of our own unreaped children
     await s!"the daemon of '{name}', killed, to be gone" (return !(← alive dpid))
 

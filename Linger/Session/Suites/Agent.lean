@@ -357,38 +357,52 @@ private def oneLine (text : String) : String :=
   String.intercalate "; " (lines text.trimAscii.toString)
 
 /-- A session's program starts from its start request alone, not from how `start` itself was
-started. The command here ignores SIGINT and SIGQUIT, as a shell's `&` job without job control
-does, and holds descriptor 3 on its output pipe, as `exec 3>&1` leaves it; its own probe shows
-both. Its daemon must not hold the pipe, so a reader of the command's output sees the end once
-`start` returns, and the session's program must find no descriptor from 3 to 64 open and SIGINT
-able to reach it. On Linux the program's `/proc` entry shows it, after it `exec`s `sleep`, with no
-signal ignored or blocked and only descriptors 0, 1 and 2, all its terminal; without `/proc` those
-two checks say SKIP once the probe's part of each holds. -/
+started. The command here ignores SIGINT and SIGQUIT, as a shell's `&` job without job control does,
+and holds descriptor 3 on its output pipe and 12 on its errors pipe, as bash's `exec 3>&1 12>&2`
+leaves them; its own probe shows both. Its daemon must hold neither pipe, so a reader of the
+command's output sees the end once `start` returns, and a reader of its errors too where the daemon
+closes what it was left from 10 up, which it reads in Linux's `/proc` (without it that check says
+SKIP), and the session's program must find no descriptor from 3 to 64 open and SIGINT able to reach
+it. On Linux the program's `/proc` entry shows it, after it `exec`s `sleep`, with no signal ignored
+or blocked and only descriptors 0, 1 and 2, all its terminal; without `/proc` those two checks say
+SKIP once the probe's part of each holds. -/
 private def cleanChecks (e : Env) : IO Unit := do
   let out := s!"{e.dir}/fresh.out"
   let parent :=
-    "trap '' INT QUIT; exec 3>&1; " ++ stateProbe ++
+    "trap '' INT QUIT; exec 3>&1 12>&2; " ++ stateProbe ++
       " > \"$2.parent\"; exec \"$0\" start fresh /bin/sh -c \"$1\" sh \"$2\""
   let program := stateProbe ++ " > \"$1.part\" && mv \"$1.part\" \"$1\"; exec sleep 600"
   let child ←
     IO.Process.spawn
-        { cmd := "/bin/sh", args := #["-c", parent, e.bin, program, out], env := e.procEnv,
-          stdin := .null, stdout := .piped, stderr := .piped }
+        { cmd := "/bin/bash", args := #["-c", parent, e.bin, program, out],
+          env := e.procEnv.push ("BASH_ENV", none), stdin := .null, stdout := .piped,
+          stderr := .piped }
   let output ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
   let errors ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
   let rc ← waitOrKill child hangMs
   let released ← await "the parent's output to end" (IO.hasFinished output)
+  let measuredFds ← System.FilePath.pathExists "/proc/self/fdinfo"
+  let releasedHigh ←
+    if measuredFds then
+      await "the parent's errors to end" (IO.hasFinished errors)
+    else
+      pure false
   let fixture ← readText s!"{out}.parent"
   let mut why := ""
   if ← IO.hasFinished errors then
     why := (← IO.wait errors).toOption.getD ""
   let held := ((reported fixture "open").getD "").splitOn " "
-  expect (rc == some 0 && held.contains "3" && reported fixture "int" == some "7")
-      s!"a start from a command that ignores SIGINT and holds descriptor 3 starts its session \
-        ({rc}; {oneLine fixture}; {oneLine why})"
+  expect
+      (rc == some 0 && held.contains "3" && held.contains "12" &&
+        reported fixture "int" == some "7")
+      s!"a start from a command that ignores SIGINT and holds descriptors 3 and 12 starts its \
+        session ({rc}; {oneLine fixture}; {oneLine why})"
   expect released
       "the daemon holds no descriptor of the command that started it: that command's output ends \
         once start returns"
+  expectMeasured measuredFds (!measuredFds || releasedHigh)
+      "the daemon closes each descriptor from 10 up the command that started it left it: that \
+        command's errors end once start returns"
   let shown ← await s!"{out} to exist" (System.FilePath.pathExists out)
   let saw ← readText out
   let probeClear := shown && reported saw "open" == some ""

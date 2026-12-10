@@ -134,7 +134,7 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `c/shim.c` the C they bind, `WorldCode.lean` the checked surface callers use,
   `CoreCode/Wait.lean` the bounded wait, `CoreCode/Write.lean` what a full write does after each
   attempt, `CoreCode/Listen.lean` how a report reads the system's socket tables and
-  `CoreCode/Lack.lean` what a host without `/proc` does not let a daemon tell; its test
+  `CoreCode/Lack.lean` what a host without `/proc` keeps from a daemon; its test
   driver, `oschecks` (`OsChecks.lean`), runs the checks of its world claims, which wait under the
   hang guard of `WorldCode/Checks/Guard.lean`, as linger's checks, suites and smoke tests do. The
   challenge library trusts every module outside linger's package, and linger's headlines may name a

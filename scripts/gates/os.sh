@@ -64,7 +64,7 @@ awk '/^[[:space:]]*(private[[:space:]]+)?def[[:space:]]/ && prev != "@[expose, r
     'Verify/*' 'Linger/*/Suites/*' \
   || fail "a negative literal comparison looks like an errno number: compare the sign, or classify the errno in packages/os/c/shim.c"
 # Lean/libuv may have worker threads when the application forks. The child
-# paths and the four helpers they run, which report a failure, reset what the
+# path, spawnPty's, and the four helpers it runs, which report a failure, reset what the
 # program would inherit and execute it, must not allocate, format through
 # stdio, mutate the environment, or use execvp's libc internals. Inventory the
 # regions as well: deleting a marker must fail rather than checking nothing.
@@ -81,8 +81,8 @@ awk '
   helper && /^}/ { helper = 0 }
   child && /^    }/ { child = 0 }
   END {
-    if (helpers != 4 || children != 2) {
-      print "  fork guard expected four helpers and two child blocks, saw " helpers ", " children
+    if (helpers != 4 || children != 1) {
+      print "  fork guard expected four helpers and one child block, saw " helpers ", " children
       failed = 1
     }
     exit failed

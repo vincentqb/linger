@@ -577,6 +577,163 @@ def testDetachedPath : IO Unit :=
     check "detached PATH shell fallback preserves arguments, environment and output"
         (child.exitCode == 0 && logged)
 
+/-- The probe of `testDetachedState`: start `/bin/sleep 30` detached, its output on `logPath`, and
+print this process's pid and the program's. -/
+def detachedStateProbe (logPath : String) : IO UInt32 := do
+  let pid ← spawnDetached 0o600 "/bin/sleep" #["30"] logPath
+  IO.println s!"{← getpid} {pid}"
+  return 0
+
+/-- The hexadecimal mask after `key:` on a line of a `/proc` status, `none` when no line has one. -/
+def statusMask (status key : String) : Option Nat :=
+  (status.splitOn "\n").findSome? fun line =>
+    (line.dropPrefix? s!"{key}:").bind fun rest =>
+      let digits := rest.toString.trimAscii.toString
+      if digits.isEmpty then none
+      else
+        digits.foldl
+          (fun acc c =>
+            acc.bind fun n =>
+              if '0' ≤ c && c ≤ '9' then some (16 * n + (c.toNat - '0'.toNat))
+              else if 'a' ≤ c && c ≤ 'f' then some (16 * n + (c.toNat - 'a'.toNat + 10)) else none)
+          (some 0)
+
+/-- What a detached start leaves its program, as Linux's `/proc` shows it once the program is
+`/bin/sleep`: it is in the session and the group of the shell that started it, leading neither,
+and that shell has ended, so the program is the child of none of its starter, its shell or this
+process; it ignores what its starter ignores and SIGHUP, SIGINT and SIGQUIT, and blocks what its
+starter blocks; and it reads `/dev/null`, where its starter reads `/dev/zero`, writes the log, has
+its starter's umask, `0027`, which no log's mode leaves, and of what its starter held open across
+exec, descriptors 5 and 12 on `/dev/null`, which bash opens, holds 12 alone. Each check reads the
+program it reached, so none passes on a probe that started nothing. -/
+def testDetachedState : IO Unit := do
+  unless ← procfs do
+    return
+  IO.FS.withTempDir fun dir => do
+      let logPath := (dir / "state.log").toString
+      -- its input inherited: Lean's spawn leaves the probe the descriptor it opens `/dev/null` on
+      -- for an input `.null`, open across exec
+      let probe ←
+        IO.Process.spawn
+            { cmd := "/bin/bash",
+              args :=
+                #["-c",
+                  "umask 0027; exec </dev/zero 5</dev/null 12</dev/null; " ++
+                    "exec \"$0\" --detached-state \"$1\"",
+                  (← IO.appPath).toString, logPath],
+              env := #[("BASH_ENV", none)], stdout := .piped }
+      let printed ← probe.stdout.readToEnd
+      let probeRc ← probe.wait
+      let (starter, pid) :=
+        match (printed.trimAscii.toString.splitOn " ").map String.toNat? with
+        | [some starter, some pid] => (starter, pid)
+        | _ => (0, 0)
+      let deadline := (← monotonicMs) + hangMs
+      let mut slept := false
+      while 0 < pid && !slept && (← monotonicMs) < deadline do
+        slept := (← cmdlineOf pid.toUInt32).head? == some "/bin/sleep"
+        unless slept do
+          IO.sleep 20
+      let read (path : String) : IO String := do
+        if slept then
+          try
+            IO.FS.readFile path
+          catch _ =>
+            pure ""
+        else
+          pure ""
+      -- the fields after the program's name, which ends at the last `)`: its state, parent, group
+      -- and session
+      let fields :=
+        (((← read s!"/proc/{pid}/stat").splitOn ")").getLast!.splitOn " ").filter (!·.isEmpty)
+      let field (i : Nat) := (fields[i]?.bind String.toNat?).getD 0
+      let (parent, group, session) := (field 1, field 2, field 3)
+      let shellGone := slept && 0 < group && !(← System.FilePath.pathExists s!"/proc/{group}")
+      check
+          "a detached program leads neither the session nor the group it is in, whose shell has \
+        ended, and is no child of its starter, its shell or this process"
+          (slept && probeRc == 0 && group == session && group != pid && shellGone &&
+            ![starter, group, (← getpid).toNat].contains parent)
+      let status ← read s!"/proc/{pid}/status"
+      let own ← IO.FS.readFile "/proc/self/status"
+      let blocked := statusMask status "SigBlk"
+      check
+          "a detached program ignores what its starter ignores and SIGHUP, SIGINT and SIGQUIT, and \
+        blocks what its starter blocks"
+          (slept && statusMask status "SigIgn" == (statusMask own "SigIgn").map (· ||| 0x7) &&
+            blocked.isSome &&
+            blocked == statusMask own "SigBlk")
+      let fds ←
+        if slept then
+          do
+            let names := (← System.FilePath.readDir s!"/proc/{pid}/fd").map (·.fileName)
+            pure ((names.filterMap String.toNat?).qsort (· < ·)).toList
+        else
+          pure []
+      let targets ←
+        fds.mapM fun fd => do
+            return (← readLink s!"/proc/{pid}/fd/{fd}").getD ""
+      let log := (← IO.FS.realPath logPath).toString
+      let umask :=
+        (status.splitOn "\n").findSome? fun line =>
+          (line.dropPrefix? "Umask:").map (·.toString.trimAscii.toString)
+      let held := fds == [0, 1, 2, 12] && targets == ["/dev/null", log, log, "/dev/null"]
+      unless held && umask == some "0027" do
+        IO.eprintln s!"detached program's descriptors: {fds} on {targets}, its log {log}; {umask}"
+      check
+          "a detached program reads /dev/null, writes its log, has its starter's umask, and of its \
+        starter's descriptors holds none from 3 to 9 and each from 10 up"
+          (held && umask == some "0027")
+      if slept then
+        kill pid.toUInt32 9
+
+/-- The probe of `testDetachedOption`, run where `-x/y` is an executable file: `0` once
+`spawnDetached` refused to start it. -/
+def detachedOptionProbe (logPath : String) : IO UInt32 := do
+  return if (← throws (spawnDetached 0o600 "-x/y" #[] logPath)) then 0 else 1
+
+/-- A program whose name begins with `-` is refused, even one that is an executable file: the
+shell that starts a program reads such a word as an option of its `exec`, and runs nothing. -/
+def testDetachedOption : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    IO.FS.createDir (dir / "-x")
+    IO.FS.writeFile (dir / "-x" / "y") "#!/bin/sh\nexit 0\n"
+    chmod (dir / "-x" / "y").toString 0o755
+    let probe ←
+      IO.Process.output
+          { cmd := (← IO.appPath).toString,
+            args := #["--detached-option", (dir / "option.log").toString], cwd := some dir }
+    check
+        "spawnDetached refuses a program whose name begins with '-', which a shell reads as an \
+        option"
+        (probe.exitCode == 0)
+
+/-- The probe of `testDetachedLocale`, run with a locale no host has: `0` once `spawnDetached`
+returned the pid of `/bin/echo started`, its output on `logPath`. -/
+def detachedLocaleProbe (logPath : String) : IO UInt32 := do
+  return if (← throws (spawnDetached 0o600 "/bin/echo" #["started"] logPath)) then 1 else 0
+
+/-- A start whose shell warns on its errors and writes a pid has started its program: bash warns
+that it cannot change to a locale `LC_ALL` names that the host lacks, as one a remote login
+carries over. -/
+def testDetachedLocale : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let logPath := (dir / "locale.log").toString
+    let probe ←
+      IO.Process.output
+          { cmd := (← IO.appPath).toString, args := #["--detached-locale", logPath],
+            env := #[("LC_ALL", some "xx_YY.UTF-8")] }
+    let deadline := (← monotonicMs) + hangMs
+    let mut logged := false
+    while probe.exitCode == 0 && !logged && (← monotonicMs) < deadline do
+      logged ←
+        orFalse do
+            return (← IO.FS.readFile logPath) == "started\n"
+      unless logged do
+        IO.sleep 20
+    check "a detached start whose shell warns of a locale it lacks starts its program"
+        (probe.exitCode == 0 && logged)
+
 /-- POSIX strings cannot contain NUL: truncating one can name a different
 resource or execute different arguments. Each fixture has a valid prefix so a
 missing guard succeeds instead of accidentally passing on an unrelated error. -/
@@ -967,6 +1124,12 @@ public def main (args : List String) : IO UInt32 := do
     return ← closedStdioProbe kind logPath
   if let ["--modes", dir] := args then
     return ← modesProbe dir
+  if let ["--detached-state", logPath] := args then
+    return ← detachedStateProbe logPath
+  if let ["--detached-option", logPath] := args then
+    return ← detachedOptionProbe logPath
+  if let ["--detached-locale", logPath] := args then
+    return ← detachedLocaleProbe logPath
   if let ["--detached-path-child", logPath] := args then
     return if (← throws (spawnDetached 0o600 "detached-plain" #["two words", ""] logPath)) then 1
       else 0
@@ -989,6 +1152,9 @@ public def main (args : List String) : IO UInt32 := do
   testPtyPath
   testClosedStdio
   testDetachedPath
+  testDetachedState
+  testDetachedOption
+  testDetachedLocale
   testCStringInputs
   testWinsizeBounds
   testDeepCwd
