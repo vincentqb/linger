@@ -14,8 +14,8 @@ what a connection answers each line, however it is spelled, the parse error's da
 reason and where it stopped, the ids it echoes, a batch's one array, the handshake and a
 subscription each a message of its own, a method's params as its codec reads them, and the lines it
 writes, which hold no control character but their newline, nor a line or paragraph separator, and
-are canonical; and `ls --porcelain`'s records, whose flags are JSON booleans and counts JSON
-integers. -/
+are canonical; `ls --porcelain`'s records, whose flags are JSON booleans and counts JSON
+integers; and the writer's finding a table due by its looks, without reading its grids. -/
 
 namespace Linger.App.Tests.Serve
 
@@ -250,5 +250,35 @@ def ended (chunks : List String) : List String :=
   Linger.Display.Listing.porcelain
       [[("name", "w"), ("pid", "42"), ("running", "true"), ("cmd", "sh"), ("exit", "x")]] ==
     "{\"cmd\":\"sh\",\"name\":\"w\",\"pid\":42,\"running\":true}\n"
+
+/-- A grid of one blank row, titled `title`. -/
+def grid (title : String) : Table.Grid :=
+  { rows := 1, cols := 1, lines := [[]], cursor := ⟨0, 0, true⟩, title }
+
+/-- A ready connection that holds one table, read-only, which sent a frame of `grid ""` and whose
+latest look found `latest`. -/
+def tableAt (latest : Table.Grid) : State :=
+  { stage := .ready "2025-06-18", watches := [(.integer 1, .table true 1 (some (grid "")) latest)] }
+
+-- the writer finds a table due without reading its grids: a table that took no look since the
+-- writer last flushed it is not due, whether or not its latest grid is the one its subscriber
+-- holds, and one that took a look is due, whether or not the look found another grid
+#guard [grid "", grid "t"].all fun latest => (tableAt latest).watchDue == none
+
+#guard
+  [grid "", grid "t"].all fun latest =>
+    ((tableAt latest).look (.integer 1)).watchDue == some (.integer 1)
+
+-- each path that gives a table a look marks it, so that the writer finds it due: a look, and the
+-- parting of its conversation, which carries the last grid its session's program left; the flush
+-- that sends the table its latest grid drops the mark, and so does its end
+#guard
+  [(step (tableAt (grid "")) (.tabled (.integer 1) (grid "t"))).1,
+        (step (tableAt (grid "")) (.parted (.integer 1) (some (grid "t")))).1].all
+    fun s => s.watchDue == some (.integer 1) && (step s (.flush (.integer 1))).1.watchDue == none
+
+#guard
+  ((step ((tableAt (grid "t")).look (.integer 1)) (.unwatched (.integer 1) .done {})).1).looked ==
+    []
 
 end Linger.App.Tests.Serve

@@ -21,9 +21,13 @@ row as `capture` prints it; every frame of a live terminal's grid is one serve-t
 table's first look answers its request, a later one replaces the latest grid, a free writer sends
 the next frame when the latest grid is not what the subscriber holds, and the table's end answers
 its request or sends the last frame; each frame is exact, so that a subscriber that applies it holds
-the latest grid. The peer of `linger serve-table` writes the hello first and asks for the table,
-answers each request of the pane's once, by its id, writes each update of the table as its frame,
-and hands `serve` the keys and sizes of a writable table, which a read-only one refuses. -/
+the latest grid. Each look marks its table, and at every state a connection reaches every table
+whose latest grid is not what its subscriber holds is marked, so that the writer, which reads the
+marks and no grid, finds it due; a flush of a table whose two grids are one drops its mark and sends
+nothing, and every mark is of a watch the connection holds, none twice. The peer of
+`linger serve-table` writes the hello first and asks for the table, answers each request of the
+pane's once, by its id, writes each update of the table as its frame, and hands `serve` the keys and
+sizes of a writable table, which a read-only one refuses. -/
 
 namespace Linger.App.Serve
 
@@ -507,6 +511,408 @@ theorem table_follows_rejects_gridless (s : State) (version : String)
   simp only [Table.gridless] at answered
   rw [quiet] at answered
   simp at answered
+
+/-! ## A table's marks -/
+
+/-- **Every table whose latest grid is not the one its subscriber holds is marked** as having taken
+a look (`State.look`), by which the writer finds it due (`State.dueOf`) without reading its
+grids. -/
+def LooksMarked (s : State) : Prop :=
+  ∀ id readOnly version told latest,
+    s.watching id = some (.table readOnly version told latest) → told ≠ some latest → id ∈ s.looked
+
+/-- Tables kept keep the marks every table needs. -/
+theorem LooksMarked.kept {s s' : State} (marked : LooksMarked s) (kept : Tables s s') :
+    LooksMarked s' := fun id r v t l held differs =>
+  (kept.2.2 id r v t l held).2 (marked id r v t l (kept.2.2 id r v t l held).1 differs)
+
+/-- A watch set to what is no table, or to a table whose latest grid its subscriber holds, keeps the
+marks every table needs. -/
+theorem LooksMarked.set {s : State} {key : Id} {w : Watch} (marked : LooksMarked s)
+    (synced : ∀ r v t l, w = .table r v t l → t = some l) : LooksMarked (s.setWatch key w) := by
+  intro id r v t l held differs
+  rw [setWatch_watching] at held
+  split at held
+  · cases h : s.watching id with
+    | none =>
+      rw [h] at held
+      cases held
+    | some w' =>
+      rw [h] at held
+      exact absurd (synced r v t l (Option.some.inj held)) differs
+  · exact marked id r v t l held differs
+
+/-- A watch set and marked keeps the marks every table needs. -/
+theorem LooksMarked.look {s : State} {key : Id} {w : Watch} (marked : LooksMarked s) :
+    LooksMarked ((s.setWatch key w).look key) := by
+  intro id r v t l held differs
+  rw [look_watching, setWatch_watching] at held
+  change id ∈ s.looked.insert key
+  rw [List.mem_insert_iff]
+  split at held
+  · rename_i same
+    exact .inl same
+  · exact .inr (marked id r v t l held differs)
+
+/-- A mark dropped, of a watch that is no table whose latest grid its subscriber does not hold,
+keeps the marks every table needs. -/
+theorem LooksMarked.unlook {s : State} {key : Id} (marked : LooksMarked s)
+    (synced : ∀ r v t l, s.watching key = some (.table r v t l) → t = some l) :
+    LooksMarked (s.unlook key) := by
+  intro id r v t l held differs
+  rw [unlook_watching] at held
+  change id ∈ s.looked.filter (· != key)
+  rw [List.mem_filter]
+  refine ⟨marked id r v t l held differs, ?_⟩
+  have other : id ≠ key := by
+    rintro rfl
+    exact differs (synced r v t l held)
+  simpa using other
+
+/-- A watch dropped, with its mark, keeps the marks every table needs. -/
+theorem LooksMarked.drop {s : State} {key : Id} (marked : LooksMarked s) :
+    LooksMarked (s.dropWatch key) := marked.kept (Tables.drop rfl rfl)
+
+/-- A screen's or a history's look keeps the marks every table needs. -/
+theorem LooksMarked.watched {s : State} (marked : LooksMarked s) (id : Id) (screen : Screen)
+    (left : Log Line) : LooksMarked (Serve.watched s id screen left).1 := by
+  unfold Serve.watched
+  split
+  all_goals
+    first
+    | exact marked.set fun _ _ _ _ h => by cases h
+    | exact marked
+
+/-- A table's look marks it. -/
+theorem LooksMarked.tabled {s : State} (marked : LooksMarked s) (id : Id) (grid : Table.Grid) :
+    LooksMarked (Serve.tabled s id grid).1 := by
+  unfold Serve.tabled
+  split
+  · exact marked.look
+  · exact marked.look
+  · exact marked
+
+/-- A free writer's update keeps the marks every table needs: it drops a table's mark only once the
+table's subscriber holds its latest grid. -/
+theorem LooksMarked.flushed {s : State} (marked : LooksMarked s) (id : Id) :
+    LooksMarked (Serve.flushed s id).1 := by
+  unfold Serve.flushed
+  split
+  · exact marked.set fun _ _ _ _ h => by cases h
+  · exact marked.set fun _ _ _ _ h => by cases h
+  · exact marked.set fun _ _ _ _ h => by cases h
+  · rename_i held
+    split
+    · rename_i same
+      exact
+        marked.unlook fun r v t l h => by
+          rw [held] at h
+          cases h
+          exact same
+    · refine
+        (marked.set fun _ _ _ _ h => by
+              cases h; rfl).unlook
+          fun r v t l h => ?_
+      rw [setWatch_watching, ite_eq_left rfl, held] at h
+      cases Option.some.inj h
+      rfl
+  · exact marked
+
+/-- A watch's end keeps the marks every table needs. -/
+theorem LooksMarked.unwatched {s : State} (marked : LooksMarked s) (id : Id) (found : Api.Found)
+    (said : Log String) : LooksMarked (Serve.unwatched s id found said).1 := by
+  unfold Serve.unwatched
+  split
+  all_goals
+    first
+    | exact marked.drop
+    | exact marked
+
+/-- A read of an attach's connection keeps the marks every table needs. -/
+theorem LooksMarked.streamed {s : State} (marked : LooksMarked s) (id : Id) (readOnly : Bool)
+    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) :
+    LooksMarked (Serve.streamed s id readOnly dec pending bytes).1 := by
+  simp only [Serve.streamed]
+  split
+  · exact marked.drop
+  · split
+    · exact marked.drop
+    · exact marked.set fun _ _ _ _ h => by cases h
+
+/-- A read of an attach's connection, as a connection takes it, keeps the marks every table
+needs. -/
+theorem LooksMarked.readAttach {s : State} (marked : LooksMarked s) (id : Id) (bytes : List UInt8) :
+    LooksMarked (Serve.readAttach s id bytes).1 := by
+  unfold Serve.readAttach
+  split
+  · exact marked.streamed _ _ _ _ _
+  · exact marked.streamed _ _ _ _ _
+  · exact marked
+
+/-- A conversation's parting marks the table it gives a look. -/
+theorem LooksMarked.parted {s : State} (marked : LooksMarked s) (id : Id)
+    (last : Option Table.Grid) : LooksMarked (Serve.parted s id last).1 := by
+  unfold Serve.parted
+  split
+  · split
+    · exact marked.look
+    · exact marked.set fun _ _ _ _ h => by cases h
+  · exact marked.look
+  · exact marked.set fun _ _ _ _ h => by cases h
+  · exact marked.set fun _ _ _ _ h => by cases h
+  · exact marked
+
+/-- **Every event keeps the marks every table needs.** -/
+theorem LooksMarked.step {s : State} (marked : LooksMarked s) (ev : Event) :
+    LooksMarked (Serve.step s ev).1 := by
+  cases ev with
+  | received read => exact marked.kept (received_tables s read)
+  | answered asker found shows => cases asker <;> simp only [Serve.step] <;> split <;> exact marked
+  | opened id records =>
+    simp only [Serve.step]
+    split
+    · split <;> exact marked
+    · exact marked
+  | sampled records =>
+    simp only [Serve.step]
+    split
+    · split <;> exact marked
+    · exact marked
+  | writable =>
+    simp only [Serve.step]
+    split <;> exact marked
+  | watched id screen left => exact marked.watched id screen left
+  | tabled id grid => exact marked.tabled id grid
+  | flush id => exact marked.flushed id
+  | unwatched id found said => exact marked.unwatched id found said
+  | read id bytes => exact marked.readAttach id bytes
+  | parted id last => exact marked.parted id last
+
+/-- **At every state a connection reaches, every table whose latest grid is not the one its
+subscriber holds is marked**: each path that changes a table's latest grid marks it, and only the
+writer's flush that sends the table its latest grid drops the mark. -/
+theorem looks_marked : Reached State.init step LooksMarked := by
+  intro evs
+  suffices kept : ∀ s, LooksMarked s → LooksMarked (evs.foldl (fun s ev => (step s ev).1) s) from
+    kept State.init fun _ _ _ _ _ held => by cases held
+  induction evs with
+  | nil => exact fun _ marked => marked
+  | cons ev rest ih => exact fun s marked => ih _ (marked.step ev)
+
+/-- **The writer finds due every table with a frame to send**, at every state a ready connection
+reaches: one whose latest grid is not the one its subscriber holds, which it finds by its mark,
+without reading the grids. -/
+theorem watchDue_table (evs : List Event) (version : String)
+    (ready : (reach State.init step evs).phase = .ready version) {id : Id} {readOnly : Bool}
+    {sent : Nat} {told : Option Table.Grid} {latest : Table.Grid}
+    (held : (reach State.init step evs).watching id = some (.table readOnly sent told latest))
+    (differs : told ≠ some latest) : (reach State.init step evs).watchDue.isSome := by
+  have marked := looks_marked evs id readOnly sent told latest held differs
+  obtain ⟨before, after, split, -⟩ := List.lookup_eq_some_iff.mp held
+  unfold State.watchDue
+  rw [ready, Option.isSome_map, List.find?_isSome]
+  refine ⟨(id, .table readOnly sent told latest), ?_, ?_⟩
+  · rw [split]
+    simp
+  · simpa [State.dueOf] using marked
+
+/-- **Every mark is of a watch the connection holds, and none is held twice**, so that a connection
+holds at most a mark a watch (`looks_bounded`). -/
+def LooksHeld (s : State) : Prop := s.looked.Nodup ∧ ∀ id ∈ s.looked, (s.watching id).isSome
+
+/-- Tables kept keep every mark of a watch held. -/
+theorem LooksHeld.kept {s s' : State} (held : LooksHeld s) (kept : Tables s s') : LooksHeld s' := by
+  refine ⟨kept.1.nodup held.1, fun id marked => ?_⟩
+  obtain ⟨w, was⟩ := Option.isSome_iff_exists.mp (held.2 id (kept.1.subset marked))
+  rw [kept.2.1 id marked w was]
+  rfl
+
+/-- A watch set keeps every mark of a watch held. -/
+theorem LooksHeld.set {s : State} {key : Id} {w : Watch} (held : LooksHeld s) :
+    LooksHeld (s.setWatch key w) := by
+  refine ⟨held.1, fun id marked => ?_⟩
+  rw [setWatch_watching]
+  split
+  · rw [Option.isSome_map]
+    exact held.2 id marked
+  · exact held.2 id marked
+
+/-- A mark of a watch the connection holds keeps every mark of a watch held. -/
+theorem LooksHeld.look {s : State} {key : Id} (held : LooksHeld s)
+    (holds : (s.watching key).isSome) : LooksHeld (s.look key) := by
+  refine ⟨?_, fun id marked => ?_⟩
+  · change (s.looked.insert key).Nodup
+    by_cases already : key ∈ s.looked
+    · rw [List.insert_of_mem already]
+      exact held.1
+    · rw [List.insert_of_not_mem already]
+      exact List.nodup_cons.mpr ⟨already, held.1⟩
+  · change id ∈ s.looked.insert key at marked
+    rw [List.mem_insert_iff] at marked
+    rcases marked with same | marked
+    · subst same
+      exact holds
+    · exact held.2 id marked
+
+/-- A mark dropped keeps every mark of a watch held. -/
+theorem LooksHeld.unlook {s : State} {key : Id} (held : LooksHeld s) : LooksHeld (s.unlook key) :=
+  ⟨List.filter_sublist.nodup held.1, fun id marked => held.2 id (List.mem_filter.mp marked).1⟩
+
+/-- A watch dropped, with its mark, keeps every mark of a watch held. -/
+theorem LooksHeld.drop {s : State} {key : Id} (held : LooksHeld s) : LooksHeld (s.dropWatch key) :=
+  held.kept (Tables.drop rfl rfl)
+
+/-- A watch set where the connection holds one is held. -/
+theorem setWatch_holds {s : State} {key : Id} {w w' : Watch} (at_ : s.watching key = some w') :
+    ((s.setWatch key w).watching key).isSome := by
+  rw [setWatch_watching, ite_eq_left rfl, at_]
+  rfl
+
+/-- A screen's or a history's look keeps every mark of a watch held. -/
+theorem LooksHeld.watched {s : State} (held : LooksHeld s) (id : Id) (screen : Screen)
+    (left : Log Line) : LooksHeld (Serve.watched s id screen left).1 := by
+  unfold Serve.watched
+  split
+  all_goals
+    first
+    | exact held.set
+    | exact held
+
+/-- A table's look marks a watch the connection holds. -/
+theorem LooksHeld.tabled {s : State} (held : LooksHeld s) (id : Id) (grid : Table.Grid) :
+    LooksHeld (Serve.tabled s id grid).1 := by
+  unfold Serve.tabled
+  split
+  · rename_i at_
+    exact held.set.look (setWatch_holds at_)
+  · rename_i at_
+    exact held.set.look (setWatch_holds at_)
+  · exact held
+
+/-- A free writer's update keeps every mark of a watch held. -/
+theorem LooksHeld.flushed {s : State} (held : LooksHeld s) (id : Id) :
+    LooksHeld (Serve.flushed s id).1 := by
+  unfold Serve.flushed
+  split
+  · exact held.set
+  · exact held.set
+  · exact held.set
+  · split
+    · exact held.unlook
+    · exact held.set.unlook
+  · exact held
+
+/-- A watch's end keeps every mark of a watch held. -/
+theorem LooksHeld.unwatched {s : State} (held : LooksHeld s) (id : Id) (found : Api.Found)
+    (said : Log String) : LooksHeld (Serve.unwatched s id found said).1 := by
+  unfold Serve.unwatched
+  split
+  all_goals
+    first
+    | exact held.drop
+    | exact held
+
+/-- A read of an attach's connection keeps every mark of a watch held. -/
+theorem LooksHeld.streamed {s : State} (held : LooksHeld s) (id : Id) (readOnly : Bool)
+    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) :
+    LooksHeld (Serve.streamed s id readOnly dec pending bytes).1 := by
+  simp only [Serve.streamed]
+  split
+  · exact held.drop
+  · split
+    · exact held.drop
+    · exact held.set
+
+/-- A read of an attach's connection, as a connection takes it, keeps every mark of a watch held. -/
+theorem LooksHeld.readAttach {s : State} (held : LooksHeld s) (id : Id) (bytes : List UInt8) :
+    LooksHeld (Serve.readAttach s id bytes).1 := by
+  unfold Serve.readAttach
+  split
+  · exact held.streamed _ _ _ _ _
+  · exact held.streamed _ _ _ _ _
+  · exact held
+
+/-- A conversation's parting marks only a watch the connection holds. -/
+theorem LooksHeld.parted {s : State} (held : LooksHeld s) (id : Id) (last : Option Table.Grid) :
+    LooksHeld (Serve.parted s id last).1 := by
+  unfold Serve.parted
+  split
+  · rename_i at_
+    split
+    · exact held.set.look (setWatch_holds at_)
+    · exact held.set
+  · rename_i at_
+    exact held.set.look (setWatch_holds at_)
+  · exact held.set
+  · exact held.set
+  · exact held
+
+/-- **Every event keeps every mark of a watch held.** -/
+theorem LooksHeld.step {s : State} (held : LooksHeld s) (ev : Event) :
+    LooksHeld (Serve.step s ev).1 := by
+  cases ev with
+  | received read => exact held.kept (received_tables s read)
+  | answered asker found shows => cases asker <;> simp only [Serve.step] <;> split <;> exact held
+  | opened id records =>
+    simp only [Serve.step]
+    split
+    · split <;> exact held
+    · exact held
+  | sampled records =>
+    simp only [Serve.step]
+    split
+    · split <;> exact held
+    · exact held
+  | writable =>
+    simp only [Serve.step]
+    split <;> exact held
+  | watched id screen left => exact held.watched id screen left
+  | tabled id grid => exact held.tabled id grid
+  | flush id => exact held.flushed id
+  | unwatched id found said => exact held.unwatched id found said
+  | read id bytes => exact held.readAttach id bytes
+  | parted id last => exact held.parted id last
+
+/-- **At every state a connection reaches, every mark is of a watch it holds, and none is held
+twice**: a mark goes with its watch's end. -/
+theorem looks_held : Reached State.init step LooksHeld := by
+  intro evs
+  suffices kept : ∀ s, LooksHeld s → LooksHeld (evs.foldl (fun s ev => (step s ev).1) s) from
+    kept State.init ⟨List.nodup_nil, fun _ marked => by cases marked⟩
+  induction evs with
+  | nil => exact fun _ held => held
+  | cons ev rest ih => exact fun s held => ih _ (held.step ev)
+
+/-- **A connection holds at most a mark a watch**, at every state it reaches, however many tables
+it asks for and ends. -/
+theorem looks_bounded (evs : List Event) :
+    (reach State.init step evs).looked.length ≤ (reach State.init step evs).watches.length := by
+  obtain ⟨nodup, held⟩ := looks_held evs
+  rw [← List.length_map (f := Prod.fst)]
+  refine nodup.length_le_of_subset fun id marked => ?_
+  have holds := held id marked
+  simp only [State.watching, List.lookup_isSome_iff] at holds
+  obtain ⟨entry, mem, same⟩ := holds
+  rw [List.mem_map]
+  exact ⟨entry, mem, (beq_iff_eq.mp same).symm⟩
+
+/-- **A flush of a table whose latest grid is the one its subscriber holds drops its mark and
+nothing else**: it sends nothing and leaves every watch as it was. -/
+theorem flush_synced (s : State) (version : String) (ready : s.phase = .ready version) (id : Id)
+    {readOnly : Bool} {sent : Nat} {told : Option Table.Grid} {latest : Table.Grid}
+    (held : s.watching id = some (.table readOnly sent told latest)) (same : told = some latest) :
+    step s (.flush id) = (s.unlook id, []) ∧
+      ∀ key, (s.unlook id).watching key = s.watching key := by
+  refine ⟨?_, fun _ => rfl⟩
+  show flushed s id = _
+  unfold flushed
+  rw [ready, held]
+  simp only [same, ↓reduceIte]
+
+/-- **A table's cursor and title are its screen's**, as `Screen.render` gives them. -/
+theorem Table.render_cursor_title (v : Terminal.Vt.Vt) :
+    (Table.render v).cursor = (Screen.render v).cursor ∧
+      (Table.render v).title = (Screen.render v).title := ⟨rfl, rfl⟩
 
 /-! ## A control's answer means what happened -/
 

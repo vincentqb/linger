@@ -34,8 +34,9 @@ finish. A subscription's request is a message of its own, whose subscription ans
 attach's conversation, `session/input`, `session/resize` and `session/detach` naming it by its
 subscription, relays its keys and its size to its daemon and ends it (`converse`), and the reads of
 its connection are its stream (`readAttach`). A table's looks are grids (`Table.render`, `tabled`),
-which the writer sends as serve-table 1's frames when it is free (`Table.changes`, `flushed`), and
-its conversation is an attach's; a read-only attach or table refuses keys and sizes. -/
+which the writer sends as serve-table 1's frames when it is free (`Table.changes`, `flushed`), each
+look marking the table due (`State.look`, `State.dueOf`), so that the writer reads no grid to find
+it, and its conversation is an attach's; a read-only attach or table refuses keys and sizes. -/
 
 namespace Linger.App.Serve
 
@@ -75,6 +76,9 @@ structure StateRec where
   latestRecords : Option (List Record) := none
   /-- The watches, each under the id of the request that asked for it. -/
   watches : List (Id × Watch) := []
+  /-- The tables that took a look since the writer last flushed them, by id, by which the writer
+  finds a table due without reading its grids (`State.dueOf`). -/
+  looked : List Id := []
   /-- The name the client gave in `initialize`, once `initialize` took it; empty before. -/
   clientName : String := ""
   /-- The lines whose responses wait for the requests they performed, the latest first. -/
@@ -123,22 +127,18 @@ def maxWatches : Nat := 16
 def State.setWatch (s : State) (id : Id) (w : Watch) : State :=
   { s with watches := s.watches.map fun entry => if entry.1 = id then (id, w) else entry }
 
-/-- The connection without the watch under `id`. -/
+/-- The connection without the watch under `id`, nor its mark (`State.look`). -/
 def State.dropWatch (s : State) (id : Id) : State :=
-  { s with watches := s.watches.filter fun entry => entry.1 != id }
+  { s with
+    watches := s.watches.filter fun entry => entry.1 != id, looked := s.looked.filter (· != id) }
 
-/-- Whether a watch has an update due: an open screen whose latest look differs from what its
-subscriber was last told, an open history with lines it has not sent or a count of drops, an
-open attach with bytes waiting for its subscriber, or an open table whose latest grid is not the
-one its subscriber holds. -/
-def Watch.due : Watch → Bool
-  | .screen told latest => told != latest
-  | .history pending => !pending.tail.isEmpty || pending.dropped != 0
-  | .asked _ => false
-  | .attaching _ => false
-  | .stream _ _ pending => !pending.isEmpty
-  | .tabling _ => false
-  | .table _ _ told latest => told != some latest
+/-- The connection with the table under `id` marked as having taken a look since the writer last
+flushed it. -/
+def State.look (s : State) (id : Id) : State := { s with looked := s.looked.insert id }
+
+/-- The connection with the table under `id` no longer marked as having taken a look: the writer
+flushed it. -/
+def State.unlook (s : State) (id : Id) : State := { s with looked := s.looked.filter (· != id) }
 
 /-- Whether what waits for the subscriber of the attach `id` has reached `cap` bytes, so that the
 attach's connection is read no further until its writer sends it: the bound that makes a reader that
@@ -218,12 +218,13 @@ def Table.row (row : Terminal.Vt.Row) : List Table.Span :=
   Table.runs (row.toList.map fun c => (Table.Pen.of c.pen, Table.Cell.of c))
 
 /-- **A terminal's screen as a table's grid**: its rows and its columns, each row as `Table.row`
-renders it, top first, and the cursor and the title as a reader of its screen holds them
-(`Screen.render`). -/
+renders it, top first, and the cursor and the title as a reader of its screen holds them, as
+`Screen.render` gives them, without rendering its lines as a reader holds them. -/
 def Table.render (v : Terminal.Vt.Vt) : Table.Grid :=
   { rows := v.rowCount, cols := v.colCount,
     lines := (List.range v.rowCount).map fun y => Table.row (v.getRow y),
-    cursor := (Screen.render v).cursor, title := (Screen.render v).title }
+    cursor := { x := v.cursorPos.1, y := v.cursorPos.2, visible := v.getModes.cursorVisible }
+    title := Linger.Display.Listing.clean v.windowTitle }
 
 /-- **The frame from `told` to `latest`**, numbered `version`: the size, the cursor and the title of
 `latest`, and each row of `latest` that the rows the frame starts from on `told` hold otherwise or
@@ -355,10 +356,24 @@ def feedLeaving (v : Terminal.Vt.Vt) (bytes : List UInt8) (left : Log Line) :
           rows.foldl (fun log row => Log.push historyCap log (Line.of row)) acc.2))
     (v, left)
 
-/-- The first watch with an update due, by its id. -/
+/-- Whether the writer finds the watch `entry` due: an open screen whose latest look differs from
+what its subscriber was last told, an open history with lines it has not sent or a count of drops,
+an open attach with bytes waiting for its subscriber, or an open table that took a look since the
+writer last flushed it (`looked`), whether or not the look found another grid than the one its
+subscriber holds, since the flush of a table whose two grids are one sends nothing and changes no
+watch (`flushed`). -/
+def State.dueOf (s : State) (entry : Id × Watch) : Bool :=
+  match entry.2 with
+  | .screen told latest => told != latest
+  | .history pending => !pending.tail.isEmpty || pending.dropped != 0
+  | .stream _ _ pending => !pending.isEmpty
+  | .table .. => s.looked.contains entry.1
+  | .asked _ | .attaching _ | .tabling _ => false
+
+/-- The first watch the writer finds due (`State.dueOf`), by its id. -/
 def State.watchDue (s : State) : Option Id :=
   match s.phase with
-  | .ready _ => (s.watches.find? fun entry => entry.2.due).map (·.1)
+  | .ready _ => (s.watches.find? s.dueOf).map (·.1)
   | _ => none
 
 /-- Whether the subscriber has an update due: the latest records differ from those it was last
@@ -775,19 +790,20 @@ def readAttach (s : State) (id : Id) (bytes : List UInt8) : State × List Effect
 
 /-- What a connection does with a table's look: the first answers the table's request `done` and
 holds the grid it found, whose subscriber holds none yet, and a later one replaces the latest grid
-and sends nothing. -/
+and sends nothing; either marks the table as having taken a look (`State.look`). -/
 def tabled (s : State) (id : Id) (grid : Table.Grid) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.tabling readOnly) =>
-    (s.setWatch id (.table readOnly 0 none grid), [.answer id (result .done {})])
+    ((s.setWatch id (.table readOnly 0 none grid)).look id, [.answer id (result .done {})])
   | .ready _, some (.table readOnly version told _) =>
-    (s.setWatch id (.table readOnly version told grid), [])
+    ((s.setWatch id (.table readOnly version told grid)).look id, [])
   | _, _ => (s, [])
 
 /-- What a free writer sends a watch: a screen's changes since what its subscriber was last told,
 when any, a history's lines and drops since its last update, when any, the bytes waiting for an
 attach's subscriber, when any, or a table's next frame, from the grid its subscriber holds to the
-latest, when they differ (`Table.changes`); then it has told them. -/
+latest, when they differ (`Table.changes`); then it has told them, and a table is no longer marked
+as having taken a look (`State.unlook`), which is all its flush does when the two grids are one. -/
 def flushed (s : State) (id : Id) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.screen told latest) =>
@@ -802,9 +818,9 @@ def flushed (s : State) (id : Id) : State × List Effect :=
     (s.setWatch id (.stream readOnly dec []),
       if pending = [] then [] else [.notify "session/output" (Output.update id pending)])
   | .ready _, some (.table readOnly version told latest) =>
-    if told = some latest then (s, [])
+    if told = some latest then (s.unlook id, [])
     else
-      (s.setWatch id (.table readOnly (version + 1) (some latest) latest),
+      ((s.setWatch id (.table readOnly (version + 1) (some latest) latest)).unlook id,
         [.notify "session/table/changed"
             (Table.update id (Table.changes (version + 1) told latest) none)])
   | _, _ => (s, [])
@@ -813,15 +829,16 @@ def flushed (s : State) (id : Id) : State × List Effect :=
 carries, for a table, the last grid its session's program left, when there is one: the attach or
 the table converses read-only from then on, so nothing more reaches its session; a table not
 answered yet takes that grid as its first look, which answers its request, and an open one as its
-latest; and it sends nothing else. -/
+latest, each a look (`State.look`); and it sends nothing else. -/
 def parted (s : State) (id : Id) (last : Option Table.Grid) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.tabling _) =>
     match last with
-    | some grid => (s.setWatch id (.table true 0 none grid), [.answer id (result .done {})])
+    | some grid =>
+      ((s.setWatch id (.table true 0 none grid)).look id, [.answer id (result .done {})])
     | none => (s.setWatch id (.tabling true), [])
   | .ready _, some (.table _ version told latest) =>
-    (s.setWatch id (.table true version told (last.getD latest)), [])
+    ((s.setWatch id (.table true version told (last.getD latest))).look id, [])
   | .ready _, some (.attaching _) => (s.setWatch id (.attaching true), [])
   | .ready _, some (.stream _ dec pending) => (s.setWatch id (.stream true dec pending), [])
   | _, _ => (s, [])
