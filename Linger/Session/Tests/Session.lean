@@ -239,29 +239,88 @@ example :
       true := by
   native_decide
 
-/-- One read earns one reply: of 1,000 `.history` requests decoded from one
-chunk, the first is answered and every later one is refused. -/
+/-- Every request is answered: of 1,000 `.history` requests decoded from one chunk, each is
+answered, and none is refused. -/
 example :
     (let (_, effs) := run [.connected 1, .bytes 1 (List.replicate 1000 (encode .history)).flatten]
-     effs.count (.send 1 .done) == 1 &&
-        effs.count (.send 1 (.err "one request per read".toUTF8.toList)) == 999) =
+     effs.count (.send 1 .done) == 1000 &&
+        effs.all fun
+          | .send _ (.err _) => false
+          | _ => true) =
       true := by
   native_decide
 
-/-- The allowance renews with every read, so a client that waits for each reply
-is unaffected; within one read, every reply-bearing request shares it. -/
+/-- The events `n` releases of a framer give the connection `id`, one release after another. -/
+def released (f : Framer) (id : Nat) : Nat → List Event
+  | 0 => []
+  | n + 1 => (f.release id).2 ++ released (f.release id).1 id n
+
+/-- The message each event carries, when it is a `.msg`, in order. -/
+def carried (evs : List Event) :
+    List (Option Msg) := evs.map fun
+    | .msg _ m => some m
+    | _ => none
+
+/-- A read's requests are answered as the same requests are in reads of their own, and so are the
+messages a connection's framer releases from them (`Framer.release`), one a round: a control
+resize after three requests sizes the session in each. -/
 example :
-    (let (_, waited) :=
+    (let batch := encode .info ++ encode .history ++ encode .screen ++ encode (.resize 30 10)
+     let (waited, alone) :=
         run
           [.connected 1, .bytes 1 (encode .history), .bytes 1 (encode .screen),
             .bytes 1 (encode .info), .bytes 1 (encode (.resize 30 10))]
-     let (s, batched) :=
-        run
-          [.connected 2,
-            .bytes 2 (encode .info ++ encode .history ++ encode .screen ++ encode (.resize 30 10))]
-     waited.count (.send 1 .done) == 4 && batched.count (.send 2 .done) == 1 &&
-       batched.count (.send 2 (.err "one request per read".toUTF8.toList)) == 3 &&
-       s.vt.cols == 20) =
+      let (read, batched) := run [.connected 2, .bytes 2 batch]
+      let (framed, messages) := run (.connected 3 :: released (Framer.take {} batch) 3 4)
+      alone.count (.send 1 .done) == 4 && batched.count (.send 2 .done) == 4 &&
+        messages.count (.send 3 .done) == 4 &&
+        waited.vt.cols == 30 &&
+        read.vt.cols == 30 &&
+        framed.vt.cols == 30) =
+      true := by
+  native_decide
+
+/-- A release gives the input a framer holds up to its first request, and that request; the next
+gives the rest, and the one after it nothing, the framer then holding nothing. -/
+example :
+    (let f :=
+        Framer.take {}
+          (encode (.input [1]) ++ encode (.input [2]) ++ encode .info ++ encode (.input [3]) ++
+            encode (.resize 30 10))
+     let r1 := f.release 7
+      let r2 := r1.1.release 7
+      let r3 := r2.1.release 7
+      f.holds && carried r1.2 == [some (.input [1]), some (.input [2]), some .info] &&
+        carried r2.2 == [some (.input [3]), some (.resize 30 10)] &&
+        r3.2.isEmpty &&
+        !r3.1.holds) =
+      true := by
+  native_decide
+
+/-- A frame over `Wire.maxPayload` after a request: the request comes first, then `.malformed`
+once, then nothing; a read the failed decoder takes adds nothing. -/
+example :
+    (let f := Framer.take {} (encode .info ++ [6, 0xFF, 0xFF, 0xFF, 0x7F])
+     let r1 := f.release 7
+      let r2 := r1.1.release 7
+      let r3 := (r2.1.take (encode .info)).release 7
+      carried r1.2 == [some .info] &&
+        (match r2.2 with
+        | [.malformed 7] => true
+        | _ => false) &&
+        r3.2.isEmpty &&
+        !r3.1.holds) =
+      true := by
+  native_decide
+
+/-- A frame split across two reads is one message: after the first the framer holds part of it
+and nothing to release, and the second completes it, which the next release gives. -/
+example :
+    (let frame := encode (.resize 30 10)
+     let f := Framer.take {} (frame.take 3)
+      let g := f.take (frame.drop 3)
+      !f.holds && f.decoder.buf.length == 3 && carried (g.release 4).2 == [some (.resize 30 10)] &&
+        g.decoder.buf.isEmpty) =
       true := by
   native_decide
 

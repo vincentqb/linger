@@ -562,10 +562,10 @@ private def broadcast (s : State) (bytes : List UInt8) : List (Effect Plan) :=
 
 /-! ## Message handling (client → daemon) -/
 
-/-- Handle one client message; one query per read is answered (`Client.answered`). A connection's
-rights are its mode alone: a watcher, a client that attached read-only, may look and leave,
-whatever its size: its keystrokes are dropped and its requests to disconnect every client or end
-the session are refused. -/
+/-- Handle one client message, each request answered as it comes. A connection's rights are its
+mode alone: a watcher, a client that attached read-only, may look and leave, whatever its size:
+its keystrokes are dropped and its requests to disconnect every client or end the session are
+refused. -/
 private def onMsg (s : State) (c : Client) (m : Msg) : State × List (Effect Plan) :=
   match m with
   | .attach mode cols rows =>
@@ -600,12 +600,9 @@ private def onMsg (s : State) (c : Client) (m : Msg) : State × List (Effect Pla
     let s := s.setClient c
     if c.attached then resizeOwned s c
     else
-      if c.answered then (s, [.send c.id (.err "one request per read".toUTF8.toList)])
-      else
-        -- a control connection (`linger resize`): the named stage above owns
-        -- the decision, and `controlResize_never_overrides` the invariant
-        let c := { c with answered := true }
-        controlResize (s.setClient c) c cols rows
+      -- a control connection (`linger resize`): the named stage above owns
+      -- the decision, and `controlResize_never_overrides` the invariant
+      controlResize s c cols rows
   | .detachAll =>
     if c.mode == .readOnly then (s, [.send c.id (.err "read-only".toUTF8.toList)])
     else
@@ -616,14 +613,8 @@ private def onMsg (s : State) (c : Client) (m : Msg) : State × List (Effect Pla
     -- connection closes, so nothing it sent after the kill takes effect
     if c.mode == .readOnly then (s, [.send c.id (.err "read-only".toUTF8.toList)])
     else (s, [.stopProgram, .close c.id])
-  | .info =>
-    if c.answered then (s, [.send c.id (.err "one request per read".toUTF8.toList)])
-    else (s.setClient { c with answered := true }, infoMsgs c.id (infoText s))
-  | .history =>
-    if c.answered then (s, [.send c.id (.err "one request per read".toUTF8.toList)])
-    else
-      (s.setClient { c with answered := true },
-        outputMsgs c.id (Render.history s.vt) ++ [.send c.id .done])
+  | .info => (s, infoMsgs c.id (infoText s))
+  | .history => (s, outputMsgs c.id (Render.history s.vt) ++ [.send c.id .done])
   | .screen =>
     -- `linger capture`: the grid only, plain text. Delivering the current
     -- screen IS a look, so it catches the read mark up and clears an ask and an
@@ -632,12 +623,10 @@ private def onMsg (s : State) (c : Client) (m : Msg) : State × List (Effect Pla
     -- from this moment. `.info` must never do this
     -- (`ls` polls every daemon; a listing that marks everything read destroys
     -- the status column) and `.history` stays an export, not an observation.
-    if c.answered then (s, [.send c.id (.err "one request per read".toUTF8.toList)])
-    else
-      ({ s.setClient { c with answered := true } with
-          lookSeq := s.outSeq, asking := false, notice := none, finished := none,
-          unseenLines := false },
-        outputMsgs c.id (Render.screenText s.vt) ++ [.send c.id .done])
+    ({ s with
+        lookSeq := s.outSeq, asking := false, notice := none, finished := none,
+        unseenLines := false },
+      outputMsgs c.id (Render.screenText s.vt) ++ [.send c.id .done])
   | .wait =>
     match s.ended with
     | some ending => (s, ending.told.map (Effect.send c.id))
@@ -756,12 +745,7 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
       if dec.errored then
         let (s, effs) := closeClient s id
         (s, .close id :: effs)
-      else
-        feedMsgs id msgs
-          (s.setClient
-              { c with
-                decoder := dec, answered := false },
-            [])
+      else feedMsgs id msgs (s.setClient { c with decoder := dec }, [])
   | .msg id m =>
     -- one message the connection's framer read from its bytes: its request, answered as the
     -- connection's record stands; a message from a dropped client changes nothing

@@ -106,14 +106,17 @@ def rDecoder : R Wire.Decoder := fun l => do
   let (errored, l) ← rBool l
   some ({ buf, errored }, l)
 
-/-- A client's record, field by field. -/
+/-- A client's record, field by field, and before its decoder a byte that once said whether the
+connection's last read had a request answered, written false: a session answers every request, and
+the format keeps the byte, so that a daemon of an earlier build reads what this one writes. -/
 def wClient (c : Client) : List UInt8 :=
   wNat c.id ++ wU32 c.cols ++ wU32 c.rows ++ wBool c.attached ++ wMode c.mode ++ wNat c.seq ++
     wBool c.waiting ++
-    wBool c.answered ++
+    wBool false ++
     wDecoder c.decoder
 
-/-- Inverse of `wClient`. -/
+/-- Inverse of `wClient`: the byte before the decoder is read as a flag and dropped, whatever it
+says, as a daemon of an earlier build wrote it. -/
 def rClient : R Client := fun l => do
   let (id, l) ← rNat l
   let (cols, l) ← rU32 l
@@ -122,9 +125,9 @@ def rClient : R Client := fun l => do
   let (mode, l) ← rMode l
   let (seq, l) ← rNat l
   let (waiting, l) ← rBool l
-  let (answered, l) ← rBool l
+  let (_, l) ← rBool l
   let (decoder, l) ← rDecoder l
-  some ({ id, cols, rows, attached, mode, seq, waiting, answered, decoder }, l)
+  some ({ id, cols, rows, attached, mode, seq, waiting, decoder }, l)
 
 /-- The mediator's scanner: its kind, then what it holds. -/
 def wScan : Mediation.Scan → List UInt8

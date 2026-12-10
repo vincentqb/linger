@@ -21,8 +21,10 @@ cannot be run, or fails leaves the daemon serving, as it was (`upgrade_continues
 names it but, asked before the exec whether it takes the handoff written for it, does not answer
 yes, though the suite's would end the program if it ran, and as does one that names it but leaves
 a child in the background holding its output, which ends with it once its probe's time has passed
-(`probeMs`); and a daemon whose `info` names no handoff format is reported as started by an older
-linger, never asked.
+(`probeMs`); an upgrade asked while another connection's framer holds requests it read waits,
+without refusing, until the rounds have released them, and every request is answered, by the image
+that read it or by the one after it; and a daemon whose `info` names no handoff format is reported
+as started by an older linger, never asked.
 
 A writable attach by a binary of a higher build hands the daemon over to that binary first
 (`upgrade_continues`). The suite makes a binary of build 0 by rewriting the digits of the built
@@ -236,6 +238,61 @@ def spawnAs (e : Env) (bin : String) (args : Array String) : IO Client := do
   let (pid, fd) ← spawnPty 80 24 "" bin args e.ptyEnv
   return { pid, fd }
 
+/-- What a connection that asked many requests heard: its decoder, the `done` replies and the `info`
+answers it read, its refusals, and whether it ended. -/
+private structure Heard where
+  /-- The decoder of what the connection reads. -/
+  decoder : Linger.Session.Wire.Decoder := {}
+  /-- The `done` replies it read. -/
+  dones : Nat := 0
+  /-- The `info` answers it read. -/
+  infos : Nat := 0
+  /-- What each refusal it read said. -/
+  refusals : List String := []
+  /-- Whether the connection ended. -/
+  ended : Bool := false
+
+/-- Read what `fd` says, after what `h` heard, until `dones` replies in all are `done`, one is a
+refusal, the connection ends, or the monotonic clock passes `deadline`. -/
+private def hearUntil (fd : UInt32) (h : Heard) (dones deadline : Nat) : IO Heard := do
+  let mut h := h
+  while h.dones < dones && h.refusals.isEmpty && !h.ended do
+    let now ← monotonicMs
+    if now ≥ deadline then
+      break
+    let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
+    if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) == 0 then
+      continue
+    -- a connection the daemon reset has ended
+    match
+      ←
+        (try
+            read fd 65536
+          catch _ =>
+            pure none) with
+    | none =>
+      h := { h with ended := true }
+    | some bytes =>
+      if bytes.isEmpty then
+        h := { h with ended := true }
+      else
+        let (decoder, msgs) := Linger.Session.wire.feed h.decoder bytes.toList
+        h := { h with decoder }
+        for m in msgs do
+          match m with
+          | .done =>
+            h := { h with dones := h.dones + 1 }
+          | .infoReply _ =>
+            h := { h with infos := h.infos + 1 }
+          | .err why =>
+            h :=
+              { h with
+                refusals :=
+                  h.refusals ++ [String.fromUTF8? (ByteArray.mk why.toArray) |>.getD "?"] }
+          | _ =>
+            pure ()
+  return h
+
 /-- The upgrade suite. -/
 def run : IO UInt32 :=
   Env.suite "upgrade" fun e => do
@@ -417,6 +474,56 @@ def run : IO UInt32 :=
         s!"a target that names this format but leaves a child holding its output is refused once \
           its probe's time has passed, the child ending with it, and the program runs on ({held}, \
           after {tookMs} ms; child {child})"
+    -- an upgrade asked while another connection's framer holds requests waits for them, and is
+    -- not refused: that connection writes 2,000 `info` requests, one a write, as fast as the
+    -- daemon reads them, which holds those of a read and releases one a round, and the upgrade
+    -- comes once 100 are answered; every request is answered, by the image that read it or by
+    -- the one after it, which reads the rest from the same socket, and the program runs on
+    let (qRc, _, _) ← e.cli #["start", "q", "/bin/cat"]
+    let qPid ← e.info "q" "pid"
+    let qDaemon ← e.daemonPid "q"
+    let qSocket := s!"{e.dir}/q.sock"
+    let requests := 2000
+    let raw ← unixConnect qSocket
+    let mut flood : Heard := { ended := raw < 0 }
+    let mut answer : Except IO.Error (Option String) := .ok (some "not asked")
+    if raw ≥ 0 then
+      let fd := raw.toUInt64.toUInt32
+      let frame := ByteArray.mk (Linger.Session.Wire.encode .info).toArray
+      let writer ←
+        IO.asTask
+            (do
+              for _ in List.range requests do
+                writeAll fd frame)
+            Task.Priority.dedicated
+      let deadline := (← monotonicMs) + hangMs
+      flood ← hearUntil fd {} 100 deadline
+      let asked ← IO.asTask (askUpgrade qSocket next) Task.Priority.dedicated
+      flood ← hearUntil fd flood requests deadline
+      answer ← IO.wait asked
+      -- a writer the daemon stopped reading ends once the session does
+      if flood.dones < requests then
+        e.killAll #["q"]
+      discard <| IO.wait writer
+      close fd
+    let qImage ← imageOf (qDaemon.getD 0)
+    let said :=
+      match answer with
+      | .ok none => "done"
+      | .ok (some why) => why
+      | .error err => toString err
+    expect
+        (qRc == 0 && answer matches .ok none && flood.dones == requests &&
+          flood.infos == requests &&
+          flood.refusals.isEmpty &&
+          (← e.info "q" "pid") == qPid &&
+          (← e.daemonPid "q") == qDaemon &&
+          qImage.all (· == next))
+        s!"an upgrade asked while another connection's framer holds its requests waits for them: \
+          every request is answered, the upgrade is not refused, and the program runs on in the \
+          same daemon, which runs the target ({flood.dones} of {requests} done, {flood.infos} \
+          info, refused {flood.refusals.take 1}; upgrade {said}; image {qImage})"
+    e.killAll #["q"]
     -- a daemon an older linger started is never asked: it listens before `upgrade` runs, and
     -- answers every connection, the attached client's looks among them
     let oldSocket := s!"{e.dir}/old.sock"

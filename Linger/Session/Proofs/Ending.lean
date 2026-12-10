@@ -694,36 +694,19 @@ theorem onMsg_heard (s : State) (c : Client) (m : Msg) (hc : s.client? c.id = so
     let c1 : Client :=
       { c with
         cols, rows }
-    let c2 : Client := { c1 with answered := true }
     have h1 : (s.setClient c1).client? c.id = some c1 := client?_setClient (c := c1) hc
-    have h2 : ((s.setClient c1).setClient c2).client? c.id = some c2 :=
-      client?_setClient (c := c2) h1
+    refine ⟨c1, ?_, heard⟩
     split
-    · refine ⟨c1, ?_, heard⟩
-      unfold resizeOwned
+    · unfold resizeOwned
       split
       · simp only [State.client?, resize_clients]; exact h1
       · exact h1
-    · split
-      · exact ⟨c1, h1, heard⟩
-      · refine ⟨c2, ?_, heard⟩
-        unfold controlResize
-        split
-        · exact h2
-        · split
-          · exact h2
-          · simp only [State.client?, resize_clients]; exact h2
-  | info
-  | history
-  | screen =>
-    have h1 := client?_setClient (c := { c with answered := true }) hc
-    unfold onMsg
-    dsimp only
-    split
-    · exact ⟨c, hc, heard⟩
-    · refine ⟨{ c with answered := true }, ?_, heard⟩
-      simp only [State.client?] at h1 ⊢
-      exact h1
+    · unfold controlResize
+      split
+      · exact h1
+      · split
+        · exact h1
+        · simp only [State.client?, resize_clients]; exact h1
   | wait =>
     unfold onMsg
     dsimp only
@@ -793,8 +776,7 @@ theorem feedMsgs_wait (id : Nat) (msgs : List Msg) (s : State) {c : Client}
       (fun s c m hc _ => by
         have hid := client?_id hc
         subst hid
-        obtain ⟨c', h', -⟩ := onMsg_sender s c m hc
-        exact ⟨c', h'⟩)
+        exact onMsg_sender s c m hc)
       ⟨c, hc⟩
   have still : (feedMsgs id before (s, [])).1.ended = none :=
     feedMsgs_preserves id before (s, []) (P := fun s => s.ended = none)
@@ -862,14 +844,14 @@ theorem step_heard (s : State) (ev : Event) (id : Nat)
           dsimp only
           have hid := client?_id hc
           have hc' : s.client? c.id = some c := by rw [hid]; exact hc
-          rw [← hid, client?_setClient (c := { c with decoder := _, answered := false }) hc']
+          rw [← hid, client?_setClient (c := { c with decoder := (c.decoder.feed chunk).1 }) hc']
           rw [hc] at heard
           exact heard
         · have other : id ≠ c.id := by rw [client?_id hc]; exact Ne.symm same
           rw [feedMsgs_other cid _ _ (Ne.symm same)]
           dsimp only
           rw [setClient_other
-              (c := { c with decoder := (c.decoder.feed chunk).1, answered := false }) other]
+              (c := { c with decoder := (c.decoder.feed chunk).1 }) other]
           exact heard
   | msg cid m =>
     intro _
@@ -956,11 +938,11 @@ public theorem trace_bytes_wait_waiting (vt : Vt.Vt) (fields metadata : List (St
     have hc : (trace step (State.boot vt fields metadata) pre).1.client? c.id = some c := by
       rw [hid]; exact connected
     refine
-      feedMsgs_wait id _ _ (c := { c with decoder := (c.decoder.feed chunk).1, answered := false })
+      feedMsgs_wait id _ _ (c := { c with decoder := (c.decoder.feed chunk).1 })
         ?_ ((setClient_ended _ _).trans unended) read now
     rw [← hid]
     exact
-      client?_setClient (c := { c with decoder := (c.decoder.feed chunk).1, answered := false }) hc
+      client?_setClient (c := { c with decoder := (c.decoder.feed chunk).1 }) hc
 
 /-- A connection that connects to a booted session and sends `wait` is waiting: the case of
 `trace_bytes_wait_waiting` with nothing before the connection and nothing after its `wait`. -/
@@ -1251,36 +1233,19 @@ theorem onMsg_rights (s : State) (c : Client) (m : Msg) (hc : s.client? c.id = s
     let c1 : Client :=
       { c with
         cols, rows }
-    let c2 : Client := { c1 with answered := true }
     have h1 : (s.setClient c1).client? c.id = some c1 := client?_setClient (c := c1) hc
-    have h2 : ((s.setClient c1).setClient c2).client? c.id = some c2 :=
-      client?_setClient (c := c2) h1
+    refine ⟨c1, ?_, rfl, rfl⟩
     split
-    · refine ⟨c1, ?_, rfl, rfl⟩
-      unfold resizeOwned
+    · unfold resizeOwned
       split
       · simp only [State.client?, resize_clients]; exact h1
       · exact h1
-    · split
-      · exact ⟨c1, h1, rfl, rfl⟩
-      · refine ⟨c2, ?_, rfl, rfl⟩
-        unfold controlResize
-        split
-        · exact h2
-        · split
-          · exact h2
-          · simp only [State.client?, resize_clients]; exact h2
-  | info
-  | history
-  | screen =>
-    have h1 := client?_setClient (c := { c with answered := true }) hc
-    unfold onMsg
-    dsimp only
-    split
-    · exact ⟨c, hc, rfl, rfl⟩
-    · refine ⟨{ c with answered := true }, ?_, rfl, rfl⟩
-      simp only [State.client?] at h1 ⊢
-      exact h1
+    · unfold controlResize
+      split
+      · exact h1
+      · split
+        · exact h1
+        · simp only [State.client?, resize_clients]; exact h1
   | wait =>
     unfold onMsg
     dsimp only
@@ -1588,14 +1553,14 @@ theorem feedMsgs_kill_ends (id : Nat) (msgs : List Msg) (acc : State × List (Ef
     | _ => exact plain (by simp) (by simp) (by simp) (by simpa [Kill.reached] using reached)
 
 /-- A read from a connection whose frames decode is its batch of messages, answered from its record
-with the decoder it reached and no request yet answered. -/
+with the decoder it reached. -/
 theorem step_bytes_batch (s : State) (id : Nat) (chunk : List UInt8) (c : Client)
     (hc : s.client? id = some c) (healthy : (c.decoder.feed chunk).1.errored = false) :
     step s (.bytes id chunk) =
       feedMsgs id (c.decoder.feed chunk).2
         (s.setClient
             { c with
-              decoder := (c.decoder.feed chunk).1, answered := false },
+              decoder := (c.decoder.feed chunk).1 },
           []) := by
   simp [step, hc, healthy]
 
@@ -1622,7 +1587,7 @@ theorem step_stops_only (s : State) (ev : Event) (stops : (step s ev).2.any Effe
         exact
           feedMsgs_stops_reached id _ _
             { c with
-              decoder := (c.decoder.feed chunk).1, answered := false }
+              decoder := (c.decoder.feed chunk).1 }
             (by
               rw [← he];
               exact
@@ -1726,7 +1691,7 @@ theorem step_saves_only (s : State) (ev : Event) :
             (batch id (c.decoder.feed chunk).2
               (s.setClient
                   { c with
-                    decoder := (c.decoder.feed chunk).1, answered := false },
+                    decoder := (c.decoder.feed chunk).1 },
                 [])
               rfl)
         rw [quiet.1, quiet.2]
@@ -1843,10 +1808,10 @@ theorem step_kill_heeded (s : State) (held : Held s) (id : Nat) (chunk : List UI
           feedMsgs_kill_ends id (c.decoder.feed chunk).2
             (s.setClient
                 { c with
-                  decoder := (c.decoder.feed chunk).1, answered := false },
+                  decoder := (c.decoder.feed chunk).1 },
               [])
             { c with
-              decoder := (c.decoder.feed chunk).1, answered := false }
+              decoder := (c.decoder.feed chunk).1 }
             (setClient_held held ⟨ranked.1, ranked.2⟩)
             (by
               rw [← he];

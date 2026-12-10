@@ -26,7 +26,7 @@ steps, its connections, the record fields its snapshot holds and the tick it ask
 @[expose, reducible]
 def Bounded.of {V Plan : Type} (M : Session.Machine V Plan) (Q : Session.Process)
     (K : Client.Policy V) (I : Import.Importer V) : Prop :=
-  Bounded M.boot M.load M.step M.client? M.roster M.own M.wake Q K I
+  Bounded M.boot M.load M.step M.roster M.own M.wake Q K I
 
 /-- **A resume restores the session** (`ResumeRestores`), of a session machine `M`: how it boots,
 the terminal a boot starts from, and the terminal and record fields its snapshot holds. -/

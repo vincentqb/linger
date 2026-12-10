@@ -141,9 +141,7 @@ theorem onMsg_mediated (s : State) (c : Client) (m : Msg) :
     dsimp only
     split
     · exact (resizeOwned_mediated _ _).1
-    · split
-      · rfl
-      · exact (controlResize_mediated _ _ _ _).1
+    · exact (controlResize_mediated _ _ _ _).1
   | _ =>
     rw [ptySizes_nil fun cols rows mem => ?_]
     · exact onMsg_vt_quiet s c _ (by simp) (by simp)
@@ -218,10 +216,7 @@ theorem step_mediated (s : State) (ev : Event) :
       · rw [step_bytes_read hc hfail]
         obtain ⟨v, sc⟩ :=
           feedMsgs_mediated id (c.decoder.feed chunk).2
-            (s.setClient
-              { c with
-                decoder := (c.decoder.feed chunk).1, answered := false })
-            [] s.vt s.scan rfl rfl
+            (s.setClient { c with decoder := (c.decoder.feed chunk).1 }) [] s.vt s.scan rfl rfl
         exact Prod.ext v sc
       · rw [step_bytes_failed hc hfail]
         rw [ptySizes_nil fun cols rows mem => by
@@ -362,18 +357,17 @@ def Hears.one (events others : Bool) (r : Rights) : Msg → List (List UInt8)
 /-- What `Hears.msgs` reads of a read's messages is the first message's own writes, then the
 rest's, from the rights the size rule's reading of the first leaves, and nothing after a message
 that ends what its read does. -/
-theorem Hears.msgs_ask (roster : List Client) (events others : Bool) (v : Client)
-    (fresh answered : Bool) (size : Nat × Nat) (m : Msg) (rest : List Msg) :
+theorem Hears.msgs_ask (roster : List Client) (events others : Bool) (v : Client) (fresh : Bool)
+    (size : Nat × Nat) (m : Msg) (rest : List Msg) :
     Hears.msgs events others (Rights.of v) (m :: rest) =
       Hears.one events others (Rights.of v) m ++
-        (Size.ask roster v fresh answered size m).elim []
+        (Size.ask roster v fresh size m).elim []
           (fun a => Hears.msgs events others (Rights.of a.2.1) rest) := by
   cases m with
   | attach mode cols rows =>
     cases ha : v.attached <;> simp [Hears.msgs, Hears.one, Size.ask, Rights.of, ha]
   | resize cols rows =>
-    cases ha : v.attached <;> cases answered <;>
-      simp [Hears.msgs, Hears.one, Size.ask, Rights.of, ha]
+    cases ha : v.attached <;> simp [Hears.msgs, Hears.one, Size.ask, Rights.of, ha]
   | kill => cases hm : v.mode <;> simp [Hears.msgs, Hears.one, Size.ask, Rights.of, hm]
   | detachAll =>
     cases hm : v.mode <;> cases ha : v.attached <;>
@@ -432,12 +426,11 @@ theorem onMsg_attach_pty (r : State) (c : Client) (mode : Mode) (cols rows : UIn
 
 section Messages
 
-variable {roster : List Client} {id : Nat} {v : Client} {fresh answered : Bool} {r : State}
-  {real : Client}
+variable {roster : List Client} {id : Nat} {v : Client} {fresh : Bool} {r : State} {real : Client}
 
 /-- **Each message writes the program what `Hears.one` reads of it**: a writer's input, and the
 focus report an attach of a writer owes when nobody else could type. -/
-theorem onMsg_hears (t : ReadTracks roster id v fresh answered r real) (m : Msg) :
+theorem onMsg_hears (t : ReadTracks roster id v fresh r real) (m : Msg) :
     (onMsg r real m).2.filterMap Effect.pty? =
       Hears.one r.vt.getModes.focusEvents (Hears.others roster id) (Rights.of v) m := by
   cases m with
@@ -478,38 +471,38 @@ end Messages
 effects so far wrote, from records that follow the size rule's reading while nothing asked the
 connection's close or the daemon's exit, at a terminal whose modes are `modes`. -/
 theorem feedMsgs_hears (roster : List Client) (id : Nat) (modes : Vt.Modes) :
-    ∀ (msgs : List Msg) (v : Client) (fresh answered : Bool) (r : State) (acc : List (Effect Plan))
+    ∀ (msgs : List Msg) (v : Client) (fresh : Bool) (r : State) (acc : List (Effect Plan))
       (real : Client),
-      ReadTracks roster id v fresh answered r real →
+      ReadTracks roster id v fresh r real →
         r.vt.getModes = modes →
         Effect.close id ∉ acc →
         Effect.exit ∉ acc →
         (feedMsgs id msgs (r, acc)).2.filterMap Effect.pty? =
           acc.filterMap Effect.pty? ++
             Hears.msgs modes.focusEvents (Hears.others roster id) (Rights.of v) msgs
-  | [], _, _, _, _, _, _, _, _, _, _ => by simp [feedMsgs, Hears.msgs]
-  | m :: rest, v, fresh, answered, r, acc, real, t, hm, hclose, hexit => by
+  | [], _, _, _, _, _, _, _, _, _ => by simp [feedMsgs, Hears.msgs]
+  | m :: rest, v, fresh, r, acc, real, t, hm, hclose, hexit => by
     have split : feedMsgs id (m :: rest) (r, acc) = feedMsgs id rest (feedMsgs id [m] (r, acc)) :=
       feedMsgs_append id [m] rest (r, acc)
     have one := onMsg_hears t m
     rw [hm] at one
     rw [split, feedMsgs_one id m (r, acc) hclose hexit t.found,
-      Hears.msgs_ask roster _ _ v fresh answered (r.vt.colCount, r.vt.rowCount) m rest, ← one]
+      Hears.msgs_ask roster _ _ v fresh (r.vt.colCount, r.vt.rowCount) m rest, ← one]
     dsimp only
     have answers := onMsg_tracks t m
-    cases hask : Size.ask roster v fresh answered (r.vt.colCount, r.vt.rowCount) m with
+    cases hask : Size.ask roster v fresh (r.vt.colCount, r.vt.rowCount) m with
     | none =>
       rw [hask] at answers
       obtain ⟨-, -, closed⟩ := answers
       rw [feedMsgs_after_close id rest _ (List.mem_append_right _ closed)]
       simp [List.filterMap_append]
     | some a =>
-      obtain ⟨next, v', fresh', answered'⟩ := a
+      obtain ⟨next, v', fresh'⟩ := a
       rw [hask] at answers
       obtain ⟨-, -, nclose, nexit, real', t'⟩ := answers
       have modes' : (onMsg r real m).1.vt.getModes = modes :=
         onMsg_vt_preserves (P := fun vt => vt.getModes = modes) (fun _ _ _ h => h) m hm
-      rw [feedMsgs_hears roster id modes rest v' fresh' answered' (onMsg r real m).1
+      rw [feedMsgs_hears roster id modes rest v' fresh' (onMsg r real m).1
           (acc ++ (onMsg r real m).2) real' t' modes' (by simp [hclose, nclose])
           (by simp [hexit, nexit])]
       simp [List.filterMap_append, List.append_assoc]
@@ -584,7 +577,7 @@ theorem step_hears (s : State) (held : Held s) (ev : Event) :
     | some c =>
       cases hfail : (c.decoder.feed chunk).1.errored
       · rw [step_bytes_read hc hfail,
-          feedMsgs_hears s.clients id s.vt.getModes _ c false false _ [] _
+          feedMsgs_hears s.clients id s.vt.getModes _ c false _ [] _
             (step_start held hc (c.decoder.feed chunk).1) rfl List.not_mem_nil List.not_mem_nil]
         simp [Hears.owed, hc, hfail]
       · rw [step_bytes_failed hc hfail]
@@ -597,8 +590,8 @@ theorem step_hears (s : State) (held : Held s) (ev : Event) :
     | some
       c =>
       rw [step_msg,
-        feedMsgs_hears s.clients id s.vt.getModes [m] c false c.answered s [] c (msg_start held hc)
-          rfl List.not_mem_nil List.not_mem_nil]
+        feedMsgs_hears s.clients id s.vt.getModes [m] c false s [] c (msg_start held hc) rfl
+          List.not_mem_nil List.not_mem_nil]
       simp [Hears.owed, hc]
   | malformed id =>
     cases hc : s.client? id with
@@ -755,9 +748,9 @@ theorem attachesFresh_eq {c d : Client} (h : c.attached = d.attached) (m : Msg) 
     attachesFresh c m = attachesFresh d m := by cases m <;> simp [attachesFresh, h]
 
 /-- The size rule attaches a record exactly at a message that attaches it. -/
-theorem Size.ask_attachesFresh {roster : List Client} {c : Client} {fresh answered : Bool}
-    {size : Nat × Nat} {m : Msg} {next : Option (Nat × Nat)} {c' : Client} {fresh' answered' : Bool}
-    (h : Size.ask roster c fresh answered size m = some (next, c', fresh', answered')) :
+theorem Size.ask_attachesFresh {roster : List Client} {c : Client} {fresh : Bool} {size : Nat × Nat}
+    {m : Msg} {next : Option (Nat × Nat)} {c' : Client} {fresh' : Bool}
+    (h : Size.ask roster c fresh size m = some (next, c', fresh')) :
     (!c.attached && c'.attached) = attachesFresh c m := by
   cases m with
   | attach mode cols rows =>
@@ -798,9 +791,8 @@ theorem Size.ask_attachesFresh {roster : List Client} {c : Client} {fresh answer
     simp [attachesFresh]
 
 /-- The size rule reads on from no message that attaches its record. -/
-theorem Size.ask_none_attaches {roster : List Client} {c : Client} {fresh answered : Bool}
-    {size : Nat × Nat} {m : Msg} (h : Size.ask roster c fresh answered size m = none) :
-    attachesFresh c m = false := by
+theorem Size.ask_none_attaches {roster : List Client} {c : Client} {fresh : Bool} {size : Nat × Nat}
+    {m : Msg} (h : Size.ask roster c fresh size m = none) : attachesFresh c m = false := by
   cases m with
   | attach mode cols rows =>
     simp only [Size.ask] at h
@@ -907,17 +899,17 @@ theorem onMsg_repaints (s : State) (c : Client) (m : Msg) :
 those its effects so far asked, from records that follow the size rule's reading while nothing
 asked the connection's close or the daemon's exit. -/
 theorem feedMsgs_repaints (roster : List Client) (id : Nat) :
-    ∀ (msgs : List Msg) (v : Client) (fresh answered : Bool) (r : State) (acc : List (Effect Plan))
+    ∀ (msgs : List Msg) (v : Client) (fresh : Bool) (r : State) (acc : List (Effect Plan))
       (real : Client),
-      ReadTracks roster id v fresh answered r real →
+      ReadTracks roster id v fresh r real →
         Effect.close id ∉ acc →
         Effect.exit ∉ acc →
         (feedMsgs id msgs (r, acc)).2.filter (fun e => e.resizes || e.replays) =
           acc.filter (fun e => e.resizes || e.replays) ++
-            Repaint.msgs Vt.Vt.resize Replay.start roster id v fresh answered
-              (r.vt.colCount, r.vt.rowCount) r.vt msgs
-  | [], _, _, _, _, _, _, _, _, _ => by simp [feedMsgs, Repaint.msgs]
-  | m :: rest, v, fresh, answered, r, acc, real, t, hclose, hexit => by
+            Repaint.msgs Vt.Vt.resize Replay.start roster id v fresh (r.vt.colCount, r.vt.rowCount)
+              r.vt msgs
+  | [], _, _, _, _, _, _, _, _ => by simp [feedMsgs, Repaint.msgs]
+  | m :: rest, v, fresh, r, acc, real, t, hclose, hexit => by
     have split : feedMsgs id (m :: rest) (r, acc) = feedMsgs id rest (feedMsgs id [m] (r, acc)) :=
       feedMsgs_append id [m] rest (r, acc)
     rw [split, feedMsgs_one id m (r, acc) hclose hexit t.found]
@@ -925,7 +917,7 @@ theorem feedMsgs_repaints (roster : List Client) (id : Nat) :
     have shown := onMsg_repaints r real m
     rw [resizes_of_sizes, t.realId, attachesFresh_eq t.attached] at shown
     have screen := onMsg_mediated r real m
-    cases hask : Size.ask roster v fresh answered (r.vt.colCount, r.vt.rowCount) m with
+    cases hask : Size.ask roster v fresh (r.vt.colCount, r.vt.rowCount) m with
     | none =>
       rw [hask] at answers
       obtain ⟨-, sizes, closed⟩ := answers
@@ -934,11 +926,11 @@ theorem feedMsgs_repaints (roster : List Client) (id : Nat) :
       simp only [Repaint.msgs, hask, List.filter_append, shown]
       simp
     | some a =>
-      obtain ⟨next, v', fresh', answered'⟩ := a
+      obtain ⟨next, v', fresh'⟩ := a
       rw [hask] at answers
       obtain ⟨sizes, dims, nclose, nexit, real', t'⟩ := answers
-      rw [feedMsgs_repaints roster id rest v' fresh' answered' (onMsg r real m).1
-          (acc ++ (onMsg r real m).2) real' t' (by simp [hclose, nclose]) (by simp [hexit, nexit])]
+      rw [feedMsgs_repaints roster id rest v' fresh' (onMsg r real m).1 (acc ++ (onMsg r real m).2)
+          real' t' (by simp [hclose, nclose]) (by simp [hexit, nexit])]
       have after :
         (onMsg r real m).1.vt = next.elim r.vt fun size => r.vt.resize size.1 size.2 := by
         rw [screen, sizes]
@@ -1005,7 +997,7 @@ theorem step_repaints (s : State) (held : Held s) (ev : Event) :
     | some c =>
       cases hfail : (c.decoder.feed chunk).1.errored
       · rw [step_bytes_read hc hfail,
-          feedMsgs_repaints s.clients id _ c false false _ [] _
+          feedMsgs_repaints s.clients id _ c false _ [] _
             (step_start held hc (c.decoder.feed chunk).1) List.not_mem_nil List.not_mem_nil]
         simp only [Repaint.owed, hc, hfail]
         rfl
@@ -1025,8 +1017,8 @@ theorem step_repaints (s : State) (held : Held s) (ev : Event) :
     | some
       c =>
       rw [step_msg,
-        feedMsgs_repaints s.clients id [m] c false c.answered s [] c (msg_start held hc)
-          List.not_mem_nil List.not_mem_nil]
+        feedMsgs_repaints s.clients id [m] c false s [] c (msg_start held hc) List.not_mem_nil
+          List.not_mem_nil]
       simp only [Repaint.owed, hc]
       rfl
   | _ => exact quiet _ (by simp) (by simp)
@@ -1082,9 +1074,9 @@ theorem leads_shape {front quiet rest : List (Effect Plan)} {r : Effect Plan}
 
 /-- **An attach of a connection not yet attached asks nothing before its repaint but the pty's
 resize and the focus-in report**, and asks that repaint. -/
-theorem onMsg_attach_leads {roster : List Client} {id : Nat} {v : Client} {fresh answered : Bool}
-    {r : State} {real : Client} (t : ReadTracks roster id v fresh answered r real) (mode : Mode)
-    (cols rows : UInt32) (ha : v.attached = false) :
+theorem onMsg_attach_leads {roster : List Client} {id : Nat} {v : Client} {fresh : Bool} {r : State}
+    {real : Client} (t : ReadTracks roster id v fresh r real) (mode : Mode) (cols rows : UInt32)
+    (ha : v.attached = false) :
     Repaint.leads (onMsg r real (.attach mode cols rows)).2 = true ∧
       ∃ e ∈ (onMsg r real (.attach mode cols rows)).2, e.replays = true := by
   have hra : real.attached = false := t.attached.trans ha
@@ -1139,35 +1131,19 @@ theorem step_first_leads (s : State) (held : Held s) (id : Nat) (chunk : List UI
         rows =>
         have split :
           feedMsgs id (.attach mode cols rows :: rest)
-              (s.setClient
-                  { c with
-                    decoder := (c.decoder.feed chunk).1, answered := false },
-                []) =
+              (s.setClient { c with decoder := (c.decoder.feed chunk).1 }, []) =
             feedMsgs id rest
               (feedMsgs id [.attach mode cols rows]
-                (s.setClient
-                    { c with
-                      decoder := (c.decoder.feed chunk).1, answered := false },
-                  [])) :=
+                (s.setClient { c with decoder := (c.decoder.feed chunk).1 }, [])) :=
           feedMsgs_append id [_] rest _
         rw [split, feedMsgs_one id _ _ List.not_mem_nil List.not_mem_nil t.found]
         obtain ⟨more, grows⟩ :=
           feedMsgs_grows id rest
-            ((onMsg
-                  (s.setClient
-                    { c with
-                      decoder := (c.decoder.feed chunk).1, answered := false })
-                  { c with
-                    decoder := (c.decoder.feed chunk).1, answered := false }
-                  (.attach mode cols rows)).1,
+            ((onMsg (s.setClient { c with decoder := (c.decoder.feed chunk).1 })
+                  { c with decoder := (c.decoder.feed chunk).1 } (.attach mode cols rows)).1,
               [] ++
-                (onMsg
-                    (s.setClient
-                      { c with
-                        decoder := (c.decoder.feed chunk).1, answered := false })
-                    { c with
-                      decoder := (c.decoder.feed chunk).1, answered := false }
-                    (.attach mode cols rows)).2)
+                (onMsg (s.setClient { c with decoder := (c.decoder.feed chunk).1 })
+                    { c with decoder := (c.decoder.feed chunk).1 } (.attach mode cols rows)).2)
         obtain ⟨leads, e, mem, he⟩ := onMsg_attach_leads t mode cols rows fresh
         rw [grows, List.nil_append, Repaint.leads_append ⟨e, mem, he⟩]
         exact leads
@@ -1386,7 +1362,7 @@ theorem clients_see_screen_rejects_blank_holds {W : Type} (load : List UInt8 →
   simp only [Repaint.owed, joined, feed_encode_fresh (.attach .writable 80 24) trivial] at owed
   cases hask :
     Size.ask (State.roster (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1)
-      { id := 1 } false false
+      { id := 1 } false
       (Vt.Vt.colCount
           (State.terminal (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1),
         Vt.Vt.rowCount
@@ -1394,7 +1370,7 @@ theorem clients_see_screen_rejects_blank_holds {W : Type} (load : List UInt8 →
       (.attach .writable 80 24) with
   | none => simp [Size.ask] at hask
   | some a =>
-    obtain ⟨next, c', fresh', answered'⟩ := a
+    obtain ⟨next, c', fresh'⟩ := a
     obtain ⟨-, attached⟩ := Size.ask_attach rfl hask
     simp only [Bool.false_eq_true, ↓reduceIte, Repaint.msgs, hask, attached, Bool.not_false,
       Bool.and_self, List.append_nil] at owed

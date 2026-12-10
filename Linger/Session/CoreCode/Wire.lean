@@ -271,4 +271,63 @@ def wire : Wire.Codec where
   admits := Wire.admits
   named := Wire.named
 
+/-- Whether a message is input to the session's program, bytes a person typed or sent. -/
+def Wire.Msg.isInput : Wire.Msg → Bool
+  | .input _ => true
+  | _ => false
+
+/-- **A connection's framer**, in front of the driver: linger's codec's decoder (`wire`), which
+holds the part of a frame the connection's reads have sent, and the messages those reads completed
+that the session has not stepped yet, in the order they came. The daemon reads from a connection
+only while its framer holds nothing (`Framer.holds`), feeds each read to it (`Framer.take`), and
+steps one release of it a round (`Framer.release`), which carries at most one request, so that a
+connection's work in a round is that of one request, however many its read carried; its releases
+give the session exactly the messages its bytes decode, in order (`Framer.run_stream`), and what
+it holds never exceeds a fifth of one read's bytes, and one message more
+(`Framer.paced_held_le`). A connection that closes, or that the daemon cuts at its output cap,
+drops what its framer holds, as it drops the bytes its socket holds unread. -/
+structure Framer where
+  /-- The decoder, which holds the part of a frame the connection's reads have sent. -/
+  decoder : Wire.Decoder := {}
+  /-- The messages the connection's reads completed that the session has not stepped, in the
+  order they came. -/
+  held : List Wire.Msg := []
+  /-- Whether the framer has released `.malformed`, which it does once, after every message its
+  decoder read before it failed. -/
+  told : Bool := false
+  deriving Repr, DecidableEq, Inhabited
+
+/-- A read's bytes, `chunk`, fed to the framer's decoder through linger's codec: the messages they
+complete join those the framer holds, after them. -/
+def Framer.take (f : Framer) (chunk : List UInt8) : Framer :=
+  let fed := wire.feed f.decoder chunk
+  { f with
+    decoder := fed.1, held := f.held ++ fed.2 }
+
+/-- The events the framer holds for the connection `id`, in the order its releases give them:
+each message it holds, as a `.msg`, then `.malformed` once its decoder has failed, until it has
+released that (`Framer.release_pending`). -/
+def Framer.pending (f : Framer) (id : Nat) : List Event :=
+  f.held.map (.msg id) ++ if f.decoder.errored && !f.told then [.malformed id] else []
+
+/-- Whether the framer holds an event to release (`Framer.holds_iff`): the daemon reads nothing
+from its connection while it does, and its poll does not wait. -/
+def Framer.holds (f : Framer) : Bool := !f.held.isEmpty || f.decoder.errored && !f.told
+
+/-- **One release**, a round's for the connection `id`: the messages the framer holds up to and
+including its first that is not input, each as a `.msg`, in order, and the framer that holds the
+rest; when all it holds is input, all of it, then `.malformed` once its decoder has failed. A
+release gives input and at most one other event (`Framer.release_shape`), what the releases give
+is what the framer held, in order (`Framer.release_pending`), and a release gives an event while
+the framer holds one (`Framer.release_ne_nil`). -/
+def Framer.release (f : Framer) (id : Nat) : Framer × List Event :=
+  match f.held.dropWhile (·.isInput) with
+  | m :: rest => ({ f with held := rest }, (f.held.takeWhile (·.isInput) ++ [m]).map (.msg id))
+  | [] =>
+    if f.decoder.errored && !f.told then
+      ({ f with
+          held := [], told := true },
+        f.held.map (.msg id) ++ [.malformed id])
+    else ({ f with held := [] }, f.held.map (.msg id))
+
 end Linger.Session

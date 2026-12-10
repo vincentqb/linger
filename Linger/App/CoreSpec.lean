@@ -4330,10 +4330,10 @@ its earliest deadline (`Session.Poll.timeoutOf`); and a pane's capture is at mos
 @[expose, reducible]
 def Bounded {V S H P : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
-    (client? : S → Nat → Option Session.Client) (roster : S → List Session.Client)
-    (fields : S → List (String × String)) (nextTick : S → Option Nat) (Q : Session.Process)
-    (K : Client.Policy V) (I : Import.Importer V) : Prop :=
-  Session.Bounds boot load step client? roster fields nextTick ∧
+    (roster : S → List Session.Client) (fields : S → List (String × String))
+    (nextTick : S → Option Nat) (Q : Session.Process) (K : Client.Policy V)
+    (I : Import.Importer V) : Prop :=
+  Session.Bounds boot load step roster fields nextTick ∧
     Session.Offloop.Coalesces Q.ask Q.done ∧
     Capture.LocksToRead K.phases K.capture ∧
     (∀ now deadlines, Q.pollTimeout now deadlines = Session.Poll.timeoutOf now deadlines) ∧

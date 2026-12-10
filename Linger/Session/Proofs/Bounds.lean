@@ -11,11 +11,10 @@ Every state a daemon runs, booted or loaded from a handoff whose states keep the
 session's bounds (`Bounded`): at most `maxClients` connections and `maxFields` fields, each
 connection's decoder healthy and holding at most one frame, and the terminal's scanner within its
 caps (`reach_bounded`). Every event, at any state, asks only effects a connection can read: each
-message the session sends fits one frame (`step_fits`). With the proofs that a read answers its
-connection once at most (`step_bytes_one_reply_observed`) and that ticks settle (`ticks_settle`),
-these give the session's bounds as the headline states them (`bounds_holds`); and the daemon's
-poll waits what poll's standard reads as the time to its earliest deadline
-(`pollTimeout_timeoutOf`).
+message the session sends fits one frame (`step_fits`). With the proofs that a message answers its
+connection once at most (`step_msg_one_reply`) and that ticks settle (`ticks_settle`), these give
+the session's bounds as the headline states them (`bounds_holds`); and the daemon's poll waits what
+poll's standard reads as the time to its earliest deadline (`pollTimeout_timeoutOf`).
 
 **Friend module**, as `Linger.Session.Proofs.Session` is: these statements read the session's
 private handlers and its records. -/
@@ -153,9 +152,7 @@ theorem onMsg_fits (s : State) (c : Client) (m : Msg) : ∀ e ∈ (onMsg s c m).
     simp only [onMsg]
     split
     · exact resizeOwned_fits _ _
-    · split
-      · exact fits_single (err_fits _ _ (by decide))
-      · exact controlResize_fits _ _ _ _
+    · exact controlResize_fits _ _ _ _
   | detachAll =>
     simp only [onMsg]
     split
@@ -173,19 +170,13 @@ theorem onMsg_fits (s : State) (c : Client) (m : Msg) : ∀ e ∈ (onMsg s c m).
       rcases he with rfl | rfl <;> trivial
   | info =>
     simp only [onMsg]
-    split
-    · exact fits_single (err_fits _ _ (by decide))
-    · exact infoMsgs_fits _ _
+    exact infoMsgs_fits _ _
   | history =>
     simp only [onMsg]
-    split
-    · exact fits_single (err_fits _ _ (by decide))
-    · exact fits_append (outputMsgs_fits _ _) (fits_single trivial)
+    exact fits_append (outputMsgs_fits _ _) (fits_single trivial)
   | screen =>
     simp only [onMsg]
-    split
-    · exact fits_single (err_fits _ _ (by decide))
-    · exact fits_append (outputMsgs_fits _ _) (fits_single trivial)
+    exact fits_append (outputMsgs_fits _ _) (fits_single trivial)
   | wait =>
     simp only [onMsg]
     split
@@ -337,12 +328,12 @@ theorem reach_bounded {W : Type} {load : List UInt8 → Option (State × W)}
 handoff whose states keep `Bounded`. -/
 theorem bounds_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Bounded s) :
-    Bounds State.boot load step State.client? State.roster State.fieldList State.nextTick := by
+    Bounds State.boot load step State.roster State.fieldList State.nextTick := by
   intro o pre s reached
   have bounded := reach_bounded loaded reached
   exact
-    ⟨bounded.clientsLe, bounded.fieldsLe, step_fits s, fun id chunk =>
-      step_bytes_one_reply_observed s id chunk, fun now t₁ => ticks_settle s now t₁⟩
+    ⟨bounded.clientsLe, bounded.fieldsLe, step_fits s, step_msg_one_reply s, fun now t₁ =>
+      ticks_settle s now t₁⟩
 
 /-- **The daemon's poll waits until its earliest deadline**, as poll's standard reads the timeout
 (`Poll.timeoutOf`). -/

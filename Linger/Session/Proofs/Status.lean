@@ -185,13 +185,12 @@ theorem step_look_unseen (s : State) (id : Nat) (chunk : List UInt8) {c : Client
     simp only [fresh, Bool.false_eq_true, ↓reduceIte]
     repeat' split
     all_goals rfl
-  · rw [onMsg_screen _ _ rfl]
+  · rw [onMsg_screen]
 
-/-- A look, from a connection not yet attached whose record answered no request, leaves no line
-unseen. -/
+/-- A look, from a connection not yet attached, leaves no line unseen. -/
 theorem step_msg_look_unseen (s : State) (id : Nat) {m : Msg} {c : Client}
-    (hc : s.client? id = some c) (fresh : c.attached = false) (unanswered : c.answered = false)
-    (looks : m.Looks) : (step s (.msg id m)).1.seen.unseen = false := by
+    (hc : s.client? id = some c) (fresh : c.attached = false) (looks : m.Looks) :
+    (step s (.msg id m)).1.seen.unseen = false := by
   simp only [step, hc]
   simp only [State.seen, unseen]
   cases m <;> simp only [Msg.Looks] at looks
@@ -199,7 +198,7 @@ theorem step_msg_look_unseen (s : State) (id : Nat) {m : Msg} {c : Client}
     simp only [fresh, Bool.false_eq_true, ↓reduceIte]
     repeat' split
     all_goals rfl
-  · rw [onMsg_screen _ _ unanswered]
+  · rw [onMsg_screen]
 
 /-- What a session sees of its program's asks is what the program owns. -/
 theorem seen_asks (s : State) : s.seen.asks = s.owned.asks := rfl

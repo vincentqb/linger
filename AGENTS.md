@@ -210,7 +210,7 @@ size: Lean erases proofs regardless of file placement.
   `scripts/verify.sh` checks the modules under `Linger/` outside `Proofs/` and `Tests/` directly.
 - State user-visible behavior, not only invariants, and bound every input-controlled
   loop or reply count in the model with a theorem (`repeatAtMost_eq_repeat`,
-  `step_bytes_one_reply`); `scripts/gates.sh` rejects a CSI loop that bypasses
+  `step_msg_one_reply`); `scripts/gates.sh` rejects a CSI loop that bypasses
   `Vt.repeatAtMost`.
 - Runtime uses of proved values need call-site gates, unless making the unproved
   alternative private enforces it. IO behavior is tested, not proved. Start behavioral

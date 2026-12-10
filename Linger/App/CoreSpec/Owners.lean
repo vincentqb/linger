@@ -27,8 +27,8 @@ the progress the session sees, whether it sees a command run and whether it asks
 program owns; no event changes its own fields; what its program owns changes only by the program's
 own signals: output, as the terminal's mediation hears it after the screen and scanner the state
 holds, the daemon's reading of the world, a notification, or a read or a message that holds a look,
-which clears what was told, as a lone look from a connection not yet attached does, and a look in a
-message from one whose record answered no request; it sees unseen lines once output adds lines to
+which clears what was told, as a lone look from a connection not yet attached does, in a read or
+in a message; it sees unseen lines once output adds lines to
 its history while nobody is attached, those looks clear them, and no other event raises them; and
 the record of a reading of the world holds the foreground and the echo the operating system
 reported of the terminal, as the process sees them and as the program set it. The readiness and
@@ -113,8 +113,7 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
               (∀ (id : Nat) (m : Session.Wire.Msg) (c : Session.Client),
                 ev = .msg id m →
                   client? s id = some c →
-                  c.attached = false →
-                  c.answered = false → m.Looks → owned (step s ev).1 = (owned s).look) ∧
+                  c.attached = false → m.Looks → owned (step s ev).1 = (owned s).look) ∧
               ((∀ chunk, ev ≠ .ptyOut chunk) →
                 (∀ ob, ev ≠ .observed ob) →
                 (∀ id chunk, ev ≠ .bytes id chunk) →
@@ -135,8 +134,7 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
               (∀ (id : Nat) (m : Session.Wire.Msg) (c : Session.Client),
                 ev = .msg id m →
                   client? s id = some c →
-                  c.attached = false →
-                  c.answered = false → m.Looks → (seen (step s ev).1).unseen = false) ∧
+                  c.attached = false → m.Looks → (seen (step s ev).1).unseen = false) ∧
               ((∀ chunk, ev ≠ .ptyOut chunk) →
                 (seen (step s ev).1).unseen = true → (seen s).unseen = true)) ∧
     (∀ (vt : V) (fields metadata : List (String × String)) (evs : List Session.Event)

@@ -82,7 +82,7 @@ theorem bounded : App.Bounded.of Session.impl Session.process App.client Import.
     Session.pollTimeout_timeoutOf, Import.Resurrect.captureBytes_bounded⟩
 
 private theorem bounded_rejects_crowded_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client?
+    ¬App.Bounded State.boot Handoff.load Session.step
         (fun (_ : State) => List.replicate (maxClients + 1) ({ id := 0 } : Client)) State.fieldList
         State.nextTick Session.process App.client Import.impl := by
   intro h
@@ -96,7 +96,7 @@ theorem bounded_rejects_crowded :
   bounded_rejects_crowded_parts
 
 private theorem bounded_rejects_overfull_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster
+    ¬App.Bounded State.boot Handoff.load Session.step State.roster
         (fun st =>
           if st.terminal.colCount = 80 then [] else List.replicate (maxFields + 1) ("", ""))
         State.nextTick Session.process App.client Import.impl := by
@@ -118,7 +118,7 @@ private theorem bounded_rejects_oversize_parts :
           (s,
             ([.send 0 (.output (List.replicate (Wire.maxPayload + 1) 0))] :
               List (Effect Replay.Plan))))
-        State.client? State.roster State.fieldList State.nextTick Session.process App.client
+        State.roster State.fieldList State.nextTick Session.process App.client
         Import.impl := by
   intro h
   -- a frame one byte longer than a frame's payload, at every event
@@ -136,14 +136,13 @@ private theorem bounded_rejects_twice_parts :
     ¬App.Bounded State.boot Handoff.load
         (fun (s : State) (_ : Event) =>
           (s, ([.resizePty 1 1, .resizePty 1 1] : List (Effect Replay.Plan))))
-        State.client? State.roster State.fieldList State.nextTick Session.process App.client
+        State.roster State.fieldList State.nextTick Session.process App.client
         Import.impl := by
   intro h
-  -- two resizes of the pty for a read from a connection that is not attached
-  obtain ⟨-, none⟩ := Session.connected_client_witness
+  -- two resizes of the pty for one message
   have twice :=
-    ((h.1 (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl).2.2.2.1 1 []).2
-      (by simp [none])
+    ((h.1 (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl).2.2.2.1 1
+        .info).2
   exact absurd twice (by decide)
 
 theorem bounded_rejects_twice :
@@ -151,7 +150,7 @@ theorem bounded_rejects_twice :
   bounded_rejects_twice_parts
 
 private theorem bounded_rejects_poll_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.roster State.fieldList
         (fun (_ : State) => (some 0 : Option Nat)) Session.process App.client Import.impl := by
   intro h
   -- a session that asks for a tick at every state, however many it was given
@@ -166,7 +165,7 @@ theorem bounded_rejects_poll :
   bounded_rejects_poll_parts
 
 private theorem bounded_rejects_polling_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.roster State.fieldList
         State.nextTick (Process.polling Session.process) App.client Import.impl := by
   intro h
   -- a poll that wakes every 100 ms though the daemon holds no deadline
@@ -177,7 +176,7 @@ theorem bounded_rejects_polling :
   bounded_rejects_polling_parts
 
 private theorem bounded_rejects_eager_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.roster State.fieldList
         State.nextTick (Process.eager Session.process) App.client Import.impl := by
   intro h
   -- two writes asked for at once both start, neither waiting for the other
@@ -189,7 +188,7 @@ theorem bounded_rejects_eager :
   bounded_rejects_eager_parts
 
 private theorem bounded_rejects_held_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.roster State.fieldList
         State.nextTick Session.process (App.Client.heldThrough App.client) Import.impl := by
   intro h
   -- a shell that holds the locks through every step, the write included
@@ -200,7 +199,7 @@ theorem bounded_rejects_held :
   bounded_rejects_held_parts
 
 private theorem bounded_rejects_inside_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.roster State.fieldList
         State.nextTick Session.process (App.Client.writesInside App.client) Import.impl := by
   intro h
   -- the write runs holding the locks, and it waits on whoever reads it
@@ -211,7 +210,7 @@ theorem bounded_rejects_inside :
   bounded_rejects_inside_parts
 
 private theorem bounded_rejects_unbounded_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.client? State.roster State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.roster State.fieldList
         State.nextTick Session.process App.client (Import.Importer.uncapped Import.impl) := by
   intro h
   -- a capture one byte longer than twice the cap, whatever the pane holds

@@ -1151,9 +1151,9 @@ theorem Size.next_eq {size p : Nat × Nat} {cols rows : UInt32}
 
 /-- A message at which the size rule gives the pty a size is an attach or a resize with no zero in
 its size, and the size it gives is that size, clamped. -/
-theorem Size.ask_sized {roster : List Client} {c : Client} {fresh answered : Bool}
-    {size p : Nat × Nat} {m : Wire.Msg} {c' : Client} {fresh' answered' : Bool}
-    (h : Size.ask roster c fresh answered size m = some (some p, c', fresh', answered')) :
+theorem Size.ask_sized {roster : List Client} {c : Client} {fresh : Bool} {size p : Nat × Nat}
+    {m : Wire.Msg} {c' : Client} {fresh' : Bool}
+    (h : Size.ask roster c fresh size m = some (some p, c', fresh')) :
     ∃ mode width height,
       (m = .attach mode width height ∨ m = .resize width height) ∧
         width ≠ 0 ∧
@@ -1180,15 +1180,13 @@ theorem Size.ask_sized {roster : List Client} {c : Client} {fresh answered : Boo
         simp only [Size.owns, Size.sizes, Bool.and_eq_true, bne_iff_ne, ne_eq] at owns
         exact ⟨.writable, cols, rows, .inr rfl, owns.1.1.2, owns.1.2, Size.next_eq next⟩
       · cases next
-    · split at h
-      · simp at h
-      · simp only [Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨next, -⟩ := h
-        split at next
-        · rename_i real
-          simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at real
-          exact ⟨.writable, cols, rows, .inr rfl, real.1.2, real.2, Size.next_eq next⟩
-        · cases next
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨next, -⟩ := h
+      split at next
+      · rename_i real
+        simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at real
+        exact ⟨.writable, cols, rows, .inr rfl, real.1.2, real.2, Size.next_eq next⟩
+      · cases next
   | kill =>
     simp only [Size.ask] at h
     split at h <;> simp at h
@@ -1200,20 +1198,20 @@ theorem Size.ask_sized {roster : List Client} {c : Client} {fresh answered : Boo
 /-- Every size the size rule gives the pty over a read's messages is an attach's or a resize's
 among them with no zero in its size, clamped. -/
 theorem Size.asks_sized (roster : List Client) :
-    ∀ (msgs : List Wire.Msg) (c : Client) (fresh answered : Bool) (size p : Nat × Nat),
-      p ∈ Size.asks roster c fresh answered size msgs →
+    ∀ (msgs : List Wire.Msg) (c : Client) (fresh : Bool) (size p : Nat × Nat),
+      p ∈ Size.asks roster c fresh size msgs →
         ∃ m ∈ msgs,
           ∃ mode width height,
             (m = .attach mode width height ∨ m = .resize width height) ∧
               width ≠ 0 ∧
               height ≠ 0 ∧ p = (Terminal.Vt.clampDim width.toNat, Terminal.Vt.clampDim height.toNat)
-  | [], _, _, _, _, _, h => by simp [Size.asks] at h
-  | m :: rest, c, fresh, answered, size, p, h => by
+  | [], _, _, _, _, h => by simp [Size.asks] at h
+  | m :: rest, c, fresh, size, p, h => by
     simp only [Size.asks] at h
-    cases asked : Size.ask roster c fresh answered size m with
+    cases asked : Size.ask roster c fresh size m with
     | none => simp [asked] at h
     | some r =>
-      obtain ⟨next, c', fresh', answered'⟩ := r
+      obtain ⟨next, c', fresh'⟩ := r
       simp only [asked, List.mem_append] at h
       rcases h with h | h
       · cases next with
@@ -1222,7 +1220,7 @@ theorem Size.asks_sized (roster : List Client) :
           simp only [Option.toList_some, List.mem_singleton] at h
           subst h
           exact ⟨m, List.mem_cons_self, Size.ask_sized asked⟩
-      · obtain ⟨m', mem, sized⟩ := Size.asks_sized roster rest c' fresh' answered' _ p h
+      · obtain ⟨m', mem, sized⟩ := Size.asks_sized roster rest c' fresh' _ p h
         exact ⟨m', List.mem_cons_of_mem _ mem, sized⟩
 
 /-- **Every size a read or a message owes the pty is a writer's, real and clamped**: it is the
@@ -1248,14 +1246,14 @@ theorem Size.owed_sized (feed : Wire.Decoder → List UInt8 → Wire.Decoder × 
       simp only [Size.owed, hc] at h
       split at h
       · simp at h
-      · obtain ⟨m, hm, sized⟩ := Size.asks_sized roster _ c false false size p h
+      · obtain ⟨m, hm, sized⟩ := Size.asks_sized roster _ c false size p h
         exact ⟨id, c, hc, m, .inl ⟨chunk, rfl, hm⟩, sized⟩
   | msg id m =>
     cases hc : client? id with
     | none => simp [Size.owed, hc] at h
     | some c =>
       simp only [Size.owed, hc] at h
-      obtain ⟨m', hm, sized⟩ := Size.asks_sized roster [m] c false c.answered size p h
+      obtain ⟨m', hm, sized⟩ := Size.asks_sized roster [m] c false size p h
       rw [List.mem_singleton] at hm
       subst hm
       exact ⟨id, c, hc, m', .inr rfl, sized⟩
@@ -1726,12 +1724,10 @@ theorem Size.resized {Plan : Type} {size : Nat × Nat} {next : Option (Nat × Na
 
 /-- An attach of a connection not yet attached attaches its record, at a size the size rule
 gives or at none. -/
-theorem Size.ask_attach {roster : List Client} {c : Client} {fresh answered : Bool}
-    {size : Nat × Nat} {mode : Mode} {w h' : UInt32} {next : Option (Nat × Nat)} {c' : Client}
-    {fresh' answered' : Bool} (un : c.attached = false)
-    (h :
-      Size.ask roster c fresh answered size (.attach mode w h') =
-        some (next, c', fresh', answered')) :
+theorem Size.ask_attach {roster : List Client} {c : Client} {fresh : Bool} {size : Nat × Nat}
+    {mode : Mode} {w h' : UInt32} {next : Option (Nat × Nat)} {c' : Client} {fresh' : Bool}
+    (un : c.attached = false)
+    (h : Size.ask roster c fresh size (.attach mode w h') = some (next, c', fresh')) :
     (next = none ∨ ∃ cols rows : UInt32, Size.next size cols rows = next) ∧ c'.attached = true := by
   simp only [Size.ask, un, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
   obtain ⟨hn, rfl, -⟩ := h
@@ -1879,10 +1875,10 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
     simp [Repaint.first, hc, fresh, read, healthy]
   have led := leads first
   cases hask :
-    Size.ask (roster s) c false false (cols (screen s), rows (screen s)) (.attach mode w h') with
+    Size.ask (roster s) c false (cols (screen s), rows (screen s)) (.attach mode w h') with
   | none => simp [Size.ask, fresh] at hask
   | some a =>
-    obtain ⟨next, c', fresh', answered'⟩ := a
+    obtain ⟨next, c', fresh'⟩ := a
     obtain ⟨asked, attached⟩ := Size.ask_attach fresh hask
     have attaches : (!c.attached && c'.attached) = true := by simp [fresh, attached]
     have shown :
@@ -1990,30 +1986,26 @@ namespace Bounds
 
 variable {V S W Plan : Type} {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
-  {client? : S → Nat → Option Client} {roster : S → List Client}
-  {fields : S → List (String × String)} {nextTick : S → Option Nat}
+  {roster : S → List Client} {fields : S → List (String × String)} {nextTick : S → Option Nat}
 
-/-- **A read answers its connection once at most**, as the session's bounds state it, which
-`step_bytes_one_reply_observed` proves of the session's machine: at every state the machine
-reaches, a read's effects hold no frame of a rendered reply, or one reply, its rendered frames in
-one run that `done` to its connection ends, and no other; and, unless the read leaves its
-connection attached, they resize the pty once at most. -/
-theorem one_reply (h : Bounds boot load step client? roster fields nextTick) {o : Origin V}
+/-- **A message answers its connection once at most**, as the session's bounds state it, which
+`step_msg_one_reply` proves of the session's machine: at every state the machine reaches, a
+message's effects hold no frame of a rendered reply, or one reply, its rendered frames in one run
+that `done` to its connection ends, and no other; and they resize the pty once at most. -/
+theorem one_reply (h : Bounds boot load step roster fields nextTick) {o : Origin V}
     {evs : List Event} {s : S} (reached : reach boot load step o evs = some s) (id : Nat)
-    (chunk : List UInt8) :
-    ((step s (.bytes id chunk)).2.all (!·.rendered) ∨
+    (m : Wire.Msg) :
+    ((step s (.msg id m)).2.all (!·.rendered) ∨
         ∃ pre frames post,
-          (step s (.bytes id chunk)).2 = pre ++ frames ++ Effect.send id .done :: post ∧
+          (step s (.msg id m)).2 = pre ++ frames ++ Effect.send id .done :: post ∧
             frames.all (·.rendered) ∧ (pre ++ post).all (!·.rendered)) ∧
-      ((client? (step s (.bytes id chunk)).1 id).all (!·.attached) →
-        ((step s (.bytes id chunk)).2.filter (·.resizes)).length ≤ 1) :=
-  (h o evs s reached).2.2.2.1 id chunk
+      ((step s (.msg id m)).2.filter (·.resizes)).length ≤ 1 := (h o evs s reached).2.2.2.1 id m
 
 /-- **Ticks settle**, as the session's bounds state it, which `ticks_settle` proves of the
 session's machine: at every state the machine reaches, a session that a tick leaves asking for
 one at `t₁` asks for none once ticked then. -/
-theorem settles (h : Bounds boot load step client? roster fields nextTick) {o : Origin V}
-    {evs : List Event} {s : S} (reached : reach boot load step o evs = some s) (now t₁ : Nat)
+theorem settles (h : Bounds boot load step roster fields nextTick) {o : Origin V} {evs : List Event}
+    {s : S} (reached : reach boot load step o evs = some s) (now t₁ : Nat)
     (h₁ : nextTick (trace step s [.tick now]).1 = some t₁) :
     nextTick (trace step s [.tick now, .tick t₁]).1 = none := (h o evs s reached).2.2.2.2 now t₁ h₁
 

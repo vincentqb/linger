@@ -16,8 +16,9 @@ public section
 The suite covers busy-daemon listing, name ownership, bounded child input,
 lock-aware stale cleanup, absolute info deadlines, bounded accept rounds, the
 slow-client output cut, a daemon starting while its locks are held or with
-its locks free, a capture whose reader does not read, which holds no lock, and
-one into a nonblocking pipe, which waits for its reader. Two premises are not optional:
+its locks free, a capture whose reader does not read, which holds no lock,
+one into a nonblocking pipe, which waits for its reader, and two requests in one write, which
+are both answered. Two premises are not optional:
 
 * **SIGSTOP and SIGCONT are sent by NAME, not by number.** On Linux SIGSTOP is 19
   and SIGCONT is 18; on macOS/BSD SIGSTOP is **17**, SIGCONT is **19** and 18 is
@@ -315,9 +316,11 @@ structure Hostile where
   peak : Option Nat
 
 /-- One write carries the largest count for every CSI that repeats by it, at
-1000×1000, and one read carries 1,000 history requests. The theorems bound the
-iterations (`repeatAtMost_eq_repeat`) and the replies per read
-(`step_bytes_one_reply`); the robust suite checks that the running daemon keeps up and
+1000×1000, and one write carries 1,000 history requests, each of which renders the whole screen.
+The theorems bound the iterations (`repeatAtMost_eq_repeat`), the replies per request
+(`step_msg_one_reply`) and the requests a connection's framer releases a round, one
+(`Framer.release_shape`), so that a round steps at most one of them before another connection's
+request; the robust suite checks that the running daemon keeps up and
 `Linger.Session.Suites.Perf` reports what that costs. The write also carries 200 CHT/CBT
 pairs of 999 steps each; a tab step that scans every column would make each pair O(cols²).
 Every wait is `hangMs`, which only a hang outlasts. -/
@@ -441,6 +444,84 @@ private def inputBurst (e : Env) : IO Unit := do
       "an info sent after eight reads of 10,922 input frames each is answered after them"
   expectMeasured b.writes.isSome (b.answered && b.writes.all (· < inputBurstWriteBudget))
       s!"eight reads of 10,922 input frames each cost the daemon fewer than {inputBurstWriteBudget} writes ({b.writes} writes)"
+
+/-- The messages a connection reads on `fd`, decoded as they come, until `dones` of them are
+`done`, one refuses (`err`) or the connection ends; reading past `deadline`, in monotonic ms,
+throws, which the hang guard reports. -/
+private def repliesUntil (fd : UInt32) (dones deadline : Nat) : IO (List Linger.Session.Wire.Msg) :=
+  do
+  let mut dec : Linger.Session.Wire.Decoder := {}
+  let mut got : List Linger.Session.Wire.Msg := []
+  while
+    (got.filter (· == .done)).length < dones &&
+      got.all
+        (fun
+          | .err _ => false
+          | _ => true) do
+    let now ← Os.Shell.monotonicMs
+    if now ≥ deadline then
+      throw (IO.userError "the replies did not come")
+    let revs ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat (min 100 (deadline - now)))
+    if revs[0]! == 0 then
+      continue
+    match ← Os.Shell.read fd 65536 with
+    | none =>
+      return got
+    | some bs =>
+      if bs.isEmpty then
+        return got
+      let (dec', msgs) := Linger.Session.wire.feed dec bs.toList
+      dec := dec'
+      got := got ++ msgs
+  return got
+
+/-- Two requests in one write, an `info` and a `screen`, are both answered, each by its reply and
+the `done` that ends it, and neither is refused, however the operating system cuts a client's
+bytes: the framer reads them as two messages, and the session answers every request. -/
+private def pipelined (e : Env) : IO Unit := do
+  let name := "pipelined"
+  try
+    let _ ← e.typeIn name #["echo PIPELINED-$((40+2))"]
+    let _ ←
+      await s!"a capture of {name} to show PIPELINED-42"
+          (return has (← e.out #["capture", name]) "PIPELINED-42")
+    let raw ← Os.Shell.unixConnect s!"{e.dir}/{name}.sock"
+    unless raw ≥ 0 do
+      throw (IO.userError "the pipelined requests could not connect")
+    let fd := raw.toUInt64.toUInt32
+    let got ←
+      try
+        Os.Shell.writeAll fd
+            (ByteArray.mk
+              (Linger.Session.Wire.encode .info ++ Linger.Session.Wire.encode .screen).toArray)
+        awaitBy s!"{name} to answer two requests written at once" (repliesUntil fd 2)
+      finally
+        Os.Shell.close fd
+    let msgs := got.getD []
+    let infos :=
+      msgs.filter fun
+        | .infoReply _ => true
+        | _ => false
+    let outputs :=
+      msgs.filter fun
+        | .output _ => true
+        | _ => false
+    let refused :=
+      msgs.filter fun
+        | .err _ => true
+        | _ => false
+    let screen :=
+      String.fromUTF8?
+        (ByteArray.mk
+          (outputs.flatMap fun
+              | .output b => b
+              | _ => []).toArray)
+    expect
+        ((msgs.filter (· == .done)).length == 2 && refused.isEmpty && !infos.isEmpty &&
+          screen.any (has · "PIPELINED-42"))
+        s!"two requests in one write, info and screen, are both answered ({infos.length} info frames, {outputs.length} screen frames, {(msgs.filter (· == .done)).length} done, refused {refused.map fun | .err b => String.fromUTF8? (ByteArray.mk b.toArray) | _ => none})"
+  finally
+    e.killAll #[name]
 
 /-- Diagnostic output can fail along with the operation it reports, such as
 when checkpoints and logs share a full filesystem. Exercise each recovery path. -/
@@ -1002,6 +1083,7 @@ def run : IO UInt32 :=
     nonblockingReader e
     hostileInput e
     inputBurst e
+    pipelined e
     failedDiagnostics
     admissionPressure e
     slowSave e

@@ -32,8 +32,9 @@ code_grep '^[[:space:]]+closeBy : Option Nat := none$' 'Linger/Session/WorldCode
   || fail "ordinary close and shutdown must share the Nat drain deadline"
 code_grep '^[[:space:]]+if c[.]closeBy[.]any [(]now ≥ ·[)] then$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "retired transport expiry no longer checks its fixed deadline"
-code_grep '^[[:space:]]+return [(]rt[.]setConn [{] c with closeBy := some deadline [}], true[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
-  || fail "logical close no longer reports removal while retaining accepted bytes"
+daemon_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon.lean)"
+flat_has "$daemon_code" 'return [(]rt[.]setConn [{] c with closeBy := some deadline, framer := [{][}] [}], true[)]' \
+  || fail "logical close no longer reports removal while retaining accepted bytes, or keeps what its framer holds"
 awk '
   /^  [|] [.]close id =>/ { inclose = 1 }
   inclose && /if c[.]closing then/ { guarded = 1 }
@@ -54,8 +55,8 @@ code_grep '^[[:space:]]+deadlines := deadline :: deadlines$' 'Linger/Session/Wor
 printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon.lean)" \
   | CG_RE='(^|[[:space:]])let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines let accepting := .* let revs ← poll fds evts timeout([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "a daemon's poll waits other than Session.process.pollTimeout of its deadlines"
-code_grep '^[[:space:]]+let accepting := rt[.]conns[.]length < maxClients && rt[.]acceptAfter[.]all [(]now ≥ ·[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
-  || fail "listener admission must count every transport and honor its retry deadline"
+code_grep '^[[:space:]]+let accepting := rt[.]conns[.]length < maxClients && rt[.]acceptAfter[.]all [(]now ≥ ·[)] && !waiting$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "listener admission must count every transport, honor its retry deadline and admit none while an upgrade waits"
 code_grep '^[[:space:]]+#[[][(]if accepting then POLLIN else 0[)],' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "listener polling no longer uses the admission guard"
 code_grep '^[[:space:]]+for _ in List[.]range [(]maxClients - rt[.]conns[.]length[)] do$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
@@ -76,9 +77,33 @@ code_grep '^[[:space:]]+rt ← drainConns rt$' 'Linger/Session/WorldCode/Daemon.
 # Every retirement goes through Rt.closeConn, so its body is tied too: it closes
 # the fd, then forgets that transport alone.
 # Linger.Session.Suites.Robust closes an unread reply and requires the original shell to run again.
-daemon_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon.lean)"
-flat_has "$daemon_code" 'let received ← try read c[.]fd 65536 catch _ => pure none match received with [|] some bs => if bs[.]size > 0 then events := events [+][+] [[][.]bytes c[.]fd[.]toNat bs[.]toList[]] [|] none => rt ← rt[.]closeConn c[.]fd events := events [+][+] [[][.]closed c[.]fd[.]toNat[]]' \
-  || fail "client read errors must close only that peer through the proved transition"
+# A read reaches the session only through its connection's framer (`Framer`), which the daemon
+# reads into (`Framer.take`) only while it holds nothing, so that it holds at most a fifth of one
+# read's bytes in messages, and one more (`Framer.paced_held_le`), and which gives the session one
+# release a round (`Framer.release`): the input before its first request, and that request
+# (`Framer.release_shape`), so that a round does the work of one request a connection, however many
+# a read carried, and every message its bytes decode, in order (`Framer.run_stream`), each stepped
+# once the effects of the one before have run, so that every request is answered, one reply each
+# (`Session.Bounds`). The poll does not wait while a framer holds a message, a holding connection is
+# not polled for input, and while an upgrade waits for the framers no connection is read. The daemon
+# makes no read, message or malformed event of its own, and names one only in `observing`'s pattern.
+# Linger.Session.Suites.Robust writes two requests at once and hears both answered, and a history
+# flood leaves another connection answered; Linger.Session.Suites.Upgrade asks an upgrade while
+# another connection's framer holds requests and hears every one answered.
+flat_has "$daemon_code" 'if r &&& [(]POLLIN [|][|][|] POLLHUP [|][|][|] POLLERR[)] != 0 && !current[.]framer[.]holds && !waiting then let received ← try read c[.]fd 65536 catch _ => pure none match received with [|] some bs => if bs[.]size > 0 then rt := rt[.]setConn [{] current with framer := current[.]framer[.]take bs[.]toList [}] [|] none => rt ← rt[.]closeConn c[.]fd events := events [+][+] [[][.]closed c[.]fd[.]toNat[]]' \
+  || fail "client read errors must close only that peer through the proved transition, and a read must reach the session through its framer, only while it holds nothing and no upgrade waits"
+flat_has "$daemon_code" 'if let some current := rt[.]conn[?] c[.]fd then let [(]framer, released[)] := current[.]framer[.]release c[.]fd[.]toNat rt := rt[.]setConn [{] current with framer [}] events := events [+][+] released' \
+  || fail "a connection's events must reach the session one release of its framer a round, Framer.release"
+[ "$(code_count 'framer[.](take|release)([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/*.lean')" -eq 2 ] \
+  || fail "the daemon feeds or releases a connection's framer outside its one read and its one release a round"
+flat_has "$daemon_code" 'if rt[.]conns[.]any [(]·[.]framer[.]holds[)] then deadlines := now :: deadlines let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines' \
+  || fail "the poll must not wait while a connection's framer holds a message"
+flat_has "$daemon_code" 'evts := evts[.]push [(][(]if c[.]closing [|][|] c[.]framer[.]holds [|][|] waiting then 0 else POLLIN[)] [|][|][|] [(]if c[.]pending then POLLOUT else 0[)][)]' \
+  || fail "a connection whose framer holds a message, or any while an upgrade waits, must not be polled for input"
+flat_has "$daemon_code" 'let mut rt := [{] rt with upgrades := [[][(]asker, exe[)][]] [}] for [(]other, _[)] in others do rt ← refuse rt other "another upgrade is under way" if !rt[.]exiting && rt[.]conns[.]any [(]·[.]framer[.]holds[)] then return rt rt := [{] rt with upgrades := [[][]] [}]' \
+  || fail "an upgrade must wait, without refusing, while a connection's framer holds a message, which the handoff does not carry"
+[ "$(code_count '[.](bytes|msg|malformed)([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/*.lean')" -eq 1 ] \
+  || fail "the daemon makes a read, message or malformed event outside its connections' framer"
 flat_has "$daemon_code" 'def Rt[.]closeConn [(]rt : Rt M[)] [(]fd : UInt32[)] : IO [(]Rt M[)] := do close fd return [{] rt with conns := rt[.]conns[.]filter [(]·[.]fd != fd[)] [}]' \
   || fail "Rt.closeConn must close the fd before it forgets only that connection"
 # A round reads at most `Notify.perRound` of the program's notifications, each one datagram of at

@@ -598,10 +598,6 @@ structure Client where
   seq : Nat := 0
   /-- `linger wait` parked here until the child exits. -/
   waiting : Bool := false
-  /-- An `info`, `history`, `screen` or control `resize` from the current read
-  was answered. One request per read: clients wait for the reply before the
-  next request, and later requests decoded from the same read are refused. -/
-  answered : Bool := false
   /-- Partial frames from this connection. No session state holds an errored decoder: the
   session closes the connection instead. -/
   decoder : Wire.Decoder := {}
@@ -1028,7 +1024,7 @@ def Effect.Fits {Plan : Type} : Effect Plan → Prop
   | .send _ m => m.Fits
   | _ => True
 
-/-- What a read's effects `effs` answer its connection `id`: no frame of a rendered reply
+/-- What a message's effects `effs` answer its connection `id`: no frame of a rendered reply
 (`Effect.rendered`), or one reply, its rendered frames in one run that `done` to the connection
 ends, and no other rendered frame. -/
 @[expose]
@@ -1331,18 +1327,17 @@ def Size.next (size : Nat × Nat) (cols rows : UInt32) : Option (Nat × Nat) :=
 
 /-- **The size rule**, at one message of a read, from the connection whose record reads as `c`,
 among the records `roster` the session held as the read began, with `fresh` whether the
-connection attached in this read, `answered` whether a request of the read was answered, and
-`size` the terminal's size: the size the message gives the pty, if any, and the record, `fresh`
-and `answered` after it; none when the message ends what the read does, as a kill from a
-connection that is no watcher does, or a `detachAll` from one that is attached. An attach of a
-connection not yet attached, or a resize from an attached one, applies its size when its record
-owns the size after it (`Size.owns`); a resize from a connection not attached, the read's first
-request, applies its size, when it has no zero, while no record sizes the session. -/
+connection attached in this read, and `size` the terminal's size: the size the message gives the
+pty, if any, and the record and `fresh` after it; none when the message ends what the read does,
+as a kill from a connection that is no watcher does, or a `detachAll` from one that is attached.
+An attach of a connection not yet attached, or a resize from an attached one, applies its size
+when its record owns the size after it (`Size.owns`); a resize from a connection not attached
+applies its size, when it has no zero, while no record sizes the session. -/
 @[expose]
-def Size.ask (roster : List Client) (c : Client) (fresh answered : Bool) (size : Nat × Nat) :
-    Wire.Msg → Option (Option (Nat × Nat) × Client × Bool × Bool)
+def Size.ask (roster : List Client) (c : Client) (fresh : Bool) (size : Nat × Nat) :
+    Wire.Msg → Option (Option (Nat × Nat) × Client × Bool)
   | .attach mode cols rows =>
-    if c.attached then some (none, c, fresh, answered)
+    if c.attached then some (none, c, fresh)
     else
       some
         (if
@@ -1354,7 +1349,7 @@ def Size.ask (roster : List Client) (c : Client) (fresh answered : Bool) (size :
           else none,
           { c with
             attached := true, mode, cols, rows },
-          true, answered)
+          true)
   | .resize cols rows =>
     if c.attached then
       some
@@ -1367,40 +1362,33 @@ def Size.ask (roster : List Client) (c : Client) (fresh answered : Bool) (size :
           else none,
           { c with
             cols, rows },
-          fresh, answered)
+          fresh)
     else
-      if answered then some (none, c, fresh, answered)
-      else
-        some
-          (if (Size.owner (Size.placed roster c)).isNone && cols != 0 && rows != 0 then
-              Size.next size cols rows
-            else none,
-            c, fresh, true)
-  | .kill => if c.mode == .readOnly then some (none, c, fresh, answered) else none
-  | .detachAll =>
-    if c.mode == .readOnly || !c.attached then some (none, c, fresh, answered) else none
-  | .info | .history | .screen => some (none, c, fresh, true)
-  | _ => some (none, c, fresh, answered)
+      some
+        (if (Size.owner (Size.placed roster c)).isNone && cols != 0 && rows != 0 then
+            Size.next size cols rows
+          else none,
+          c, fresh)
+  | .kill => if c.mode == .readOnly then some (none, c, fresh) else none
+  | .detachAll => if c.mode == .readOnly || !c.attached then some (none, c, fresh) else none
+  | _ => some (none, c, fresh)
 
 /-- The sizes the size rule gives the pty at a read's messages, in order (`Size.ask`), each from
 the terminal's size the sizes before it leave. -/
 @[expose]
-def Size.asks (roster : List Client) :
-    Client → Bool → Bool → Nat × Nat → List Wire.Msg → List (Nat × Nat)
-  | _, _, _, _, [] => []
-  | c, fresh, answered, size, m :: rest =>
-    match Size.ask roster c fresh answered size m with
+def Size.asks (roster : List Client) : Client → Bool → Nat × Nat → List Wire.Msg → List (Nat × Nat)
+  | _, _, _, [] => []
+  | c, fresh, size, m :: rest =>
+    match Size.ask roster c fresh size m with
     | none => []
-    | some (next, c', fresh', answered') =>
-      next.toList ++ Size.asks roster c' fresh' answered' (next.getD size) rest
+    | some (next, c', fresh') => next.toList ++ Size.asks roster c' fresh' (next.getD size) rest
 
 /-- **The sizes the pty is owed at an event**, at a state whose records `client?` finds and whose
 connections are `roster`, with a terminal whose size is `size`: at a read from a connection the
 state holds a record of, whose frames decode, the sizes the size rule gives its messages, read
 from the messages `feed` decodes from its record's decoder and never from what the session asks;
 at a message from such a connection, the size the size rule gives that message alone, from its
-record, which says whether a request was answered (`Client.answered`); none at any other
-event. -/
+record; none at any other event. -/
 @[expose]
 def Size.owed (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
     (client? : Nat → Option Client) (roster : List Client) (size : Nat × Nat) :
@@ -1410,11 +1398,11 @@ def Size.owed (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.
     | none => []
     | some c =>
       if (feed c.decoder chunk).1.errored then []
-      else Size.asks roster c false false size (feed c.decoder chunk).2
+      else Size.asks roster c false size (feed c.decoder chunk).2
   | .msg id m =>
     match client? id with
     | none => []
-    | some c => Size.asks roster c false c.answered size [m]
+    | some c => Size.asks roster c false size [m]
   | _ => []
 
 /-- **The terminal's size after a read**, or any event, as the size rule gives it, at a state whose
@@ -1804,34 +1792,33 @@ def unanswering {S Plan : Type} (step : S → Event → S × List (Effect Plan))
 
 /-- **The pty's resizes and the repaints a read's messages ask**, in order, read from the record
 `c` of the connection `id` that sent them, among the records `roster` the session held as the
-read began, with `fresh` whether the connection attached in this read, `answered` whether a
-request of the read was answered, and `size` and `v` the terminal's size and screen: at each
-message, the new size the size rule gives it, if any (`Size.ask`), as a resize of the pty, then,
-at the message that attaches the connection, the repaint (`start`) of the screen as that size
-leaves it (`resize`), to that connection; and nothing after a message that ends what its read
-does. -/
+read began, with `fresh` whether the connection attached in this read, and `size` and `v` the
+terminal's size and screen: at each message, the new size the size rule gives it, if any
+(`Size.ask`), as a resize of the pty, then, at the message that attaches the connection, the
+repaint (`start`) of the screen as that size leaves it (`resize`), to that connection; and nothing
+after a message that ends what its read does. -/
 @[expose]
 def Repaint.msgs {V Plan : Type} (resize : V → Nat → Nat → V) (start : V → Plan)
     (roster : List Client) (id : Nat) :
-    Client → Bool → Bool → Nat × Nat → V → List Wire.Msg → List (Effect Plan)
-  | _, _, _, _, _, [] => []
-  | c, fresh, answered, size, v, m :: rest =>
-    match Size.ask roster c fresh answered size m with
+    Client → Bool → Nat × Nat → V → List Wire.Msg → List (Effect Plan)
+  | _, _, _, _, [] => []
+  | c, fresh, size, v, m :: rest =>
+    match Size.ask roster c fresh size m with
     | none => []
-    | some (next, c', fresh', answered') =>
+    | some (next, c', fresh') =>
       next.toList.map (fun size => Effect.resizePty (UInt32.ofNat size.1) (UInt32.ofNat size.2)) ++
         (if !c.attached && c'.attached then
           [Effect.replay id (start (next.elim v fun size => resize v size.1 size.2))]
         else []) ++
-        Repaint.msgs resize start roster id c' fresh' answered' (next.getD size)
+        Repaint.msgs resize start roster id c' fresh' (next.getD size)
           (next.elim v fun size => resize v size.1 size.2) rest
 
 /-- **The pty's resizes and the repaints owed at an event**, in order, at a state whose records
 `client?` finds and whose connections are `roster`, with a terminal whose size is `size` and whose
 screen is `v`: at a read from a connection the state holds a record of, whose frames decode, what
 its messages ask (`Repaint.msgs`), read through `feed` from its record's decoder; at a message
-from such a connection, what that message alone asks, from its record, which says whether a
-request was answered (`Client.answered`); none at any other event. -/
+from such a connection, what that message alone asks, from its record; none at any other
+event. -/
 @[expose]
 def Repaint.owed {V Plan : Type} (feed : Wire.Decoder → List UInt8 → Wire.Decoder × List Wire.Msg)
     (resize : V → Nat → Nat → V) (start : V → Plan) (client? : Nat → Option Client)
@@ -1841,11 +1828,11 @@ def Repaint.owed {V Plan : Type} (feed : Wire.Decoder → List UInt8 → Wire.De
     | none => []
     | some c =>
       if (feed c.decoder chunk).1.errored then []
-      else Repaint.msgs resize start roster id c false false size v (feed c.decoder chunk).2
+      else Repaint.msgs resize start roster id c false size v (feed c.decoder chunk).2
   | .msg id m =>
     match client? id with
     | none => []
-    | some c => Repaint.msgs resize start roster id c false c.answered size v [m]
+    | some c => Repaint.msgs resize start roster id c false size v [m]
   | _ => []
 
 /-- Whether a read `chunk` begins with an attach, from the connection whose record `c` the
@@ -1930,26 +1917,24 @@ def ClientsSeeScreen {V S W Plan : Type}
           ((step s (.bytes id chunk)).2.filter Effect.isOutput).all (Effect.only id) = true
 
 /-- **The session's bounds**, at every state a daemon runs, given how it boots, how it loads a
-handoff and its transition, read through its connections by id, its roster, its fields and its
-next tick: it holds at most `maxClients` connections and `maxFields` fields of its own; every
-event asks only effects a connection can read (`Effect.Fits`); a read answers its connection once
-at most (`Effect.OneReply`), and resizes the pty once at most unless the read leaves its
-connection attached; and once a tick leaves the session asking for another, that one, when it
-comes, leaves it asking for none. -/
+handoff and its transition, read through its roster, its fields and its next tick: it holds at
+most `maxClients` connections and `maxFields` fields of its own; every event asks only effects a
+connection can read (`Effect.Fits`); a message answers its connection once at most
+(`Effect.OneReply`) and resizes the pty once at most; and once a tick leaves the session asking
+for another, that one, when it comes, leaves it asking for none. -/
 @[expose, reducible]
 def Bounds {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
-    (client? : S → Nat → Option Client) (roster : S → List Client)
-    (fields : S → List (String × String)) (nextTick : S → Option Nat) : Prop :=
+    (roster : S → List Client) (fields : S → List (String × String)) (nextTick : S → Option Nat) :
+    Prop :=
   ∀ (o : Origin V) (pre : List Event) (s : S),
     reach boot load step o pre = some s →
       (roster s).length ≤ maxClients ∧
         (fields s).length ≤ maxFields ∧
         (∀ ev, ∀ e ∈ (step s ev).2, e.Fits) ∧
-        (∀ id chunk,
-          Effect.OneReply id (step s (.bytes id chunk)).2 ∧
-            ((client? (step s (.bytes id chunk)).1 id).all (!·.attached) →
-              ((step s (.bytes id chunk)).2.filter (·.resizes)).length ≤ 1)) ∧
+        (∀ id m,
+          Effect.OneReply id (step s (.msg id m)).2 ∧
+            ((step s (.msg id m)).2.filter (·.resizes)).length ≤ 1) ∧
         ∀ now t₁,
           nextTick (trace step s [.tick now]).1 = some t₁ →
             nextTick (trace step s [.tick now, .tick t₁]).1 = none

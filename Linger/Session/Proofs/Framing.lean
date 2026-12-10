@@ -10,9 +10,7 @@ a read whose frames decode to that message alone, and bytes the framer cannot re
 frames fail to decode, so that the new cases keep the meaning the models give reads. Each lemma
 takes a read that decodes, through the decoder `feed` from its connection's record, to exactly one
 message without failing, as the framer reads a frame of a message that fits one from a decoder
-that holds nothing (`Session.wire_feed_frame`), or that fails to decode. The size rule and the
-repaints it asks also read whether the connection's record answered a request, which a read resets
-before its first message: they agree at a record that answered none. These statements read no
+that holds nothing (`Session.wire_feed_frame`), or that fails to decode. These statements read no
 implementation. -/
 
 public section
@@ -75,14 +73,12 @@ theorem Rights.after_malformed (count who : Nat) (hc : client? id = some c)
     simp [hc, failed]
   · rfl
 
-/-- The sizes the pty is owed: a message, from a record that answered no request, reads as a read
-of it alone. -/
+/-- The sizes the pty is owed: a message reads as a read of it alone. -/
 theorem Size.owed_msg (roster : List Client) (size : Nat × Nat) (hc : client? id = some c)
-    (unanswered : c.answered = false) (read : feed c.decoder chunk = (d, [m]))
-    (healthy : d.errored = false) :
+    (read : feed c.decoder chunk = (d, [m])) (healthy : d.errored = false) :
     Size.owed feed client? roster size (.bytes id chunk) =
       Size.owed feed client? roster size (.msg id m) := by
-  simp [Size.owed, hc, read, healthy, unanswered]
+  simp [Size.owed, hc, read, healthy]
 
 /-- The sizes the pty is owed: bytes the framer cannot read read as a read whose frames fail to
 decode. -/
@@ -112,15 +108,13 @@ theorem Hears.owed_malformed {V : Type}
       Hears.owed feed mediate events client? roster v (.malformed id) := by
   simp [Hears.owed, hc, failed]
 
-/-- The pty's resizes and the repaints owed: a message, from a record that answered no request,
-reads as a read of it alone. -/
+/-- The pty's resizes and the repaints owed: a message reads as a read of it alone. -/
 theorem Repaint.owed_msg {V Plan : Type} (resize : V → Nat → Nat → V) (start : V → Plan)
     (roster : List Client) (size : Nat × Nat) (v : V) (hc : client? id = some c)
-    (unanswered : c.answered = false) (read : feed c.decoder chunk = (d, [m]))
-    (healthy : d.errored = false) :
+    (read : feed c.decoder chunk = (d, [m])) (healthy : d.errored = false) :
     Repaint.owed feed resize start client? roster size v (.bytes id chunk) =
       Repaint.owed feed resize start client? roster size v (.msg id m) := by
-  simp [Repaint.owed, hc, read, healthy, unanswered]
+  simp [Repaint.owed, hc, read, healthy]
 
 /-- The pty's resizes and the repaints owed: bytes the framer cannot read read as a read whose
 frames fail to decode. -/
