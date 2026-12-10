@@ -1,12 +1,14 @@
 module
 
 import Linger.Session.CoreCode.Handoff
+import Linger.App.CoreSpec.Owners
 import all Linger.App.Proofs.Cli
 import all Linger.App.Proofs.Fields
 import all Linger.App.Proofs.Owned
 import all Linger.App.Proofs.Status
 import all Linger.Session.Proofs.Present
 import all Linger.Session.Proofs.Session
+import all Linger.Session.Proofs.Status
 import Linger.Session.Proofs.Machine
 
 /-! # Where a session's fields come from

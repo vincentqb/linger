@@ -105,8 +105,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `Linger.App.Serve.screen`, of the spec's `Serve.Screener` (`CoreCode/Screener.lean`), and
   serve-table 1's peer, one bundle, `Linger.App.Serve.peer`, of the spec's
   `Serve.Table.Peer.Machine` (`CoreCode/Peer.lean`), and `WorldCode/Serve.lean` its executor;
-  `CoreSpec/Session.lean` states the predicates of `CoreSpec.lean` that read a session of a
-  `Session.Machine`, over its fields.
+  `CoreSpec/Owners.lean` states where a session's fields come from, `FieldsFromOwners`, over a
+  session's parts, and `CoreSpec/Session.lean` the predicates of `CoreSpec.lean` and of
+  `CoreSpec/Owners.lean` that read a session of a `Session.Machine`, over its fields.
 - `Challenge.lean`: the program parts headline theorems name, declared as holes, and the
   headline theorems and their kills, stated with `sorry`. It imports only `CoreSpec` and
   `WorldSpec` modules and the packages' modules, and the build writes `comparator.json` from it

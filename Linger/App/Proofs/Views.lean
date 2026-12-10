@@ -14,6 +14,7 @@ import all Linger.Display.Proofs.Title
 import all Linger.Display.Proofs.View
 import all Linger.Selector.Proofs.Picker
 import all Linger.Session.Proofs.Session
+import all Linger.Session.Proofs.Status
 
 /-! # Each view changes only when its meaning does
 

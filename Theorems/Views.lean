@@ -48,6 +48,7 @@ import all Linger.Session.Proofs.Names
 import all Linger.Session.Proofs.Driver
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
+import all Linger.Session.Proofs.Status
 import all Linger.Session.Proofs.Start
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreCode.Record
