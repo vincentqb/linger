@@ -29,6 +29,7 @@ fail() { printf 'GATE FAIL: %s\n' "$1" >&2; kill -s TERM "$$"; exit 1; }
 
 . scripts/gates/imports.sh
 . scripts/gates/bundles.sh
+. scripts/gates/fields.sh
 . scripts/gates/layers.sh
 
 . scripts/gates/roles.sh

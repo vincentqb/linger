@@ -110,7 +110,10 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
 - `Challenge.lean`: the program parts headline theorems name, declared as holes, and the
   headline theorems and their kills, stated with `sorry`. It imports only `CoreSpec` and
   `WorldSpec` modules and the packages' modules, and the build writes `comparator.json` from it
-  for `lake comparator`.
+  for `lake comparator`. A bundle is a hole whose type is a structure, and
+  `scripts/gates/fields.sh` fails with each of its fields that no headline projects, in its
+  statement or in a declaration the statement reaches; a kill or a witness that projects one
+  states nothing of it.
 - `Linger.lean`: the session library's umbrella module.
 - `Theorems/`: the headline proofs, one module for each part, a run of consecutive headlines of
   `Challenge.lean`, from `Transparency.lean` to `Status.lean`, and the witnesses'
