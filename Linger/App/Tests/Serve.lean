@@ -4,6 +4,9 @@ import Linger.App.CoreCode.Base64
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Serve
 import Linger.Display.CoreCode.Listing
+meta import Lean.Compiler.IR.CompilerM
+meta import Lean.Compiler.IR.EmitUtil
+meta import Lean.Elab.Command
 meta import Linger.App.CoreCode.Base64
 meta import Linger.App.CoreCode.Codec
 meta import Linger.App.CoreCode.Serve
@@ -14,10 +17,13 @@ what a connection answers each line, however it is spelled, the parse error's da
 reason and where it stopped, the ids it echoes, a batch's one array, the handshake and a
 subscription each a message of its own, a method's params as its codec reads them, and the lines it
 writes, which hold no control character but their newline, nor a line or paragraph separator, and
-are canonical; `ls --porcelain`'s records, whose flags are JSON booleans and counts JSON
-integers; the writer's finding a table due by its looks, without reading its grids; and a table's
-look, which draws anew only the rows its terminal changed and whose grid is the one `Table.render`
-draws whole. -/
+are canonical; `ls --porcelain`'s records, whose flags are JSON booleans and counts JSON integers;
+the writer's finding a table due by its looks, without reading its grids; a table's look, which
+draws anew only the rows its terminal changed and whose grid is the one `Table.render` draws whole;
+a table's colours, pens, cells, rows and grids compared with direct calls, each one exactly when its
+derived equality finds them one; and the compiled code of those calls, which makes and applies no
+closure, allocates no cell and changes no reference count, and through which a frame and its flush
+compare rows and grids, calling no derived equality. -/
 
 namespace Linger.App.Tests.Serve
 
@@ -318,5 +324,164 @@ def drawnAnew (was now : Terminal.Vt.Vt) : List Bool :=
     fun was =>
     [term "a\r\nb", term "a\r\nc\x1b[1;31md", term "\x1b]0;t\x07a"].all fun now =>
       (Table.look (Table.look [] was).1 now).2 == Table.render now
+
+/-- Colours of each kind, and 24-bit ones that differ in one component. -/
+def colors : List Table.Color :=
+  [.own, .index 1, .index 2, .rgb 1 2 3, .rgb 9 2 3, .rgb 1 9 3, .rgb 1 2 9]
+
+/-- Pens that differ in their foreground, their background or their attributes alone. -/
+def pens : List Table.Pen :=
+  colors.flatMap fun c =>
+    [{ fg := c, bg := .own, attrs := 0 }, { fg := .own, bg := c, attrs := 0 },
+      { fg := c, bg := c, attrs := 1 }]
+
+/-- Cells that differ in their width, their base or their marks, and the right half of a wide
+character. -/
+def cells : List Table.Cell :=
+  [{ width := 1, scalars := ['a'] }, { width := 1, scalars := ['b'] },
+    { width := 2, scalars := ['a'] }, { width := 1, scalars := ['a', '\u0301'] },
+    { width := 0, scalars := [] }, { width := 1, scalars := [] }]
+
+-- colours, pens and cells, as `Table.Color.same`, `Table.Pen.same` and `Table.Cell.same` compare
+-- them, are one exactly when they are
+#guard colors.all fun a => colors.all fun b => a.same b == decide (a = b)
+
+#guard pens.all fun a => pens.all fun b => a.same b == decide (a = b)
+
+#guard cells.all fun a => cells.all fun b => a.same b == decide (a = b)
+
+/-- Rows of tables that differ in their text, in a pen's attributes, its palette colours or its
+24-bit colour alone, in a cell's width or its marks, or in their number of runs, and blank rows. -/
+def rows : List (List Table.Span) :=
+  ["", "a", "ab", "b", "\x1b[1ma", "\x1b[4ma", "\x1b[31ma", "\x1b[32ma", "\x1b[41ma", "\x1b[42ma",
+        "\x1b[38;2;1;2;3ma", "\x1b[38;2;1;2;4ma", "a\u0301", "\u4e00", "a\x1b[1mb"].flatMap
+    fun text => (Table.render (term text)).lines
+
+-- two rows of a table are one, as `Table.sameRow` compares them, exactly when they are, and so is
+-- a row a frame starts from, when there is one
+#guard rows.all fun a => rows.all fun b => Table.sameRow a b == decide (a = b)
+
+#guard
+  (none :: rows.map some).all fun was =>
+    rows.all fun line => Table.heldRow was line == decide (was = some line)
+
+-- the grid a pane holds, none before the first frame, is the latest grid, as `Table.Grid.held`
+-- compares them, exactly when it is: grids that differ in their rows, their columns, their text,
+-- their cursor, whether it shows, or their title
+#guard
+  let grids :=
+    [term "", term "a", term "a\r\nb", term "\x1b]0;t\x07a", term "\x1b[?25la",
+          (Terminal.Vt.Vt.init 5 3).observe "a".toUTF8.toList,
+          (Terminal.Vt.Vt.init 4 2).observe "a".toUTF8.toList].map
+      Table.render
+  (none :: grids.map some).all fun told =>
+    grids.all fun latest => Table.Grid.held told latest == decide (told = some latest)
+
+open Lean in
+/-- The compiled functions reached from `roots`: each root, and each function the code of one
+reached calls or makes a closure of, followed where `follow` holds. -/
+meta def reachedFrom (env : Environment) (follow : Name → Bool) (roots : List Name) : NameSet :=
+  Id.run do
+    let mut seen : NameSet := {}
+    let mut todo := roots.toArray
+    while !todo.isEmpty do
+      let n := todo.back!
+      todo := todo.pop
+      if seen.contains n then
+        continue
+      seen := seen.insert n
+      if let some d := IR.findEnvDecl env n then
+        for c in IR.collectUsedDecls env [d] do
+          if follow c then
+            todo := todo.push c
+    return seen
+
+/-- Linger's serve code as the compiler emits it: its functions, and those the compiler
+specialized for one of them. -/
+meta def serveCode (n : Lean.Name) : Bool :=
+  (`Linger.App.Serve).isPrefixOf n || n.toString.contains "._at_.Linger.App.Serve."
+
+-- compiled, a table's frame and the flush that sends it call no derived equality of a table's
+-- colours, pens, cells, runs or grids, which compares the elements of a list through a closure
+-- that takes them owned
+open Lean in
+run_cmd
+  do
+    let reached := reachedFrom (← getEnv) serveCode [``Table.changes, ``flushed]
+    unless reached.contains ``Table.changes && reached.contains ``flushed && 2 < reached.size do
+      throwError m!"no compiled code of a table's frame or its flush: {reached.toList}"
+    let derived :=
+      reached.toList.filter fun n =>
+        (`Linger.App.Serve.Table).isPrefixOf n &&
+          n.components.any fun c => c.toString.startsWith "instDecidableEq"
+    unless derived.isEmpty do
+      throwError m!"a table's frame or its flush calls a derived equality: {derived}"
+    unless reached.contains ``Table.heldRow && reached.contains ``Table.Grid.held do
+      throwError m!"a table's frame or its flush compares its rows otherwise than by Table.heldRow \
+      and Table.Grid.held"
+
+open Lean in
+/-- What compiled code does that a comparison which reads its arguments borrowed and only calls
+does not: each closure it makes or applies, each cell it allocates, reuses or frees and each
+reference count it changes. -/
+meta def flaws (body : IR.FnBody) : Array String :=
+  Id.run do
+    let mut todo := #[body]
+    let mut found := #[]
+    while !todo.isEmpty do
+      let b := todo.back!
+      todo := todo.pop
+      match b with
+      | .vdecl _ _ e rest =>
+        match e with
+        | .ap .. =>
+          found := found.push "applies a closure"
+        | .pap f _ =>
+          found := found.push s!"makes a closure of {f}"
+        | .ctor i _ =>
+          if i.isRef then
+            found := found.push s!"allocates a {i.name}"
+        | .reset .. | .reuse .. =>
+          found := found.push "reuses a cell"
+        | _ =>
+          pure ()
+        todo := todo.push rest
+      | .jdecl _ _ v rest =>
+        todo := (todo.push v).push rest
+      | .case _ _ _ alts =>
+        todo := alts.foldl (fun t alt => t.push alt.body) todo
+      | .inc .. | .dec .. =>
+        found := found.push "changes a reference count"
+        todo := todo.push b.body
+      | .del .. =>
+        found := found.push "frees a cell"
+        todo := todo.push b.body
+      | b =>
+        unless b.isTerminal do
+          todo := todo.push b.body
+    return found
+
+-- compiled, a table's rows and grids are compared with calls only: each comparison, and each
+-- function it calls in turn, makes and applies no closure, allocates, reuses and frees no cell
+-- and changes no reference count, reading every argument borrowed, and the only primitives they
+-- call compare two naturals, two strings, two bytes or two scalars
+open Lean in
+run_cmd
+  do
+    let env ← getEnv
+    let primitives := [``Nat.decEq, ``String.decEq, ``UInt8.decEq, ``UInt32.decEq]
+    let reached := reachedFrom env (!primitives.contains ·) [``Table.heldRow, ``Table.Grid.held]
+    for n in reached do
+      match IR.findEnvDecl env n with
+      | some (.fdecl _ _ _ body _) =>
+        let found := flaws body
+        unless found.isEmpty do
+          throwError m!"{n}, which a table's comparisons call: {found}"
+      | some _ =>
+        throwError m!"a table's comparisons call the primitive {n}"
+      | none =>
+        throwError m!"{n}, which a table's comparisons call, has no compiled code"
+    unless reached.contains ``Table.Pen.same && reached.contains ``Table.sameScalars do
+      throwError m!"no compiled code of a table's comparisons: {reached.toList}"
 
 end Linger.App.Tests.Serve

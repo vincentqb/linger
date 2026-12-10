@@ -36,9 +36,9 @@ subscription, relays its keys and its size to its daemon and ends it (`converse`
 its connection are its stream (`readAttach`). A table's looks are grids (`Table.render`, `tabled`),
 each drawn from the rows the last look kept, anew only where the terminal holds another row
 (`Table.look`), which the writer sends as serve-table 1's frames when it is free (`Table.changes`,
-`flushed`), each look marking the table due (`State.look`, `State.dueOf`), so that the writer reads
-no grid to find it, and its conversation is an attach's; a read-only attach or table refuses keys
-and sizes. -/
+`flushed`), comparing rows and grids with direct calls (`Table.sameRow`, `Table.Grid.held`), each
+look marking the table due (`State.look`, `State.dueOf`), so that the writer reads no grid to find
+it, and its conversation is an attach's; a read-only attach or table refuses keys and sizes. -/
 
 namespace Linger.App.Serve
 
@@ -252,14 +252,83 @@ def Table.look (drawn : Table.Drawn) (v : Terminal.Vt.Vt) : Table.Drawn × Table
       cursor := { x := v.cursorPos.1, y := v.cursorPos.2, visible := v.getModes.cursorVisible }
       title := Linger.Display.Listing.clean v.windowTitle })
 
+/-! ## A table's rows and grids compared with direct calls
+
+The derived equality of a list compares its elements through a closure, which takes them owned, so
+that comparing two grids the connection's threads share changed every cell's reference count, each
+time atomically. These compare as the derived equalities do, each the decision of `a = b`
+(`Table.sameRow_eq`, `Table.Grid.held_eq`), with direct calls only, which read their arguments
+borrowed. -/
+
+/-- Whether two colours are one, as `decide (a = b)` (`Table.Color.same_eq`). -/
+def Table.Color.same : Table.Color → Table.Color → Bool
+  | .own, .own => true
+  | .index i, .index j => i == j
+  | .rgb r g b, .rgb r' g' b' => r == r' && g == g' && b == b'
+  | _, _ => false
+
+/-- Whether two pens are one, as `decide (a = b)` (`Table.Pen.same_eq`). -/
+def Table.Pen.same (a b : Table.Pen) : Bool :=
+  a.attrs == b.attrs && a.fg.same b.fg && a.bg.same b.bg
+
+/-- Whether two cells' scalars are one, in order, as `decide (a = b)` (`Table.sameScalars_eq`). -/
+def Table.sameScalars : List Char → List Char → Bool
+  | [], [] => true
+  | a :: as, b :: bs => a == b && Table.sameScalars as bs
+  | _, _ => false
+
+/-- Whether two cells are one, as `decide (a = b)` (`Table.Cell.same_eq`). -/
+def Table.Cell.same (a b : Table.Cell) : Bool :=
+  a.width == b.width && Table.sameScalars a.scalars b.scalars
+
+/-- Whether two runs' cells are one, in order, as `decide (a = b)` (`Table.sameCells_eq`). -/
+def Table.sameCells : List Table.Cell → List Table.Cell → Bool
+  | [], [] => true
+  | a :: as, b :: bs => a.same b && Table.sameCells as bs
+  | _, _ => false
+
+/-- Whether two runs are one, as `decide (a = b)` (`Table.Span.same_eq`). -/
+def Table.Span.same (a b : Table.Span) : Bool := a.pen.same b.pen && Table.sameCells a.cells b.cells
+
+/-- **Whether two rows of a table are one**, as `decide (a = b)` (`Table.sameRow_eq`): their runs,
+in order, each of one pen over the same cells. -/
+def Table.sameRow : List Table.Span → List Table.Span → Bool
+  | [], [] => true
+  | a :: as, b :: bs => a.same b && Table.sameRow as bs
+  | _, _ => false
+
+/-- Whether a row a frame starts from, when there is one, is `line`, as `decide (was = some line)`
+(`Table.heldRow_eq`). -/
+def Table.heldRow : Option (List Table.Span) → List Table.Span → Bool
+  | some was, line => Table.sameRow was line
+  | none, _ => false
+
+/-- Whether two grids' rows are one, top first, as `decide (a = b)` (`Table.sameLines_eq`). -/
+def Table.sameLines : List (List Table.Span) → List (List Table.Span) → Bool
+  | [], [] => true
+  | a :: as, b :: bs => Table.sameRow a b && Table.sameLines as bs
+  | _, _ => false
+
+/-- **Whether the grid a pane holds is `latest`**, none before the first frame, as
+`decide (told = some latest)` (`Table.Grid.held_eq`): its size, its cursor, its title and its rows.
+-/
+def Table.Grid.held : Option Table.Grid → Table.Grid → Bool
+  | some g, latest =>
+    g.rows == latest.rows && g.cols == latest.cols && g.cursor.x == latest.cursor.x &&
+      g.cursor.y == latest.cursor.y &&
+      g.cursor.visible == latest.cursor.visible &&
+      g.title == latest.title &&
+      Table.sameLines g.lines latest.lines
+  | none, _ => false
+
 /-- **The frame from `told` to `latest`**, numbered `version`: the size, the cursor and the title of
 `latest`, and each row of `latest` that the rows the frame starts from on `told` hold otherwise or
-not at all (`Table.Grid.base`), under its index. -/
+not at all (`Table.Grid.base`), under its index, each row compared with `Table.heldRow`. -/
 def Table.changes (version : Nat) (told : Option Table.Grid) (latest : Table.Grid) : Table.Frame :=
+  let base := Table.Grid.base told latest.rows latest.cols
   { version, rows := latest.rows, cols := latest.cols,
     changed :=
-      (latest.lines.zipIdx.filter fun (line, i) =>
-            (Table.Grid.base told latest.rows latest.cols)[i]? != some line).map
+      (latest.lines.zipIdx.filter fun (line, i) => !Table.heldRow base[i]? line).map
         fun (line, i) => (i, line),
     cursor := latest.cursor, title := latest.title }
 
@@ -828,8 +897,9 @@ def tabled (s : State) (id : Id) (grid : Table.Grid) : State × List Effect :=
 /-- What a free writer sends a watch: a screen's changes since what its subscriber was last told,
 when any, a history's lines and drops since its last update, when any, the bytes waiting for an
 attach's subscriber, when any, or a table's next frame, from the grid its subscriber holds to the
-latest, when they differ (`Table.changes`); then it has told them, and a table is no longer marked
-as having taken a look (`State.unlook`), which is all its flush does when the two grids are one. -/
+latest, when they differ (`Table.Grid.held`, `Table.changes`); then it has told them, and a table
+is no longer marked as having taken a look (`State.unlook`), which is all its flush does when the
+two grids are one. -/
 def flushed (s : State) (id : Id) : State × List Effect :=
   match s.phase, s.watching id with
   | .ready _, some (.screen told latest) =>
@@ -844,7 +914,7 @@ def flushed (s : State) (id : Id) : State × List Effect :=
     (s.setWatch id (.stream readOnly dec []),
       if pending = [] then [] else [.notify "session/output" (Output.update id pending)])
   | .ready _, some (.table readOnly version told latest) =>
-    if told = some latest then (s.unlook id, [])
+    if Table.Grid.held told latest then (s.unlook id, [])
     else
       ((s.setWatch id (.table readOnly (version + 1) (some latest) latest)).unlook id,
         [.notify "session/table/changed"

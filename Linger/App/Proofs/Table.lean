@@ -17,19 +17,20 @@ import all Terminal.Proofs.Render.PendingGlyph
 
 A table's row is the terminal's row, cell for cell, each as `Table.Cell.of` writes it, in maximal
 runs of one pen, each as `Table.Pen.of` writes it, and its scalars, trimmed and in UTF-8, are the
-row as `capture` prints it; every frame of a live terminal's grid is one serve-table 1 admits. A
-look draws a row anew only where the terminal holds another row than the last look found there,
-keeping the last look's runs of every other, and at every state a table's looks reach its grid is
-the one `Table.render` draws whole. A table's first look answers its request, a later one replaces
-the latest grid, a free writer sends the next frame when the latest grid is not what the subscriber
-holds, and the table's end answers its request or sends the last frame; each frame is exact, so that
-a subscriber that applies it holds the latest grid. Each look marks its table, and at every state a
-connection reaches every table whose latest grid is not what its subscriber holds is marked, so that
-the writer, which reads the marks and no grid, finds it due; a flush of a table whose two grids are
-one drops its mark and sends nothing, and every mark is of a watch the connection holds, none twice.
-The peer of `linger serve-table` writes the hello first and asks for the table, answers each request
-of the pane's once, by its id, writes each update of the table as its frame, and hands `serve` the
-keys and sizes of a writable table, which a read-only one refuses. -/
+row as `capture` prints it; every frame of a live terminal's grid is one serve-table 1 admits. Rows
+and grids compared with direct calls are one exactly when they are. A look draws a row anew only
+where the terminal holds another row than the last look found there, keeping the last look's runs of
+every other, and at every state a table's looks reach its grid is the one `Table.render` draws
+whole. A table's first look answers its request, a later one replaces the latest grid, a free writer
+sends the next frame when the latest grid is not what the subscriber holds, and the table's end
+answers its request or sends the last frame; each frame is exact, so that a subscriber that applies
+it holds the latest grid. Each look marks its table, and at every state a connection reaches every
+table whose latest grid is not what its subscriber holds is marked, so that the writer, which reads
+the marks and no grid, finds it due; a flush of a table whose two grids are one drops its mark and
+sends nothing, and every mark is of a watch the connection holds, none twice. The peer of
+`linger serve-table` writes the hello first and asks for the table, answers each request of the
+pane's once, by its id, writes each update of the table as its frame, and hands `serve` the keys and
+sizes of a writable table, which a read-only one refuses. -/
 
 namespace Linger.App.Serve
 
@@ -206,6 +207,78 @@ theorem Table.row_text (row : Terminal.Vt.Row) :
   rw [Table.scalars_row]
   rfl
 
+/-! ## Rows and grids compared with direct calls -/
+
+/-- Two colours compared with direct calls are one exactly when they are. -/
+theorem Table.Color.same_eq (a b : Table.Color) : a.same b = decide (a = b) := by
+  cases a <;> cases b <;> simp [Table.Color.same, Bool.beq_eq_decide_eq, Bool.and_assoc]
+
+/-- Two pens compared with direct calls are one exactly when they are. -/
+theorem Table.Pen.same_eq (a b : Table.Pen) : a.same b = decide (a = b) := by
+  obtain ⟨fg, bg, attrs⟩ := a
+  obtain ⟨fg', bg', attrs'⟩ := b
+  by_cases h : attrs = attrs' <;>
+    simp [Table.Pen.same, Table.Color.same_eq, Bool.beq_eq_decide_eq, h]
+
+/-- Two cells' scalars compared with direct calls are one exactly when they are. -/
+theorem Table.sameScalars_eq : ∀ a b : List Char, Table.sameScalars a b = decide (a = b)
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | _ :: _, [] => rfl
+  | a :: as, b :: bs => by
+    simp [Table.sameScalars, Table.sameScalars_eq as bs, Bool.beq_eq_decide_eq]
+
+/-- Two cells compared with direct calls are one exactly when they are. -/
+theorem Table.Cell.same_eq (a b : Table.Cell) : a.same b = decide (a = b) := by
+  obtain ⟨width, scalars⟩ := a
+  obtain ⟨width', scalars'⟩ := b
+  simp [Table.Cell.same, Table.sameScalars_eq, Bool.beq_eq_decide_eq]
+
+/-- Two runs' cells compared with direct calls are one exactly when they are. -/
+theorem Table.sameCells_eq : ∀ a b : List Table.Cell, Table.sameCells a b = decide (a = b)
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | _ :: _, [] => rfl
+  | a :: as, b :: bs => by simp [Table.sameCells, Table.Cell.same_eq, Table.sameCells_eq as bs]
+
+/-- Two runs compared with direct calls are one exactly when they are. -/
+theorem Table.Span.same_eq (a b : Table.Span) : a.same b = decide (a = b) := by
+  obtain ⟨pen, cells⟩ := a
+  obtain ⟨pen', cells'⟩ := b
+  simp [Table.Span.same, Table.Pen.same_eq, Table.sameCells_eq]
+
+/-- **Two rows of a table compared with direct calls are one exactly when they are.** -/
+theorem Table.sameRow_eq : ∀ a b : List Table.Span, Table.sameRow a b = decide (a = b)
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | _ :: _, [] => rfl
+  | a :: as, b :: bs => by simp [Table.sameRow, Table.Span.same_eq, Table.sameRow_eq as bs]
+
+/-- A row a frame starts from, when there is one, is `line` exactly when it is, as `Table.heldRow`
+compares them. -/
+theorem Table.heldRow_eq (was : Option (List Table.Span)) (line : List Table.Span) :
+    Table.heldRow was line = decide (was = some line) := by
+  cases was <;> simp [Table.heldRow, Table.sameRow_eq]
+
+/-- Two grids' rows compared with direct calls are one exactly when they are. -/
+theorem Table.sameLines_eq : ∀ a b : List (List Table.Span), Table.sameLines a b = decide (a = b)
+  | [], [] => rfl
+  | [], _ :: _ => rfl
+  | _ :: _, [] => rfl
+  | a :: as, b :: bs => by simp [Table.sameLines, Table.sameRow_eq, Table.sameLines_eq as bs]
+
+/-- **The grid a pane holds is the latest exactly when it is**, as `Table.Grid.held` compares them,
+none before the first frame. -/
+theorem Table.Grid.held_eq (told : Option Table.Grid) (latest : Table.Grid) :
+    Table.Grid.held told latest = decide (told = some latest) := by
+  cases told with
+  | none => rfl
+  | some g =>
+    obtain ⟨rows, cols, lines, ⟨x, y, visible⟩, title⟩ := g
+    obtain ⟨rows', cols', lines', ⟨x', y', visible'⟩, title'⟩ := latest
+    rw [Bool.eq_iff_iff]
+    simp [Table.Grid.held, Table.sameLines_eq, and_comm, and_left_comm, and_assoc]
+
 /-! ## Exact frames -/
 
 /-- The rows a frame starts from on the grid a pane holds are as many as the frame's, when that grid
@@ -269,9 +342,12 @@ theorem Table.changes_mem (version : Nat) (told : Option Table.Grid) (latest : T
   constructor
   · rintro ⟨l, j, ⟨member, differs⟩, rfl, rfl⟩
     rw [List.mem_zipIdx_iff_getElem?] at member
-    exact ⟨member, by simpa using differs⟩
+    exact ⟨member, by simpa [Table.heldRow_eq] using differs⟩
   · rintro ⟨holds, differs⟩
-    exact ⟨spans, i, ⟨List.mem_zipIdx_iff_getElem?.mpr holds, by simpa using differs⟩, rfl, rfl⟩
+    have kept :
+      (!Table.heldRow (Table.Grid.base told latest.rows latest.cols)[i]? spans) = true := by
+      simpa [Table.heldRow_eq] using differs
+    exact ⟨spans, i, ⟨List.mem_zipIdx_iff_getElem?.mpr holds, kept⟩, rfl, rfl⟩
 
 /-- The indices of the rows a frame carries are distinct. -/
 theorem Table.changes_nodup (version : Nat) (told : Option Table.Grid) (latest : Table.Grid) :
@@ -283,7 +359,7 @@ theorem Table.changes_nodup (version : Nat) (told : Option Table.Grid) (latest :
     whole.sublist
       (List.Sublist.map (·.2)
         (List.filter_sublist (p := fun (x : List Table.Span × Nat) =>
-          (Table.Grid.base told latest.rows latest.cols)[x.2]? != some x.1) (l :=
+          !Table.heldRow (Table.Grid.base told latest.rows latest.cols)[x.2]? x.1) (l :=
           latest.lines.zipIdx)))
   simpa [Table.changes, List.map_map, Function.comp_def] using kept
 
@@ -451,9 +527,10 @@ theorem table_follows_spec (s : State) (version : String) (ready : s.phase = .re
     · simp [step, parted, ready, holds, setWatch_watching]
     · simp [step, parted, ready, holds]
     · simp [step, parted, ready, holds, setWatch_watching]
-    · by_cases same : told = some latest <;> simp [step, flushed, ready, holds, same]
     · by_cases same : told = some latest <;>
-        simp [step, flushed, ready, holds, same, setWatch_watching]
+        simp [step, flushed, ready, holds, same, Table.Grid.held_eq]
+    · by_cases same : told = some latest <;>
+        simp [step, flushed, ready, holds, same, Table.Grid.held_eq, setWatch_watching]
     · simp [step, unwatched, ready, holds]
     · simp [step, unwatched, ready, holds, dropWatch_watching]
 
@@ -610,7 +687,7 @@ theorem LooksMarked.flushed {s : State} (marked : LooksMarked s) (id : Id) :
         marked.unlook fun r v t l h => by
           rw [held] at h
           cases h
-          exact same
+          simpa [Table.Grid.held_eq] using same
     · refine
         (marked.set fun _ _ _ _ h => by
               cases h; rfl).unlook
@@ -909,7 +986,7 @@ theorem flush_synced (s : State) (version : String) (ready : s.phase = .ready ve
   show flushed s id = _
   unfold flushed
   rw [ready, held]
-  simp only [same, ↓reduceIte]
+  simp [same, Table.Grid.held_eq]
 
 /-- **A table's cursor and title are its screen's**, as `Screen.render` gives them. -/
 theorem Table.render_cursor_title (v : Terminal.Vt.Vt) :
