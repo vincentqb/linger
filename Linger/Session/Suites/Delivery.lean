@@ -81,21 +81,22 @@ def stall (rt : Rt Session.impl) (fd : UInt32) : IO (Rt Session.impl) := do
       rt := rt.setConn c
   return rt
 
-/-- What a connection's bytes do, read as the daemon reads them: the connection's framer takes them
-(`Framer.take`), then gives one release a round (`Framer.release`), each pumped through the effect
-interpreter, until it holds nothing or the connection closes, which drops what it holds. A closing
-connection reads nothing, and one the runtime holds no transport for, which a check planted in
-the session only, reads through a framer of its own. -/
+/-- What a connection's bytes do, read as the daemon reads them, through linger's framing
+(`Linger.Session.framer`): the connection's framer takes them, then gives one release a round,
+each pumped through the effect interpreter, until it holds nothing or the connection closes, which
+drops what it holds. A closing connection reads nothing, and one the runtime holds no transport
+for, which a check planted in the session only, reads through a framer of its own. -/
 def deliver (rt : Rt Session.impl) (fd : UInt32) (bytes : List UInt8) : IO (Rt Session.impl) := do
   let owned : Option Conn := rt.conn? fd
   if owned.any (·.closing) then
     return rt
-  let mut f : Session.Framer := (owned.elim {} (·.framer)).take bytes
+  let mut f : Session.Framer :=
+    Session.framer.take (owned.elim Session.framer.start (·.framer)) bytes
   let mut rt := rt
   for _ in [:f.held.length + 1] do
-    if !f.holds then
+    if !Session.framer.holds f then
       break
-    let (rest, released) := f.release fd.toNat
+    let (rest, released) := Session.framer.release f fd.toNat
     f := rest
     if let some c := rt.conn? fd then
       rt := rt.setConn { c with framer := rest }
@@ -518,7 +519,8 @@ that batch. -/
 def largeBatch (dir : String) : IO Unit :=
   withPair dir "large-batch" (Vt.Vt.init 20 5) fun rt _ fd => do
     let some c := rt.conn? fd | throw (IO.userError "delivery/large-batch: no connection")
-    let (framer, released) := (c.framer.take (Wire.encode (.resize 30 6))).release fd.toNat
+    let (framer, released) :=
+      Session.framer.release (Session.framer.take c.framer (Wire.encode (.resize 30 6))) fd.toNat
     let rt ← pump (rt.setConn { c with framer }) (List.replicate 100000 (.tick 0) ++ released)
     expect
         (!rt.exiting && rt.st.vt.colCount == 30 && rt.st.vt.rowCount == 6 && (rt.conn? fd).isSome)
@@ -540,7 +542,8 @@ def failureFeedback (dir : String) : IO Unit :=
     -- the round reads the program's output, then the connection's resize, which its framer
     -- releases: stale once the output's send has lost the connection
     let some c := rt.conn? fd | throw (IO.userError "delivery/feedback: no connection")
-    let (framer, stale) := (c.framer.take (Wire.encode (.resize 31 6))).release fd.toNat
+    let (framer, stale) :=
+      Session.framer.release (Session.framer.take c.framer (Wire.encode (.resize 31 6))) fd.toNat
     let rt ← pump (rt.setConn { c with framer }) (.ptyOut [0x41] :: stale)
     -- the save runs on its own thread, and its failure comes back as the next round's event
     let (rt, failed) ← collectSave rt true

@@ -126,4 +126,31 @@ theorem queue_exact_rejects_uncut :
         Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncut Session.queue) reads :=
   Buf.queue_exact_rejects_uncut_holds
 
+theorem framing_exact : Session.FramingExact Session.framer Session.wire :=
+  Session.framing_exact_holds
+
+theorem framing_exact_rejects_reordered :
+    ¬Session.FramingExact (Session.Framing.reordered Session.framer) Session.wire :=
+  Session.framing_exact_rejects_reordered_holds
+
+theorem framing_exact_rejects_forgetful :
+    ¬Session.FramingExact (Session.Framing.forgetful Session.framer) Session.wire :=
+  Session.framing_exact_rejects_forgetful_holds
+
+theorem framing_exact_rejects_batched :
+    ¬Session.FramingExact (Session.Framing.batched Session.framer) Session.wire :=
+  Session.framing_exact_rejects_batched_holds
+
+theorem framing_exact_rejects_quiet :
+    ¬Session.FramingExact (Session.Framing.quiet Session.framer) Session.wire :=
+  Session.framing_exact_rejects_quiet_holds
+
+theorem framing_exact_rejects_stalled :
+    ¬Session.FramingExact (Session.Framing.stalled Session.framer) Session.wire :=
+  Session.framing_exact_rejects_stalled_holds
+
+theorem framing_exact_rejects_unread :
+    ¬Session.FramingExact (Session.Framing.unread Session.framer) Session.wire :=
+  Session.framing_exact_rejects_unread_holds
+
 end Linger

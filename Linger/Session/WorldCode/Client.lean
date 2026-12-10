@@ -183,7 +183,7 @@ def writeWithin (fd : UInt32) (bytes : ByteArray) (silenceMs : Int32 := replySil
 
 /-- The frames of `ms` and then their fence, an `info` request, as one run of bytes: a daemon
 answers the `info`, ending its answer with `done`, only once it stepped every frame before it, as
-its framer releases a connection's messages in order (`Framer.run_stream`). Written at once, the
+its framing releases a connection's messages in order (`framing_exact`). Written at once, the
 frames and their fence reach a daemon in one read when they fit one write of the connection, and
 the daemon steps them in one round, so that the `done` comes before any ending of the session the
 frames bring about. -/

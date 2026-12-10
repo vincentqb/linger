@@ -61,6 +61,8 @@ def Linger.Session.names : Names.Directory := sorry
 
 def Linger.Session.queue : Buf.Queue := sorry
 
+def Linger.Session.framer : Session.Framing := sorry
+
 def Linger.Selector.impl : Selector.Machine := sorry
 
 def Linger.Import.impl : Import.Importer Vt.Vt := sorry
@@ -126,6 +128,32 @@ theorem queue_exact_rejects_uncut :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
         Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncut Session.queue) reads := by
   sorry
+
+theorem framing_exact : Session.FramingExact Session.framer Session.wire := by sorry
+
+@[kills framing_exact]
+theorem framing_exact_rejects_reordered :
+    ¬Session.FramingExact (Session.Framing.reordered Session.framer) Session.wire := by sorry
+
+@[kills framing_exact]
+theorem framing_exact_rejects_forgetful :
+    ¬Session.FramingExact (Session.Framing.forgetful Session.framer) Session.wire := by sorry
+
+@[kills framing_exact]
+theorem framing_exact_rejects_batched :
+    ¬Session.FramingExact (Session.Framing.batched Session.framer) Session.wire := by sorry
+
+@[kills framing_exact]
+theorem framing_exact_rejects_quiet :
+    ¬Session.FramingExact (Session.Framing.quiet Session.framer) Session.wire := by sorry
+
+@[kills framing_exact]
+theorem framing_exact_rejects_stalled :
+    ¬Session.FramingExact (Session.Framing.stalled Session.framer) Session.wire := by sorry
+
+@[kills framing_exact]
+theorem framing_exact_rejects_unread :
+    ¬Session.FramingExact (Session.Framing.unread Session.framer) Session.wire := by sorry
 
 theorem fields_from_owners (reportedFg seenFg : UInt32 → Option Foreground)
     (foreground : Pty.Foreground reportedFg seenFg) (reportedEcho setEcho : UInt32 → Option Bool)

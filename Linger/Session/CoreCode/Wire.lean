@@ -290,16 +290,17 @@ def Wire.Msg.isInput : Wire.Msg → Bool
   | .input _ => true
   | _ => false
 
-/-- **A connection's framer**, in front of the driver: linger's codec's decoder (`wire`), which
-holds the part of a frame the connection's reads have sent, and the messages those reads completed
-that the session has not stepped yet, in the order they came. The daemon reads from a connection
-only while its framer holds nothing (`Framer.holds`), feeds each read to it (`Framer.take`), and
-steps one release of it a round (`Framer.release`), which carries at most one request, so that a
-connection's work in a round is that of one request, however many its read carried; its releases
-give the session exactly the messages its bytes decode, in order (`Framer.run_stream`), and what
-it holds never exceeds a fifth of one read's bytes, and one message more
-(`Framer.paced_held_le`). A connection that closes, or that the daemon cuts at its output cap,
-drops what its framer holds, as it drops the bytes its socket holds unread. -/
+/-- **A connection's framer**, in front of the driver, the state of linger's framing (`framer`):
+linger's codec's decoder (`wire`), which holds the part of a frame the connection's reads have
+sent, and the messages those reads completed that the session has not stepped yet, in the order
+they came. The daemon reads from a connection only while its framer holds nothing
+(`Framer.holds`), feeds each read to it (`Framer.take`), and steps one release of it a round
+(`Framer.release`), which carries at most one request, so that a connection's work in a round is
+that of one request, however many its read carried; its releases give the session exactly the
+messages its bytes decode, in order (`Framer.run_stream`), and what it holds never exceeds a fifth
+of one read's bytes, and one message more (`Framer.paced_held_le`), as `framing_exact` states of
+linger's framing. A connection that closes, or that the daemon cuts at its output cap, drops what
+its framer holds, as it drops the bytes its socket holds unread. -/
 structure Framer where
   /-- The decoder, which holds the part of a frame the connection's reads have sent. -/
   decoder : Wire.Decoder := {}
@@ -343,5 +344,18 @@ def Framer.release (f : Framer) (id : Nat) : Framer × List Event :=
           held := [], told := true },
         f.held.map (.msg id) ++ [.malformed id])
     else ({ f with held := [] }, f.held.map (.msg id))
+
+/-- **linger's framing**, which the daemon keeps for each connection: a `Framer`, which starts with
+nothing, takes a read's bytes as `Framer.take` does, releases as `Framer.release` does, holds what
+`Framer.pending` lists and says that it holds an event as `Framer.holds` does, so that the session
+hears a connection's messages as its bytes carry them, a request a round (`framing_exact`). -/
+@[expose]
+def framer : Framing where
+  F := Framer
+  start := {}
+  take := Framer.take
+  release := Framer.release
+  pending := Framer.pending
+  holds := Framer.holds
 
 end Linger.Session

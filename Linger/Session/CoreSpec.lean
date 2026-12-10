@@ -2457,6 +2457,136 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
 
 end Linger.Session
 
+/-! ## A connection's framing
+
+The daemon reads each connection's bytes into a framing of its own, which holds the messages they
+carry until the session steps them, a round at a time. -/
+
+namespace Linger.Session
+
+/-- **A connection's framing**, between its socket and the session: what it holds of the bytes the
+connection sent (`F`), from a connection that sent nothing (`start`), a read's bytes taken in
+(`take`), one round's release for the connection `id`, which gives the session events, in order
+(`release`), the events it holds, in the order its releases give them (`pending`), and whether it
+holds any (`holds`): the daemon reads nothing from a connection while its framing holds an event,
+and its poll does not wait. -/
+structure Framing where
+  /-- What a framing holds of the bytes a connection sent. -/
+  F : Type
+  /-- The framing of a connection that sent nothing. -/
+  start : F
+  /-- The framing once it took a read's bytes. -/
+  take : F → List UInt8 → F
+  /-- One round's release for the connection `id`: the framing after it, and the events it gives
+  the session, in order. -/
+  release : F → Nat → F × List Event
+  /-- The events a framing holds for the connection `id`, in the order its releases give them. -/
+  pending : F → Nat → List Event
+  /-- Whether a framing holds an event to release. -/
+  holds : F → Bool
+
+namespace Framing
+
+/-- A run of the framing `P` from `f`, for the connection `id`: each `some chunk` a read of
+`chunk`, each `none` a release; the framing after them, and the events the releases gave, in
+order. -/
+@[expose]
+def run (P : Framing) (id : Nat) : P.F → List (Option (List UInt8)) → P.F × List Event
+  | f, [] => (f, [])
+  | f, some chunk :: ops => run P id (P.take f chunk) ops
+  | f, none :: ops =>
+    ((run P id (P.release f id).1 ops).1, (P.release f id).2 ++ (run P id (P.release f id).1 ops).2)
+
+/-- A run of the framing `P` from `f` that reads only while the framing holds nothing, each read
+at most `perRead` bytes, as the daemon reads a connection, at most 65,536 bytes a read. -/
+@[expose]
+def Paced (P : Framing) (id perRead : Nat) : P.F → List (Option (List UInt8)) → Prop
+  | _, [] => True
+  | f, some chunk :: ops =>
+    P.holds f = false ∧ chunk.length ≤ perRead ∧ Paced P id perRead (P.take f chunk) ops
+  | f, none :: ops => Paced P id perRead (P.release f id).1 ops
+
+/-- A wrong framing: `P`, whose release gives its events last first, a request ahead of the input
+that came before it, so that a fence would be answered before the frames it follows. The headline
+that the session hears a connection's messages as its bytes carry them is shown to reject it. -/
+@[expose]
+def reordered (P : Framing) : Framing :=
+  { P with release := fun f id => ((P.release f id).1, (P.release f id).2.reverse) }
+
+/-- A wrong framing: `P`, which starts again after each release, forgetting what it held after the
+request the release gave, as a daemon that steps one request a read and drops the rest would. The
+headline that the session hears a connection's messages as its bytes carry them is shown to reject
+it. -/
+@[expose]
+def forgetful (P : Framing) : Framing :=
+  { P with release := fun f id => (P.start, (P.release f id).2) }
+
+/-- A wrong framing: `P`, whose release gives what two would, two requests in one round. The
+headline that the session hears a connection's messages as its bytes carry them is shown to reject
+it. -/
+@[expose]
+def batched (P : Framing) : Framing :=
+  { P with
+    release := fun f id =>
+      ((P.release (P.release f id).1 id).1,
+        (P.release f id).2 ++ (P.release (P.release f id).1 id).2) }
+
+/-- A wrong framing: `P`, which never says that it holds an event, so that the daemon's poll waits
+while the requests it holds go unanswered. The headline that the session hears a connection's
+messages as its bytes carry them is shown to reject it. -/
+@[expose]
+def quiet (P : Framing) : Framing := { P with holds := fun _ => false }
+
+/-- A wrong framing: `P`, whose release gives nothing and keeps all it holds. The headline that the
+session hears a connection's messages as its bytes carry them is shown to reject it. -/
+@[expose]
+def stalled (P : Framing) : Framing := { P with release := fun f _ => (f, []) }
+
+/-- A wrong framing: `P`, which takes nothing of a read's bytes. The headline that the session hears
+a connection's messages as its bytes carry them is shown to reject it. -/
+@[expose]
+def unread (P : Framing) : Framing := { P with take := fun f _ => f }
+
+end Framing
+
+/-- **The session hears a connection's messages as its bytes carry them, a request a round**
+(`framing_exact`), of a framing (`P`) and the codec whose frames the bytes carry (`codec`): over any
+reads and releases of a new framing, what the releases gave, then what the framing still holds, is
+the messages the codec reads from every byte the reads took, in order, each a `msg` from the
+connection, then `malformed` when those bytes do not decode, so that no message is lost, comes
+twice or comes ahead of one before it, and the bytes alone decide it, however the system splits
+them into reads; a release gives input and at most one other event, so that a round steps at most
+one request of a connection, after all the input before it; what a release gives, then what the
+framing it leaves holds, is what the framing held; a framing says that it holds an event exactly
+when it holds one, and a release gives one while it does, so that the daemon, which reads nothing
+from a connection while its framing holds an event and does not wait in its poll, steps every one;
+and over any run that reads only while the framing holds nothing, each read at most `perRead`
+bytes, five times the events the framing holds is at most `perRead + 9`: a read completes at most a
+fifth of its bytes in messages, rounded up, since 5 bytes, a header with no payload, is the
+smallest frame and the first a read completes may begin in the bytes the framing held before it,
+and `malformed` comes once. -/
+@[expose, reducible]
+def FramingExact (P : Framing) (codec : Wire.Codec) : Prop :=
+  (∀ (id : Nat) (ops : List (Option (List UInt8))),
+      (P.run id P.start ops).2 ++ P.pending (P.run id P.start ops).1 id =
+        (codec.feed codec.start (ops.filterMap fun op => op).flatten).2.map (Event.msg id) ++
+          if codec.failed (codec.feed codec.start (ops.filterMap fun op => op).flatten).1 then
+            [Event.malformed id]
+          else []) ∧
+    (∀ (f : P.F) (id : Nat),
+      ∃ typed : List (List UInt8),
+        ∃ last : Option Event,
+          (P.release f id).2 = typed.map (fun b => Event.msg id (.input b)) ++ last.toList) ∧
+    (∀ (f : P.F) (id : Nat),
+      (P.release f id).2 ++ P.pending (P.release f id).1 id = P.pending f id) ∧
+    (∀ (f : P.F) (id : Nat), P.holds f = true ↔ P.pending f id ≠ []) ∧
+    (∀ (f : P.F) (id : Nat), P.holds f = true → (P.release f id).2 ≠ []) ∧
+    ∀ (id perRead : Nat) (ops : List (Option (List UInt8))),
+      P.Paced id perRead P.start ops →
+        (P.pending (P.run id P.start ops).1 id).length * 5 ≤ perRead + 9
+
+end Linger.Session
+
 namespace Linger.Session.Upgrade
 
 /-- A wrong answer to whether a binary takes a handoff: yes to any bytes, those no image loads

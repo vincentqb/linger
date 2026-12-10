@@ -27,16 +27,17 @@ subsequent output exceeds the shared allowance. The child's separate input buffe
 `ptyInCap`.
 
 Each connection's reads pass through its framer (`Framer`), linger's codec's decoder, which holds
-the messages a read completes until the session steps them. The daemon reads from a connection
-only while its framer holds nothing, and each round steps one release of it (`Framer.release`): the
-input it holds up to its first request, and that request, so that a round does the work of at most
-one request a connection, however many a read carried, and its poll does not wait while a framer
-holds one. The releases give the session every message the connection's bytes decode, in order
-(`Framer.run_stream`), each stepped once the effects of the one before have run, so that every
-request is answered, one reply each (`Session.Bounds`); a framer holds at most a fifth of one
-read's bytes in messages, and one more (`Framer.paced_held_le`); and a client that writes many
-requests without reading its replies is cut at `outbufCap`, its framer and what it holds dropped
-with it, as the bytes its socket holds unread are.
+the messages a read completes until the session steps them, and which the daemon keeps through
+linger's framing alone, `Linger.Session.framer`, the framing `framing_exact` states. The daemon
+reads from a connection only while its framer holds nothing, and each round steps one release of
+it: the input it holds up to its first request, and that request, so that a round does the work of
+at most one request a connection, however many a read carried, and its poll does not wait while a
+framer holds one. The releases give the session every message the connection's bytes decode, in
+order, each stepped once the effects of the one before have run, so that every request is
+answered, one reply each (`Session.Bounds`); a framer holds at most a fifth of one read's bytes in
+messages, and one more (`framing_exact`); and a client that writes many requests without reading
+its replies is cut at `outbufCap`, its framer and what it holds dropped with it, as the bytes its
+socket holds unread are.
 
 Active and retired client transports share `maxClients`. Logical close reports
 `.closed` immediately; accepted bytes may drain until the connection's fixed
@@ -148,11 +149,11 @@ def Offloop.collect (w : Offloop) (block : Bool := false) :
 structure Conn where
   /-- The accepted socket, nonblocking; its number is the client's id in the session. -/
   fd : UInt32
-  /-- The connection's framer: the part of a frame its reads hold and the messages they completed
-  that the session has not stepped, which `Framer.release` gives it a round at a time. A connection
-  that closes, or is cut at `outbufCap`, drops what its framer holds, as it drops the bytes its
-  socket holds unread. -/
-  framer : Linger.Session.Framer := {}
+  /-- The connection's framer, which the daemon keeps through linger's framing (`framer`): the
+  part of a frame its reads hold and the messages they completed that the session has not stepped,
+  which a release gives it a round at a time. A connection that closes, or is cut at `outbufCap`,
+  drops what its framer holds, as it drops the bytes its socket holds unread. -/
+  framer : Linger.Session.Framer := Session.framer.start
   /-- The client's backlog. Starts empty and is sealed: every state this field
   can reach is covered by `Buf.reachableOut_bound` — within `outbufCap` for the
   connection's whole life, given the cut discipline below. -/
@@ -635,7 +636,7 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
         let deadline := (← monotonicMs) + Linger.Session.process.drainTimeoutMs
         return (rt.setConn
               { c with
-                closeBy := some deadline, framer := {} },
+                closeBy := some deadline, framer := Session.framer.start },
             true)
       return (← rt.closeConn fd, true)
   | .writePty bytes => do
@@ -766,7 +767,7 @@ admission's retry, and without a signal pipe a timer that asks whether the progr
 while a connection's framer holds a message it does not sleep. With none, it waits for an event
 however long that takes, unless the caller bounds the wait with `limitMs`, as a suite that drives
 the round by hand does. A connection is read only while its framer holds nothing, and each gives
-one release of its framer a round (`Framer.release`); while an upgrade waits for the framers, no
+one release of its framer a round (`framing_exact`); while an upgrade waits for the framers, no
 connection is read and none is admitted (`upgradeAsked`). The program's end is asked after only
 when the signal pipe carried a byte, or every round without one, and a stop signal the pipe
 carried is the session's event, before the program's end when it came first
@@ -794,7 +795,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
     if now < retryAt then
       deadlines := retryAt :: deadlines
   -- a framer that holds a message releases one each round, which does not wait
-  if rt.conns.any (·.framer.holds) then
+  if rt.conns.any (Session.framer.holds ·.framer) then
     deadlines := now :: deadlines
   let timeout := Linger.Session.process.pollTimeout now deadlines
   let accepting := rt.conns.length < maxClients && rt.acceptAfter.all (now ≥ ·) && !waiting
@@ -812,7 +813,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
     fds := fds.push c.fd
     evts :=
       evts.push
-        ((if c.closing || c.framer.holds || waiting then 0 else POLLIN) |||
+        ((if c.closing || Session.framer.holds c.framer || waiting then 0 else POLLIN) |||
           (if c.pending then POLLOUT else 0))
   let revs ← poll fds evts timeout
   let mut rt := rt
@@ -897,7 +898,9 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
     -- A framer reads only once it holds nothing, and not while an upgrade waits. A cancelled
     -- request may reset a socket with an unread reply: retire that peer through the same
     -- transition as EOF.
-    if r &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 && !current.framer.holds && !waiting then
+    if
+        r &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 && !Session.framer.holds current.framer &&
+          !waiting then
       let received ←
         try
           read c.fd 65536
@@ -906,13 +909,13 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
       match received with
       | some bs =>
         if bs.size > 0 then
-          rt := rt.setConn { current with framer := current.framer.take bs.toList }
+          rt := rt.setConn { current with framer := Session.framer.take current.framer bs.toList }
       | none =>
         rt ← rt.closeConn c.fd
         events := events ++ [.closed c.fd.toNat]
     -- one release a round: the input before the framer's first request, and that request
     if let some current := rt.conn? c.fd then
-      let (framer, released) := current.framer.release c.fd.toNat
+      let (framer, released) := Session.framer.release current.framer c.fd.toNat
       rt := rt.setConn { current with framer }
       events := events ++ released
   -- the program's end, whatever still holds its terminal, and the daemon's stop: the pipe
@@ -1148,7 +1151,7 @@ private def upgradeBlocked (rt : Rt M) : Option String :=
       if !(M.screen rt.st).quiet then
         some "the program is partway through a control sequence; try again"
       else
-        if rt.conns.any (·.framer.holds) then
+        if rt.conns.any (Session.framer.holds ·.framer) then
           some "a connection's requests are still being answered; try again"
         else
           if Session.queue.owed rt.ptyIn != 0 || rt.conns.any (!·.framer.decoder.buf.isEmpty) then
@@ -1247,13 +1250,13 @@ when it does not replace its image, and the connection that asked hears why. The
 no message a framer holds, so while a connection's framer holds one the upgrade waits, without
 refusing, and the rounds go on releasing them: they read from no connection and admit none, so the
 wait ends once the framers have released what they held, at most a read's messages each
-(`Framer.paced_held_le`). A session that ends meanwhile refuses the upgrade. -/
+(`framing_exact`). A session that ends meanwhile refuses the upgrade. -/
 private def upgradeAsked (id : String) (login : Bool) (rt : Rt M) : IO (Rt M) := do
   let (asker, exe) :: others := rt.upgrades | return rt
   let mut rt := { rt with upgrades := [(asker, exe)] }
   for (other, _) in others do
     rt ← refuse rt other "another upgrade is under way"
-  if !rt.exiting && rt.conns.any (·.framer.holds) then
+  if !rt.exiting && rt.conns.any (Session.framer.holds ·.framer) then
     return rt
   rt := { rt with upgrades := [] }
   let (rt', why) ← upgradeTo id login rt asker exe

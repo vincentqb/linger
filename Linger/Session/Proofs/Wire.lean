@@ -936,4 +936,127 @@ theorem Framer.paced_held_le (id n : Nat) (ops : List (Option (List UInt8)))
     (paced : Framer.Paced id n {} ops) : (Framer.run id {} ops).1.held.length * 5 ≤ n + 4 :=
   Framer.paced_held_le_of id n ops {} (by simp) (by simp) paced
 
+/-- A framer holds as events the messages it holds, and `.malformed` once. -/
+theorem Framer.pending_length_le (f : Framer) (id : Nat) :
+    (f.pending id).length ≤ f.held.length + 1 := by
+  unfold Framer.pending
+  split <;> simp
+
+/-! ## linger's framing
+
+`framer` bundles a connection's framer's parts: each of its fields is the part this module proves
+things of, and its runs are the framer's (`framer_run`, `framer_paced`). -/
+
+/-- linger's framing holds a `Framer`. -/
+theorem framer_F : framer.F = Framer := rfl
+
+/-- linger's framing starts a connection's framer new. -/
+@[simp]
+theorem framer_start : framer.start = ({} : Framer) := rfl
+
+/-- linger's framing takes a read's bytes as `Framer.take` does. -/
+@[simp]
+theorem framer_take : framer.take = Framer.take := rfl
+
+/-- linger's framing releases as `Framer.release` does. -/
+@[simp]
+theorem framer_release : framer.release = Framer.release := rfl
+
+/-- linger's framing holds what `Framer.pending` lists. -/
+@[simp]
+theorem framer_pending : framer.pending = Framer.pending := rfl
+
+/-- linger's framing says that it holds an event as `Framer.holds` does. -/
+@[simp]
+theorem framer_holds : framer.holds = Framer.holds := rfl
+
+/-- A run of linger's framing is the framer's. -/
+theorem framer_run (id : Nat) (f : framer.F) (ops : List (Option (List UInt8))) :
+    framer.run id f ops = Framer.run id f ops := by
+  induction ops generalizing f with
+  | nil => rfl
+  | cons op ops ih =>
+    cases op with
+    | some chunk => exact ih _
+    | none =>
+      simp only [Framing.run, Framer.run, framer_release, ih]
+      rfl
+
+/-- A paced run of linger's framing is the framer's. -/
+theorem framer_paced (id n : Nat) (f : framer.F) (ops : List (Option (List UInt8))) :
+    framer.Paced id n f ops ↔ Framer.Paced id n f ops := by
+  induction ops generalizing f with
+  | nil => exact Iff.rfl
+  | cons op ops ih =>
+    cases op with
+    | some chunk => exact and_congr Iff.rfl (and_congr Iff.rfl (ih _))
+    | none => exact ih _
+
+/-- **The session hears a connection's messages as its bytes carry them, a request a round**, of
+linger's framing and codec: the framer's releases are the decoded stream (`Framer.run_stream`),
+each input and at most one other event (`Framer.release_shape`), the first events it holds
+(`Framer.release_pending`), one while it holds one (`Framer.holds_iff`, `Framer.release_ne_nil`),
+and a paced run leaves it at most one read's messages (`Framer.paced_held_le`) and `.malformed`
+once. -/
+theorem framing_exact_holds : FramingExact framer wire := by
+  refine
+    ⟨fun id ops => ?_, fun f id => Framer.release_shape f id, fun f id =>
+      Framer.release_pending f id, fun f id => Framer.holds_iff f id, fun f id h =>
+      Framer.release_ne_nil f id h, fun id n ops paced => ?_⟩
+  · rw [framer_run]
+    exact Framer.run_stream id ops
+  · rw [framer_paced] at paced
+    rw [framer_run]
+    have held := Framer.paced_held_le id n ops paced
+    have := Framer.pending_length_le (Framer.run id {} ops).1 id
+    show (Framer.pending (Framer.run id {} ops).1 id).length * 5 ≤ n + 9
+    omega
+
+/-- A framing whose release gives its request ahead of the input before it gives, of a framer that
+holds an input and then `info`, the `info` first, not what the framer held in order. -/
+theorem framing_exact_rejects_reordered_holds : ¬FramingExact (Framing.reordered framer) wire := by
+  intro h
+  have := h.2.2.1 ({ held := [.input [0], .info] } : Framer) 0
+  simp [Framing.reordered, Framer.release, Framer.pending, Wire.Msg.isInput] at this
+
+/-- A framing that starts again after each release gives, of a framer that holds two `info`
+requests, the first and then nothing, the second lost. -/
+theorem framing_exact_rejects_forgetful_holds : ¬FramingExact (Framing.forgetful framer) wire := by
+  intro h
+  have := h.2.2.1 ({ held := [.info, .info] } : Framer) 0
+  simp [Framing.forgetful, Framer.release, Framer.pending, Wire.Msg.isInput] at this
+
+/-- A framing whose release gives what two would gives, of a framer that holds two `info` requests,
+both in one release, which is no input and at most one other event. -/
+theorem framing_exact_rejects_batched_holds : ¬FramingExact (Framing.batched framer) wire := by
+  intro h
+  obtain ⟨typed, last, shape⟩ := h.2.1 ({ held := [.info, .info] } : Framer) 0
+  simp only [Framing.batched, framer_release, Framer.release, Wire.Msg.isInput] at shape
+  cases typed with
+  | nil => cases last <;> simp at shape
+  | cons b bs => simp at shape
+
+/-- A framing that never says that it holds an event says so of a framer that holds `info`. -/
+theorem framing_exact_rejects_quiet_holds : ¬FramingExact (Framing.quiet framer) wire := by
+  intro h
+  have := h.2.2.2.1 ({ held := [.info] } : Framer) 0
+  simp [Framing.quiet, Framer.pending] at this
+
+/-- A framing whose release gives nothing gives nothing of a framer that holds `info`. -/
+theorem framing_exact_rejects_stalled_holds : ¬FramingExact (Framing.stalled framer) wire := by
+  intro h
+  have := h.2.2.2.2.1 ({ held := [.info] } : Framer) 0
+  simp [Framing.stalled, Framer.holds] at this
+
+/-- A framing that takes nothing of a read's bytes holds nothing once a read brought an `info`
+request, which the codec reads from its bytes. -/
+theorem framing_exact_rejects_unread_holds : ¬FramingExact (Framing.unread framer) wire := by
+  intro h
+  have hd :
+    Wire.Decoder.feed {} (Wire.encode .info) = ({ buf := [], errored := false }, [.info]) := by
+    simpa [Wire.decode] using
+      Wire.decode_encode_stream [.info] (by simp [Wire.fits_wf .info trivial])
+  have := h.1 0 [some (Wire.encode .info)]
+  simp [Framing.run, Framing.unread, Framer.pending, hd] at this
+
 end Linger.Session
