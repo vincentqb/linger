@@ -59,8 +59,10 @@ A table, `session/table`, attaches to the session as an attach does, over a conn
 output it reads and lets go and whose endings it reads as an attach client does, and on which the
 step relays its keys and its size; its looks are a watch's, of a mirror over a connection of its
 own, read-only, which it attaches again where the session's size changed, each the grid the mirror
-renders (`Table.render`), whose frames the writer sends when it is free. A remote session's table
-is its host's `session/table`, whose grids the bridge hands on (`Remote.tableBridge`).
+renders, drawn anew only in the rows the mirror holds otherwise than at the last look, from the rows
+that look kept (`Table.look`), which is the grid `Table.render` draws whole (`Table.look_exact`),
+and whose frames the writer sends when it is free. A remote session's table is its host's
+`session/table`, whose grids the bridge hands on (`Remote.tableBridge`).
 
 `serve-table` is serve-table 1's peer (`table`): it runs a connection's machine of its own, as
 `serve` does, and speaks to the pane on standard input and output through the peer's state machine
@@ -675,10 +677,14 @@ private def tablePart (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
 /-- Converse with a session's daemon over `fd` as the table `id`, as an attach does (`converseOn`),
 and, once the connection is registered, so that a writable table's keys and size reach it, take
 the grids a host's table held for it (`gate`) and, for a local session, which a watch reaches as
-`mirror` says, follow its screen as a watch does (`follow`), each look the grid the mirror renders
-(`Table.render`), over connections of its own: read-only ones, which take no part in the session's
-size, attached again at the size its daemon confirms. When the session ended, the mirror's last
-look comes first, and then the table parts with the screen its program left, the name's final
+`mirror` says, follow its screen as a watch does (`follow`), over connections of its own: read-only
+ones, which take no part in the session's size, attached again at the size its daemon confirms.
+Each look is the grid the mirror renders, drawn anew only in the rows the mirror holds otherwise
+than at the last look, from the rows that look kept (`Table.look`), which is the grid
+`Table.render` draws whole (`Table.look_exact`); the looks keep those rows in a reference made on
+their own thread, so that the mirror's rows it keeps are not marked as shared between threads, as
+a reference made before the thread starts would mark them. When the session ended, the mirror's
+last look comes first, and then the table parts with the screen its program left, the name's final
 screen (`Watched.final`), when it ended by itself, so the table's last frame is of that screen, a
 table not answered yet answered by it, before the table hears how the session ended; a kill leaves
 none, and the mirror's last look stays. -/
@@ -697,10 +703,16 @@ private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (op
     if let some watched := mirror then
       conn.atomically (modify fun s => { s with following := s.following + 1 })
       let looks : IO Unit := do
+        let drawn ← IO.mkRef ([] : Table.Drawn)
         try
           discard <|
               follow conn id false
-                (fun vt _ => tableLook conn wake id opened (Linger.App.Serve.screen.grid vt))
+                (fun vt _ => do
+                  let grid ←
+                    drawn.modifyGet fun kept =>
+                        let (next, grid) := Table.look kept vt
+                        (grid, next)
+                  tableLook conn wake id opened grid)
                 watched
         finally
           conn.atomically (modify fun s => { s with following := s.following - 1 })

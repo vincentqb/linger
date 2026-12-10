@@ -34,9 +34,11 @@ finish. A subscription's request is a message of its own, whose subscription ans
 attach's conversation, `session/input`, `session/resize` and `session/detach` naming it by its
 subscription, relays its keys and its size to its daemon and ends it (`converse`), and the reads of
 its connection are its stream (`readAttach`). A table's looks are grids (`Table.render`, `tabled`),
-which the writer sends as serve-table 1's frames when it is free (`Table.changes`, `flushed`), each
-look marking the table due (`State.look`, `State.dueOf`), so that the writer reads no grid to find
-it, and its conversation is an attach's; a read-only attach or table refuses keys and sizes. -/
+each drawn from the rows the last look kept, anew only where the terminal holds another row
+(`Table.look`), which the writer sends as serve-table 1's frames when it is free (`Table.changes`,
+`flushed`), each look marking the table due (`State.look`, `State.dueOf`), so that the writer reads
+no grid to find it, and its conversation is an attach's; a read-only attach or table refuses keys
+and sizes. -/
 
 namespace Linger.App.Serve
 
@@ -225,6 +227,30 @@ def Table.render (v : Terminal.Vt.Vt) : Table.Grid :=
     lines := (List.range v.rowCount).map fun y => Table.row (v.getRow y),
     cursor := { x := v.cursorPos.1, y := v.cursorPos.2, visible := v.getModes.cursorVisible }
     title := Linger.Display.Listing.clean v.windowTitle }
+
+/-- What a table's look keeps for the next: each row of the terminal it looked at, top first, with
+the runs it drew of the row. -/
+abbrev Table.Drawn := List (Terminal.Vt.Row × List Table.Span)
+
+/-- **The rows of a look, from the last look's**: each row of `rows`, top first, with its runs: the
+runs the last look drew of the row in its place, when it found the same row there, and the row
+drawn with `draw` when it found another or none. -/
+def Table.redraw (draw : Terminal.Vt.Row → List Table.Span) :
+    List Terminal.Vt.Row → Table.Drawn → Table.Drawn
+  | [], _ => []
+  | row :: rows, [] => (row, draw row) :: Table.redraw draw rows []
+  | row :: rows, (was, line) :: drawn =>
+    (row, if row = was then line else draw row) :: Table.redraw draw rows drawn
+
+/-- **A table's look, from the last look's rows**: the grid of the terminal `v`, as `Table.render`
+draws it, each row's runs drawn by `Table.redraw` from the rows the last look kept, and the rows
+this look keeps for the next. -/
+def Table.look (drawn : Table.Drawn) (v : Terminal.Vt.Vt) : Table.Drawn × Table.Grid :=
+  let rows := Table.redraw Table.row ((List.range v.rowCount).map v.getRow) drawn
+  (rows,
+    { rows := v.rowCount, cols := v.colCount, lines := rows.map (·.2),
+      cursor := { x := v.cursorPos.1, y := v.cursorPos.2, visible := v.getModes.cursorVisible }
+      title := Linger.Display.Listing.clean v.windowTitle })
 
 /-- **The frame from `told` to `latest`**, numbered `version`: the size, the cursor and the title of
 `latest`, and each row of `latest` that the rows the frame starts from on `told` hold otherwise or

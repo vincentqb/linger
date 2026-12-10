@@ -15,7 +15,9 @@ reason and where it stopped, the ids it echoes, a batch's one array, the handsha
 subscription each a message of its own, a method's params as its codec reads them, and the lines it
 writes, which hold no control character but their newline, nor a line or paragraph separator, and
 are canonical; `ls --porcelain`'s records, whose flags are JSON booleans and counts JSON
-integers; and the writer's finding a table due by its looks, without reading its grids. -/
+integers; the writer's finding a table due by its looks, without reading its grids; and a table's
+look, which draws anew only the rows its terminal changed and whose grid is the one `Table.render`
+draws whole. -/
 
 namespace Linger.App.Tests.Serve
 
@@ -280,5 +282,41 @@ def tableAt (latest : Table.Grid) : State :=
 #guard
   ((step ((tableAt (grid "t")).look (.integer 1)) (.unwatched (.integer 1) .done {})).1).looked ==
     []
+
+/-- A terminal of 4 columns and 3 rows after `text`. -/
+def term (text : String) : Terminal.Vt.Vt := (Terminal.Vt.Vt.init 4 3).observe text.toUTF8.toList
+
+/-- The rows of a terminal, top first. -/
+def rowsOf (v : Terminal.Vt.Vt) : List Terminal.Vt.Row := (List.range v.rowCount).map v.getRow
+
+/-- A row's runs drawn as a mark, which no row's own runs are. -/
+def mark (_ : Terminal.Vt.Row) : List Table.Span := [⟨⟨.own, .own, 64⟩, []⟩]
+
+/-- Which rows of `now` a look draws anew after a look at `was`, top first: each row's runs drawn as
+a mark, so that a row the look draws reads as one and a row it keeps reads as the last look's. -/
+def drawnAnew (was now : Terminal.Vt.Vt) : List Bool :=
+  (Table.redraw mark (rowsOf now) (Table.look [] was).1).map (·.2 == mark default)
+
+-- a look draws only the rows the terminal holds otherwise than the last look found them: none of a
+-- terminal unchanged, the one row printed on, the rows of a cleared screen that held text, and
+-- every row of a terminal of another size
+#guard drawnAnew (term "a") (term "a") == [false, false, false]
+
+#guard drawnAnew (term "a") (term "a\r\nb") == [false, true, false]
+
+#guard drawnAnew (term "a\r\nb") (term "a\r\nb\x1b[2J") == [true, true, false]
+
+#guard
+  (Table.redraw mark (rowsOf ((Terminal.Vt.Vt.init 5 3).observe "a".toUTF8.toList))
+          (Table.look [] (term "a")).1).map
+      (·.2 == mark default) ==
+    [true, true, true]
+
+-- whatever the last look found, a look's grid is the one `Table.render` draws whole
+#guard
+  [term "", term "a", term "a\r\nb", term "x\x1b[2J", (Terminal.Vt.Vt.init 5 2).observe [0x62]].all
+    fun was =>
+    [term "a\r\nb", term "a\r\nc\x1b[1;31md", term "\x1b]0;t\x07a"].all fun now =>
+      (Table.look (Table.look [] was).1 now).2 == Table.render now
 
 end Linger.App.Tests.Serve

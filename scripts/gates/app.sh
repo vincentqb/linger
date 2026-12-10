@@ -89,18 +89,21 @@ flat_has "$cli_code" "$tie" \
 [ "$(code_count 'Client[.]sendMsg fd [(][.]attach' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
   || fail "a watch attaches outside followOn, whose connection Api.watch checked, or an attach outside converseOn, whose connection attachHeard admitted"
 # A table's look is the grid of the screen the one renderer gives (`table_one_renderer`): a local
-# session's, of the screen its mirror follows, a saved one's, of its screen, and a remote one's,
-# the grid its host's frames give (`Serve.Remote.tableRelay`); `session/table` follows its table so,
-# conversing as an attach does and, once the session ended, waiting for its mirror's last look and
-# then parting with the screen the program left (`Watched.final`), so that output that came with
-# the ending is in the last frame and a table that ends as it opens still ends after a frame; and
-# `serve-table` writes only the lines its peer's step gives (`Serve.peer`, `table_controls`), the
-# hello first, and hands its machine only the asks the step gives, until the peer's table ended.
+# session's, of the screen its mirror follows, drawn anew only in the rows the mirror changed since
+# the last look, from the rows that look kept, from none at the first (`Table.look`), which is the
+# grid the one renderer draws whole (`Table.look_exact`), a saved one's, of its screen, and a
+# remote one's, the grid its host's frames give (`Serve.Remote.tableRelay`); `session/table`
+# follows its table so, conversing as an attach does and, once the session ended, waiting for its
+# mirror's last look and then parting with the screen the program left (`Watched.final`), so that
+# output that came with the ending is in the last frame and a table that ends as it opens still
+# ends after a frame; and `serve-table` writes only the lines its peer's step gives (`Serve.peer`,
+# `table_controls`), the hello first, and hands its machine only the asks the step gives, until
+# the peer's table ended.
 tie='private def finalScreen [(]s : Names[.]Ref[)] : IO [(]Option Terminal[.]Vt[.]Vt[)] := do let file ← try Resume[.]readFinal s[.]id catch _ => pure none match Linger[.]App[.]client[.]recover false file with [|] [.]resume ck => return some ck[.]vt [|] _ => return none'
 flat_has "$cli_code" "$tie" \
   || fail "a table parts with a screen other than the name's final screen, which an ending daemon writes before it tells anyone, such as a checkpoint it deletes after: $tie"
 for tie in \
-  'let onAttached : IO Unit := do gate[.]atomically do let [(]_, held[)] ← get set [(]true, [(]none : Option Table[.]Grid[)][)] if let some grid := held then tableLook conn wake id opened grid if let some watched := mirror then conn[.]atomically [(]modify fun s => [{] s with following := s[.]following [+] 1 [}][)] let looks : IO Unit := do try discard <[|] follow conn id false [(]fun vt _ => tableLook conn wake id opened [(]Linger[.]App[.]Serve[.]screen[.]grid vt[)][)] watched' \
+  'let onAttached : IO Unit := do gate[.]atomically do let [(]_, held[)] ← get set [(]true, [(]none : Option Table[.]Grid[)][)] if let some grid := held then tableLook conn wake id opened grid if let some watched := mirror then conn[.]atomically [(]modify fun s => [{] s with following := s[.]following [+] 1 [}][)] let looks : IO Unit := do let drawn ← IO[.]mkRef [(][[][]] : Table[.]Drawn[)] try discard <[|] follow conn id false [(]fun vt _ => do let grid ← drawn[.]modifyGet fun kept => let [(]next, grid[)] := Table[.]look kept vt [(]grid, next[)] tableLook conn wake id opened grid[)] watched' \
   'mirrored[.]set [(]some [(]← IO[.]asTask looks [.]dedicated[)][)] let outcome ← converseOn conn wake id opened fd mode onAttached' \
   'if let [.]ended _ := outcome then if let some watched := mirror then if let some task[[:space:]]*← mirrored[.]get then discard <[|] IO[.]wait task tablePart conn wake id opened [(][(]← watched[.]final[)][.]map Linger[.]App[.]Serve[.]screen[.]grid[)] return outcome' \
   'tablePart conn wake id opened [(]some [(]Linger[.]App[.]Serve[.]screen[.]grid vt[)][)] if hold then' \
@@ -125,7 +128,8 @@ done
   && [ "$(code_count 'tablePart conn wake id opened' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
   && [ "$(code_count 'stepShared [(][.]tabled' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])emit line' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
-  && [ "$(code_count '[(]fun vt _ => tableLook' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  && [ "$(code_count '[(]fun vt _ =>' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  && [ "$(code_count 'Table[.]look ' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   || fail "a table's look reaches the step other than through tableLook, or serve-table writes outside its peer's step"
 # A control's answer means what happened (`controls_reach`): an attach or a table registers the
 # connection its keys and size go on before anything that follows it starts, so a control the step

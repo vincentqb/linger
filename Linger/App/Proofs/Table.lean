@@ -18,16 +18,18 @@ import all Terminal.Proofs.Render.PendingGlyph
 A table's row is the terminal's row, cell for cell, each as `Table.Cell.of` writes it, in maximal
 runs of one pen, each as `Table.Pen.of` writes it, and its scalars, trimmed and in UTF-8, are the
 row as `capture` prints it; every frame of a live terminal's grid is one serve-table 1 admits. A
-table's first look answers its request, a later one replaces the latest grid, a free writer sends
-the next frame when the latest grid is not what the subscriber holds, and the table's end answers
-its request or sends the last frame; each frame is exact, so that a subscriber that applies it holds
-the latest grid. Each look marks its table, and at every state a connection reaches every table
-whose latest grid is not what its subscriber holds is marked, so that the writer, which reads the
-marks and no grid, finds it due; a flush of a table whose two grids are one drops its mark and sends
-nothing, and every mark is of a watch the connection holds, none twice. The peer of
-`linger serve-table` writes the hello first and asks for the table, answers each request of the
-pane's once, by its id, writes each update of the table as its frame, and hands `serve` the keys and
-sizes of a writable table, which a read-only one refuses. -/
+look draws a row anew only where the terminal holds another row than the last look found there,
+keeping the last look's runs of every other, and at every state a table's looks reach its grid is
+the one `Table.render` draws whole. A table's first look answers its request, a later one replaces
+the latest grid, a free writer sends the next frame when the latest grid is not what the subscriber
+holds, and the table's end answers its request or sends the last frame; each frame is exact, so that
+a subscriber that applies it holds the latest grid. Each look marks its table, and at every state a
+connection reaches every table whose latest grid is not what its subscriber holds is marked, so that
+the writer, which reads the marks and no grid, finds it due; a flush of a table whose two grids are
+one drops its mark and sends nothing, and every mark is of a watch the connection holds, none twice.
+The peer of `linger serve-table` writes the hello first and asks for the table, answers each request
+of the pane's once, by its id, writes each update of the table as its frame, and hands `serve` the
+keys and sizes of a writable table, which a read-only one refuses. -/
 
 namespace Linger.App.Serve
 
@@ -913,6 +915,110 @@ theorem flush_synced (s : State) (version : String) (ready : s.phase = .ready ve
 theorem Table.render_cursor_title (v : Terminal.Vt.Vt) :
     (Table.render v).cursor = (Screen.render v).cursor ∧
       (Table.render v).title = (Screen.render v).title := ⟨rfl, rfl⟩
+
+/-! ## A look draws only the rows that changed -/
+
+/-- Rows drawn with `draw`: the runs each holds are the ones `draw` draws of its row. -/
+def Table.DrawnBy (draw : Terminal.Vt.Row → List Table.Span) (drawn : Table.Drawn) : Prop :=
+  ∀ p ∈ drawn, p.2 = draw p.1
+
+/-- A look keeps one row for each row it looked at, in order. -/
+theorem Table.redraw_rows (draw : Terminal.Vt.Row → List Table.Span) :
+    ∀ (rows : List Terminal.Vt.Row) (drawn : Table.Drawn),
+      (Table.redraw draw rows drawn).map (·.1) = rows
+  | [], _ => rfl
+  | row :: rows, [] => by simp only [Table.redraw, List.map_cons, Table.redraw_rows draw rows []]
+  | row :: rows, (was, line) :: drawn => by
+    simp only [Table.redraw, List.map_cons, Table.redraw_rows draw rows drawn]
+
+/-- **A look keeps the runs of each row it found unchanged**, whatever draws the others: a row the
+terminal holds where the last look found that same row keeps the runs the last look drew. -/
+theorem Table.redraw_kept (draw : Terminal.Vt.Row → List Table.Span) :
+    ∀ (rows : List Terminal.Vt.Row) (drawn : Table.Drawn) (y : Nat) (row : Terminal.Vt.Row)
+      (line : List Table.Span),
+      rows[y]? = some row →
+        drawn[y]? = some (row, line) → (Table.redraw draw rows drawn)[y]? = some (row, line)
+  | [], _, _, _, _, at_, _ => by simp at at_
+  | _ :: _, [], _, _, _, _, found => by simp at found
+  | row' :: rows, (was, line') :: drawn, 0, row, line, at_, found => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at at_ found
+    obtain ⟨rfl, rfl⟩ := found
+    simp [Table.redraw, at_]
+  | _ :: rows, (_, _) :: drawn, y + 1, row, line, at_, found => by
+    simp only [List.getElem?_cons_succ] at at_ found
+    simpa [Table.redraw] using Table.redraw_kept draw rows drawn y row line at_ found
+
+/-- **A look draws each row it found changed**: a row the terminal holds where the last look found
+another row, or none, is drawn with `draw`. -/
+theorem Table.redraw_changed (draw : Terminal.Vt.Row → List Table.Span) :
+    ∀ (rows : List Terminal.Vt.Row) (drawn : Table.Drawn) (y : Nat) (row : Terminal.Vt.Row),
+      rows[y]? = some row →
+        drawn[y]?.map (·.1) ≠ some row → (Table.redraw draw rows drawn)[y]? = some (row, draw row)
+  | [], _, _, _, at_, _ => by simp at at_
+  | row' :: rows, [], 0, row, at_, _ => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at at_
+    simp [Table.redraw, at_]
+  | _ :: rows, [], y + 1, row, at_, other => by
+    simp only [List.getElem?_cons_succ] at at_
+    simpa [Table.redraw] using Table.redraw_changed draw rows [] y row at_ other
+  | row' :: rows, (was, line) :: drawn, 0, row, at_, other => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at at_
+    subst at_
+    have differs : row' ≠ was := fun same => other (by simp [same])
+    simp [Table.redraw, differs]
+  | _ :: rows, (_, _) :: drawn, y + 1, row, at_, other => by
+    simp only [List.getElem?_cons_succ] at at_ other
+    simpa [Table.redraw] using Table.redraw_changed draw rows drawn y row at_ other
+
+/-- **The rows a look keeps are drawn as `draw` draws them**, when the last look's were: they are
+the rows it looked at, each with the runs `draw` draws of it. -/
+theorem Table.redraw_drawnBy (draw : Terminal.Vt.Row → List Table.Span) :
+    ∀ (rows : List Terminal.Vt.Row) (drawn : Table.Drawn),
+      Table.DrawnBy draw drawn → Table.redraw draw rows drawn = rows.map fun row => (row, draw row)
+  | [], _, _ => rfl
+  | row :: rows, [], _ => by
+    simp only [Table.redraw, List.map_cons,
+      Table.redraw_drawnBy draw rows [] fun _ member => nomatch member]
+  | row :: rows, (was, line) :: drawn, by_ => by
+    have head : line = draw was := by_ (was, line) List.mem_cons_self
+    have tail : Table.DrawnBy draw drawn := fun p member => by_ p (List.mem_cons_of_mem _ member)
+    simp only [Table.redraw, List.map_cons, Table.redraw_drawnBy draw rows drawn tail]
+    split
+    · rename_i same
+      rw [head, same]
+    · rfl
+
+/-- **A look draws the grid `Table.render` draws whole**, when the rows the last look kept were
+drawn as `Table.row` draws them, and the rows it keeps for the next are drawn so too. -/
+theorem Table.look_render (drawn : Table.Drawn) (by_ : Table.DrawnBy Table.row drawn)
+    (v : Terminal.Vt.Vt) :
+    (Table.look drawn v).2 = Table.render v ∧ Table.DrawnBy Table.row (Table.look drawn v).1 := by
+  simp only [Table.look, Table.render, Table.redraw_drawnBy Table.row _ drawn by_, List.map_map]
+  refine ⟨rfl, ?_⟩
+  intro p member
+  obtain ⟨_, _, rfl⟩ := List.mem_map.mp member
+  rfl
+
+/-- The rows a table's looks keep after looking at each terminal of `vs` in turn, from none: the
+states a table's looks reach. -/
+def Table.looked (vs : List Terminal.Vt.Vt) : Table.Drawn :=
+  vs.foldl (fun drawn v => (Table.look drawn v).1) []
+
+/-- Looks from rows drawn as `Table.row` draws them keep rows drawn so. -/
+theorem Table.looks_drawnBy :
+    ∀ (vs : List Terminal.Vt.Vt) (drawn : Table.Drawn),
+      Table.DrawnBy Table.row drawn →
+        Table.DrawnBy Table.row (vs.foldl (fun drawn v => (Table.look drawn v).1) drawn)
+  | [], _, by_ => by_
+  | v :: vs, drawn, by_ => Table.looks_drawnBy vs _ (Table.look_render drawn by_ v).2
+
+/-- **A look draws the whole grid, at every state a table's looks reach**: whatever terminals the
+looks before it looked at, and however the terminal changed between them, a look's grid, drawn from
+the rows the last look kept and anew only where the terminal holds another row, is the one
+`Table.render` draws whole, the bundle's (`Linger.App.Serve.screen`, `Screener.grid`). -/
+theorem Table.look_exact (vs : List Terminal.Vt.Vt) (v : Terminal.Vt.Vt) :
+    (Table.look (Table.looked vs) v).2 = Table.render v :=
+  (Table.look_render _ (Table.looks_drawnBy vs [] fun _ member => nomatch member) v).1
 
 /-! ## A control's answer means what happened -/
 
