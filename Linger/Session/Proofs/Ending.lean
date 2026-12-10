@@ -941,24 +941,41 @@ theorem conclude_ending (s : State) (ending : Ending) (keep : Bool) :
     simp only [List.append_assoc]
     rfl
 
+/-- An ending is seen as it happens among the connections the protocol shows of a state exactly
+when it is among the state's clients. -/
+theorem peers_seen (s : State) : s.peers.any (·.attached) = seenBy s.roster := by
+  simp [State.peers, State.roster, Client.peer, seenBy, Function.comp_def]
+
+/-- What an ending tells the connections the protocol shows of a state, attached or waiting, and
+the closes it asks of them, are what it tells and closes of the state's clients, in their order. -/
+theorem peers_told (s : State) (ending : Ending) :
+    (s.peers.filter fun p => p.attached || p.waiting).flatMap
+          (fun p => ending.told.map (Effect.send p.id : Wire.Msg → Effect Plan)) =
+        (s.roster.filter fun c => c.attached || c.waiting).flatMap
+          (fun c => ending.told.map (Effect.send c.id)) ∧
+      s.peers.map (fun p => (Effect.close p.id : Effect Plan)) =
+        s.roster.map (fun c => Effect.close c.id) := by
+  simp [State.peers, State.roster, Client.peer, List.filter_map, List.flatMap_map,
+    Function.comp_def]
+
 /-- **What a session does as an event ends it**: the effects of an event that ends the session are
-exactly those `Ending.effects` lists, given the output they flush: the stop of the session's
-processes, unless the stop ended it, and at the program's own end the final screen; that output;
-how the session ended, told to each connection attached or waiting; every connection closed; the
-end record; the save that keeps the session or the delete that discards it, as the ending says;
-and the exit. -/
+exactly those `Ending.effects` lists of the connections the protocol shows, given the output they
+flush: the stop of the session's processes, unless the stop ended it, and at the program's own end
+the final screen; that output; how the session ended, told to each connection attached or
+waiting; every connection closed; the end record; the save that keeps the session or the delete
+that discards it, as the ending says; and the exit. -/
 theorem step_ending_effects (s : State) (ev : Event) (ends : (ev.ends true).isSome = true) :
-    (step s ev).2 = Ending.effects ev s.roster ((step s ev).2.filter Effect.isOutput) := by
+    (step s ev).2 = Ending.effects ev s.peers ((step s ev).2.filter Effect.isOutput) := by
   have split (stops : List (Effect Plan)) (quiet : stops.all (!·.isOutput) = true)
       (ending : Ending) (keep : Bool)
-      (shape : Ending.effects ev s.roster =
+      (shape : Ending.effects ev s.peers =
         fun flush => stops ++ flush ++
-            (s.roster.filter fun c => c.attached || c.waiting).flatMap
+            (s.peers.filter fun c => c.attached || c.waiting).flatMap
               (fun c => ending.told.map (Effect.send c.id)) ++
-          s.roster.map (fun c => Effect.close c.id) ++
+          s.peers.map (fun c => Effect.close c.id) ++
           [.record ending.record, if keep then .checkpoint else .dropCheckpoint, .exit])
       (effects : (step s ev).2 = stops ++ (conclude s ending keep).2) :
-      (step s ev).2 = Ending.effects ev s.roster ((step s ev).2.filter Effect.isOutput) := by
+      (step s ev).2 = Ending.effects ev s.peers ((step s ev).2.filter Effect.isOutput) := by
     obtain ⟨flush, outputs, concluded⟩ := conclude_ending s ending keep
     have none : stops.filter Effect.isOutput = [] := by
       rw [List.filter_eq_nil_iff]
@@ -968,11 +985,12 @@ theorem step_ending_effects (s : State) (ev : Event) (ends : (ev.ends true).isSo
       List.filter_eq_self.mpr fun eff h => (List.all_eq_true.mp outputs) eff h
     rw [effects, concluded, List.filter_append, List.filter_append, none, all,
       ending_rest_no_output, List.nil_append, List.append_nil, shape]
-    simp only [List.append_assoc]
+    simp only [List.append_assoc, (peers_told s ending).1, (peers_told s ending).2]
   cases ev with
   | childExited o =>
-    exact split [.stopProgram, .finalScreen] rfl (.program o) (!seenBy s.roster) rfl
-      (step_childExited_effects s o)
+    exact
+      split [.stopProgram, .finalScreen] rfl (.program o) (!seenBy s.roster)
+        (by rw [← peers_seen s]; rfl) (step_childExited_effects s o)
   | stopped o => exact split [] rfl (.program o) false rfl (step_stopped_effects s o)
   | signal n => exact split [.stopProgram] rfl (.saved n) true rfl (step_signal_effects s n)
   | _ => simp [Event.ends] at ends
@@ -1022,13 +1040,15 @@ theorem step_unending_untold (s : State) (unended : s.ended = none) (ev : Event)
     · exact absurd h (step_untold s ev unended quiet id m ((Effect.tells_send id m).mp told))
   | _ => rfl
 
-/-- In the session a connection attached to, that connection is on the roster, attached: the
-witness the kill of a daemon that tells nobody how its session ended starts from. -/
-theorem attached_roster_witness :
-    ({ id := 1, attached := true, cols := 80, rows := 24 } : Client) ∈
+/-- In the session a connection attached to, the protocol shows that connection attached: the
+witness the kills of a daemon that tells nobody how its session ended, and of one that hangs up
+first, start from. -/
+theorem attached_peer_witness :
+    ({ id := 1, attached := true, waiting := false } : Peer) ∈
       (trace step (State.boot (Vt.Vt.init 1 1) [] [])
-          [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1.roster :=
-  client?_mem attached_client_witness
+          [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1.peers := by
+  simp only [State.peers]
+  exact List.mem_map.mpr ⟨_, client?_mem attached_client_witness, rfl⟩
 
 /-- **The session's machine keeps the ending protocol** (`EndingProtocol`), whatever a handoff
 loads, so long as it loads no ended session, as `Handoff.load` does not (`load_unended`): at every
@@ -1037,7 +1057,7 @@ leaves the terminal as it was; any other event asks for no end record, final scr
 before any ending tells nobody how the session ended. -/
 theorem ending_protocol_holds {W : Type} (load : List UInt8 → Option (State × W))
     (unended : ∀ l s w, load l = some (s, w) → s.ended = none) :
-    EndingProtocol State.boot load step State.roster State.terminal := by
+    EndingProtocol State.boot load step State.peers State.terminal := by
   intro o pre ev
   refine ⟨fun ends => ⟨?_, ?_⟩, fun quiet => ⟨?_, fun before => ?_⟩⟩
   · cases reach State.boot load step o pre with

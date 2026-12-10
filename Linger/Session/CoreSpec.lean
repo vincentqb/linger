@@ -607,6 +607,18 @@ structure Client where
   decoder : Wire.Decoder := {}
   deriving Repr, Inhabited
 
+/-- A connection as the protocol shows it, with what an ending tells it: its identifier, whether
+it attached, and so receives the session's output, and whether it waits for the session's end, as
+`linger wait` does; never the partial frames its decoder holds. -/
+structure Peer where
+  /-- The connection's identifier, as in `Event.connected`. -/
+  id : Nat
+  /-- The connection attached and receives the session's output. -/
+  attached : Bool
+  /-- `linger wait` parked it until the session's end. -/
+  waiting : Bool
+  deriving Repr, DecidableEq
+
 /-- What the operating system reports of the foreground of a session's terminal: the leader of
 its foreground process group, with the words that process runs with and its directory, as the
 world claim `Pty.Foreground` says. -/
@@ -1023,23 +1035,24 @@ def Event.stopsAt {Plan : Type} : Event → List (Effect Plan)
   | .signal _ => [.stopProgram]
   | _ => []
 
-/-- **What a session does as an event ends it** (`Event.ends`), at a state whose connections are
-`roster`, given the output it flushes, the last of the program's output that its attached
-connections are owed: in order, it ends the session's processes and, at its program's own end,
-keeps the final screen (`Event.stopsAt`); flushes that output; tells each connection attached or
-waiting, in roster order, how the session ended (`Ending.told`); closes every connection; leaves
-the ending's end record; keeps its checkpoint, or drops it, as the ending says; and exits, last.
-Nothing for an event that does not end the session. -/
+/-- **What a session does as an event ends it** (`Event.ends`), at a state whose connections the
+protocol shows as `peers`, seen as it happens when one of them is attached (`seenBy`), given the
+output it flushes, the last of the program's output that its attached connections are owed: in
+order, it ends the session's processes and, at its program's own end, keeps the final screen
+(`Event.stopsAt`); flushes that output; tells each connection attached or waiting, in the order
+of `peers`, how the session ended (`Ending.told`); closes every connection; leaves the ending's end
+record; keeps its checkpoint, or drops it, as the ending says; and exits, last. Nothing for an
+event that does not end the session. -/
 @[expose]
-def Ending.effects {Plan : Type} (ev : Event) (roster : List Client) (flush : List (Effect Plan)) :
+def Ending.effects {Plan : Type} (ev : Event) (peers : List Peer) (flush : List (Effect Plan)) :
     List (Effect Plan) :=
-  match ev.ends (seenBy roster) with
+  match ev.ends (peers.any (·.attached)) with
   | none => []
   | some (ending, keep) =>
     ev.stopsAt ++ flush ++
-      (roster.filter fun c => c.attached || c.waiting).flatMap
-        (fun c => ending.told.map (Effect.send c.id)) ++
-      roster.map (fun c => Effect.close c.id) ++
+      (peers.filter fun p => p.attached || p.waiting).flatMap
+        (fun p => ending.told.map (Effect.send p.id)) ++
+      peers.map (fun p => Effect.close p.id) ++
       [.record ending.record, if keep then .checkpoint else .dropCheckpoint, .exit]
 
 /-- Whether an effect drops the session's checkpoint. -/
@@ -3212,10 +3225,11 @@ namespace Linger.Session
 
 /-- **A session machine**: what a session's daemon runs, over a terminal of type `V` whose
 repaints it plans as `Plan`. Its states; how it boots and loads a handoff, and its transition;
-what a state holds of its connections; what a checkpoint of it saves, its snapshot; its scanner,
-its status, what its owners told it and the tick it asks for; what its `info` answer lists and
-the text it carries; the record fields a program's outcome and a session's ending give; the
-terminal a boot starts from; and how a handoff is read and a state's handoff saved. -/
+what a state holds of its connections, and what the protocol shows of them; what a checkpoint of
+it saves, its snapshot; its scanner, its status, what its owners told it and the tick it asks
+for; what its `info` answer lists and the text it carries; the record fields a program's outcome
+and a session's ending give; the terminal a boot starts from; and how a handoff is read and a
+state's handoff saved. -/
 structure Machine (V Plan : Type) where
   /-- The states the session runs. -/
   State : Type
@@ -3231,6 +3245,8 @@ structure Machine (V Plan : Type) where
   client? : State → Nat → Option Client
   /-- The connections a state holds, in admission order. -/
   roster : State → List Client
+  /-- The connections a state holds as the protocol shows them, in admission order. -/
+  peers : State → List Peer
   /-- What a checkpoint of a state saves, and a program's end leaves as its final screen: the
   session's terminal, the directory it started in and its own record fields. -/
   snapshot : State → Checkpoint.Ckpt V

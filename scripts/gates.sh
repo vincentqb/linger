@@ -1958,9 +1958,9 @@ done
 # `Linger.Session.impl`, as the ties above pin, and none by the name the bundle is built of: not by
 # its qualified name, not bare in the session's shells, whose namespace reaches the free ones, and
 # not on a state, `st`, as a field or method of `State`.
-{ ! code_grep '(^|[^[:alnum:]_])((Linger[.])?Session[.](step|snapshot|infoText|infoFields|outcomeFields|endingFields|bootVt)|State[.](boot|client[?]|terminal|roster|fieldList|scanner|seen|owned|nextTick)|Handoff[.](load|save|encode|decode))([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+{ ! code_grep '(^|[^[:alnum:]_])((Linger[.])?Session[.](step|snapshot|infoText|infoFields|outcomeFields|endingFields|bootVt)|State[.](boot|client[?]|terminal|roster|peers|fieldList|scanner|seen|owned|nextTick)|Handoff[.](load|save|encode|decode))([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   && ! code_grep '(^|[(,[]|:=|::|[+][+]|<[|]|[|]>|←|=>|(^|[[:space:]])(then|else|do|return|pure))[[:space:]]*(step|snapshot|infoText|infoFields|outcomeFields|endingFields|bootVt)[[:space:]]+[[:alnum:]_(.]' 'Linger/Session/WorldCode/*' \
-  && ! code_grep '(^|[^[:alnum:]_])st[.](client[?]|terminal|roster|fieldList|scanner|seen|owned|nextTick)([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*'; } \
+  && ! code_grep '(^|[^[:alnum:]_])st[.](client[?]|terminal|roster|peers|fieldList|scanner|seen|owned|nextTick)([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*'; } \
   || fail "a runtime shell calls a part of the session machine by its name: call it through Linger.Session.impl, the machine the headlines state"
 # An offline reader holds both locks briefly, while it loads and renders, so the daemon's
 # startup claim retries a held lock for a bounded, positive time, and stops at once when a live

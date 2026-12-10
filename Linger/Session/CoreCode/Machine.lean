@@ -9,12 +9,13 @@ public section
 
 What a session's daemon runs, as the headlines state it (`Linger.Session.Machine`): the session's
 state and how it boots (`State.boot`), loads a handoff (`Handoff.load`) and steps (`step`); what a
-state holds of its connections (`State.client?`, `State.roster`); what a checkpoint of it saves
-(`snapshot`); its scanner (`State.scanner`), its status (`State.seen`), what its owners told it
-(`State.owned`) and the tick it asks for (`State.nextTick`); what its `info` answer lists and the
-text it carries (`infoFields`, `infoText`); the record fields a program's outcome and a session's
-ending give (`outcomeFields`, `endingFields`); the terminal a boot starts from (`bootVt`); and how
-a handoff is read and a state's handoff saved (`Handoff.decode`, `Handoff.save`). -/
+state holds of its connections (`State.client?`, `State.roster`), and what the protocol shows of
+them (`State.peers`); what a checkpoint of it saves (`snapshot`); its scanner (`State.scanner`),
+its status (`State.seen`), what its owners told it (`State.owned`) and the tick it asks for
+(`State.nextTick`); what its `info` answer lists and the text it carries (`infoFields`,
+`infoText`); the record fields a program's outcome and a session's ending give (`outcomeFields`,
+`endingFields`); the terminal a boot starts from (`bootVt`); and how a handoff is read and a
+state's handoff saved (`Handoff.decode`, `Handoff.save`). -/
 
 namespace Linger.Session
 
@@ -29,6 +30,7 @@ def impl : Machine Terminal.Vt.Vt Terminal.Replay.Plan where
   step := step
   client? := State.client?
   roster := State.roster
+  peers := State.peers
   snapshot := snapshot
   scan := State.scanner
   status := State.seen

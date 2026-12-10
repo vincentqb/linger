@@ -701,16 +701,17 @@ def pump (rt : Rt) (evs : List Event) : BaseIO Rt := do
   return { result.world with
       st := result.st, exiting := result.exiting }
 
-/-- A round's events, after what the daemon reads of the world when a connection that has not
-attached sent bytes, as a request does: the clocks, whether the session's program is its login
-shell, its terminal's foreground as the operating system reports it (`Os.Shell.foreground`,
-whose report the world claim `Pty.Foreground` is about), and whether its terminal echoes what is
-typed (`Os.Shell.echoOf`, whose report the world claim `Pty.Echo` is about), as one `observed`
-event ahead of the round's, which `info` then reports. An attached client's keys read nothing. -/
+/-- A round's events, after what the daemon reads of the world when a connection the session machine
+does not show as attached (`peers`) sent bytes, as a request does: the clocks, whether the session's
+program is its login shell, its terminal's foreground as the operating system reports it
+(`Os.Shell.foreground`, whose report the world claim `Pty.Foreground` is about), and whether its
+terminal echoes what is typed (`Os.Shell.echoOf`, whose report the world claim `Pty.Echo` is about),
+as one `observed` event ahead of the round's, which `info` then reports. An attached client's keys
+read nothing. -/
 def observing (rt : Rt) (login : Bool) (events : List Event) : IO (List Event) := do
   let asks :=
     events.any fun
-      | .bytes id _ => !((Session.impl.client? rt.st id).any (·.attached))
+      | .bytes id _ => !(((Session.impl.peers rt.st).find? (·.id == id)).any (·.attached))
       | _ => false
   if !asks then
     return events

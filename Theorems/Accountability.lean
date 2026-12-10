@@ -84,7 +84,7 @@ theorem ending_protocol (o : Origin Vt.Vt) (pre : List Event) (ev : Event) :
         (Session.impl.reach o pre).map (fun s => (Session.impl.step s ev).2) =
             (Session.impl.reach o pre).map
               (fun s =>
-                Ending.effects ev (Session.impl.roster s)
+                Ending.effects ev (Session.impl.peers s)
                   ((Session.impl.step s ev).2.filter Effect.isOutput)) ∧
           (Session.impl.reach o (pre ++ [ev])).map Session.impl.screen =
             (Session.impl.reach o pre).map Session.impl.screen) ∧
@@ -103,7 +103,7 @@ private theorem ending_protocol_rejects_recorded_parts :
                 (Session.reach State.boot Handoff.load (Session.recordsAlways Session.step) o
                       pre).map
                   (fun s =>
-                    Ending.effects ev s.roster
+                    Ending.effects ev s.peers
                       ((Session.recordsAlways Session.step s ev).2.filter Effect.isOutput)) ∧
               (Session.reach State.boot Handoff.load (Session.recordsAlways Session.step) o
                       (pre ++ [ev])).map
@@ -126,7 +126,7 @@ private theorem ending_protocol_rejects_recorded_parts :
   simp [Session.reach_boot, Session.trace, Session.recordsAlways, Effect.final] at untouched
 
 theorem ending_protocol_rejects_recorded :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.recordsAlways Session.impl).reach o pre).map (fun s => ((Session.Machine.recordsAlways Session.impl).step s ev).2) = ((Session.Machine.recordsAlways Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.recordsAlways Session.impl).roster s) (((Session.Machine.recordsAlways Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.recordsAlways Session.impl).reach o (pre ++ [ev])).map (Session.Machine.recordsAlways Session.impl).screen = ((Session.Machine.recordsAlways Session.impl).reach o pre).map (Session.Machine.recordsAlways Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.recordsAlways Session.impl).reach o pre).all (fun s => ((Session.Machine.recordsAlways Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.recordsAlways Session.impl).reach o pre).all (fun s => ((Session.Machine.recordsAlways Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.recordsAlways Session.impl).reach o pre).map (fun s => ((Session.Machine.recordsAlways Session.impl).step s ev).2) = ((Session.Machine.recordsAlways Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.recordsAlways Session.impl).peers s) (((Session.Machine.recordsAlways Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.recordsAlways Session.impl).reach o (pre ++ [ev])).map (Session.Machine.recordsAlways Session.impl).screen = ((Session.Machine.recordsAlways Session.impl).reach o pre).map (Session.Machine.recordsAlways Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.recordsAlways Session.impl).reach o pre).all (fun s => ((Session.Machine.recordsAlways Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.recordsAlways Session.impl).reach o pre).all (fun s => ((Session.Machine.recordsAlways Session.impl).step s ev).2.all (!·.tells)) = true)) :=
   ending_protocol_rejects_recorded_parts
 
 private theorem ending_protocol_rejects_told_parts :
@@ -136,7 +136,7 @@ private theorem ending_protocol_rejects_told_parts :
                   (fun s => (Session.tellsAlways Session.step s ev).2) =
                 (Session.reach State.boot Handoff.load (Session.tellsAlways Session.step) o pre).map
                   (fun s =>
-                    Ending.effects ev s.roster
+                    Ending.effects ev s.peers
                       ((Session.tellsAlways Session.step s ev).2.filter Effect.isOutput)) ∧
               (Session.reach State.boot Handoff.load (Session.tellsAlways Session.step) o
                       (pre ++ [ev])).map
@@ -157,7 +157,7 @@ private theorem ending_protocol_rejects_told_parts :
   simp [Session.reach_boot, Session.trace, Session.tellsAlways, Effect.tells] at silent
 
 theorem ending_protocol_rejects_told :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.tellsAlways Session.impl).reach o pre).map (fun s => ((Session.Machine.tellsAlways Session.impl).step s ev).2) = ((Session.Machine.tellsAlways Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.tellsAlways Session.impl).roster s) (((Session.Machine.tellsAlways Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.tellsAlways Session.impl).reach o (pre ++ [ev])).map (Session.Machine.tellsAlways Session.impl).screen = ((Session.Machine.tellsAlways Session.impl).reach o pre).map (Session.Machine.tellsAlways Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.tellsAlways Session.impl).reach o pre).all (fun s => ((Session.Machine.tellsAlways Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.tellsAlways Session.impl).reach o pre).all (fun s => ((Session.Machine.tellsAlways Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.tellsAlways Session.impl).reach o pre).map (fun s => ((Session.Machine.tellsAlways Session.impl).step s ev).2) = ((Session.Machine.tellsAlways Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.tellsAlways Session.impl).peers s) (((Session.Machine.tellsAlways Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.tellsAlways Session.impl).reach o (pre ++ [ev])).map (Session.Machine.tellsAlways Session.impl).screen = ((Session.Machine.tellsAlways Session.impl).reach o pre).map (Session.Machine.tellsAlways Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.tellsAlways Session.impl).reach o pre).all (fun s => ((Session.Machine.tellsAlways Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.tellsAlways Session.impl).reach o pre).all (fun s => ((Session.Machine.tellsAlways Session.impl).step s ev).2.all (!·.tells)) = true)) :=
   ending_protocol_rejects_told_parts
 
 private theorem ending_protocol_rejects_dropped_parts :
@@ -169,7 +169,7 @@ private theorem ending_protocol_rejects_dropped_parts :
                 (Session.reach State.boot Handoff.load
                       (Session.without Effect.isFinalScreen Session.step) o pre).map
                   (fun s =>
-                    Ending.effects ev s.roster
+                    Ending.effects ev s.peers
                       ((Session.without Effect.isFinalScreen Session.step s ev).2.filter
                         Effect.isOutput)) ∧
               (Session.reach State.boot Handoff.load
@@ -198,7 +198,7 @@ private theorem ending_protocol_rejects_dropped_parts :
   simp [Session.without, Effect.isFinalScreen, Ending.effects, Event.ends, Event.stopsAt] at kept
 
 theorem ending_protocol_rejects_dropped :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map (fun s => ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2) = ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.without Effect.isFinalScreen Session.impl).roster s) (((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o (pre ++ [ev])).map (Session.Machine.without Effect.isFinalScreen Session.impl).screen = ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map (Session.Machine.without Effect.isFinalScreen Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map (fun s => ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2) = ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.without Effect.isFinalScreen Session.impl).peers s) (((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o (pre ++ [ev])).map (Session.Machine.without Effect.isFinalScreen Session.impl).screen = ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map (Session.Machine.without Effect.isFinalScreen Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2.all (!·.tells)) = true)) :=
   ending_protocol_rejects_dropped_parts
 
 private theorem ending_protocol_rejects_unstopped_parts :
@@ -210,7 +210,7 @@ private theorem ending_protocol_rejects_unstopped_parts :
                 (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step) o
                       pre).map
                   (fun s =>
-                    Ending.effects ev s.roster
+                    Ending.effects ev s.peers
                       ((Session.without Effect.stops Session.step s ev).2.filter Effect.isOutput)) ∧
               (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step) o
                       (pre ++ [ev])).map
@@ -236,7 +236,7 @@ private theorem ending_protocol_rejects_unstopped_parts :
   simp [Session.without, Effect.stops, Ending.effects, Event.ends, Event.stopsAt] at stopped
 
 theorem ending_protocol_rejects_unstopped :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.without Effect.stops Session.impl).reach o pre).map (fun s => ((Session.Machine.without Effect.stops Session.impl).step s ev).2) = ((Session.Machine.without Effect.stops Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.without Effect.stops Session.impl).roster s) (((Session.Machine.without Effect.stops Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.without Effect.stops Session.impl).reach o (pre ++ [ev])).map (Session.Machine.without Effect.stops Session.impl).screen = ((Session.Machine.without Effect.stops Session.impl).reach o pre).map (Session.Machine.without Effect.stops Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.without Effect.stops Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.stops Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.without Effect.stops Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.stops Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.without Effect.stops Session.impl).reach o pre).map (fun s => ((Session.Machine.without Effect.stops Session.impl).step s ev).2) = ((Session.Machine.without Effect.stops Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.without Effect.stops Session.impl).peers s) (((Session.Machine.without Effect.stops Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.without Effect.stops Session.impl).reach o (pre ++ [ev])).map (Session.Machine.without Effect.stops Session.impl).screen = ((Session.Machine.without Effect.stops Session.impl).reach o pre).map (Session.Machine.without Effect.stops Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.without Effect.stops Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.stops Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.without Effect.stops Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.stops Session.impl).step s ev).2.all (!·.tells)) = true)) :=
   ending_protocol_rejects_unstopped_parts
 
 private theorem ending_protocol_rejects_unsaved_parts :
@@ -248,7 +248,7 @@ private theorem ending_protocol_rejects_unsaved_parts :
                 (Session.reach State.boot Handoff.load (Session.without Effect.saves Session.step) o
                       pre).map
                   (fun s =>
-                    Ending.effects ev s.roster
+                    Ending.effects ev s.peers
                       ((Session.without Effect.saves Session.step s ev).2.filter Effect.isOutput)) ∧
               (Session.reach State.boot Handoff.load (Session.without Effect.saves Session.step) o
                       (pre ++ [ev])).map
@@ -273,7 +273,7 @@ private theorem ending_protocol_rejects_unsaved_parts :
   simp [Session.without, Effect.saves, Ending.effects, Event.ends, Event.stopsAt] at saved
 
 theorem ending_protocol_rejects_unsaved :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.without Effect.saves Session.impl).reach o pre).map (fun s => ((Session.Machine.without Effect.saves Session.impl).step s ev).2) = ((Session.Machine.without Effect.saves Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.without Effect.saves Session.impl).roster s) (((Session.Machine.without Effect.saves Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.without Effect.saves Session.impl).reach o (pre ++ [ev])).map (Session.Machine.without Effect.saves Session.impl).screen = ((Session.Machine.without Effect.saves Session.impl).reach o pre).map (Session.Machine.without Effect.saves Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.without Effect.saves Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.saves Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.without Effect.saves Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.saves Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.without Effect.saves Session.impl).reach o pre).map (fun s => ((Session.Machine.without Effect.saves Session.impl).step s ev).2) = ((Session.Machine.without Effect.saves Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.without Effect.saves Session.impl).peers s) (((Session.Machine.without Effect.saves Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.without Effect.saves Session.impl).reach o (pre ++ [ev])).map (Session.Machine.without Effect.saves Session.impl).screen = ((Session.Machine.without Effect.saves Session.impl).reach o pre).map (Session.Machine.without Effect.saves Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.without Effect.saves Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.saves Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.without Effect.saves Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.saves Session.impl).step s ev).2.all (!·.tells)) = true)) :=
   ending_protocol_rejects_unsaved_parts
 
 private theorem ending_protocol_rejects_silent_parts :
@@ -285,7 +285,7 @@ private theorem ending_protocol_rejects_silent_parts :
                 (Session.reach State.boot Handoff.load (Session.without Effect.tells Session.step) o
                       pre).map
                   (fun s =>
-                    Ending.effects ev s.roster
+                    Ending.effects ev s.peers
                       ((Session.without Effect.tells Session.step s ev).2.filter Effect.isOutput)) ∧
               (Session.reach State.boot Handoff.load (Session.without Effect.tells Session.step) o
                       (pre ++ [ev])).map
@@ -315,7 +315,7 @@ private theorem ending_protocol_rejects_silent_parts :
   have same :=
     Session.trace_states Session.step (Session.without Effect.tells Session.step) fun _ _ => rfl
   rw [same] at effects
-  have attached := Session.attached_roster_witness
+  have attached := Session.attached_peer_witness
   generalize
     (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] [])
         [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1 =
@@ -333,7 +333,7 @@ private theorem ending_protocol_rejects_silent_parts :
   simp [Session.without, Effect.tells] at told
 
 theorem ending_protocol_rejects_silent :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.without Effect.tells Session.impl).reach o pre).map (fun s => ((Session.Machine.without Effect.tells Session.impl).step s ev).2) = ((Session.Machine.without Effect.tells Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.without Effect.tells Session.impl).roster s) (((Session.Machine.without Effect.tells Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.without Effect.tells Session.impl).reach o (pre ++ [ev])).map (Session.Machine.without Effect.tells Session.impl).screen = ((Session.Machine.without Effect.tells Session.impl).reach o pre).map (Session.Machine.without Effect.tells Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.without Effect.tells Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.tells Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.without Effect.tells Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.tells Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.without Effect.tells Session.impl).reach o pre).map (fun s => ((Session.Machine.without Effect.tells Session.impl).step s ev).2) = ((Session.Machine.without Effect.tells Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.without Effect.tells Session.impl).peers s) (((Session.Machine.without Effect.tells Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.without Effect.tells Session.impl).reach o (pre ++ [ev])).map (Session.Machine.without Effect.tells Session.impl).screen = ((Session.Machine.without Effect.tells Session.impl).reach o pre).map (Session.Machine.without Effect.tells Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.without Effect.tells Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.tells Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.without Effect.tells Session.impl).reach o pre).all (fun s => ((Session.Machine.without Effect.tells Session.impl).step s ev).2.all (!·.tells)) = true)) :=
   ending_protocol_rejects_silent_parts
 
 private theorem ending_protocol_rejects_hung_up_parts :
@@ -343,7 +343,7 @@ private theorem ending_protocol_rejects_hung_up_parts :
                   (fun s => (Session.closesFirst Session.step s ev).2) =
                 (Session.reach State.boot Handoff.load (Session.closesFirst Session.step) o pre).map
                   (fun s =>
-                    Ending.effects ev s.roster
+                    Ending.effects ev s.peers
                       ((Session.closesFirst Session.step s ev).2.filter Effect.isOutput)) ∧
               (Session.reach State.boot Handoff.load (Session.closesFirst Session.step) o
                       (pre ++ [ev])).map
@@ -369,7 +369,7 @@ private theorem ending_protocol_rejects_hung_up_parts :
   dsimp only at effects
   have same := Session.trace_states Session.step (Session.closesFirst Session.step) fun _ _ => rfl
   rw [same] at effects
-  have attached := Session.attached_roster_witness
+  have attached := Session.attached_peer_witness
   generalize
     (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] [])
         [.connected 1, .bytes 1 (Wire.encode (.attach .writable 80 24))]).1 =
@@ -398,7 +398,7 @@ private theorem ending_protocol_rejects_hung_up_parts :
     simp [Effect.closes] at closes
 
 theorem ending_protocol_rejects_hung_up :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.closesFirst Session.impl).reach o pre).map (fun s => ((Session.Machine.closesFirst Session.impl).step s ev).2) = ((Session.Machine.closesFirst Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.closesFirst Session.impl).roster s) (((Session.Machine.closesFirst Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.closesFirst Session.impl).reach o (pre ++ [ev])).map (Session.Machine.closesFirst Session.impl).screen = ((Session.Machine.closesFirst Session.impl).reach o pre).map (Session.Machine.closesFirst Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.closesFirst Session.impl).reach o pre).all (fun s => ((Session.Machine.closesFirst Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.closesFirst Session.impl).reach o pre).all (fun s => ((Session.Machine.closesFirst Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.closesFirst Session.impl).reach o pre).map (fun s => ((Session.Machine.closesFirst Session.impl).step s ev).2) = ((Session.Machine.closesFirst Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.closesFirst Session.impl).peers s) (((Session.Machine.closesFirst Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.closesFirst Session.impl).reach o (pre ++ [ev])).map (Session.Machine.closesFirst Session.impl).screen = ((Session.Machine.closesFirst Session.impl).reach o pre).map (Session.Machine.closesFirst Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.closesFirst Session.impl).reach o pre).all (fun s => ((Session.Machine.closesFirst Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.closesFirst Session.impl).reach o pre).all (fun s => ((Session.Machine.closesFirst Session.impl).step s ev).2.all (!·.tells)) = true)) :=
   ending_protocol_rejects_hung_up_parts
 
 private theorem ending_protocol_rejects_unvalidated_parts :
@@ -408,7 +408,7 @@ private theorem ending_protocol_rejects_unvalidated_parts :
                   (fun s => (Session.step s ev).2) =
                 (Session.reach State.boot Handoff.decode Session.step o pre).map
                   (fun s =>
-                    Ending.effects ev s.roster ((Session.step s ev).2.filter Effect.isOutput)) ∧
+                    Ending.effects ev s.peers ((Session.step s ev).2.filter Effect.isOutput)) ∧
               (Session.reach State.boot Handoff.decode Session.step o (pre ++ [ev])).map
                   State.terminal =
                 (Session.reach State.boot Handoff.decode Session.step o pre).map State.terminal) ∧
@@ -433,7 +433,7 @@ private theorem ending_protocol_rejects_unvalidated_parts :
   simp [yes] at no
 
 theorem ending_protocol_rejects_unvalidated :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.unvalidated Session.impl).reach o pre).map (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2) = ((Session.Machine.unvalidated Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.unvalidated Session.impl).roster s) (((Session.Machine.unvalidated Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.unvalidated Session.impl).reach o (pre ++ [ev])).map (Session.Machine.unvalidated Session.impl).screen = ((Session.Machine.unvalidated Session.impl).reach o pre).map (Session.Machine.unvalidated Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.unvalidated Session.impl).reach o pre).all (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.unvalidated Session.impl).reach o pre).all (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2.all (!·.tells)) = true)) :=
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.unvalidated Session.impl).reach o pre).map (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2) = ((Session.Machine.unvalidated Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.unvalidated Session.impl).peers s) (((Session.Machine.unvalidated Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.unvalidated Session.impl).reach o (pre ++ [ev])).map (Session.Machine.unvalidated Session.impl).screen = ((Session.Machine.unvalidated Session.impl).reach o pre).map (Session.Machine.unvalidated Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.unvalidated Session.impl).reach o pre).all (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.unvalidated Session.impl).reach o pre).all (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2.all (!·.tells)) = true)) :=
   ending_protocol_rejects_unvalidated_parts
 
 theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat)

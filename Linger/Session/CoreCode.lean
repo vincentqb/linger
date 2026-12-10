@@ -171,6 +171,13 @@ def State.terminal (s : State) : Vt.Vt := s.vt
 /-- The connected clients, in arrival order, as the headline theorems observe them. -/
 def State.roster (s : State) : List Client := s.clients
 
+/-- What the protocol shows of a connection: its identifier, and whether it attached or waits for
+the session's end. -/
+def Client.peer (c : Client) : Peer := { id := c.id, attached := c.attached, waiting := c.waiting }
+
+/-- The connected clients, in arrival order, as the protocol shows them. -/
+def State.peers (s : State) : List Peer := s.clients.map Client.peer
+
 /-- The fields of the session's record, as the headline theorems observe them. -/
 def State.fieldList (s : State) : List (String × String) := s.fields
 

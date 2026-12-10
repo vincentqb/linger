@@ -1329,7 +1329,7 @@ theorem ending_protocol (o : Origin Vt.Vt) (pre : List Event) (ev : Event) :
         (Session.impl.reach o pre).map (fun s => (Session.impl.step s ev).2) =
             (Session.impl.reach o pre).map
               (fun s =>
-                Ending.effects ev (Session.impl.roster s)
+                Ending.effects ev (Session.impl.peers s)
                   ((Session.impl.step s ev).2.filter Effect.isOutput)) ∧
           (Session.impl.reach o (pre ++ [ev])).map Session.impl.screen =
             (Session.impl.reach o pre).map Session.impl.screen) ∧
@@ -1348,7 +1348,7 @@ theorem ending_protocol_rejects_recorded :
                   (fun s => ((Session.Machine.recordsAlways Session.impl).step s ev).2) =
                 ((Session.Machine.recordsAlways Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev ((Session.Machine.recordsAlways Session.impl).roster s)
+                    Ending.effects ev ((Session.Machine.recordsAlways Session.impl).peers s)
                       (((Session.Machine.recordsAlways Session.impl).step s ev).2.filter
                         Effect.isOutput)) ∧
               ((Session.Machine.recordsAlways Session.impl).reach o (pre ++ [ev])).map
@@ -1375,7 +1375,7 @@ theorem ending_protocol_rejects_told :
                   (fun s => ((Session.Machine.tellsAlways Session.impl).step s ev).2) =
                 ((Session.Machine.tellsAlways Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev ((Session.Machine.tellsAlways Session.impl).roster s)
+                    Ending.effects ev ((Session.Machine.tellsAlways Session.impl).peers s)
                       (((Session.Machine.tellsAlways Session.impl).step s ev).2.filter
                         Effect.isOutput)) ∧
               ((Session.Machine.tellsAlways Session.impl).reach o (pre ++ [ev])).map
@@ -1404,7 +1404,7 @@ theorem ending_protocol_rejects_dropped :
                 ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map
                   (fun s =>
                     Ending.effects ev
-                      ((Session.Machine.without Effect.isFinalScreen Session.impl).roster s)
+                      ((Session.Machine.without Effect.isFinalScreen Session.impl).peers s)
                       (((Session.Machine.without Effect.isFinalScreen Session.impl).step s
                             ev).2.filter
                         Effect.isOutput)) ∧
@@ -1435,7 +1435,7 @@ theorem ending_protocol_rejects_unstopped :
                   (fun s => ((Session.Machine.without Effect.stops Session.impl).step s ev).2) =
                 ((Session.Machine.without Effect.stops Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev ((Session.Machine.without Effect.stops Session.impl).roster s)
+                    Ending.effects ev ((Session.Machine.without Effect.stops Session.impl).peers s)
                       (((Session.Machine.without Effect.stops Session.impl).step s ev).2.filter
                         Effect.isOutput)) ∧
               ((Session.Machine.without Effect.stops Session.impl).reach o (pre ++ [ev])).map
@@ -1464,7 +1464,7 @@ theorem ending_protocol_rejects_unsaved :
                   (fun s => ((Session.Machine.without Effect.saves Session.impl).step s ev).2) =
                 ((Session.Machine.without Effect.saves Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev ((Session.Machine.without Effect.saves Session.impl).roster s)
+                    Ending.effects ev ((Session.Machine.without Effect.saves Session.impl).peers s)
                       (((Session.Machine.without Effect.saves Session.impl).step s ev).2.filter
                         Effect.isOutput)) ∧
               ((Session.Machine.without Effect.saves Session.impl).reach o (pre ++ [ev])).map
@@ -1493,7 +1493,7 @@ theorem ending_protocol_rejects_silent :
                   (fun s => ((Session.Machine.without Effect.tells Session.impl).step s ev).2) =
                 ((Session.Machine.without Effect.tells Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev ((Session.Machine.without Effect.tells Session.impl).roster s)
+                    Ending.effects ev ((Session.Machine.without Effect.tells Session.impl).peers s)
                       (((Session.Machine.without Effect.tells Session.impl).step s ev).2.filter
                         Effect.isOutput)) ∧
               ((Session.Machine.without Effect.tells Session.impl).reach o (pre ++ [ev])).map
@@ -1522,7 +1522,7 @@ theorem ending_protocol_rejects_hung_up :
                   (fun s => ((Session.Machine.closesFirst Session.impl).step s ev).2) =
                 ((Session.Machine.closesFirst Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev ((Session.Machine.closesFirst Session.impl).roster s)
+                    Ending.effects ev ((Session.Machine.closesFirst Session.impl).peers s)
                       (((Session.Machine.closesFirst Session.impl).step s ev).2.filter
                         Effect.isOutput)) ∧
               ((Session.Machine.closesFirst Session.impl).reach o (pre ++ [ev])).map
@@ -1549,7 +1549,7 @@ theorem ending_protocol_rejects_unvalidated :
                   (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2) =
                 ((Session.Machine.unvalidated Session.impl).reach o pre).map
                   (fun s =>
-                    Ending.effects ev ((Session.Machine.unvalidated Session.impl).roster s)
+                    Ending.effects ev ((Session.Machine.unvalidated Session.impl).peers s)
                       (((Session.Machine.unvalidated Session.impl).step s ev).2.filter
                         Effect.isOutput)) ∧
               ((Session.Machine.unvalidated Session.impl).reach o (pre ++ [ev])).map

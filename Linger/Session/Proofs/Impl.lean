@@ -34,6 +34,10 @@ theorem impl_client? : impl.client? = State.client? := rfl
 @[simp]
 theorem impl_roster : impl.roster = State.roster := rfl
 
+/-- What linger's session machine shows of its connections is `State.peers`'s. -/
+@[simp]
+theorem impl_peers : impl.peers = State.peers := rfl
+
 /-- What a checkpoint of linger's session machine saves is `snapshot`'s. -/
 @[simp]
 theorem impl_snapshot : impl.snapshot = snapshot := rfl
