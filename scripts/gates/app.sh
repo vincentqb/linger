@@ -68,14 +68,14 @@ done
 # connection `Api.watch` opened, once its daemon said in an info answer on it that it speaks this
 # version's protocol (`Wire.admits`), as every attach does; an attach's stream is what the step
 # decodes of each read of its connection (`subscriptions_exact`), which attaches, with no size of
-# its own, over the connection `attachHeard` admitted, and a saved screen an attach shows, an ended
+# its own, first on the connection `attachHeard` admitted, and a saved screen an attach shows, an ended
 # session's or a read-only attach's of a saved one, is its stream's first read, the screen's
 # repaint as `Serve.screen`'s paint frames it (`subscriptions_exact`).
 for tie in \
   'discard <[|] stepShared [(][.]watched id [(]Linger[.]App[.]Serve[.]screen[.]render mirror[)] left[)]' \
   'Linger[.]Session[.]Shell[.]Client[.]sendMsg fd [(][.]attach [.]readOnly [(]UInt32[.]ofNat cols[)] [(]UInt32[.]ofNat rows[)][)]' \
   'let some [(]fd, fields[)] ← watched[.]connect [|] return [.]refused' \
-  'Linger[.]Session[.]Shell[.]Client[.]sendMsg fd [(][.]attach mode 0 0[)]' \
+  'relays := s[.]relays [+][+] [[][(]fd, [[][.]attach mode 0 0[]][)][]]' \
   'discard <[|] stepShared [(][.]read id bytes[.]toList[)]' \
   'let shown := Linger[.]App[.]Serve[.]screen[.]paint [(]← repaintOf vt[)]' \
   'discard <[|] stepShared [(][.]read id shown[)]' \
@@ -86,7 +86,7 @@ done
 tie='let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "wire"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then if let [.]ok fields := heard then return some [(]fd, fields[)] close fd'
 flat_has "$cli_code" "$tie" \
   || fail "a watch's connection bypasses its daemon's protocol level (wire.admits): $tie"
-[ "$(code_count 'Client[.]sendMsg fd [(][.]attach' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
+[ "$(code_count '(Client[.]sendMsg fd [(]|[(]fd, [[])[.]attach ' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
   || fail "a watch attaches outside followOn, whose connection Api.watch checked, or an attach outside converseOn, whose connection attachHeard admitted"
 # A table's look is the grid of the screen the one renderer gives (`table_one_renderer`): a local
 # session's, of the screen its mirror follows, drawn anew only in the rows the mirror changed since
@@ -131,26 +131,38 @@ done
   && [ "$(code_count '[(]fun vt _ =>' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   && [ "$(code_count 'Table[.]look ' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   || fail "a table's look reaches the step other than through tableLook, or serve-table writes outside its peer's step"
-# A control's answer means what happened (`controls_reach`): an attach or a table registers the
-# connection its keys and size go on before anything that follows it starts, so a control the step
-# relays finds it; it parts once that connection ends, before it lets it go, and a saved screen's
-# view parts as it is shown, so nothing is relayed that no connection takes (`Event.parted`); one
-# whose daemon hung up on its connection, as a daemon does on a client that does not read, parts
-# before the next line is stepped, and one whose relay fails to be written parts then, so a control
-# that cannot reach its session is refused; and the answers of a line that relays wait until what
-# it relays is written.
+# A control's answer means what happened (`controls_reach`, `Fenced`): an attach or a table
+# registers the connection its keys and size go on, its attach queued there first, before anything
+# that follows it starts, so a control the step relays finds it and goes after the attach; one
+# relayer writes on that connection what the steps relay on it, and the `info` a closing watch
+# asks for, in the order they were queued, so the `info` after a control's frames, whose `done`
+# confirms it, reaches the daemon after them (`Link.heard`), and nothing else writes on it; it
+# parts once that connection ends, and lets it go once its relayer wrote what waits, and a saved
+# screen's view parts as it is shown, so nothing is relayed that no connection takes
+# (`Event.parted`); one whose daemon hung up on its connection, as a daemon does on a client that
+# does not read, parts before the next line is stepped, and one whose relay fails to be written
+# parts then, so a control that cannot reach its session is refused and one that awaits its daemon
+# is answered that it did not confirm it (`Link.settle`); and input ends once no control awaits its
+# daemon or its host, or `replySilenceMs` after it ended, when each attach or table that still
+# awaits parts.
 for tie in \
   'private def hungUp [(]fd : UInt32[)] : IO Bool := do let revents ← poll #[[]fd[]] #[[]POLLIN[]] 0 return [(]revents[[]0[]][?][.]getD 0[)] &&& [(]POLLHUP [|][|][|] POLLERR[)] != 0' \
   'for [(]key, fd[)] in [(]← get[)][.]attached do if ← hungUp fd then discard <[|] stepShared [(][.]parted key none[)] let performs ← stepShared [(][.]received read[)]' \
-  'for [(]key, fd, messages[)] in relays do try for message in messages do Linger[.]Session[.]Shell[.]Client[.]sendMsg fd message catch _ => m[.]conn[.]atomically [(]discard <[|] stepShared [(][.]parted key none[)][)] m[.]conn[.]atomically [(]modify fun s => [{] s with relaying := s[.]relaying[.]erase fd [}][)]' \
-  'conn[.]atomically [(]modify fun s => [{] s with attached := s[.]attached[.]filter [(]·[.]1 != id[)] [+][+] [[][(]id, fd[)][]] [}][)] Linger[.]Session[.]Shell[.]Client[.]sendMsg fd [(][.]attach mode 0 0[)] onAttached let mut dec' \
-  'conn[.]atomically [(]discard <[|] stepShared [(][.]parted id none[)][)] wake[.]notifyAll conn[.]atomicallyOnce wake [(]return ![(]← get[)][.]relaying[.]contains fd[)] [(]modify fun s => [{] s with attached := s[.]attached[.]filter [(]·[.]1 != id[)] [}][)] close fd' \
+  'conn[.]atomically [(]modify fun s => [{] s with attached := s[.]attached[.]filter [(]·[.]1 != id[)] [+][+] [[][(]id, fd[)][]] relays := s[.]relays [+][+] [[][(]fd, [[][.]attach mode 0 0[]][)][]] [}][)] let relaying ← IO[.]asTask [(]relayer conn wake id fd[)] [.]dedicated try onAttached let mut dec' \
+  '[|] [.]relay key _ messages [|] [.]forward key _ messages => [(]shared[.]attached[.]lookup key[)][.]map fun fd => [(]fd, messages[)]' \
+  'set [{] shared with state, outbox := shared[.]outbox [+][+] sent, relays := shared[.]relays [+][+] relays [}]' \
+  'if let some fd := [(]← get[)][.]attached[.]lookup key then modify fun s => [{] s with relays := s[.]relays [+][+] [[][(]fd, [[][.]info[]][)][]] [}]' \
+  'match s[.]relays[.]span [(]·[.]1 != fd[)] with [|] [(]before, [(]_, messages[)] :: after[)] => set [{] s with relays := before [+][+] after [}] return some messages' \
+  'try for message in messages do Linger[.]Session[.]Shell[.]Client[.]sendMsg fd message catch _ => conn[.]atomically do modify fun s => [{] s with relays := s[.]relays[.]filter [(]·[.]1 != fd[)] [}] if [(]← get[)][.]attached[.]contains [(]id, fd[)] then discard <[|] stepShared [(][.]parted id none[)] wake[.]notifyAll' \
+  'conn[.]atomically do discard <[|] stepShared [(][.]parted id none[)] modify fun s => [{] s with attached := s[.]attached[.]filter [(]· != [(]id, fd[)][)] [}] wake[.]notifyAll discard <[|] IO[.]wait relaying close fd' \
   'discard <[|] stepShared [(][.]read id shown[)] discard <[|] stepShared [(][.]parted id none[)]' \
-  'let [(]outbox, held[)] := if relays[.]isEmpty then [(]shared[.]outbox [+][+] sent, shared[.]held[)] else [(]shared[.]outbox, shared[.]held [+][+] sent[)]' \
-  'm[.]conn[.]atomically [(]modify fun s => [{] s with relaying := s[.]relaying[.]erase fd [}][)] m[.]wake[.]notifyAll m[.]conn[.]atomically [(]modify fun s => [{] s with outbox := s[.]outbox [+][+] s[.]held, held := [[][]] [}][)]'; do
+  'private def awaits [(]s : State[)] : Bool := s[.]watches[.]any fun [(]_, w[)] => w[.]link[?][.]any [(]!·[.]settle[.]isEmpty[)]' \
+  'discard <[|] nap deadline silence m[.]conn[.]atomically [(]modify fun s => [{] s with silent := true [}][)]' \
+  'return s[.]inFlight == 0 && [(]!awaits s[.]state [|][|] s[.]silent[)] [|][|] s[.]broken[)] [(]do for [(]key, w[)] in [(]← get[)][.]state[.]watches do if w[.]link[?][.]any [(]!·[.]settle[.]isEmpty[)] then discard <[|] stepShared [(][.]parted key none[)]'; do
   flat_has "$serve_code" "$tie" \
     || fail "a control's answer can say what did not happen: $tie"
 done
-[ "$(code_count 'stepShared [(][.]parted' Linger/App/WorldCode/Serve.lean)" -eq 5 ] \
+[ "$(code_count 'stepShared [(][.]parted' Linger/App/WorldCode/Serve.lean)" -eq 6 ] \
   && [ "$(code_count 'converseOn conn wake id opened fd mode' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
-  || fail "an attach or a table parts other than as its connection ends, its saved screen is shown, its daemon hung up on it or a relay on it fails"
+  && [ "$(code_count 'Client[.]sendMsg fd' Linger/App/WorldCode/Serve.lean)" -eq 3 ] \
+  || fail "an attach or a table parts other than as its connection ends, its saved screen is shown, its daemon hung up on it, a relay on it fails or input ended, or its connection is written other than by its relayer"

@@ -100,6 +100,8 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Attach.cuttingDaemon socketPath readyPath countPath
   | ["--previous-daemon", socketPath, readyPath, stopPath] =>
     Linger.App.Suites.Serve.previousDaemon socketPath readyPath stopPath
+  | ["--fence-daemon", base] =>
+    Linger.App.Suites.Serve.fenceDaemon base
   | "--discovery-ssh" :: root :: rest =>
     Linger.Target.Suites.Remote.discoverySsh root rest
   | ["--discovery-leaf", root, host] =>

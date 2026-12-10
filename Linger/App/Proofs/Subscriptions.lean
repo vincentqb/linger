@@ -152,7 +152,8 @@ theorem SubscriptionsExact.table_follows
         trim P)
     (evs : List Event) (version : String)
     (ready : M.phase (reach M.init M.step evs) = .ready version) :
-    TableFollows M.watching M.step J.result C.answer C.code Sc.frames (reach M.init M.step evs) :=
+    TableFollows M.watching M.step J.result C.answer C.code Sc.frames W.feed W.start W.failed
+      (reach M.init M.step evs) :=
   (h.2.2.1 evs version ready).2.2.2.1
 
 /-- **`controls_reach`, which `subscriptions_exact` replaced**: of any parts whose subscriptions
@@ -368,14 +369,31 @@ theorem reach_attach :
 theorem reach_stream :
     reach State.init step (cleanHandshake ++ [attachLine, .read (.integer 2) []]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .stream false {} [] none)] } : StateRec) := by
+         watches := [(.integer 2, .stream false {} [] (.near {}))] } : StateRec) := by
   rw [show cleanHandshake ++ [attachLine, .read (.integer 2) []] =
       (cleanHandshake ++ [attachLine]) ++ [.read (.integer 2) []] from rfl,
     reach_append, reach_attach]
   have quiet : Session.Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
     simpa [Session.Wire.decode] using Session.Wire.decode_encode_stream [] (by simp)
   simp [reach, step, readAttach, State.phase, State.watching, streamed, quiet, State.setWatch,
-    Session.Wire.shown]
+    Session.Wire.shown, Link.fresh, Link.heard]
+
+/-- **A size a writable attach of this host's session hands its daemon awaits its daemon's
+confirmation**: an `info` follows it, which confirms it once answered. -/
+theorem reach_nearSized :
+    reach State.init step
+        (cleanHandshake ++ [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1]) =
+      ({ stage := .ready protocolVersion, clientName := "leanvim",
+         watches := [(.integer 2, .stream false {} [] (.near { fenced := [.integer 3] }))] } :
+        StateRec) := by
+  rw [show
+      cleanHandshake ++ [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1] =
+        (cleanHandshake ++ [attachLine, .read (.integer 2) []]) ++
+          [sizing (.integer 3) (.integer 2) 1 1] from rfl,
+    reach_append, reach_stream]
+  show (step _ (sizing (.integer 3) (.integer 2) 1 1)).1 = _
+  rw [step_sizing_streams _ protocolVersion rfl (.integer 3) (.integer 2) 1 1 _ _ rfl]
+  rfl
 
 /-- `session/attach` read-only, as the request 2. -/
 def readOnlyAttachLine : Event :=
@@ -408,14 +426,14 @@ nothing. -/
 theorem reach_readOnlyStream :
     reach State.init step (cleanHandshake ++ [readOnlyAttachLine, .read (.integer 2) []]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .stream true {} [] none)] } : StateRec) := by
+         watches := [(.integer 2, .stream true {} [] (.near {}))] } : StateRec) := by
   rw [show cleanHandshake ++ [readOnlyAttachLine, .read (.integer 2) []] =
       (cleanHandshake ++ [readOnlyAttachLine]) ++ [.read (.integer 2) []] from rfl,
     reach_append, reach_readOnlyAttach]
   have quiet : Session.Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
     simpa [Session.Wire.decode] using Session.Wire.decode_encode_stream [] (by simp)
   simp [reach, step, readAttach, State.phase, State.watching, streamed, quiet, State.setWatch,
-    Session.Wire.shown]
+    Session.Wire.shown, Link.fresh, Link.heard]
 
 /-- `session/attach` of the session `a` of the host `h`, writable, as the request 2. -/
 def farAttachLine : Event :=
@@ -443,14 +461,14 @@ bridge**, which awaits nothing. -/
 theorem reach_farStream (host : String) (named : targetHost "a@h" = some host) :
     reach State.init step (cleanHandshake ++ [farAttachLine, .read (.integer 2) []]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .stream false {} [] (some { host }))] } : StateRec) := by
+         watches := [(.integer 2, .stream false {} [] (.far { host }))] } : StateRec) := by
   rw [show cleanHandshake ++ [farAttachLine, .read (.integer 2) []] =
       (cleanHandshake ++ [farAttachLine]) ++ [.read (.integer 2) []] from rfl,
     reach_append, reach_farAttach host named]
   have quiet : Session.Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
     simpa [Session.Wire.decode] using Session.Wire.decode_encode_stream [] (by simp)
   simp [reach, step, readAttach, State.phase, State.watching, streamed, quiet, State.setWatch,
-    Session.Wire.shown, Far.fresh]
+    Session.Wire.shown, Far.fresh, Link.fresh, Link.heard]
 
 /-- **A size the attach of a host's session forwards awaits its host's answer**: its bridge
 awaits the one request it became. -/
@@ -462,7 +480,7 @@ theorem reach_farSized (host : String) (named : targetHost "a@h" = some host) :
          watches :=
           [(.integer 2,
             .stream false {} []
-              (some { host, awaiting := [{ asker := .integer 3, owed := 1 }] }))] } :
+              (.far { host, awaiting := [{ asker := .integer 3, owed := 1 }] }))] } :
         StateRec) := by
   rw [show
       cleanHandshake ++
@@ -483,7 +501,7 @@ look**, writable. -/
 theorem reach_tabling :
     reach State.init step (cleanHandshake ++ [tableLine]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .tabling false none)] } : StateRec) := by
+         watches := [(.integer 2, .tabling false none {})] } : StateRec) := by
   rw [reach_append, reach_cleanHandshake]
   show (step _ tableLine).1 = _
   unfold tableLine
@@ -574,6 +592,14 @@ theorem reach_agreeable {σ : Type} (r : Api.Found → Shows → Value)
       cases ev <;> first | rfl | simp [Event.reply] at unanswered
     rw [same]
     exact ih _ unanswered.2
+
+/-- `early` steps every state as the step it wraps does. -/
+theorem early_state {σ D : Type} (watching : σ → Id → Option (Watch D)) (done : Value)
+    (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
+    (early watching done step s ev).1 = (step s ev).1 := by
+  unfold early
+  repeat' split
+  all_goals rfl
 
 /-- `typesAlways` steps every state as the step it wraps does. -/
 theorem typesAlways_state {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :

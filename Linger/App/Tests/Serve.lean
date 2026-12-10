@@ -267,7 +267,7 @@ def grid (title : String) : Table.Grid :=
 latest look found `latest`. -/
 def tableAt (latest : Table.Grid) : State :=
   { stage := .ready "2025-06-18"
-    watches := [(.integer 1, .table true 1 (some (grid "")) latest none)] }
+    watches := [(.integer 1, .table true 1 (some (grid "")) latest {} (.near {}))] }
 
 -- the writer finds a table due without reading its grids: a table that took no look since the
 -- writer last flushed it is not due, whether or not its latest grid is the one its subscriber
@@ -289,6 +289,122 @@ def tableAt (latest : Table.Grid) : State :=
 #guard
   ((step ((tableAt (grid "t")).look (.integer 1)) (.unwatched (.integer 1) .done {})).1).looked ==
     []
+
+/-- A ready connection that holds a writable attach of this host's session under the id 1, whose
+daemon has yet to confirm the controls `near` holds. -/
+def attachAt (near : Near) : State :=
+  { stage := .ready "2025-06-18"
+    watches := [(.integer 1, .stream false {} [] (.near near))] }
+
+/-- `session/resize` of the attach 1 to 80 columns and 24 rows, as the request `n`. -/
+def resizing (n : Nat) : String :=
+  "{\"id\":" ++ toString n ++ ",\"jsonrpc\":\"2.0\",\"method\":\"session/resize\",\"params\":" ++
+    "{\"cols\":80,\"rows\":24,\"subscription\":1}}"
+
+/-- What a connection at `s` hands the attach 1's connection when it reads `text` as a line: each
+relay's messages, after whether a request awaits its daemon's confirmation of them. -/
+def handed (s : State) (text : String) : List (Bool × List Session.Wire.Msg) :=
+  (step s (.received (readLine text.toUTF8))).2.filterMap fun
+    | .relay _ asker messages => some (asker.isSome, messages)
+    | _ => none
+
+/-- The controls the attach 1 at `s` awaits its daemon's confirmation of: those the `info` in
+flight covers, then those after it. -/
+def awaited (s : State) : Option (List Id × List Id) :=
+  ((s.watching (.integer 1)).bind Watch.near?).map fun near => (near.fenced, near.waiting)
+
+/-- What a connection at `s` does when the attach 1's connection reads `msgs`. -/
+def reading (s : State) (msgs : List Session.Wire.Msg) : State × List Effect :=
+  step s (.read (.integer 1) (msgs.flatMap Session.Wire.encode))
+
+/-- The lines a connection at `s` writes when the attach 1's connection reads `msgs`. -/
+def heard (s : State) (msgs : List Session.Wire.Msg) : List String :=
+  (reading s msgs).2.filterMap fun e => e.line?.map ExactJSON.Value.render
+
+/-- What a connection at `s` hands the attach 1's connection when that connection reads `msgs`. -/
+def refenced (s : State) (msgs : List Session.Wire.Msg) : List (List Session.Wire.Msg) :=
+  (reading s msgs).2.filterMap fun
+    | .relay _ _ messages => some messages
+    | _ => none
+
+/-- The line that answers the request `n` `done`. -/
+def doneLine (n : Int) : String :=
+  ExactJSON.Value.render (ExactJSON.RPC.response (.integer n) (.ok (result .done {})))
+
+/-- The line that answers the request `n` with the error `e`. -/
+def errorLine (n : Int) (e : ExactJSON.RPC.Error) : String :=
+  ExactJSON.Value.render (ExactJSON.RPC.response (.integer n) (.error e))
+
+-- a control of a writable attach of this host's session goes on its connection, followed by an
+-- `info` when none is in flight, and is not answered yet
+#guard answers (attachAt {}) (resizing 3) == []
+
+#guard handed (attachAt {}) (resizing 3) == [(true, [.resize 80 24, .info])]
+
+#guard
+  awaited (step (attachAt {}) (.received (readLine (resizing 3).toUTF8))).1 ==
+    some ([.integer 3], [])
+
+-- while an `info` is in flight, the next control goes on alone and waits for the next one
+#guard handed (attachAt { fenced := [.integer 3] }) (resizing 4) == [(true, [.resize 80 24])]
+
+#guard
+  awaited
+      (step (attachAt { fenced := [.integer 3] }) (.received (readLine (resizing 4).toUTF8))).1 ==
+    some ([.integer 3], [.integer 4])
+
+-- the daemon's `done`, its answer to the `info`, answers the controls before it `done`, and an
+-- `info` goes on to cover those after it
+#guard
+  heard (attachAt { fenced := [.integer 3], waiting := [.integer 4] }) [.infoReply [], .done] ==
+    [doneLine 3]
+
+#guard
+  refenced (attachAt { fenced := [.integer 3], waiting := [.integer 4] }) [.infoReply [], .done] ==
+    [[.info]]
+
+#guard
+  awaited
+      (reading (attachAt { fenced := [.integer 3], waiting := [.integer 4] })
+          [.infoReply [], .done]).1 ==
+    some ([.integer 4], [])
+
+-- a read without the `done` answers nothing, and an ending before it answers the controls that their
+-- daemon did not confirm them
+#guard heard (attachAt { fenced := [.integer 3] }) [.output [65]] == []
+
+#guard
+  (heard (attachAt { fenced := [.integer 3] }) [.exited 0, .done]).head? ==
+    some (errorLine 3 unconfirmed)
+
+-- at the cap, a control is refused and nothing goes on the connection
+#guard
+  answers
+      (attachAt
+        { fenced := [.integer 0], waiting := (List.range 63).map fun n => .integer (n + 1 : Nat) })
+      (resizing 99) ==
+    [errorLine 99 nearFull]
+
+#guard
+  handed
+      (attachAt
+        { fenced := [.integer 0], waiting := (List.range 63).map fun n => .integer (n + 1 : Nat) })
+      (resizing 99) ==
+    []
+
+-- in a batch, a control is refused, since the batch's response would wait on its daemon
+#guard
+  answers (attachAt {}) ("[" ++ resizing 3 ++ "]") ==
+    ["[" ++ errorLine 3 (refused controlAlone) ++ "]"]
+
+#guard handed (attachAt {}) ("[" ++ resizing 3 ++ "]") == []
+
+-- a notification goes on the connection and awaits nothing
+#guard
+  handed (attachAt {})
+      ("{\"jsonrpc\":\"2.0\",\"method\":\"session/resize\",\"params\":" ++
+        "{\"cols\":80,\"rows\":24,\"subscription\":1}}") ==
+    [(false, [.resize 80 24])]
 
 /-- A terminal of 4 columns and 3 rows after `text`. -/
 def term (text : String) : Terminal.Vt.Vt := (Terminal.Vt.Vt.init 4 3).observe text.toUTF8.toList

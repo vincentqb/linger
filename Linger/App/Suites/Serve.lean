@@ -36,9 +36,14 @@ update carrying only lines that changed and the last one how the session ended; 
 log, whose lines and drops are the lines that scrolled off, as `capture --history` prints them. It
 attaches to a session as a terminal client does: the stream's bytes, base64 in each update, open
 with the synchronized repaint, then carry what the session prints; it types into the session, sizes
-it, detaches, and hears the session's end in the stream's last update; and an attach whose daemon
+it, detaches, and hears the session's end in the stream's last update; an attach whose daemon
 hung up on its connection while `serve` held it back, its client not reading, refuses the keys and
-the size sent after with -32001, never `done`. A method `serve` does not
+the size sent after with -32001, never `done`, and a key sent while a killed session's daemon
+drains, reading nothing, never reaches its program and is never answered `done`; and a key or a
+size of an attach or a table is answered `done` only once its daemon answered the `info` after its
+frames: through a daemon that reads nothing until the suite lets it, keys go unanswered while it
+reads nothing, then are answered once each, in order, past 64 awaiting one is refused at once, and
+those it never reads are answered -32803 when it hangs up. A method `serve` does not
 answer, params it does not take and a line that is no JSON get JSON-RPC's errors, as ExactJSON's
 JSON-RPC writes them; a request whose JSON is no canonical text, one with a space, keys out of
 order, a raw line separator or an escape in uppercase, is read as any JSON text is and served, as is
@@ -1007,12 +1012,21 @@ private def attachStream (e : Env) (p : Peer) : IO Unit := do
 subscriber not reading, takes no keys or size after: those sent then are refused with -32001, as by
 an attach whose connection is gone, never answered `done`. The subscriber stops reading once its
 keys start a flood, which `serve` holds back, and the session is killed, so its daemon, which drains
-what it owes for at most its drain timeout, goes and hangs up on the attach, whose end `serve` has
-not read. -/
+what it owes for at most its drain timeout, reading nothing, goes and hangs up on the attach, whose
+end `serve` has not read. A key sent while it drains, once its program ended, never reaches the
+program, which writes each line it reads to a file, and is never answered `done` either: it is
+answered that its daemon did not confirm it, -32803, when `serve` relays it before the daemon hangs
+up, as it does unless load holds it back past the drain, and refused with -32001 when the daemon
+hung up first. -/
 private def hangUpChecks (e : Env) : IO Unit := do
-  let script := "read a; yes cutoff-flood-cutoff-flood | head -n 20000; printf 'flood-done'; read b"
+  let got := s!"{e.dir}/cutoff.got"
+  let script :=
+    s!"read a; printf 'got:%s\\n' \"$a\" >> {shellQuote got}; " ++
+      "yes cutoff-flood-cutoff-flood | head -n 20000; printf 'flood-done'; read b; " ++
+      s!"printf 'got:%s\\n' \"$b\" >> {shellQuote got}; read c"
   let (rc, _, _) ← e.cli #["start", "cutoff", "/bin/sh", "-c", script]
   let daemon ← e.daemonPid "cutoff"
+  let program := ((← e.info "cutoff" "pid").bind String.toNat?).map UInt32.ofNat
   let child0 ←
     IO.Process.spawn
         { cmd := e.bin, args := #["serve"], env := e.procEnv, stdin := .piped, stdout := .piped,
@@ -1064,32 +1078,46 @@ private def hangUpChecks (e : Env) : IO Unit := do
     say (notification "initialized")
     say (request 2 "session/attach" (named "cutoff"))
     let attached ← answered 2
-    say (keys 3 "\r")
+    say (keys 3 "first\r")
     let flowing ← answered 3
     let flooded ←
       await "cutoff to show flood-done" (return has (← e.out #["capture", "cutoff"]) "flood-done")
-    let (killed, _, _) ← e.cli #["kill", "cutoff"]
+    -- `kill` answers once the daemon ended, after its drain, so the key goes as it drains: once
+    -- its program ended, when it reads no connection
+    let killing ← IO.asTask (e.cli #["kill", "cutoff"]) .dedicated
+    let stopped ←
+      match program with
+      | some pid =>
+        await "the program of cutoff to end" (hasEnded pid)
+      | none =>
+        pure false
+    say (keys 4 "during\r")
+    let killed : UInt32 :=
+      match ← IO.wait killing with
+      | .ok (code, _, _) => code
+      | .error _ => 1
     let gone ←
       match daemon with
       | some pid =>
         await "the daemon of cutoff to end" (hasEnded pid)
       | none =>
         pure false
-    say (keys 4 "after-cut\r")
-    say (request 5 "session/resize" (onAttach 2 [("cols", .int 100), ("rows", .int 30)]))
-    -- a session the next line starts shows that serve stepped the two before it
+    say (keys 5 "after-cut\r")
+    say (request 6 "session/resize" (onAttach 2 [("cols", .int 100), ("rows", .int 30)]))
+    -- a session the next line starts shows that serve stepped the three before it
     say
-        (request 6 "session/start"
+        (request 7 "session/start"
           (.obj
             [("name", .str "cutoff-mark"), ("program", .str "/bin/sleep"),
               ("args", .arr [.str "30"])]))
     let marked ← await "cutoff-mark to run" (return (← e.info "cutoff-mark" "pid").isSome)
     resume.resolve ()
-    let typed ← answered 4
-    let sized ← answered 5
-    let refusal := ExactJSON.Value.render Linger.App.Serve.readOnlyRefused.value
-    let refused (message : Option Json) : Bool :=
-      (message.bind (at? · ["error"])).map Json.render == some refusal
+    let during ← answered 4
+    let typed ← answered 5
+    let sized ← answered 6
+    let errorIs (error : ExactJSON.RPC.Error) (message : Option Json) : Bool :=
+      (message.bind (at? · ["error"])).map Json.render == some (ExactJSON.Value.render error.value)
+    let refused := errorIs Linger.App.Serve.readOnlyRefused
     expect
         (rc == 0 && answerOf attached == some ("done", "0") &&
           answerOf flowing == some ("done", "0") &&
@@ -1100,12 +1128,26 @@ private def hangUpChecks (e : Env) : IO Unit := do
           refused typed &&
           refused sized)
         s!"an attach whose daemon hung up on its connection while serve held it back refuses the keys and the size sent after with -32001, never done ({answerOf attached}, {answerOf flowing}, {flooded}, {killed}, {gone}, {marked}, {typed.map Json.render}, {sized.map Json.render})"
+    let lines ←
+      try
+        pure (← IO.FS.readFile got)
+      catch _ =>
+        pure ""
+    expect
+        (stopped && (errorIs Linger.App.Serve.unconfirmed during || refused during) &&
+          has lines "got:first\n" &&
+          !has lines "got:during")
+        s!"a key sent to an attach whose session was killed, while its daemon drains and reads nothing, never reaches the program and is never answered done: -32803, unconfirmed, when serve relayed it before the daemon hung up, else -32001 ({stopped}, {during.map Json.render}, {lines.trimAscii})"
   finally
     resume.resolve ()
     input.set none
     reapOrKill child 1000
     discard <| IO.wait reader
     discard <| e.cli #["kill", "cutoff-mark"]
+    try
+      IO.FS.removeFile got
+    catch _ =>
+      pure ()
 
 /-- `session/attach` covers every session `attach` does: a saved session resumes and streams; an
 ended one's stream shows its final screen, then closes with how it ended, and the session is
@@ -1386,6 +1428,271 @@ private def previousChecks (e : Env) (p : Peer) : IO Unit := do
       catch _ =>
         pure ()
 
+/-- A daemon for the checks of the `info` fence, at `{base}.sock`, until `{base}.stop` exists. It
+answers each connection's `info` with an 80 by 24 terminal at this linger's wire level and then
+`done`, as a daemon answers it once it stepped every frame before it, and an attach with a
+synchronized repaint of `FENCED-SCREEN`. A writable attach then does what `{base}.phase` says, and
+writes the phase to `{base}.ack` once it does it: `read`, or no phase, reads the connection,
+writing to `{base}.record` a line for each input, with its text, each size and each `info`, before
+it answers what follows; `mute` reads and records as `read` does, but answers no `info`, as a
+daemon that has yet to step what came before one; `hold` reads nothing, and hangs up after
+`outlastMs` rather than read; `note` reads nothing either and sends `NOTE-AFTER-HOLD` once; and
+`close` hangs up. -/
+def fenceDaemon (base : String) : IO UInt32 := do
+  let lfd ← Os.Shell.unixListen s!"{base}.sock"
+  Os.Shell.setNonblock lfd
+  let fields := s!"pid\t1\ncmd\tfenced\nwire\t{Linger.Session.Wire.protocol}\ncols\t80\nrows\t24\n"
+  let stopped : IO Bool := System.FilePath.pathExists s!"{base}.stop"
+  let phase : IO String := do
+    try
+      return (← IO.FS.readFile s!"{base}.phase").trimAscii.toString
+    catch _ =>
+      return "read"
+  let record (line : String) : IO Unit := do
+    let handle ← IO.FS.Handle.mk s!"{base}.record" .append
+    handle.putStrLn line
+    handle.flush
+  let serveOne (fd : UInt32) : IO Unit := do
+    let send (m : Linger.Session.Wire.Msg) : IO Unit := do
+      try
+        Linger.Session.Shell.Client.sendMsg fd m
+      catch _ =>
+        pure ()
+    let mut dec : Linger.Session.Wire.Decoder := {}
+    -- whether the connection attached writable, which the phases steer
+    let mut writable := false
+    let mut acked := ""
+    let mut holdUntil := 0
+    -- whether the phase is `mute`, which answers no `info`
+    let mut muted := false
+    try
+      repeat
+        if ← stopped then
+          break
+        if writable then
+          let now ← phase
+          if now != acked then
+            if now == "note" then
+              send (.output "NOTE-AFTER-HOLD".toUTF8.toList)
+            holdUntil := (← Os.Shell.monotonicMs) + outlastMs
+            IO.FS.writeFile s!"{base}.ack" now
+            acked := now
+          if now == "close" then
+            break
+          if now == "hold" || now == "note" then
+            unless ← Os.Shell.nap holdUntil 20 do
+              break
+            continue
+          muted := now == "mute"
+        let revs ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] 20
+        if revs[0]! &&& (Os.Shell.POLLIN ||| Os.Shell.POLLHUP ||| Os.Shell.POLLERR) == 0 then
+          continue
+        let received ←
+          try
+            Os.Shell.read fd 65536
+          catch _ =>
+            pure none
+        let some bytes := received | break
+        if bytes.isEmpty then
+          break
+        let (next, msgs) := dec.feed bytes.toList
+        dec := next
+        for m in msgs do
+          match m with
+          | .info =>
+            if writable then
+              record "info"
+            unless muted do
+              send (.infoReply fields.toUTF8.toList)
+              send .done
+          | .attach mode _ _ =>
+            writable := mode == .writable
+            send
+                (.output
+                  (Terminal.Render.syncBegin ++ "FENCED-SCREEN".toUTF8.toList ++
+                    Terminal.Render.syncEnd))
+          | .input keys =>
+            if writable then
+              let text := (String.fromUTF8? (ByteArray.mk keys.toArray)).getD "?"
+              record s!"input:{text}"
+          | .resize cols rows =>
+            if writable then
+              record s!"resize:{cols}x{rows}"
+          | _ =>
+            pure ()
+    finally
+      Os.Shell.close fd
+  try
+    IO.FS.writeFile s!"{base}.ready" "ready"
+    while !(← stopped) do
+      if let some fd← acceptWithin lfd 200 then
+        discard <| IO.asTask (serveOne fd) .dedicated
+    return 0
+  finally
+    Os.Shell.close lfd
+
+/-- The peer's answers so far to the requests `ids`, without waiting, each with its id, in the
+order it wrote them, each as often as it wrote one. -/
+private def Peer.answersTo (p : Peer) (ids : List Nat) : IO (List (Nat × Json)) := do
+  return (← p.lines.get).toList.filterMap fun line =>
+      match Json.parse line with
+      | .ok message =>
+        ((textAt? message ["id"]).bind String.toNat?).bind fun id =>
+          if ids.contains id then some (id, message) else none
+      | .error _ => none
+
+/-- Wait, under the hang guard, for the peer to answer each of the requests `ids`, and give its
+answers to them, as `Peer.answersTo` does. -/
+private def Peer.answerAll (p : Peer) (what : String) (ids : List Nat) : IO (List (Nat × Json)) :=
+  do
+  discard <|
+      await what do
+        let heard := (← p.answersTo ids).map (·.1)
+        return ids.all heard.contains
+  p.answersTo ids
+
+/-- The error a message carries, in canonical text. -/
+private def errorText (message : Option Json) : Option String :=
+  (message.bind (at? · ["error"])).map Json.render
+
+/-- An error, in canonical text. -/
+private def rendered (error : ExactJSON.RPC.Error) : Option String :=
+  some (ExactJSON.Value.render error.value)
+
+/-- Have the fence's daemon at `base` (`fenceDaemon`) take the phase `word`, written whole, as a
+rename writes it, without waiting for it to. -/
+def setPhase (base word : String) : IO Unit := do
+  IO.FS.writeFile s!"{base}.phase.next" word
+  IO.FS.rename s!"{base}.phase.next" s!"{base}.phase"
+
+/-- Have the fence's daemon at `base` take the phase `word`, and wait, under the hang guard, for its
+writable attach to say it took it. -/
+def phaseTo (base word : String) : IO Bool := do
+  setPhase base word
+  await s!"the fence's daemon to {word}" do
+      try
+        return (← IO.FS.readFile s!"{base}.ack") == word
+      catch _ =>
+        return false
+
+/-- The lines the fence's daemon at `base` recorded so far. -/
+def recordOf (base : String) : IO (List String) := do
+  try
+    return ((← IO.FS.readFile s!"{base}.record").splitOn "\n").filter (· != "")
+  catch _ =>
+    return []
+
+/-- The `info` fence, through a daemon that reads nothing until the suite lets it
+(`fenceDaemon`): a key or a size of an attach or a table is answered `done` only once its daemon
+answered the `info` that follows its frames, which it does once it stepped them. Keys sent while
+it reads nothing go unanswered, by the next request's answer and by its output; once it reads, each
+is answered `done` once, in order, after its frames and two `info`s, the one that follows the first
+and the one that covers the rest; and past 64 awaiting, one is refused at once, saying that nothing
+was typed. A key and a size sent once it reads nothing more, when it hangs up, are answered that
+it did not confirm them, -32803, and it never read them. -/
+private def fenceChecks (e : Env) (p : Peer) : IO Unit := do
+  let name := "fenced"
+  let base := s!"{e.dir}/{name}"
+  let server ←
+    IO.Process.spawn
+        { cmd := (← IO.appPath).toString, args := #["--fence-daemon", base], stdout := .null,
+          stderr := .null }
+  let done := some ("done", "0")
+  let input (attach id : Nat) (text : String) : String :=
+    request id "session/input" (onAttach attach [("data", .str (Base64.encode text.toUTF8.toList))])
+  -- a method serve does not have, answered at once, after every line before it was stepped
+  let mark (id : Nat) : String := request id "session/zoom" (.obj [])
+  try
+    let ready ← await s!"{base}.ready to exist" (System.FilePath.pathExists s!"{base}.ready")
+    p.say (request 3301 "session/attach" (named name))
+    let opened ← p.answer 3301
+    let painted ←
+      await "the stream of attach 3301 to show FENCED-SCREEN"
+          (return hasText (← p.stream 3301) "FENCED-SCREEN")
+    let held ← phaseTo base "hold"
+    let burst := (List.range 65).map (3302 + ·)
+    let keyOf (id : Nat) : String := s!"k{id - 3302}"
+    p.say ("\n".intercalate (burst.map (fun id => input 3301 id (keyOf id)) ++ [mark 3399]))
+    let _ ← p.answer 3399
+    let kept := burst.take 64
+    let early ← p.answersTo kept
+    let over := (← p.answersTo [3366]).head?.map (·.2)
+    expect
+        (ready && answerOf opened == done && painted && held && early.isEmpty &&
+          errorText over == rendered Linger.App.Serve.nearFull)
+        s!"keys sent to an attach whose daemon reads nothing go unanswered, and past 64 awaiting its answer one is refused at once, saying that nothing was typed ({answerOf opened}, {painted}, {held}, {early.length} answered, {errorText over})"
+    let released ← phaseTo base "read"
+    let answers ← p.answerAll "the answers to the 64 keys" kept
+    let order := answers.map (·.1)
+    let record ← recordOf base
+    let expected :=
+      s!"input:{keyOf 3302}" :: "info" :: ((kept.drop 1).map fun id => s!"input:{keyOf id}") ++
+        ["info"]
+    expect
+        (released && answers.all (fun (_, m) => answerOf (some m) == done) && order == kept &&
+          record == expected)
+        s!"once its daemon reads, each key is answered done once, in order, after its frames and two infos: the one after the first key and the one that covers the rest ({released}, {(answers.filter (fun (_, m) => answerOf (some m) == done)).length} done, {order.length} answers, {record.length} records)"
+    let letGo ← phaseTo base "hold"
+    p.say (input 3301 3401 "during\r")
+    p.say (request 3402 "session/resize" (onAttach 3301 [("cols", .int 100), ("rows", .int 30)]))
+    p.say (mark 3403)
+    let _ ← p.answer 3403
+    let waited := (← p.answersTo [3401, 3402]).isEmpty
+    let noted ← phaseTo base "note"
+    let shown ←
+      await "the stream of attach 3301 to show NOTE-AFTER-HOLD"
+          (return hasText (← p.stream 3301) "NOTE-AFTER-HOLD")
+    let still := (← p.answersTo [3401, 3402]).isEmpty
+    setPhase base "close"
+    let typed ← p.answer 3401
+    let sized ← p.answer 3402
+    let after ← recordOf base
+    let unconfirmed := rendered Linger.App.Serve.unconfirmed
+    expect
+        (letGo && waited && noted && shown && still && errorText typed == unconfirmed &&
+          errorText sized == unconfirmed &&
+          after == record)
+        s!"a key and a size sent once the daemon reads nothing more go unanswered, by the next request's answer and by its output, and when it hangs up each is answered -32803, unconfirmed, and it never read them ({waited}, {shown}, {still}, {errorText typed}, {errorText sized}, {after.length - record.length} more records)"
+    -- a table converses as an attach does, and its daemon's writable attach takes the phases
+    setPhase base "read"
+    p.say (request 3501 "session/table" (named name))
+    let tabled ← p.answer 3501
+    let tableHeld ← phaseTo base "hold"
+    p.say (input 3501 3502 "t1")
+    p.say (input 3501 3503 "t2")
+    p.say (mark 3504)
+    let _ ← p.answer 3504
+    let tableWaited := (← p.answersTo [3502, 3503]).isEmpty
+    let tableReleased ← phaseTo base "read"
+    let tableAnswers ← p.answerAll "the answers to the table's keys" [3502, 3503]
+    let tableRecord ← recordOf base
+    expect
+        (answerOf tabled == done && tableHeld && tableWaited && tableReleased &&
+          tableAnswers.all (fun (_, m) => answerOf (some m) == done) &&
+          tableAnswers.map (·.1) == [3502, 3503] &&
+          tableRecord.drop after.length == ["input:t1", "info", "input:t2", "info"])
+        s!"a table's keys sent while its daemon reads nothing go unanswered, and once it reads each is answered done once, in order, after its frames and an info each ({answerOf tabled}, {tableWaited}, {tableAnswers.map fun (id, m) => (id, answerOf (some m))}, {tableRecord.drop after.length})"
+    let tableLetGo ← phaseTo base "hold"
+    p.say (input 3501 3505 "t3")
+    p.say (mark 3506)
+    let _ ← p.answer 3506
+    let tableStill := (← p.answersTo [3505]).isEmpty
+    setPhase base "close"
+    let lost ← p.answer 3505
+    let tableAfter ← recordOf base
+    expect
+        (tableLetGo && tableStill && errorText lost == unconfirmed &&
+          tableAfter.length == tableRecord.length)
+        s!"a table's key sent once its daemon reads nothing more goes unanswered, and when it hangs up is answered -32803, unconfirmed, and it never read it ({tableStill}, {errorText lost}, {tableAfter.length - tableRecord.length} more records)"
+  finally
+    IO.FS.writeFile s!"{base}.stop" ""
+    reapOrKill server hangMs
+    for suffix in [".sock", ".ready", ".stop", ".phase", ".ack", ".record"] do
+      try
+        IO.FS.removeFile s!"{base}{suffix}"
+      catch _ =>
+        pure ()
+
 /-- The suite. -/
 def run : IO UInt32 :=
   Env.suite "serve" fun e => do
@@ -1407,6 +1714,7 @@ def run : IO UInt32 :=
       starters e p
       resubscribe e p
       previousChecks e p
+      fenceChecks e p
       let rc ← p.close
       expect (rc == some 0) s!"once its standard input ends, serve exits 0 ({rc})"
     finally

@@ -9,6 +9,8 @@ import Linger.Session.WorldCode.Client
 import Linger.Session.CoreCode.Checkpoint
 import Linger.App.CoreCode.Api
 import Linger.App.CoreCode.Base64
+import Linger.App.CoreCode.Serve
+import Linger.App.Suites.Serve
 import Linger.Session.CoreCode.Build
 
 import Terminal.CoreCode.Render
@@ -41,6 +43,8 @@ private def evilHost : String := "evil"
 private def spelledHost : String := "spelled"
 
 private def unbuiltHost : String := "unbuilt"
+
+private def priorHost : String := "prior"
 
 private def userHost : String := s!"me@{devHost}"
 
@@ -110,9 +114,10 @@ private def transportFor (host body : String) (log : Option String := none) : St
 /-- A fake ssh: it writes its words to `log`, then hands the command line after the host to
 `/bin/sh`, as sshd hands it to the login shell of the account; the dead host answers nothing and
 exits 255, the evil host's `serve` is `evil`'s lines, the spelled host's `spelled`'s and the
-unbuilt host's `unbuilt`'s, whatever it is asked. A listing the suite holds, it holds for the host
-the hold names (`holdLines`). -/
-private def fakeSsh (log evil spelled unbuilt : String) : String :=
+unbuilt host's `unbuilt`'s, whatever it is asked, and the prior host's `prior`'s, keeping what it
+is written in `priorInput`. A listing the suite holds, it holds for the host the hold names
+(`holdLines`). -/
+private def fakeSsh (log evil spelled unbuilt prior priorInput : String) : String :=
   "#!/bin/sh\n" ++ s!"printf '%s\\000' \"$@\" > {shellQuote log}\n" ++ "while [ $# -gt 0 ]; do\n" ++
     "  case \"$1\" in\n" ++
     "    -o) shift 2 ;;\n" ++
@@ -130,6 +135,9 @@ private def fakeSsh (log evil spelled unbuilt : String) : String :=
     s!"  if [ \"$host\" = \"{evilHost}\" ]; then exec cat {shellQuote evil}; fi\n" ++
     s!"  if [ \"$host\" = \"{spelledHost}\" ]; then exec cat {shellQuote spelled}; fi\n" ++
     s!"  if [ \"$host\" = \"{unbuiltHost}\" ]; then exec cat {shellQuote unbuilt}; fi\n" ++
+    s!"  if [ \"$host\" = \"{priorHost}\" ]; then\n" ++
+    s!"    cat {shellQuote prior}; cat > {shellQuote priorInput}; exit 0\n" ++
+    "  fi\n" ++
     "  exec /bin/sh -c \"$*\"\n" ++
     "}\n" ++
     holdLines ++
@@ -219,6 +227,26 @@ private def unbuiltLines : String :=
                   .table #[("name", .string "linger"), ("version", .string "0.1.0")])])]) ++
     "\n" ++
     resultLine 2 (.obj [("answer", .str "done"), ("code", .int 0), ("records", .arr [])])
+
+/-- What a host of a build from before `Serve.Remote.fencedBuild` writes as its `serve`, whatever it
+is asked: its welcome, the answer `done` of the attach, request 2, and an update of the attach's
+stream that carries `PRIOR-SCREEN`. -/
+private def priorLines : String :=
+  ExactJSON.Value.render
+      (.table
+        #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+          ("result",
+            Linger.App.Serve.welcome "1" "0.1.0" (Linger.App.Serve.Remote.fencedBuild - 1))]) ++
+    "\n" ++
+    resultLine 2 (.obj [("answer", .str "done"), ("code", .int 0)]) ++
+    Json.render
+      (.obj
+        [("jsonrpc", .str "2.0"), ("method", .str "session/output"),
+          ("params",
+            .obj
+              [("data", .str (Linger.App.Serve.Base64.encode "PRIOR-SCREEN".toUTF8.toList)),
+                ("subscription", .int 2)])]) ++
+    "\n"
 
 /-- What a host whose linger is another build, whose welcome this one does not read, is told,
 after its name. -/
@@ -846,7 +874,8 @@ def runDiscovery : IO UInt32 := Env.suite "discovery" discoveryChecks
 
 /-- What the suite's hosts need: the local and far namespaces, the environment that finds the fake
 ssh and the suite's `HOME`, as pairs for a command and as `K=V` for a terminal, and the logs of
-the fake ssh, the far host's transport and the older host's. -/
+the fake ssh, the far host's transport and the older host's, and what the prior host's `serve` was
+written. -/
 private structure Hosts where
   /-- The far linger's namespace. -/
   far : Env
@@ -860,6 +889,8 @@ private structure Hosts where
   queryLog : System.FilePath
   /-- What the older host's transport was last given. -/
   olderLog : System.FilePath
+  /-- What linger wrote the prior host's `serve`. -/
+  priorInput : System.FilePath
 
 /-- Run `args` here, the far host's transport log emptied first: its status, its output, its
 error output, and whether the transport ran `linger serve` and nothing else. -/
@@ -1311,6 +1342,96 @@ private def serveChecks (e : Env) (h : Hosts) : IO Unit := do
     discard <| IO.wait reader
     h.far.killAll #["served", "begun"]
 
+/-- Keys an attach on `name@host` types reach the far session whole, however many its daemon has
+yet to confirm: the attach writes them to the host's `serve` as notifications, which await no
+answer, so that none is refused past the controls `serve` lets await their daemon (`awaitCap`).
+The far session is the fence's daemon (`Linger.App.Suites.Serve.fenceDaemon`), muted, reading and
+recording every frame but answering no `info`, so that no control a request sent would ever be
+confirmed, while a paste of many more frames than that cap is written, since a terminal hands the
+attach at most a buffer of 4096 bytes a read. -/
+private def burstChecks (e : Env) (h : Hosts) : IO Unit := do
+  let base := s!"{h.far.dir}/burst"
+  let server ←
+    IO.Process.spawn
+        { cmd := (← IO.appPath).toString, args := #["--fence-daemon", base], stdout := .null,
+          stderr := .null }
+  let payload := String.ofList ((List.range 1048576).map fun i => Char.ofNat (97 + i % 26))
+  let typed : IO String := do
+    let record ← Linger.App.Suites.Serve.recordOf base
+    return String.join (record.filterMap fun line => (line.dropPrefix? "input:").map (·.toString))
+  try
+    let ready ← await s!"{base}.ready to exist" (System.FilePath.pathExists s!"{base}.ready")
+    let c ← e.spawnEnv h.ptyPath #["attach", "burst@far"] 100 24
+    try
+      let painted ← c.awaitText (← IO.mkRef ByteArray.empty) (hasText · "FENCED-SCREEN")
+      let muted ← Linger.App.Suites.Serve.phaseTo base "mute"
+      let pasted ← c.paste payload "the attach on name@host to take a paste"
+      let whole ← await "the paste to reach the far session whole" (return (← typed) == payload)
+      let answering ← Linger.App.Suites.Serve.phaseTo base "read"
+      expect (ready && painted && muted && pasted && whole && answering)
+          s!"a paste of many more frames than serve lets await their daemon reaches a session on a host whole, through an attach on name@host, though its daemon confirms none ({(← typed).length} of {payload.length} bytes)"
+      c.detach
+      discard <| c.awaitExit
+    finally
+      c.bye (sendDetach := false)
+  finally
+    IO.FS.writeFile s!"{base}.stop" ""
+    reapOrKill server hangMs
+    for suffix in [".sock", ".ready", ".stop", ".phase", ".ack", ".record"] do
+      try
+        IO.FS.removeFile s!"{base}{suffix}"
+      catch _ =>
+        pure ()
+
+/-- The controls among the lines linger wrote a host's `serve`, in `path`: its `session/input` and
+`session/resize` messages, in order. -/
+private def controlsIn (path : System.FilePath) : IO (List Json) := do
+  let text ←
+    (try
+        IO.FS.readFile path
+      catch _ =>
+        pure "")
+  return (text.splitOn "\n").filterMap fun line =>
+      match Json.parse line with
+      | .ok message =>
+        let method := (message.member? "method").bind Json.text?
+        if method == some "session/input" || method == some "session/resize" then some message
+        else none
+      | .error _ => none
+
+/-- The text the `session/input` messages among `controls` carry, in order. -/
+private def keysIn (controls : List Json) : String :=
+  String.join
+    (controls.filterMap fun message =>
+      if (message.member? "method").bind Json.text? == some "session/input" then
+        ((((message.member? "params").bind (·.member? "data")).bind Json.text?).bind
+              (Linger.App.Serve.Base64.decode ·.toList)).bind
+          fun bytes => String.fromUTF8? (ByteArray.mk bytes.toArray)
+      else none)
+
+/-- An attach on `name@host` to a host of a build from before `Serve.Remote.fencedBuild` writes its
+size and its keys there as requests, as linger did before that build: that `serve` answers a control
+once it wrote it, and before build 245 performs none that is a notification. The host is the prior
+host, whose `serve` writes its welcome, the attach's answer and its stream whatever it is asked,
+and keeps what linger writes it. -/
+private def priorChecks (e : Env) (h : Hosts) : IO Unit := do
+  IO.FS.writeFile h.priorInput ""
+  let c ← e.spawnEnv h.ptyPath #["attach", s!"x@{priorHost}"] 100 24
+  try
+    let painted ← c.awaitText (← IO.mkRef ByteArray.empty) (hasText · "PRIOR-SCREEN")
+    c.type "prior-keys"
+    let reached ←
+      await "the keys to reach the prior host"
+          (return keysIn (← controlsIn h.priorInput) == "prior-keys")
+    let sent ← controlsIn h.priorInput
+    let asked := sent.filter fun message => (message.member? "id").isSome
+    expect (painted && reached && sent.length ≥ 2 && asked.length == sent.length)
+        s!"an attach on name@host to a host of a build before {Linger.App.Serve.Remote.fencedBuild} writes its size and its keys there as requests ({asked.length} of {sent.length} controls)"
+    c.detach
+    discard <| c.awaitExit
+  finally
+    c.bye (sendDetach := false)
+
 /-- What is refused before anything runs on a host, or by the host. -/
 private def refusalChecks (e : Env) (h : Hosts) : IO Unit := do
   IO.FS.writeFile h.olderLog ""
@@ -1485,9 +1606,13 @@ def run : IO UInt32 :=
     IO.FS.writeFile spelledFile spelledLines
     let unbuilt := root / "unbuilt.json"
     IO.FS.writeFile unbuilt unbuiltLines
+    let prior := root / "prior.json"
+    IO.FS.writeFile prior priorLines
+    let priorInput := root / "prior.in"
     discard <|
         script (fakebin / "ssh")
-          (fakeSsh sshLog.toString evil.toString spelledFile.toString unbuilt.toString)
+          (fakeSsh sshLog.toString evil.toString spelledFile.toString unbuilt.toString
+            prior.toString priorInput.toString)
     discard <| script (fakebin / "linger") (farLinger e.bin far.dir)
     let queryLog := transport / "query.log"
     let olderLog := transport / "older.log"
@@ -1507,7 +1632,7 @@ def run : IO UInt32 :=
     let newPath := s!"{fakebin}:{(← IO.getEnv "PATH").getD "/usr/bin:/bin"}"
     let hosts : Hosts :=
       { far, procPath := #[("PATH", some newPath), ("HOME", some home.toString)],
-        ptyPath := #[s!"PATH={newPath}", s!"HOME={home}"], sshLog, queryLog, olderLog }
+        ptyPath := #[s!"PATH={newPath}", s!"HOME={home}"], sshLog, queryLog, olderLog, priorInput }
     let _ ← e.typeInEnv hosts.procPath "localsess" #["echo local-content"]
     let (alphaRc, _, _) ← far.cli #["start", "alpha", "sleep", "600"]
     try
@@ -1516,6 +1641,8 @@ def run : IO UInt32 :=
       verbChecks e hosts
       attachChecks e hosts
       serveChecks e hosts
+      burstChecks e hosts
+      priorChecks e hosts
       refusalChecks e hosts
       fileChecks e hosts remotes query configured
       homeChecks e hosts

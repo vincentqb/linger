@@ -1,6 +1,7 @@
 module
 
 public import Os.WorldCode
+import Os.CoreCode.Write
 import Os.WorldCode.Checks.Guard
 public import Linger.Display.CoreCode.Status
 public import Linger.Display.CoreCode.Listing
@@ -510,6 +511,31 @@ def drainStr (fd : UInt32) (ms : Nat) : IO String := do
 /-- Type at a client. -/
 def Client.type (c : Client) (s : String) : IO Unit := do
   let _ ← write c.fd s.toUTF8 0
+
+/-- Paste at a client: write all of `s` to its terminal, waiting while its reader takes it, which
+a terminal hands on at most a buffer at a time, under the hang guard: whether all of it went, a
+terminal that takes nothing more for `ms` being reported as the wait for `what` (`hung`), and one
+whose reader is gone taking no more. -/
+def Client.paste (c : Client) (s : String) (what := "the client to take a paste") (ms := hangMs) :
+    IO Bool := do
+  let bytes := s.toUTF8
+  let mut off : Nat := 0
+  let mut deadline := (← monotonicMs) + ms
+  repeat
+    match Os.Write.next bytes.size off (← write c.fd bytes (USize.ofNat off)) with
+    | .write to =>
+      off := to
+      deadline := (← monotonicMs) + ms
+    | .await =>
+      if (← monotonicMs) ≥ deadline then
+        hung what ms
+        return false
+      let _ ← poll #[c.fd] #[POLLOUT] 50
+    | .done =>
+      return true
+    | .gone =>
+      return false
+  return false
 
 /-- Send the detach key. Suites never touch `write` themselves. -/
 def Client.detach (c : Client) : IO Unit := do

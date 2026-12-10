@@ -13,3 +13,26 @@ if [ -n "$last_step" ]; then
   [ "$build_stamp" = "$want_build" ] \
     || fail "the build stamp says $build_stamp, but this tree is step $want_build: write it in Linger/Session/CoreCode/Build.lean"
 fi
+# The first build whose `serve` fences a control (`Serve.Remote.fencedBuild`), which an attach on
+# name@host reads in a host's welcome, is the step that brought the fence: the step of the oldest
+# commit that wrote its definition, or this tree's while it writes it first, so that a step
+# renumbered before it lands carries its threshold along; README.md names it. A shallow clone, which
+# may lack that commit, checks only that it is no later than this build.
+fenced_build="$(code_grep '^def Remote[.]fencedBuild : Nat := [0-9]+$' 'Linger/App/*.lean' \
+  | sed -n 's/.*:= \([0-9][0-9]*\)$/\1/p')"
+[ "$(printf '%s\n' "$fenced_build" | grep -c .)" -eq 1 ] \
+  || fail "Linger/App must define Remote.fencedBuild once, as a number: the first build whose serve fences a control"
+if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+  [ "$fenced_build" -le "$build_stamp" ] \
+    || fail "Remote.fencedBuild says $fenced_build, a build after this one, $build_stamp"
+else
+  fenced_first="$(git log --reverse --no-color --format=%s -S'def Remote.fencedBuild : Nat :=' -- Linger/App \
+    | head -1)"
+  fenced_step="$build_stamp"
+  [ -z "$fenced_first" ] \
+    || fenced_step="$(printf '%s\n' "$fenced_first" | sed -n 's/^step \([0-9][0-9]*\):.*/\1/p')"
+  [ "$fenced_build" = "$fenced_step" ] \
+    || fail "Remote.fencedBuild says $fenced_build, but the step that first wrote it is ${fenced_step:-no step}: write that step's number there"
+fi
+tr '\n' ' ' < README.md | grep -q "a host of build $fenced_build or later" \
+  || fail "README.md must name the first build whose serve fences a control as \"a host of build $fenced_build or later\""

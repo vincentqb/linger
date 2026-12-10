@@ -8,6 +8,7 @@ import Terminal.CoreCode.Mediation
 import all Linger.App.Proofs.Cli
 import all Linger.App.Proofs.Method
 import all Linger.App.Proofs.Serve
+import all Linger.App.Proofs.Table
 import Linger.App.CoreCode.Json
 import all Linger.App.Proofs.Json
 
@@ -50,9 +51,9 @@ theorem IsJsonRpc.serve_refuses_unread (h : IsJsonRpc J valueRead M versionNumbe
   h.2.2.1 evs read none
 
 /-- **`serve_responds`, which `serve_is_jsonrpc` replaced**: of any connection that speaks JSON-RPC,
-at every state it holds, a line that opens no subscription and forwards no control to a host gets,
-once the requests it performs answered, the response JSON-RPC gives it with an answer for each of
-its calls, the results of those requests among them. -/
+at every state it holds, a line that opens no subscription and hands no control on to await its
+daemon's or its host's answer gets, once the requests it performs answered, the response JSON-RPC
+gives it with an answer for each of its calls, the results of those requests among them. -/
 theorem IsJsonRpc.serve_responds (h : IsJsonRpc J valueRead M versionNumber C) (evs : List Event)
     (read : Except ExactJSON.ReadError Value) (results : Nat → Api.Found × Shows) (order : List Nat)
     (asks :
@@ -61,8 +62,10 @@ theorem IsJsonRpc.serve_responds (h : IsJsonRpc J valueRead M versionNumber C) (
           (M.step (reach M.init M.step evs) (.received read)).2)
     (forwards :
       ∀ (key asker : Id) (messages : List Session.Wire.Msg),
-        Effect.forward key (some asker) messages ∉
-          (M.step (reach M.init M.step evs) (.received read)).2)
+        Effect.relay key (some asker) messages ∉
+            (M.step (reach M.init M.step evs) (.received read)).2 ∧
+          Effect.forward key (some asker) messages ∉
+            (M.step (reach M.init M.step evs) (.received read)).2)
     (answering : order.Perm (tickets (M.step (reach M.init M.step evs) (.received read)).2)) :
     ∃ answers : List (Except ExactJSON.RPC.Error Value),
       answers.length = (Calls J.reader read).length ∧
@@ -112,6 +115,6 @@ theorem is_jsonrpc_holds :
   rw [IsJsonRpc, cli_build, json_reader, json_readLine, json_result]
   exact
     ⟨Method.reader_lawful, funext readLine_eq, fun _ => refuses_unread _, fun _ => responds _,
-      fun _ => negotiated _, fun _ => step_initialize _⟩
+      fun evs => negotiated _ (awaits_bounded evs), fun _ => step_initialize _⟩
 
 end Linger.App.Serve

@@ -112,10 +112,11 @@ as one without `"jsonrpc":"2.0"` or whose `id` is an array, and an empty batch g
 Request`, with id null. A method `serve` does not know gets -32601, `Method not found`, and params
 its method does not read, a member missing, a value of another type, such as `1.0` where an integer
 belongs, or `null` for a member it may leave out, get -32602, `Invalid params`, its `data` why:
-`session/resize: cols: expected a natural number, found decimal 1.0`. The handshake's messages and
-each subscription's request are messages of their own, and a subscription is a request, with an id:
-one in a batch gets -32600, its `data` saying so, as does each request of a line past its 64, `a
-line performs at most 64 requests`.
+`session/resize: cols: expected a natural number, found decimal 1.0`. The handshake's messages,
+each subscription's request and each control of an attach or a table, whose answer comes after the
+batch's, are messages of their own, and a subscription is a request, with an id: one in a batch
+gets -32600, its `data` saying so, as does each request of a line past its 64, `a line performs at
+most 64 requests`.
 
 The client sends `initialize`
 with the `protocolVersion` it speaks (`"1"`) and `clientInfo`, its `name` and optional `version`,
@@ -153,7 +154,8 @@ names its wire level `protocol`, which linger reads as `wire`: its record holds 
 attach, a detach, an upgrade and a resume of its checkpoint keep it, and a session saved or ended
 lists by its end record, which holds none. A `name@host` session reaches its
 host's `serve`, as on the command line. Once its standard input ends, it answers the requests it
-read and exits.
+read, and each control that awaits its daemon or its host as they answer it, or, 10 s after input
+ended, that no answer came, and exits.
 
 A client with no terminal of its own follows a session's terminal as rows. `session/screen`
 (`name`) attaches to the session read-only, as `attach --read-only` does, and answers with its
@@ -179,15 +181,24 @@ own until the client gives one; it answers `done`, and from then on
 sends an attach client: the synchronized repaint, then the output as it comes. `session/input`
 (`subscription`, `data` in base64) types into the session, `session/resize` (`subscription`,
 `cols`, `rows`) gives it the client's size, and `session/detach` (`subscription`) ends the attach;
-the session runs on. `session/input` and `session/resize` are answered `done` once their keys or
-size are written on the attach's connection to the session's daemon, which reads them unless it is
-letting the client go, at a detach, a kill, a cut-off or the session's end: those are lost, though
-answered `done`. A read-only attach refuses both with -32001, `read-only: input refused`, and its
-session receives nothing of them; an attach is read-only from then on once its connection to the
-daemon is gone, as when the session ends, once its daemon hung up on it, which `serve` sees before
-it steps the client's next line, or once a write on it failed. When the session ends, the last
-update carries `closed` with the answer its ending gives. Every session `linger attach` reaches,
-`session/attach` reaches as it does: a saved
+the session runs on. `session/input` and `session/resize` are answered `done` once the session's
+daemon stepped their keys or size: `serve` writes them on the attach's connection to the daemon,
+followed by an `info` request when none is in flight, and the daemon answers that only once it
+stepped every frame before it, so one answer confirms every control written before it. The daemon
+holds at most 4 MiB of keys for a program that does not read its terminal, and drops, whole, each
+frame of keys that would pass that: those keys are answered `done` as well, since `done` says the
+daemon stepped them, not that the program read them. A control the daemon never confirms, as when it
+lets the client go at a detach, a kill, a cut-off or the session's end and reads nothing more, is
+answered -32803, `no answer from the session's daemon`, when the attach ends: its keys or size may
+or may not have reached the session. At most 64 controls await their daemon; one more gets -32803 at
+once, saying that nothing was typed. A `name@host` attach's controls go to its host's `serve`, and
+each is answered as the host answered it, or -32803, `no answer from linger serve on 'host'`, when
+the host's `serve` gives none. A read-only attach refuses both with -32001, `read-only: input
+refused`, and its session receives nothing of them; an attach is read-only from then on once its
+connection to the daemon is gone, as when the session ends, once its daemon hung up on it, which
+`serve` sees before it steps the client's next line, or once a write on it failed. When the session
+ends, the last update carries `closed` with the answer its ending gives. Every session `linger
+attach` reaches, `session/attach` reaches as it does: a saved
 session is resumed and streams; an ended one whose ending nobody saw streams the repaint of the
 screen its program left, then `closed` with how its program ended, and its checkpoint is
 discarded, its ending kept for `wait` and `ls` and its final screen for `capture`; a
@@ -228,9 +239,8 @@ them. `serve-table` reads the pane's lines once the table is open, so the size a
 as it starts reach the session, and hands each control to its `serve` as the table's
 `session/input` or `session/resize`; it answers the control by its id once `serve` answered that,
 `{"version":N}`, N the number of the last frame written before the answer, 0 before the first, and
-otherwise with `serve`'s error, so a success means the keys or the size were written to the
-session's daemon, which reads them unless it is letting the table go, at a detach, a kill, a
-cut-off or the session's end.
+otherwise with `serve`'s error, so a success means the session's daemon stepped the keys or the
+size, as `serve`'s `done` does.
 `--read-only` attaches read-only and refuses both with -32001, `read-only: input refused`, the error
 `serve` gives a read-only attach's input. A control's params read as `serve` reads a method's: a
 member the control does not define is ignored, and a member missing or of another type gets
@@ -318,15 +328,17 @@ argument in JSON, so no shell reads any of them: what the command finds, shows a
 host's linger answered, each line it said prefixed with the host. An attach is linger's own attach
 client, conversing with the host's `session/attach`: the detach key, the title, the synchronized
 repaint and the handback are the same as for a local session, and the far end needs no terminal.
-`ls -r` calls `sessions/list` of each host and lists the records it returns, each named
-`name@host`. A host that does not answer within 3 s lists as `?`; a host whose linger does not
-speak `serve` is refused, `HOST runs a linger without serve; install a current linger there`, and
-lists as `?` with that `reason` in `ls -r --porcelain`; linger reads each line a host's `serve`
-writes as any JSON text, as `serve` reads a request, and refuses one whose welcome it does not
-read, as another build's, one from before `serverInfo` held `build` among them, `HOST runs
-another build of linger, whose serve's welcome this one does not read; run the same build on
-both`. A command on `name@host` gives the host's `serve` its starter's name as `clientInfo`, so a
-session it starts there records the same `started_by` a start here would: `cli`, or the name a
-client of this linger's `serve` gave. The chooser lists remote hosts when it
-opens and when you press Ctrl-L, which also redraws the screen, and its header says how long ago
-it listed them, as `remote 12s`.
+It sends its keys and its size to a host of build 335 or later as notifications, which await no
+answer, so that none is refused while the session's daemon has yet to confirm those before it, and
+to an older host as requests, which its `serve` answers once it wrote them. `ls -r` calls
+`sessions/list` of each host and lists the records it returns, each named `name@host`. A host that
+does not answer within 3 s lists as `?`; a host whose linger does not speak `serve` is refused,
+`HOST runs a linger without serve; install a current linger there`, and lists as `?` with that
+`reason` in `ls -r --porcelain`; linger reads each line a host's `serve` writes as any JSON text, as
+`serve` reads a request, and refuses one whose welcome it does not read, as another build's, one
+from before `serverInfo` held `build` among them, `HOST runs another build of linger, whose serve's
+welcome this one does not read; run the same build on both`. A command on `name@host` gives the
+host's `serve` its starter's name as `clientInfo`, so a session it starts there records the same
+`started_by` a start here would: `cli`, or the name a client of this linger's `serve` gave. The
+chooser lists remote hosts when it opens and when you press Ctrl-L, which also redraws the screen,
+and its header says how long ago it listed them, as `remote 12s`.

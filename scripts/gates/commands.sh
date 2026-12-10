@@ -72,10 +72,11 @@ done
 # call writes the handshake and the call and reads the host's answer as `Serve.remote`'s heard does;
 # `send -` sends standard input a read at a time, each answered before the next; and an attach's
 # bridge relays the host's stream to the client as `Serve.remote`'s relay frames it, and the client's
-# messages as `Serve.Remote.up` and `Serve.Remote.leave` write them; a table's bridge asks for the
-# host's table (`Serve.Remote.tabling`), relays its frames as `Serve.Remote.tableRelay` reads them,
-# each grid handed to the table first, and the table's keys and size as `Serve.Remote.tableUp`
-# writes them; and a bridge of `serve`'s attach or table writes each key and size as the step
+# messages as `Serve.Remote.up` and `Serve.Remote.leave` write them, to a host that is fenced or not
+# as its welcome says (`Serve.Remote.fenced`); a table's bridge asks for the host's table
+# (`Serve.Remote.tabling`), relays its frames as `Serve.Remote.tableRelay` reads them, each grid
+# handed to the table first, and the table's keys and size as `Serve.Remote.noted` writes them; and
+# a bridge of `serve`'s attach or table writes each key and size as the step
 # forwarded it (`Serve.Remote.forwarded`), and hands the step a response of the host's as an answer
 # only when its id is that of the oldest request the bridge awaits.
 remote_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Remote.lean)"
@@ -90,8 +91,9 @@ for tie in \
   'if let some line := Serve[.]Remote[.]forwarded id request next message then if request then awaited[.]modify [(]· [+][+] [[]next[]][)] discard <[|] talk[.]say line next := next [+] 1 [|] _, _ => for line in up next message do discard <[|] talk[.]say line next := next [+] 1 discard <[|] talk[.]say [(]Serve[.]Remote[.]leave id next[)] talk[.]hangUp' \
   'awaited[.]modifyGet fun waiting => match waiting, answering, Serve[.]Remote[.]answer[?] message with [|] next :: rest, some [(][.]integer n[)], some answer => if n = [(]next : Int[)] then [(]some answer, rest[)] else [(]none, waiting[)] [|] _, _, _ => [(]none, waiting[)] match taken with [|] some answer => asks[.]replied answer [|] none => strayed := true' \
   'for line in opening do discard <[|] talk[.]say line let [(]ours, theirs[)] ← socketPair' \
+  'IO[.]asTask [(]relayUp talk lock ours id [(]up [(]Serve[.]Remote[.]fenced [[]hello[]][)][)] asks awaited[)]' \
   'bridgeWith transport terminal client [[][]] "session/output" [(]fun message => pure [(]Linger[.]App[.]Serve[.]remote[.]relay [(][.]integer 2[)] message[)][)] [(]Serve[.]Remote[.]up [(][.]integer 2[)] name command[)]' \
-  'bridgeWith transport terminal client [[]Serve[.]Remote[.]tabling name readOnly[]] "session/table/changed" [(]fun message => do let [(]grid, frames[)] := Serve[.]Remote[.]tableRelay [(][.]integer 2[)] [(]← held[.]get[)] message if let some grid := grid then held[.]set [(]some grid[)] grids grid return frames[)] [(]Serve[.]Remote[.]tableUp [(][.]integer 2[)][)]'; do
+  'bridgeWith transport terminal client [[]Serve[.]Remote[.]tabling name readOnly[]] "session/table/changed" [(]fun message => do let [(]grid, frames[)] := Serve[.]Remote[.]tableRelay [(][.]integer 2[)] [(]← held[.]get[)] message if let some grid := grid then held[.]set [(]some grid[)] grids grid return frames[)] [(]Serve[.]Remote[.]noted [(][.]integer 2[)][)]'; do
   flat_has "$remote_code" "$tie" \
     || fail "a remote command bypassed its host's serve, its call or its bridge: $tie"
 done

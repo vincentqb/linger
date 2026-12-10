@@ -30,7 +30,7 @@ carries (`Serve.Remote.relay`), and what the client sends as the attach's conver
 its terminal's size and its leaving (`Serve.Remote.up`, `Serve.Remote.leave`). A remote table is
 a bridge to the host's `session/table` (`tableBridge`): its updates are frames, which it applies
 to the grid the table's subscriber holds and hands on as grids, and the table converses on it as
-an attach does, its keys and its size relayed as the table's (`Serve.Remote.tableUp`). -/
+an attach does, its keys and its size relayed as the table's (`Serve.Remote.noted`). -/
 
 namespace Linger.App.Remote
 
@@ -207,7 +207,7 @@ it hands the step (`Asks.replied`): any other response, or a line that is no JSO
 telling the client the host answered out of turn (`astray`), as a lost connection ends it, and
 nothing more the host writes is taken, so that no answer is ever taken for a control it is not of;
 the client's attach ends, and every control the step awaits is answered that the host gave no
-answer (`Far.settle`). -/
+answer (`Link.settle`). -/
 private def relayDown (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id : Id)
     (updates : String) (down : ExactJSON.Value → IO (List Linger.Session.Wire.Msg))
     (final : IO.Ref (Option (String × ExactJSON.Value))) (asks : Option Asks)
@@ -266,7 +266,7 @@ private def relayDown (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt
 
 /-- Relay what the attach client sends on `ours` to the host's `serve` as the attach `id`'s
 conversation, the lines `up` writes of each message, the id of the next request first
-(`Serve.Remote.up`, `Serve.Remote.tableUp`), until the client lets its connection go, then let the
+(`Serve.Remote.up`, `Serve.Remote.noted`), until the client lets its connection go, then let the
 attach go (`Serve.Remote.leave`) and end the host's input. An `info` request, which a client sends
 to be woken, as `serve` wakes an attach it closed, is answered at once, with no fields. For an
 attach or a table of `serve`, whose controls the step forwards (`asks`), each key and size is
@@ -315,13 +315,14 @@ private def relayUp (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32
 /-- Bridge a client to a host's `serve` as the attach `id`, request 2, for the client `client`:
 once the host's `serve` has shaken hands, write it `opening`, then the end of a connection on which
 the client converses as with a daemon, whose frames `down` gives of what the host writes and whose
-messages `up` writes to the host (`relayDown`, `relayUp`), the attach's updates being `updates`,
-speaking for `serve`'s step as `asks` says; or, when the host did not shake hands, what it told
-linger. -/
+messages `up` writes to the host as one of `Serve.Remote.fencedBuild` or later or as an older one,
+as its welcome names its build (`Serve.Remote.fenced`) (`relayDown`, `relayUp`), the attach's
+updates being `updates`, speaking for `serve`'s step as `asks` says; or, when the host did not
+shake hands, what it told linger. -/
 private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : Bool)
     (client : String) (opening : List String) (updates : String)
     (down : ExactJSON.Value → IO (List Linger.Session.Wire.Msg))
-    (up : Nat → Linger.Session.Wire.Msg → List String) (asks : Option Asks) :
+    (up : Bool → Nat → Linger.Session.Wire.Msg → List String) (asks : Option Asks) :
     IO (Except Asked Bridge) := do
   let some talk ← start transport terminal | return .error { heard := .silent, errors := [] }
   try
@@ -338,7 +339,9 @@ private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : 
     -- the ids of the forwarded requests whose answers the bridge awaits, the oldest first
     let awaited ← IO.mkRef ([] : List Nat)
     let down ← IO.asTask (relayDown talk lock ours id updates down final asks awaited) .dedicated
-    let up ← IO.asTask (relayUp talk lock ours id up asks awaited) .dedicated
+    let up ←
+      IO.asTask (relayUp talk lock ours id (up (Serve.Remote.fenced [hello])) asks awaited)
+          .dedicated
     let join : IO Asked := do
       discard <| IO.wait up
       -- the attach is let go and the host's input ended: its `serve` ends, unless it hangs
@@ -378,7 +381,7 @@ def bridge (transport : Linger.Target.Remote.Transport) (terminal : Bool) (clien
 read-only on request: once the host's `serve` has shaken hands, it asks for the table
 (`Serve.Remote.tabling`), and gives the end of a connection on which the table converses as an
 attach does with a daemon, its keys and its size relayed as the table's `session/input` and
-`session/resize` (`Serve.Remote.tableUp`), while each update of the host's table is applied to the
+`session/resize` (`Serve.Remote.noted`), while each update of the host's table is applied to the
 grid its subscriber holds, which `grids` takes, before what ends the attach, as the update's
 `closed` says, is relayed (`Serve.Remote.tableRelay`), speaking for `serve`'s step as `asks` says;
 or, when the host did not shake hands, what it told linger. -/
@@ -393,6 +396,6 @@ def tableBridge (transport : Linger.Target.Remote.Transport) (terminal : Bool)
           held.set (some grid)
           grids grid
         return frames)
-      (Serve.Remote.tableUp (.integer 2)) asks
+      (Serve.Remote.noted (.integer 2)) asks
 
 end Linger.App.Remote

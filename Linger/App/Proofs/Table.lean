@@ -513,18 +513,83 @@ theorem Table.rejects_spelledShadow :
 
 /-! ## A table follows its screen -/
 
+/-- An attach's or a table's request, performed, opens under no id held yet only what its request
+asks for (`Watch.asking`). -/
+theorem performs_asking (s : State) (ctx : Option (Option Id)) (limit : Nat) (method : String)
+    (req : Api.Request) (bytes : List UInt8) (host : Option String) (n : Id)
+    (w : Watch Session.Wire.Decoder) (fresh : s.watching n = none)
+    (opened : (performs s ctx limit method req bytes host).1.watching n = some w) :
+    w = Watch.asking method (readsOnly req) host := by
+  unfold performs at opened
+  split at opened
+  · split at opened
+    · split at opened
+      · change s.watching n = some w at opened
+        rw [fresh] at opened
+        cases opened
+      · split at opened
+        · change (s.watches ++ _).lookup n = some w at opened
+          rw [lookup_append_one] at opened
+          change (s.watching n).or _ = some w at opened
+          rw [fresh] at opened
+          split at opened
+          · cases opened
+            rfl
+          · cases opened
+        · rw [fresh] at opened
+          cases opened
+    · rw [fresh] at opened
+      cases opened
+  · split at opened
+    · change s.watching n = some w at opened
+      rw [fresh] at opened
+      cases opened
+    · rw [fresh] at opened
+      cases opened
+
+/-- **`session/table` opens a table not answered yet whose decoder starts afresh**, under an id no
+watch holds yet. -/
+theorem table_created (s : State) (version : String) (ready : s.phase = .ready version) (n : Id)
+    (tabling : Tabling) (w : Watch Session.Wire.Decoder) (fresh : s.watching n = none)
+    (opened :
+      (step s (.received (.ok (request n "session/table" tabling.json)))).1.watching n = some w) :
+    ∃ readOnly host, w = .tabling readOnly host {} := by
+  have asked :
+    ExactJSON.RPC.request? (request n "session/table" tabling.json) =
+      some (some n, "session/table", tabling.json) :=
+    request?_request n "session/table" _
+  have watches :=
+    (line_one s _ n _ _ _ asked
+        (Method.reader_json (.«session/table» tabling.name tabling.readOnly?)) rfl version ready).2
+  change (step s _).1.watches.lookup n = some w at opened
+  rw [watches] at opened
+  change
+    (readyCall _ _ s (.«session/table» tabling.name tabling.readOnly?)).1.watching n =
+      some w at opened
+  simp only [readyCall, Method.call?] at opened
+  split at opened
+  · rw [performs_asking s _ _ _ _ _ _ n w fresh opened]
+    exact ⟨_, _, rfl⟩
+  · rw [fresh] at opened
+    cases opened
+
 /-- **A table follows its screen exactly, in numbered frames**, at a ready connection. -/
 theorem table_follows_spec (s : State) (version : String) (ready : s.phase = .ready version) :
-    TableFollows State.watching step result Api.answer Os.Answer.code Table.changes s := by
-  intro id readOnly sent told latest grid found said host far
+    TableFollows State.watching step result Api.answer Os.Answer.code Table.changes
+      Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
+  intro id readOnly sent told latest grid found said host dec link bytes tabling
   refine
-    ⟨fun asked => ?_, fun holds => ?_, rfl, fun rowsOf toldRows =>
+    ⟨fun w fresh opened => table_created s version ready id tabling w fresh opened, fun asked => ?_,
+      fun holds => ?_, rfl, fun rowsOf toldRows =>
       Table.changes_exact (sent + 1) told latest rowsOf toldRows⟩
-  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ⟨saidShows said, ?_⟩, ?_⟩ <;>
-      simp [step, tabled, parted, unwatched, ready, asked, setWatch_watching, dropWatch_watching]
-  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ⟨tableClosed found said, ?_, rfl, rfl⟩, ?_⟩
+  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ⟨saidShows said, ?_⟩, ?_⟩ <;>
+      simp [step, tabled, readAttach, parted, unwatched, ready, asked, setWatch_watching,
+        dropWatch_watching]
+  · refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ⟨tableClosed found said, ?_, rfl, rfl⟩, ?_⟩
     · simp [step, tabled, ready, holds]
     · simp [step, tabled, ready, holds, setWatch_watching]
+    · by_cases broken : (dec.feed bytes).1.errored <;>
+        simp [step, readAttach, ready, holds, broken, setWatch_watching]
     · simp [step, parted, ready, holds]
     · simp [step, parted, ready, holds, setWatch_watching]
     · simp [step, parted, ready, holds]
@@ -538,11 +603,12 @@ theorem table_follows_spec (s : State) (version : String) (ready : s.phase = .re
 
 /-- A frame that carries every row carries one the subscriber holds already, at any state. -/
 theorem table_follows_rejects_everyRow (s : State) :
-    ¬TableFollows State.watching step result Api.answer Os.Answer.code Table.everyRow s := by
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code Table.everyRow
+        Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
   intro h
   let g : Table.Grid := { rows := 1, cols := 1, lines := [[]], cursor := ⟨0, 0, true⟩, title := "" }
   have exact :=
-    (h (.integer 1) false 0 (some g) g g .done {} none none).2.2.2 rfl
+    (h (.integer 1) false 0 (some g) g g .done {} none {} (.near {}) [] ⟨"", none⟩).2.2.2.2 rfl
       (fun g' same => by
         cases same; rfl)
   have := (exact.2.1 0 []).mp (by simp [Table.everyRow, g, List.zipIdx])
@@ -551,20 +617,23 @@ theorem table_follows_rejects_everyRow (s : State) :
 /-- A frame that carries only the first row that changed leaves the second as the subscriber held
 it, at any state. -/
 theorem table_follows_rejects_firstRow (s : State) :
-    ¬TableFollows State.watching step result Api.answer Os.Answer.code Table.firstRow s := by
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code Table.firstRow
+        Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
   intro h
   let span : Table.Span := { pen := ⟨.own, .own, 0⟩, cells := [⟨1, ['a']⟩] }
   let g : Table.Grid :=
     { rows := 2, cols := 1, lines := [[span], [span]], cursor := ⟨0, 0, true⟩, title := "" }
   have exact :=
-    (h (.integer 1) false 0 none g g .done {} none none).2.2.2 rfl (fun g' same => by cases same)
+    (h (.integer 1) false 0 none g g .done {} none {} (.near {}) [] ⟨"", none⟩).2.2.2.2 rfl
+      (fun g' same => by cases same)
   have := (exact.2.1 1 [span]).mpr ⟨by simp [g], by simp [Table.Grid.base, g]⟩
   simp [Table.firstRow, g, span, Table.Grid.base, List.zipIdx] at this
 
 /-- A frame of another size that keeps the grid's rows leaves a row of the new size blank, at any
 state. -/
 theorem table_follows_rejects_keepsRows (s : State) :
-    ¬TableFollows State.watching step result Api.answer Os.Answer.code Table.keepsRows s := by
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code Table.keepsRows
+        Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
   intro h
   let span : Table.Span := { pen := ⟨.own, .own, 0⟩, cells := [⟨1, ['a']⟩] }
   let t : Table.Grid :=
@@ -572,7 +641,7 @@ theorem table_follows_rejects_keepsRows (s : State) :
   let g : Table.Grid :=
     { rows := 1, cols := 2, lines := [[span]], cursor := ⟨0, 0, true⟩, title := "" }
   have exact :=
-    (h (.integer 1) false 0 (some t) g g .done {} none none).2.2.2 rfl
+    (h (.integer 1) false 0 (some t) g g .done {} none {} (.near {}) [] ⟨"", none⟩).2.2.2.2 rfl
       (fun g' same => by
         cases same; rfl)
   have := (exact.2.1 0 [span]).mpr ⟨by simp [g], by simp [Table.Grid.base, t, g, span]⟩
@@ -582,15 +651,17 @@ theorem table_follows_rejects_keepsRows (s : State) :
 left, at a ready connection that asked for a table. -/
 theorem table_follows_rejects_gridless (s : State) (version : String)
     (ready : s.phase = .ready version) (id : Id) (readOnly : Bool) (host : Option String)
-    (tabling : s.watching id = some (.tabling readOnly host)) :
+    (dec : Session.Wire.Decoder) (tabling : s.watching id = some (.tabling readOnly host dec)) :
     ¬TableFollows State.watching (Table.gridless step) result Api.answer Os.Answer.code
-        Table.changes s := by
+        Table.changes Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s := by
   intro h
   let g : Table.Grid := { rows := 1, cols := 1, lines := [[]], cursor := ⟨0, 0, true⟩, title := "" }
-  have answered := ((h id readOnly 0 none g g .done {} host none).1 tabling).2.2.1
+  have answered :=
+    ((h id readOnly 0 none g g .done {} host dec (.near {}) [] ⟨"", none⟩).2.1 tabling).2.2.2.2.1
   have quiet :=
-    ((table_follows_spec s version ready id readOnly 0 none g g .done {} host none).1
-        tabling).2.2.2.2.1
+    ((table_follows_spec s version ready id readOnly 0 none g g .done {} host dec (.near {}) []
+            ⟨"", none⟩).2.1
+        tabling).2.2.2.2.2.2.1
   simp only [Table.gridless] at answered
   rw [quiet] at answered
   simp at answered
@@ -601,22 +672,22 @@ theorem table_follows_rejects_gridless (s : State) (version : String)
 a look (`State.look`), by which the writer finds it due (`State.dueOf`) without reading its
 grids. -/
 def LooksMarked (s : State) : Prop :=
-  ∀ id readOnly version told latest far,
-    s.watching id = some (.table readOnly version told latest far) →
+  ∀ id readOnly version told latest dec link,
+    s.watching id = some (.table readOnly version told latest dec link) →
       told ≠ some latest → id ∈ s.looked
 
 /-- Tables kept keep the marks every table needs. -/
 theorem LooksMarked.kept {s s' : State} (marked : LooksMarked s) (kept : Tables s s') :
-    LooksMarked s' := fun id r v t l g held differs => by
-  obtain ⟨⟨was, before⟩, keeps⟩ := kept.2.2 id r v t l g held
-  exact keeps (marked id r v t l was before differs)
+    LooksMarked s' := fun id r v t l d g held differs => by
+  obtain ⟨⟨d', was, before⟩, keeps⟩ := kept.2.2 id r v t l d g held
+  exact keeps (marked id r v t l d' was before differs)
 
 /-- A watch set to what is no table, or to a table whose latest grid its subscriber holds, keeps the
 marks every table needs. -/
 theorem LooksMarked.set {s : State} {key : Id} {w : Watch Session.Wire.Decoder}
-    (marked : LooksMarked s) (synced : ∀ r v t l g, w = .table r v t l g → t = some l) :
+    (marked : LooksMarked s) (synced : ∀ r v t l d g, w = .table r v t l d g → t = some l) :
     LooksMarked (s.setWatch key w) := by
-  intro id r v t l g held differs
+  intro id r v t l d g held differs
   rw [setWatch_watching] at held
   split at held
   · cases h : s.watching id with
@@ -625,34 +696,34 @@ theorem LooksMarked.set {s : State} {key : Id} {w : Watch Session.Wire.Decoder}
       cases held
     | some w' =>
       rw [h] at held
-      exact absurd (synced r v t l g (Option.some.inj held)) differs
-  · exact marked id r v t l g held differs
+      exact absurd (synced r v t l d g (Option.some.inj held)) differs
+  · exact marked id r v t l d g held differs
 
 /-- A watch set and marked keeps the marks every table needs. -/
 theorem LooksMarked.look {s : State} {key : Id} {w : Watch Session.Wire.Decoder}
     (marked : LooksMarked s) : LooksMarked ((s.setWatch key w).look key) := by
-  intro id r v t l g held differs
+  intro id r v t l d g held differs
   rw [look_watching, setWatch_watching] at held
   change id ∈ s.looked.insert key
   rw [List.mem_insert_iff]
   split at held
   · rename_i same
     exact .inl same
-  · exact .inr (marked id r v t l g held differs)
+  · exact .inr (marked id r v t l d g held differs)
 
 /-- A mark dropped, of a watch that is no table whose latest grid its subscriber does not hold,
 keeps the marks every table needs. -/
 theorem LooksMarked.unlook {s : State} {key : Id} (marked : LooksMarked s)
-    (synced : ∀ r v t l g, s.watching key = some (.table r v t l g) → t = some l) :
+    (synced : ∀ r v t l d g, s.watching key = some (.table r v t l d g) → t = some l) :
     LooksMarked (s.unlook key) := by
-  intro id r v t l g held differs
+  intro id r v t l d g held differs
   rw [unlook_watching] at held
   change id ∈ s.looked.filter (· != key)
   rw [List.mem_filter]
-  refine ⟨marked id r v t l g held differs, ?_⟩
+  refine ⟨marked id r v t l d g held differs, ?_⟩
   have other : id ≠ key := by
     rintro rfl
-    exact differs (synced r v t l g held)
+    exact differs (synced r v t l d g held)
   simpa using other
 
 /-- A watch dropped, with its mark, keeps the marks every table needs. -/
@@ -666,7 +737,7 @@ theorem LooksMarked.watched {s : State} (marked : LooksMarked s) (id : Id) (scre
   split
   all_goals
     first
-    | exact marked.set fun _ _ _ _ _ h => by cases h
+    | exact marked.set fun _ _ _ _ _ _ h => by cases h
     | exact marked
 
 /-- A table's look marks it. -/
@@ -684,21 +755,21 @@ theorem LooksMarked.flushed {s : State} (marked : LooksMarked s) (id : Id) :
     LooksMarked (Serve.flushed s id).1 := by
   unfold Serve.flushed
   split
-  · exact marked.set fun _ _ _ _ _ h => by cases h
-  · exact marked.set fun _ _ _ _ _ h => by cases h
-  · exact marked.set fun _ _ _ _ _ h => by cases h
+  · exact marked.set fun _ _ _ _ _ _ h => by cases h
+  · exact marked.set fun _ _ _ _ _ _ h => by cases h
+  · exact marked.set fun _ _ _ _ _ _ h => by cases h
   · rename_i held
     split
     · rename_i same
       exact
-        marked.unlook fun r v t l g h => by
+        marked.unlook fun r v t l d g h => by
           rw [held] at h
           cases h
           simpa [Table.Grid.held_eq] using same
     · refine
-        (marked.set fun _ _ _ _ _ h => by
+        (marked.set fun _ _ _ _ _ _ h => by
               cases h; rfl).unlook
-          fun r v t l g h => ?_
+          fun r v t l d g h => ?_
       rw [setWatch_watching, ite_eq_left rfl, held] at h
       cases Option.some.inj h
       rfl
@@ -716,23 +787,28 @@ theorem LooksMarked.unwatched {s : State} (marked : LooksMarked s) (id : Id) (fo
 
 /-- A read of an attach's connection keeps the marks every table needs. -/
 theorem LooksMarked.streamed {s : State} (marked : LooksMarked s) (id : Id) (readOnly : Bool)
-    (far : Option Far) (dec : Session.Wire.Decoder) (pending bytes : List UInt8) :
-    LooksMarked (Serve.streamed s id readOnly far dec pending bytes).1 := by
+    (link : Link) (dec : Session.Wire.Decoder) (pending bytes : List UInt8) :
+    LooksMarked (Serve.streamed s id readOnly link dec pending bytes).1 := by
   simp only [Serve.streamed]
   split
   · exact marked.drop
   · split
     · exact marked.drop
-    · exact marked.set fun _ _ _ _ _ h => by cases h
+    · exact marked.set fun _ _ _ _ _ _ h => by cases h
 
-/-- A read of an attach's connection, as a connection takes it, keeps the marks every table
-needs. -/
+/-- A read of an attach's or a table's connection, as a connection takes it, keeps the marks every
+table needs. -/
 theorem LooksMarked.readAttach {s : State} (marked : LooksMarked s) (id : Id) (bytes : List UInt8) :
     LooksMarked (Serve.readAttach s id bytes).1 := by
   unfold Serve.readAttach
   split
   · exact marked.streamed _ _ _ _ _ _
   · exact marked.streamed _ _ _ _ _ _
+  · exact marked.set fun _ _ _ _ _ _ h => by cases h
+  · rename_i held
+    split
+    · exact marked.kept (Tables.retable held)
+    · exact marked.kept (Tables.retable held)
   · exact marked
 
 /-- A conversation's parting marks the table it gives a look. -/
@@ -742,10 +818,10 @@ theorem LooksMarked.parted {s : State} (marked : LooksMarked s) (id : Id)
   split
   · split
     · exact marked.look
-    · exact marked.set fun _ _ _ _ _ h => by cases h
+    · exact marked.set fun _ _ _ _ _ _ h => by cases h
   · exact marked.look
-  · exact marked.set fun _ _ _ _ _ h => by cases h
-  · exact marked.set fun _ _ _ _ _ h => by cases h
+  · exact marked.set fun _ _ _ _ _ _ h => by cases h
+  · exact marked.set fun _ _ _ _ _ _ h => by cases h
   · exact marked
 
 /-- A host's answer keeps the marks every table needs. -/
@@ -755,7 +831,7 @@ theorem LooksMarked.replied {s : State} (marked : LooksMarked s) (id : Id)
   split
   · rename_i w _ held
     split
-    · exact marked.kept (Tables.withFar _ held)
+    · exact marked.kept (Tables.withLink _ held)
     · exact marked
   · exact marked
 
@@ -792,7 +868,7 @@ writer's flush that sends the table its latest grid drops the mark. -/
 theorem looks_marked : Reached State.init step LooksMarked := by
   intro evs
   suffices kept : ∀ s, LooksMarked s → LooksMarked (evs.foldl (fun s ev => (step s ev).1) s) from
-    kept State.init fun _ _ _ _ _ _ held => by cases held
+    kept State.init fun _ _ _ _ _ _ _ held => by cases held
   induction evs with
   | nil => exact fun _ marked => marked
   | cons ev rest ih => exact fun s marked => ih _ (marked.step ev)
@@ -802,14 +878,16 @@ reaches: one whose latest grid is not the one its subscriber holds, which it fin
 without reading the grids. -/
 theorem watchDue_table (evs : List Event) (version : String)
     (ready : (reach State.init step evs).phase = .ready version) {id : Id} {readOnly : Bool}
-    {sent : Nat} {told : Option Table.Grid} {latest : Table.Grid} {far : Option Far}
-    (held : (reach State.init step evs).watching id = some (.table readOnly sent told latest far))
+    {sent : Nat} {told : Option Table.Grid} {latest : Table.Grid} {dec : Session.Wire.Decoder}
+    {link : Link}
+    (held :
+      (reach State.init step evs).watching id = some (.table readOnly sent told latest dec link))
     (differs : told ≠ some latest) : (reach State.init step evs).watchDue.isSome := by
-  have marked := looks_marked evs id readOnly sent told latest far held differs
+  have marked := looks_marked evs id readOnly sent told latest dec link held differs
   obtain ⟨before, after, split, -⟩ := List.lookup_eq_some_iff.mp held
   unfold State.watchDue
   rw [ready, Option.isSome_map, List.find?_isSome]
-  refine ⟨(id, .table readOnly sent told latest far), ?_, ?_⟩
+  refine ⟨(id, .table readOnly sent told latest dec link), ?_, ?_⟩
   · rw [split]
     simp
   · simpa [State.dueOf] using marked
@@ -909,8 +987,8 @@ theorem LooksHeld.unwatched {s : State} (held : LooksHeld s) (id : Id) (found : 
 
 /-- A read of an attach's connection keeps every mark of a watch held. -/
 theorem LooksHeld.streamed {s : State} (held : LooksHeld s) (id : Id) (readOnly : Bool)
-    (far : Option Far) (dec : Session.Wire.Decoder) (pending bytes : List UInt8) :
-    LooksHeld (Serve.streamed s id readOnly far dec pending bytes).1 := by
+    (link : Link) (dec : Session.Wire.Decoder) (pending bytes : List UInt8) :
+    LooksHeld (Serve.streamed s id readOnly link dec pending bytes).1 := by
   simp only [Serve.streamed]
   split
   · exact held.drop
@@ -918,13 +996,16 @@ theorem LooksHeld.streamed {s : State} (held : LooksHeld s) (id : Id) (readOnly 
     · exact held.drop
     · exact held.set
 
-/-- A read of an attach's connection, as a connection takes it, keeps every mark of a watch held. -/
+/-- A read of an attach's or a table's connection, as a connection takes it, keeps every mark of a
+watch held. -/
 theorem LooksHeld.readAttach {s : State} (held : LooksHeld s) (id : Id) (bytes : List UInt8) :
     LooksHeld (Serve.readAttach s id bytes).1 := by
   unfold Serve.readAttach
   split
   · exact held.streamed _ _ _ _ _ _
   · exact held.streamed _ _ _ _ _ _
+  · exact held.set
+  · split <;> exact held.set
   · exact held
 
 /-- A conversation's parting marks only a watch the connection holds. -/
@@ -1006,7 +1087,8 @@ theorem looks_bounded (evs : List Event) :
 nothing else**: it sends nothing and leaves every watch as it was. -/
 theorem flush_synced (s : State) (version : String) (ready : s.phase = .ready version) (id : Id)
     {readOnly : Bool} {sent : Nat} {told : Option Table.Grid} {latest : Table.Grid}
-    {far : Option Far} (held : s.watching id = some (.table readOnly sent told latest far))
+    {dec : Session.Wire.Decoder} {link : Link}
+    (held : s.watching id = some (.table readOnly sent told latest dec link))
     (same : told = some latest) :
     step s (.flush id) = (s.unlook id, []) ∧
       ∀ key, (s.unlook id).watching key = s.watching key := by
@@ -1127,31 +1209,33 @@ theorem Table.look_exact (vs : List Terminal.Vt.Vt) (v : Terminal.Vt.Vt) :
 
 /-! ## A control's answer means what happened -/
 
-/-- **A conversation's control of an attach or a table that converses writable with no bridge to a
-host**, keys or a size its messages carry: handed to the connection and answered `done`. -/
+/-- **A conversation's control of an attach or a table that converses writable with its session's
+daemon on this host**: taken as `fence` takes it. -/
 theorem converse_local (s : State) (ctx : Option (Option Id)) (key : Id)
-    (messages : List Session.Wire.Msg)
-    (writable : (s.watching key).bind Watch.converses = some false)
-    (near : (s.watching key).bind Watch.far? = none) :
-    converse s ctx key false (.ok messages) =
-      (s, [.relay key messages], .now (.ok (.done, {}))) := by
+    (messages : List Session.Wire.Msg) (w : Watch Session.Wire.Decoder) (near : Near)
+    (held : s.watching key = some w) (writable : w.converses = some false)
+    (local_ : w.near? = some near) :
+    converse s ctx key false (.ok messages) = fence s ctx key w near messages := by
   unfold converse
-  cases h : s.watching key with
-  | none => simp [h] at writable
-  | some w =>
-    rw [h] at writable near
-    cases w with
-    | stream readOnly _ _
-      far =>
-      simp only [Option.bind, Watch.converses, Watch.far?, Option.some.injEq] at writable near
-      subst writable near
+  rw [held]
+  cases w with
+  | stream readOnly _ _ link =>
+    cases link with
+    | near
+      pending =>
+      simp only [Watch.converses, Watch.near?, Option.some.injEq] at writable local_
+      subst writable local_
       rfl
-    | table readOnly _ _ _
-      far =>
-      simp only [Option.bind, Watch.converses, Watch.far?, Option.some.injEq] at writable near
-      subst writable near
+    | far _ => simp [Watch.near?] at local_
+  | table readOnly _ _ _ _ link =>
+    cases link with
+    | near
+      pending =>
+      simp only [Watch.converses, Watch.near?, Option.some.injEq] at writable local_
+      subst writable local_
       rfl
-    | _ => simp [Watch.converses] at writable
+    | far _ => simp [Watch.near?] at local_
+  | _ => simp [Watch.converses] at writable
 
 /-- **A conversation's control of an attach or a table that converses writable over a bridge to a
 host**: forwarded as `forward` forwards it. -/
@@ -1163,16 +1247,20 @@ theorem converse_far (s : State) (ctx : Option (Option Id)) (key : Id)
   unfold converse
   rw [held]
   cases w with
-  | stream readOnly _ _
-    g =>
-    simp only [Watch.converses, Watch.far?, Option.some.injEq] at writable bridged
-    subst writable bridged
-    rfl
-  | table readOnly _ _ _
-    g =>
-    simp only [Watch.converses, Watch.far?, Option.some.injEq] at writable bridged
-    subst writable bridged
-    rfl
+  | stream readOnly _ _ link =>
+    cases link with
+    | near _ => simp [Watch.far?] at bridged
+    | far bridge =>
+      simp only [Watch.converses, Watch.far?, Option.some.injEq] at writable bridged
+      subst writable bridged
+      rfl
+  | table readOnly _ _ _ _ link =>
+    cases link with
+    | near _ => simp [Watch.far?] at bridged
+    | far bridge =>
+      simp only [Watch.converses, Watch.far?, Option.some.injEq] at writable bridged
+      subst writable bridged
+      rfl
   | _ => simp [Watch.converses] at writable
 
 /-- **A conversation's control of an attach or a table that converses read-only**: refused, handing
@@ -1192,7 +1280,7 @@ theorem converse_readOnly (s : State) (ctx : Option (Option Id)) (key : Id)
       simp only [Option.bind, Watch.converses, Option.some.injEq] at readsOnly
       subst readsOnly
       rfl
-    | table readOnly _ _ _
+    | table readOnly _ _ _ _
       _ =>
       simp only [Option.bind, Watch.converses, Option.some.injEq] at readsOnly
       subst readsOnly
@@ -1211,7 +1299,7 @@ theorem converse_unconversed (s : State) (ctx : Option (Option Id)) (key : Id)
     rw [h] at unconversed
     cases w with
     | stream _ _ _ _ => simp [Watch.converses] at unconversed
-    | table _ _ _ _ _ => simp [Watch.converses] at unconversed
+    | table _ _ _ _ _ _ => simp [Watch.converses] at unconversed
     | _ => rfl
 
 /-- A ready connection's line that holds one request alone, of a call `Method.reader` reads and that
@@ -1375,6 +1463,38 @@ theorem step_sizing_streams (s : State) (version : String) (ready : s.phase = .r
     (by
       rw [handleCall_resize _ _ s version ready]; exact conversed)
 
+/-- **A control of this host's session, as a line's request alone**, whose step answers it as
+`fence` answers it and otherwise writes what `fence` writes, does what `Fenced` says. -/
+theorem fence_fences (s : State) (n key : Id) (w : Watch Session.Wire.Decoder) (near : Near)
+    (messages : List Session.Wire.Msg) (after : State × List Effect)
+    (held : s.watching key = some w)
+    (answered :
+      ∀ (s' : State) (effects : List Effect)
+        (answer : Except ExactJSON.RPC.Error (Api.Found × Shows)),
+        fence s (some (some n)) key w near messages = (s', effects, .now answer) →
+          after =
+            (s',
+              effects ++
+                [.respond (ExactJSON.RPC.response n (answer.map fun fs => result fs.1 fs.2))]))
+    (streamed :
+      ∀ (s' : State) (effects : List Effect),
+        fence s (some (some n)) key w near messages = (s', effects, .stream) →
+          after = (s', effects)) :
+    Fenced State.watching result key n w near messages after := by
+  refine ⟨fun empty => ?_, fun nonempty room => ?_, fun nonempty full => ?_⟩
+  · rw [answered s [] (.ok (.done, {})) (by simp [fence, empty])]
+    rfl
+  · rw [streamed (s.setWatch key (w.withLink (.near (near.took n))))
+        [.relay key (some n) (messages ++ near.fence)]
+        (by simp only [fence, nonempty, room, ↓reduceIte])]
+    refine ⟨rfl, ?_⟩
+    show (s.setWatch key _).watching key = _
+    rw [setWatch_watching, ite_eq_left rfl, held]
+    rfl
+  · rw [answered s [] (.error nearFull)
+        (by simp only [fence, nonempty, Nat.not_lt.mpr full, ↓reduceIte])]
+    rfl
+
 /-- **A control forwarded over a bridge, as a line's request alone**, whose step answers it as
 `forward` answers it and otherwise writes what `forward` writes, does what `Forwards` says. -/
 theorem forward_forwards (s : State) (n key : Id) (w : Watch Session.Wire.Decoder) (far : Far)
@@ -1393,40 +1513,50 @@ theorem forward_forwards (s : State) (n key : Id) (w : Watch Session.Wire.Decode
         forward s (some (some n)) key w far messages = (s', effects, .stream) →
           after = (s', effects)) :
     Forwards State.watching result key n w far messages after := by
-  refine ⟨fun room => ⟨fun empty => ?_, fun nonempty => ?_⟩, fun full => ?_⟩
-  · rw [answered s [.relay key []] (.ok (.done, {})) (by simp [forward, room, empty])]
+  refine ⟨fun empty => ?_, fun nonempty room => ?_, fun nonempty full => ?_⟩
+  · rw [answered s [] (.ok (.done, {})) (by simp [forward, empty])]
     rfl
   · rw [streamed
         (s.setWatch key
-          (w.withFar
-            { far with awaiting := far.awaiting ++ [{ asker := n, owed := messages.length }] }))
-        [.forward key (some n) messages] (by simp only [forward, room, nonempty, ↓reduceIte])]
+          (w.withLink
+            (.far
+              { far with awaiting := far.awaiting ++ [{ asker := n, owed := messages.length }] })))
+        [.forward key (some n) messages] (by simp only [forward, nonempty, room, ↓reduceIte])]
     refine ⟨rfl, ?_⟩
     show (s.setWatch key _).watching key = _
     rw [setWatch_watching, ite_eq_left rfl, held]
     rfl
-  · rw [answered s [] (.error (farFull far.host)) (by simp [forward, Nat.not_lt.mpr full])]
+  · rw [answered s [] (.error (farFull far.host))
+        (by simp [forward, nonempty, Nat.not_le.mpr full])]
     rfl
 
 /-- An attach or a table that converses converses read-only once its connection parted, and the
-parting answers every control its bridge awaits that its host gave no answer, its bridge awaiting
-nothing more. -/
+parting answers every control its link awaits that its daemon did not confirm or its host gave no
+answer, its link awaiting nothing more. -/
 theorem parted_converses (s : State) (version : String) (ready : s.phase = .ready version)
-    (key : Id) (w : Watch Session.Wire.Decoder) (held : s.watching key = some w)
-    (converses : w.converses ≠ none) :
-    (step s (.parted key none)).2 = Far.settle w.far? ∧
+    (key : Id) (w : Watch Session.Wire.Decoder) (link : Link) (held : s.watching key = some w)
+    (linked : w.link? = some link) :
+    (step s (.parted key none)).2 = link.settle ∧
       ((step s (.parted key none)).1.watching key).bind Watch.converses = some true ∧
-      ((step s (.parted key none)).1.watching key).bind Watch.far? = Far.drained w.far? := by
+      ((step s (.parted key none)).1.watching key).bind Watch.link? = some link.drained := by
   show
     (parted s key none).2 = _ ∧
       ((parted s key none).1.watching key).bind Watch.converses = _ ∧
-      ((parted s key none).1.watching key).bind Watch.far? = _
+      ((parted s key none).1.watching key).bind Watch.link? = _
   unfold parted
   rw [ready, held]
   cases w with
-  | stream readOnly dec pending far => simp [setWatch_watching, held, Watch.converses, Watch.far?]
-  | table readOnly v t l far => simp [setWatch_watching, held, Watch.converses, Watch.far?]
-  | _ => simp [Watch.converses] at converses
+  | stream readOnly dec pending
+    l =>
+    simp only [Watch.link?, Option.some.injEq] at linked
+    subst linked
+    simp [setWatch_watching, held, Watch.converses, Watch.link?]
+  | table readOnly v t l dec
+    g =>
+    simp only [Watch.link?, Option.some.injEq] at linked
+    subst linked
+    simp [setWatch_watching, held, Watch.converses, Watch.link?]
+  | _ => simp [Watch.link?] at linked
 
 /-- **A host's answer of a watch with a bridge** is taken as `Far.hear` takes it. -/
 theorem replied_far (s : State) (version : String) (ready : s.phase = .ready version) (key : Id)
@@ -1434,7 +1564,7 @@ theorem replied_far (s : State) (version : String) (ready : s.phase = .ready ver
     (held : s.watching key = some w) (bridged : w.far? = some far) :
     (step s (.replied key answer)).2 = (Far.hear (result .done {}) far answer).2 ∧
       (step s (.replied key answer)).1.watching key =
-        some (w.withFar (Far.hear (result .done {}) far answer).1) := by
+        some (w.withLink (.far (Far.hear (result .done {}) far answer).1)) := by
   show (replied s key answer).2 = _ ∧ (replied s key answer).1.watching key = _
   unfold replied
   simp only [ready, held, bridged, setWatch_watching, ↓reduceIte, Option.map_some, and_self]
@@ -1459,30 +1589,8 @@ theorem performs_host (s : State) (ctx : Option (Option Id)) (limit : Nat) (meth
     (watched : method = "session/attach" ∨ method = "session/table")
     (opened : (performs s ctx limit method req bytes host).1.watching n = some w) :
     w.host? = host := by
-  unfold performs at opened
-  split at opened
-  · split at opened
-    · split at opened
-      · rcases watched with rfl | rfl <;> simp at *
-      · split at opened
-        · change (s.watches ++ _).lookup n = some w at opened
-          rw [lookup_append_one] at opened
-          change (s.watching n).or _ = some w at opened
-          rw [fresh] at opened
-          split at opened
-          · cases opened
-            rcases watched with rfl | rfl <;> rfl
-          · cases opened
-        · rw [fresh] at opened
-          cases opened
-    · rw [fresh] at opened
-      cases opened
-  · split at opened
-    · change s.watching n = some w at opened
-      rw [fresh] at opened
-      cases opened
-    · rw [fresh] at opened
-      cases opened
+  rw [performs_asking s ctx limit method req bytes host n w fresh opened]
+  rcases watched with rfl | rfl <;> rfl
 
 /-- **`session/table` opens a table of the session its target names**, on the host after its first
 `@` or on this one. -/
@@ -1545,22 +1653,30 @@ theorem controls_reach_spec (s : State) (version : String) (ready : s.phase = .r
   intro key n data bytes cols rows answer tabling attaching
   refine
     ⟨fun decoded =>
-      ⟨fun writable near => ?_, fun w far held writable bridged => ?_, fun readsOnly => ?_,
-        fun unconversed => ?_⟩,
+      ⟨fun w near held writable local_ => ?_, fun w far held writable bridged => ?_,
+        fun readsOnly => ?_, fun unconversed => ?_⟩,
       fun sizable =>
-      ⟨fun writable near => ?_, fun w far held writable bridged => ?_, fun readsOnly => ?_,
-        fun unconversed => ?_⟩,
+      ⟨fun w near held writable local_ => ?_, fun w far held writable bridged => ?_,
+        fun readsOnly => ?_, fun unconversed => ?_⟩,
       fun unsizable => ?_, parted_converses s version ready key, fun w far held bridged =>
       replied_far s version ready key answer w far held bridged, replied_near s key answer,
       fun w fresh opened => table_host s version ready n tabling w fresh opened,
       fun w fresh opened => attach_host s version ready n attaching w fresh opened⟩
   · obtain ⟨chunks, frames, flat, -⟩ := Session.Wire.inputFrames_exact bytes
-    refine ⟨chunks, ?_, flat⟩
-    rw [step_typing s version ready n key data s [.relay key (Session.Wire.inputFrames bytes)]
-        (.ok (.done, {}))
-        (by rw [keyFrames_decoded decoded, converse_local s _ key _ writable near]),
-      frames]
-    rfl
+    refine ⟨chunks, flat, ?_⟩
+    rw [← frames]
+    refine
+      fence_fences s n key w near _ _ held
+        (fun s' effects answer fenced =>
+          step_typing s version ready n key data s' effects answer
+            (by
+              rw [keyFrames_decoded decoded, converse_local s _ key _ w near held writable local_]
+              exact fenced))
+        fun s' effects fenced =>
+        step_typing_streams s version ready n key data s' effects
+          (by
+            rw [keyFrames_decoded decoded, converse_local s _ key _ w near held writable local_]
+            exact fenced)
   · obtain ⟨chunks, frames, flat, -⟩ := Session.Wire.inputFrames_exact bytes
     refine ⟨chunks, flat, ?_⟩
     rw [← frames]
@@ -1582,10 +1698,18 @@ theorem controls_reach_spec (s : State) (version : String) (ready : s.phase = .r
   · rw [step_typing s version ready n key data s [] (.error noSuchSubscription)
         (by rw [keyFrames_decoded decoded, converse_unconversed s _ key _ unconversed])]
     rfl
-  · rw [step_sizing s version ready n key cols rows s
-        [.relay key [.resize cols.toUInt32 rows.toUInt32]] (.ok (.done, {}))
-        (by rw [sizeFrames_sizable sizable, converse_local s _ key _ writable near])]
-    rfl
+  · exact
+      fence_fences s n key w near _ _ held
+        (fun s' effects answer fenced =>
+          step_sizing s version ready n key cols rows s' effects answer
+            (by
+              rw [sizeFrames_sizable sizable, converse_local s _ key _ w near held writable local_]
+              exact fenced))
+        fun s' effects fenced =>
+        step_sizing_streams s version ready n key cols rows s' effects
+          (by
+            rw [sizeFrames_sizable sizable, converse_local s _ key _ w near held writable local_]
+            exact fenced)
   · exact
       forward_forwards s n key w far _ _ held
         (fun s' effects answer forwarded =>
@@ -1610,22 +1734,25 @@ theorem controls_reach_spec (s : State) (version : String) (ready : s.phase = .r
           rw [sizeFrames_unsizable unsizable]; rfl)]
     rfl
 
-/-- A step that hands no connection anything answers a writable attach's or table's keys `done`
-though they never reach its session, at any state that holds one with no bridge to a host. -/
-theorem controls_reach_rejects_unrelayed (s : State) (key : Id)
-    (writable : (s.watching key).bind Watch.converses = some false)
-    (near : (s.watching key).bind Watch.far? = none) :
-    ¬ControlsReach State.watching (unrelayed step) result s := by
+/-- A step that hands no connection anything answers a writable attach's or table's size only once
+its daemon confirmed what it never received, at any state that holds one of this host's session
+whose daemon has nothing to confirm. -/
+theorem controls_reach_rejects_unrelayed (s : State) (key : Id) (w : Watch Session.Wire.Decoder)
+    (held : s.watching key = some w) (writable : w.converses = some false)
+    (local_ : w.near? = some {}) : ¬ControlsReach State.watching (unrelayed step) result s := by
   intro h
-  obtain ⟨chunks, effects, -⟩ :=
-    ((h key (.integer 3) "" [] 1 1 (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).1
-          (by simp [Base64.decode])).1
-      writable near
+  have fenced :=
+    ((h key (.integer 3) "" [] 1 1 (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.1
+          (by
+            unfold Sizable; decide)).1
+      w {} held writable local_
+  have sent := (fenced.2.1 (List.cons_ne_nil _ _) (by decide)).1
   have handed :
-    Effect.relay key (chunks.map Session.Wire.Msg.input) ∈
-      (unrelayed step s (typing (.integer 3) key "")).2 := by
-    rw [effects]
-    exact List.mem_cons_self
+    Effect.relay key (some (.integer 3))
+        ([.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32] ++ Near.fence {}) ∈
+      (unrelayed step s (sizing (.integer 3) key 1 1)).2 := by
+    rw [sent]
+    exact List.mem_singleton_self _
   simp [unrelayed, List.mem_filter] at handed
 
 /-- A step that hands a read-only attach's or table's keys to its connection types into its
@@ -1644,19 +1771,20 @@ theorem controls_reach_rejects_typesAlways (s : State)
     Base64.decode] at refused
 
 /-- A step that answers a control forwarded to a host `done` at once, before the host answers it,
-as `hasty` does, at any state that holds a writable attach or table over a bridge that awaits fewer
-than `awaitCap` controls: its size is answered and never forwarded. -/
+as `hasty` does, at any state that holds a writable attach or table over a bridge that awaits
+requests short of `awaitCap`: its size is answered and never forwarded. -/
 theorem controls_reach_rejects_hasty (r : Api.Found → Shows → Value) (s : State) (key : Id)
     (w : Watch Session.Wire.Decoder) (far : Far) (held : s.watching key = some w)
     (writable : w.converses = some false) (bridged : w.far? = some far)
-    (room : far.awaiting.length < awaitCap) : ¬ControlsReach State.watching (hasty r step) r s := by
+    (room : (far.awaiting.map (·.owed)).sum + 1 ≤ awaitCap) :
+    ¬ControlsReach State.watching (hasty r step) r s := by
   intro h
   have forwards :=
     ((h key (.integer 3) "" [] 1 1 (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.1
           (by
             unfold Sizable; decide)).2.1
       w far held writable bridged
-  have sent := ((forwards.1 room).2 (List.cons_ne_nil _ _)).1
+  have sent := (forwards.2.1 (List.cons_ne_nil _ _) room).1
   have within :
     Effect.forward key (some (.integer 3)) [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32] ∈
       (hasty r step s (sizing (.integer 3) key 1 1)).2 := by
@@ -1665,6 +1793,33 @@ theorem controls_reach_rejects_hasty (r : Api.Found → Shows → Value) (s : St
   simp only [hasty, List.mem_flatMap] at within
   obtain ⟨e, -, inner⟩ := within
   cases e <;> simp at inner
+
+/-- A step that answers a control of this host's session `done` as it hands its connection the
+control's messages, as `written` does, at any state that holds a writable attach or table of this
+host's session whose daemon has nothing to confirm: its size is answered before its daemon
+confirmed it. -/
+theorem controls_reach_rejects_written (r : Api.Found → Shows → Value) (s : State) (key : Id)
+    (w : Watch Session.Wire.Decoder) (held : s.watching key = some w)
+    (writable : w.converses = some false) (local_ : w.near? = some {}) :
+    ¬ControlsReach State.watching (written r step) r s := by
+  intro h
+  have fenced :=
+    ((h key (.integer 3) "" [] 1 1 (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).2.1
+          (by
+            unfold Sizable; decide)).1
+      w {} held writable local_
+  have sent := (fenced.2.1 (List.cons_ne_nil _ _) (by decide)).1
+  have within :
+    Effect.relay key (some (.integer 3))
+        ([.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32] ++ Near.fence {}) ∈
+      (written r step s (sizing (.integer 3) key 1 1)).2 := by
+    rw [sent]
+    exact List.mem_singleton_self _
+  simp only [written, List.mem_flatMap] at within
+  obtain ⟨e, -, inner⟩ := within
+  cases e with
+  | relay k asker ms => cases asker <;> simp at inner
+  | _ => simp at inner
 
 /-- A step that takes every answer of a host for `done`, as `agreeable` does, at any state that
 holds an attach or a table whose bridge awaits one control that became one request: an error the
@@ -1683,55 +1838,50 @@ theorem controls_reach_rejects_agreeable (r : Api.Found → Shows → Value) (s 
   have same := done.symm.trans failed
   simp [Far.hear, one, Far.fault, Far.answer] at same
 
-/-! ## Bridges within the cap -/
+/-! ## Links within the cap -/
 
-/-- A bridge just opened, when there is one, awaits nothing. -/
-theorem fresh_empty (host : Option String) (far : Far) (opened : host.map Far.fresh = some far) :
-    far.awaiting = [] := by
-  cases host with
-  | none => cases opened
-  | some host =>
-    cases opened
-    rfl
+/-- The bridge of an attach or a table open on a host's session is its link. -/
+theorem Watch.far_link {w : Watch Session.Wire.Decoder} {far : Far} (bridged : w.far? = some far) :
+    w.link? = some (.far far) := by
+  cases w with
+  | stream _ _ _ link =>
+    cases link with
+    | near _ => cases bridged
+    | far bridge =>
+      cases bridged
+      rfl
+  | table _ _ _ _ _ link =>
+    cases link with
+    | near _ => cases bridged
+    | far bridge =>
+      cases bridged
+      rfl
+  | _ => cases bridged
 
-/-- A bridge that awaits nothing more, when there is one, awaits nothing. -/
-theorem drained_empty (bridge : Option Far) (far : Far) (drained : Far.drained bridge = some far) :
-    far.awaiting = [] := by
-  cases bridge with
-  | none => cases drained
-  | some bridge =>
-    cases drained
-    rfl
-
-/-- A host's answer leaves its bridge awaiting no more controls than it did. -/
-theorem hear_length (done : Value) (far : Far) (answer : Except ExactJSON.RPC.Error Value) :
-    (Far.hear done far answer).1.awaiting.length ≤ far.awaiting.length := by
-  unfold Far.hear
-  split
-  · exact Nat.le_refl _
-  · rename_i same
-    split <;> simp [same]
-
-/-- A read of an attach's connection keeps a connection's bridges within the cap, its own within
-it. -/
-theorem Awaits.streamed {s : State} (awaits : Awaits s) (id : Id) (readOnly : Bool)
-    (far : Option Far) (within : ∀ f, far = some f → f.awaiting.length ≤ awaitCap)
-    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) :
-    Awaits (Serve.streamed s id readOnly far dec pending bytes).1 := by
+/-- A read of an attach's connection keeps every link of a connection within the cap, and a
+read-only one awaiting nothing, its own included. -/
+theorem Awaits.streamed {s : State} (awaits : Awaits s) (id : Id) (readOnly : Bool) (link : Link)
+    (bound : link.Within) (quiet : readOnly = true → link.settle = []) (dec : Session.Wire.Decoder)
+    (pending bytes : List UInt8) :
+    Awaits (Serve.streamed s id readOnly link dec pending bytes).1 := by
   simp only [Serve.streamed]
   split
   · exact Awaits.drop rfl id awaits
   · split
     · exact Awaits.drop rfl id awaits
-    · exact Awaits.set within awaits
+    · exact
+        Awaits.set
+          (Watch.Within.stream (Link.heard_within _ _ _ bound) fun readsOnly =>
+            Link.heard_idle _ _ _ (quiet readsOnly))
+          awaits
 
-/-- **Every event keeps a connection's bridges within the cap.** -/
+/-- **Every event keeps every link of a connection within the cap, and a read-only one awaiting
+nothing.** -/
 theorem Awaits.step {s : State} (awaits : Awaits s) (ev : Event) : Awaits (Serve.step s ev).1 := by
-  have opened :
-    ∀ host : Option String, ∀ f, host.map Far.fresh = some f → f.awaiting.length ≤ awaitCap :=
-    fun host f h => by
-    rw [fresh_empty host f h]
-    exact Nat.zero_le _
+  have fresh : ∀ host : Option String, (Link.fresh host).Within := fun host =>
+    Link.Within.idle (Link.fresh_settle host)
+  have drained : ∀ link : Link, link.drained.Within := fun link =>
+    Link.Within.idle (Link.drained_settle link)
   cases ev with
   | received read => exact received_awaits s read awaits
   | answered asker found shows =>
@@ -1754,28 +1904,30 @@ theorem Awaits.step {s : State} (awaits : Awaits s) (ev : Event) : Awaits (Serve
     unfold Serve.watched
     split <;>
       first
-      | exact Awaits.set (Watch.Within.near rfl) awaits
+      | exact Awaits.set (Watch.Within.unlinked rfl) awaits
       | exact awaits
   | tabled id grid =>
     show Awaits (Serve.tabled s id grid).1
     unfold Serve.tabled
     split
-    · exact Awaits.of rfl (Awaits.set (opened _) awaits)
+    · exact
+        Awaits.of rfl
+          (Awaits.set (Watch.Within.table (fresh _) fun _ => Link.fresh_settle _) awaits)
     · rename_i held
-      exact Awaits.of rfl (Awaits.set (Watch.Within.same (awaits id _ held) rfl) awaits)
+      exact Awaits.of rfl (Awaits.set (Watch.Within.same (awaits id _ held) rfl rfl) awaits)
     · exact awaits
   | flush id =>
     show Awaits (Serve.flushed s id).1
     unfold Serve.flushed
     split
-    · exact Awaits.set (Watch.Within.near rfl) awaits
-    · exact Awaits.set (Watch.Within.near rfl) awaits
+    · exact Awaits.set (Watch.Within.unlinked rfl) awaits
+    · exact Awaits.set (Watch.Within.unlinked rfl) awaits
     · rename_i held
-      exact Awaits.set (Watch.Within.same (awaits id _ held) rfl) awaits
+      exact Awaits.set (Watch.Within.same (awaits id _ held) rfl rfl) awaits
     · rename_i held
       split
       · exact Awaits.of rfl awaits
-      · exact Awaits.of rfl (Awaits.set (Watch.Within.same (awaits id _ held) rfl) awaits)
+      · exact Awaits.of rfl (Awaits.set (Watch.Within.same (awaits id _ held) rfl rfl) awaits)
     · exact awaits
   | unwatched id found said =>
     show Awaits (Serve.unwatched s id found said).1
@@ -1788,20 +1940,35 @@ theorem Awaits.step {s : State} (awaits : Awaits s) (ev : Event) : Awaits (Serve
     show Awaits (Serve.readAttach s id bytes).1
     unfold Serve.readAttach
     split
-    · exact awaits.streamed id _ _ (opened _) _ _ _
+    · exact awaits.streamed id _ _ (fresh _) (fun _ => Link.fresh_settle _) _ _ _
     · rename_i held
-      exact awaits.streamed id _ _ (awaits id _ held) _ _ _
+      obtain ⟨bound, quiet⟩ := Watch.Within.of (awaits id _ held) rfl rfl
+      exact awaits.streamed id _ _ bound quiet _ _ _
+    · exact Awaits.set (Watch.Within.unlinked rfl) awaits
+    · rename_i held
+      obtain ⟨bound, quiet⟩ := Watch.Within.of (awaits id _ held) rfl rfl
+      split
+      · exact Awaits.set (Watch.Within.table (drained _) fun _ => Link.drained_settle _) awaits
+      · exact
+          Awaits.set
+            (Watch.Within.table (Link.heard_within _ _ _ bound) fun readsOnly =>
+              Link.heard_idle _ _ _ (quiet readsOnly))
+            awaits
     · exact awaits
   | parted id last =>
     show Awaits (Serve.parted s id last).1
     unfold Serve.parted
     split
     · split
-      · exact Awaits.of rfl (Awaits.set (opened _) awaits)
-      · exact Awaits.set (Watch.Within.near rfl) awaits
-    · exact Awaits.of rfl (Awaits.set (Watch.Within.empty fun f h => drained_empty _ f h) awaits)
-    · exact Awaits.set (Watch.Within.near rfl) awaits
-    · exact Awaits.set (Watch.Within.empty fun f h => drained_empty _ f h) awaits
+      · exact
+          Awaits.of rfl
+            (Awaits.set (Watch.Within.table (fresh _) fun _ => Link.fresh_settle _) awaits)
+      · exact Awaits.set (Watch.Within.unlinked rfl) awaits
+    · exact
+        Awaits.of rfl
+          (Awaits.set (Watch.Within.table (drained _) fun _ => Link.drained_settle _) awaits)
+    · exact Awaits.set (Watch.Within.unlinked rfl) awaits
+    · exact Awaits.set (Watch.Within.stream (drained _) fun _ => Link.drained_settle _) awaits
     · exact awaits
   | replied id answer =>
     show Awaits (Serve.replied s id answer).1
@@ -1810,19 +1977,24 @@ theorem Awaits.step {s : State} (awaits : Awaits s) (ev : Event) : Awaits (Serve
     · rename_i w _ held
       split
       · rename_i far bridged
-        exact
-          Awaits.set
-            (w.withFar_within
-              (Nat.le_trans (hear_length _ far answer) (awaits id w held far bridged)))
-            awaits
+        obtain ⟨bound, quiet⟩ := awaits id w held (.far far) (Watch.far_link bridged)
+        have bounded : (Link.far (Far.hear (result .done {}) far answer).1).Within := by
+          simp only [Link.Within] at bound ⊢
+          exact Nat.le_trans (Far.hear_sum _ far answer) bound
+        refine Awaits.set (w.withLink_within bounded fun readsOnly => ?_) awaits
+        have idle : far.awaiting = [] := by
+          have settled := quiet readsOnly
+          simpa [Link.settle, Far.lost] using settled
+        simp [Link.settle, Far.lost, Far.hear_idle _ far answer idle]
       · exact awaits
     · exact awaits
 
-/-- **At every state a connection reaches, every bridge to a host awaits at most `awaitCap`
-controls**: a control is forwarded only below the cap (`forward`), each answer of its host settles
-one of the requests one became (`Far.hear`), and a bridge opens and drains awaiting nothing; so what
-a connection holds of a host that does not answer is bounded, and a control past it is refused
-(`farFull`). -/
+/-- **At every state a connection reaches, every link awaits at most `awaitCap` controls, or the
+requests they became, and a read-only one awaits none**: a control goes on only below the cap
+(`fence`, `forward`), each confirmation or answer settles what it covers (`Link.heard`, `Far.hear`),
+a link opens and drains awaiting nothing, and a parting drains it as it makes its watch read-only;
+so what a connection holds of a daemon or a host that does not answer is bounded, and a control
+past it is refused (`nearFull`, `farFull`). -/
 theorem awaits_bounded : Reached State.init step Awaits := by
   intro evs
   suffices kept : ∀ s, Awaits s → Awaits (evs.foldl (fun s ev => (step s ev).1) s) from

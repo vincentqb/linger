@@ -54,8 +54,10 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     `info` the step's closing of the watch asks for wakes it to let the connection go; an
 #     attach, its daemon's connection, with no timeout, as a watch does, and, while `attachHold`
 #     bytes wait for its subscriber, the writer's sending them; a table, its attach's connection
-#     as an attach's and its mirror's as a watch's; and each line's look at every attach's
-#     connection, whether its daemon hung up on it, which does not wait.
+#     as an attach's and its mirror's as a watch's; each line's look at every attach's
+#     connection, whether its daemon hung up on it, which does not wait; and, once input ended
+#     while a control awaits its daemon's confirmation or its host's answer, at most
+#     replySilenceMs (10 s) for them, after which each still awaiting is answered that none came.
 #   Import/WorldCode: tmux's configuration and each read of a pane archive, every 10 ms for at most
 #     commandMs (10 s).
 #   packages/os, Os/WorldCode: `nap` and `pause`, the only sleeps; a full write's wait for its
@@ -103,6 +105,7 @@ Linger/App/WorldCode/Serve.lean: if ← nap next sampleMs then
 Linger/App/WorldCode/Serve.lean: let _ ← poll #[fd] #[POLLIN] (-1)
 Linger/App/WorldCode/Serve.lean: let _ ← poll #[fd] #[POLLIN] (-1)
 Linger/App/WorldCode/Serve.lean: let revents ← poll #[fd] #[POLLIN] 0
+Linger/App/WorldCode/Serve.lean: discard <| nap deadline silence
 Linger/App/WorldCode/Serve.lean: let _ ← poll fds (fds.map fun _ => POLLIN) (-1)
 Linger/App/WorldCode/Serve.lean: let revents ← poll fds (if now.opened then #[POLLIN, 0, POLLIN] else #[POLLIN, 0]) (-1)
 Linger/Import/WorldCode.lean: unless ← Os.Shell.nap deadline 10 do

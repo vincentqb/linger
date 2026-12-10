@@ -51,16 +51,19 @@ step each read of the daemon's connection, which decodes it as the attach client
 what the client would write for the writer to send (`Event.read`), and reads no further while
 `attachHold` bytes wait, so that a subscriber that does not read holds back the daemon, which cuts
 the connection off past its own cap, as it cuts off any client that does not read. The keys and the
-size the subscriber sends, the step relays (`Effect.relay`), and the thread that read the request
-writes them on the attach's connection once the step is done, in order; the attach lets its
-connection go only once no relay is being written on it. A remote session's attach or table
+size the subscriber sends, the step relays (`Effect.relay`), followed by an `info` whose answer,
+which the daemon sends once it stepped them, confirms them (`Link.heard`), and the attach's relayer
+writes what the steps relay on its connection, in the order they relayed it (`relayer`); the attach
+lets its connection go once its relayer wrote what waits for it. A remote session's attach or table
 converses over a bridge to its host's `serve` (`Remote.bridge`, `Remote.tableBridge`), and the step
 forwards its controls to the host (`Effect.forward`), written on the bridge as requests, or as
 notifications for a notification, as a relay is written; the bridge hands the step a response of
 the host's as its answer (`Event.replied`) only when its id is the oldest request's the bridge
 awaits, and any other response, or a line that is no JSON, ends the bridge, every control it awaits
 answered that its host gave no answer (`noAnswer`), so that no answer is taken for a control it is
-not of. Input ends once every control forwarded to a host is answered.
+not of. Input ends once every control that awaits its daemon's confirmation or its host's answer is
+answered, or `Client.replySilenceMs` after input ended, when each still awaiting is answered that
+none came (`Link.settle`).
 
 A table, `session/table`, attaches to the session as an attach does, over a connection whose
 output it reads and lets go and whose endings it reads as an attach client does, and on which the
@@ -80,7 +83,8 @@ namespace Linger.App.Serve.Shell
 
 open Os.Shell
 
-/-- At most this many requests are performed, and messages wait to be written, at once. -/
+/-- At most this many requests are performed, and messages and relays wait to be written, at
+once. -/
 def maxInFlight : Nat := 64
 
 /-- How many lines of what a request says its result keeps, the last ones. -/
@@ -105,6 +109,8 @@ private structure Shared where
   ended : Bool := false
   /-- Whether writing failed. -/
   broken : Bool := false
+  /-- Whether `Client.replySilenceMs` passed since input ended with controls awaiting answers. -/
+  silent : Bool := false
   /-- The connections the watches attach over, by the watch's id: the descriptor, and whether an
   `info` request on it waits for its answer. -/
   watchers : List (Id × UInt32 × Bool) := []
@@ -113,15 +119,10 @@ private structure Shared where
   attached : List (Id × UInt32) := []
   /-- How many watches and attaches are followed. -/
   following : Nat := 0
-  /-- The messages a step relays to an attach, by its id and the connection they go on, which
-  `run` writes, in order, once the step is done. -/
-  relays : List (Id × UInt32 × List Linger.Session.Wire.Msg) := []
-  /-- The connections a relay is being written on, which their attach closes only once it is
-  written. -/
-  relaying : List UInt32 := []
-  /-- The messages of a step that relays, which wait for its relays to be written: a control's
-  answer follows its write on the session's connection. -/
-  held : List ExactJSON.Value := []
+  /-- The messages the steps relayed to an attach or a table, or forwarded on its bridge, by the
+  connection they go on, in the order the steps gave them, which its relayer writes
+  (`relayer`). -/
+  relays : List (UInt32 × List Linger.Session.Wire.Msg) := []
   /-- The attaches and the tables followed, by their id: the number of the follow, and, for a
   bridge to a host, whether each message the step forwarded on it and the bridge has not yet
   written is a request (`Remote.Asks.kinds`). -/
@@ -154,46 +155,37 @@ private def askWatcher (key : Id) : Std.AtomicT Shared IO Unit := do
 
 /-- Wake what follows the watch under `key` to let its connections go: its watcher, asked for its
 daemon's `info` (`askWatcher`), and the connection its attach or its table converses over, asked
-for its `info` too, whose answer wakes it. -/
+for its `info` too, after what waits for it, whose answer wakes it. -/
 private def wakeWatch (key : Id) : Std.AtomicT Shared IO Unit := do
   askWatcher key
   if let some fd := (← get).attached.lookup key then
-    try
-      Linger.Session.Shell.Client.sendMsg fd .info
-    catch _ =>
-      pure ()
+    modify fun s => { s with relays := s.relays ++ [(fd, [.info])] }
 
 /-- Step the connection with `ev`, queue what the step writes, wake what follows each watch the
 step closed, and give back what it performs, each with the client it performs it as. What the step
-forwards to a host goes on the bridge as a relay does, each message's kind, a request or a
-notification, told to the bridge before it is written (`Remote.Asks.kinds`). -/
+relays or forwards to a host waits for the relayer of the connection its attach or its table
+registered (`relayer`), each forwarded message's kind, a request or a notification, told to the
+bridge before it is written (`Remote.Asks.kinds`). -/
 private def stepShared (ev : Event) :
     Std.AtomicT Shared IO (List (Asker × String × Api.Request × List UInt8 × String)) := do
   let shared ← get
   let (state, effects) := Linger.App.Serve.impl.step shared.state ev
   let sent : List ExactJSON.Value := effects.filterMap Effect.line?
-  -- a relay goes on the connection its attach or its table registered, which stays open while it
-  -- is written, and so does what the step forwards to a host, on its bridge
-  let relays : List (Id × UInt32 × List Linger.Session.Wire.Msg) :=
+  -- a relay goes on the connection its attach or its table registered, after what waits for it,
+  -- and so does what the step forwards to a host, on its bridge
+  let relays : List (UInt32 × List Linger.Session.Wire.Msg) :=
     effects.filterMap fun (effect : Effect) =>
       match effect with
-      | .relay key messages | .forward key _ messages =>
-        (shared.attached.lookup key).map fun fd => (key, fd, messages)
+      | .relay key _ messages | .forward key _ messages =>
+        (shared.attached.lookup key).map fun fd => (fd, messages)
       | _ => none
   for effect in effects do
     if let .forward key asker messages := effect then
       if let some (_, kinds) := shared.bridges.lookup key then
         kinds.modify (· ++ messages.map fun _ => asker.isSome)
-  -- what a step that relays writes waits for its relays to be written
-  let (outbox, held) :=
-    if relays.isEmpty then (shared.outbox ++ sent, shared.held)
-    else (shared.outbox, shared.held ++ sent)
   set
       { shared with
-        state, outbox, held, relays := shared.relays ++ relays
-        relaying :=
-          shared.relaying ++
-            relays.map fun (relay : Id × UInt32 × List Linger.Session.Wire.Msg) => relay.2.1 }
+        state, outbox := shared.outbox ++ sent, relays := shared.relays ++ relays }
   for (key, _) in shared.state.watches do
     if (Linger.App.Serve.impl.watching state key).isNone then
       wakeWatch key
@@ -521,25 +513,64 @@ private def endingIn (messages : List Linger.Session.Wire.Msg) :
   | some (.err msg) => some (.refused (Linger.Session.Shell.Client.replyText "attach refused" msg))
   | _ => none
 
+/-- Write what the steps relay on the connection `fd` of the attach or the table `id`, and the
+`info` requests that wake it, in the order they were queued (`Shared.relays`), one message after
+another, until the connection is let go and nothing waits for it. A write that fails, its daemon
+having closed the connection as the keys came, loses them: what waits for the connection is
+dropped, and the attach or the table, while the connection is still its own, parts, so that every
+control its link awaits is answered that its daemon did not confirm it (`Link.settle`) and a later
+one is refused. -/
+private def relayer (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (fd : UInt32) :
+    IO Unit := do
+  repeat
+    let next ←
+      conn.atomicallyOnce wake
+          (do
+            let s ← get
+            return s.relays.any (·.1 == fd) || !s.attached.contains (id, fd))
+          (do
+            let s ← get
+            match s.relays.span (·.1 != fd) with
+            | (before, (_, messages) :: after) =>
+              set { s with relays := before ++ after }
+              return some messages
+            | _ =>
+              return none)
+    let some messages := next | break
+    try
+      for message in messages do
+        Linger.Session.Shell.Client.sendMsg fd message
+    catch _ =>
+      conn.atomically do
+          modify fun s => { s with relays := s.relays.filter (·.1 != fd) }
+          if (← get).attached.contains (id, fd) then
+            discard <| stepShared (.parted id none)
+      wake.notifyAll
+
 /-- Converse with a session's daemon over `fd`, as the attach or the table `id`: attach in `mode`
 with no size of its own (`Msg.attach`, 0×0), as a terminal that has none yet does, until the
 subscriber says its size, and hand the step each read of the connection, which decodes an attach's
-and sends what an attach client writes of it to the subscriber (`Event.read`), reading no further
-while `attachHold` bytes wait for the subscriber; the step writes the subscriber's keys and size
-on the connection (`Effect.relay`). The attach ends when the step holds it no more, the attach's
-end or its subscriber's having closed it, when a read ends it, as it ends an attach client
-(`endingIn`), or when the daemon closes the connection, which is lost, or `unanswered` when it sent
-nothing first, as an ending daemon closes the connections it has not let attach. The first read
-answers an attach's request, which then counts as answered. -/
+and sends what an attach client writes of it to the subscriber, and answers the controls the
+daemon confirmed (`Event.read`), reading no further while `attachHold` bytes wait for the
+subscriber; the connection's relayer writes the attach, then the subscriber's keys and size the
+step relays, a control's followed by an `info` when none is in flight (`Near.fence`), and the
+`info` that covers the controls relayed while one was (`Link.heard`) (`relayer`). The attach ends
+when the step holds it no more, the attach's end or its subscriber's having closed it, when a read
+ends it, as it ends an attach client (`endingIn`), or when the daemon closes the connection, which
+is lost, or `unanswered` when it sent nothing first, as an ending daemon closes the connections it
+has not let attach. The first read answers an attach's request, which then counts as answered. -/
 private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
     (opened : IO.Ref Bool) (fd : UInt32) (mode : Linger.Session.Mode) (onAttached : IO Unit) :
     IO Linger.Session.Shell.Client.Outcome := do
+  -- what converses writable from now on relays on the connection registered here, after the
+  -- attach, and it is there before anything that follows the attach starts
+  conn.atomically
+      (modify fun s =>
+        { s with
+          attached := s.attached.filter (·.1 != id) ++ [(id, fd)]
+          relays := s.relays ++ [(fd, [.attach mode 0 0])] })
+  let relaying ← IO.asTask (relayer conn wake id fd) .dedicated
   try
-    -- what converses writable from now on relays on the connection registered here, which is
-    -- there before anything that follows the attach starts
-    conn.atomically
-        (modify fun s => { s with attached := s.attached.filter (·.1 != id) ++ [(id, fd)] })
-    Linger.Session.Shell.Client.sendMsg fd (.attach mode 0 0)
     onAttached
     let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
     -- whether the daemon sent anything: one that closes first never let the attach in
@@ -580,11 +611,12 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
     return .detached
   finally
     -- the attach or the table converses read-only once its connection parted, so nothing more is
-    -- relayed on it, and no relay is written on the connection once it is let go
-    conn.atomically (discard <| stepShared (.parted id none))
+    -- relayed on it, and the connection is let go once its relayer wrote what waits for it
+    conn.atomically do
+        discard <| stepShared (.parted id none)
+        modify fun s => { s with attached := s.attached.filter (· != (id, fd)) }
     wake.notifyAll
-    conn.atomicallyOnce wake (return !(← get).relaying.contains fd)
-        (modify fun s => { s with attached := s.attached.filter (·.1 != id) })
+    discard <| IO.wait relaying
     close fd
 
 /-- The bytes of a saved terminal's repaint, as its daemon would send an attach of it: one
@@ -872,71 +904,66 @@ private def hungUp (fd : UInt32) : IO Bool := do
   return (revents[0]?.getD 0) &&& (POLLHUP ||| POLLERR) != 0
 
 /-- Hand the machine a line, read as `read`, once there is room for what it asks: perform each
-request it performs on a thread of its own, in `env`'s namespace, and write the keys and sizes it
-relays on the connections their attaches keep open for them, in order. An attach or a table whose
-connection its daemon hung up on parts before the line is stepped (`Event.parted`), and one whose
-relay fails to be written parts then, so that a control the line or a later one sends it is
-refused as nothing reaches its session any more. -/
+request it performs on a thread of its own, in `env`'s namespace; the keys and sizes it relays wait
+for the relayers of the connections their attaches keep open for them (`relayer`). An attach or a
+table whose connection its daemon hung up on parts before the line is stepped (`Event.parted`), so
+that a control the line sends it is refused as nothing reaches its session any more. -/
 private def Machine.hear (env : Api.Env) (m : Machine)
     (read : Except ExactJSON.ReadError ExactJSON.Value) : IO Unit := do
-  -- room for what the line asks: the requests performed and the messages waiting below their cap
-  let (performs, relays) ←
+  -- room for what the line asks: the requests performed, and the messages and relays waiting,
+  -- below their cap
+  let performs ←
     m.conn.atomicallyOnce m.wake
         (do
           let s ← get
-          return s.broken || s.inFlight + s.outbox.length < maxInFlight)
+          return s.broken || s.inFlight + s.outbox.length + s.relays.length < maxInFlight)
         (do
           if (← get).broken then
-            return ([], [])
+            return []
           -- an attach whose daemon hung up on its connection, as one does on a client that does
           -- not read, takes no more controls: it parts before the line is stepped
           for (key, fd) in (← get).attached do
             if ← hungUp fd then
               discard <| stepShared (.parted key none)
           let performs ← stepShared (.received read)
-          let relays := (← get).relays
-          modify fun s =>
-              { s with
-                inFlight := s.inFlight + performs.length, relays := [] }
-          return (performs, relays))
+          modify fun s => { s with inFlight := s.inFlight + performs.length }
+          return performs)
   m.wake.notifyAll
   for (asker, method, request, bytes, client) in performs do
     discard <| IO.asTask (answer env m.conn m.wake asker method request bytes client) .dedicated
-  -- an attach's keys and size, in order, on the connection its attach keeps open for them, and
-  -- then the line's answers, which waited for them; a relay that fails to be written, its daemon
-  -- having closed the connection as the keys came, loses them, so its attach parts and a later
-  -- control is refused
-  for (key, fd, messages) in relays do
-    try
-      for message in messages do
-        Linger.Session.Shell.Client.sendMsg fd message
-    catch _ =>
-      m.conn.atomically (discard <| stepShared (.parted key none))
-    m.conn.atomically (modify fun s => { s with relaying := s.relaying.erase fd })
-    m.wake.notifyAll
-  m.conn.atomically
-      (modify fun s =>
-        { s with
-          outbox := s.outbox ++ s.held, held := [] })
-  m.wake.notifyAll
 
 /-- Whether the machine's writing failed. -/
 private def Machine.broken (m : Machine) : IO Bool := m.conn.atomically (return (← get).broken)
 
-/-- Whether a bridge to a host awaits its host's answer to a control (`Far.awaiting`). -/
-private def awaitsHost (s : State) : Bool :=
-  s.watches.any fun (_, w) => w.far?.any (!·.awaiting.isEmpty)
+/-- Whether an attach or a table awaits its daemon's confirmation of a control, or its host's
+answer to one (`Link.settle`). -/
+private def awaits (s : State) : Bool := s.watches.any fun (_, w) => w.link?.any (!·.settle.isEmpty)
 
-/-- End the machine's input once the requests it read have answered, those forwarded to a host
-included, waking each watch, attach and table to let its connections go, and wait for the writer to
-write what waits and for every one of them to end: `done`, or `refused` when its output was closed
-first. -/
+/-- End the machine's input once the requests it read have answered and every control that awaits
+its daemon's confirmation or its host's answer is answered, or `Client.replySilenceMs` after input
+ended, when each attach and table that still awaits one parts, which answers it that none came
+(`Link.settle`); then wake each watch, attach and table to let its connections go, and wait for the
+writer to write what waits and for every one of them to end: `done`, or `refused` when its output
+was closed first. -/
 private def Machine.finish (m : Machine) : IO Api.Found := do
+  if ← m.conn.atomically (return awaits (← get).state) then
+    let silence := Linger.Session.Shell.Client.replySilenceMs.toNatClampNeg
+    let deadline := (← monotonicMs) + silence
+    discard <|
+        IO.asTask
+          (do
+            discard <| nap deadline silence
+            m.conn.atomically (modify fun s => { s with silent := true })
+            m.wake.notifyAll)
+          .dedicated
   m.conn.atomicallyOnce m.wake
       (do
         let s ← get
-        return s.inFlight == 0 && !awaitsHost s.state || s.broken)
+        return s.inFlight == 0 && (!awaits s.state || s.silent) || s.broken)
       (do
+        for (key, w) in (← get).state.watches do
+          if w.link?.any (!·.settle.isEmpty) then
+            discard <| stepShared (.parted key none)
         modify fun s => { s with ended := true }
         let s ← get
         for key in (s.watchers.map (·.1) ++ s.attached.map (·.1)).eraseDups do

@@ -302,9 +302,12 @@ theorem serve_is_jsonrpc_rejects_one_by_one :
       (fun _ _ _ _ _ held => by
         rw [stepped] at held
         simp at held)
-      (fun _ _ _ held => by
-        rw [stepped] at held
-        simp at held)
+      (fun _ _ _ =>
+        ⟨fun held => by
+          rw [stepped] at held
+          simp at held, fun held => by
+          rw [stepped] at held
+          simp at held⟩)
       (by
         rw [stepped]
         simp [App.Serve.tickets])
@@ -418,12 +421,13 @@ theorem subscriptions_exact_rejects_unpainted :
     App.Serve.reach_attach] at held
   obtain ⟨rest, sent, streamed⟩ :=
     (((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] (Wire.encode (.output [65])) []
-            .done {} false none none).1
+            .done {} false none (.near {})).1
         rfl).1
   simp [App.Serve.unpainted, App.Serve.State.watching, App.Serve.step, App.Serve.readAttach,
     App.Serve.State.phase, App.Serve.streamed, quiet, App.Serve.State.setWatch] at sent streamed
   subst sent
-  simp [App.Serve.Streamed, painted, Wire.shown, Wire.Msg.ends] at streamed
+  simp [App.Serve.Streamed, painted, Wire.shown, Wire.Msg.ends,
+    App.Serve.Link.fresh_heard] at streamed
   cases streamed
 
 theorem subscriptions_exact_rejects_unframed :
@@ -447,7 +451,7 @@ theorem subscriptions_exact_rejects_unframed :
   rw [App.Serve.reach_attach] at held
   obtain ⟨_, _, shown, _⟩ :=
     ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] [] (Wire.encode (.input [66]))
-          .done {} false none none).1
+          .done {} false none (.near {})).1
       rfl
   simp [App.Serve.Screener.unframed, App.Serve.unframed, App.Serve.State.watching, App.Serve.step,
     App.Serve.readAttach, App.Serve.State.phase, App.Serve.streamed, framed, Wire.shown,
@@ -468,7 +472,7 @@ theorem subscriptions_exact_rejects_done_anyway :
   rw [App.Serve.reach_stream] at held
   obtain ⟨_, _, _, _, ⟨params, closed, last, _, closedIs, named, -⟩, _⟩ :=
     ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] [] [] .missing {} false none
-          none).2
+          (.near {})).2
       rfl
   simp [App.Serve.State.watching, App.Serve.step, App.Serve.unwatched,
     App.Serve.State.phase] at last
@@ -660,7 +664,7 @@ theorem subscriptions_exact_rejects_gridless :
     App.Serve.reach_tabling] at held
   exact
     App.Serve.table_follows_rejects_gridless _ App.Serve.protocolVersion rfl (.integer 2) false none
-      (by simp [App.Serve.State.watching]) (held App.Serve.protocolVersion rfl).2.2.2.1
+      {} (by simp [App.Serve.State.watching]) (held App.Serve.protocolVersion rfl).2.2.2.1
 
 theorem subscriptions_exact_rejects_unrelayed :
     ¬App.Serve.SubscriptionsExact
@@ -677,10 +681,8 @@ theorem subscriptions_exact_rejects_unrelayed :
       (fun _ _ => rfl) _,
     App.Serve.reach_stream] at held
   exact
-    App.Serve.controls_reach_rejects_unrelayed _ (.integer 2)
-      (by simp [App.Serve.State.watching, App.Serve.Watch.converses])
-      (by simp [App.Serve.State.watching, App.Serve.Watch.far?])
-      (held App.Serve.protocolVersion rfl).2.2.2.2.1
+    App.Serve.controls_reach_rejects_unrelayed _ (.integer 2) (.stream false {} [] (.near {}))
+      (by simp [App.Serve.State.watching]) rfl rfl (held App.Serve.protocolVersion rfl).2.2.2.2.1
 
 theorem subscriptions_exact_rejects_types_always :
     ¬App.Serve.SubscriptionsExact
@@ -719,9 +721,52 @@ theorem subscriptions_exact_rejects_hasty :
       App.Serve.step) _ (fun _ _ => rfl) _,
     App.Serve.reach_farStream host named] at held
   exact
-    App.Serve.controls_reach_rejects_hasty _ _ (.integer 2) (.stream false {} [] (some { host }))
+    App.Serve.controls_reach_rejects_hasty _ _ (.integer 2) (.stream false {} [] (.far { host }))
       { host } (by simp [App.Serve.State.watching]) rfl rfl (by simp [App.Serve.awaitCap])
       (held App.Serve.protocolVersion rfl).2.2.2.2.1
+
+theorem subscriptions_exact_rejects_written :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.written App.Serve.impl App.Serve.json.result)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote Vt.Vt.colCount Render.utf8s
+        Render.dropTrailingBlanks App.Serve.peer := by
+  intro h
+  -- a writable attach's size is answered `done` before its daemon confirmed it
+  have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) []])
+  simp only [App.Serve.Machine.written, App.Serve.impl] at held
+  rw [App.Serve.reach_states (f := App.Serve.written App.Serve.json.result App.Serve.step) (g :=
+      App.Serve.step) _ (fun _ _ => rfl) _,
+    App.Serve.reach_stream] at held
+  exact
+    App.Serve.controls_reach_rejects_written _ _ (.integer 2) (.stream false {} [] (.near {}))
+      (by simp [App.Serve.State.watching]) rfl rfl (held App.Serve.protocolVersion rfl).2.2.2.2.1
+
+theorem subscriptions_exact_rejects_early :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.early App.Serve.impl App.Serve.json.result) App.Serve.json
+        App.cli App.Serve.screen App.Serve.remote Vt.Vt.colCount Render.utf8s
+        Render.dropTrailingBlanks App.Serve.peer := by
+  intro h
+  -- a read of nothing answers `done` a size its daemon has yet to confirm
+  have held :=
+    h.2.2.1
+      (App.Serve.cleanHandshake ++
+        [App.Serve.attachLine, .read (.integer 2) [],
+          App.Serve.sizing (.integer 3) (.integer 2) 1 1])
+  simp only [App.Serve.Machine.early, App.Serve.impl] at held
+  rw [App.Serve.reach_states (f :=
+      App.Serve.early (D := wire.D) App.Serve.State.watching (App.Serve.json.result .done {})
+        App.Serve.step)
+      (g := App.Serve.step) _ (App.Serve.early_state _ _ App.Serve.step) _,
+    App.Serve.reach_nearSized] at held
+  exact
+    App.Serve.attach_stream_rejects_early _ _ (.integer 2) { fenced := [.integer 3] }
+      (by simp [App.Serve.State.watching]) (by simp)
+      ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] [] [] .done {})
 
 theorem subscriptions_exact_rejects_agreeable :
     ¬App.Serve.SubscriptionsExact
@@ -742,7 +787,7 @@ theorem subscriptions_exact_rejects_agreeable :
   rw [App.Serve.reach_agreeable _ _ _ _ rfl, App.Serve.reach_farSized host named] at held
   exact
     App.Serve.controls_reach_rejects_agreeable _ _ (.integer 2)
-      (.stream false {} [] (some { host, awaiting := [{ asker := .integer 3, owed := 1 }] }))
+      (.stream false {} [] (.far { host, awaiting := [{ asker := .integer 3, owed := 1 }] }))
       { host, awaiting := [{ asker := .integer 3, owed := 1 }] }
       (by simp [App.Serve.State.watching]) rfl rfl (held App.Serve.protocolVersion rfl).2.2.2.2.1
 
