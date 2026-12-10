@@ -7,6 +7,56 @@ proof_paths="$(git ls-files -- 'Theorems/*.lean' 'Linger/*/Proofs/*.lean' \
   'packages/*/*/Proofs.lean' 'packages/*/*/Proofs/*.lean' 'packages/*/*/Solution.lean')"
 [ -n "$proof_paths" ] || fail "no proof modules found"
 
+# Each part of `Theorems/` is a run of consecutive headlines of Challenge.lean (D8). Read in
+# Challenge.lean's order, each headline is proved by exactly one module of `Theorems/`, the one
+# that declares `theorem <name>` in the headline's namespace, and each module's headlines are
+# consecutive; each kill is proved beside its headline, in its part's module, and each witness in
+# `Theorems/Witnesses.lean`. The comparator checks what is proved; this checks only where. Comments
+# are skipped, and a comment opened in a string with them, which can only make a proof unseen.
+# shellcheck disable=SC2046  # one tracked path per word
+parts="$(LC_ALL=C awk '
+  function scope(   k, s) { s = ""
+    for (k = 1; k <= sn; k++) if (st[k] != "-") s = (s == "" ? st[k] : s "." st[k])
+    return s }
+  function full(n) { return scope() == "" ? n : scope() "." n }
+  function where(n,   m) { m = at[n]; sub(/^ /, "", m); return m }
+  FNR == 1 { chal = FILENAME == "Challenge.lean"; sn = 0; attr = ""; dp = 0 }
+  { d = $0; gsub(/[/]--/, "/-", d); sub(/--.*/, "", d); was = dp
+    dp += gsub(/[/]-/, "&", d) - gsub(/-[/]/, "&", d); if (dp < 0) dp = 0
+    if (was || d ~ /^[/]-/) next }
+  /^namespace [^ ]+$/ { st[++sn] = $2; next }
+  /^((public|private|noncomputable) )*section( [^ ]+)?$/ || /^mutual$/ { st[++sn] = "-"; next }
+  /^end( [^ ]+)?$/ { if (sn) sn--; next }
+  { while (d ~ /^@[[]/ && (k = index(d, "]"))) {
+      attr = attr substr(d, 1, k); d = substr(d, k + 1); sub(/^ +/, "", d) } }
+  d == "" { next }
+  d !~ /^theorem [^ :]/ { attr = ""; next }
+  { n = d; sub(/^theorem +/, "", n); sub(/[ :].*$/, "", n); n = full(n); a = attr; attr = "" }
+  chal { if (match(a, /[[,] *(kills|witness) +[^], ]+/)) {
+        m = substr(a, RSTART + 1, RLENGTH - 1); sub(/^ +/, "", m); split(m, w, " ")
+        of[n] = (full(w[2]) in head) ? full(w[2]) : w[2]; kind[n] = w[1]; links[++nl] = n }
+      else if (a !~ /[[,] *consistent *[],]/) { head[n]; heads[++nh] = n }
+      next }
+  { at[n] = at[n] " " FILENAME; count[n]++ }
+  END { if (!nh) print "no headline found in Challenge.lean"
+    for (i = 1; i <= nh; i++) { h = heads[i]
+      if (count[h] != 1) {
+        print h " is proved in " (count[h] ? "more than one module:" at[h] : "no module of Theorems/"); continue }
+      m = where(h); part[h] = m
+      if (m != last && (m in ended))
+        print h ", in " m ", follows " lasth ", in " last ", though an earlier headline is in " m
+      if (m != last) ended[last]; last = m; lasth = h }
+    for (i = 1; i <= nl; i++) {
+      k = links[i]; h = of[k]; t = "the " (kind[k] == "kills" ? "kill " : "witness ") k " of " h
+      want = (kind[k] == "kills") ? part[h] : "Theorems/Witnesses.lean"
+      if (!count[k]) print t " is proved in no module of Theorems/"
+      else if (count[k] > 1) print t " is proved in more than one module:" at[k]
+      else if (want != "" && where(k) != want)
+        print t " is proved in " where(k) ", not " (kind[k] == "kills" ? "beside it in " : "in ") want } }' \
+  Challenge.lean $(git ls-files -- 'Theorems/*.lean') /dev/null)"
+[ -z "$parts" ] \
+  || fail "a headline, kill or witness is proved out of its part of Theorems/: $(printf '%s\n' "$parts" | tr '\n' ';')"
+
 # Termination is proved everywhere, never asserted with the keyword: the library allows
 # `partial` in WorldCode and tooling, and this tree nowhere.
 ! code_grep '(^|[^[:alnum:]_])partial def([^[:alnum:]_]|$)' '*.lean' \

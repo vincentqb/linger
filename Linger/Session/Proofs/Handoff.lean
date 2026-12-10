@@ -11,7 +11,7 @@ public import Linger.Session.CoreSpec
 
 /-! # The handoff round trip
 
-The headlines `formats_round_trip` and `upgrade_continues` (`Challenge.lean`, part 7) rest on
+The headlines `formats_round_trip` and `upgrade_continues` (`Challenge.lean`, parts 4 and 8) rest on
 `decode_encode`, `encode_header`, `decode_unknown`, `saveAt_isSome`, `saveAt_load`,
 `saveAt_continues`, `takes_eq` and `proceeds_iff` below. Each field codec inverts its writer
 whatever follows it (`RT`), as the checkpoint's do;
@@ -380,6 +380,12 @@ theorem saveAt_continues {o : Origin Vt.Vt} {pre : List Event} {w : World} {b : 
   · simp only [traceAfter, handed, reached]
   · rw [reach_append, reached]
     simp [reach, Origin.start, loaded]
+
+/-- A world a daemon could hand over, each field zero or empty: the one the kills of
+`upgrade_continues` and `formats_round_trip` hand over. -/
+def someWorld : World :=
+  { listenFd := 0, ptyFd := 0, childPid := 0, signals := (0, 0), locks := [], conns := [],
+    ptyIn := [], login := false, asker := 0 }
 
 /-- **What `load` refuses matters**: a session a boot ends with connection 1 open, whose handoff
 decodes and which `load` refuses, and where a `wait` from that connection hears how the session

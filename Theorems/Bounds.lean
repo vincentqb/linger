@@ -64,7 +64,7 @@ import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
 
-/-! # Part 6 of `Challenge.lean`, bounded and clean: the proofs of its headline theorems and their kills
+/-! # Part 7 of `Challenge.lean`, bounds: the proofs of its headline theorems and their kills
 
 `Challenge.lean` states them; each proof cites the component theorems it restates, and
 `Theorems.Solution` gathers every part for `./lake comparator`. -/

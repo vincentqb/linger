@@ -42,7 +42,7 @@ WHAT IS DERIVED, AND WHAT CANNOT BE:
   the environment `Daemon.serve` starts the program with, and this check both read
   `Mediation.versionNumber`. `TERM=xterm-256color`, `COLORTERM=truecolor` and
   `TERM_PROGRAM=linger` are literals here, as the headline `runs_what_was_asked`
-  (`Challenge.lean`, part 4) states them. -/
+  (`Challenge.lean`, part 5) states them. -/
 
 namespace Linger.Terminal.Suites.Mediation
 

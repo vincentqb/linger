@@ -17,7 +17,7 @@ import Linger.Session.Proofs.Machine
 
 /-! # The reboot-resume codec theorems
 
-The headline `formats_round_trip` (Challenge.lean, part 7) rests on `loadBytes_saveBytes_live`,
+The headline `formats_round_trip` (Challenge.lean, part 4) rests on `loadBytes_saveBytes_live`,
 `loadBytes_resave` and `loadBytes_decodable` below, the byte-array forms (see "What the runtime
 calls") of `load_save_live`, `load_resave` and `load_decodable`. A
 checkpoint round-trips modulo `Vt.quiesce`; the round trip is exact when the parser is
@@ -1312,7 +1312,7 @@ theorem loadBytes_eq (b : ByteArray) : loadBytes b = load b.data.toList := by
 
 The runtime writes with `saveBytes` and reads with `loadBytes`; `saveBytes_eq` and
 `loadBytes_eq` carry `load_save_live`, `load_resave` and `load_live` over to them below.
-The headline `formats_round_trip` (Challenge.lean, part 7) rests on the first two and on
+The headline `formats_round_trip` (Challenge.lean, part 4) rests on the first two and on
 `loadBytes_decodable`, and `Session.liveReachableVt_resumeVt` rests on `loadBytes_live`. -/
 
 /-- What `saveBytes` writes of a live state, `loadBytes` reads back with its parser quiesced. -/

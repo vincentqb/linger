@@ -16,7 +16,7 @@ What the codec keeps:
   not errors.
 * Re-chunking invariance — `Decoder.feed` is invariant under re-chunking; with the round
   trip, re-chunked well-formed messages decode exactly (`decode_encode_chunked`, which
-  `formats_round_trip`, `Challenge.lean` part 7, states).
+  `formats_round_trip`, `Challenge.lean` part 4, states).
 * The decoder bound — a decoder never holds more than `4 + maxPayload` bytes; an
   oversize frame flips it into a sticky error state instead of growing.
 * Protocol levels — a client attaches only to a daemon that reports this version's protocol

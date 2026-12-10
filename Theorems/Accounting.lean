@@ -68,7 +68,7 @@ import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
 
-/-! # Part 5 of `Challenge.lean`, accountability: the proofs of its headline theorems and their kills
+/-! # Part 6 of `Challenge.lean`, accounting: the proofs of its headline theorems and their kills
 
 `Challenge.lean` states them; each proof cites the component theorems it restates, and
 `Theorems.Solution` gathers every part for `./lake comparator`. -/

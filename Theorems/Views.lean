@@ -63,8 +63,24 @@ import all Terminal.Proofs.Render.Scrollback
 import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
+public import Linger.App.CoreCode.Json
+public import Linger.Import.CoreCode.Resurrect
+public import Linger.Target.CoreCode.Remote
+public import Linger.Target.CoreSpec
+public import Terminal.CoreCode.Render
+import all Linger.App.Proofs.Cli
+import all Linger.App.Proofs.Owners
+import all Linger.Selector.Proofs.Explicit
+import all Linger.App.Proofs.Listing
+import Linger.Selector.Proofs.Porcelain
+import all Linger.App.Proofs.Codec
+import ExactJSON.LinesLaws
+import all Linger.Session.Proofs.Authority
+import Linger.Session.Proofs.Machine
+public import Linger.Session.CoreCode.Handoff
+import all Linger.App.Proofs.Json
 
-/-! # The status rule of `Challenge.lean`: the proofs of its headline theorems and their kills
+/-! # Part 11 of `Challenge.lean`, views: the proofs of its headline theorems and their kills
 
 `Challenge.lean` states them; each proof cites the component theorems it restates, and
 `Theorems.Solution` gathers every part for `./lake comparator`. -/
@@ -500,5 +516,192 @@ private theorem views_stable_rejects_lexicographic_parts :
 theorem views_stable_rejects_lexicographic :
     ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl (Display.Listings.lexicographic Display.listing) :=
   views_stable_rejects_lexicographic_parts
+
+theorem render_table_head (members : List (String × ExactJSON.Value)) :
+    (ExactJSON.Value.render (.table members.toArray)).toList.head? = some '{' := by
+  rw [show members.toArray = (⟨members⟩ : Array (String × ExactJSON.Value)) from rfl,
+    ExactJSON.Value.text_table]
+  rfl
+
+theorem listing_exact :
+    App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+      App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := App.listing_exact_holds
+
+theorem listing_exact_rejects_reply :
+    ¬App.ListingExact (Display.Listings.asReplied Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl
+        Import.impl := fun h =>
+  absurd (h.1 "s" []) (by simp [Display.Listings.asReplied])
+
+theorem listing_exact_rejects_every_field :
+    ¬App.ListingExact (Display.Listings.everyField Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl
+        Import.impl := by
+  intro h
+  have :=
+    h.2.1 none {} [("label.k", "a")] [("label.k", "b")] (by simp [Listing.sources, List.lookup])
+  simp [Display.Listings.everyField] at this
+
+theorem listing_exact_rejects_described :
+    ¬App.ListingExact (Display.Listings.described Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl
+        Import.impl := by
+  intro h
+  have := (h.2.2.1 [("description", "d"), ("title", "t")]).1 (by simp [List.lookup])
+  simp [Display.Listings.described, List.lookup] at this
+
+theorem listing_exact_rejects_overflow :
+    ¬App.ListingExact
+        (Display.Listings.overflowing Display.status Terminal.Render.textChar Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
+  intro h
+  have := (h.2.2.2.1 (some 0) {} []).2 0 rfl
+  exact absurd this (by decide)
+
+theorem listing_exact_rejects_join :
+    ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl
+        Import.impl := by
+  intro h
+  have := (h.2.2.2.2.1 {} []).2 (by decide)
+  simp [Display.Listings.joined, Listing.Layout.spans] at this
+
+theorem listing_exact_rejects_all :
+    ¬App.ListingExact (Display.Listings.oneCell Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl
+        Import.impl := by
+  intro h
+  have := h.2.2.2.2.2.1 0 [("x", "a")] [] (by decide)
+  simp [Display.Listings.oneCell] at this
+
+theorem listing_exact_rejects_tsv :
+    ¬App.ListingExact (Display.Listings.tsv Display.listing) Display.status Terminal.Render.textChar
+        Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  intro h
+  -- a session `a`'s porcelain opens with `{`, where the tab-separated block opens with `name`
+  have same :=
+    congrArg (fun text : String => text.toList.head?) (h.2.2.2.2.2.2.1 [[("name", "a")]]).2
+  have opens :
+    (ExactJSON.Value.render
+          (ExactJSON.toValue
+            (Listing.Record.ofRow
+              [("name".map Terminal.Render.textChar,
+                  "a".map Terminal.Render.textChar)]))).toList.head? =
+      some '{' := by
+    rw [App.Serve.toValue_record, App.Serve.Record.json]
+    exact render_table_head _
+  have lines :
+    ((App.Serve.json.records [[("name", "a")]]).toArray.map ExactJSON.toValue).toList =
+      [ExactJSON.toValue
+          (Listing.Record.ofRow
+            [("name".map Terminal.Render.textChar, "a".map Terminal.Render.textChar)])] := by
+    simp only [Array.toList_map, App.Serve.json_records]
+    rfl
+  rw [ExactJSON.encodeLines_eq, ExactJSON.renderLines_eq, lines] at same
+  simp only [List.map_cons, List.map_nil, String.join_cons, String.join_nil, String.append_empty,
+    String.toList_append, List.head?_append, opens, Option.some_or] at same
+  simp [Display.Listings.tsv, Listing.tsv] at same
+
+theorem listing_exact_rejects_own :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.json ExactJSON.encodeLines (Selector.Machine.ownList Selector.impl)
+        Target.impl Import.impl := by
+  intro h
+  -- a chooser that read a list of its own would show a session `mine` where the listing shows none
+  obtain ⟨snapshot, read, names, -⟩ :=
+    h.2.2.2.2.2.2.2.1 []
+      (by simp [App.Serve.json_records, App.Serve.records, Linger.Display.Listing.records])
+      (by simp [App.Serve.json_records, App.Serve.records, Linger.Display.Listing.records])
+  simp only [Selector.Machine.ownList, Selector.Picker.ownList, Except.ok.injEq] at read
+  subst read
+  simp [App.Serve.json_records, App.Serve.records, Linger.Display.Listing.records] at names
+
+theorem listing_exact_rejects_memory :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        (Import.Importer.recordsNothing Import.impl) := by
+  intro h
+  have :=
+    ((h.2.2.2.2.2.2.2.2.1 ⟨[], [], [], [], [], []⟩ ⟨[], [], [], [], [], []⟩
+              { name := "a", dir := "", line := 0 } []
+              (by simp [Import.Importer.recordsNothing])).2.2.2.2.1
+          "a").mpr
+      (Or.inl rfl)
+  simp [Import.Importer.recordsNothing] at this
+
+theorem listing_exact_rejects_single :
+    ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl
+        Import.impl := by
+  intro h
+  obtain ⟨o, ho⟩ := h.2.2.2.2.2.2.2.2.2.1 .asked .working
+  simp only [Display.Statuses.single, Status.single] at ho
+  split at ho
+  · split at ho
+    · simp at ho
+    · split at ho
+      · simp_all
+      · simp at ho
+  · simp at ho
+
+theorem chooser_explicit :
+    Selector.Picker.Explicit Selector.impl Display.listing := Selector.Picker.explicit_holds
+
+theorem chooser_explicit_rejects_fixed :
+    ¬Selector.Picker.Explicit (Selector.Machine.fixed Selector.impl)
+        Display.listing := by
+  intro h
+  -- the state a visit opens in lists nothing, so an attach is to no listed target
+  exact absurd ((h.1 true [] _ rfl).1 .accept "s" rfl) (by simp [Selector.Picker.opening])
+
+theorem chooser_explicit_rejects_empty :
+    ¬Selector.Picker.Explicit (Selector.Machine.createsEmpty Selector.impl)
+        Display.listing :=
+  fun h => ((h.1 true [] _ rfl).2.1 .accept "" rfl).2.2.2.1 rfl
+
+theorem chooser_explicit_rejects_any :
+    ¬Selector.Picker.Explicit (Selector.Machine.createsAny Selector.impl)
+        Display.listing :=
+  -- entered with one row, the cursor on it, an Enter that creates from any row creates `main`
+  Selector.Picker.createsAny_not_explicit Display.listing
+
+theorem chooser_explicit_rejects_eof :
+    ¬Selector.Picker.Explicit (Selector.Machine.eofCancels Selector.impl)
+        Display.listing :=
+  -- a Ctrl-D that ended the visit whatever the query held would end one with a query typed
+  Selector.Picker.eofCancels_not_explicit Display.listing
+
+theorem chooser_explicit_rejects_cancel :
+    ¬Selector.Picker.Explicit (Selector.Machine.cancelling Selector.impl)
+        Display.listing := by
+  -- a chooser that cancels on every key would end the visit it opens on an up
+  intro h
+  have up := (h.1 true [] _ rfl).2.2.2.1 .up
+  simp [Selector.Machine.cancelling] at up
+
+theorem chooser_explicit_rejects_clamped :
+    ¬Selector.Picker.Explicit (Selector.Machine.clamped Selector.impl) Display.listing :=
+  -- of two rows, the second selected, a clamped down stays there, where the cycle selects the first
+  Selector.Picker.clamped_not_explicit Display.listing
+
+theorem chooser_explicit_rejects_length :
+    ¬Selector.Picker.Explicit (Selector.Machine.queryLength Selector.impl) Display.listing := by
+  intro h
+  exact
+    absurd ((h.1 true [] _ rfl).2.2.2.2.2 'a')
+      (by simp [Selector.Machine.queryLength, Selector.Picker.opening])
+
+theorem chooser_explicit_rejects_short :
+    ¬Selector.Picker.Explicit Selector.impl (Display.Listings.shortHidden Display.listing) := by
+  intro h
+  exact absurd (h.2 []) (by simp [Display.Listings.shortHidden])
 
 end Linger

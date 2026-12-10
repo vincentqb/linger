@@ -401,7 +401,7 @@ code_grep "^[[:space:]]+rt ← pump rt' [(]events [+][+] [[][.]tick now[]][)]$" 
   || fail "the daemon no longer forwards the monotonic value to the proved tick"
 
 # The daemon boots from its session machine's `bootVt`, the term the resume theorems quantify
-# over: `resume_restores` (Challenge.lean, part 7) states the resume over `Session.impl`'s `bootVt`,
+# over: `resume_restores` (Challenge.lean, part 8) states the resume over `Session.impl`'s `bootVt`,
 # the machine the Lean API hands the daemon.
 code_grep '^[[:space:]]+let vt0 := M[.]bootVt [(]restore[.]map [(]·[.]1[)][)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "Daemon.serve no longer boots from its machine's bootVt, which resume_restores covers"

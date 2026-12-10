@@ -9,7 +9,7 @@ Proved here: the round trip (unknown tags are data), re-chunking
 invariance (re-chunking cannot change what a peer sees), and the decoder bound (a decoder
 holds at most `4 + maxPayload` bytes whatever a peer sends — the bound
 at the wire layer). Composed, the first two give `decode_encode_chunked`, which
-`Challenge.lean` states in part 1.
+`Challenge.lean` states in part 4.
 
 All statements are schema-level (∀ messages, ∀ chunkings), not
 fixtures: the codec is `List UInt8`-based precisely so these inductions

@@ -13,7 +13,7 @@ public section
 
 /-! # Linger.Display.Listing — a `list` row's identity
 
-The headline `listing_exact` (`Challenge.lean`, part 2): a listed session's *identity* is
+The headline `listing_exact` (`Challenge.lean`, part 11): a listed session's *identity* is
 a function of its socket filename alone, never of the `info` reply the daemon returns. A
 daemon too busy to answer within the poll window still lists under its
 real name; and — because that same row set is the porcelain a remote

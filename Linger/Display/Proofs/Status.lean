@@ -8,7 +8,7 @@ import all Linger.Display.CoreCode.Status
 A legend is a claim, and it can be wrong in three ways: two rows that differ
 could show the same glyphs (not exclusive), a row could match no glyph (not
 covering), or a glyph could be unreachable (a lie in the legend). This file
-rules out all three, for each column. `status_declared`, the first headline of the status rule in
+rules out all three, for each column. `status_declared`, the first headline of part 11 of
 `Challenge.lean`, states the partition.
 
 The legend predicates `Attention.Is` and `State.Is`, in `Linger/Display/CoreSpec.lean`, are the

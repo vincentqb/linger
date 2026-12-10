@@ -116,12 +116,12 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   states nothing of it.
 - `Linger.lean`: the session library's umbrella module.
 - `Theorems/`: the headline proofs, one module for each part, a run of consecutive headlines of
-  `Challenge.lean`, from `Transparency.lean` to `Status.lean`, and the witnesses'
-  (`Witnesses.lean`), which `Solution.lean` imports for the comparator, and `Coverage.lean`, which
-  checks the pure code's `@[csimp]` replacements and lists its definitions for the emitter check
-  in `Verify/Coverage.lean`; the library names each module of `Theorems/` as a root; `Verify/`:
-  the verifier's harness, runner and own suites, and `Checks.lean`, the root of the `checks`
-  executable, which runs the checks of linger's world claims.
+  `Challenge.lean`, from `Transparency.lean` to `Views.lean`, as `scripts/gates/proofs.sh` checks,
+  and the witnesses' (`Witnesses.lean`), which `Solution.lean` imports for the comparator, and
+  `Coverage.lean`, which checks the pure code's `@[csimp]` replacements and lists its definitions
+  for the emitter check in `Verify/Coverage.lean`; the library names each module of `Theorems/` as
+  a root; `Verify/`: the verifier's harness, runner and own suites, and `Checks.lean`, the root of
+  the `checks` executable, which runs the checks of linger's world claims.
 - `packages/`: Lake packages linger requires by path, each with its own `Challenge.lean`,
   solution and statement step, and laid out by role as a component is: `fuzzy`, the fuzzy
   matcher (namespace `Fuzzy`), `input`, the bounded terminal key decoder (`Input`), `terminal`,

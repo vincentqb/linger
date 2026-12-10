@@ -34,7 +34,7 @@ cursor, pen, modes, title, record fields, and working directory — to bytes
 and back. The parser state is reset on load.
 
 The checkpoint round trip, which recovery rests on (`formats_round_trip`, `Challenge.lean`
-part 7):
+part 4):
 * The default `read* ∘ write*` round-trips **unconditionally** — every length is
   encoded as an arbitrary-precision little-endian `Nat`, so there is
   no "fits in u32" side condition anywhere.

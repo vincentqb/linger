@@ -57,10 +57,10 @@ lean_exe lingertest where root := `Linger.Os.Suites.Shim
 under a component's `Proofs/` is built. Lean erases proofs regardless of file placement. -/
 @[default_target] lean_lib Theorems where
   roots :=
-  #[`Theorems.Accountability, `Theorems.Authority, `Theorems.Bounded, `Theorems.CleanTerminal,
-    `Theorems.Coverage, `Theorems.Events, `Theorems.Exactness, `Theorems.Faults, `Theorems.Identity,
-    `Theorems.Recovery, `Theorems.Solution, `Theorems.Status, `Theorems.Transparency,
-    `Theorems.Witnesses]
+  #[`Theorems.Access, `Theorems.Accounting, `Theorems.Authority, `Theorems.Bounds,
+    `Theorems.Coverage, `Theorems.Faults, `Theorems.Identity, `Theorems.Interfaces,
+    `Theorems.Recovery, `Theorems.Signals, `Theorems.Solution, `Theorems.Transparency,
+    `Theorems.Views, `Theorems.Witnesses]
   globs :=
   #[.submodules `Theorems, .submodules `Linger.App.Proofs, .submodules `Linger.Display.Proofs,
     .submodules `Linger.Import.Proofs, .submodules `Linger.Os.Proofs,

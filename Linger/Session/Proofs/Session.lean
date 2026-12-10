@@ -40,7 +40,7 @@ Proved here:
   (≤ `maxFields`), a wire decoder per client (≤ the decoder's cap, never
   errored — a malformed peer is closed, not buffered) and the terminal
   scanner (`Bounded.scanOk`). `step` preserves all four against any
-  event stream; `bounded` (`Challenge.lean`, part 6) states the first two at every state a
+  event stream; `bounded` (`Challenge.lean`, part 7) states the first two at every state a
   daemon runs (`bounds_holds`).
 * An `unknown` wire message is refused with an error reply and produces no state change
   (`onMsg_unknown`, `step_unknown_refused`; `writers_only`, part 2).

@@ -683,122 +683,6 @@ theorem input_unrecorded_applies :
       Session.Typed Session.wire.encode evs evs' := by
   sorry
 
-theorem listing_exact :
-    App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-      App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
-  sorry
-
-@[kills listing_exact]
-theorem listing_exact_rejects_reply :
-    ¬App.ListingExact (Display.Listings.asReplied Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
-  sorry
-
-@[kills listing_exact]
-theorem listing_exact_rejects_every_field :
-    ¬App.ListingExact (Display.Listings.everyField Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
-  sorry
-
-@[kills listing_exact]
-theorem listing_exact_rejects_described :
-    ¬App.ListingExact (Display.Listings.described Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
-  sorry
-
-@[kills listing_exact]
-theorem listing_exact_rejects_overflow :
-    ¬App.ListingExact
-        (Display.Listings.overflowing Display.status Terminal.Render.textChar Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
-  sorry
-
-@[kills listing_exact]
-theorem listing_exact_rejects_join :
-    ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
-  sorry
-
-@[kills listing_exact]
-theorem listing_exact_rejects_all :
-    ¬App.ListingExact (Display.Listings.oneCell Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
-  sorry
-
-@[kills listing_exact]
-theorem listing_exact_rejects_tsv :
-    ¬App.ListingExact (Display.Listings.tsv Display.listing) Display.status Terminal.Render.textChar
-        Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
-  sorry
-
-@[kills listing_exact]
-theorem listing_exact_rejects_own :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.json ExactJSON.encodeLines (Selector.Machine.ownList Selector.impl) Target.impl
-        Import.impl := by
-  sorry
-
-@[kills listing_exact]
-theorem listing_exact_rejects_memory :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        (Import.Importer.recordsNothing Import.impl) := by
-  sorry
-
-@[kills listing_exact]
-theorem listing_exact_rejects_single :
-    ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
-  sorry
-
-theorem chooser_explicit : Selector.Picker.Explicit Selector.impl Display.listing := by sorry
-
-@[kills chooser_explicit]
-theorem chooser_explicit_rejects_fixed :
-    ¬Selector.Picker.Explicit (Selector.Machine.fixed Selector.impl) Display.listing := by sorry
-
-@[kills chooser_explicit]
-theorem chooser_explicit_rejects_empty :
-    ¬Selector.Picker.Explicit (Selector.Machine.createsEmpty Selector.impl) Display.listing := by
-  sorry
-
-@[kills chooser_explicit]
-theorem chooser_explicit_rejects_any :
-    ¬Selector.Picker.Explicit (Selector.Machine.createsAny Selector.impl) Display.listing := by
-  sorry
-
-@[kills chooser_explicit]
-theorem chooser_explicit_rejects_eof :
-    ¬Selector.Picker.Explicit (Selector.Machine.eofCancels Selector.impl) Display.listing := by
-  sorry
-
-@[kills chooser_explicit]
-theorem chooser_explicit_rejects_cancel :
-    ¬Selector.Picker.Explicit (Selector.Machine.cancelling Selector.impl) Display.listing := by
-  sorry
-
-@[kills chooser_explicit]
-theorem chooser_explicit_rejects_clamped :
-    ¬Selector.Picker.Explicit (Selector.Machine.clamped Selector.impl) Display.listing := by sorry
-
-@[kills chooser_explicit]
-theorem chooser_explicit_rejects_length :
-    ¬Selector.Picker.Explicit (Selector.Machine.queryLength Selector.impl) Display.listing := by
-  sorry
-
-@[kills chooser_explicit]
-theorem chooser_explicit_rejects_short :
-    ¬Selector.Picker.Explicit Selector.impl (Display.Listings.shortHidden Display.listing) := by
-  sorry
-
 theorem user_alone :
     Os.env.dirMode = 0o700 ∧
       Os.env.fileMode = 0o600 ∧
@@ -1168,6 +1052,107 @@ theorem subscriptions_exact_rejects_late_parser :
         Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen Session.wire.feed
         App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
         (Serve.Table.Peer.Machine.lateParser App.Serve.peer) := by
+  sorry
+
+theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
+    (kept : Record.Kept afterSave) :
+    Session.FormatsRoundTrip.of Session.wire Session.impl Session.store Vt.Vt.init Vt.Vt.feed
+      Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_silence :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of (Wire.Codec.silent Session.wire) Session.impl Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_one :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of (Wire.Codec.uncut Session.wire) Session.impl Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_any :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of (Wire.Codec.anyLevel Session.wire) Session.impl Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_unread :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of (Wire.Codec.asSent Session.wire) Session.impl Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_dropped :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of (Wire.Codec.dropsProtocol Session.wire) Session.impl
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_empty :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire (Session.Machine.unreported Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_unversioned :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire (Session.Machine.unversioned Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_refusal :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.refusing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_fixed :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.savesOnly Session.store ⟨Vt.Vt.init 1 1, "x", []⟩) Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_stored :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.forgetsDescription Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_current :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.versionBlind Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 
 theorem names_one_to_one
@@ -2076,107 +2061,6 @@ theorem upgrade_continues_rejects_watcher :
             Vt.Vt.quiet Session.impl Session.process (App.Client.anyMode App.client) exec := by
   sorry
 
-theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
-    (kept : Record.Kept afterSave) :
-    Session.FormatsRoundTrip.of Session.wire Session.impl Session.store Vt.Vt.init Vt.Vt.feed
-      Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
-  sorry
-
-@[kills formats_round_trip]
-theorem formats_round_trip_rejects_silence :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of (Wire.Codec.silent Session.wire) Session.impl Session.store
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
-  sorry
-
-@[kills formats_round_trip]
-theorem formats_round_trip_rejects_one :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of (Wire.Codec.uncut Session.wire) Session.impl Session.store
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
-  sorry
-
-@[kills formats_round_trip]
-theorem formats_round_trip_rejects_any :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of (Wire.Codec.anyLevel Session.wire) Session.impl Session.store
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
-  sorry
-
-@[kills formats_round_trip]
-theorem formats_round_trip_rejects_unread :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of (Wire.Codec.asSent Session.wire) Session.impl Session.store
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
-  sorry
-
-@[kills formats_round_trip]
-theorem formats_round_trip_rejects_dropped :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of (Wire.Codec.dropsProtocol Session.wire) Session.impl
-            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            afterSave := by
-  sorry
-
-@[kills formats_round_trip]
-theorem formats_round_trip_rejects_empty :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of Session.wire (Session.Machine.unreported Session.impl)
-            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            afterSave := by
-  sorry
-
-@[kills formats_round_trip]
-theorem formats_round_trip_rejects_unversioned :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of Session.wire (Session.Machine.unversioned Session.impl)
-            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            afterSave := by
-  sorry
-
-@[kills formats_round_trip]
-theorem formats_round_trip_rejects_refusal :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of Session.wire Session.impl
-            (Checkpoint.Store.refusing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
-  sorry
-
-@[kills formats_round_trip]
-theorem formats_round_trip_rejects_fixed :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of Session.wire Session.impl
-            (Checkpoint.Store.savesOnly Session.store ⟨Vt.Vt.init 1 1, "x", []⟩) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
-  sorry
-
-@[kills formats_round_trip]
-theorem formats_round_trip_rejects_stored :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of Session.wire Session.impl
-            (Checkpoint.Store.forgetsDescription Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
-  sorry
-
-@[kills formats_round_trip]
-theorem formats_round_trip_rejects_current :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of Session.wire Session.impl
-            (Checkpoint.Store.versionBlind Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
-  sorry
-
 theorem resume_restores :
     App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
       Vt.Vt.Decodable Session.impl Import.impl := by
@@ -2559,6 +2443,122 @@ theorem views_stable_rejects_lexicographic :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
         (Display.Listings.lexicographic Display.listing) := by
+  sorry
+
+theorem listing_exact :
+    App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+      App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_reply :
+    ¬App.ListingExact (Display.Listings.asReplied Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_every_field :
+    ¬App.ListingExact (Display.Listings.everyField Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_described :
+    ¬App.ListingExact (Display.Listings.described Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_overflow :
+    ¬App.ListingExact
+        (Display.Listings.overflowing Display.status Terminal.Render.textChar Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_join :
+    ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_all :
+    ¬App.ListingExact (Display.Listings.oneCell Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_tsv :
+    ¬App.ListingExact (Display.Listings.tsv Display.listing) Display.status Terminal.Render.textChar
+        Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_own :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.json ExactJSON.encodeLines (Selector.Machine.ownList Selector.impl) Target.impl
+        Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_memory :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        (Import.Importer.recordsNothing Import.impl) := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_single :
+    ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+theorem chooser_explicit : Selector.Picker.Explicit Selector.impl Display.listing := by sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_fixed :
+    ¬Selector.Picker.Explicit (Selector.Machine.fixed Selector.impl) Display.listing := by sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_empty :
+    ¬Selector.Picker.Explicit (Selector.Machine.createsEmpty Selector.impl) Display.listing := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_any :
+    ¬Selector.Picker.Explicit (Selector.Machine.createsAny Selector.impl) Display.listing := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_eof :
+    ¬Selector.Picker.Explicit (Selector.Machine.eofCancels Selector.impl) Display.listing := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_cancel :
+    ¬Selector.Picker.Explicit (Selector.Machine.cancelling Selector.impl) Display.listing := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_clamped :
+    ¬Selector.Picker.Explicit (Selector.Machine.clamped Selector.impl) Display.listing := by sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_length :
+    ¬Selector.Picker.Explicit (Selector.Machine.queryLength Selector.impl) Display.listing := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_short :
+    ¬Selector.Picker.Explicit Selector.impl (Display.Listings.shortHidden Display.listing) := by
   sorry
 
 end Linger

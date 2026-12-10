@@ -24,7 +24,7 @@ What `step` keeps:
 * Clients ≤ `maxClients`, record fields ≤ `maxFields`, every stored wire decoder holds at most
   one frame and is not errored (a malformed peer is closed, not buffered), and the pty
   scanner stays within its caps: `Bounded`, which every state a daemon runs keeps
-  (`reach_bounded`). The headline `bounded` (`Challenge.lean`, part 6) states the clients and the
+  (`reach_bounded`). The headline `bounded` (`Challenge.lean`, part 7) states the clients and the
   fields (`Linger.Session.Bounds`); the decoders and the scanner are internal.
 * An `unknown` message is refused and changes nothing (`onMsg_unknown`); the event that
   carries it answers only the refusal and keeps the terminal and the record's fields
