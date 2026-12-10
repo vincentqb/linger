@@ -376,6 +376,35 @@ def verificationInputs (root : String) : IO Unit :=
     expect (missing.exitCode != 0 && missing.stdout.isEmpty)
         "unreadable source inventory cannot emit a verification key"
 
+/-- A read of the verification inputs takes no lock on the index, which a read killed meanwhile
+would leave behind, `index.lock`, so that the next Git command to write the index fails: an input
+touched but holding the bytes the index holds keys as it did, and the read compares its bytes
+without the lock, which the input's clean filter would hold it under (`heldRun`). -/
+def inputsTakeNoLock (root : String) : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let run := fun (cmd : String) (args : Array String) => do
+      let out ← IO.Process.output { cmd, args, cwd := some dir.toString, env := fixtureEnv }
+      unless out.exitCode == 0 do
+        throw (IO.userError s!"lock fixture setup ({cmd}): {out.stderr}")
+      return out.stdout
+    discard <| run "git" #["init", "--quiet"]
+    holdFilter dir "input.lean"
+    IO.FS.writeFile (dir / "input.lean") "def value := 1\n"
+    discard <| run "git" #["add", "."]
+    let script := s!"{root}/scripts/ci-inputs.sh"
+    let key ← run "sh" #[script]
+    -- A time the index does not hold for it, so that Git compares the input's bytes.
+    discard <| run "touch" #["-t", "200001010000", "input.lean"]
+    let read ← heldRun dir "sh" #[script]
+    let ok := read.ended == some 0 && read.out == key && read.compared && !read.held && !read.locked
+    unless ok do
+      IO.eprintln
+          s!"inputs fixture: ended {read.ended}, compared {read.compared}, held {read.held}, lock \
+          left {read.locked}:\n{read.out}{read.err}"
+    expect ok
+        "a read of the verification inputs keys a touched input as before and takes no lock on the \
+        index, which a kill would leave"
+
 /-- Exercise Lake's actual traces and diagnostic replay without a clean rebuild. -/
 def lakeBuilds (root : String) : IO Unit :=
   IO.FS.withTempDir fun dir => do
@@ -577,6 +606,7 @@ def run : IO UInt32 := do
   leakLook
   dependencyInstall root
   verificationInputs root
+  inputsTakeNoLock root
   finish
 
 end Verify.Ci

@@ -17,10 +17,6 @@ namespace Verify.Hygiene
 
 open Verify.Harness
 
-private def fixtureEnv : Array (String × Option String) :=
-  #[("GIT_DIR", none), ("GIT_WORK_TREE", none), ("GIT_INDEX_FILE", none),
-    ("GIT_CONFIG_GLOBAL", some "/dev/null"), ("GIT_CONFIG_SYSTEM", some "/dev/null")]
-
 private def command (cwd : System.FilePath) (cmd : String) (args : Array String) : IO String := do
   let out ← IO.Process.output { cmd, args, cwd := some cwd.toString, env := fixtureEnv }
   unless out.exitCode == 0 do
@@ -44,6 +40,12 @@ private def check (script : String) (cwd : System.FilePath) (path diagnostic lab
   unless ok do
     IO.eprintln s!"hygiene fixture exited {out.exitCode}:\n{out.stdout}{out.stderr}"
   expect ok label
+
+/-- The stamp gate alone, as `scripts/gates.sh` runs its parts, `fail` stopping it, from a fixture
+repository, with the gates' parts under the tree at `$1`. -/
+private def stampAlone : String :=
+  "set -e\nfail() { printf 'GATE FAIL: %s\\n' \"$1\" >&2; exit 1; }\n\
+   . \"$1/scripts/gates/code.sh\"\n. \"$1/scripts/gates/stamp.sh\"\nprintf 'stamp OK\\n'\n"
 
 /-- A fresh Git repository in its own temporary directory. -/
 private def withRepo (body : System.FilePath → IO Unit) : IO Unit :=
@@ -354,6 +356,38 @@ def run : IO UInt32 := do
       unless ok do
         IO.eprintln s!"gates fixture exited {out.exitCode}:\n{out.stdout}{out.stderr}"
       expect ok "source gates fail closed when a gated path leaves the index"
+  -- The stamp gate reads whether the tree differs from HEAD without a lock on the index, which a
+  -- gate killed meanwhile would leave behind: a file touched but holding HEAD's bytes leaves the
+  -- tree as HEAD has it, and the gate compares the file's bytes without the lock, which its clean
+  -- filter would hold it under (`heldRun`).
+  IO.FS.withTempDir fun repo => do
+      let _ ← git repo #["init", "-q"]
+      holdFilter repo "input.lean"
+      for (path, content) in
+        [("Linger/Session/CoreCode/Build.lean", "def stamp : String := \"linger-build:1\"\n"),
+          ("Linger/App/Remote.lean", "def Remote.fencedBuild : Nat := 1\n"),
+          ("README.md", "Fenced on a host of build 1 or later, and not on a build before 1.\n"),
+          ("input.lean", "def value := 1\n")] do
+        IO.FS.createDirAll (repo / path).parent.get!
+        IO.FS.writeFile (repo / path) content
+      let _ ← git repo #["add", "."]
+      let _ ←
+        git repo
+            #["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", "-c",
+              "commit.gpgsign=false", "commit", "-q", "-m", "step 1: a fixture"]
+      -- A time the index does not hold for it, so that Git compares the file's bytes.
+      let _ ← command repo "touch" #["-t", "200001010000", "input.lean"]
+      let gate ← heldRun repo "sh" #["-c", stampAlone, "sh", root.trimAscii.toString]
+      let ok :=
+        gate.ended == some 0 && has gate.out "stamp OK" && gate.compared && !gate.held &&
+          !gate.locked
+      unless ok do
+        IO.eprintln
+            s!"stamp fixture: ended {gate.ended}, compared {gate.compared}, held {gate.held}, lock \
+            left {gate.locked}:\n{gate.out}{gate.err}"
+      expect ok
+          "the stamp gate reads a touched file as HEAD has it and takes no lock on the index, which \
+          a kill would leave"
   finish
 
 end Verify.Hygiene

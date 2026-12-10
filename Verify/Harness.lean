@@ -670,6 +670,86 @@ def awaitEnding (pid : UInt32) (what := "the process to end") : IO (Option Reape
     hung what
   return ended
 
+/-- The environment of a Git command in a fixture repository: the repository, work tree and index
+are those it finds where it runs, never a hook's, and no configuration but the repository's own
+changes what it does. -/
+def fixtureEnv : Array (String × Option String) :=
+  #[("GIT_DIR", none), ("GIT_WORK_TREE", none), ("GIT_INDEX_FILE", none),
+    ("GIT_CONFIG_GLOBAL", some "/dev/null"), ("GIT_CONFIG_SYSTEM", some "/dev/null")]
+
+/-- Give the fixture repository `repo` a clean filter for its file `path`, which hands Git the
+file's bytes unchanged. Once `heldRun` arms it, each run marks `.git/compared`, and a run while
+the index's lock, `.git/index.lock`, exists also marks `.git/held` and holds for `outlastMs`: so
+a command whose Git compares the file's bytes holding the lock, as `git diff` does when it
+refreshes the index, is held holding it, until `heldRun` kills it. -/
+def holdFilter (repo : System.FilePath) (path : String) : IO Unit := do
+  let mark := fun (name : String) => s!"'{repo / ".git" / name}'"
+  IO.FS.writeFile (repo / ".git" / "hold.sh")
+      s!"if [ -e {mark "armed"} ]; then\n  : > {mark "compared"}\n\
+       \x20 if [ -e {mark "index.lock"} ]; then\n    : > {mark "held"}\n\
+       \x20   sleep {outlastMs / 1000}\n  fi\nfi\nexec cat\n"
+  IO.FS.writeFile (repo / ".gitattributes") s!"{path} filter=hold\n"
+  let out ←
+    IO.Process.output
+        { cmd := "git", args := #["config", "filter.hold.clean", s!"sh {mark "hold.sh"}"],
+          cwd := some repo.toString, env := fixtureEnv }
+  unless out.exitCode == 0 do
+    throw (IO.userError s!"hold filter setup (git config): {out.stderr}")
+
+/-- What `heldRun` saw of a command. -/
+structure HeldRun where
+  /-- The command's exit code, when it ended by itself, unheld, within the hang guard. -/
+  ended : Option UInt8
+  /-- What it wrote to its standard output. -/
+  out : String
+  /-- What it wrote to its standard error. -/
+  err : String
+  /-- Whether the filter compared the file's bytes. -/
+  compared : Bool
+  /-- Whether the filter held, the index's lock existing as it compared them. -/
+  held : Bool
+  /-- Whether the index's lock outlived the command. -/
+  locked : Bool
+
+/-- Arm the filter of `repo` (`holdFilter`), run `cmd` with `args` there as the leader of a process
+group of its own, and once the filter holds, kill the group, as a crash, a hang guard or a stopped
+agent kills a command and the Git it runs. -/
+def heldRun (repo : System.FilePath) (cmd : String) (args : Array String) : IO HeldRun := do
+  let git := repo / ".git"
+  IO.FS.writeFile (git / "armed") ""
+  let child ←
+    IO.Process.spawn
+        { cmd, args, cwd := some repo.toString, env := fixtureEnv, stdin := .null, stdout := .piped,
+          stderr := .piped, setsid := true }
+  let ended ← IO.mkRef (none : Option UInt8)
+  try
+    discard <|
+        await s!"{cmd} to end, or to be held holding the index's lock" do
+          if ← (git / "held").pathExists then
+            return true
+          match ← peekNohang child.pid with
+          | .running =>
+            return false
+          | .exited code =>
+            ended.set (some code)
+            return true
+          | _ =>
+            return true
+  finally
+    -- A leader still running keeps the group's id its own: the kill reaches the command, the Git
+    -- it runs and the filter, and nothing else.
+    if (← peekNohang child.pid) == .running then
+      try
+        discard <| signalGroup child.pid 9
+      catch _ =>
+        pure ()
+  let out ← child.stdout.readToEnd
+  let err ← child.stderr.readToEnd
+  discard child.wait
+  return {
+      ended := (← ended.get), out, err, compared := (← (git / "compared").pathExists)
+      held := (← (git / "held").pathExists), locked := (← (git / "index.lock").pathExists) }
+
 /-- `endingOf` the client's process. -/
 def Client.ending (c : Client) (ms : Nat := hangMs) : IO (Option Reaped) := endingOf c.pid ms
 
