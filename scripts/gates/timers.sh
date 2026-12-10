@@ -36,7 +36,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     hung up before it said what it is every 20 ms for at most heldNameMs (8 s) from the first
 #     hang-up, and `capture` at a held name, or one whose daemon went before it answered, as
 #     often and as long from the look that first found it held; `send -` wakes only for input,
-#     replies and closes; `wait`
+#     replies and closes, and, once its daemon went having answered every fence, for input alone,
+#     with no timeout, and waits for its daemon as `send` does; `wait`
 #     looks at a held name every 20 ms for at most heldNameMs (8 s) from the look that first
 #     found it so, as `Wait.decide` says, and `kill` at the name it asked to end as long from when
 #     its daemon took the request, as `Kill.decide` says, each look asking the daemon that answers
@@ -73,8 +74,9 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     command's output, every 5 ms for its grace period.
 #   Selector/WorldCode: the picker, every 50 ms while it is open, for keys, the escape deadline and
 #     a listing each second.
-#   Session/WorldCode/Client: a one-shot reply, until replySilenceMs (10 s) of silence; a saved view
-#     and an attach, every 200 ms for a resize, and an attach's title sample once a second.
+#   Session/WorldCode/Client: a one-shot reply, until replySilenceMs (10 s) of silence, and each
+#     frame `send` writes, until its daemon took no byte for replySilenceMs; a saved view and an
+#     attach, every 200 ms for a resize, and an attach's title sample once a second.
 #   Session/WorldCode/Daemon: a write waiting on the disk says so after a second, looking every
 #     10 ms; the loop, until an event or a deadline; the final drain, at most drainTimeoutMs
 #     (3 s); stopping a program, in 10 ms steps for at most 2 s, and the rest of its session, in
@@ -98,6 +100,7 @@ Linger/App/WorldCode/Api.lean: unless ← nap (start + socketWaitCapMs) 30 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 5 do
 Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
 Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
+Linger/App/WorldCode/Api.lean: let _ ← poll #[stdinFd] #[POLLIN] (-1)
 Linger/App/WorldCode/Api.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] (-1)
 Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
 Linger/App/WorldCode/Api.lean: discard <| nap (taken + Linger.App.client.heldNameMs) 20
@@ -113,6 +116,7 @@ Linger/App/WorldCode/Serve.lean: let revents ← poll fds (if now.opened then #[
 Linger/Import/WorldCode.lean: unless ← Os.Shell.nap deadline 10 do
 Linger/Selector/WorldCode.lean: let ready ← poll fds events 50
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLIN] silenceMs
+Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLOUT] silenceMs
 Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] 200
 Linger/Session/WorldCode/Daemon.lean: unless ← nap tellAt 10 do

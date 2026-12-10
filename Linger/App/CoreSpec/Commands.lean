@@ -296,10 +296,12 @@ inductive Act where
   | start (program : String) (args : List String)
   /-- Run a saved session's program again, as `Start.resumePlan` decides. -/
   | resume
-  /-- Deliver these bytes to the program, in the input frames `Wire.inputFrames` cuts, which no
-  reply answers. -/
+  /-- Deliver these bytes to the program, in the input frames `Wire.inputFrames` cuts, and then
+  ask `Wire.Msg.info` on the same connection, whose `done` confirms them, as `Send.Heard` reads
+  it. -/
   | deliver (bytes : List UInt8)
-  /-- Deliver standard input's bytes as they arrive, in the same frames. -/
+  /-- Deliver standard input's bytes as they arrive, in the same frames, each read's followed by
+  `Wire.Msg.info` on the same connection, whose `done`s confirm them all once it ends. -/
   | pipe
   /-- Send each named session's daemon this one request, and answer from its reply. -/
   | ask (request : Session.Wire.Msg)
@@ -539,6 +541,28 @@ def byLock (patience taken now : Nat) : Heard → Next
 
 end Linger.App.Kill
 
+namespace Linger.App.Send
+
+/-- What `send` heard once it wrote its frames, and the `Wire.Msg.info` request after them, on one
+connection to the session's daemon. The daemon steps a connection's messages in the order they
+came, as its framer releases them (`Framer.run_stream`), and answers an `info` with the session's
+fields and then `done`, so a `done` after the frames says that the daemon stepped every one of
+them: it handed their bytes to the session's terminal, or dropped a frame whole that came while
+its program left the 4 MiB the daemon holds for it unread (`queue_exact`). -/
+inductive Heard where
+  /-- The daemon answered the `info` with `done`. -/
+  | confirmed
+  /-- The daemon refused, the session ended, or the connection was lost or its framing broke,
+  before `done` came. -/
+  | broken
+  /-- Nothing came within the reply budget: the daemon took none of what `send` wrote, or did not
+  answer the `info`, for that long, so what `send` wrote may or may not have reached the
+  session. -/
+  | silent
+  deriving Repr, DecidableEq
+
+end Linger.App.Send
+
 namespace Linger.App.Capture
 
 /-- One step of `capture` of a saved session, which a command takes when no daemon answers for
@@ -693,8 +717,9 @@ namespace Linger.App
 /-- What linger's commands decide as the daemon of a name answers them, or as no daemon does, of
 the terminals `V`: how long a held name is looked at, what `wait` and `kill` do after a look, what
 a command does with a name no live session holds and an attach with a saved session, the steps of
-a capture of a saved session, the phases it runs them in and what it shows, and what an attach
-does with the session's daemon. linger's is `Linger.App.client`. -/
+a capture of a saved session, the phases it runs them in and what it shows, what an attach
+does with the session's daemon, and what `send` answers of what it heard. linger's is
+`Linger.App.client`. -/
 structure Client.Policy (V : Type) where
   /-- How long `wait` and `kill` look at a name another process holds while no daemon answers on
   it (`Wait.heldNameMs`). -/
@@ -721,6 +746,9 @@ structure Client.Policy (V : Type) where
   /-- What an attach in a mode, by the binary of a build, does with the daemon whose `info`
   answer gave these fields (`Handover.plan`). -/
   handover : Session.Mode → Nat → List (String × String) → Handover.Plan
+  /-- What `send` answers once it heard what it heard of its daemon, after it wrote its frames and
+  the `info` after them (`Send.decide`). -/
+  send : Send.Heard → Api.Found
 
 /-- A wrong client: one whose `wait` answers that it could not find out, whatever a look heard. -/
 @[expose]
@@ -797,5 +825,11 @@ its checkpoint holds. -/
 @[expose]
 def Client.alwaysFresh {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with recover := fun _ _ => .fresh }
+
+/-- A wrong client: one whose `send` answers done once it wrote its frames, whatever its daemon
+answered, as `send` did before it asked for the `info` after them. -/
+@[expose]
+def Client.unconfirmed {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with send := fun _ => .done }
 
 end Linger.App

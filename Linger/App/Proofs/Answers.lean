@@ -13,6 +13,7 @@ import Linger.Session.WorldSpec
 import all Linger.App.Proofs.Client
 import all Linger.App.Proofs.Kill
 import all Linger.App.Proofs.Recovery
+import all Linger.App.Proofs.Send
 import all Linger.App.Proofs.Wait
 import all Linger.Import.Proofs.Resurrect
 import all Linger.Session.Proofs.Record
@@ -20,9 +21,10 @@ import all Linger.Session.Proofs.Session
 
 /-! # Answers are true
 
-`answers_true` states that what linger says of an ending is what happened, as
+`answers_true` states that what linger says of an ending, and of a send, is what happened, as
 `Linger.App.AnswersTrue`: how a dismissal's record and a wait read it, what a wait and a kill
-answer for every look, what a visit does with a name's record and the fields an ending shows. The
+answer for every look, what a send answers of what it heard, what a visit does with a name's
+record and the fields an ending shows. The
 headlines it took the place of are derived here of any parts that meet it, and it is proved of
 linger's own. -/
 
@@ -112,7 +114,7 @@ fields. -/
 theorem AnswersTrue.endingFields_injective
     (h : AnswersTrue store I K P outcomeFields endingFields afterSave) :
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
-      ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂ := ⟨h.2.2.2.2.2.1, h.2.2.2.2.2.2⟩
+      ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂ := ⟨h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2⟩
 
 end Linger.App
 
@@ -178,7 +180,7 @@ theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
     (kept : Session.Record.Kept afterSave) :
     AnswersTrue Session.store Import.impl client Session.process Session.outcomeFields
       Session.endingFields afterSave := by
-  rw [AnswersTrue, client_wait, client_heldNameMs, client_kill, client_visit,
+  rw [AnswersTrue, client_wait, client_heldNameMs, client_kill, client_send, client_visit,
     Session.process_drainTimeoutMs, Session.process_ending]
   exact
     ⟨fun deadline heldSince now => by
@@ -192,6 +194,7 @@ theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
       ⟨(Kill.kill_answers taken now heard).1, (Kill.kill_answers taken now heard).2.1,
         (Kill.kill_answers taken now heard).2.2.1, (Kill.kill_answers taken now heard).2.2.2,
         Kill.kill_patient taken now heard⟩,
-      Session.endingFields_program, fun _ _ h => Session.endingFields_injective h⟩
+      Send.decide_answers, Session.endingFields_program, fun _ _ h =>
+      Session.endingFields_injective h⟩
 
 end Linger.App

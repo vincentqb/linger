@@ -5,6 +5,7 @@ import Linger.App.CoreCode.Capture
 import Linger.App.CoreCode.Handover
 import Linger.App.CoreCode.Kill
 import Linger.App.CoreCode.Recovery
+import Linger.App.CoreCode.Send
 import Linger.App.CoreCode.Wait
 
 /-! # linger's client
@@ -50,5 +51,9 @@ theorem client_shows : client.shows = Capture.shows := rfl
 /-- linger's attach does with the session's daemon what `Handover.plan` does. -/
 @[simp]
 theorem client_handover : client.handover = Handover.plan := rfl
+
+/-- linger's `send` answers of what it heard what `Send.decide` does. -/
+@[simp]
+theorem client_send : client.send = Send.decide := rfl
 
 end Linger.App

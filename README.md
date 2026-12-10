@@ -67,6 +67,24 @@ then shows the screen the program left and says how it ended, as one that came a
 does; a name held for eight seconds with no daemon saying what it is refuses the attach, saying
 why.
 
+## Sending
+
+`linger send NAME TEXT...` types its words, joined by spaces, into a session, and
+`linger send NAME -` its standard input, byte for byte, until that input ends. A send writes an
+`info` request after what it types, on the same connection, and the session's daemon answers that
+only once it stepped every frame before it, so a send exits 0 once its daemon confirmed all it
+typed, `send -` once its input ended and the daemon answered the request after each read. As for
+`session/input`, the daemon drops, whole, each frame of keys that would pass the 4 MiB it holds
+for a program that does not read its terminal, and confirms those too. What ends the session's
+program, as `exit` ends its shell, is confirmed before the session ends, so its send exits 0. A
+session that ends once its daemon confirmed all `send -` wrote leaves `send -` to exit only at its
+input's next byte or end: 0 at its end, though the session ended first, and 1 at a byte more,
+which can no longer reach it; with its input held open, it waits for that input, as it does while
+the session runs, since only the input can say whether all it was given reached the session. A
+session that ends before its daemon confirmed all `send -` wrote gets exit 1 at once. A daemon that takes or answers nothing for 10 s, as
+a stopped one, gets exit 1, `no answer from 'NAME': what was sent may or may not have reached it`.
+`session/send` answers as `send` exits, with what it said.
+
 ## A Lean library
 
 `Linger.App.Api` gives each command as a Lean function with typed arguments and results: what the

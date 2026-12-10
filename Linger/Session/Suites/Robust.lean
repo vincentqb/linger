@@ -1,6 +1,7 @@
 module
 
 public import Verify.Harness
+import Linger.App.WorldCode.Api
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Display.CoreCode.Listing
 import Linger.Session.WorldCode.Daemon
@@ -733,6 +734,69 @@ def nonblockingReader (e : Env) : IO Unit := do
       s!"a capture into a nonblocking pipe its reader drains late delivers the whole history \
         (exit {code}, {got.length} of {expected.length} bytes, pipe filled {filled}, '{said}')"
 
+/-- `linger send name -` with `payload` on its standard input, which closes once written, so that
+the sender reads its end, under the hang guard: its exit status and what it said on standard
+error, `none` when it outlived the guard. -/
+private def sendPiped (e : Env) (name payload : String) : IO (Option (UInt32 × String)) := do
+  let sender0 ←
+    IO.Process.spawn
+        { cmd := e.bin, args := #["send", name, "-"], env := e.procEnv, stdin := .piped,
+          stdout := .null, stderr := .piped }
+  let sender ←
+    do
+      let (input, child) ← sender0.takeStdin
+      input.putStr payload
+      input.flush
+      pure child
+  let err ← IO.asTask sender.stderr.readToEnd Task.Priority.dedicated
+  let some code ← awaitProcess sender s!"linger send {name} - to end" | return none
+  return some (code, ← IO.ofExcept (← IO.wait err))
+
+/-- What a send of text and one of standard input, run at once to the session `name` while its
+daemon is stopped, answered: each exit status and what it said on standard error, `none` for one
+that outlived the hang guard. -/
+private structure Stopped where
+  /-- The send of text's. -/
+  text : Option (UInt32 × String)
+  /-- The send of standard input's. -/
+  piped : Option (UInt32 × String)
+
+/-- The command `send` types into the session while its daemon is stopped, given as text, and the
+line its shell prints when it runs it, which the command's own echo does not hold. -/
+private def stoppedText : String × String := ("echo text-$((20+1))\n", "text-21")
+
+/-- The command `send -` types into the session while its daemon is stopped, and the line its
+shell prints when it runs it. -/
+private def stoppedPiped : String × String := ("echo piped-$((40+2))\n", "piped-42")
+
+/-- Send `stoppedText` and `stoppedPiped` to the session `name`, whose daemon a SIGSTOP stopped,
+both at once: what each answered. -/
+private def sendStopped (e : Env) (name : String) : IO Stopped := do
+  let text ←
+    IO.asTask
+        ((·.map fun (code, _, err) => (code, err)) <$> e.cliTimeout #["send", name, stoppedText.1])
+        Task.Priority.dedicated
+  let piped ← IO.asTask (sendPiped e name stoppedPiped.1) Task.Priority.dedicated
+  return { text := ← IO.ofExcept (← IO.wait text), piped := ← IO.ofExcept (← IO.wait piped) }
+
+/-- A send to a daemon that cannot answer, as a SIGSTOP stopped one, of text and of standard input:
+each awaits the `done` that answers the `info` it wrote after its frames, which does not come while
+the daemon is stopped, and so answers not done once nothing came for `Client.replySilenceMs`, saying
+that what it sent may or may not have reached the session (`Api.sendUnconfirmed`); once the daemon
+runs again, both reach its program, which runs the commands they typed. -/
+private def stoppedAnswers (e : Env) (name : String) (stopped : Stopped) : IO Unit := do
+  let said := Linger.App.Api.sendUnconfirmed name
+  for (form, answer) in [("text", stopped.text), ("standard input", stopped.piped)] do
+    expect (answer.any fun (code, err) => code == 1 && has err said)
+        s!"a send of {form} to a stopped daemon answers not done once its reply budget passed, \
+          saying it may or may not have reached it \
+          ({answer.map fun (code, err) => (code, err.trimAscii.toString)})"
+  let arrived ←
+    await s!"a capture of {name} to show what was sent while its daemon was stopped" do
+        let screen ← e.out #["capture", name]
+        return has screen stoppedText.2 && has screen stoppedPiped.2
+  expect arrived "what was sent to a stopped daemon reaches its program once it runs again"
+
 /-- The robust suite: runtime boundaries under adverse timing. Concurrent starts of one name,
 and a resume while another process holds the name's locks, exercise the operating system's
 lock contract. -/
@@ -749,6 +813,7 @@ def run : IO UInt32 :=
     let out ← e.out #["ls"]
     let porc ← e.out #["ls", "--porcelain"]
     let socks ← e.dirNames ".sock"
+    let stopped ← sendStopped e "busy"
     signalByName dpid "CONT"
     -- the leading glyph is the status column: a daemon that did not answer within
     -- the reply window is reported as unknown (`Status.icon .unknown`), which is the
@@ -770,6 +835,7 @@ def run : IO UInt32 :=
           recs.contains ("status", Linger.Display.Status.name .unknown))
         "porcelain carries the name for a busy daemon"
     expect (socks == ["busy.sock"]) s!"busy daemon keeps its socket ({socks})"
+    stoppedAnswers e "busy" stopped
     expect ((← e.cli #["send", "busy", "echo x\n"]).1 == 0) "busy daemon still reachable afterwards"
     e.killAll #["busy"]
     let _ ←

@@ -6,6 +6,7 @@ import Linger.App.CoreCode.Capture
 import Linger.App.CoreCode.Handover
 import Linger.App.CoreCode.Kill
 import Linger.App.CoreCode.Recovery
+import Linger.App.CoreCode.Send
 import Linger.App.CoreCode.Wait
 
 public section
@@ -16,7 +17,8 @@ What linger's commands decide as the daemon of a name answers them, or as no dae
 headlines state it: how long `wait` and `kill` look at a held name and what each does after a look
 (`Wait`, `Kill`), what a command does with a name no live session holds and an attach with a saved
 session (`Recovery`), the steps of a capture of a saved session, the phases it runs them in and
-what it shows (`Capture`), and what an attach does with the session's daemon (`Handover.plan`). -/
+what it shows (`Capture`), what an attach does with the session's daemon (`Handover.plan`), and
+what `send` answers of what it heard (`Send`). -/
 
 namespace Linger.App
 
@@ -34,5 +36,6 @@ def client : Client.Policy Terminal.Vt.Vt where
   phases := Capture.phases
   shows := Capture.shows
   handover := Handover.plan
+  send := Send.decide
 
 end Linger.App

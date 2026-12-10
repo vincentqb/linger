@@ -1919,6 +1919,14 @@ theorem answers_true_rejects_silence :
             (Session.Machine.silent Session.impl) afterSave := by
   sorry
 
+@[kills answers_true]
+theorem answers_true_rejects_unconfirmed :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.unconfirmed App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
 theorem daemon_performs_model {S Plan : Type} (step : S → Event → S × List (Effect Plan))
     {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
     (execute : S → World → (eff : Effect Plan) → m (World × Driver.Reply eff))

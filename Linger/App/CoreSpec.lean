@@ -3450,13 +3450,14 @@ def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Che
                           (ev :: post)).1
                       (.tick now)).2
 
-/-! ## What linger says of an ending -/
+/-! ## What linger says of an ending, and of a send -/
 
-/-- **What linger says of an ending is what happened**, given how linger writes a name's end record
-and reads the file at its path (`store`), linger's import (`I`), whose dismissal of a saved pane
-leaves its name an end record (`I.dismissal`), linger's client (`K`): how `wait` decides after a
-look and how long it lets a name stay held with no daemon answering (`K.heldNameMs`), how `kill`
-decides after a look and what a visit does with the bytes at a name's record path; the session's
+/-- **What linger says of an ending, and of a send, is what happened**, given how linger writes a
+name's end record and reads the file at its path (`store`), linger's import (`I`), whose dismissal
+of a saved pane leaves its name an end record (`I.dismissal`), linger's client (`K`): how `wait`
+decides after a look and how long it lets a name stay held with no daemon answering
+(`K.heldNameMs`), how `kill` decides after a look, what `send` answers of what it heard and what a
+visit does with the bytes at a name's record path; the session's
 process (`P`), which tells how long a daemon drains its connections as its session ends and the
 signals its ending sends; and the fields `info` and `ls` show of a program's outcome
 (`outcomeFields`) and of an ending (`endingFields`), where `afterSave` is what a reader finds once linger saved a record, as
@@ -3466,7 +3467,10 @@ fails exactly on an ending linger did not see or on a name held with no daemon a
 `K.heldNameMs`, looks again on a held name while it may, and never fails while the whole stop
 sequence could still be ending; a kill answers done exactly when the session it asked gave the name
 up, not done or failed only once `K.heldNameMs` passed since its request was taken, looks again until then, and
-answers nothing else while the stop sequence could still be ending; a visit shows, tells and
+answers nothing else while the stop sequence could still be ending; a send answers done exactly
+when its daemon confirmed what it wrote, answering with `done` the `info` request it wrote after its
+frames, which a daemon does only once it stepped them all (`Send.Heard`), and not done otherwise,
+as when nothing came within its reply budget; a visit shows, tells and
 discards an ended session's record, and resumes, or shows when read-only, a saved or running
 session, or a name with no record; and the fields of a program's ending are its outcome's, distinct
 endings showing distinct fields. -/
@@ -3517,6 +3521,7 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
         (now < taken + (P.drainTimeoutMs + (P.ending.map (·.wait)).sum) →
           Kill.Next.told (K.kill taken now heard) = some .done ∨
             Kill.Next.told (K.kill taken now heard) = none)) ∧
+    (∀ heard, K.send heard = if heard = .confirmed then .done else .refused) ∧
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
     ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂
 

@@ -1,5 +1,6 @@
 module
 
+import Os.CoreCode.Write
 import Os.WorldCode
 public import Linger.Session.CoreCode.Wire -- shake: keep (the compiler unfolds `wire.D` publicly)
 public import Linger.Session.CoreSpec
@@ -98,15 +99,18 @@ one. Generous, because a daemon rendering a long history on a loaded host is sil
 works. -/
 def replySilenceMs : Int32 := 10000
 
-/-- Read frames until the daemon closes or the requested terminator arrives.
+/-- Read frames until the daemon closes or the requested terminator arrives, the `dones`th
+`done` when it awaits several, decoding on from `dec`, what the conversation decoded before.
 A nonnegative `silenceMs` gives up after that much *silence*: a daemon that never answers, as a
 pre-upgrade daemon that drops a verb it does not know without a trace, or a stopped one, would
 hang the untimed drain forever, so the deadline has to be owned here. Output payloads stream to
 `sink` as they come (`capture` is such a stream); the timeout is per poll round, so a long reply
 that keeps arriving never trips it. -/
 private def drainReplies (fd : UInt32) (untilDone : Bool) (sink : ByteArray → IO Unit)
-    (silenceMs : Int32 := -1) : IO Drained := do
-  let mut dec : Decoder := Linger.Session.wire.start
+    (silenceMs : Int32 := -1) (dec : Decoder := Linger.Session.wire.start) (dones : Nat := 1) :
+    IO Drained := do
+  let mut dec : Decoder := dec
+  let mut left := dones
   repeat
     let revs ← poll #[fd] #[POLLIN] silenceMs
     if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) == 0 then
@@ -142,23 +146,73 @@ private def drainReplies (fd : UInt32) (untilDone : Bool) (sink : ByteArray → 
           return .exited (.saved signal)
         | .done =>
           if untilDone then
-            return .done
+            left := left - 1
+            if left == 0 then
+              return .done
         | .err msg =>
           return .refused (replyText "request refused" msg)
         | _ =>
           pure ()
 
-/-- Fire-and-forget: deliver `ms` in order on one connection, no reply expected. `false` means no
-live daemon. -/
-def sendOnly (name : String) (ms : List Msg) : IO Bool := do
+/-- Write `bytes` on the nonblocking connection `fd`, attempt after attempt as `Os.Write.next`
+decides after each, waiting at most `silenceMs` each time the connection is full: `none` once every
+byte is written, `.lost` once its reader is gone, and `.silent` once the reader took no byte for
+`silenceMs`, as a stopped daemon takes none once the connection's buffer is full. -/
+def writeWithin (fd : UInt32) (bytes : ByteArray) (silenceMs : Int32 := replySilenceMs) :
+    IO (Option Drained) := do
+  let mut off : Nat := 0
+  repeat
+    -- a daemon that stopped accepting resets the connection, so the bytes cannot be sent
+    let wrote ←
+      try
+        write fd bytes (USize.ofNat off)
+      catch _ =>
+        pure .gone
+    match Os.Write.next bytes.size off wrote with
+    | .write to =>
+      off := to
+    | .await =>
+      let revs ← poll #[fd] #[POLLOUT] silenceMs
+      if revs[0]! == 0 then
+        return some .silent
+    | .done =>
+      return none
+    | .gone =>
+      return some (.lost "connection lost")
+  return none
+
+/-- The frames of `ms` and then their fence, an `info` request, as one run of bytes: a daemon
+answers the `info`, ending its answer with `done`, only once it stepped every frame before it, as
+its framer releases a connection's messages in order (`Framer.run_stream`). Written at once, the
+frames and their fence reach a daemon in one read when they fit one write of the connection, and
+the daemon steps them in one round, so that the `done` comes before any ending of the session the
+frames bring about. -/
+def fenced (ms : List Msg) : ByteArray :=
+  ByteArray.mk ((ms ++ [Msg.info]).flatMap Linger.Session.wire.encode).toArray
+
+/-- Await the `done` of each of `fences` fences written on `fd` whose answer has not come
+(`fenced`), decoding on from `dec`, what the connection decoded before, within `silenceMs` of
+silence: `.done` once the last came, which confirms every frame written before its fence. -/
+def confirmed (fd : UInt32) (dec : Decoder) (fences : Nat) (silenceMs : Int32 := replySilenceMs) :
+    IO Drained := do
+  if fences == 0 then
+    return .done
+  drainReplies fd true (fun _ => pure ()) silenceMs dec fences
+
+/-- Deliver `ms` in order on one connection with their fence after them (`fenced`), written at once
+within `silenceMs` of silence, and await its `done` (`confirmed`): how the conversation ended,
+`.done` once the daemon stepped them all, or `none` with no live daemon. -/
+def sendConfirmed (name : String) (ms : List Msg) (silenceMs : Int32 := replySilenceMs) :
+    IO (Option Drained) := do
   match ← connect name with
   | none =>
-    return false
+    return none
   | some fd =>
     try
-      for m in ms do
-        sendMsg fd m
-      return true
+      setNonblock fd
+      if let some ended← writeWithin fd (fenced ms) silenceMs then
+        return some ended
+      return some (← confirmed fd Linger.Session.wire.start 1 silenceMs)
     finally
       close fd
 

@@ -755,8 +755,9 @@ def run : IO UInt32 :=
     cookedChecks e "ag"
     expect ((← sendStdin e "ag" "") == 0) "send - with empty stdin exits 0"
     expect ((← sendStdin e "nosuch" "x") == 127) "send - on a missing session exits 127"
-    -- Keep stdin open and idle, then crash the daemon. The sender must observe the
-    -- socket, not wait forever for producer EOF.
+    -- Keep stdin open and idle, then crash the daemon once it showed what the sender wrote,
+    -- which it confirmed. What stdin gives next decides: a byte more can no longer reach the
+    -- session, which the sender says whether it heard its daemon go first or found it gone.
     let _ ← e.typeIn "send-lost" #["sleep", "600"]
     let sender0 ←
       IO.Process.spawn
@@ -771,6 +772,12 @@ def run : IO UInt32 :=
           (return has (← e.out #["capture", "send-lost"]) "send-lost-mark")
     unless (← e.crashDaemon "send-lost") do
       throw (IO.userError "send-lost daemon did not crash")
+    -- a sender that ended already closed its end of the pipe
+    try
+      senderIn.putStr "more"
+      senderIn.flush
+    catch _ =>
+      pure ()
     let senderCode ← awaitProcess sender "the send to send-lost to end"
     try
       senderIn.flush
@@ -778,7 +785,37 @@ def run : IO UInt32 :=
       pure ()
     let senderErr ← sender.stderr.readToEnd
     expect (connected && senderCode == some 1 && has senderErr "connection lost")
-        "send - exits 1 when the daemon dies while stdin is idle"
+        "send - exits 1 when the daemon died and stdin gives a byte more"
+    -- What ends the session's program, as `exit` ends its shell, its daemon confirms before the
+    -- session ends: a send of it is done once stdin ends, though the session's daemon was gone
+    -- before, while stdin was still open.
+    let _ ← e.typeIn "send-exit" #["true"]
+    let some exitPid ←
+      e.daemonPid "send-exit" | throw (IO.userError "no daemon answered for 'send-exit'")
+    let exiting0 ←
+      IO.Process.spawn
+          { cmd := e.bin, args := #["send", "send-exit", "-"], env := e.procEnv, stdin := .piped,
+            stdout := .null, stderr := .piped }
+    let (exiting, gone) ←
+      do
+        let (input, child) ← exiting0.takeStdin
+        input.putStr "exit\n"
+        input.flush
+        let gone ←
+          await "the daemon of 'send-exit', its shell exited, to be gone"
+              (return !(← Os.Shell.alive exitPid))
+        -- the handle's last use: the sender's stdin ends once it goes out of scope, after this
+        try
+          input.flush
+        catch _ =>
+          pure ()
+        pure (child, gone)
+    let exitCode ← awaitProcess exiting "the send of exit to send-exit to end"
+    let exitErr ← exiting.stderr.readToEnd
+    let exitWhy := if exitErr.isEmpty then "" else s!" ({exitErr.trimAscii})"
+    expect (gone && exitCode == some 0)
+        s!"send - of what ends the session's program is done once stdin ends, though the session \
+          ended first{exitWhy}"
     e.killAll #["ag"]
     -- Text longer than one frame may carry: three words of 100 KiB, each within an argument's
     -- 128 KiB limit, to a program that copies its raw input to a file.

@@ -1468,11 +1468,42 @@ private def requireLive (env : Env) (s : Names.Ref) (m : Msg) : IO Found := do
   | some result =>
     requestStatus env s.name result
 
-/-- Like `requireLive`, but delivers `ms` without awaiting a reply: `send` text. -/
+/-- What `send` says of the session `name` when its daemon did not confirm what it sent within
+`Client.replySilenceMs`: that it may or may not have reached the session. -/
+def sendUnconfirmed (name : String) : String :=
+  s!"no answer from '{name}': what was sent may or may not have reached it"
+
+/-- What `send` answers of the session `name` once its conversation with the daemon ended as
+`result`, as linger's client decides of what it heard (`Linger.App.client.send`), saying why when
+it did not deliver what it sent. -/
+private def sent (env : Env) (name : String) (result : Client.Drained) : IO Found := do
+  let heard : Linger.App.Send.Heard ←
+    match result with
+    | .done =>
+      pure .confirmed
+    | .silent =>
+      say env (sendUnconfirmed name)
+      pure .silent
+    | .refused why =>
+      say env why
+      pure .broken
+    | .lost why =>
+      say env s!"{why} for '{name}'"
+      pure .broken
+    | .exited ending =>
+      say env s!"session '{name}' ended while sending ({ending.describe})"
+      pure .broken
+  return Linger.App.client.send heard
+
+/-- `send` of `ms`, the frames of what it delivers, written to the session's daemon and confirmed
+by the `done` that answers the `info` after them, within `Client.replySilenceMs` of silence
+(`Client.sendConfirmed`): `send` text, and `session/send`'s bytes. -/
 private def requireLiveSend (env : Env) (s : Names.Ref) (ms : List Msg) : IO Found := do
-  if ← Client.sendOnly s.id ms then
-    return .done
-  noSession env s.name
+  match ← Client.sendConfirmed s.id ms with
+  | none =>
+    noSession env s.name
+  | some result =>
+    sent env s.name result
 
 /-- What `capture` of a saved session has to show once it has rendered: the session, or why
 there is none, with what it found. -/
@@ -1629,54 +1660,85 @@ private def cmdRead (env : Env) (s : Names.Ref) (m : Msg) (render : Terminal.Vt.
         heldSince := some first
         discard <| nap (first + Linger.App.client.heldNameMs) 20
 
+/-- What `send -` heard once its daemon's side of the conversation ended as `why` while stdin had
+not, every fence it wrote answered, as when what it sent ended the session's program, as an `exit`
+ends its shell: stdin's next event decides. `.done` once stdin ends with no byte more, all it gave
+having reached the session, and `why` at its next byte, which can no longer reach it. No timeout,
+as on stdin before: which of the daemon's going and stdin's end came first changes no verdict. -/
+private def stdinDecides (why : Client.Drained) : IO Client.Drained := do
+  repeat
+    let _ ← poll #[stdinFd] #[POLLIN] (-1)
+    match ← read stdinFd 65536 with
+    | none =>
+      return .done
+    | some bs =>
+      if !bs.isEmpty then
+        return why
+  return why
+
+/-- What `send -` heard once its daemon's side of the conversation ended as `why` before stdin
+did: `why`, unless it wrote a fence and the daemon answered every one, which confirms every byte
+it read; then stdin's next event decides (`stdinDecides`). -/
+private def whenGone (fenced : Bool) (awaited : Nat) (why : Client.Drained) : IO Client.Drained :=
+  if fenced && awaited == 0 then stdinDecides why else pure why
+
 /-- `send <name> -`: stdin to the session's pty, byte-exact, each read (≤ 64 KiB) in the
-frames `Wire.inputFrames` cuts, each within the decoder's cap (`inputFrames_exact`). The agent's
-raw input path — Enter, ^C, ESC, arrow sequences, exact whitespace: everything argv
+frames `Wire.inputFrames` cuts, each within the decoder's cap (`inputFrames_exact`), written with
+its fence, an `info` request whose `done` confirms them (`Client.fenced`), so that a read that ends
+the session's program, as an `exit` does its shell, is confirmed before the session ends. The
+agent's raw input path — Enter, ^C, ESC, arrow sequences, exact whitespace: everything argv
 cannot carry. Poll-then-read so EOF (`read` = `none`)
 is distinguished from would-block (`some #[]`, looped past) without spinning;
-no timeout on purpose — a slow producer feeding a pipe is legitimate, and every event the loop
-answers, input, a reply or either side closing, wakes the poll. Stdin EOF
-finds `done`, and a missing session `missing`; a refusal, an invalid reply, the session's exit
-or a lost connection is `refused`. Nothing accumulates (each chunk is sent and dropped), so
-no `Buf` is involved. -/
+no timeout on stdin on purpose — a slow producer feeding a pipe is legitimate, and every event the
+loop answers, input, a reply or either side closing, wakes the poll — but each write waits for the
+daemon at most `Client.replySilenceMs` of silence, and so does, once stdin ends, the `done` of
+each fence still awaited, a stdin that ended with no input written one fence of its own. A daemon
+that goes, or a session that ends, once every fence was answered leaves the verdict to what stdin
+holds (`whenGone`). What it answers is linger's client's of what it heard (`sent`), and a missing
+session `missing`. Nothing accumulates (each chunk is sent and dropped), so no `Buf` is
+involved. -/
 private def cmdSendStdin (env : Env) (s : Names.Ref) : IO Found := do
   match ← Client.connect s.id with
   | none =>
     noSession env s.name
   | some fd =>
     try
+      setNonblock fd
       let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
+      -- the fences written whose `done` has not come, and whether one was written
+      let mut awaited : Nat := 0
+      let mut fenced := false
       let mut go := true
       while go do
         let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] (-1)
         if revs[1]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
-          match ← read fd 65536 with
+          -- a daemon that stopped accepting resets the connection rather than closing it
+          let received ←
+            try
+              read fd 65536
+            catch _ =>
+              pure none
+          match received with
           | none =>
-            say env s!"connection lost for '{s.name}'"
-            return .refused
+            return ← sent env s.name (← whenGone fenced awaited (.lost "connection lost"))
           | some bs =>
             if !bs.isEmpty then
               let (dec', msgs) := Linger.Session.wire.feed dec bs.toList
               dec := dec'
               if Linger.Session.wire.failed dec then
-                say env s!"invalid response from daemon for '{s.name}'"
-                return .refused
+                return ← sent env s.name (.lost "invalid response from daemon")
               for m in msgs do
                 match m with
+                | .done =>
+                  awaited := awaited - 1
                 | .err msg =>
-                  say env (Client.replyText "request refused" msg)
-                  return .refused
+                  return ← sent env s.name (.refused (Client.replyText "request refused" msg))
                 | .ended outcome =>
-                  let ending := Client.Ending.outcome outcome
-                  say env s!"session '{s.name}' ended while sending ({ending.describe})"
-                  return .refused
+                  return ← sent env s.name (← whenGone fenced awaited (.exited (.outcome outcome)))
                 | .exited status =>
-                  say env s!"session '{s.name}' ended while sending (status {status})"
-                  return .refused
+                  return ← sent env s.name (← whenGone fenced awaited (.exited (.status status)))
                 | .saved signal =>
-                  let ending := Client.Ending.saved signal
-                  say env s!"session '{s.name}' ended while sending ({ending.describe})"
-                  return .refused
+                  return ← sent env s.name (← whenGone fenced awaited (.exited (.saved signal)))
                 | _ =>
                   pure ()
         if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
@@ -1684,9 +1746,17 @@ private def cmdSendStdin (env : Env) (s : Names.Ref) : IO Found := do
           | none =>
             go := false
           | some bs =>
-            for m in Linger.Session.wire.inputFrames bs.toList do
-              Client.sendMsg fd m
-      return .done
+            if !bs.isEmpty then
+              let fence := Client.fenced (Linger.Session.wire.inputFrames bs.toList)
+              if let some ended← Client.writeWithin fd fence then
+                return ← sent env s.name ended
+              awaited := awaited + 1
+              fenced := true
+      if !fenced then
+        if let some ended← Client.writeWithin fd (Client.fenced []) then
+          return ← sent env s.name ended
+        awaited := 1
+      sent env s.name (← Client.confirmed fd dec awaited)
     finally
       close fd
 

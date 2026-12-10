@@ -27,6 +27,47 @@ for tie in \
   flat_has "$cli_code" "$tie" \
     || fail "session command bypassed the common exact target boundary: $tie"
 done
+# A send, of text or of `session/send`'s bytes, writes its frames and then their fence, an `info`
+# request, and `send -` each read's frames and their fence, at once, on one connection: a daemon
+# writes the `done` that ends an `info`'s answer only once it stepped every frame before it
+# (`Framer.run_stream`), and steps frames and their fence that one read brings in one round, before
+# any ending the frames bring about, as an `exit` does its shell's. A send answers as linger's client
+# decides of what it heard (`Linger.App.client.send`, `answers_true`): done only once the `done` of
+# its every fence came, `send -`'s counted as they come, and with no input one fence of its own.
+# Each write waits for the daemon to take its bytes, and each `done` for the daemon to say it, at
+# most `replySilenceMs` of silence, after which the send answers that what it wrote may or may not
+# have reached the session. A daemon that goes, or a session that ends, before `send -`'s stdin
+# does, once every fence was answered, leaves the verdict to stdin's next event: done at its end
+# and not done at a byte more, whichever of the two endings came first. Linger.Session.Suites.Robust
+# sends text and standard input to a stopped daemon, and Linger.Session.Suites.Agent an `exit` that
+# ends a session's shell before stdin ends, and a byte more once its daemon was killed.
+for tie in \
+  'def writeWithin [(]fd : UInt32[)] [(]bytes : ByteArray[)] [(]silenceMs : Int32 := replySilenceMs[)] : IO [(]Option Drained[)] := do' \
+  '[|] [.]await => let revs ← poll #[[]fd[]] #[[]POLLOUT[]] silenceMs if revs[[]0[]]! == 0 then return some [.]silent' \
+  'def fenced [(]ms : List Msg[)] : ByteArray := ByteArray[.]mk [(][(]ms [+][+] [[]Msg[.]info[]][)][.]flatMap Linger[.]Session[.]wire[.]encode[)][.]toArray' \
+  'if fences == 0 then return [.]done drainReplies fd true [(]fun _ => pure [(][)][)] silenceMs dec fences' \
+  '[|] [.]done => if untilDone then left := left - 1 if left == 0 then return [.]done' \
+  'try setNonblock fd if let some ended[[:space:]]*← writeWithin fd [(]fenced ms[)] silenceMs then return some ended return some [(]← confirmed fd Linger[.]Session[.]wire[.]start 1 silenceMs[)] finally close fd'; do
+  flat_has "$client_code" "$tie" \
+    || fail "a send no longer awaits, within replySilenceMs, the done of the fence written with its frames: $tie"
+done
+for tie in \
+  '[|] [.]done => pure [.]confirmed [|] [.]silent => say env [(]sendUnconfirmed name[)] pure [.]silent' \
+  'return Linger[.]App[.]client[.]send heard' \
+  'match ← Client[.]sendConfirmed s[.]id ms with [|] none => noSession env s[.]name [|] some result => sent env s[.]name result' \
+  '[|] some fd => try setNonblock fd let mut dec : Linger[.]Session[.]Wire[.]Decoder := Linger[.]Session[.]wire[.]start' \
+  '[|] [.]done => awaited := awaited - 1' \
+  'if !bs[.]isEmpty then let fence := Client[.]fenced [(]Linger[.]Session[.]wire[.]inputFrames bs[.]toList[)] if let some ended[[:space:]]*← Client[.]writeWithin fd fence then return ← sent env s[.]name ended awaited := awaited [+] 1 fenced := true' \
+  'if !fenced then if let some ended[[:space:]]*← Client[.]writeWithin fd [(]Client[.]fenced [[][]][)] then return ← sent env s[.]name ended awaited := 1 sent env s[.]name [(]← Client[.]confirmed fd dec awaited[)] finally close fd' \
+  'private def whenGone [(]fenced : Bool[)] [(]awaited : Nat[)] [(]why : Client[.]Drained[)] : IO Client[.]Drained := if fenced && awaited == 0 then stdinDecides why else pure why' \
+  'match ← read stdinFd 65536 with [|] none => return [.]done [|] some bs => if !bs[.]isEmpty then return why return why' \
+  'match received with [|] none => return ← sent env s[.]name [(]← whenGone fenced awaited [(][.]lost "connection lost"[)][)]' \
+  '[|] [.]ended outcome => return ← sent env s[.]name [(]← whenGone fenced awaited [(][.]exited [(][.]outcome outcome[)][)][)]' \
+  '[|] [.]exited status => return ← sent env s[.]name [(]← whenGone fenced awaited [(][.]exited [(][.]status status[)][)][)]' \
+  '[|] [.]saved signal => return ← sent env s[.]name [(]← whenGone fenced awaited [(][.]exited [(][.]saved signal[)][)][)]'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "a send answers other than as Linger.App.client.send decides of the done of each fence written with its frames: $tie"
+done
 # A command line reaches its operation only through its request (`cli_one_meaning`): the session CLI
 # parses it with `Api.parse`, which looks up its first word in the command table and reads the rest
 # as that row's `Op`'s request, `Api.perform` takes the transition `Api.plan` gives the request, and
