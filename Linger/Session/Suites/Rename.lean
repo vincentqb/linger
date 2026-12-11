@@ -214,8 +214,10 @@ private def layoutChecks (e : Env) : IO Unit := do
       "a saved session in the old layout attaches and resumes under its name for its ID, \
         writing no entry"
   -- LINGER_SESSION holds the ID, which a rename keeps; a name whose ID a renamed session holds
-  -- gets a fresh one
-  let script := fun file => s!"printf %s \"$LINGER_SESSION\" > {e.dir}/{file}; exec cat"
+  -- gets a fresh one. Each program publishes its file by rename, so a file that exists is complete.
+  let script := fun file =>
+    s!"printf %s \"$LINGER_SESSION\" > {e.dir}/{file}.part && mv {e.dir}/{file}.part \
+      {e.dir}/{file}; exec cat"
   let _ ← e.cli #["start", "g", "/bin/sh", "-c", script "g.id"]
   let first ←
     await "g's program to write its LINGER_SESSION to g.id"

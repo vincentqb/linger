@@ -260,7 +260,7 @@ private def startChecks (e : Env) : IO Unit := do
   IO.FS.createDirAll work
   let (rc, err) ←
     startIn e work #[("CANARY", none), ("MARK", some "m1")]
-        #["st1", "/bin/sh", "-c", "pwd; env; printf '%s\\n' \"$1\"; sleep 30", "sh", "$(touch t)"]
+        #["st1", "/bin/sh", "-c", "pwd; env; printf '%s\\n' \"$1\"; exec cat", "sh", "$(touch t)"]
   let shown ← e.awaitCapture "st1" "$(touch t)"
   let history ← e.out #["capture", "--history", "st1"]
   expect
@@ -341,6 +341,15 @@ private def startChecks (e : Env) : IO Unit := do
         (← IO.FS.readBinFile savedPath).toList == saved.toList)
       "start refuses a name a saved session holds, without resuming it"
   IO.FS.removeFile savedPath
+  -- `wait` answers as a program ends, before its daemon has saved the session and gone, and the
+  -- listing shows an ended session as saved only then: the listing the failed starts must leave
+  -- as it is, is the one those daemons leave
+  let settled ←
+    await "st0 and st2 to list as saved, their daemons gone" do
+        let records := listingRecords (← e.out #["ls", "--porcelain"])
+        return ["st0", "st2"].all fun name =>
+            records.any fun r =>
+              r.lookup "name" == some name && r.lookup "state" == some "resumable"
   let before ← listed e
   let (missingRc, missingErr) ← startIn e work #[] #["stm", "linger-no-such-program-42"]
   let (deniedRc, deniedErr) ← startIn e work #[] #["stn", "/etc/passwd"]
@@ -351,10 +360,11 @@ private def startChecks (e : Env) : IO Unit := do
   expect
       (missingRc == 127 && has missingErr "not found" && deniedRc == 126 &&
         has deniedErr "cannot be run" &&
+        settled &&
         before == after &&
         noRecords)
       s!"a program that cannot start returns 127 or 126 and leaves nothing behind \
-        ({missingRc}, {deniedRc})"
+        ({missingRc}, {deniedRc}, {before}, {after})"
   -- a directory the daemon cannot enter: the command runs in it, and takes its search
   -- permission away first
   let locked := s!"{e.dir}/start locked"
