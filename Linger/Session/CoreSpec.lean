@@ -1772,6 +1772,45 @@ def ClientsSeeScreen {V S W Plan : Type}
           ((step s (.msg id m)).2.filter Effect.isOutput).all (Effect.only id) = true ∧
           ((step s (.malformed id)).2.filter Effect.isOutput).all (Effect.only id) = true
 
+/-- A wrong transition: `step`, which asks its writes to the program's terminal before every other
+effect, as a daemon that wrote to the program first would: an attach then tells the program it has
+focus before the pty takes the attaching terminal's size, so that the program redraws at the size
+it had. The headline that clients see the screen is shown to reject it. -/
+@[expose]
+def writesFirst {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (s : S) (ev : E) :
+    S × List (Effect Plan) :=
+  ((step s ev).1, (step s ev).2.filter (·.pty?.isSome) ++ (step s ev).2.filter (·.pty?.isNone))
+
+/-- A wrong transition: `step`, which at a connection's message sends each `output` frame it asks
+to every connection attached among `peers`, as a daemon that sent a capture's reply the way the
+program's output goes would: the attached clients see the capture, and the connection that asked
+for it sees none of it. The headline that clients see the screen is shown to reject it. -/
+@[expose]
+def broadcastsReplies {S Plan : Type} (peers : S → List Peer)
+    (step : S → Event → S × List (Effect Plan)) (s : S) : Event → S × List (Effect Plan)
+  | .msg id m =>
+    ((step s (.msg id m)).1,
+      (step s (.msg id m)).2.flatMap fun e =>
+        match e with
+        | .send _ (.output bytes) =>
+          ((peers s).filter (·.attached)).map fun c => .send c.id (.output bytes)
+        | e => [e])
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which at bytes a connection's framer cannot read also tells each
+connection attached among `peers`, in its output, that it dropped a connection, as a daemon that
+reported its own errors on the session's screen would. The headline that clients see the screen is
+shown to reject it. -/
+@[expose]
+def noticesDrops {S Plan : Type} (peers : S → List Peer) (step : S → Event → S × List (Effect Plan))
+    (s : S) : Event → S × List (Effect Plan)
+  | .malformed id =>
+    ((step s (.malformed id)).1,
+      (step s (.malformed id)).2 ++
+        ((peers s).filter (·.attached)).map fun c =>
+          .send c.id (.output "linger: dropped a connection\r\n".toUTF8.toList))
+  | ev => step s ev
+
 /-- **The session's bounds**, at every state a daemon runs, given how it boots, how it loads a
 handoff and its transition, read through its connections as the protocol shows them, its fields and
 its next tick: it holds at most `maxClients` connections and `maxFields` fields of its own; every
@@ -2799,6 +2838,16 @@ to reject it. -/
 def uncut (Q : Queue) : Queue :=
   { Q with enqueue := fun cap b frame => ((Q.enqueue cap b frame).1, false) }
 
+/-- A wrong queue: `Q`, which says it owes nothing whatever it holds, and so weighs each frame it is
+offered alone against the cap, as a queue whose count of what it owes never moved would: it holds
+input past the cap, and a daemon, which writes a queue only while it owes something, writes the
+program none of it. The headline that the program reads exactly the input its queue accepted is
+shown to reject it. -/
+@[expose]
+def uncounted (Q : Queue) : Queue :=
+  { Q with
+    owed := fun _ => 0, offer := fun cap b frame => Q.offer (cap + Q.owed b) b frame }
+
 end Queue
 
 end Linger.Session.Buf
@@ -3455,6 +3504,26 @@ that clients see the screen and that the program hears exactly what it is owed r
 def tellsAlways {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.tellsAlways M.step }
 
+/-- A wrong machine: `M`, which asks its writes to the program's terminal before every other effect
+(`Session.writesFirst`). The headline that clients see the screen rejects it. -/
+@[expose]
+def writesFirst {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.writesFirst M.step }
+
+/-- A wrong machine: `M`, which at a connection's message sends each `output` frame it asks to every
+attached connection (`Session.broadcastsReplies`). The headline that clients see the screen rejects
+it. -/
+@[expose]
+def broadcastsReplies {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.broadcastsReplies M.peers M.step }
+
+/-- A wrong machine: `M`, which at bytes a connection's framer cannot read also tells each attached
+connection, in its output, that it dropped a connection (`Session.noticesDrops`). The headline that
+clients see the screen rejects it. -/
+@[expose]
+def noticesDrops {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.noticesDrops M.peers M.step }
+
 /-- A wrong machine: `M`, which asks for its closes before every other effect
 (`Session.closesFirst`). The headline that an ending is told as the protocol says rejects it. -/
 @[expose]
@@ -3637,6 +3706,13 @@ The headline that a resume restores the session rejects it. -/
 @[expose]
 def bootsBlank {V Plan : Type} (vt : V) (M : Machine V Plan) : Machine V Plan :=
   { M with bootVt := fun _ => vt }
+
+/-- A wrong machine: `M`, whose every boot starts from the terminal a boot with nothing restored
+starts from (`bootVt none`), whatever terminal it is given, as a resume that lost the screen it
+restored would. The headline that the screen is the program's output rejects it. -/
+@[expose]
+def bootsFresh {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with boot := fun _ fields metadata => M.boot (M.bootVt none) fields metadata }
 
 /-- A wrong machine: `M`, whose `info` answer carries an escape. The headline that what linger
 writes to a terminal is clean text rejects it. -/

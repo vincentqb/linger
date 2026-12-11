@@ -93,12 +93,31 @@ theorem clients_see_screen_rejects_told :
         Vt.Vt.resize Mediation.feed Mediation.finish Replay.start :=
   Session.clients_see_screen_rejects_told_holds Handoff.load
 
+theorem clients_see_screen_rejects_writes_first :
+    ¬ClientsSeeScreen.of (Session.Machine.writesFirst Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start :=
+  Session.clients_see_screen_rejects_writes_first_holds Handoff.load
+
+theorem clients_see_screen_rejects_broadcast :
+    ¬ClientsSeeScreen.of (Session.Machine.broadcastsReplies Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start :=
+  Session.clients_see_screen_rejects_broadcast_holds Handoff.load
+
+theorem clients_see_screen_rejects_notice :
+    ¬ClientsSeeScreen.of (Session.Machine.noticesDrops Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start :=
+  Session.clients_see_screen_rejects_notice_holds Handoff.load
+
 theorem screen_is_output : ScreenIsOutput.of Session.impl Vt.Vt.feed Vt.Vt.resize Mediation.feed :=
   Session.screen_is_output_holds Handoff.load
 
 theorem screen_is_output_rejects_muted :
     ¬ScreenIsOutput.of (Session.Machine.mutesScreen Session.impl) Vt.Vt.feed Vt.Vt.resize Mediation.feed :=
   Session.screen_is_output_rejects_muted_holds Handoff.load
+
+theorem screen_is_output_rejects_fresh :
+    ¬ScreenIsOutput.of (Session.Machine.bootsFresh Session.impl) Vt.Vt.feed Vt.Vt.resize Mediation.feed :=
+  Session.screen_is_output_rejects_fresh_holds Handoff.load
 
 theorem program_hears_exactly :
     HearsExactly.of Session.impl Vt.Vt.getModes Mediation.feed :=
@@ -138,6 +157,11 @@ theorem queue_exact_rejects_uncut :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
         Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncut Session.queue) reads :=
   Buf.queue_exact_rejects_uncut_holds
+
+theorem queue_exact_rejects_uncounted :
+    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
+        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncounted Session.queue) reads :=
+  Buf.queue_exact_rejects_uncounted_holds
 
 theorem framing_exact : Session.FramingExact Session.framer Session.wire :=
   Session.framing_exact_holds

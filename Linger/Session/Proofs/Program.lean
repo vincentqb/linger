@@ -272,6 +272,16 @@ theorem screen_is_output_rejects_muted_holds {W : Type} (load : List UInt8 → O
   revert k
   decide +kernel
 
+/-- A boot that starts from the terminal a boot with nothing restored starts from (`bootVt none`),
+whatever terminal it is given, starts a 1 by 1 terminal 80 columns wide. -/
+theorem screen_is_output_rejects_fresh_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬ScreenIsOutput (fun _ fields metadata => State.boot (bootVt none) fields metadata) load step
+        State.terminal State.scanner Vt.Vt.feed Vt.Vt.resize Mediation.feed := by
+  intro h
+  have k := congrArg Vt.Vt.colCount (h.2 (Vt.Vt.init 1 1) [] []).1
+  revert k
+  decide +kernel
+
 /-! ## What the program hears -/
 
 /-- Effects without a write to the program's terminal write it nothing. -/
@@ -1345,5 +1355,67 @@ theorem clients_see_screen_rejects_drop_holds {W : Type} (load : List UInt8 → 
       ⟨c, List.mem_filter.mpr ⟨joined, attached⟩, List.mem_map_of_mem framed⟩
   rw [← effects] at sent
   simp [without, Effect.rendered] at sent
+
+/-- A transition that asks its writes to the program before every other effect (`writesFirst`)
+answers a first attach at 2 by 1, after the program asked for focus reports (`CSI ? 1004 h`), with
+the focus-in report before the pty's resize. -/
+theorem clients_see_screen_rejects_writes_first_holds {W : Type}
+    (load : List UInt8 → Option (State × W)) :
+    ¬ClientsSeeScreen State.boot load (writesFirst step) State.client? State.peers State.terminal
+        State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
+        Replay.start := by
+  intro h
+  have reached :
+    reach State.boot load (writesFirst step) (.boot (Vt.Vt.init 1 1) [] [])
+        [.ptyOut [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x30, 0x34, 0x68], .connected 1] =
+      some
+        (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+            [.ptyOut [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x30, 0x34, 0x68], .connected 1]).1 := by
+    rw [reach_boot, trace_states step (writesFirst step) fun _ _ => rfl]
+  have leads := (h _ _ _ reached (.tick 0) 1 (.attach .writable 2 1) []).2.1 (by decide +kernel)
+  revert leads
+  decide +kernel
+
+/-- A transition that sends a message's `output` frames to every attached connection
+(`broadcastsReplies`) sends the screen connection 2 captures to connection 1, attached beside it,
+and none of it to connection 2. -/
+theorem clients_see_screen_rejects_broadcast_holds {W : Type}
+    (load : List UInt8 → Option (State × W)) :
+    ¬ClientsSeeScreen State.boot load (broadcastsReplies State.peers step) State.client? State.peers
+        State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
+        Mediation.finish Replay.start := by
+  intro h
+  have reached :
+    reach State.boot load (broadcastsReplies State.peers step) (.boot (Vt.Vt.init 1 1) [] [])
+        [.connected 1, .msg 1 (.attach .writable 1 1), .connected 2] =
+      some
+        (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+            [.connected 1, .msg 1 (.attach .writable 1 1), .connected 2]).1 := by
+    rw [reach_boot,
+      trace_states step (broadcastsReplies State.peers step) fun _ ev => by cases ev <;> rfl]
+  have own := (h _ _ _ reached (.tick 0) 2 .screen []).2.2.2.2.1
+  revert own
+  decide +kernel
+
+/-- A transition that tells the attached connections that it dropped a connection
+(`noticesDrops`) sends an `output` frame to connection 1, attached, when connection 2's bytes do
+not decode. -/
+theorem clients_see_screen_rejects_notice_holds {W : Type}
+    (load : List UInt8 → Option (State × W)) :
+    ¬ClientsSeeScreen State.boot load (noticesDrops State.peers step) State.client? State.peers
+        State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
+        Mediation.finish Replay.start := by
+  intro h
+  have reached :
+    reach State.boot load (noticesDrops State.peers step) (.boot (Vt.Vt.init 1 1) [] [])
+        [.connected 1, .msg 1 (.attach .writable 1 1), .connected 2] =
+      some
+        (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+            [.connected 1, .msg 1 (.attach .writable 1 1), .connected 2]).1 := by
+    rw [reach_boot,
+      trace_states step (noticesDrops State.peers step) fun _ ev => by cases ev <;> rfl]
+  have own := (h _ _ _ reached (.tick 0) 2 .info []).2.2.2.2.2
+  revert own
+  decide +kernel
 
 end Linger.Session

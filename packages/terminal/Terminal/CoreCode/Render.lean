@@ -79,7 +79,7 @@ private def utf8 (c : Char) : Bytes :=
         [UInt8.ofNat (0xF0 + n / 262144), UInt8.ofNat (0x80 + n / 4096 % 64),
           UInt8.ofNat (0x80 + n / 64 % 64), UInt8.ofNat (0x80 + n % 64)]
 
-/-- Encode a char list, control codepoints neutralized. -/
+/-- Encode a char list as UTF-8, each C0 control and DEL replaced with U+FFFD (`safeChar`). -/
 def utf8s (cs : List Char) : Bytes := cs.flatMap (fun c => utf8 (safeChar c))
 
 /-- `CSI <n> <final>`. -/
@@ -622,9 +622,11 @@ def charsetAnsi (v : Vt) : Bytes :=
     (if v.g1Line then escCharset 0x29 0x30 else escCharset 0x29 0x42) ++
     (if v.shiftOut then [0x0E] else [])
 
-/-- Window title as an OSC 2, BEL-terminated. The payload is scrubbed
-(`utf8s`), so it can contain neither ESC nor BEL and cannot terminate or
-extend its own sequence.
+/-- Window title as an OSC 2, BEL-terminated. The payload goes through `utf8s`, which replaces
+each C0 control and DEL with U+FFFD, so it holds neither ESC nor BEL and cannot terminate or
+extend its own sequence. C1 code points, U+0080 to U+009F, pass as the program wrote them, as they
+do live, where the program's OSC 2 passes through; a title linger composes is scrubbed of them too
+(`Title.payload`, through `textChar`).
 
 Emitted **unconditionally**, including with an empty payload: skipping it for an empty
 title was the same set-only bug as the modes had, leaving the client showing whatever

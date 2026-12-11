@@ -268,6 +268,15 @@ theorem queue_exact_rejects_uncut_holds :
   have kept := (h (fun _ written => written) (fun _ => rfl) 0 [.offer ⟨#[0x61]⟩] .empty).2.2.2.2
   exact absurd kept (by decide +kernel)
 
+/-- A queue that says it owes nothing (`Queue.uncounted`) owes nothing after it accepted a byte,
+which it holds. -/
+theorem queue_exact_rejects_uncounted_holds :
+    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
+        Pty.Delivers reads → QueueExact (Queue.uncounted queue) reads := by
+  intro h
+  have owes := (h (fun _ written => written) (fun _ => rfl) 1 [.offer ⟨#[0x61]⟩] .empty).2.2.1
+  exact absurd owes (by decide +kernel)
+
 end Linger.Session.Buf
 
 namespace Linger.Session

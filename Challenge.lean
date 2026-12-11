@@ -92,12 +92,36 @@ theorem clients_see_screen_rejects_told :
         Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
   sorry
 
+@[kills clients_see_screen]
+theorem clients_see_screen_rejects_writes_first :
+    ¬ClientsSeeScreen.of (Session.Machine.writesFirst Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
+  sorry
+
+@[kills clients_see_screen]
+theorem clients_see_screen_rejects_broadcast :
+    ¬ClientsSeeScreen.of (Session.Machine.broadcastsReplies Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
+  sorry
+
+@[kills clients_see_screen]
+theorem clients_see_screen_rejects_notice :
+    ¬ClientsSeeScreen.of (Session.Machine.noticesDrops Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
+  sorry
+
 theorem screen_is_output :
     ScreenIsOutput.of Session.impl Vt.Vt.feed Vt.Vt.resize Mediation.feed := by sorry
 
 @[kills screen_is_output]
 theorem screen_is_output_rejects_muted :
     ¬ScreenIsOutput.of (Session.Machine.mutesScreen Session.impl) Vt.Vt.feed Vt.Vt.resize
+        Mediation.feed := by
+  sorry
+
+@[kills screen_is_output]
+theorem screen_is_output_rejects_fresh :
+    ¬ScreenIsOutput.of (Session.Machine.bootsFresh Session.impl) Vt.Vt.feed Vt.Vt.resize
         Mediation.feed := by
   sorry
 
@@ -144,6 +168,12 @@ theorem queue_exact_rejects_refusing :
 theorem queue_exact_rejects_uncut :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
         Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncut Session.queue) reads := by
+  sorry
+
+@[kills queue_exact]
+theorem queue_exact_rejects_uncounted :
+    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
+        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncounted Session.queue) reads := by
   sorry
 
 theorem framing_exact : Session.FramingExact Session.framer Session.wire := by sorry
