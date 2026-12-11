@@ -76,6 +76,8 @@ public import Terminal.CoreCode.Render
 import all Linger.Selector.Proofs.Explicit
 import all Linger.App.Proofs.Listing
 import all Terminal.Proofs.Render.Ends
+import all Linger.Selector.CoreCode.Picker
+import all Input.CoreCode
 
 /-! # Part 11 of `Challenge.lean`, views: the proofs of its headline theorems and their kills
 
@@ -166,6 +168,60 @@ theorem status_declared_rejects_swapped_words :
     rw [legend]
     exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_cons_of_mem _ mem))
   exact absurd told (by decide)
+
+theorem status_declared_rejects_one_mark :
+    ¬App.StatusDeclared (Display.Statuses.oneMark Display.status) Display.listing := by
+  -- a bell marked with the dot of new lines
+  intro h
+  exact absurd ((h.2.1 .asked .unread).mp rfl) (by decide)
+
+theorem status_declared_rejects_blank_idle :
+    ¬App.StatusDeclared (Display.Statuses.blankIdle Display.status) Display.listing := by
+  -- a quiet session's blank state column, the blank of no news
+  intro h
+  exact h.2.2.2.2.1 .none .idle rfl
+
+theorem status_declared_rejects_dash :
+    ¬App.StatusDeclared (Display.Statuses.dashNone Display.status) Display.listing := by
+  -- a dash for no news
+  intro h
+  exact absurd h.2.2.2.2.2.1 (by decide)
+
+theorem status_declared_rejects_paused_unknown :
+    ¬App.StatusDeclared (Display.Statuses.pausedUnknown Display.status) Display.listing := by
+  -- `paused` read back as no answer
+  intro h
+  exact absurd (h.2.2.2.2.2.2.1 .paused) (by decide)
+
+theorem status_declared_rejects_unread_none :
+    ¬App.StatusDeclared (Display.Statuses.unreadNone Display.status) Display.listing := by
+  -- `unread` read back as no news
+  intro h
+  exact absurd (h.2.2.2.2.2.2.2.1 .unread) (by decide)
+
+theorem status_declared_rejects_ended_ok :
+    ¬App.StatusDeclared Display.status (Display.Listings.endedOk Display.listing) := by
+  -- a program that ended with status 1 read as one that exited 0
+  intro h
+  have failed := (h.2.2.2.2.2.2.2.2.2.2.1 1 default).1.2
+  simp [Display.Listings.endedOk, Display.listing, Listing.rowStatus, Status.classify,
+    Status.stateOf, Status.State.Is] at failed
+
+theorem status_declared_rejects_peer_live :
+    ¬App.StatusDeclared Display.status (Display.Listings.peerLive Display.listing) := by
+  -- a session a host lists as saved read as idle, with a daemon
+  intro h
+  obtain ⟨o, -, down, is⟩ := (h.2.2.2.2.2.2.2.2.2.2.1 0 ⟨.none, .idle⟩).2.1
+  simp [Display.Listings.peerLive, Display.listing, Listing.rowStatus, Display.status,
+    Status.attentionName, Status.name, Status.ofName, Status.ofAttentionName, Status.Is,
+    Status.State.Is, Status.Attention.Is] at is
+  simp_all
+
+theorem status_declared_rejects_remote_saved :
+    ¬App.StatusDeclared Display.status (Display.Listings.remoteSaved Display.listing) := by
+  -- a program a host says exited 0 read as one a resume runs again
+  intro h
+  exact absurd ((h.2.2.2.2.2.2.2.2.2.2.1 0 ⟨.none, .exitedOk⟩).2.2 (Or.inl rfl)) (by decide)
 
 theorem views_stable :
     App.ViewsStable.of Selector.impl
@@ -575,6 +631,411 @@ theorem views_stable_rejects_lexicographic :
     ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl (Display.Listings.lexicographic Display.listing) :=
   views_stable_rejects_lexicographic_parts
 
+private theorem views_stable_rejects_relist_clears_parts :
+    ¬App.ViewsStable (Selector.Machine.relistClears Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
+  -- a visit with `a` typed would lose it when it lists again
+  intro h
+  have printable : Input.printable 'a' = true := (Input.printable_iff 'a').mpr (by decide)
+  have typed :
+      Selector.Picker.visit Selector.Picker.step Selector.Picker.enter
+          (Selector.Machine.relistClears Selector.impl).relist (Selector.Picker.opening false)
+          [.key (.text 'a')] =
+        .stay { Selector.Picker.opening false with query := "".push 'a', cursor := 0 } := by
+    simp [Selector.Picker.visit, Selector.Picker.step, printable, Selector.Picker.opening,
+      Selector.Picker.maxQueryLength]
+  have kept := (h.1 false [.key (.text 'a')] _ typed false [] []).2.1
+  exact absurd kept (by decide)
+
+theorem views_stable_rejects_relist_clears :
+    ¬App.ViewsStable.of (Selector.Machine.relistClears Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
+  views_stable_rejects_relist_clears_parts
+
+private theorem views_stable_rejects_stale_descriptions_parts :
+    ¬App.ViewsStable (Selector.Machine.staleDescriptions Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
+  -- a visit that lists `a` again, now described as `x`, would keep no description
+  intro h
+  have taken := (h.1 false [] _ rfl false ["a"] [("a", "x")]).2.2
+  exact absurd taken (by decide)
+
+theorem views_stable_rejects_stale_descriptions :
+    ¬App.ViewsStable.of (Selector.Machine.staleDescriptions Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
+  views_stable_rejects_stale_descriptions_parts
+
+private theorem views_stable_rejects_listed_order_parts :
+    ¬App.ViewsStable (Selector.Machine.listedOrder Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
+  -- a view that showed `b` above `a` would enter with `a` above `b`, as listed
+  intro h
+  have kept := (h.2.1 false [] _ rfl ["b", "a"] none ["a", "b"] []).1
+  exact absurd kept (by decide)
+
+theorem views_stable_rejects_listed_order :
+    ¬App.ViewsStable.of (Selector.Machine.listedOrder Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
+  views_stable_rejects_listed_order_parts
+
+private theorem views_stable_rejects_enter_clears_parts :
+    ¬App.ViewsStable (Selector.Machine.enterClears Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
+  -- `a` typed before the first listing would be lost when it comes
+  intro h
+  have printable : Input.printable 'a' = true := (Input.printable_iff 'a').mpr (by decide)
+  have typed :
+      Selector.Picker.visit Selector.Picker.step
+          (Selector.Machine.enterClears Selector.impl).enter Selector.Picker.relist
+          (Selector.Picker.opening false) [.key (.text 'a')] =
+        .stay { Selector.Picker.opening false with query := "".push 'a', cursor := 0 } := by
+    simp [Selector.Picker.visit, Selector.Picker.step, printable, Selector.Picker.opening,
+      Selector.Picker.maxQueryLength]
+  have kept := (h.2.1 false [.key (.text 'a')] _ typed [] none [] []).2.1
+  exact absurd kept (by decide)
+
+theorem views_stable_rejects_enter_clears :
+    ¬App.ViewsStable.of (Selector.Machine.enterClears Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
+  views_stable_rejects_enter_clears_parts
+
+private theorem views_stable_rejects_focus_always_parts :
+    ¬App.ViewsStable (Selector.Machine.focusAlways Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
+  -- with `a` typed, a visit that returns to `b` among `a` and `b` would land on `b`
+  intro h
+  have printable : Input.printable 'a' = true := (Input.printable_iff 'a').mpr (by decide)
+  have typed :
+      Selector.Picker.visit Selector.Picker.step
+          (Selector.Machine.focusAlways Selector.impl).enter Selector.Picker.relist
+          (Selector.Picker.opening false) [.key (.text 'a')] =
+        .stay { Selector.Picker.opening false with query := "".push 'a', cursor := 0 } := by
+    simp [Selector.Picker.visit, Selector.Picker.step, printable, Selector.Picker.opening,
+      Selector.Picker.maxQueryLength]
+  have top :=
+    (h.2.1 false [.key (.text 'a')] _ typed [] (some "b") ["a", "b"] []).2.2.2
+      (fun _ _ empty => absurd empty (by decide))
+  exact absurd top (by decide)
+
+theorem views_stable_rejects_focus_always :
+    ¬App.ViewsStable.of (Selector.Machine.focusAlways Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
+  views_stable_rejects_focus_always_parts
+
+private theorem views_stable_rejects_self_update_parts :
+    ¬App.ViewsStable (Selector.Machine.selfUpdate Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
+  -- over the frame of a listing still loading, an update to the loaded frame would leave the
+  -- terminal as it was
+  intro h
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 2 1
+  have brought :=
+    (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) false false
+          false true false false none none (Vt.Vt.init 2 1)
+          ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).1
+      0 (by decide +kernel)
+  have loading :
+      Selector.impl.frame (Selector.Picker.opening true) {} (fun _ => default) false false false
+          none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
+        [27, 91, 48, 109, 27, 91, 72, 27, 91, 48, 59, 50, 109, 32, 27, 91, 48, 109, 32] := by
+    cbv
+  have loaded :
+      Selector.impl.frame (Selector.Picker.opening true) {} (fun _ => default) true false false
+          none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
+        [27, 91, 48, 109, 27, 91, 72, 27, 91, 48, 59, 55, 109, 32, 27, 91, 48, 109, 32] := by
+    cbv
+  have same :
+      ∀ (y : Nat) (rows : List (List UInt8)), Selector.Picker.updateFrom y rows rows = [] := by
+    intro y rows
+    induction rows generalizing y with
+    | nil => rfl
+    | cons row rest ih => simp [Selector.Picker.updateFrom, ih]
+  simp only [Selector.Machine.selfUpdate, loading, loaded] at brought
+  rw [show Selector.impl.update = Selector.Picker.update from rfl, Selector.Picker.update, same]
+    at brought
+  exact absurd brought (by decide +kernel)
+
+theorem views_stable_rejects_self_update :
+    ¬App.ViewsStable.of (Selector.Machine.selfUpdate Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
+  views_stable_rejects_self_update_parts
+
+private theorem views_stable_rejects_forgets_frame_parts :
+    ¬App.ViewsStable (Selector.Machine.forgetsFrame Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
+  -- an update between two equal frames would paint their row again over a blank terminal
+  intro h
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 2 1
+  have kept :=
+    (h.2.2.1 true [] _ rfl true [] _ rfl {} {} (fun _ => default) (fun _ => default) true false
+          false true false false none none (Vt.Vt.init 2 1)
+          ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+            decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩).2.1
+      0 (by decide +kernel) rfl
+  have painted :
+      Selector.impl.update []
+          (Selector.impl.frameRows (Selector.Picker.opening true) {} (fun _ => default) true false
+            false none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount) =
+        [27, 91, 49, 59, 49, 72, 27, 91, 48, 109, 27, 91, 48, 59, 55, 109, 32, 27, 91, 48, 109,
+          32] := by
+    cbv
+  simp only [Selector.Machine.forgetsFrame, painted] at kept
+  exact absurd kept (by decide +kernel)
+
+theorem views_stable_rejects_forgets_frame :
+    ¬App.ViewsStable.of (Selector.Machine.forgetsFrame Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
+  views_stable_rejects_forgets_frame_parts
+
+private theorem views_stable_rejects_unread_twice_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.unreadTwice Display.listing) := by
+  -- `a`, unread, then asking, would be named twice
+  intro h
+  have once := (h.2.2.2.2.2.2.1 [("a", .unread)] [("a", .asked)] "" "a").2.2 (by decide)
+  exact absurd once (by decide)
+
+theorem views_stable_rejects_unread_twice :
+    ¬App.ViewsStable.of Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
+        (Display.Listings.unreadTwice Display.listing) :=
+  views_stable_rejects_unread_twice_parts
+
+private theorem views_stable_rejects_drops_unknown_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.dropsUnknown Display.listing) := by
+  -- a row with no answer would be dropped
+  intro h
+  have kept :=
+    (h.2.2.2.2.2.2.2.1 (α := Status.Status) id [⟨.none, .unknown⟩]).1
+  exact absurd kept (by decide)
+
+theorem views_stable_rejects_drops_unknown :
+    ¬App.ViewsStable.of Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
+        (Display.Listings.dropsUnknown Display.listing) :=
+  views_stable_rejects_drops_unknown_parts
+
+private theorem views_stable_rejects_reflexive_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.reflexiveBefore Display.listing) := by
+  -- `a` would come before itself
+  intro h
+  exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.1 "a" "a" "a").1 (by decide)
+
+theorem views_stable_rejects_reflexive :
+    ¬App.ViewsStable.of Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
+        (Display.Listings.reflexiveBefore Display.listing) :=
+  views_stable_rejects_reflexive_parts
+
+private theorem views_stable_rejects_length_first_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.lengthFirst Display.listing) := by
+  -- `z` before `aa` by length and `aa` before `b` by name, but not `z` before `b`
+  intro h
+  have chained :=
+    (h.2.2.2.2.2.2.2.2.2.2.2.1 "z" "aa" "b").2.1 (by decide +kernel) (by decide +kernel)
+  exact absurd chained (by decide +kernel)
+
+theorem views_stable_rejects_length_first :
+    ¬App.ViewsStable.of Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
+        (Display.Listings.lengthFirst Display.listing) :=
+  views_stable_rejects_length_first_parts
+
 theorem render_table_head (members : List (String × ExactJSON.Value)) :
     (ExactJSON.Value.render (.table members.toArray)).toList.head? = some '{' := by
   rw [show members.toArray = (⟨members⟩ : Array (String × ExactJSON.Value)) from rfl,
@@ -733,6 +1194,145 @@ theorem listing_exact_rejects_raw :
   rw [← chars] at safe
   exact absurd safe (by decide)
 
+theorem listing_exact_rejects_unstatused :
+    ¬App.ListingExact (Display.Listings.unstatused Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- a caption that skips the status text shows nothing of a program that gives only that
+  intro h
+  exact absurd ((h.2.2.1 [("status_text", "s")]).2.1 (by decide) (by decide)) (by decide)
+
+theorem listing_exact_rejects_undescribed :
+    ¬App.ListingExact (Display.Listings.undescribed Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- a caption that skips the description shows nothing of a session an older linger described
+  intro h
+  exact absurd ((h.2.2.1 [("description", "d")]).2.2.1 (by decide) (by decide)) (by decide)
+
+private theorem command_vim : Listing.command "vim" = "vim" := by
+  unfold Listing.command String.splitOn
+  repeat (rw [String.splitOnAux.eq_1]; simp +decide only [↓reduceIte])
+
+theorem listing_exact_rejects_repeated_program :
+    ¬App.ListingExact (Display.Listings.repeatsProgram Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- `vim` beside a caption that already names it
+  intro h
+  have repeated := (h.2.2.1 [("title", "vim"), ("fg", "vim")]).2.2.2
+  have fg : Listing.foregroundText [("fg", "vim")] = "vim" := by decide
+  have bare : Listing.caption [("fg", "vim")] = "" := by decide
+  have named : Display.listing.caption [("title", "vim"), ("fg", "vim")] = "vim" := by decide
+  have kept :
+      List.filter (fun field => !["title", "status_text", "description"].contains field.1)
+          [("title", "vim"), ("fg", "vim")] =
+        [("fg", "vim")] := by
+    decide
+  simp only [Display.Listings.repeatsProgram, kept, named] at repeated
+  simp [Display.listing, Listing.program, fg, bare, command_vim] at repeated
+
+theorem listing_exact_rejects_cut_whole :
+    ¬App.ListingExact (Display.Listings.cutWhole Terminal.Vt.charWidth Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  -- `main` cut from its own row three columns wide
+  intro h
+  exact absurd (h.2.2.2.1 (some 3) {} [("name", "main")]).1 (by decide)
+
+theorem listing_exact_rejects_cut_name :
+    ¬App.ListingExact (Display.Listings.cutName Terminal.Vt.charWidth Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  -- `main` cut to a name column two wide, while the row's text holds it whole
+  intro h
+  obtain ⟨blanks, -, laid⟩ := (h.2.2.2.2.1 { nameCol := 2 } [("name", "main")]).1
+  have lengths := congrArg List.length laid
+  rw [List.length_append] at lengths
+  have short :
+      ((Display.Listings.cutName Terminal.Vt.charWidth Display.listing).columns { nameCol := 2 }
+            [("name", "main")]).flatten.length = 6 := by
+    decide
+  have whole :
+      ((Display.Listings.cutName Terminal.Vt.charWidth Display.listing).rowText none
+            { nameCol := 2 } [("name", "main")]).length = 8 := by
+    decide
+  omega
+
+theorem listing_exact_rejects_drops_socket :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        (Import.Importer.dropsSocket Import.impl) := by
+  -- the kill of the saved pane `a` removes the socket `a`
+  intro h
+  exact
+    absurd
+      (h.2.2.2.2.2.2.2.2.1 ⟨["a"], [], [], [], [], []⟩ ⟨[], [], ["a"], [], [], []⟩
+          { name := "a", dir := "", line := 0 } [] (by decide)).1
+      (by decide)
+
+theorem listing_exact_rejects_drops_checkpoint :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        (Import.Importer.dropsCheckpoint Import.impl) := by
+  -- the kill of the saved pane `a` deletes the checkpoint `a`
+  intro h
+  exact
+    absurd
+      (h.2.2.2.2.2.2.2.2.1 ⟨[], ["a"], [], [], [], []⟩ ⟨[], [], ["a"], [], [], []⟩
+          { name := "a", dir := "", line := 0 } [] (by decide)).2.1
+      (by decide)
+
+theorem listing_exact_rejects_drops_entry :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        (Import.Importer.dropsEntry Import.impl) := by
+  -- the kill of the saved pane `a` frees the name `a`
+  intro h
+  exact
+    absurd
+      (h.2.2.2.2.2.2.2.2.1 ⟨[], [], [], ["a"], [], []⟩ ⟨[], [], ["a"], [], [], []⟩
+          { name := "a", dir := "", line := 0 } [] (by decide)).2.2.1
+      (by decide)
+
+theorem listing_exact_rejects_drops_notify :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        (Import.Importer.dropsNotify Import.impl) := by
+  -- the kill of the saved pane `a` removes the notification socket `a`
+  intro h
+  exact
+    absurd
+      (h.2.2.2.2.2.2.2.2.1 ⟨[], [], [], [], [], ["a"]⟩ ⟨[], [], ["a"], [], [], []⟩
+          { name := "a", dir := "", line := 0 } [] (by decide)).2.2.2.1
+      (by decide)
+
+theorem listing_exact_rejects_lists_all :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        (Import.Importer.listsAll Import.impl) := by
+  -- the saved pane `a` listed after its kill recorded its end
+  intro h
+  exact
+    (h.2.2.2.2.2.2.2.2.1 ⟨[], [], [], [], [], []⟩ ⟨[], [], ["a"], [], [], []⟩
+          { name := "a", dir := "", line := 0 } [{ name := "a", dir := "", line := 0 }]
+          (by decide)).2.2.2.2.2
+      (List.mem_singleton.mpr rfl)
+
+theorem listing_exact_rejects_overflow_joined :
+    ¬App.ListingExact (Display.Listings.overflowJoined Terminal.Vt.charWidth Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  -- `main`, wider than a name column two wide, lays its row out as one column
+  intro h
+  have one := congrArg List.length (h.2.2.2.2.2.2.2.2.2.2 { nameCol := 2 } [("name", "main")])
+  have joined :
+      ((Display.Listings.overflowJoined Terminal.Vt.charWidth Display.listing).columns
+            { nameCol := 2 } [("name", "main")]).length = 1 := by
+    decide
+  simp only [List.length_take, joined, List.length_cons, List.length_nil] at one
+  omega
+
 theorem chooser_explicit :
     Selector.Picker.Explicit Selector.impl Display.listing := Selector.Picker.explicit_holds
 
@@ -784,5 +1384,76 @@ theorem chooser_explicit_rejects_short :
     ¬Selector.Picker.Explicit Selector.impl (Display.Listings.shortHidden Display.listing) := by
   intro h
   exact absurd (h.2 []) (by simp [Display.Listings.shortHidden])
+
+theorem chooser_explicit_rejects_cancel_accepts :
+    ¬Selector.Picker.Explicit (Selector.Machine.cancelAccepts Selector.impl) Display.listing := by
+  -- on the create row of a visit that opens with nothing listed, Esc would create `main`
+  intro h
+  have created :
+      (Selector.Machine.cancelAccepts Selector.impl).step (Selector.Picker.opening true) .cancel =
+        .create "main" := by
+    cbv
+  exact absurd ((h.1 true [] _ rfl).2.1 .cancel "main" created).1 (by simp)
+
+theorem chooser_explicit_rejects_folded :
+    ¬Selector.Picker.Explicit (Selector.Machine.createsFolded Selector.impl) Display.listing := by
+  -- with `a` listed and `A` typed, Enter on the create row would create `a`, which is listed
+  intro h
+  have reached :
+      Selector.Picker.visit (Selector.Machine.createsFolded Selector.impl).step
+          Selector.Picker.enter Selector.Picker.relist (Selector.Picker.opening true)
+          [.enter [] none ["a"] [], .key (.text 'A'), .key .down] =
+        .stay { candidates := ["a"], query := "A", cursor := 1, allowCreate := true } := by
+    cbv
+  have created :
+      (Selector.Machine.createsFolded Selector.impl).step
+          { candidates := ["a"], query := "A", cursor := 1, allowCreate := true } .accept =
+        .create "a" := by
+    cbv
+  exact ((h.1 true _ _ reached).2.1 .accept "a" created).2.2.1 (by simp)
+
+theorem chooser_explicit_rejects_unmatched :
+    ¬Selector.Picker.Explicit (Selector.Machine.createsUnmatched Selector.impl)
+        Display.listing := by
+  -- with a space typed, which no command takes as a name, Enter would create it
+  intro h
+  have reached :
+      Selector.Picker.visit (Selector.Machine.createsUnmatched Selector.impl).step
+          Selector.Picker.enter Selector.Picker.relist (Selector.Picker.opening true)
+          [.key (.text ' ')] =
+        .stay { candidates := [], query := " ", allowCreate := true } := by
+    cbv
+  have created :
+      (Selector.Machine.createsUnmatched Selector.impl).step
+          { candidates := [], query := " ", allowCreate := true } .accept =
+        .create " " := by
+    cbv
+  have named := ((h.1 true _ _ reached).2.1 .accept " " created).2.2.2.2
+  have head : (" ".splitOn "@").headD "" = " " := by cbv
+  rw [head] at named
+  have refused : Target.Name.accept " " = none := by cbv
+  rw [(Target.Name.accept_eq_some_iff " " " ").mpr ⟨rfl, named⟩] at refused
+  cases refused
+
+theorem chooser_explicit_rejects_up_stops :
+    ¬Selector.Picker.Explicit (Selector.Machine.upStops Selector.impl) Display.listing := by
+  -- of two rows, the first selected, up would stay there, where the cycle selects the second
+  intro h
+  have two : (Selector.Picker.items ["a", "b"] "" false []).length = 2 := by
+    simp [Selector.Picker.items_disabled, Selector.Picker.visible_empty_query]
+  have rows (i : Nat) :
+      (∃ next,
+          (Selector.Machine.upStops Selector.impl).step
+              { ({ candidates := ["a", "b"], allowCreate := false } : Selector.Picker.State) with
+                cursor := i }
+              .accept =
+            .stay next) ↔
+        2 ≤ i := by
+    rw [← two]
+    exact Selector.Picker.accept_stays_iff { candidates := ["a", "b"], allowCreate := false } i
+  have up :=
+    ((h.1 false [.enter [] none ["a", "b"] []] { candidates := ["a", "b"], allowCreate := false }
+          rfl).2.2.2.2.1 2 1 rows (Or.inl (by decide))).2
+  simp [Selector.Machine.upStops, Selector.Picker.press] at up
 
 end Linger

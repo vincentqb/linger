@@ -70,6 +70,33 @@ that the chooser creates only from its create row is shown to reject it. -/
 def createsAny (Sel : Machine) : Machine :=
   { Sel with step := Picker.createsAny Sel.step Sel.matchCount }
 
+/-- A wrong chooser: `Sel`, but what Enter creates folded to lower case, as the matcher folds the
+query, so that a query that differs from a listed target only in case creates that target again.
+The headline that the chooser creates only a target that is not listed is shown to reject it. -/
+@[expose]
+def createsFolded (Sel : Machine) : Machine :=
+  { Sel with
+    step := fun s key =>
+      match Sel.step s key with
+      | .create target => .create (target.map Char.toLower)
+      | outcome => outcome }
+
+/-- A wrong chooser: `Sel`, but Enter on a query that matches no row creates the query as typed,
+without the create row's check that a command takes it as a name. The headline that the chooser
+creates only a name a command takes is shown to reject it. -/
+@[expose]
+def createsUnmatched (Sel : Machine) : Machine :=
+  { Sel with
+    step := fun s key =>
+      match key with
+      | .accept =>
+        if
+            s.allowCreate && s.cursor == 0 && Sel.matchCount s == 0 && s.query != "" &&
+              !s.candidates.contains s.query then
+          .create s.query
+        else Sel.step s .accept
+      | key => Sel.step s key }
+
 /-- A wrong chooser: `Sel`, but Ctrl-D ends the visit whatever the query holds
 (`Picker.eofCancels`). The headline that Ctrl-D ends a visit only on an empty query is shown to
 reject it. -/
@@ -81,10 +108,31 @@ other key but Enter and the cancel key keeps the visit going is shown to reject 
 @[expose]
 def cancelling (Sel : Machine) : Machine := { Sel with step := fun _ _ => .cancel }
 
+/-- A wrong chooser: `Sel`, but the cancel key acts on the selected row as Enter does, so that Esc
+on the create row creates the session. The headline that the chooser creates only on Enter is
+shown to reject it. -/
+@[expose]
+def cancelAccepts (Sel : Machine) : Machine :=
+  { Sel with
+    step := fun s key =>
+      match key with
+      | .cancel => Sel.step s .accept
+      | key => Sel.step s key }
+
 /-- A wrong chooser: `Sel`, with its moves clamped (`Picker.clamped`). The headline that the moves
 cycle is shown to reject it. -/
 @[expose]
 def clamped (Sel : Machine) : Machine := { Sel with step := Picker.clamped Sel.step }
+
+/-- A wrong chooser: `Sel`, but up a step back that stops at the first row, while down still
+cycles. The headline that up moves around the rows as a cycle is shown to reject it. -/
+@[expose]
+def upStops (Sel : Machine) : Machine :=
+  { Sel with
+    step := fun s key =>
+      match key with
+      | .up => .stay { s with cursor := s.cursor - 1 }
+      | key => Sel.step s key }
 
 /-- A wrong chooser: `Sel`, but the count of the rows a query matches is the query's length. The
 headline that typing a character never makes the query match more rows is shown to reject it. -/
@@ -100,6 +148,48 @@ def resorting (Sel : Machine) : Machine :=
     relist := fun s _ ordered descriptions =>
       { s with
         candidates := ordered, descriptions } }
+
+/-- A wrong chooser: `Sel`, but a later listing starts the visit afresh, which drops the query the
+person typed. The headline that a relisting keeps the query is shown to reject it. -/
+@[expose]
+def relistClears (Sel : Machine) : Machine :=
+  { Sel with
+    relist := fun s resort ordered descriptions =>
+      { Sel.relist s resort ordered descriptions with query := "" } }
+
+/-- A wrong chooser: `Sel`, but a later listing keeps the descriptions the visit had, so that a
+changed description never shows and the query matches what a session no longer says. The headline
+that a relisting takes the descriptions it is given is shown to reject it. -/
+@[expose]
+def staleDescriptions (Sel : Machine) : Machine :=
+  { Sel with relist := fun s resort ordered _ => Sel.relist s resort ordered s.descriptions }
+
+/-- A wrong chooser: `Sel`, but its first listing in the order the listing gives, whatever order
+the view it returns from showed. The headline that entering keeps the order shown is shown to
+reject it. -/
+@[expose]
+def listedOrder (Sel : Machine) : Machine :=
+  { Sel with
+    enter := fun s _ focus ordered descriptions => Sel.enter s ordered focus ordered descriptions }
+
+/-- A wrong chooser: `Sel`, but its first listing starts the visit afresh, which drops what the
+person typed while the listing ran. The headline that entering keeps the query is shown to reject
+it. -/
+@[expose]
+def enterClears (Sel : Machine) : Machine :=
+  { Sel with
+    enter := fun s shown focus ordered descriptions =>
+      { Sel.enter s shown focus ordered descriptions with query := "" } }
+
+/-- A wrong chooser: `Sel`, but its first listing puts the cursor on the focus whatever the person
+typed while the listing ran, as though the query were empty. The headline that entering puts the
+cursor on the first row unless the query is empty and the focus is listed is shown to reject
+it. -/
+@[expose]
+def focusAlways (Sel : Machine) : Machine :=
+  { Sel with
+    enter := fun s shown focus ordered descriptions =>
+      { Sel.enter { s with query := "" } shown focus ordered descriptions with query := s.query } }
 
 /-- A wrong chooser: `Sel`, but its first listing puts the cursor on the first row, whatever it
 returns to. The headline that entering puts the cursor on the focus is shown to reject it. -/
@@ -117,6 +207,20 @@ def repaintsAll (Sel : Machine) : Machine :=
   { Sel with
     update := fun _ after =>
       [0x1B, 0x5B, 0x48, 0x1B, 0x5B, 0x32, 0x4A] ++ (after.intersperse [0x0D, 0x0A]).flatten }
+
+/-- A wrong chooser: `Sel`, but an update that compares the new frame's rows with themselves, as
+though the terminal already showed them, so that it finds no row that changed and writes nothing.
+The headline that an update brings a terminal from one frame to the next is shown to reject it. -/
+@[expose]
+def selfUpdate (Sel : Machine) : Machine :=
+  { Sel with update := fun _ after => Sel.update after after }
+
+/-- A wrong chooser: `Sel`, but an update that forgets the frame before it and paints every row in
+place, as though the terminal showed nothing. The headline that an update leaves each row the two
+frames share as it was is shown to reject it. -/
+@[expose]
+def forgetsFrame (Sel : Machine) : Machine :=
+  { Sel with update := fun _ after => Sel.update [] after }
 
 /-- A wrong chooser: `Sel`, but remote rows due after every event. The headline that a listing
 queries remote hosts only when they are due is shown to reject it. -/

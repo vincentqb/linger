@@ -30,9 +30,47 @@ end. -/
 def Importer.recordsNothing (I : Importer V) : Importer V :=
   { I with dismiss := fun records _ => records }
 
+/-- A wrong import: one whose kill of a saved pane also removes the socket of its name, as a kill
+of a live session does. -/
+@[expose]
+def Importer.dropsSocket (I : Importer V) : Importer V :=
+  { I with
+    dismiss := fun records name =>
+      { I.dismiss records name with sockets := (I.dismiss records name).sockets.erase name } }
+
+/-- A wrong import: one whose kill of a saved pane also deletes the checkpoint of its name, as a
+kill of a saved session does. -/
+@[expose]
+def Importer.dropsCheckpoint (I : Importer V) : Importer V :=
+  { I with
+    dismiss := fun records name =>
+      { I.dismiss records name with
+        checkpoints := (I.dismiss records name).checkpoints.erase name } }
+
+/-- A wrong import: one whose kill of a saved pane also frees its name's entry in the names
+directory, as a kill of a session frees its name. -/
+@[expose]
+def Importer.dropsEntry (I : Importer V) : Importer V :=
+  { I with
+    dismiss := fun records name =>
+      { I.dismiss records name with entries := (I.dismiss records name).entries.erase name } }
+
+/-- A wrong import: one whose kill of a saved pane also removes the notification socket of its
+name, as a session's end does. -/
+@[expose]
+def Importer.dropsNotify (I : Importer V) : Importer V :=
+  { I with
+    dismiss := fun records name =>
+      { I.dismiss records name with notifies := (I.dismiss records name).notifies.erase name } }
+
 /-- A wrong import: one that lists no pane of a save. -/
 @[expose]
 def Importer.listsNothing (I : Importer V) : Importer V := { I with listed := fun _ _ => [] }
+
+/-- A wrong import: one that lists every pane of a save, whatever records linger keeps of its
+name. -/
+@[expose]
+def Importer.listsAll (I : Importer V) : Importer V := { I with listed := fun _ panes => panes }
 
 /-- A wrong import: one whose attach of a saved pane writes its checkpoint whatever record holds
 its name. -/

@@ -2319,6 +2319,38 @@ theorem status_declared_rejects_swapped_icons :
 theorem status_declared_rejects_swapped_words :
     ¬App.StatusDeclared (Display.Statuses.swappedWords Display.status) Display.listing := by sorry
 
+@[kills status_declared]
+theorem status_declared_rejects_one_mark :
+    ¬App.StatusDeclared (Display.Statuses.oneMark Display.status) Display.listing := by sorry
+
+@[kills status_declared]
+theorem status_declared_rejects_blank_idle :
+    ¬App.StatusDeclared (Display.Statuses.blankIdle Display.status) Display.listing := by sorry
+
+@[kills status_declared]
+theorem status_declared_rejects_dash :
+    ¬App.StatusDeclared (Display.Statuses.dashNone Display.status) Display.listing := by sorry
+
+@[kills status_declared]
+theorem status_declared_rejects_paused_unknown :
+    ¬App.StatusDeclared (Display.Statuses.pausedUnknown Display.status) Display.listing := by sorry
+
+@[kills status_declared]
+theorem status_declared_rejects_unread_none :
+    ¬App.StatusDeclared (Display.Statuses.unreadNone Display.status) Display.listing := by sorry
+
+@[kills status_declared]
+theorem status_declared_rejects_ended_ok :
+    ¬App.StatusDeclared Display.status (Display.Listings.endedOk Display.listing) := by sorry
+
+@[kills status_declared]
+theorem status_declared_rejects_peer_live :
+    ¬App.StatusDeclared Display.status (Display.Listings.peerLive Display.listing) := by sorry
+
+@[kills status_declared]
+theorem status_declared_rejects_remote_saved :
+    ¬App.StatusDeclared Display.status (Display.Listings.remoteSaved Display.listing) := by sorry
+
 theorem views_stable :
     App.ViewsStable.of Selector.impl
       (fun v : Vt.Vt =>
@@ -2552,6 +2584,164 @@ theorem views_stable_rejects_lexicographic :
         (Display.Listings.lexicographic Display.listing) := by
   sorry
 
+@[kills views_stable]
+theorem views_stable_rejects_relist_clears :
+    ¬App.ViewsStable.of (Selector.Machine.relistClears Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_stale_descriptions :
+    ¬App.ViewsStable.of (Selector.Machine.staleDescriptions Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_listed_order :
+    ¬App.ViewsStable.of (Selector.Machine.listedOrder Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_enter_clears :
+    ¬App.ViewsStable.of (Selector.Machine.enterClears Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_focus_always :
+    ¬App.ViewsStable.of (Selector.Machine.focusAlways Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_self_update :
+    ¬App.ViewsStable.of (Selector.Machine.selfUpdate Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_forgets_frame :
+    ¬App.ViewsStable.of (Selector.Machine.forgetsFrame Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_unread_twice :
+    ¬App.ViewsStable.of Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
+        (Display.Listings.unreadTwice Display.listing) := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_drops_unknown :
+    ¬App.ViewsStable.of Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
+        (Display.Listings.dropsUnknown Display.listing) := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_reflexive :
+    ¬App.ViewsStable.of Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
+        (Display.Listings.reflexiveBefore Display.listing) := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_length_first :
+    ¬App.ViewsStable.of Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
+        (Display.Listings.lengthFirst Display.listing) := by
+  sorry
+
 theorem listing_exact :
     App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
       App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
@@ -2635,6 +2825,83 @@ theorem listing_exact_rejects_raw :
         Import.impl := by
   sorry
 
+@[kills listing_exact]
+theorem listing_exact_rejects_unstatused :
+    ¬App.ListingExact (Display.Listings.unstatused Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_undescribed :
+    ¬App.ListingExact (Display.Listings.undescribed Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_repeated_program :
+    ¬App.ListingExact (Display.Listings.repeatsProgram Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_cut_whole :
+    ¬App.ListingExact (Display.Listings.cutWhole Terminal.Vt.charWidth Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_cut_name :
+    ¬App.ListingExact (Display.Listings.cutName Terminal.Vt.charWidth Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_drops_socket :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        (Import.Importer.dropsSocket Import.impl) := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_drops_checkpoint :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        (Import.Importer.dropsCheckpoint Import.impl) := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_drops_entry :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        (Import.Importer.dropsEntry Import.impl) := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_drops_notify :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        (Import.Importer.dropsNotify Import.impl) := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_lists_all :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        (Import.Importer.listsAll Import.impl) := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_overflow_joined :
+    ¬App.ListingExact (Display.Listings.overflowJoined Terminal.Vt.charWidth Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  sorry
+
 theorem chooser_explicit : Selector.Picker.Explicit Selector.impl Display.listing := by sorry
 
 @[kills chooser_explicit]
@@ -2674,5 +2941,25 @@ theorem chooser_explicit_rejects_length :
 theorem chooser_explicit_rejects_short :
     ¬Selector.Picker.Explicit Selector.impl (Display.Listings.shortHidden Display.listing) := by
   sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_cancel_accepts :
+    ¬Selector.Picker.Explicit (Selector.Machine.cancelAccepts Selector.impl) Display.listing := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_folded :
+    ¬Selector.Picker.Explicit (Selector.Machine.createsFolded Selector.impl) Display.listing := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_unmatched :
+    ¬Selector.Picker.Explicit (Selector.Machine.createsUnmatched Selector.impl)
+        Display.listing := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_up_stops :
+    ¬Selector.Picker.Explicit (Selector.Machine.upStops Selector.impl) Display.listing := by sorry
 
 end Linger

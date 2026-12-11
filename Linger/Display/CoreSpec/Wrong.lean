@@ -49,6 +49,13 @@ def tsv (rows : List (List (String × String))) : String :=
     (rows.map fun row =>
       String.join (row.map fun (key, value) => key ++ "\t" ++ value ++ "\n") ++ "\n")
 
+/-- The longest start of `cs` that fits `room` display columns, each character as wide as
+`charWidth` says: what a terminal shows of a line it cuts at its edge. -/
+@[expose]
+def fit (charWidth : Char → Nat) : Nat → List Char → List Char
+  | _, [] => []
+  | room, c :: cs => if charWidth c ≤ room then c :: fit charWidth (room - charWidth c) cs else []
+
 end Linger.Display.Listing
 
 namespace Linger.Display
@@ -200,6 +207,54 @@ summary counts the asks and the unread with their marks is shown to reject them.
 def Statuses.counting (S : Statuses) : Statuses :=
   { S with summary := fun all => toString all.length }
 
+/-- Wrong statuses: `S`, but one mark for anything since you looked, a bell marked with the dot of
+new lines, under a legend and a summary that say so, the bell's line and its count with the dot:
+statuses consistent with themselves. The headline that each attention has its own mark is shown to
+reject them. -/
+@[expose]
+def Statuses.oneMark (S : Statuses) : Statuses :=
+  { S with
+    mark := fun a => if a = .asked then S.mark .unread else S.mark a
+    legend :=
+      S.legend.map fun line => line.map fun c => if c = S.mark .asked then S.mark .unread else c
+    summary := fun attentions =>
+      (S.summary attentions).map fun c => if c = S.mark .asked then S.mark .unread else c }
+
+/-- Wrong statuses: `S`, but a session that runs and declares nothing shown with a blank state
+column, as no news is a blank attention, under a legend whose line says so: statuses consistent
+with themselves. The headline that no mark is an icon is shown to reject them. -/
+@[expose]
+def Statuses.blankIdle (S : Statuses) : Statuses :=
+  { S with
+    icon := fun x => if x = .idle then ' ' else S.icon x
+    legend :=
+      S.legend.map fun line =>
+        if line = Status.legendLine (S.icon .idle) Status.State.idle.meaning then
+          Status.legendLine ' ' Status.State.idle.meaning
+        else line }
+
+/-- Wrong statuses: `S`, but no news marked with a dash, a placeholder in the first column. The
+headline that no news is a blank first column is shown to reject them. -/
+@[expose]
+def Statuses.dashNone (S : Statuses) : Statuses :=
+  { S with mark := fun a => if a = .none then '-' else S.mark a }
+
+/-- Wrong statuses: `S`, but porcelain's `paused` read back as no answer, as a reader written
+before the paused state reads it. The headline that each state's word reads back as it is shown
+to reject them. -/
+@[expose]
+def Statuses.pausedUnknown (S : Statuses) : Statuses :=
+  { S with ofName := fun word => if word = S.name .paused then .unknown else S.ofName word }
+
+/-- Wrong statuses: `S`, but porcelain's `unread` read back as no news, as a reader that knows only
+the asks reads it. The headline that each attention's word reads back as it is shown to reject
+them. -/
+@[expose]
+def Statuses.unreadNone (S : Statuses) : Statuses :=
+  { S with
+    ofAttentionName := fun word =>
+      if word = S.attentionName .unread then .none else S.ofAttentionName word }
+
 /-- Wrong listings: `L`, but every row shown unknown with no attention. The headline that a saved
 session reads as its ending is shown to reject them. -/
 @[expose]
@@ -211,6 +266,41 @@ that does not answer reads `?` is shown to reject them. -/
 @[expose]
 def Listings.idleRows (L : Listings) : Listings :=
   { L with rowStatus := fun _ => { attention := .none, state := .idle } }
+
+/-- Wrong listings: `L`, but a saved session whose program ended read as one that exited 0,
+whatever status its end record holds, as a reader that finds the record and reads no further does.
+The headline that a saved session reads as its ending is shown to reject them. -/
+@[expose]
+def Listings.endedOk (L : Listings) : Listings :=
+  { L with
+    rowStatus := fun row =>
+      match row with
+      | .ended _ => L.rowStatus (.ended 0)
+      | row => L.rowStatus row }
+
+/-- Wrong listings: `L`, but a remote row read through its peer's words as a live one, whether or
+not the peer lists the session live, so that a session saved on a host shows the state it last
+ran in. The headline that a remote row the peer lists as saved reads as a session with no daemon
+is shown to reject them. -/
+@[expose]
+def Listings.peerLive (L : Listings) : Listings :=
+  { L with
+    rowStatus := fun row =>
+      match row with
+      | .remote _ attention status => L.rowStatus (.remote true attention status)
+      | row => L.rowStatus row }
+
+/-- Wrong listings: `L`, but every remote row the peer lists as saved read as one a resume runs
+again, `~`, even one whose program the peer says ended. The headline that such a row reads as its
+peer's status once the peer says its program ended is shown to reject them. -/
+@[expose]
+def Listings.remoteSaved (L : Listings) : Listings :=
+  { L with
+    rowStatus := fun row =>
+      match row with
+      | .remote false attention status =>
+        { L.rowStatus (.remote false attention status) with state := .resumable }
+      | row => L.rowStatus row }
 
 /-- Wrong listings: `L`, but a row's fields the session's answer as it came. The headline that a
 row's fields name its socket is shown to reject them. -/
@@ -229,6 +319,35 @@ caption is the title, else the status text, else the description is shown to rej
 def Listings.described (L : Listings) : Listings :=
   { L with caption := fun info => (info.lookup "description").getD "" }
 
+/-- Wrong listings: `L`, but a caption and a program that skip the status text a program gives
+through `sd_notify`, as a listing written before linger read it does: the title, else the
+description. The headline that the caption is the status text when there is no title is shown to
+reject them. -/
+@[expose]
+def Listings.unstatused (L : Listings) : Listings :=
+  { L with
+    caption := fun info => L.caption (info.filter fun field => field.1 != "status_text")
+    program := fun info => L.program (info.filter fun field => field.1 != "status_text") }
+
+/-- Wrong listings: `L`, but a caption and a program of only the program's words, the title and the
+status text, which skip the description an older linger saved. The headline that the caption is
+the description when the program gives no words is shown to reject them. -/
+@[expose]
+def Listings.undescribed (L : Listings) : Listings :=
+  { L with
+    caption := fun info => L.caption (info.filter fun field => field.1 != "description")
+    program := fun info => L.program (info.filter fun field => field.1 != "description") }
+
+/-- Wrong listings: `L`, but a program read without the caption, so that a row shows the
+foreground program even when its caption already names it. The headline that a row never shows
+its program's command twice is shown to reject them. -/
+@[expose]
+def Listings.repeatsProgram (L : Listings) : Listings :=
+  { L with
+    program := fun info =>
+      L.program
+        (info.filter fun field => !["title", "status_text", "description"].contains field.1) }
+
 /-- Wrong listings: `L`, but a row's text its columns before its name, by `S`'s glyphs, its name,
 each of its characters as `textChar` shows it, and an ellipsis, whatever its width. The headline
 that a row's text is no wider than its width is shown to reject them. -/
@@ -241,11 +360,45 @@ def Listings.overflowing (S : Statuses) (textChar : Char → Char) (L : Listings
         S.icon (S.ofName ((info.lookup "status").getD "")) ::
         ' ' :: (((info.lookup "name").getD "").toList.map textChar ++ ['…', '…', '…']) }
 
+/-- Wrong listings: `L`, but a row's text within a width cut to it as a whole, its badges and its
+name too, as a terminal cuts a line at its edge (`Listing.fit`), each character as wide as
+`charWidth` says. The headline that a row's text begins with its badges and its whole name at
+every width is shown to reject them. -/
+@[expose]
+def Listings.cutWhole (charWidth : Char → Nat) (L : Listings) : Listings :=
+  { L with
+    rowText := fun width layout info =>
+      match width with
+      | some w => Listing.fit charWidth w (L.rowText none layout info)
+      | none => L.rowText none layout info }
+
 /-- Wrong listings: `L`, but a row's values joined in one column. The headline that a row's
 columns lay out its text is shown to reject them. -/
 @[expose]
 def Listings.joined (L : Listings) : Listings :=
   { L with columns := fun _ info => [(String.intercalate " " (info.map (·.2))).toList] }
+
+/-- Wrong listings: `L`, but a row's columns with a name longer than its column cut to the column
+(`Listing.fit`), each character as wide as `charWidth` says, while the row's text shows the whole
+name. The headline that a row's columns lay out its text is shown to reject them. -/
+@[expose]
+def Listings.cutName (charWidth : Char → Nat) (L : Listings) : Listings :=
+  { L with
+    columns := fun layout info =>
+      (L.columns layout info).set 2
+        (Listing.fit charWidth layout.nameCol ((L.columns layout info).getD 2 [])) }
+
+/-- Wrong listings: `L`, but a row whose name is wider than its column, each character as wide as
+`charWidth` says, laid out as one column, as a view that gives up on its columns when a name
+overflows. The headline that a row's first two columns are its mark and its icon is shown to
+reject them. -/
+@[expose]
+def Listings.overflowJoined (charWidth : Char → Nat) (L : Listings) : Listings :=
+  { L with
+    columns := fun layout info =>
+      if (((info.lookup "name").getD "").toList.map charWidth).sum ≤ layout.nameCol then
+        L.columns layout info
+      else [(L.columns layout info).flatten] }
 
 /-- Wrong listings: `L`, but a row's values in one cell. The headline that a cell reads only its
 sources is shown to reject them. -/
@@ -293,6 +446,17 @@ headline that an alert never names one's own session is shown to reject them. -/
 @[expose]
 def Listings.withSelf (L : Listings) : Listings := { L with announce := Alert.withSelf }
 
+/-- Wrong listings: `L`, but alerts that name a session that came to ask a second time when the
+earlier listing showed it unread, once for its ask and once more for the news it held. The headline
+that an alert names each session once is shown to reject them. -/
+@[expose]
+def Listings.unreadTwice (L : Listings) : Listings :=
+  { L with
+    announce := fun previous current own =>
+      L.announce previous current own ++
+        (L.announce previous current own).filter fun name =>
+          previous.any fun before => before.contains (name, .unread) }
+
 /-- Wrong listings: `L`, but rows as they arrived (`View.arrival`). The headline that a sort puts
 the rows that need attention first is shown to reject them. -/
 @[expose]
@@ -316,6 +480,15 @@ them. -/
 @[expose]
 def Listings.endedAboveSaved (L : Listings) : Listings := { L with sort := View.endedAboveSaved }
 
+/-- Wrong listings: `L`, but a sort that leaves out the rows whose status is unknown, as a view
+that hides the sessions whose daemon did not answer. The headline that a sort keeps the rows is
+shown to reject them. -/
+@[expose]
+def Listings.dropsUnknown (L : Listings) : Listings :=
+  { L with
+    sort := fun {_} status rows =>
+      L.sort status (rows.filter fun x => (status x).state != .unknown) }
+
 /-- Wrong listings: `L`, but no name before another. The headline that names compare as a strict
 total order is shown to reject them. -/
 @[expose]
@@ -326,6 +499,19 @@ compare reading numbers by value is shown to reject them. -/
 @[expose]
 def Listings.lexicographic (L : Listings) : Listings :=
   { L with before := fun a b => decide (a < b) }
+
+/-- Wrong listings: `L`, but a name before itself, as `≤` written where `<` was meant. The headline
+that no name comes before itself is shown to reject them. -/
+@[expose]
+def Listings.reflexiveBefore (L : Listings) : Listings :=
+  { L with before := fun a b => a == b || L.before a b }
+
+/-- Wrong listings: `L`, but a shorter name before a longer one, else as `L` orders them, the order
+of names by length whose tie-break lost its guard of equal lengths. The headline that names compare
+as a transitive order is shown to reject them. -/
+@[expose]
+def Listings.lengthFirst (L : Listings) : Listings :=
+  { L with before := fun a b => decide (a.length < b.length) || L.before a b }
 
 /-- Wrong listings: `L`, but one target left out of any targets, under a count that names none.
 The headline that the count of the targets left out is the sum of the counts it names is shown to
