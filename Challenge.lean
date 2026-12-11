@@ -428,352 +428,41 @@ theorem fields_from_owners_rejects_kept :
                     received := by
   sorry
 
-theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg) :
-    (Session.impl.reach o pre).all
-          (fun s =>
-            (!Rights.inert (Session.impl.client? s id) ||
-                (Session.impl.step s (.msg id m)).2.all (Effect.only id) &&
-                  (Session.impl.step s (.malformed id)).2.all (Effect.only id)) &&
-              (Session.impl.client? s id).all
-                (fun _ =>
-                  !Unknown.is m || (Session.impl.step s (.msg id m)).2 == [Unknown.refusal id]) &&
-              (Session.impl.client? (Session.impl.step s ev).1 id).map Rights.of ==
-                Rights.after (Session.impl.client? s) (Session.impl.peers s).length ev id &&
-              (Session.impl.step s ev).2.filterMap Effect.ptySize ==
-                Size.owed (Session.impl.client? s) (Session.impl.peers s)
-                  ((Session.impl.screen s).colCount, (Session.impl.screen s).rowCount) ev &&
-              ((Session.impl.screen (Session.impl.step s (.msg id m)).1).colCount,
-                  (Session.impl.screen (Session.impl.step s (.msg id m)).1).rowCount) ==
-                Size.after (Session.impl.client? s) (Session.impl.peers s)
-                  ((Session.impl.screen s).colCount, (Session.impl.screen s).rowCount)
-                  (.msg id m)) =
-        true ∧
-      (Session.impl.reach o (pre ++ [.msg id m])).map Session.impl.screen =
-        (Session.impl.reach o pre).map
-          (fun s =>
-            bif Rights.inert (Session.impl.client? s id) || Unknown.is m then Session.impl.screen s
-            else Session.impl.screen (Session.impl.step s (.msg id m)).1) ∧
-      (Session.impl.reach o (pre ++ [.malformed id])).map Session.impl.screen =
-        (Session.impl.reach o pre).map Session.impl.screen := by
-  sorry
+theorem writers_only : WritersOnly.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount := by sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_kept :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
-        ((Session.Machine.keepsInput Session.impl).reach o pre).all
-              (fun s =>
-                (!Rights.inert ((Session.Machine.keepsInput Session.impl).client? s id) ||
-                    ((Session.Machine.keepsInput Session.impl).step s (.msg id m)).2.all
-                        (Effect.only id) &&
-                      ((Session.Machine.keepsInput Session.impl).step s (.malformed id)).2.all
-                        (Effect.only id)) &&
-                  ((Session.Machine.keepsInput Session.impl).client? s id).all
-                    (fun _ =>
-                      !Unknown.is m ||
-                        ((Session.Machine.keepsInput Session.impl).step s (.msg id m)).2 ==
-                          [Unknown.refusal id]) &&
-                  ((Session.Machine.keepsInput Session.impl).client?
-                          ((Session.Machine.keepsInput Session.impl).step s ev).1 id).map
-                      Rights.of ==
-                    Rights.after ((Session.Machine.keepsInput Session.impl).client? s)
-                      ((Session.Machine.keepsInput Session.impl).peers s).length ev id &&
-                  ((Session.Machine.keepsInput Session.impl).step s ev).2.filterMap
-                      Effect.ptySize ==
-                    Size.owed ((Session.Machine.keepsInput Session.impl).client? s)
-                      ((Session.Machine.keepsInput Session.impl).peers s)
-                      (((Session.Machine.keepsInput Session.impl).screen s).colCount,
-                        ((Session.Machine.keepsInput Session.impl).screen s).rowCount)
-                      ev &&
-                  (((Session.Machine.keepsInput Session.impl).screen
-                          ((Session.Machine.keepsInput Session.impl).step s
-                              (.msg id m)).1).colCount,
-                      ((Session.Machine.keepsInput Session.impl).screen
-                          ((Session.Machine.keepsInput Session.impl).step s
-                              (.msg id m)).1).rowCount) ==
-                    Size.after ((Session.Machine.keepsInput Session.impl).client? s)
-                      ((Session.Machine.keepsInput Session.impl).peers s)
-                      (((Session.Machine.keepsInput Session.impl).screen s).colCount,
-                        ((Session.Machine.keepsInput Session.impl).screen s).rowCount)
-                      (.msg id m)) =
-            true ∧
-          ((Session.Machine.keepsInput Session.impl).reach o (pre ++ [.msg id m])).map
-              (Session.Machine.keepsInput Session.impl).screen =
-            ((Session.Machine.keepsInput Session.impl).reach o pre).map
-              (fun s =>
-                bif
-                    Rights.inert ((Session.Machine.keepsInput Session.impl).client? s id) ||
-                      Unknown.is m then
-                  (Session.Machine.keepsInput Session.impl).screen s
-                else
-                  (Session.Machine.keepsInput Session.impl).screen
-                    ((Session.Machine.keepsInput Session.impl).step s (.msg id m)).1) ∧
-          ((Session.Machine.keepsInput Session.impl).reach o (pre ++ [.malformed id])).map
-              (Session.Machine.keepsInput Session.impl).screen =
-            ((Session.Machine.keepsInput Session.impl).reach o pre).map
-              (Session.Machine.keepsInput Session.impl).screen := by
+    ¬WritersOnly.of (Session.Machine.keepsInput Session.impl) Vt.Vt.colCount Vt.Vt.rowCount := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_watched :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
-        ((Session.Machine.watcherSizes Session.impl).reach o pre).all
-              (fun s =>
-                (!Rights.inert ((Session.Machine.watcherSizes Session.impl).client? s id) ||
-                    ((Session.Machine.watcherSizes Session.impl).step s (.msg id m)).2.all
-                        (Effect.only id) &&
-                      ((Session.Machine.watcherSizes Session.impl).step s (.malformed id)).2.all
-                        (Effect.only id)) &&
-                  ((Session.Machine.watcherSizes Session.impl).client? s id).all
-                    (fun _ =>
-                      !Unknown.is m ||
-                        ((Session.Machine.watcherSizes Session.impl).step s (.msg id m)).2 ==
-                          [Unknown.refusal id]) &&
-                  ((Session.Machine.watcherSizes Session.impl).client?
-                          ((Session.Machine.watcherSizes Session.impl).step s ev).1 id).map
-                      Rights.of ==
-                    Rights.after ((Session.Machine.watcherSizes Session.impl).client? s)
-                      ((Session.Machine.watcherSizes Session.impl).peers s).length ev id &&
-                  ((Session.Machine.watcherSizes Session.impl).step s ev).2.filterMap
-                      Effect.ptySize ==
-                    Size.owed ((Session.Machine.watcherSizes Session.impl).client? s)
-                      ((Session.Machine.watcherSizes Session.impl).peers s)
-                      (((Session.Machine.watcherSizes Session.impl).screen s).colCount,
-                        ((Session.Machine.watcherSizes Session.impl).screen s).rowCount)
-                      ev &&
-                  (((Session.Machine.watcherSizes Session.impl).screen
-                          ((Session.Machine.watcherSizes Session.impl).step s
-                              (.msg id m)).1).colCount,
-                      ((Session.Machine.watcherSizes Session.impl).screen
-                          ((Session.Machine.watcherSizes Session.impl).step s
-                              (.msg id m)).1).rowCount) ==
-                    Size.after ((Session.Machine.watcherSizes Session.impl).client? s)
-                      ((Session.Machine.watcherSizes Session.impl).peers s)
-                      (((Session.Machine.watcherSizes Session.impl).screen s).colCount,
-                        ((Session.Machine.watcherSizes Session.impl).screen s).rowCount)
-                      (.msg id m)) =
-            true ∧
-          ((Session.Machine.watcherSizes Session.impl).reach o (pre ++ [.msg id m])).map
-              (Session.Machine.watcherSizes Session.impl).screen =
-            ((Session.Machine.watcherSizes Session.impl).reach o pre).map
-              (fun s =>
-                bif
-                    Rights.inert ((Session.Machine.watcherSizes Session.impl).client? s id) ||
-                      Unknown.is m then
-                  (Session.Machine.watcherSizes Session.impl).screen s
-                else
-                  (Session.Machine.watcherSizes Session.impl).screen
-                    ((Session.Machine.watcherSizes Session.impl).step s (.msg id m)).1) ∧
-          ((Session.Machine.watcherSizes Session.impl).reach o (pre ++ [.malformed id])).map
-              (Session.Machine.watcherSizes Session.impl).screen =
-            ((Session.Machine.watcherSizes Session.impl).reach o pre).map
-              (Session.Machine.watcherSizes Session.impl).screen := by
+    ¬WritersOnly.of (Session.Machine.watcherSizes Session.impl) Vt.Vt.colCount Vt.Vt.rowCount := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_unsized :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
-        ((Session.Machine.without Effect.resizes Session.impl).reach o pre).all
-              (fun s =>
-                (!Rights.inert
-                        ((Session.Machine.without Effect.resizes Session.impl).client? s id) ||
-                    ((Session.Machine.without Effect.resizes Session.impl).step s (.msg id m)).2.all
-                        (Effect.only id) &&
-                      ((Session.Machine.without Effect.resizes Session.impl).step s
-                            (.malformed id)).2.all
-                        (Effect.only id)) &&
-                  ((Session.Machine.without Effect.resizes Session.impl).client? s id).all
-                    (fun _ =>
-                      !Unknown.is m ||
-                        ((Session.Machine.without Effect.resizes Session.impl).step s
-                              (.msg id m)).2 ==
-                          [Unknown.refusal id]) &&
-                  ((Session.Machine.without Effect.resizes Session.impl).client?
-                          ((Session.Machine.without Effect.resizes Session.impl).step s ev).1
-                          id).map
-                      Rights.of ==
-                    Rights.after ((Session.Machine.without Effect.resizes Session.impl).client? s)
-                      ((Session.Machine.without Effect.resizes Session.impl).peers s).length ev
-                      id &&
-                  ((Session.Machine.without Effect.resizes Session.impl).step s ev).2.filterMap
-                      Effect.ptySize ==
-                    Size.owed ((Session.Machine.without Effect.resizes Session.impl).client? s)
-                      ((Session.Machine.without Effect.resizes Session.impl).peers s)
-                      (((Session.Machine.without Effect.resizes Session.impl).screen s).colCount,
-                        ((Session.Machine.without Effect.resizes Session.impl).screen s).rowCount)
-                      ev &&
-                  (((Session.Machine.without Effect.resizes Session.impl).screen
-                          ((Session.Machine.without Effect.resizes Session.impl).step s
-                              (.msg id m)).1).colCount,
-                      ((Session.Machine.without Effect.resizes Session.impl).screen
-                          ((Session.Machine.without Effect.resizes Session.impl).step s
-                              (.msg id m)).1).rowCount) ==
-                    Size.after ((Session.Machine.without Effect.resizes Session.impl).client? s)
-                      ((Session.Machine.without Effect.resizes Session.impl).peers s)
-                      (((Session.Machine.without Effect.resizes Session.impl).screen s).colCount,
-                        ((Session.Machine.without Effect.resizes Session.impl).screen s).rowCount)
-                      (.msg id m)) =
-            true ∧
-          ((Session.Machine.without Effect.resizes Session.impl).reach o (pre ++ [.msg id m])).map
-              (Session.Machine.without Effect.resizes Session.impl).screen =
-            ((Session.Machine.without Effect.resizes Session.impl).reach o pre).map
-              (fun s =>
-                bif
-                    Rights.inert
-                        ((Session.Machine.without Effect.resizes Session.impl).client? s id) ||
-                      Unknown.is m then
-                  (Session.Machine.without Effect.resizes Session.impl).screen s
-                else
-                  (Session.Machine.without Effect.resizes Session.impl).screen
-                    ((Session.Machine.without Effect.resizes Session.impl).step s (.msg id m)).1) ∧
-          ((Session.Machine.without Effect.resizes Session.impl).reach o
-                  (pre ++ [.malformed id])).map
-              (Session.Machine.without Effect.resizes Session.impl).screen =
-            ((Session.Machine.without Effect.resizes Session.impl).reach o pre).map
-              (Session.Machine.without Effect.resizes Session.impl).screen := by
+    ¬WritersOnly.of (Session.Machine.without Effect.resizes Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_moded :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
-        ((Session.Machine.watchesUnsized Session.impl).reach o pre).all
-              (fun s =>
-                (!Rights.inert ((Session.Machine.watchesUnsized Session.impl).client? s id) ||
-                    ((Session.Machine.watchesUnsized Session.impl).step s (.msg id m)).2.all
-                        (Effect.only id) &&
-                      ((Session.Machine.watchesUnsized Session.impl).step s (.malformed id)).2.all
-                        (Effect.only id)) &&
-                  ((Session.Machine.watchesUnsized Session.impl).client? s id).all
-                    (fun _ =>
-                      !Unknown.is m ||
-                        ((Session.Machine.watchesUnsized Session.impl).step s (.msg id m)).2 ==
-                          [Unknown.refusal id]) &&
-                  ((Session.Machine.watchesUnsized Session.impl).client?
-                          ((Session.Machine.watchesUnsized Session.impl).step s ev).1 id).map
-                      Rights.of ==
-                    Rights.after ((Session.Machine.watchesUnsized Session.impl).client? s)
-                      ((Session.Machine.watchesUnsized Session.impl).peers s).length ev id &&
-                  ((Session.Machine.watchesUnsized Session.impl).step s ev).2.filterMap
-                      Effect.ptySize ==
-                    Size.owed ((Session.Machine.watchesUnsized Session.impl).client? s)
-                      ((Session.Machine.watchesUnsized Session.impl).peers s)
-                      (((Session.Machine.watchesUnsized Session.impl).screen s).colCount,
-                        ((Session.Machine.watchesUnsized Session.impl).screen s).rowCount)
-                      ev &&
-                  (((Session.Machine.watchesUnsized Session.impl).screen
-                          ((Session.Machine.watchesUnsized Session.impl).step s
-                              (.msg id m)).1).colCount,
-                      ((Session.Machine.watchesUnsized Session.impl).screen
-                          ((Session.Machine.watchesUnsized Session.impl).step s
-                              (.msg id m)).1).rowCount) ==
-                    Size.after ((Session.Machine.watchesUnsized Session.impl).client? s)
-                      ((Session.Machine.watchesUnsized Session.impl).peers s)
-                      (((Session.Machine.watchesUnsized Session.impl).screen s).colCount,
-                        ((Session.Machine.watchesUnsized Session.impl).screen s).rowCount)
-                      (.msg id m)) =
-            true ∧
-          ((Session.Machine.watchesUnsized Session.impl).reach o (pre ++ [.msg id m])).map
-              (Session.Machine.watchesUnsized Session.impl).screen =
-            ((Session.Machine.watchesUnsized Session.impl).reach o pre).map
-              (fun s =>
-                bif
-                    Rights.inert ((Session.Machine.watchesUnsized Session.impl).client? s id) ||
-                      Unknown.is m then
-                  (Session.Machine.watchesUnsized Session.impl).screen s
-                else
-                  (Session.Machine.watchesUnsized Session.impl).screen
-                    ((Session.Machine.watchesUnsized Session.impl).step s (.msg id m)).1) ∧
-          ((Session.Machine.watchesUnsized Session.impl).reach o (pre ++ [.malformed id])).map
-              (Session.Machine.watchesUnsized Session.impl).screen =
-            ((Session.Machine.watchesUnsized Session.impl).reach o pre).map
-              (Session.Machine.watchesUnsized Session.impl).screen := by
+    ¬WritersOnly.of (Session.Machine.watchesUnsized Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount := by
   sorry
 
 @[kills writers_only]
 theorem writers_only_rejects_silent :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
-        ((Session.Machine.without Effect.refuses Session.impl).reach o pre).all
-              (fun s =>
-                (!Rights.inert
-                        ((Session.Machine.without Effect.refuses Session.impl).client? s id) ||
-                    ((Session.Machine.without Effect.refuses Session.impl).step s (.msg id m)).2.all
-                        (Effect.only id) &&
-                      ((Session.Machine.without Effect.refuses Session.impl).step s
-                            (.malformed id)).2.all
-                        (Effect.only id)) &&
-                  ((Session.Machine.without Effect.refuses Session.impl).client? s id).all
-                    (fun _ =>
-                      !Unknown.is m ||
-                        ((Session.Machine.without Effect.refuses Session.impl).step s
-                              (.msg id m)).2 ==
-                          [Unknown.refusal id]) &&
-                  ((Session.Machine.without Effect.refuses Session.impl).client?
-                          ((Session.Machine.without Effect.refuses Session.impl).step s ev).1
-                          id).map
-                      Rights.of ==
-                    Rights.after ((Session.Machine.without Effect.refuses Session.impl).client? s)
-                      ((Session.Machine.without Effect.refuses Session.impl).peers s).length ev
-                      id &&
-                  ((Session.Machine.without Effect.refuses Session.impl).step s ev).2.filterMap
-                      Effect.ptySize ==
-                    Size.owed ((Session.Machine.without Effect.refuses Session.impl).client? s)
-                      ((Session.Machine.without Effect.refuses Session.impl).peers s)
-                      (((Session.Machine.without Effect.refuses Session.impl).screen s).colCount,
-                        ((Session.Machine.without Effect.refuses Session.impl).screen s).rowCount)
-                      ev &&
-                  (((Session.Machine.without Effect.refuses Session.impl).screen
-                          ((Session.Machine.without Effect.refuses Session.impl).step s
-                              (.msg id m)).1).colCount,
-                      ((Session.Machine.without Effect.refuses Session.impl).screen
-                          ((Session.Machine.without Effect.refuses Session.impl).step s
-                              (.msg id m)).1).rowCount) ==
-                    Size.after ((Session.Machine.without Effect.refuses Session.impl).client? s)
-                      ((Session.Machine.without Effect.refuses Session.impl).peers s)
-                      (((Session.Machine.without Effect.refuses Session.impl).screen s).colCount,
-                        ((Session.Machine.without Effect.refuses Session.impl).screen s).rowCount)
-                      (.msg id m)) =
-            true ∧
-          ((Session.Machine.without Effect.refuses Session.impl).reach o (pre ++ [.msg id m])).map
-              (Session.Machine.without Effect.refuses Session.impl).screen =
-            ((Session.Machine.without Effect.refuses Session.impl).reach o pre).map
-              (fun s =>
-                bif
-                    Rights.inert
-                        ((Session.Machine.without Effect.refuses Session.impl).client? s id) ||
-                      Unknown.is m then
-                  (Session.Machine.without Effect.refuses Session.impl).screen s
-                else
-                  (Session.Machine.without Effect.refuses Session.impl).screen
-                    ((Session.Machine.without Effect.refuses Session.impl).step s (.msg id m)).1) ∧
-          ((Session.Machine.without Effect.refuses Session.impl).reach o
-                  (pre ++ [.malformed id])).map
-              (Session.Machine.without Effect.refuses Session.impl).screen =
-            ((Session.Machine.without Effect.refuses Session.impl).reach o pre).map
-              (Session.Machine.without Effect.refuses Session.impl).screen := by
+    ¬WritersOnly.of (Session.Machine.without Effect.refuses Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount := by
   sorry
 
-theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event) (typed : Typed evs evs') :
-    Session.impl.reach o evs = Session.impl.reach o evs' ∧
-      (Session.impl.start o).map
-          (fun s => (Session.trace Session.impl.step s evs).2.map Effect.blind) =
-        (Session.impl.start o).map
-          (fun s => (Session.trace Session.impl.step s evs').2.map Effect.blind) := by
-  sorry
+theorem input_unrecorded : InputUnrecorded.of Session.impl := by sorry
 
 @[kills input_unrecorded]
 theorem input_unrecorded_rejects_kept :
-    ¬∀ (o : Origin Vt.Vt) (evs evs' : List Event),
-        Typed evs evs' →
-          (Session.Machine.keepsInput Session.impl).reach o evs =
-              (Session.Machine.keepsInput Session.impl).reach o evs' ∧
-            ((Session.Machine.keepsInput Session.impl).start o).map
-                (fun s =>
-                  (Session.trace (Session.Machine.keepsInput Session.impl).step s evs).2.map
-                    Effect.blind) =
-              ((Session.Machine.keepsInput Session.impl).start o).map
-                (fun s =>
-                  (Session.trace (Session.Machine.keepsInput Session.impl).step s evs').2.map
-                    Effect.blind) := by
-  sorry
+    ¬InputUnrecorded.of (Session.Machine.keepsInput Session.impl) := by sorry
 
 theorem user_alone :
     Os.env.dirMode = 0o700 ∧
@@ -1463,310 +1152,48 @@ theorem runs_what_was_asked_rejects_inherited :
 theorem runs_what_was_asked_rejects_silent :
     ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.dirOnly Session.process) := by sorry
 
-theorem ending_protocol (o : Origin Vt.Vt) (pre : List Event) (ev : Event) :
-    ((ev.ends true).isSome = true →
-        (Session.impl.reach o pre).map (fun s => (Session.impl.step s ev).2) =
-            (Session.impl.reach o pre).map
-              (fun s =>
-                Ending.effects ev (Session.impl.peers s)
-                  ((Session.impl.step s ev).2.filter Effect.isOutput)) ∧
-          (Session.impl.reach o (pre ++ [ev])).map Session.impl.screen =
-            (Session.impl.reach o pre).map Session.impl.screen) ∧
-      ((ev.ends true).isNone = true →
-        (Session.impl.reach o pre).all (fun s => (Session.impl.step s ev).2.all (!·.final)) = true ∧
-          ((∀ e ∈ pre, (e.ends true).isNone) →
-            (Session.impl.reach o pre).all (fun s => (Session.impl.step s ev).2.all (!·.tells)) =
-              true)) := by
-  sorry
+theorem ending_protocol : EndingProtocol.of Session.impl := by sorry
 
 @[kills ending_protocol]
 theorem ending_protocol_rejects_recorded :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
-        ((ev.ends true).isSome = true →
-            ((Session.Machine.recordsAlways Session.impl).reach o pre).map
-                  (fun s => ((Session.Machine.recordsAlways Session.impl).step s ev).2) =
-                ((Session.Machine.recordsAlways Session.impl).reach o pre).map
-                  (fun s =>
-                    Ending.effects ev ((Session.Machine.recordsAlways Session.impl).peers s)
-                      (((Session.Machine.recordsAlways Session.impl).step s ev).2.filter
-                        Effect.isOutput)) ∧
-              ((Session.Machine.recordsAlways Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.recordsAlways Session.impl).screen =
-                ((Session.Machine.recordsAlways Session.impl).reach o pre).map
-                  (Session.Machine.recordsAlways Session.impl).screen) ∧
-          ((ev.ends true).isNone = true →
-            ((Session.Machine.recordsAlways Session.impl).reach o pre).all
-                  (fun s =>
-                    ((Session.Machine.recordsAlways Session.impl).step s ev).2.all (!·.final)) =
-                true ∧
-              ((∀ e ∈ pre, (e.ends true).isNone) →
-                ((Session.Machine.recordsAlways Session.impl).reach o pre).all
-                    (fun s =>
-                      ((Session.Machine.recordsAlways Session.impl).step s ev).2.all (!·.tells)) =
-                  true)) := by
-  sorry
+    ¬EndingProtocol.of (Session.Machine.recordsAlways Session.impl) := by sorry
 
 @[kills ending_protocol]
 theorem ending_protocol_rejects_told :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
-        ((ev.ends true).isSome = true →
-            ((Session.Machine.tellsAlways Session.impl).reach o pre).map
-                  (fun s => ((Session.Machine.tellsAlways Session.impl).step s ev).2) =
-                ((Session.Machine.tellsAlways Session.impl).reach o pre).map
-                  (fun s =>
-                    Ending.effects ev ((Session.Machine.tellsAlways Session.impl).peers s)
-                      (((Session.Machine.tellsAlways Session.impl).step s ev).2.filter
-                        Effect.isOutput)) ∧
-              ((Session.Machine.tellsAlways Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.tellsAlways Session.impl).screen =
-                ((Session.Machine.tellsAlways Session.impl).reach o pre).map
-                  (Session.Machine.tellsAlways Session.impl).screen) ∧
-          ((ev.ends true).isNone = true →
-            ((Session.Machine.tellsAlways Session.impl).reach o pre).all
-                  (fun s =>
-                    ((Session.Machine.tellsAlways Session.impl).step s ev).2.all (!·.final)) =
-                true ∧
-              ((∀ e ∈ pre, (e.ends true).isNone) →
-                ((Session.Machine.tellsAlways Session.impl).reach o pre).all
-                    (fun s =>
-                      ((Session.Machine.tellsAlways Session.impl).step s ev).2.all (!·.tells)) =
-                  true)) := by
-  sorry
+    ¬EndingProtocol.of (Session.Machine.tellsAlways Session.impl) := by sorry
 
 @[kills ending_protocol]
 theorem ending_protocol_rejects_dropped :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
-        ((ev.ends true).isSome = true →
-            ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map
-                  (fun s =>
-                    ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2) =
-                ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map
-                  (fun s =>
-                    Ending.effects ev
-                      ((Session.Machine.without Effect.isFinalScreen Session.impl).peers s)
-                      (((Session.Machine.without Effect.isFinalScreen Session.impl).step s
-                            ev).2.filter
-                        Effect.isOutput)) ∧
-              ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o
-                      (pre ++ [ev])).map
-                  (Session.Machine.without Effect.isFinalScreen Session.impl).screen =
-                ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).map
-                  (Session.Machine.without Effect.isFinalScreen Session.impl).screen) ∧
-          ((ev.ends true).isNone = true →
-            ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).all
-                  (fun s =>
-                    ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2.all
-                      (!·.final)) =
-                true ∧
-              ((∀ e ∈ pre, (e.ends true).isNone) →
-                ((Session.Machine.without Effect.isFinalScreen Session.impl).reach o pre).all
-                    (fun s =>
-                      ((Session.Machine.without Effect.isFinalScreen Session.impl).step s ev).2.all
-                        (!·.tells)) =
-                  true)) := by
-  sorry
+    ¬EndingProtocol.of (Session.Machine.without Effect.isFinalScreen Session.impl) := by sorry
 
 @[kills ending_protocol]
 theorem ending_protocol_rejects_unstopped :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
-        ((ev.ends true).isSome = true →
-            ((Session.Machine.without Effect.stops Session.impl).reach o pre).map
-                  (fun s => ((Session.Machine.without Effect.stops Session.impl).step s ev).2) =
-                ((Session.Machine.without Effect.stops Session.impl).reach o pre).map
-                  (fun s =>
-                    Ending.effects ev ((Session.Machine.without Effect.stops Session.impl).peers s)
-                      (((Session.Machine.without Effect.stops Session.impl).step s ev).2.filter
-                        Effect.isOutput)) ∧
-              ((Session.Machine.without Effect.stops Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.without Effect.stops Session.impl).screen =
-                ((Session.Machine.without Effect.stops Session.impl).reach o pre).map
-                  (Session.Machine.without Effect.stops Session.impl).screen) ∧
-          ((ev.ends true).isNone = true →
-            ((Session.Machine.without Effect.stops Session.impl).reach o pre).all
-                  (fun s =>
-                    ((Session.Machine.without Effect.stops Session.impl).step s ev).2.all
-                      (!·.final)) =
-                true ∧
-              ((∀ e ∈ pre, (e.ends true).isNone) →
-                ((Session.Machine.without Effect.stops Session.impl).reach o pre).all
-                    (fun s =>
-                      ((Session.Machine.without Effect.stops Session.impl).step s ev).2.all
-                        (!·.tells)) =
-                  true)) := by
-  sorry
+    ¬EndingProtocol.of (Session.Machine.without Effect.stops Session.impl) := by sorry
 
 @[kills ending_protocol]
 theorem ending_protocol_rejects_unsaved :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
-        ((ev.ends true).isSome = true →
-            ((Session.Machine.without Effect.saves Session.impl).reach o pre).map
-                  (fun s => ((Session.Machine.without Effect.saves Session.impl).step s ev).2) =
-                ((Session.Machine.without Effect.saves Session.impl).reach o pre).map
-                  (fun s =>
-                    Ending.effects ev ((Session.Machine.without Effect.saves Session.impl).peers s)
-                      (((Session.Machine.without Effect.saves Session.impl).step s ev).2.filter
-                        Effect.isOutput)) ∧
-              ((Session.Machine.without Effect.saves Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.without Effect.saves Session.impl).screen =
-                ((Session.Machine.without Effect.saves Session.impl).reach o pre).map
-                  (Session.Machine.without Effect.saves Session.impl).screen) ∧
-          ((ev.ends true).isNone = true →
-            ((Session.Machine.without Effect.saves Session.impl).reach o pre).all
-                  (fun s =>
-                    ((Session.Machine.without Effect.saves Session.impl).step s ev).2.all
-                      (!·.final)) =
-                true ∧
-              ((∀ e ∈ pre, (e.ends true).isNone) →
-                ((Session.Machine.without Effect.saves Session.impl).reach o pre).all
-                    (fun s =>
-                      ((Session.Machine.without Effect.saves Session.impl).step s ev).2.all
-                        (!·.tells)) =
-                  true)) := by
-  sorry
+    ¬EndingProtocol.of (Session.Machine.without Effect.saves Session.impl) := by sorry
 
 @[kills ending_protocol]
 theorem ending_protocol_rejects_silent :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
-        ((ev.ends true).isSome = true →
-            ((Session.Machine.without Effect.tells Session.impl).reach o pre).map
-                  (fun s => ((Session.Machine.without Effect.tells Session.impl).step s ev).2) =
-                ((Session.Machine.without Effect.tells Session.impl).reach o pre).map
-                  (fun s =>
-                    Ending.effects ev ((Session.Machine.without Effect.tells Session.impl).peers s)
-                      (((Session.Machine.without Effect.tells Session.impl).step s ev).2.filter
-                        Effect.isOutput)) ∧
-              ((Session.Machine.without Effect.tells Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.without Effect.tells Session.impl).screen =
-                ((Session.Machine.without Effect.tells Session.impl).reach o pre).map
-                  (Session.Machine.without Effect.tells Session.impl).screen) ∧
-          ((ev.ends true).isNone = true →
-            ((Session.Machine.without Effect.tells Session.impl).reach o pre).all
-                  (fun s =>
-                    ((Session.Machine.without Effect.tells Session.impl).step s ev).2.all
-                      (!·.final)) =
-                true ∧
-              ((∀ e ∈ pre, (e.ends true).isNone) →
-                ((Session.Machine.without Effect.tells Session.impl).reach o pre).all
-                    (fun s =>
-                      ((Session.Machine.without Effect.tells Session.impl).step s ev).2.all
-                        (!·.tells)) =
-                  true)) := by
-  sorry
+    ¬EndingProtocol.of (Session.Machine.without Effect.tells Session.impl) := by sorry
 
 @[kills ending_protocol]
 theorem ending_protocol_rejects_hung_up :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
-        ((ev.ends true).isSome = true →
-            ((Session.Machine.closesFirst Session.impl).reach o pre).map
-                  (fun s => ((Session.Machine.closesFirst Session.impl).step s ev).2) =
-                ((Session.Machine.closesFirst Session.impl).reach o pre).map
-                  (fun s =>
-                    Ending.effects ev ((Session.Machine.closesFirst Session.impl).peers s)
-                      (((Session.Machine.closesFirst Session.impl).step s ev).2.filter
-                        Effect.isOutput)) ∧
-              ((Session.Machine.closesFirst Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.closesFirst Session.impl).screen =
-                ((Session.Machine.closesFirst Session.impl).reach o pre).map
-                  (Session.Machine.closesFirst Session.impl).screen) ∧
-          ((ev.ends true).isNone = true →
-            ((Session.Machine.closesFirst Session.impl).reach o pre).all
-                  (fun s =>
-                    ((Session.Machine.closesFirst Session.impl).step s ev).2.all (!·.final)) =
-                true ∧
-              ((∀ e ∈ pre, (e.ends true).isNone) →
-                ((Session.Machine.closesFirst Session.impl).reach o pre).all
-                    (fun s =>
-                      ((Session.Machine.closesFirst Session.impl).step s ev).2.all (!·.tells)) =
-                  true)) := by
-  sorry
+    ¬EndingProtocol.of (Session.Machine.closesFirst Session.impl) := by sorry
 
 @[kills ending_protocol]
 theorem ending_protocol_rejects_unvalidated :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
-        ((ev.ends true).isSome = true →
-            ((Session.Machine.unvalidated Session.impl).reach o pre).map
-                  (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2) =
-                ((Session.Machine.unvalidated Session.impl).reach o pre).map
-                  (fun s =>
-                    Ending.effects ev ((Session.Machine.unvalidated Session.impl).peers s)
-                      (((Session.Machine.unvalidated Session.impl).step s ev).2.filter
-                        Effect.isOutput)) ∧
-              ((Session.Machine.unvalidated Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.unvalidated Session.impl).screen =
-                ((Session.Machine.unvalidated Session.impl).reach o pre).map
-                  (Session.Machine.unvalidated Session.impl).screen) ∧
-          ((ev.ends true).isNone = true →
-            ((Session.Machine.unvalidated Session.impl).reach o pre).all
-                  (fun s =>
-                    ((Session.Machine.unvalidated Session.impl).step s ev).2.all (!·.final)) =
-                true ∧
-              ((∀ e ∈ pre, (e.ends true).isNone) →
-                ((Session.Machine.unvalidated Session.impl).reach o pre).all
-                    (fun s =>
-                      ((Session.Machine.unvalidated Session.impl).step s ev).2.all (!·.tells)) =
-                  true)) := by
-  sorry
+    ¬EndingProtocol.of (Session.Machine.unvalidated Session.impl) := by sorry
 
 @[kills ending_protocol]
 theorem ending_protocol_rejects_noted :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
-        ((ev.ends true).isSome = true →
-            ((Session.Machine.notesEnd Session.impl).reach o pre).map
-                  (fun s => ((Session.Machine.notesEnd Session.impl).step s ev).2) =
-                ((Session.Machine.notesEnd Session.impl).reach o pre).map
-                  (fun s =>
-                    Ending.effects ev ((Session.Machine.notesEnd Session.impl).peers s)
-                      (((Session.Machine.notesEnd Session.impl).step s ev).2.filter
-                        Effect.isOutput)) ∧
-              ((Session.Machine.notesEnd Session.impl).reach o (pre ++ [ev])).map
-                  (Session.Machine.notesEnd Session.impl).screen =
-                ((Session.Machine.notesEnd Session.impl).reach o pre).map
-                  (Session.Machine.notesEnd Session.impl).screen) ∧
-          ((ev.ends true).isNone = true →
-            ((Session.Machine.notesEnd Session.impl).reach o pre).all
-                  (fun s => ((Session.Machine.notesEnd Session.impl).step s ev).2.all (!·.final)) =
-                true ∧
-              ((∀ e ∈ pre, (e.ends true).isNone) →
-                ((Session.Machine.notesEnd Session.impl).reach o pre).all
-                    (fun s =>
-                      ((Session.Machine.notesEnd Session.impl).step s ev).2.all (!·.tells)) =
-                  true)) := by
-  sorry
+    ¬EndingProtocol.of (Session.Machine.notesEnd Session.impl) := by sorry
 
 theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
     (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone) (member reaches : Nat → Nat → Bool)
-    (group : Os.Signal.Group member reaches) (program : Nat) (alive : List Nat)
-    (members : alive.all (member program) = true) :
-    (Session.impl.reach o pre).all
-          (fun s =>
-            !((Session.impl.step s ev).2.any Effect.stops) ||
-              ((ev.ends true).isSome || ev.kills (Session.impl.client? s))) =
-        true ∧
-      (Session.impl.reach o pre).all
-          (fun s =>
-            (!((Session.impl.step s ev).2.any Effect.saves) ||
-                (ev.isTick || ev.leaves (Session.impl.client? s) || (ev.ends true).isSome)) &&
-              (!((Session.impl.step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
-        true ∧
-      (Session.impl.reach o pre).all
-          (fun s =>
-            !(Event.msg id m).kills (Session.impl.client? s) ||
-              Kill.only id (Session.impl.step s (.msg id m)).2) =
-        true ∧
-      (Session.impl.reach o (pre ++ [.msg id m])).map Session.impl.screen =
-        (Session.impl.reach o pre).map
-          (fun s =>
-            bif (Event.msg id m).kills (Session.impl.client? s) then Session.impl.screen s
-            else Session.impl.screen (Session.impl.step s (.msg id m)).1) ∧
-      (Session.impl.reach o pre).all
-          (fun s => (Session.impl.step s (.closed id)).2.all Effect.closeOnly) =
-        true ∧
-      (Session.impl.reach o (pre ++ [.closed id])).map Session.impl.screen =
-        (Session.impl.reach o pre).map Session.impl.screen ∧
-      (Session.process.ending.head?.map (·.signal)) = some 1 ∧
-      Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive =
-        [] := by
-  sorry
+    (group : Os.Signal.Group member reaches) :
+    StopsExactly.of Session.impl Session.process o pre ev id m gone member reaches := by sorry
 
 @[kills stops_exactly]
 theorem stops_exactly_rejects_exits :
@@ -1775,57 +1202,8 @@ theorem stops_exactly_rejects_exits :
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
             Os.Signal.Group member reaches →
-              ∀ (program : Nat) (alive : List Nat),
-                alive.all (member program) = true →
-                  ((Session.Machine.killExits Session.impl).reach o pre).all
-                        (fun s =>
-                          !(((Session.Machine.killExits Session.impl).step s ev).2.any
-                                Effect.stops) ||
-                            ((ev.ends true).isSome ||
-                              ev.kills ((Session.Machine.killExits Session.impl).client? s))) =
-                      true ∧
-                    ((Session.Machine.killExits Session.impl).reach o pre).all
-                        (fun s =>
-                          (!(((Session.Machine.killExits Session.impl).step s ev).2.any
-                                  Effect.saves) ||
-                              (ev.isTick ||
-                                ev.leaves ((Session.Machine.killExits Session.impl).client? s) ||
-                                (ev.ends true).isSome)) &&
-                            (!(((Session.Machine.killExits Session.impl).step s ev).2.any
-                                  Effect.drops) ||
-                              (ev.ends true).isSome)) =
-                      true ∧
-                    ((Session.Machine.killExits Session.impl).reach o pre).all
-                        (fun s =>
-                          !(Event.msg id m).kills
-                                ((Session.Machine.killExits Session.impl).client? s) ||
-                            Kill.only id
-                              ((Session.Machine.killExits Session.impl).step s (.msg id m)).2) =
-                      true ∧
-                    ((Session.Machine.killExits Session.impl).reach o (pre ++ [.msg id m])).map
-                        (Session.Machine.killExits Session.impl).screen =
-                      ((Session.Machine.killExits Session.impl).reach o pre).map
-                        (fun s =>
-                          bif
-                              (Event.msg id m).kills
-                                ((Session.Machine.killExits Session.impl).client? s) then
-                            (Session.Machine.killExits Session.impl).screen s
-                          else
-                            (Session.Machine.killExits Session.impl).screen
-                              ((Session.Machine.killExits Session.impl).step s (.msg id m)).1) ∧
-                    ((Session.Machine.killExits Session.impl).reach o pre).all
-                        (fun s =>
-                          ((Session.Machine.killExits Session.impl).step s (.closed id)).2.all
-                            Effect.closeOnly) =
-                      true ∧
-                    ((Session.Machine.killExits Session.impl).reach o (pre ++ [.closed id])).map
-                        (Session.Machine.killExits Session.impl).screen =
-                      ((Session.Machine.killExits Session.impl).reach o pre).map
-                        (Session.Machine.killExits Session.impl).screen ∧
-                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
-                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
-                        alive =
-                      [] := by
+              StopsExactly.of (Session.Machine.killExits Session.impl) Session.process o pre ev id m
+                gone member reaches := by
   sorry
 
 @[kills stops_exactly]
@@ -1835,57 +1213,8 @@ theorem stops_exactly_rejects_closed :
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
             Os.Signal.Group member reaches →
-              ∀ (program : Nat) (alive : List Nat),
-                alive.all (member program) = true →
-                  ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
-                        (fun s =>
-                          !(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any
-                                Effect.stops) ||
-                            ((ev.ends true).isSome ||
-                              ev.kills ((Session.Machine.stopsOnClose Session.impl).client? s))) =
-                      true ∧
-                    ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
-                        (fun s =>
-                          (!(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any
-                                  Effect.saves) ||
-                              (ev.isTick ||
-                                ev.leaves ((Session.Machine.stopsOnClose Session.impl).client? s) ||
-                                (ev.ends true).isSome)) &&
-                            (!(((Session.Machine.stopsOnClose Session.impl).step s ev).2.any
-                                  Effect.drops) ||
-                              (ev.ends true).isSome)) =
-                      true ∧
-                    ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
-                        (fun s =>
-                          !(Event.msg id m).kills
-                                ((Session.Machine.stopsOnClose Session.impl).client? s) ||
-                            Kill.only id
-                              ((Session.Machine.stopsOnClose Session.impl).step s (.msg id m)).2) =
-                      true ∧
-                    ((Session.Machine.stopsOnClose Session.impl).reach o (pre ++ [.msg id m])).map
-                        (Session.Machine.stopsOnClose Session.impl).screen =
-                      ((Session.Machine.stopsOnClose Session.impl).reach o pre).map
-                        (fun s =>
-                          bif
-                              (Event.msg id m).kills
-                                ((Session.Machine.stopsOnClose Session.impl).client? s) then
-                            (Session.Machine.stopsOnClose Session.impl).screen s
-                          else
-                            (Session.Machine.stopsOnClose Session.impl).screen
-                              ((Session.Machine.stopsOnClose Session.impl).step s (.msg id m)).1) ∧
-                    ((Session.Machine.stopsOnClose Session.impl).reach o pre).all
-                        (fun s =>
-                          ((Session.Machine.stopsOnClose Session.impl).step s (.closed id)).2.all
-                            Effect.closeOnly) =
-                      true ∧
-                    ((Session.Machine.stopsOnClose Session.impl).reach o (pre ++ [.closed id])).map
-                        (Session.Machine.stopsOnClose Session.impl).screen =
-                      ((Session.Machine.stopsOnClose Session.impl).reach o pre).map
-                        (Session.Machine.stopsOnClose Session.impl).screen ∧
-                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
-                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
-                        alive =
-                      [] := by
+              StopsExactly.of (Session.Machine.stopsOnClose Session.impl) Session.process o pre ev
+                id m gone member reaches := by
   sorry
 
 @[kills stops_exactly]
@@ -1895,57 +1224,8 @@ theorem stops_exactly_rejects_exits_on_close :
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
             Os.Signal.Group member reaches →
-              ∀ (program : Nat) (alive : List Nat),
-                alive.all (member program) = true →
-                  ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
-                        (fun s =>
-                          !(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any
-                                Effect.stops) ||
-                            ((ev.ends true).isSome ||
-                              ev.kills ((Session.Machine.exitsOnClose Session.impl).client? s))) =
-                      true ∧
-                    ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
-                        (fun s =>
-                          (!(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any
-                                  Effect.saves) ||
-                              (ev.isTick ||
-                                ev.leaves ((Session.Machine.exitsOnClose Session.impl).client? s) ||
-                                (ev.ends true).isSome)) &&
-                            (!(((Session.Machine.exitsOnClose Session.impl).step s ev).2.any
-                                  Effect.drops) ||
-                              (ev.ends true).isSome)) =
-                      true ∧
-                    ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
-                        (fun s =>
-                          !(Event.msg id m).kills
-                                ((Session.Machine.exitsOnClose Session.impl).client? s) ||
-                            Kill.only id
-                              ((Session.Machine.exitsOnClose Session.impl).step s (.msg id m)).2) =
-                      true ∧
-                    ((Session.Machine.exitsOnClose Session.impl).reach o (pre ++ [.msg id m])).map
-                        (Session.Machine.exitsOnClose Session.impl).screen =
-                      ((Session.Machine.exitsOnClose Session.impl).reach o pre).map
-                        (fun s =>
-                          bif
-                              (Event.msg id m).kills
-                                ((Session.Machine.exitsOnClose Session.impl).client? s) then
-                            (Session.Machine.exitsOnClose Session.impl).screen s
-                          else
-                            (Session.Machine.exitsOnClose Session.impl).screen
-                              ((Session.Machine.exitsOnClose Session.impl).step s (.msg id m)).1) ∧
-                    ((Session.Machine.exitsOnClose Session.impl).reach o pre).all
-                        (fun s =>
-                          ((Session.Machine.exitsOnClose Session.impl).step s (.closed id)).2.all
-                            Effect.closeOnly) =
-                      true ∧
-                    ((Session.Machine.exitsOnClose Session.impl).reach o (pre ++ [.closed id])).map
-                        (Session.Machine.exitsOnClose Session.impl).screen =
-                      ((Session.Machine.exitsOnClose Session.impl).reach o pre).map
-                        (Session.Machine.exitsOnClose Session.impl).screen ∧
-                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
-                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
-                        alive =
-                      [] := by
+              StopsExactly.of (Session.Machine.exitsOnClose Session.impl) Session.process o pre ev
+                id m gone member reaches := by
   sorry
 
 @[kills stops_exactly]
@@ -1955,41 +1235,8 @@ theorem stops_exactly_rejects_pid :
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
             Os.Signal.Group member reaches →
-              ∀ (program : Nat) (alive : List Nat),
-                alive.all (member program) = true →
-                  (Session.impl.reach o pre).all
-                        (fun s =>
-                          !((Session.impl.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome || ev.kills (Session.impl.client? s))) =
-                      true ∧
-                    (Session.impl.reach o pre).all
-                        (fun s =>
-                          (!((Session.impl.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves (Session.impl.client? s) ||
-                                (ev.ends true).isSome)) &&
-                            (!((Session.impl.step s ev).2.any Effect.drops) ||
-                              (ev.ends true).isSome)) =
-                      true ∧
-                    (Session.impl.reach o pre).all
-                        (fun s =>
-                          !(Event.msg id m).kills (Session.impl.client? s) ||
-                            Kill.only id (Session.impl.step s (.msg id m)).2) =
-                      true ∧
-                    (Session.impl.reach o (pre ++ [.msg id m])).map Session.impl.screen =
-                      (Session.impl.reach o pre).map
-                        (fun s =>
-                          bif (Event.msg id m).kills (Session.impl.client? s) then
-                            Session.impl.screen s
-                          else Session.impl.screen (Session.impl.step s (.msg id m)).1) ∧
-                    (Session.impl.reach o pre).all
-                        (fun s => (Session.impl.step s (.closed id)).2.all Effect.closeOnly) =
-                      true ∧
-                    (Session.impl.reach o (pre ++ [.closed id])).map Session.impl.screen =
-                      (Session.impl.reach o pre).map Session.impl.screen ∧
-                    ((Process.pidOnly Session.process).ending.head?.map (·.signal)) = some 1 ∧
-                    (Process.pidOnly Session.process).ending.foldl
-                        (Stop.survivors (Stop.reach program reaches) gone) alive =
-                      [] := by
+              StopsExactly.of Session.impl (Process.pidOnly Session.process) o pre ev id m gone
+                member reaches := by
   sorry
 
 @[kills stops_exactly]
@@ -1999,58 +1246,8 @@ theorem stops_exactly_rejects_saves_on_output :
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
             Os.Signal.Group member reaches →
-              ∀ (program : Nat) (alive : List Nat),
-                alive.all (member program) = true →
-                  ((Session.Machine.savesOnOutput Session.impl).reach o pre).all
-                        (fun s =>
-                          !(((Session.Machine.savesOnOutput Session.impl).step s ev).2.any
-                                Effect.stops) ||
-                            ((ev.ends true).isSome ||
-                              ev.kills ((Session.Machine.savesOnOutput Session.impl).client? s))) =
-                      true ∧
-                    ((Session.Machine.savesOnOutput Session.impl).reach o pre).all
-                        (fun s =>
-                          (!(((Session.Machine.savesOnOutput Session.impl).step s ev).2.any
-                                  Effect.saves) ||
-                              (ev.isTick ||
-                                ev.leaves
-                                  ((Session.Machine.savesOnOutput Session.impl).client? s) ||
-                                (ev.ends true).isSome)) &&
-                            (!(((Session.Machine.savesOnOutput Session.impl).step s ev).2.any
-                                  Effect.drops) ||
-                              (ev.ends true).isSome)) =
-                      true ∧
-                    ((Session.Machine.savesOnOutput Session.impl).reach o pre).all
-                        (fun s =>
-                          !(Event.msg id m).kills
-                                ((Session.Machine.savesOnOutput Session.impl).client? s) ||
-                            Kill.only id
-                              ((Session.Machine.savesOnOutput Session.impl).step s (.msg id m)).2) =
-                      true ∧
-                    ((Session.Machine.savesOnOutput Session.impl).reach o (pre ++ [.msg id m])).map
-                        (Session.Machine.savesOnOutput Session.impl).screen =
-                      ((Session.Machine.savesOnOutput Session.impl).reach o pre).map
-                        (fun s =>
-                          bif
-                              (Event.msg id m).kills
-                                ((Session.Machine.savesOnOutput Session.impl).client? s) then
-                            (Session.Machine.savesOnOutput Session.impl).screen s
-                          else
-                            (Session.Machine.savesOnOutput Session.impl).screen
-                              ((Session.Machine.savesOnOutput Session.impl).step s (.msg id m)).1) ∧
-                    ((Session.Machine.savesOnOutput Session.impl).reach o pre).all
-                        (fun s =>
-                          ((Session.Machine.savesOnOutput Session.impl).step s (.closed id)).2.all
-                            Effect.closeOnly) =
-                      true ∧
-                    ((Session.Machine.savesOnOutput Session.impl).reach o (pre ++ [.closed id])).map
-                        (Session.Machine.savesOnOutput Session.impl).screen =
-                      ((Session.Machine.savesOnOutput Session.impl).reach o pre).map
-                        (Session.Machine.savesOnOutput Session.impl).screen ∧
-                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
-                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
-                        alive =
-                      [] := by
+              StopsExactly.of (Session.Machine.savesOnOutput Session.impl) Session.process o pre ev
+                id m gone member reaches := by
   sorry
 
 @[kills stops_exactly]
@@ -2060,61 +1257,8 @@ theorem stops_exactly_rejects_drops_on_failure :
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
             Os.Signal.Group member reaches →
-              ∀ (program : Nat) (alive : List Nat),
-                alive.all (member program) = true →
-                  ((Session.Machine.dropsOnFailure Session.impl).reach o pre).all
-                        (fun s =>
-                          !(((Session.Machine.dropsOnFailure Session.impl).step s ev).2.any
-                                Effect.stops) ||
-                            ((ev.ends true).isSome ||
-                              ev.kills ((Session.Machine.dropsOnFailure Session.impl).client? s))) =
-                      true ∧
-                    ((Session.Machine.dropsOnFailure Session.impl).reach o pre).all
-                        (fun s =>
-                          (!(((Session.Machine.dropsOnFailure Session.impl).step s ev).2.any
-                                  Effect.saves) ||
-                              (ev.isTick ||
-                                ev.leaves
-                                  ((Session.Machine.dropsOnFailure Session.impl).client? s) ||
-                                (ev.ends true).isSome)) &&
-                            (!(((Session.Machine.dropsOnFailure Session.impl).step s ev).2.any
-                                  Effect.drops) ||
-                              (ev.ends true).isSome)) =
-                      true ∧
-                    ((Session.Machine.dropsOnFailure Session.impl).reach o pre).all
-                        (fun s =>
-                          !(Event.msg id m).kills
-                                ((Session.Machine.dropsOnFailure Session.impl).client? s) ||
-                            Kill.only id
-                              ((Session.Machine.dropsOnFailure Session.impl).step s
-                                  (.msg id m)).2) =
-                      true ∧
-                    ((Session.Machine.dropsOnFailure Session.impl).reach o (pre ++ [.msg id m])).map
-                        (Session.Machine.dropsOnFailure Session.impl).screen =
-                      ((Session.Machine.dropsOnFailure Session.impl).reach o pre).map
-                        (fun s =>
-                          bif
-                              (Event.msg id m).kills
-                                ((Session.Machine.dropsOnFailure Session.impl).client? s) then
-                            (Session.Machine.dropsOnFailure Session.impl).screen s
-                          else
-                            (Session.Machine.dropsOnFailure Session.impl).screen
-                              ((Session.Machine.dropsOnFailure Session.impl).step s
-                                  (.msg id m)).1) ∧
-                    ((Session.Machine.dropsOnFailure Session.impl).reach o pre).all
-                        (fun s =>
-                          ((Session.Machine.dropsOnFailure Session.impl).step s (.closed id)).2.all
-                            Effect.closeOnly) =
-                      true ∧
-                    ((Session.Machine.dropsOnFailure Session.impl).reach o
-                            (pre ++ [.closed id])).map
-                        (Session.Machine.dropsOnFailure Session.impl).screen =
-                      ((Session.Machine.dropsOnFailure Session.impl).reach o pre).map
-                        (Session.Machine.dropsOnFailure Session.impl).screen ∧
-                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
-                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
-                        alive =
-                      [] := by
+              StopsExactly.of (Session.Machine.dropsOnFailure Session.impl) Session.process o pre ev
+                id m gone member reaches := by
   sorry
 
 @[kills stops_exactly]
@@ -2124,57 +1268,8 @@ theorem stops_exactly_rejects_noted_kill :
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
             Os.Signal.Group member reaches →
-              ∀ (program : Nat) (alive : List Nat),
-                alive.all (member program) = true →
-                  ((Session.Machine.notesKill Session.impl).reach o pre).all
-                        (fun s =>
-                          !(((Session.Machine.notesKill Session.impl).step s ev).2.any
-                                Effect.stops) ||
-                            ((ev.ends true).isSome ||
-                              ev.kills ((Session.Machine.notesKill Session.impl).client? s))) =
-                      true ∧
-                    ((Session.Machine.notesKill Session.impl).reach o pre).all
-                        (fun s =>
-                          (!(((Session.Machine.notesKill Session.impl).step s ev).2.any
-                                  Effect.saves) ||
-                              (ev.isTick ||
-                                ev.leaves ((Session.Machine.notesKill Session.impl).client? s) ||
-                                (ev.ends true).isSome)) &&
-                            (!(((Session.Machine.notesKill Session.impl).step s ev).2.any
-                                  Effect.drops) ||
-                              (ev.ends true).isSome)) =
-                      true ∧
-                    ((Session.Machine.notesKill Session.impl).reach o pre).all
-                        (fun s =>
-                          !(Event.msg id m).kills
-                                ((Session.Machine.notesKill Session.impl).client? s) ||
-                            Kill.only id
-                              ((Session.Machine.notesKill Session.impl).step s (.msg id m)).2) =
-                      true ∧
-                    ((Session.Machine.notesKill Session.impl).reach o (pre ++ [.msg id m])).map
-                        (Session.Machine.notesKill Session.impl).screen =
-                      ((Session.Machine.notesKill Session.impl).reach o pre).map
-                        (fun s =>
-                          bif
-                              (Event.msg id m).kills
-                                ((Session.Machine.notesKill Session.impl).client? s) then
-                            (Session.Machine.notesKill Session.impl).screen s
-                          else
-                            (Session.Machine.notesKill Session.impl).screen
-                              ((Session.Machine.notesKill Session.impl).step s (.msg id m)).1) ∧
-                    ((Session.Machine.notesKill Session.impl).reach o pre).all
-                        (fun s =>
-                          ((Session.Machine.notesKill Session.impl).step s (.closed id)).2.all
-                            Effect.closeOnly) =
-                      true ∧
-                    ((Session.Machine.notesKill Session.impl).reach o (pre ++ [.closed id])).map
-                        (Session.Machine.notesKill Session.impl).screen =
-                      ((Session.Machine.notesKill Session.impl).reach o pre).map
-                        (Session.Machine.notesKill Session.impl).screen ∧
-                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
-                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
-                        alive =
-                      [] := by
+              StopsExactly.of (Session.Machine.notesKill Session.impl) Session.process o pre ev id m
+                gone member reaches := by
   sorry
 
 @[kills stops_exactly]
@@ -2184,57 +1279,8 @@ theorem stops_exactly_rejects_noted_close :
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
             Os.Signal.Group member reaches →
-              ∀ (program : Nat) (alive : List Nat),
-                alive.all (member program) = true →
-                  ((Session.Machine.notesClose Session.impl).reach o pre).all
-                        (fun s =>
-                          !(((Session.Machine.notesClose Session.impl).step s ev).2.any
-                                Effect.stops) ||
-                            ((ev.ends true).isSome ||
-                              ev.kills ((Session.Machine.notesClose Session.impl).client? s))) =
-                      true ∧
-                    ((Session.Machine.notesClose Session.impl).reach o pre).all
-                        (fun s =>
-                          (!(((Session.Machine.notesClose Session.impl).step s ev).2.any
-                                  Effect.saves) ||
-                              (ev.isTick ||
-                                ev.leaves ((Session.Machine.notesClose Session.impl).client? s) ||
-                                (ev.ends true).isSome)) &&
-                            (!(((Session.Machine.notesClose Session.impl).step s ev).2.any
-                                  Effect.drops) ||
-                              (ev.ends true).isSome)) =
-                      true ∧
-                    ((Session.Machine.notesClose Session.impl).reach o pre).all
-                        (fun s =>
-                          !(Event.msg id m).kills
-                                ((Session.Machine.notesClose Session.impl).client? s) ||
-                            Kill.only id
-                              ((Session.Machine.notesClose Session.impl).step s (.msg id m)).2) =
-                      true ∧
-                    ((Session.Machine.notesClose Session.impl).reach o (pre ++ [.msg id m])).map
-                        (Session.Machine.notesClose Session.impl).screen =
-                      ((Session.Machine.notesClose Session.impl).reach o pre).map
-                        (fun s =>
-                          bif
-                              (Event.msg id m).kills
-                                ((Session.Machine.notesClose Session.impl).client? s) then
-                            (Session.Machine.notesClose Session.impl).screen s
-                          else
-                            (Session.Machine.notesClose Session.impl).screen
-                              ((Session.Machine.notesClose Session.impl).step s (.msg id m)).1) ∧
-                    ((Session.Machine.notesClose Session.impl).reach o pre).all
-                        (fun s =>
-                          ((Session.Machine.notesClose Session.impl).step s (.closed id)).2.all
-                            Effect.closeOnly) =
-                      true ∧
-                    ((Session.Machine.notesClose Session.impl).reach o (pre ++ [.closed id])).map
-                        (Session.Machine.notesClose Session.impl).screen =
-                      ((Session.Machine.notesClose Session.impl).reach o pre).map
-                        (Session.Machine.notesClose Session.impl).screen ∧
-                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
-                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
-                        alive =
-                      [] := by
+              StopsExactly.of (Session.Machine.notesClose Session.impl) Session.process o pre ev id
+                m gone member reaches := by
   sorry
 
 @[kills stops_exactly]
@@ -2244,41 +1290,8 @@ theorem stops_exactly_rejects_term_first :
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
             Os.Signal.Group member reaches →
-              ∀ (program : Nat) (alive : List Nat),
-                alive.all (member program) = true →
-                  (Session.impl.reach o pre).all
-                        (fun s =>
-                          !((Session.impl.step s ev).2.any Effect.stops) ||
-                            ((ev.ends true).isSome || ev.kills (Session.impl.client? s))) =
-                      true ∧
-                    (Session.impl.reach o pre).all
-                        (fun s =>
-                          (!((Session.impl.step s ev).2.any Effect.saves) ||
-                              (ev.isTick || ev.leaves (Session.impl.client? s) ||
-                                (ev.ends true).isSome)) &&
-                            (!((Session.impl.step s ev).2.any Effect.drops) ||
-                              (ev.ends true).isSome)) =
-                      true ∧
-                    (Session.impl.reach o pre).all
-                        (fun s =>
-                          !(Event.msg id m).kills (Session.impl.client? s) ||
-                            Kill.only id (Session.impl.step s (.msg id m)).2) =
-                      true ∧
-                    (Session.impl.reach o (pre ++ [.msg id m])).map Session.impl.screen =
-                      (Session.impl.reach o pre).map
-                        (fun s =>
-                          bif (Event.msg id m).kills (Session.impl.client? s) then
-                            Session.impl.screen s
-                          else Session.impl.screen (Session.impl.step s (.msg id m)).1) ∧
-                    (Session.impl.reach o pre).all
-                        (fun s => (Session.impl.step s (.closed id)).2.all Effect.closeOnly) =
-                      true ∧
-                    (Session.impl.reach o (pre ++ [.closed id])).map Session.impl.screen =
-                      (Session.impl.reach o pre).map Session.impl.screen ∧
-                    ((Process.termFirst Session.process).ending.head?.map (·.signal)) = some 1 ∧
-                    (Process.termFirst Session.process).ending.foldl
-                        (Stop.survivors (Stop.reach program reaches) gone) alive =
-                      [] := by
+              StopsExactly.of Session.impl (Process.termFirst Session.process) o pre ev id m gone
+                member reaches := by
   sorry
 
 theorem answers_true (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave) :
@@ -2450,31 +1463,15 @@ theorem answers_true_rejects_looks_once :
             Session.process Session.impl afterSave := by
   sorry
 
-theorem daemon_performs_model {S Plan : Type} (step : S → Event → S × List (Effect Plan))
-    {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
-    (execute : S → World → (eff : Effect Plan) → m (World × Driver.Reply eff))
-    (r : Driver.Result S World) (events : List Event) :
-    Session.drive.run step execute r events = Driver.spec step execute r events := by sorry
+theorem daemon_performs_model : Driver.PerformsModel Session.drive := by sorry
 
 @[kills daemon_performs_model]
-theorem daemon_performs_model_rejects_deaf :
-    ¬∀ {S Plan : Type} (step : S → Event → S × List (Effect Plan)) {m : Type → Type} [Monad m]
-        [LawfulMonad m] {World : Type}
-        (execute : S → World → (eff : Effect Plan) → m (World × Driver.Reply eff))
-        (r : Driver.Result S World) (events : List Event),
-        (Driver.deaf Session.drive).run step execute r events =
-          Driver.spec step execute r events := by
+theorem daemon_performs_model_rejects_deaf : ¬Driver.PerformsModel (Driver.deaf Session.drive) := by
   sorry
 
 @[kills daemon_performs_model]
 theorem daemon_performs_model_rejects_restless :
-    ¬∀ {S Plan : Type} (step : S → Event → S × List (Effect Plan)) {m : Type → Type} [Monad m]
-        [LawfulMonad m] {World : Type}
-        (execute : S → World → (eff : Effect Plan) → m (World × Driver.Reply eff))
-        (r : Driver.Result S World) (events : List Event),
-        (Driver.restless Session.drive).run step execute r events =
-          Driver.spec step execute r events := by
-  sorry
+    ¬Driver.PerformsModel (Driver.restless Session.drive) := by sorry
 
 theorem bounded : App.Bounded.of Session.impl Session.process App.client Import.impl := by sorry
 

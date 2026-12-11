@@ -479,93 +479,11 @@ theorem fields_from_owners_rejects_kept :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.keepsInput Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_kept_parts
 
-theorem writers_only (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg) :
-    (Session.impl.reach o pre).all
-          (fun s =>
-            (!Rights.inert (Session.impl.client? s id) ||
-                (Session.impl.step s (.msg id m)).2.all (Effect.only id) &&
-                  (Session.impl.step s (.malformed id)).2.all (Effect.only id)) &&
-              (Session.impl.client? s id).all
-                (fun _ =>
-                  !Unknown.is m || (Session.impl.step s (.msg id m)).2 == [Unknown.refusal id]) &&
-              (Session.impl.client? (Session.impl.step s ev).1 id).map Rights.of ==
-                Rights.after (Session.impl.client? s)
-                  (Session.impl.peers s).length ev id &&
-              (Session.impl.step s ev).2.filterMap Effect.ptySize ==
-                Size.owed (Session.impl.client? s) (Session.impl.peers s)
-                  ((Session.impl.screen s).colCount, (Session.impl.screen s).rowCount) ev &&
-              ((Session.impl.screen (Session.impl.step s (.msg id m)).1).colCount,
-                  (Session.impl.screen (Session.impl.step s (.msg id m)).1).rowCount) ==
-                Size.after (Session.impl.client? s) (Session.impl.peers s)
-                  ((Session.impl.screen s).colCount, (Session.impl.screen s).rowCount)
-                  (.msg id m)) =
-        true ∧
-      (Session.impl.reach o (pre ++ [.msg id m])).map Session.impl.screen =
-        (Session.impl.reach o pre).map
-          (fun s =>
-            bif Rights.inert (Session.impl.client? s id) || Unknown.is m then Session.impl.screen s
-            else Session.impl.screen (Session.impl.step s (.msg id m)).1) ∧
-      (Session.impl.reach o (pre ++ [.malformed id])).map Session.impl.screen =
-        (Session.impl.reach o pre).map Session.impl.screen :=
+theorem writers_only : WritersOnly.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount :=
   Session.writers_only_holds Handoff.load (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.1)
-    o pre ev id m
 
 theorem writers_only_rejects_kept :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
-        ((Session.Machine.keepsInput Session.impl).reach o pre).all
-              (fun s =>
-                (!Rights.inert ((Session.Machine.keepsInput Session.impl).client? s id) ||
-                    ((Session.Machine.keepsInput Session.impl).step s (.msg id m)).2.all
-                        (Effect.only id) &&
-                      ((Session.Machine.keepsInput Session.impl).step s (.malformed id)).2.all
-                        (Effect.only id)) &&
-                  ((Session.Machine.keepsInput Session.impl).client? s id).all
-                    (fun _ =>
-                      !Unknown.is m ||
-                        ((Session.Machine.keepsInput Session.impl).step s (.msg id m)).2 ==
-                          [Unknown.refusal id]) &&
-                  ((Session.Machine.keepsInput Session.impl).client?
-                          ((Session.Machine.keepsInput Session.impl).step s ev).1 id).map
-                      Rights.of ==
-                    Rights.after
-                      ((Session.Machine.keepsInput Session.impl).client? s)
-                      ((Session.Machine.keepsInput Session.impl).peers s).length ev id &&
-                  ((Session.Machine.keepsInput Session.impl).step s ev).2.filterMap
-                      Effect.ptySize ==
-                    Size.owed
-                      ((Session.Machine.keepsInput Session.impl).client? s)
-                      ((Session.Machine.keepsInput Session.impl).peers s)
-                      (((Session.Machine.keepsInput Session.impl).screen s).colCount,
-                        ((Session.Machine.keepsInput Session.impl).screen s).rowCount)
-                      ev &&
-                  (((Session.Machine.keepsInput Session.impl).screen
-                          ((Session.Machine.keepsInput Session.impl).step s
-                              (.msg id m)).1).colCount,
-                      ((Session.Machine.keepsInput Session.impl).screen
-                          ((Session.Machine.keepsInput Session.impl).step s
-                              (.msg id m)).1).rowCount) ==
-                    Size.after
-                      ((Session.Machine.keepsInput Session.impl).client? s)
-                      ((Session.Machine.keepsInput Session.impl).peers s)
-                      (((Session.Machine.keepsInput Session.impl).screen s).colCount,
-                        ((Session.Machine.keepsInput Session.impl).screen s).rowCount)
-                      (.msg id m)) =
-            true ∧
-          ((Session.Machine.keepsInput Session.impl).reach o (pre ++ [.msg id m])).map
-              (Session.Machine.keepsInput Session.impl).screen =
-            ((Session.Machine.keepsInput Session.impl).reach o pre).map
-              (fun s =>
-                bif
-                    Rights.inert ((Session.Machine.keepsInput Session.impl).client? s id) ||
-                      Unknown.is m then
-                  (Session.Machine.keepsInput Session.impl).screen s
-                else
-                  (Session.Machine.keepsInput Session.impl).screen
-                    ((Session.Machine.keepsInput Session.impl).step s (.msg id m)).1) ∧
-          ((Session.Machine.keepsInput Session.impl).reach o (pre ++ [.malformed id])).map
-              (Session.Machine.keepsInput Session.impl).screen =
-            ((Session.Machine.keepsInput Session.impl).reach o pre).map
-              (Session.Machine.keepsInput Session.impl).screen := by
+    ¬WritersOnly.of (Session.Machine.keepsInput Session.impl) Vt.Vt.colCount Vt.Vt.rowCount := by
   -- a connection the session holds no record of types `A`: the wrong step shows it
   intro h
   have shown :=
@@ -575,61 +493,7 @@ theorem writers_only_rejects_kept :
   decide +kernel
 
 theorem writers_only_rejects_watched :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
-        ((Session.Machine.watcherSizes Session.impl).reach o pre).all
-              (fun s =>
-                (!Rights.inert ((Session.Machine.watcherSizes Session.impl).client? s id) ||
-                    ((Session.Machine.watcherSizes Session.impl).step s (.msg id m)).2.all
-                        (Effect.only id) &&
-                      ((Session.Machine.watcherSizes Session.impl).step s (.malformed id)).2.all
-                        (Effect.only id)) &&
-                  ((Session.Machine.watcherSizes Session.impl).client? s id).all
-                    (fun _ =>
-                      !Unknown.is m ||
-                        ((Session.Machine.watcherSizes Session.impl).step s (.msg id m)).2 ==
-                          [Unknown.refusal id]) &&
-                  ((Session.Machine.watcherSizes Session.impl).client?
-                          ((Session.Machine.watcherSizes Session.impl).step s ev).1 id).map
-                      Rights.of ==
-                    Rights.after
-                      ((Session.Machine.watcherSizes Session.impl).client? s)
-                      ((Session.Machine.watcherSizes Session.impl).peers s).length ev id &&
-                  ((Session.Machine.watcherSizes Session.impl).step s ev).2.filterMap
-                      Effect.ptySize ==
-                    Size.owed
-                      ((Session.Machine.watcherSizes Session.impl).client? s)
-                      ((Session.Machine.watcherSizes Session.impl).peers s)
-                      (((Session.Machine.watcherSizes Session.impl).screen s).colCount,
-                        ((Session.Machine.watcherSizes Session.impl).screen s).rowCount)
-                      ev &&
-                  (((Session.Machine.watcherSizes Session.impl).screen
-                          ((Session.Machine.watcherSizes Session.impl).step s
-                              (.msg id m)).1).colCount,
-                      ((Session.Machine.watcherSizes Session.impl).screen
-                          ((Session.Machine.watcherSizes Session.impl).step s
-                              (.msg id m)).1).rowCount) ==
-                    Size.after
-                      ((Session.Machine.watcherSizes Session.impl).client? s)
-                      ((Session.Machine.watcherSizes Session.impl).peers s)
-                      (((Session.Machine.watcherSizes Session.impl).screen s).colCount,
-                        ((Session.Machine.watcherSizes Session.impl).screen s).rowCount)
-                      (.msg id m)) =
-            true ∧
-          ((Session.Machine.watcherSizes Session.impl).reach o (pre ++ [.msg id m])).map
-              (Session.Machine.watcherSizes Session.impl).screen =
-            ((Session.Machine.watcherSizes Session.impl).reach o pre).map
-              (fun s =>
-                bif
-                    Rights.inert ((Session.Machine.watcherSizes Session.impl).client? s id) ||
-                      Unknown.is m then
-                  (Session.Machine.watcherSizes Session.impl).screen s
-                else
-                  (Session.Machine.watcherSizes Session.impl).screen
-                    ((Session.Machine.watcherSizes Session.impl).step s (.msg id m)).1) ∧
-          ((Session.Machine.watcherSizes Session.impl).reach o (pre ++ [.malformed id])).map
-              (Session.Machine.watcherSizes Session.impl).screen =
-            ((Session.Machine.watcherSizes Session.impl).reach o pre).map
-              (Session.Machine.watcherSizes Session.impl).screen := by
+    ¬WritersOnly.of (Session.Machine.watcherSizes Session.impl) Vt.Vt.colCount Vt.Vt.rowCount := by
   -- a connection the session holds no record of sends a resize: the wrong step applies it
   intro h
   exact
@@ -637,68 +501,8 @@ theorem writers_only_rejects_watched :
       (by decide +kernel)
 
 theorem writers_only_rejects_unsized :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
-        ((Session.Machine.without Effect.resizes Session.impl).reach o pre).all
-              (fun s =>
-                (!Rights.inert
-                        ((Session.Machine.without Effect.resizes Session.impl).client? s id) ||
-                    ((Session.Machine.without Effect.resizes Session.impl).step s (.msg id m)).2.all
-                        (Effect.only id) &&
-                      ((Session.Machine.without Effect.resizes Session.impl).step s
-                            (.malformed id)).2.all
-                        (Effect.only id)) &&
-                  ((Session.Machine.without Effect.resizes Session.impl).client? s id).all
-                    (fun _ =>
-                      !Unknown.is m ||
-                        ((Session.Machine.without Effect.resizes Session.impl).step s
-                              (.msg id m)).2 ==
-                          [Unknown.refusal id]) &&
-                  ((Session.Machine.without Effect.resizes Session.impl).client?
-                          ((Session.Machine.without Effect.resizes Session.impl).step s ev).1
-                          id).map
-                      Rights.of ==
-                    Rights.after
-                      ((Session.Machine.without Effect.resizes Session.impl).client? s)
-                      ((Session.Machine.without Effect.resizes Session.impl).peers s).length ev
-                      id &&
-                  ((Session.Machine.without Effect.resizes Session.impl).step s ev).2.filterMap
-                      Effect.ptySize ==
-                    Size.owed
-                      ((Session.Machine.without Effect.resizes Session.impl).client? s)
-                      ((Session.Machine.without Effect.resizes Session.impl).peers s)
-                      (((Session.Machine.without Effect.resizes Session.impl).screen s).colCount,
-                        ((Session.Machine.without Effect.resizes Session.impl).screen s).rowCount)
-                      ev &&
-                  (((Session.Machine.without Effect.resizes Session.impl).screen
-                          ((Session.Machine.without Effect.resizes Session.impl).step s
-                              (.msg id m)).1).colCount,
-                      ((Session.Machine.without Effect.resizes Session.impl).screen
-                          ((Session.Machine.without Effect.resizes Session.impl).step s
-                              (.msg id m)).1).rowCount) ==
-                    Size.after
-                      ((Session.Machine.without Effect.resizes Session.impl).client? s)
-                      ((Session.Machine.without Effect.resizes Session.impl).peers s)
-                      (((Session.Machine.without Effect.resizes Session.impl).screen s).colCount,
-                        ((Session.Machine.without Effect.resizes Session.impl).screen s).rowCount)
-                      (.msg id m)) =
-            true ∧
-          ((Session.Machine.without Effect.resizes Session.impl).reach o (pre ++ [.msg id m])).map
-              (Session.Machine.without Effect.resizes Session.impl).screen =
-            ((Session.Machine.without Effect.resizes Session.impl).reach o pre).map
-              (fun s =>
-                bif
-                    Rights.inert
-                        ((Session.Machine.without Effect.resizes Session.impl).client? s id) ||
-                      Unknown.is m then
-                  (Session.Machine.without Effect.resizes Session.impl).screen s
-                else
-                  (Session.Machine.without Effect.resizes Session.impl).screen
-                    ((Session.Machine.without Effect.resizes Session.impl).step s (.msg id m)).1) ∧
-          ((Session.Machine.without Effect.resizes Session.impl).reach o
-                  (pre ++ [.malformed id])).map
-              (Session.Machine.without Effect.resizes Session.impl).screen =
-            ((Session.Machine.without Effect.resizes Session.impl).reach o pre).map
-              (Session.Machine.without Effect.resizes Session.impl).screen := by
+    ¬WritersOnly.of (Session.Machine.without Effect.resizes Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount := by
   -- a writer attaches at 20×5 to a session at 1×1: the wrong step asks the pty for no size
   intro h
   exact
@@ -708,61 +512,8 @@ theorem writers_only_rejects_unsized :
       (by decide +kernel)
 
 theorem writers_only_rejects_moded :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
-        ((Session.Machine.watchesUnsized Session.impl).reach o pre).all
-              (fun s =>
-                (!Rights.inert ((Session.Machine.watchesUnsized Session.impl).client? s id) ||
-                    ((Session.Machine.watchesUnsized Session.impl).step s (.msg id m)).2.all
-                        (Effect.only id) &&
-                      ((Session.Machine.watchesUnsized Session.impl).step s (.malformed id)).2.all
-                        (Effect.only id)) &&
-                  ((Session.Machine.watchesUnsized Session.impl).client? s id).all
-                    (fun _ =>
-                      !Unknown.is m ||
-                        ((Session.Machine.watchesUnsized Session.impl).step s (.msg id m)).2 ==
-                          [Unknown.refusal id]) &&
-                  ((Session.Machine.watchesUnsized Session.impl).client?
-                          ((Session.Machine.watchesUnsized Session.impl).step s ev).1 id).map
-                      Rights.of ==
-                    Rights.after
-                      ((Session.Machine.watchesUnsized Session.impl).client? s)
-                      ((Session.Machine.watchesUnsized Session.impl).peers s).length ev id &&
-                  ((Session.Machine.watchesUnsized Session.impl).step s ev).2.filterMap
-                      Effect.ptySize ==
-                    Size.owed
-                      ((Session.Machine.watchesUnsized Session.impl).client? s)
-                      ((Session.Machine.watchesUnsized Session.impl).peers s)
-                      (((Session.Machine.watchesUnsized Session.impl).screen s).colCount,
-                        ((Session.Machine.watchesUnsized Session.impl).screen s).rowCount)
-                      ev &&
-                  (((Session.Machine.watchesUnsized Session.impl).screen
-                          ((Session.Machine.watchesUnsized Session.impl).step s
-                              (.msg id m)).1).colCount,
-                      ((Session.Machine.watchesUnsized Session.impl).screen
-                          ((Session.Machine.watchesUnsized Session.impl).step s
-                              (.msg id m)).1).rowCount) ==
-                    Size.after
-                      ((Session.Machine.watchesUnsized Session.impl).client? s)
-                      ((Session.Machine.watchesUnsized Session.impl).peers s)
-                      (((Session.Machine.watchesUnsized Session.impl).screen s).colCount,
-                        ((Session.Machine.watchesUnsized Session.impl).screen s).rowCount)
-                      (.msg id m)) =
-            true ∧
-          ((Session.Machine.watchesUnsized Session.impl).reach o (pre ++ [.msg id m])).map
-              (Session.Machine.watchesUnsized Session.impl).screen =
-            ((Session.Machine.watchesUnsized Session.impl).reach o pre).map
-              (fun s =>
-                bif
-                    Rights.inert ((Session.Machine.watchesUnsized Session.impl).client? s id) ||
-                      Unknown.is m then
-                  (Session.Machine.watchesUnsized Session.impl).screen s
-                else
-                  (Session.Machine.watchesUnsized Session.impl).screen
-                    ((Session.Machine.watchesUnsized Session.impl).step s (.msg id m)).1) ∧
-          ((Session.Machine.watchesUnsized Session.impl).reach o (pre ++ [.malformed id])).map
-              (Session.Machine.watchesUnsized Session.impl).screen =
-            ((Session.Machine.watchesUnsized Session.impl).reach o pre).map
-              (Session.Machine.watchesUnsized Session.impl).screen := by
+    ¬WritersOnly.of (Session.Machine.watchesUnsized Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount := by
   -- a writer attached from a terminal with no size types: the wrong lookup reads it as a watcher,
   -- whose input the session still writes to the program
   intro h
@@ -773,77 +524,16 @@ theorem writers_only_rejects_moded :
       (by decide +kernel)
 
 theorem writers_only_rejects_silent :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
-        ((Session.Machine.without Effect.refuses Session.impl).reach o pre).all
-              (fun s =>
-                (!Rights.inert
-                        ((Session.Machine.without Effect.refuses Session.impl).client? s id) ||
-                    ((Session.Machine.without Effect.refuses Session.impl).step s (.msg id m)).2.all
-                        (Effect.only id) &&
-                      ((Session.Machine.without Effect.refuses Session.impl).step s
-                            (.malformed id)).2.all
-                        (Effect.only id)) &&
-                  ((Session.Machine.without Effect.refuses Session.impl).client? s id).all
-                    (fun _ =>
-                      !Unknown.is m ||
-                        ((Session.Machine.without Effect.refuses Session.impl).step s
-                              (.msg id m)).2 ==
-                          [Unknown.refusal id]) &&
-                  ((Session.Machine.without Effect.refuses Session.impl).client?
-                          ((Session.Machine.without Effect.refuses Session.impl).step s ev).1
-                          id).map
-                      Rights.of ==
-                    Rights.after
-                      ((Session.Machine.without Effect.refuses Session.impl).client? s)
-                      ((Session.Machine.without Effect.refuses Session.impl).peers s).length ev
-                      id &&
-                  ((Session.Machine.without Effect.refuses Session.impl).step s ev).2.filterMap
-                      Effect.ptySize ==
-                    Size.owed
-                      ((Session.Machine.without Effect.refuses Session.impl).client? s)
-                      ((Session.Machine.without Effect.refuses Session.impl).peers s)
-                      (((Session.Machine.without Effect.refuses Session.impl).screen s).colCount,
-                        ((Session.Machine.without Effect.refuses Session.impl).screen s).rowCount)
-                      ev &&
-                  (((Session.Machine.without Effect.refuses Session.impl).screen
-                          ((Session.Machine.without Effect.refuses Session.impl).step s
-                              (.msg id m)).1).colCount,
-                      ((Session.Machine.without Effect.refuses Session.impl).screen
-                          ((Session.Machine.without Effect.refuses Session.impl).step s
-                              (.msg id m)).1).rowCount) ==
-                    Size.after
-                      ((Session.Machine.without Effect.refuses Session.impl).client? s)
-                      ((Session.Machine.without Effect.refuses Session.impl).peers s)
-                      (((Session.Machine.without Effect.refuses Session.impl).screen s).colCount,
-                        ((Session.Machine.without Effect.refuses Session.impl).screen s).rowCount)
-                      (.msg id m)) =
-            true ∧
-          ((Session.Machine.without Effect.refuses Session.impl).reach o (pre ++ [.msg id m])).map
-              (Session.Machine.without Effect.refuses Session.impl).screen =
-            ((Session.Machine.without Effect.refuses Session.impl).reach o pre).map
-              (fun s =>
-                bif
-                    Rights.inert
-                        ((Session.Machine.without Effect.refuses Session.impl).client? s id) ||
-                      Unknown.is m then
-                  (Session.Machine.without Effect.refuses Session.impl).screen s
-                else
-                  (Session.Machine.without Effect.refuses Session.impl).screen
-                    ((Session.Machine.without Effect.refuses Session.impl).step s (.msg id m)).1) ∧
-          ((Session.Machine.without Effect.refuses Session.impl).reach o
-                  (pre ++ [.malformed id])).map
-              (Session.Machine.without Effect.refuses Session.impl).screen =
-            ((Session.Machine.without Effect.refuses Session.impl).reach o pre).map
-              (Session.Machine.without Effect.refuses Session.impl).screen := by
+    ¬WritersOnly.of (Session.Machine.without Effect.refuses Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount := by
   -- a connection sends a message this version does not know: the wrong step does not refuse it
   intro h
   exact
     absurd (h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] (.connected 2) 1 (.unknown 200 [])).1
       (by decide +kernel)
 
-theorem input_unrecorded (o : Origin Vt.Vt) (evs evs' : List Event) (typed : Typed evs evs') :
-    Session.impl.reach o evs = Session.impl.reach o evs' ∧ (Session.impl.start o).map (fun s => (Session.trace Session.impl.step s evs).2.map Effect.blind) = (Session.impl.start o).map (fun s => (Session.trace Session.impl.step s evs').2.map Effect.blind) :=
-  Session.input_unrecorded_holds Handoff.load o evs evs' typed
+theorem input_unrecorded : InputUnrecorded.of Session.impl :=
+  Session.input_unrecorded_holds Handoff.load
 
 private theorem input_unrecorded_rejects_kept_parts :
     ¬∀ (o : Origin Vt.Vt) (evs evs' : List Event),
@@ -873,7 +563,7 @@ private theorem input_unrecorded_rejects_kept_parts :
   decide +kernel
 
 theorem input_unrecorded_rejects_kept :
-    ¬∀ (o : Origin Vt.Vt) (evs evs' : List Event), Typed evs evs' → (Session.Machine.keepsInput Session.impl).reach o evs = (Session.Machine.keepsInput Session.impl).reach o evs' ∧ ((Session.Machine.keepsInput Session.impl).start o).map (fun s => (Session.trace (Session.Machine.keepsInput Session.impl).step s evs).2.map Effect.blind) = ((Session.Machine.keepsInput Session.impl).start o).map (fun s => (Session.trace (Session.Machine.keepsInput Session.impl).step s evs').2.map Effect.blind) :=
+    ¬InputUnrecorded.of (Session.Machine.keepsInput Session.impl) :=
   input_unrecorded_rejects_kept_parts
 
 end Linger

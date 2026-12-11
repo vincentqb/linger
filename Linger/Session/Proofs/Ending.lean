@@ -1448,15 +1448,15 @@ theorem ending_clean (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.End
   have inGroup := members pid (List.mem_filter.mp mem).1
   simp [Stop.reach, group program pid inGroup, ends pid Stop.grace (Nat.le_refl _)]
 
-/-- **The session's machine keeps the stop's discipline** (`StopsExactly`), whatever a handoff
-loads: at every state it reaches, only an ending or a writer's kill asks the stop, and a writer's
-kill message asks exactly the stop and the close of its connection, leaving the terminal as it
-was; only a tick, a connection's leaving and an ending save, and only an ending deletes the
-checkpoint; a connection's close asks at most a save and the report that the program lost focus,
-and leaves the terminal as it was; and its stop sequence sends SIGHUP first and ends every
-process of the program's group. -/
+/-- **The session's machine keeps the stop's discipline** (`StopsExactly.Everywhere`), whatever a
+handoff loads: at every state it reaches, only an ending or a writer's kill asks the stop, and a
+writer's kill message asks exactly the stop and the close of its connection, leaving the terminal as
+it was; only a tick, a connection's leaving and an ending save, and only an ending deletes the
+checkpoint; a connection's close asks at most a save and the report that the program lost focus, and
+leaves the terminal as it was; and its stop sequence sends SIGHUP first and ends every process of
+the program's group. -/
 theorem stops_exactly_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    StopsExactly State.boot load step State.client? State.terminal ending := by
+    StopsExactly.Everywhere State.boot load step State.client? State.terminal ending := by
   intro o pre ev id m gone ends member reaches group program alive members
   have clean :=
     ending_clean gone ends member reaches group program alive (List.all_eq_true.mp members)

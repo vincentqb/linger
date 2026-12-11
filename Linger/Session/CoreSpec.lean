@@ -1386,6 +1386,133 @@ handoff of an unended state loses nothing of the trace that reached it. -/
 @[expose]
 def Trace.unended (pre : List Event) : Bool := pre.all fun ev => (ev.ends true).isNone
 
+/-- **The ending protocol** (`ending_protocol`), of a machine, how it boots, how it loads a
+handoff and its transition, observed through its connections `peers` and its terminal `terminal`:
+at every state the machine reaches, an event that ends the session asks for exactly what
+`Ending.effects` lists, given the output it flushes, and leaves the terminal as it was; any other
+event asks for no end record, final screen or exit, and, before any ending, tells no connection how
+the session ended. -/
+@[expose, reducible]
+def EndingProtocol {V S W T Plan : Type}
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
+    (peers : S → List Peer) (terminal : S → T) : Prop :=
+  ∀ (o : Origin V) (pre : List Event) (ev : Event),
+    ((ev.ends true).isSome = true →
+        (reach boot load step o pre).map (fun s => (step s ev).2) =
+            (reach boot load step o pre).map
+              (fun s => Ending.effects ev (peers s) ((step s ev).2.filter Effect.isOutput)) ∧
+          (reach boot load step o (pre ++ [ev])).map terminal =
+            (reach boot load step o pre).map terminal) ∧
+      ((ev.ends true).isNone = true →
+        (reach boot load step o pre).all (fun s => (step s ev).2.all (!·.final)) = true ∧
+          ((∀ e ∈ pre, (e.ends true).isNone) →
+            (reach boot load step o pre).all (fun s => (step s ev).2.all (!·.tells)) = true))
+
+/-- **What a connection may do** (`writers_only`), of a machine, how it boots, how it loads a
+handoff and its transition, observed through the record an identifier finds (`client?`), its
+connections (`roster`), its terminal and the terminal's size (`size`): at every state the machine
+reaches, a message from a connection that cannot write (`Rights.inert`), and bytes from it its
+framer cannot read, ask only effects addressed to it and saves (`Effect.only`); a message this
+version does not know (`Unknown.is`), from a connection the state holds a record of, asks exactly
+its refusal; every event leaves a connection the rights `Rights.after` gives it, and asks the pty
+exactly the sizes the size rule owes it (`Size.owed`), read from the messages and never from the
+effects; a message leaves the terminal the size the rule gives it (`Size.after`); a message of
+either kind leaves the terminal as it was; and so do bytes a framer cannot read, whoever sent
+them. -/
+@[expose, reducible]
+def WritersOnly {V S W T Plan : Type} [DecidableEq Plan]
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
+    (client? : S → Nat → Option Peer) (roster : S → List Peer) (terminal : S → T)
+    (size : S → Nat × Nat) : Prop :=
+  ∀ (o : Origin V) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
+    (reach boot load step o pre).all
+          (fun s =>
+            (!Rights.inert (client? s id) ||
+                (step s (.msg id m)).2.all (Effect.only id) &&
+                  (step s (.malformed id)).2.all (Effect.only id)) &&
+              (client? s id).all
+                (fun _ => !Unknown.is m || (step s (.msg id m)).2 == [Unknown.refusal id]) &&
+              (client? (step s ev).1 id).map Rights.of ==
+                Rights.after (client? s) (roster s).length ev id &&
+              (step s ev).2.filterMap Effect.ptySize ==
+                Size.owed (client? s) (roster s) (size s) ev &&
+              size (step s (.msg id m)).1 ==
+                Size.after (client? s) (roster s) (size s) (.msg id m)) =
+        true ∧
+      (reach boot load step o (pre ++ [.msg id m])).map terminal =
+        (reach boot load step o pre).map
+          (fun s =>
+            bif Rights.inert (client? s id) || Unknown.is m then terminal s
+            else terminal (step s (.msg id m)).1) ∧
+      (reach boot load step o (pre ++ [.malformed id])).map terminal =
+        (reach boot load step o pre).map terminal
+
+/-- **Typed input is never recorded** (`input_unrecorded`), of a machine, how it boots, how it
+loads a handoff and its transition: from every origin, two traces that differ only in the input
+their messages carry (`Typed`) reach the same state, and ask the same effects but for what they
+write the program (`Effect.blind`). -/
+@[expose, reducible]
+def InputUnrecorded {V S W Plan : Type}
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan)) : Prop :=
+  ∀ (o : Origin V) (evs evs' : List Event),
+    Typed evs evs' →
+      reach boot load step o evs = reach boot load step o evs' ∧
+        (o.start boot load).map (fun s => (trace step s evs).2.map Effect.blind) =
+          (o.start boot load).map (fun s => (trace step s evs').2.map Effect.blind)
+
+/-- **The stop's discipline** (`stops_exactly`), of a machine, how it boots, how it loads a handoff
+and its transition, observed through the record an identifier finds (`client?`) and its terminal,
+with its stop sequence `ending`, from the origin `o` after the trace `pre`, at the event `ev` and at
+the message `m` of the connection `id`, on a host where `gone sig ms pid` says whether the process
+`pid` has ended `ms` milliseconds after the signal `sig` reached it, and `member pgid pid` and
+`reaches pgid pid` whether `pid` is in the process group `pgid` and whether a signal to that group
+reaches it: at every state the machine reaches, only an ending or a writer's kill asks the stop,
+and only a tick, a connection's leaving and an ending a save, of which only an ending deletes the
+checkpoint; a writer's kill (`Event.kills` at `.msg`) asks exactly the stop and the close of its
+connection (`Kill.only`), and leaves the terminal as it was; and a connection's close asks at most
+a save and the report that the program lost focus (`Effect.closeOnly`), and leaves the terminal as
+it was. The stop's first signal is SIGHUP, and the sequence leaves running no process of any list
+`alive` of members of the program's group. `stops_exactly` takes what this rests on of the host as
+hypotheses: that SIGKILL ends a process within the grace (`Signal.Ends gone`), and that a signal to
+a group reaches each of its members (`Os.Signal.Group member reaches`). -/
+@[expose, reducible]
+def StopsExactly {V S W T Plan : Type}
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
+    (client? : S → Nat → Option Peer) (terminal : S → T) (ending : List Stop.Send) (o : Origin V)
+    (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg) (gone : UInt32 → Nat → Nat → Bool)
+    (member reaches : Nat → Nat → Bool) : Prop :=
+  ∀ (program : Nat) (alive : List Nat),
+    alive.all (member program) = true →
+      (reach boot load step o pre).all
+            (fun s =>
+              !((step s ev).2.any Effect.stops) ||
+                ((ev.ends true).isSome || ev.kills (client? s))) =
+          true ∧
+        (reach boot load step o pre).all
+            (fun s =>
+              (!((step s ev).2.any Effect.saves) ||
+                  (ev.isTick || ev.leaves (client? s) || (ev.ends true).isSome)) &&
+                (!((step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
+          true ∧
+        (reach boot load step o pre).all
+            (fun s => !(Event.msg id m).kills (client? s) || Kill.only id (step s (.msg id m)).2) =
+          true ∧
+        (reach boot load step o (pre ++ [.msg id m])).map terminal =
+          (reach boot load step o pre).map
+            (fun s =>
+              bif (Event.msg id m).kills (client? s) then terminal s
+              else terminal (step s (.msg id m)).1) ∧
+        (reach boot load step o pre).all (fun s => (step s (.closed id)).2.all Effect.closeOnly) =
+          true ∧
+        (reach boot load step o (pre ++ [.closed id])).map terminal =
+          (reach boot load step o pre).map terminal ∧
+        (ending.head?.map (·.signal)) = some 1 ∧
+        ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = []
+
 /-- A wrong transition: `step`, whose state a client's message, an attach among them, then
 rewrites (`rewrite`), as a daemon that took its latest client for the session's starter would.
 The headline that a session's fields come from their owners, under which no event changes its own
@@ -2283,6 +2410,16 @@ structure Driver where
 end Linger.Session
 
 namespace Linger.Session.Driver
+
+/-- **The daemon's driver performs the model** (`daemon_performs_model`), of a driver `D`: over
+every transition `step`, in every lawful monad and over every world, it runs every batch of events
+from every state of the driver as `spec` runs it, with every executor `execute` of effects. -/
+@[expose, reducible]
+def PerformsModel (D : Driver) : Prop :=
+  ∀ {S Plan : Type} (step : S → Event → S × List (Effect Plan)) {m : Type → Type} [Monad m]
+    [LawfulMonad m] {World : Type}
+    (execute : S → World → (eff : Effect Plan) → m (World × Reply eff)) (r : Result S World)
+    (events : List Event), D.run step execute r events = spec step execute r events
 
 /-- A wrong driver: `D`, which never hears that a connection went away or that a save failed
 (`unheard`), as a daemon that ignored a failed write would: it keeps the record of a connection
@@ -3941,5 +4078,35 @@ def FormatsRoundTrip.of {V Plan : Type} (codec : Wire.Codec) (M : Machine V Plan
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
   FormatsRoundTrip codec M.boot M.load M.step M.record M.save M.decode store init vtFeed resize
     quiesce decodable afterSave
+
+/-- **What a connection may do** (`WritersOnly`), of a session machine `M` whose terminal has `cols`
+columns and `rows` rows: the record an identifier finds among its connections, its connections, its
+screen and the screen's size. -/
+@[expose, reducible]
+def WritersOnly.of {V Plan : Type} [DecidableEq Plan] (M : Machine V Plan) (cols rows : V → Nat) :
+    Prop :=
+  WritersOnly M.boot M.load M.step M.client? M.peers M.screen fun s =>
+    (cols (M.screen s), rows (M.screen s))
+
+/-- **Typed input is never recorded** (`InputUnrecorded`), of a session machine `M`: how it boots,
+loads a handoff and steps. -/
+@[expose, reducible]
+def InputUnrecorded.of {V Plan : Type} (M : Machine V Plan) : Prop :=
+  InputUnrecorded M.boot M.load M.step
+
+/-- **The ending protocol** (`EndingProtocol`), of a session machine `M`: its connections and its
+screen. -/
+@[expose, reducible]
+def EndingProtocol.of {V Plan : Type} (M : Machine V Plan) : Prop :=
+  EndingProtocol M.boot M.load M.step M.peers M.screen
+
+/-- **The stop's discipline** (`StopsExactly`), of a session machine `M` and the process `P` that
+runs its program: the record an identifier finds among its connections, its screen and the signals
+its ending sends. -/
+@[expose, reducible]
+def StopsExactly.of {V Plan : Type} (M : Machine V Plan) (P : Process) (o : Origin V)
+    (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg) (gone : UInt32 → Nat → Nat → Bool)
+    (member reaches : Nat → Nat → Bool) : Prop :=
+  StopsExactly M.boot M.load M.step M.client? M.screen P.ending o pre ev id m gone member reaches
 
 end Linger.Session

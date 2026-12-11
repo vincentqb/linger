@@ -6,12 +6,14 @@ public import Os.WorldSpec
 
 /-! # What `Challenge.lean`'s headlines over origins say of any machine
 
-A headline over origins (`Linger.Session.reach`) states what every state a daemon runs does. Each
-is written here once more as a proposition over any machine, how it boots, how it loads a
-handoff and its transition, observed as the headline observes it, and the headlines it took the
-place of are derived from it at every state that machine reaches: a machine that meets the
-headline meets each of them at every state a daemon runs, so moving them out of `Challenge.lean`
-drops no claim the runtime rests on. These statements read no implementation. -/
+A headline over origins (`Linger.Session.reach`) states what every state a daemon runs does, and
+the session's spec states each as a proposition over any machine, how it boots, how it loads a
+handoff and its transition, observed as the headline observes it (`EndingProtocol` and the
+others). This module states the stop's discipline from every origin, at every event and on every
+host its claims of the world admit (`StopsExactly.Everywhere`). The headlines each took the place
+of are derived from it here at every state that machine reaches: a machine that meets the headline
+meets each of them at every state a daemon runs, so moving them out of `Challenge.lean` drops no
+claim the runtime rests on. These statements read no implementation. -/
 
 public section
 
@@ -134,29 +136,6 @@ theorem Ending.front_quiet {Plan : Type} (ev : Event) (peers : List Peer)
     | _ => simp [Effect.isOutput] at this
   · simp
   · simp
-
-/-- The ending protocol that `Challenge.lean`'s `ending_protocol` states, of any machine: how it
-boots, how it loads a handoff and its transition, observed through its connections and its
-terminal. At every state the machine reaches, an event that ends the session asks for exactly
-what `Ending.effects` lists, given the output it flushes, and leaves the terminal as it was; any
-other event asks for no end record, final screen or exit, and, before any ending, tells no
-connection how the session ended. -/
-@[expose]
-def EndingProtocol {V S W T Plan : Type}
-    (boot : V → List (String × String) → List (String × String) → S)
-    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
-    (peers : S → List Peer) (terminal : S → T) : Prop :=
-  ∀ (o : Origin V) (pre : List Event) (ev : Event),
-    ((ev.ends true).isSome = true →
-        (reach boot load step o pre).map (fun s => (step s ev).2) =
-            (reach boot load step o pre).map
-              (fun s => Ending.effects ev (peers s) ((step s ev).2.filter Effect.isOutput)) ∧
-          (reach boot load step o (pre ++ [ev])).map terminal =
-            (reach boot load step o pre).map terminal) ∧
-      ((ev.ends true).isNone = true →
-        (reach boot load step o pre).all (fun s => (step s ev).2.all (!·.final)) = true ∧
-          ((∀ e ∈ pre, (e.ends true).isNone) →
-            (reach boot load step o pre).all (fun s => (step s ev).2.all (!·.tells)) = true))
 
 namespace EndingProtocol
 
@@ -472,18 +451,12 @@ theorem Kill.only_eq {Plan : Type} {id : Nat} {effs : List (Effect Plan)}
 
 /-- The discipline of the stop that `Challenge.lean`'s `stops_exactly` states, of any machine: how
 it boots, how it loads a handoff and its transition, observed through the record an identifier
-finds (`client?`) and its terminal, with its stop sequence `ending`.
-At every state the machine reaches, only an ending or a writer's kill asks the stop, and only a
-tick, a connection's leaving and an ending a save, of which only an ending deletes the
-checkpoint; a writer's kill (`Event.kills` at `.msg`) asks exactly the stop and the close of its
-connection (`Kill.only`), and leaves the terminal as it was; a connection's close asks at most a
-save and the report that the program lost focus (`Effect.closeOnly`), and leaves the terminal as
-it was. The stop's first signal is SIGHUP,
-and the sequence ends every process of the program's group, when SIGKILL ends a process within
-the grace (`Signal.Ends`) and a signal to the group reaches each of its members
-(`Os.Signal.Group`). -/
+finds (`client?`) and its terminal, with its stop sequence `ending`. The spec's `StopsExactly`
+holds from every origin after every trace, at every event and every message of every connection,
+on every host where SIGKILL ends a process within the grace (`Signal.Ends`) and a signal to a group
+reaches each of its members (`Os.Signal.Group`). -/
 @[expose]
-def StopsExactly {V S W T Plan : Type}
+def StopsExactly.Everywhere {V S W T Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
     (client? : S → Nat → Option Peer) (terminal : S → T) (ending : List Stop.Send) : Prop :=
@@ -492,37 +465,9 @@ def StopsExactly {V S W T Plan : Type}
     Signal.Ends gone →
       ∀ (member reaches : Nat → Nat → Bool),
         Os.Signal.Group member reaches →
-          ∀ (program : Nat) (alive : List Nat),
-            alive.all (member program) = true →
-              (reach boot load step o pre).all
-                    (fun s =>
-                      !((step s ev).2.any Effect.stops) ||
-                        ((ev.ends true).isSome || ev.kills (client? s))) =
-                  true ∧
-                (reach boot load step o pre).all
-                    (fun s =>
-                      (!((step s ev).2.any Effect.saves) ||
-                          (ev.isTick || ev.leaves (client? s) || (ev.ends true).isSome)) &&
-                        (!((step s ev).2.any Effect.drops) || (ev.ends true).isSome)) =
-                  true ∧
-                (reach boot load step o pre).all
-                    (fun s =>
-                      !(Event.msg id m).kills (client? s) || Kill.only id (step s (.msg id m)).2) =
-                  true ∧
-                (reach boot load step o (pre ++ [.msg id m])).map terminal =
-                  (reach boot load step o pre).map
-                    (fun s =>
-                      bif (Event.msg id m).kills (client? s) then terminal s
-                      else terminal (step s (.msg id m)).1) ∧
-                (reach boot load step o pre).all
-                    (fun s => (step s (.closed id)).2.all Effect.closeOnly) =
-                  true ∧
-                (reach boot load step o (pre ++ [.closed id])).map terminal =
-                  (reach boot load step o pre).map terminal ∧
-                (ending.head?.map (·.signal)) = some 1 ∧
-                ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = []
+          StopsExactly boot load step client? terminal ending o pre ev id m gone member reaches
 
-namespace StopsExactly
+namespace StopsExactly.Everywhere
 
 variable {V S W T Plan : Type} {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
@@ -531,7 +476,7 @@ variable {V S W T Plan : Type} {boot : V → List (String × String) → List (S
 /-- What a machine that keeps the stop's discipline does at a state it reaches: the parts that
 read no process, instantiated with a host whose every process ends at once and whose groups hold
 every process, which meets both world claims. -/
-theorem at_state (h : StopsExactly boot load step client? terminal ending) {o : Origin V}
+theorem at_state (h : StopsExactly.Everywhere boot load step client? terminal ending) {o : Origin V}
     {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (ev : Event)
     (id : Nat) (m : Wire.Msg) :
     (!((step s ev).2.any Effect.stops) || ((ev.ends true).isSome || ev.kills (client? s))) = true ∧
@@ -559,7 +504,7 @@ theorem at_state (h : StopsExactly boot load step client? terminal ending) {o : 
 may send one asks exactly the stop of the session's processes and the close of the connection, and
 leaves the terminal as it was, and the session's fields, observed through `fieldList`, of a machine
 whose events keep them at every state it reaches, as `fields_from_owners` says. -/
-theorem kill_stops (h : StopsExactly boot load step client? terminal ending) {F : Type}
+theorem kill_stops (h : StopsExactly.Everywhere boot load step client? terminal ending) {F : Type}
     (fieldList : S → F)
     (fields :
       ∀ o pre s, reach boot load step o pre = some s → ∀ ev, fieldList (step s ev).1 = fieldList s)
@@ -576,7 +521,7 @@ theorem kill_stops (h : StopsExactly boot load step client? terminal ending) {F 
 /-- **`ending_clean`, of any machine that keeps the stop's discipline**: the stop's first signal
 is SIGHUP, and the sequence ends every process of the program's group, when SIGKILL ends a
 process within the grace and a signal to the group reaches each of its members. -/
-theorem ending_clean (h : StopsExactly boot load step client? terminal ending)
+theorem ending_clean (h : StopsExactly.Everywhere boot load step client? terminal ending)
     (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone) (member reaches : Nat → Nat → Bool)
     (group : Os.Signal.Group member reaches) (program : Nat) (alive : List Nat)
     (members : ∀ pid ∈ alive, member program pid = true) :
@@ -587,7 +532,7 @@ theorem ending_clean (h : StopsExactly boot load step client? terminal ending)
       (List.all_eq_true.mpr members)
   exact ⟨first, clean⟩
 
-end StopsExactly
+end StopsExactly.Everywhere
 
 /-! ## The driver
 
@@ -1006,7 +951,7 @@ theorem exit_iff (protocol : EndingProtocol boot load step peers terminal) {o : 
 /-- At a state the machine reaches, an event that asks the stop of the session's processes and no
 exit is a message from a connection: deeper than any feedback. -/
 theorem deep (protocol : EndingProtocol boot load step peers terminal)
-    (stops : StopsExactly boot load step client? terminal ending) {o : Origin V} {s : S}
+    (stops : StopsExactly.Everywhere boot load step client? terminal ending) {o : Origin V} {s : S}
     (reached : ∃ pre, reach boot load step o pre = some s) (ev : Event)
     (stop : Effect.stopProgram ∈ (step s ev).2) (stays : Effect.exit ∉ (step s ev).2) :
     2 < Driver.eventDepth ev := by
@@ -1024,7 +969,8 @@ active driver, a driver that performs the model hands the session the events `Ha
 ends in the state of their trace and in the world their effects give, executed in order, each with
 the state its event left, and exits exactly when one of them asked it to. -/
 theorem refines (protocol : EndingProtocol boot load step peers terminal)
-    (stops : StopsExactly boot load step client? terminal ending) (h : Driver.Performs step D)
+    (stops : StopsExactly.Everywhere boot load step client? terminal ending)
+    (h : Driver.Performs step D)
     (execute : S → World → (eff : Effect Plan) → Id (World × Driver.Reply eff)) (outcome : Outcome)
     (succeeds : ∀ st w eff, (execute st w eff).2 = Driver.success outcome eff) {o : Origin V}
     {pre : List Event} (r : Driver.Result S World)
@@ -1074,7 +1020,8 @@ theorem feedback_alive (protocol : EndingProtocol boot load step peers terminal)
 /-- **`run_stop_exits`, at every state the machine reaches**: once an event's effects stop the
 program, a driver that performs the model exits. -/
 theorem stop_exits (protocol : EndingProtocol boot load step peers terminal)
-    (stops : StopsExactly boot load step client? terminal ending) (h : Driver.Performs step D)
+    (stops : StopsExactly.Everywhere boot load step client? terminal ending)
+    (h : Driver.Performs step D)
     (execute : S → World → (eff : Effect Plan) → Id (World × Driver.Reply eff)) {o : Origin V}
     {pre : List Event} (r : Driver.Result S World)
     (reached : reach boot load step o pre = some r.st) (ev : Event)
@@ -1230,46 +1177,6 @@ theorem Size.owed_sized (client? : Nat → Option Peer) (roster : List Peer) (si
       subst hm
       exact ⟨id, c, hc, m', rfl, sized⟩
   | _ => simp [Size.owed] at h
-
-/-- The authority that `Challenge.lean`'s `writers_only` states, of any machine: how it boots, how
-it loads a handoff and its transition, observed through the record an identifier finds
-(`client?`), its connections (`roster`), its terminal and the terminal's size (`size`). At every
-state the machine reaches, a message from a connection that cannot write (`Rights.inert`), and
-bytes from it its framer cannot read, ask only effects addressed to it and saves (`Effect.only`); a
-message this version does not know (`Unknown.is`), from a connection the state holds a record of,
-asks exactly its refusal; every event leaves a connection the rights `Rights.after` gives it, and
-asks the pty exactly the sizes the size rule owes it (`Size.owed`), read from the messages and never
-from the effects; a message leaves the terminal the size the rule gives it (`Size.after`); a message
-of either kind leaves the terminal as it was; and so do bytes a framer cannot read, whoever sent
-them. -/
-@[expose]
-def WritersOnly {V S W T Plan : Type} [DecidableEq Plan]
-    (boot : V → List (String × String) → List (String × String) → S)
-    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
-    (client? : S → Nat → Option Peer) (roster : S → List Peer) (terminal : S → T)
-    (size : S → Nat × Nat) : Prop :=
-  ∀ (o : Origin V) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg),
-    (reach boot load step o pre).all
-          (fun s =>
-            (!Rights.inert (client? s id) ||
-                (step s (.msg id m)).2.all (Effect.only id) &&
-                  (step s (.malformed id)).2.all (Effect.only id)) &&
-              (client? s id).all
-                (fun _ => !Unknown.is m || (step s (.msg id m)).2 == [Unknown.refusal id]) &&
-              (client? (step s ev).1 id).map Rights.of ==
-                Rights.after (client? s) (roster s).length ev id &&
-              (step s ev).2.filterMap Effect.ptySize ==
-                Size.owed (client? s) (roster s) (size s) ev &&
-              size (step s (.msg id m)).1 ==
-                Size.after (client? s) (roster s) (size s) (.msg id m)) =
-        true ∧
-      (reach boot load step o (pre ++ [.msg id m])).map terminal =
-        (reach boot load step o pre).map
-          (fun s =>
-            bif Rights.inert (client? s id) || Unknown.is m then terminal s
-            else terminal (step s (.msg id m)).1) ∧
-      (reach boot load step o (pre ++ [.malformed id])).map terminal =
-        (reach boot load step o pre).map terminal
 
 namespace WritersOnly
 
@@ -1432,20 +1339,6 @@ theorem unknown_refused (h : WritersOnly boot load step client? roster terminal 
   exact ⟨refused, kept (by simp [Unknown.is]), fields o pre s reached _⟩
 
 end WritersOnly
-
-/-- That typed input is never recorded, as `Challenge.lean`'s `input_unrecorded` states it, of any
-machine: how it boots, how it loads a handoff and its transition. From every origin, two traces
-that differ only in the input their messages carry (`Typed`) reach the same state, and ask the
-same effects but for what they write the program (`Effect.blind`). -/
-@[expose]
-def InputUnrecorded {V S W Plan : Type}
-    (boot : V → List (String × String) → List (String × String) → S)
-    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan)) : Prop :=
-  ∀ (o : Origin V) (evs evs' : List Event),
-    Typed evs evs' →
-      reach boot load step o evs = reach boot load step o evs' ∧
-        (o.start boot load).map (fun s => (trace step s evs).2.map Effect.blind) =
-          (o.start boot load).map (fun s => (trace step s evs').2.map Effect.blind)
 
 /-- **`input_unrecorded`'s statement from boot, of any machine that never records input**: two
 traces from a boot that differ only in the input their messages carry end in the same state, with
