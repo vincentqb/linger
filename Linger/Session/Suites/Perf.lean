@@ -66,9 +66,9 @@ milliseconds, about five times the cost measured when it was set. It took 70 ms 
 134 (2026-11-12), so CPU time, too, grows with the host's load. -/
 def idleBudgetMs : Nat := 100
 
-/-- Budget for `Resume.readFailRun` in milliseconds: an attach whose daemon exits gives up once
-the 3 s floor of its wait for the daemon's socket has passed, and this is the wait's 30 s cap less
-ten seconds, the window the resume suite held it to before its time became this suite's claim. -/
+/-- Budget for `Resume.readFailRun` in milliseconds: an attach whose daemon exits without listening
+gives up once that daemon has gone, and this is its wait's 30 s cap less ten seconds, the window
+the resume suite held it to before its time became this suite's claim. -/
 def readFailBudgetMs : Nat := 20000
 
 /-- How many times `callsRun` makes each call. -/

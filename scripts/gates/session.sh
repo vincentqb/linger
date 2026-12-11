@@ -20,7 +20,12 @@ for tie in \
   'def withLockRetrying [{]α : Type[}] [(]path : String[)] [(]retry : IO Bool[)] [(]action : IO α[)] [(]listed : Bool := false[)] : IO α := do let some fd ← acquire path retry listed [|] throw [(]IO[.]userError s!"session is owned by another process [(][{]path[}][)]"[)] try action finally Os[.]Shell[.]close fd' \
   'def withOwnership [{]α : Type[}] [(]socket : String[)] [(]checkpoint : IO String[)] [(]retry : IO Bool[)] [(]listed : Bool[)] [(]release : IO Bool[)] [(]action : List UInt32 → IO α[)] : IO α := do let held ← acquire socket retry listed try let [(]state, refused[)] ← match held with [|] none => pure [(]none, socket[)] [|] some _ => do let path ← checkpoint pure [(]← acquire path retry listed, path[)] try unless Linger[.]Session[.]names[.]enters held[.]isSome state[.]isSome do throw [(]IO[.]userError s!"session is owned by another process [(][{]refused[}][)]"[)] action [(]held[.]toList [+][+] state[.]toList[)] finally if let some fd := state then try if ← release then Os[.]Shell[.]unlinkHeld fd refused finally Os[.]Shell[.]close fd finally if let some fd := held then try if ← release then Os[.]Shell[.]unlinkHeld fd socket finally Os[.]Shell[.]close fd' \
   'def Listed[.]withLock [{]α : Type[}] [(]n : Listed[)] [(]action : IO α[)] : IO α := do withLockRetrying [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]pure false[)] action [(]listed := true[)]' \
-  'def Listed[.]withSessionLock [{]α : Type[}] [(]n : Listed[)] [(]action : IO α[)] : IO α := do withOwnership [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]do let locks := [(]← stateDir[)] [+][+] "/[.]locks" ensureDir locks pathIn locks n[.]name "[.]lock" true[)] [(]pure false[)] true [(]do lockFilesGo n[.]name [(]← n[.]socketPath[)] [(]← n[.]notifyPath[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]ckpt" true[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]end" true[)][)] fun _ => action' \
+  'def Listed[.]withSessionLockRetrying [{]α : Type[}] [(]n : Listed[)] [(]retry : IO Bool[)] [(]action : IO α[)] : IO α := do withOwnership [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]do let locks := [(]← stateDir[)] [+][+] "/[.]locks" ensureDir locks pathIn locks n[.]name "[.]lock" true[)] retry true [(]do lockFilesGo n[.]name [(]← n[.]socketPath[)] [(]← n[.]notifyPath[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]ckpt" true[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]end" true[)][)] fun _ => action' \
+  'def Listed[.]withSessionLock [{]α : Type[}] [(]n : Listed[)] [(]action : IO α[)] : IO α := n[.]withSessionLockRetrying [(]pure false[)] action' \
+  'def Listed[.]withSessionLockBy [{]α : Type[}] [(]n : Listed[)] [(]deadline : Nat[)] [(]action : IO α[)] : IO α := do n[.]withSessionLockRetrying [(]heldRetry [(]← n[.]socketPath[)] deadline[)] action' \
+  'private def heldRetry [(]sockPath : String[)] [(]deadline : Nat[)] : IO Bool := do if [(]← Os[.]Shell[.]monotonicMs[)] ≥ deadline then return false let live ← Os[.]Shell[.]unixConnect sockPath if live ≥ 0 then Os[.]Shell[.]close live[.]toUInt64[.]toUInt32 return false Os[.]Shell[.]nap deadline 10' \
+  'def withSessionLockBy [{]α : Type[}] [(]name : String[)] [(]deadline : Nat[)] [(]action : IO α[)] : IO α := do withSessionLockRetrying name [(]heldRetry [(]← socketPath name[)] deadline[)] action' \
+  'def Listed[.]withLockBy [{]α : Type[}] [(]n : Listed[)] [(]deadline : Nat[)] [(]action : IO α[)] : IO α := do let path ← pathIn [(]← socketDir[)] n[.]name "[.]lock" true withLockRetrying path [(]heldRetry [(]← n[.]socketPath[)] deadline[)] action [(]listed := true[)]' \
   'def notifyPath [(]name : String[)] : IO String := socketIn name false false' \
   'def Listed[.]notifyPath [(]n : Listed[)] : IO String := socketIn n[.]name false true' \
   'def lockFilesGo [(]name socket notify checkpoint ending : String[)] : IO Bool := do let only := fun [(]present : Bool[)] => if present then [[]name[]] else [[][]] let records : Linger[.]Session[.]Records := [{] sockets := only [(]← System[.]FilePath[.]pathExists socket[)], notifies := only [(]← System[.]FilePath[.]pathExists notify[)], checkpoints := only [(]← System[.]FilePath[.]pathExists checkpoint[)], endings := only [(]← System[.]FilePath[.]pathExists ending[)], entries := only [(]← entryLeadsTo name[)], locks := [[]name[]] [}] return ![(]Linger[.]Session[.]names[.]release records name[)][.]locks[.]contains name' \
@@ -258,12 +263,20 @@ done
   || fail "a runtime shell calls a part of the session machine by its name: call it through Linger.Session.impl, the machine the headlines state"
 # An offline reader holds both locks briefly, while it loads and renders, so the daemon's
 # startup claim retries a held lock for the process's `claimWaitMs`, which `patient` holds to the
-# hang bound, as the tie above pins, and stops at once when a live daemon answers on the socket. A retry is asked only after a failed attempt. Every other
-# acquisition is withLock or withSessionLock, one attempt each, and only the claim names a
+# hang bound, as the tie above pins, and stops at once when a live daemon answers on the socket.
+# An offline read whose answer rests on the name's files waits for such a reader in the same way
+# (`withSessionLockBy`, and `Listed.withLockBy` for a listing's stale socket, whose `heldRetry`
+# the ties above pin), until the deadline its caller gives: `Wait.heldNameMs` from its start,
+# which `patient` holds to the hang bound, or the deadline its listing shares with the daemons it
+# asks. A retry is asked only after a failed attempt. Every other acquisition is withLock or
+# withSessionLock, one attempt each, a look that its caller repeats, one whose failure leaves the
+# name as it is, or a summary's look at whether a daemon holds the name, which takes a held lock
+# for the daemon that wrote what the name's record says it saw, and only the claim names a
 # retrying acquisition, so no reader can pass a retry by position. The Claim model reads each
 # failed attempt as an unchanged step. Linger.Session.Suites.Robust holds both of a name's locks
 # while resume starts the session, as an offline reader does, and checks that a claim finding
-# both free logs no wait.
+# both free logs no wait; it, the rename suite and the interop suite hold them while a listing,
+# an attach, a kill, a rename, an export, a pane's resume and a pane's kill read the name.
 flat_has "$daemon_code" 'is busy; waiting up to [{]Linger[.]Session[.]process[.]claimWaitMs[}] ms for' \
   || fail "the startup claim must say that it waits the process's claimWaitMs, the time it waits"
 flat_has "$daemon_code" 'if [(]← monotonicMs[)] ≥ deadline then return false let live ← unixConnect sockPath if live ≥ 0 then close live[.]toUInt64[.]toUInt32 return false' \
@@ -271,7 +284,7 @@ flat_has "$daemon_code" 'if [(]← monotonicMs[)] ≥ deadline then return false
 retrying="$(code_grep '(^|[^[:alnum:]_])with(Session)?Lock(Retrying|Held)([^[:alnum:]_]|$)' 'Linger/*' \
   | awk -F: '$1 != "Linger/Session/WorldCode/Paths.lean" { print $1 }')"
 [ "$retrying" = 'Linger/Session/WorldCode/Daemon.lean' ] \
-  || fail "only the daemon's startup claim may retry a held lock: ${retrying:-no retrying claim}"
+  || fail "only the daemon's startup claim may pass its own retry to a held lock: ${retrying:-no retrying claim}"
 for tie in \
   'finally close listenFd unbindNotify notifyPath notifyFd try IO[.]FS[.]removeFile sockPath catch _ => pure [(][)][[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
   'finally let rt ← latest[.]get for c in rt[.]conns do close c[.]fd let outcome ← stopProgram rt let rt ← settleRecord rt try record[.]save [(]rt[.]final[.]getD [(][.]ended outcome[)][)]' \
@@ -385,12 +398,14 @@ for tie in \
   'let now ← monotonicMs let first := heldSince[.]getD now if first [+] Linger[.]App[.]client[.]heldNameMs ≤ now then say env' \
   'return [{] found := [.]unknown, shown := [.]bytes ByteArray[.]empty [}] heldSince := some first discard <[|] nap [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] 20' \
   'if mode == [.]readOnly then match ← Client[.]connect s[.]id with [|] some fd => attachSpoken env s fd mode [|] none => match ← visitOffline env s true with' \
-  'let [(]steps, record, file[)] ← Paths[.]withSessionLock s[.]id do let record ← [(]Record[.]load s[.]id[)][.]toBaseIO let steps := Linger[.]App[.]client[.]visit readOnly record[.]toOption[.]join if steps == [[][.]resume[]] then return [(]steps, record, none[)] return [(]steps, record, ← Resume[.]readCkpt s[.]id[)]' \
-  'Paths[.]withSessionLock s[.]id do if [(]← Resume[.]readCkpt s[.]id[)][.]map [(]·[.]data[)] == some shown[.]data then Resume[.]dropCkpt s[.]id'; do
+  'Option ByteArray[)] ← try Paths[.]withSessionLock s[.]id do entered[.]set true let record ← [(]Record[.]load s[.]id[)][.]toBaseIO let steps := Linger[.]App[.]client[.]visit readOnly record[.]toOption[.]join if steps == [[][.]resume[]] then return [.]ok [(]steps, record, none[)] return [.]ok [(]steps, record, ← Resume[.]readCkpt s[.]id[)] catch err => if ← entered[.]get then throw err pure [(][.]error err[.]toString[)]' \
+  '[|] none => match ← visitOffline env s true with [|] [.]error why => pure [(][.]error why[)]' \
+  'adoptPane env s[.]name match ← [(]visitOffline env s false[)][.]toBaseIO with [|] [.]ok [(][.]error why[)] => pure [(][.]error why[)]' \
+  'Paths[.]withSessionLockBy s[.]id [(][(]← monotonicMs[)] [+] Linger[.]App[.]client[.]heldNameMs[)] do if [(]← Resume[.]readCkpt s[.]id[)][.]map [(]·[.]data[)] == some shown[.]data then Resume[.]dropCkpt s[.]id'; do
   flat_has "$cli_code" "$tie" \
     || fail "offline reading or listing bypassed ownership: $tie"
 done
-tie='let record ← try listed[.]withSessionLock [(]some <[$]> [(]Record[.]loadListed listed[)][.]toBaseIO[)] catch _ => pure none'
+tie='let record ← try listed[.]withSessionLockBy deadline [(]some <[$]> [(]Record[.]loadListed listed[)][.]toBaseIO[)] catch _ => pure none'
 flat_has "$inventory_code" "$tie" \
   || fail "offline reading or listing bypassed ownership: $tie"
 # What a capture of a saved session shows is `Capture.shows`'s to decide (`resume_restores`): the
@@ -410,7 +425,7 @@ for tie in \
   flat_has "$client_code" "$tie" \
     || fail "saved viewer bypassed bounded replay, snapshot preservation or terminal ownership: $tie"
 done
-printf '%s\n' "$import_code" | CG_RE='(^|[[:space:]])if row[.]lookup "state" == some "resumable" then let some id[[:space:]]*← Names[.]resolve name [|] throw [(]IO[.]userError s!"could not read checkpoint for session: [{]name[}]"[)] Paths[.]withSessionLock id do let some saved := [(]← Resume[.]readCkpt id[)][.]bind Linger[.]Session[.]store[.]load [|] throw' awk "$CODE_AWK" >/dev/null \
+printf '%s\n' "$import_code" | CG_RE='(^|[[:space:]])if row[.]lookup "state" == some "resumable" then let some id[[:space:]]*← Names[.]resolve name [|] throw [(]IO[.]userError s!"could not read checkpoint for session: [{]name[}]"[)] Paths[.]withSessionLockBy id deadline do let some saved := [(]← Resume[.]readCkpt id[)][.]bind Linger[.]Session[.]store[.]load [|] throw' awk "$CODE_AWK" >/dev/null \
   || fail "exporter must establish offline ownership before reading saved state"
 
 # `onMsg_resizePty_agrees` connects every emitted pty size to the resulting

@@ -1026,6 +1026,83 @@ private def stoppedExport (f : Fixture) : IO Bool := do
         f.holds (fields.any (sameFields · [(name, dir.toString)]))
             s!"the export wrote the fields {fields}")
 
+/-- A saved session whose name another process holds for longer than a listing's provisional
+window, and well within the hang bound, as an offline reader holds it while it reads, is exported
+once the name is let go: `ls --resurrect` waits for the name's locks up to the hang bound
+(`patient`). -/
+private def heldExport (f : Fixture) : IO Bool := do
+  let dir := f.root / "home"
+  let name := "held.name"
+  f.seed name dir.toString
+  let (hold, release) ← nameHold f.env.dir name
+  let held ← whileHeld hold release stopMs (f.cli #["ls", "--resurrect"])
+  let (code, out, err) := held.result
+  let fields := commonFields dir.toString out
+  return (← f.holds (held.taken && held.released) s!"the locks of {name} were not held") &&
+      (← f.holds held.outlasted s!"the export ended while the locks of {name} were held") &&
+      (← f.holds (code == 0) s!"the export exited {code}: {err.quote}") &&
+      (←
+        f.holds (fields.any (sameFields · [(name, dir.toString)]))
+            s!"the export wrote the fields {fields}")
+
+/-- A saved session whose daemon died and left its socket, whose name another process holds as
+`heldExport`'s does, is exported once the name is let go: the export's listing waits for the
+socket's lock up to the hang bound (`patient`) before it removes the dead socket, and then reads
+the session's checkpoint. -/
+private def heldStaleExport (f : Fixture) : IO Bool := do
+  let dir := f.root / "home"
+  let name := "heldstale.name"
+  f.seed name dir.toString
+  let socket := System.FilePath.mk f.env.dir / s!"{name}.sock"
+  -- a socket nothing listens on, as a daemon that was killed leaves it
+  Os.Shell.close (← Os.Shell.unixListen socket.toString)
+  let (hold, release) ← nameHold f.env.dir name
+  let held ← whileHeld hold release stopMs (f.cli #["ls", "--resurrect"])
+  let (code, out, err) := held.result
+  let fields := commonFields dir.toString out
+  let left ← socket.pathExists
+  return (← f.holds (held.taken && held.released) s!"the locks of {name} were not held") &&
+      (← f.holds held.outlasted s!"the export ended while the locks of {name} were held") &&
+      (← f.holds (code == 0) s!"the export exited {code}: {err.quote}") &&
+      (←
+        f.holds (fields.any (sameFields · [(name, dir.toString)]))
+            s!"the export wrote the fields {fields}") &&
+      (← f.holds (!left) s!"the export left the dead socket of {name}")
+
+/-- A resume of a saved pane whose name another process holds for a while, as an offline reader
+holds it, adopts the pane once the name is let go and runs it in its directory: the adoption waits
+for the name's locks up to the hang bound (`patient`). -/
+private def heldAdopt (f : Fixture) : IO Bool := do
+  let home := f.root / "home"
+  let name := "heldpane-w0-p0"
+  f.writeSave (paneLine "heldpane" "0" "0" home.toString "")
+  f.own name
+  let (hold, release) ← nameHold f.env.dir name
+  let held ← whileHeld hold release stopMs (f.cli #["resume", name])
+  let (code, _, err) := held.result
+  unless ← f.holds (held.taken && held.released) s!"the locks of {name} were not held" do
+    return false
+  unless ← f.holds held.outlasted s!"the resume ended while the locks of {name} were held" do
+    return false
+  unless ← f.holds (code == 0) s!"the resume exited {code}: {err.quote}" do
+    return false
+  f.holds (← f.cwdIs name home) s!"{name} does not run in {home}"
+
+/-- A kill of a saved pane whose name another process holds for a while, as an offline reader
+holds it, dismisses the pane once the name is let go: the kill waits for the name's locks up to
+the hang bound (`patient`), and then writes the end record a kill leaves. -/
+private def heldDismiss (f : Fixture) : IO Bool := do
+  let name := "helddismiss-w0-p0"
+  f.writeSave (paneLine "helddismiss" "0" "0" (f.root / "home").toString "")
+  let (hold, release) ← nameHold f.env.dir name
+  let held ← whileHeld hold release stopMs (f.cli #["kill", name])
+  let (code, _, err) := held.result
+  let ended ← (System.FilePath.mk f.env.dir / s!"{name}.end").pathExists
+  return (← f.holds (held.taken && held.released) s!"the locks of {name} were not held") &&
+      (← f.holds held.outlasted s!"the kill ended while the locks of {name} were held") &&
+      (← f.holds (code == 0) s!"the kill exited {code}: {err.quote}") &&
+      (← f.holds ended s!"the kill left no end record for {name}")
+
 private def unrepresentableCwd (f : Fixture) : IO Bool := do
   f.seed "valid" (f.root / "home").toString
   for (label, suffix) in
@@ -1492,6 +1569,10 @@ def runWith (binary : String) : IO UInt32 := do
         ("an unresponsive live socket refuses a partial export", incompleteSnapshot),
         ("a live session whose daemon is stopped for a while is exported once it answers",
           stoppedExport),
+        ("a saved session whose name another process holds a while is exported once it is let go",
+          heldExport),
+        ("a held name's dead socket goes once the name is let go, and its saved session exported",
+          heldStaleExport),
         ("unrepresentable cwd fields are refused without a partial export", unrepresentableCwd),
         ("discarded saved commands are never executed after a shell completion barrier",
           discardedCommands),
@@ -1525,6 +1606,10 @@ def runWith (binary : String) : IO UInt32 := do
         ("an attach or a resume never replaces a record of the pane's name", adoptExclusive),
         ("a kill of a saved pane leaves only an end record that says it was dismissed, and hides it for good",
           killDismisses),
+        ("a resume of a saved pane another process holds a while adopts it once it is let go",
+          heldAdopt),
+        ("a kill of a saved pane another process holds a while dismisses it once it is let go",
+          heldDismiss),
         ("tmux is an unknown word, refused as any other", retiredSpellings),
         ("a configured directory with no last lists no pane, without falling back or scanning history",
           fun f => missingDiscovery f true),

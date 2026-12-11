@@ -2610,6 +2610,12 @@ theorem patient_rejects_brief_upgrade :
   sorry
 
 @[kills patient]
+theorem patient_rejects_brief_look :
+    ¬App.Patient Session.process Session.names (App.Client.looksBriefly App.client) Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
 theorem patient_rejects_brief_export :
     ¬App.Patient Session.process Session.names App.client
         (Import.Importer.exportsBriefly Import.impl) Display.listing := by

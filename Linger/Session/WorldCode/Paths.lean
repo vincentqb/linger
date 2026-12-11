@@ -328,7 +328,8 @@ private def withOwnership {α : Type} (socket : String) (checkpoint : IO String)
       finally
         Os.Shell.close fd
 
-/-- One attempt: a held lock fails at once. Only a starting daemon retries. -/
+/-- One attempt: a held lock fails at once. Only a starting daemon (`withSessionLockHeld`) and an
+offline read whose answer rests on the name (`withSessionLockBy`, `Listed.withLockBy`) retry. -/
 def withLock {α : Type} (path : String) (action : IO α) : IO α :=
   withLockRetrying path (pure false) action
 
@@ -349,27 +350,65 @@ def withSessionLockHeld {α : Type} (name : String) (retry : IO Bool) (action : 
     IO α := do
   withOwnership (← lockPath name) (stateLockPath name) retry false (release name) action
 
-/-- Both locks, one attempt each: every offline reader. -/
+/-- Both locks, one attempt each: an offline look that its caller repeats, or one whose failure
+leaves the name as it is. -/
 def withSessionLock {α : Type} (name : String) (action : IO α) : IO α :=
   withSessionLockRetrying name (pure false) action
+
+/-- Whether to try a lock of a session another process holds again: not once `deadline`, on the
+monotonic clock, has passed, nor once a daemon answers on the session's socket at `sockPath`,
+since a daemon holds its name for its lifetime; otherwise after 10 ms. Any other holder, an
+offline reader, holds the name only while it reads, which a loaded host slows and never
+changes. -/
+private def heldRetry (sockPath : String) (deadline : Nat) : IO Bool := do
+  if (← Os.Shell.monotonicMs) ≥ deadline then
+    return false
+  let live ← Os.Shell.unixConnect sockPath
+  if live ≥ 0 then
+    Os.Shell.close live.toUInt64.toUInt32
+    return false
+  Os.Shell.nap deadline 10
+
+/-- Both locks, each tried again while another process holds it, until `deadline`, on the
+monotonic clock, unless a daemon answers for the name (`heldRetry`): every offline read whose
+answer rests on the name's files, which waits for another reader as long as its caller is
+patient. -/
+def withSessionLockBy {α : Type} (name : String) (deadline : Nat) (action : IO α) : IO α := do
+  withSessionLockRetrying name (heldRetry (← socketPath name) deadline) action
 
 /-- The name lock of a session a listing named, without retrying. -/
 def Listed.withLock {α : Type} (n : Listed) (action : IO α) : IO α := do
   withLockRetrying (← pathIn (← socketDir) n.name ".lock" true) (pure false) action (listed := true)
 
-/-- `withSessionLock` for a session a listing named. A listing makes sure of the directories it
-reads, not of the persistent lock directory, so this does. -/
-def Listed.withSessionLock {α : Type} (n : Listed) (action : IO α) : IO α := do
+/-- `Listed.withLock`, tried again while another process holds the lock, until `deadline`, on the
+monotonic clock, unless a daemon answers for the name (`heldRetry`): a listing's look at a socket
+no daemon answers on, which waits for an offline reader as long as the listing waits. -/
+def Listed.withLockBy {α : Type} (n : Listed) (deadline : Nat) (action : IO α) : IO α := do
+  let path ← pathIn (← socketDir) n.name ".lock" true
+  withLockRetrying path (heldRetry (← n.socketPath) deadline) action (listed := true)
+
+/-- Both locks of a session a listing named, each tried again while `retry` says so. A listing
+makes sure of the directories it reads, not of the persistent lock directory, so this does. -/
+private def Listed.withSessionLockRetrying {α : Type} (n : Listed) (retry : IO Bool)
+    (action : IO α) : IO α := do
   withOwnership (← pathIn (← socketDir) n.name ".lock" true)
       (do
         let locks := (← stateDir) ++ "/.locks"
         ensureDir locks
         pathIn locks n.name ".lock" true)
-      (pure false) true
+      retry true
       (do
         lockFilesGo n.name (← n.socketPath) (← n.notifyPath)
             (← pathIn (← stateDir) n.name ".ckpt" true) (← pathIn (← stateDir) n.name ".end" true))
       fun _ => action
+
+/-- `withSessionLock` for a session a listing named. -/
+def Listed.withSessionLock {α : Type} (n : Listed) (action : IO α) : IO α :=
+  n.withSessionLockRetrying (pure false) action
+
+/-- `withSessionLockBy` for a session a listing named. -/
+def Listed.withSessionLockBy {α : Type} (n : Listed) (deadline : Nat) (action : IO α) : IO α := do
+  n.withSessionLockRetrying (heldRetry (← n.socketPath) deadline) action
 
 /-- Valid session IDs among `dir`'s entries ending in `suffix`, as the directory spells them. -/
 private def listNames (dir suffix : String) : IO (List Listed) := do

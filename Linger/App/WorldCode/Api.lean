@@ -66,23 +66,26 @@ supplies it: the session library imports no reader of one. `rows` lists its pane
 `Records` names, `row` the pane of a name no record names, `adopt` writes a pane's checkpoint
 where no record is, answering whether a record named the pane by then, so that nothing was
 written, `dismiss` writes the end record a kill leaves for a pane no record names, answering
-whether it did, and `save` gives the sessions as the text of a save. -/
+whether it did, each holding the name, which another process may hold while it reads, until a
+deadline on the monotonic clock, and `save` gives the sessions as the text of a save. -/
 structure Source where
   /-- The listing rows of the panes no record names. -/
   rows : Linger.Session.Records → IO (List (List (String × String)))
   /-- The listing row of the pane of a name no record names. -/
   row : String → IO (Option (List (String × String)))
-  /-- Write the pane's checkpoint where no record is: whether a record named it by then. -/
-  adopt : String → IO Bool
-  /-- Write the end record a kill leaves for a pane no record names: whether it did. -/
-  dismiss : String → IO Bool
+  /-- Write the pane's checkpoint where no record is, holding the name, which another process may
+  hold until the deadline: whether a record named it by then. -/
+  adopt : String → Nat → IO Bool
+  /-- Write the end record a kill leaves for a pane no record names, holding the name, which
+  another process may hold until the deadline: whether it did. -/
+  dismiss : String → Nat → IO Bool
   /-- The local sessions' names and directories as the text of a save. -/
   save : IO String
 
 /-- No source: no pane is listed, adopted or dismissed, and a save lists no session. -/
 def Source.none : Source :=
-  { rows := fun _ => pure [], row := fun _ => pure Option.none, adopt := fun _ => pure false,
-    dismiss := fun _ => pure false, save := pure "" }
+  { rows := fun _ => pure [], row := fun _ => pure Option.none, adopt := fun _ _ => pure false,
+    dismiss := fun _ _ => pure false, save := pure "" }
 
 /-- The remote hosts a caller lets the API reach: the hosts of its remotes file, each with its
 transport, and whether a transport may share this process's terminal, as ssh asking for a
@@ -208,11 +211,6 @@ waits for the socket. -/
 private def spawnDaemon (env : Env) (s : Names.Ref) (cwd : String) (cmd : List String) :
     IO UInt32 := do
   beginDaemon env (← Paths.logPath s.id) (["__daemon", s.id, s.name, cwd, env.client] ++ cmd)
-
-/-- How long `connectUpsert` waits for the socket whether or not the daemon it spawned
-still lives: a concurrent start whose daemon lost the name to another one still loading
-connects within it. -/
-private abbrev socketWaitFloorMs : Nat := 3000
 
 /-- The longest `connectUpsert` waits for the socket of a daemon it spawned: the client's
 `socketWaitCapMs`, past the hang bound (`patient`). -/
@@ -564,11 +562,12 @@ private def resumeStatus (env : Env) (s : Names.Ref) (log : String) (waited : Wa
       return .unknown
 
 /-- Before an attach or a resume of `name` with no daemon: write the latest tmux-resurrect save's
-pane of that name as its checkpoint when no record names it (`Source.adopt`), so the
-command resumes it as a saved session; a name a record came to name meanwhile keeps it, and the
-command goes on with the session that is there, saying so. -/
+pane of that name as its checkpoint when no record names it (`Source.adopt`), holding the name,
+which another process may hold while it reads, for up to `Wait.heldNameMs`, so the command resumes
+it as a saved session; a name a record came to name meanwhile keeps it, and the command goes on
+with the session that is there, saying so. -/
 private def adoptPane (env : Env) (name : String) : IO Unit := do
-  if ← env.source.adopt name then
+  if ← env.source.adopt name ((← monotonicMs) + Linger.App.client.heldNameMs) then
     say env s!"session '{name}' exists; using it, not the saved tmux pane"
 
 /-- `resume`: run a saved session's program again, an ended session's included, in its saved
@@ -615,10 +614,12 @@ private def undecoded (name : String) : IO (Option Answer) := do
   | _ =>
     return none
 
-/-- Connect, spawning the daemon first if needed (attach-is-upsert). Without a socket it
-gives up no sooner than `socketWaitFloorMs`; after that it keeps waiting only while the
-spawned daemon lives, never past `socketWaitCapMs`. A daemon that ends without listening over
-a checkpoint that does not decode is answered at once, with the refusal (`undecoded`). -/
+/-- Connect, spawning the daemon first if needed (attach-is-upsert). Without a socket it waits
+while the spawned daemon lives, never past `socketWaitCapMs`, and then looks once more: a daemon
+that lost the name ends only once another answers on its socket (`claimRetry`), and one that
+waited for the name's locks the process's `claimWaitMs`, the hang bound (`patient`), gave up on a
+holder taken as hung. A daemon that ends without listening over a checkpoint that does not decode
+is answered with the refusal (`undecoded`). -/
 private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String) :
     IO (Except Answer UInt32) := do
   match ← Client.connect s.id with
@@ -631,20 +632,22 @@ private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String) :
     let pid ← spawnDaemon env s cwd cmd
     let start ← monotonicMs
     let mut fdOpt : Option UInt32 := none
-    let mut looked := false
-    while fdOpt.isNone && ((← monotonicMs) < start + socketWaitFloorMs || (← alive pid)) do
+    while fdOpt.isNone && (← alive pid) do
       unless ← nap (start + socketWaitCapMs) 30 do
         break
       fdOpt ← Client.connect s.id
-      if fdOpt.isNone && !looked && !(← alive pid) then
-        looked := true
-        if let some answer← undecoded s.id then
-          return .error answer
+    -- the daemon ended, or the cap passed: one that lost the name ended once the daemon that took
+    -- it answered on the socket, which is looked at once more
+    if fdOpt.isNone then
+      fdOpt ← Client.connect s.id
     match fdOpt with
     | some fd =>
       sayMoved env s
       return .ok fd
     | none =>
+      if !(← alive pid) then
+        if let some answer← undecoded s.id then
+          return .error answer
       let log ← Paths.logPath s.id
       throw (IO.userError s!"daemon for '{s.name}' did not come up (see {log})")
 
@@ -1018,12 +1021,12 @@ def watch (env : Env) (target : String) (follow : Watched → IO Found) : IO Fou
 /-- Discard the saved session `name` once a viewer has seen it, as `kill` discards one: delete its
 checkpoint while holding the name, when it still holds `shown`, the bytes the viewer was shown, so
 that a session resumed or replaced since is never lost. Its end record stays, for `wait` and
-`ls`. A name another process holds, or a checkpoint that cannot be read or deleted, keeps the
-session and says so. -/
+`ls`. A name another process holds for `Wait.heldNameMs`, or a checkpoint that cannot be read or
+deleted, keeps the session and says so. -/
 private def discardShown (env : Env) (s : Names.Ref) (shown : ByteArray) : IO Unit := do
   let discarded ←
     try
-      Paths.withSessionLock s.id do
+      Paths.withSessionLockBy s.id ((← monotonicMs) + Linger.App.client.heldNameMs) do
           if (← Resume.readCkpt s.id).map (·.data) == some shown.data then
             Resume.dropCkpt s.id
       pure none
@@ -1068,27 +1071,44 @@ private def runVisit (env : Env) (s : Names.Ref) (shown : ByteArray) (vt : Termi
 unless the attach resumes it, its checkpoint, both read while holding the name: the result of a
 program that ended, shown and then discarded, or a saved session viewed or, `none`, resumed
 (`Recovery.visit`), or, when its checkpoint does not decode or there is none, the refusal
-`Recovery.decide` answers. The record alone decides a resume, so a resume leaves the checkpoint
-unread, to the daemon it starts. -/
+`Recovery.decide` answers; or, `.error`, why the name could not be held, which another process
+holds, for the attach to look at again. The record alone decides a resume, so a resume leaves the
+checkpoint unread, to the daemon it starts. -/
 private def visitOffline (env : Env) (s : Names.Ref) (readOnly : Bool) :
-    IO (Except Answer (Option Client.Outcome)) := do
+    IO (Except String (Except Answer (Option Client.Outcome))) := do
+  let entered ← IO.mkRef false
+  let read :
+    Except String
+      (List Linger.App.Visit.Step × Except IO.Error (Option (List UInt8)) × Option ByteArray)
+    ←
+    try
+      Paths.withSessionLock s.id do
+          entered.set true
+          let record ← (Record.load s.id).toBaseIO
+          let steps := Linger.App.client.visit readOnly record.toOption.join
+          if steps == [.resume] then
+            return .ok (steps, record, none)
+          return .ok (steps, record, ← Resume.readCkpt s.id)
+    catch err =>
+      if ← entered.get then
+        throw err
+      pure (.error err.toString)
   let (steps, record, file) ←
-    Paths.withSessionLock s.id do
-        let record ← (Record.load s.id).toBaseIO
-        let steps := Linger.App.client.visit readOnly record.toOption.join
-        if steps == [.resume] then
-          return (steps, record, none)
-        return (steps, record, ← Resume.readCkpt s.id)
+    match read with
+    | .ok found =>
+      pure found
+    | .error why =>
+      return .error why
   if steps == [.resume] then
-    return .ok none
+    return .ok (.ok none)
   let status := Linger.Display.listing.rowStatus (savedRow record).1
   match Linger.App.client.recover false file, file with
   | .resume ck, some shown =>
-    return .ok (← runVisit env s shown ck.vt status steps)
+    return .ok (.ok (← runVisit env s shown ck.vt status steps))
   | .refuse answer, _ =>
-    return .error answer
+    return .ok (.error answer)
   | _, _ =>
-    return .error .notFound
+    return .ok (.error .notFound)
 
 /-- What an attach to the session `name` found, of how it went, saying how it ended on the
 terminal it handed back: a refusal before it attached as it was; a session a signal to its daemon
@@ -1150,11 +1170,12 @@ create/resume path for it, starting `cmd`. Either refuses a checkpoint that does
 stays as it is (`Recovery.decide`). A writable attach to a name no record names resumes the latest
 tmux-resurrect save's pane of that name (`adoptPane`). A daemon that hangs up before it says what it
 is, as an ending one hangs up on the connections it has not answered, or that closes the attach
-before it lets it in, as an ending one closes the connections it has not let attach, is looked at
-again once a daemon answers for the name or the name is free, for at most `Wait.heldNameMs`, so that
-an attach that came as its session ended shows the screen the program left and tells how it ended;
-past that, the attach is refused, saying why. Live titles sample `attentionSample` in this
-process. -/
+before it lets it in, as an ending one closes the connections it has not let attach, and a name
+another process holds while no daemon answers, as an offline reader holds it while it reads, is
+looked at again once a daemon answers for the name or the name is free, for at most
+`Wait.heldNameMs`, so that an attach that came as its session ended, or as another process read
+it, shows the screen the program left and tells how it ended; past that, the attach is refused,
+saying why. Live titles sample `attentionSample` in this process. -/
 private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (cmd : List String) :
     IO Found := do
   let mut heldSince : Option Nat := none
@@ -1166,23 +1187,27 @@ private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (
           attachSpoken env s fd mode
         | none =>
           match ← visitOffline env s true with
-          | .ok (some outcome) =>
+          | .error why =>
+            pure (.error why)
+          | .ok (.ok (some outcome)) =>
             pure (.ok (.ok outcome))
-          | .ok none =>
+          | .ok (.ok none) =>
             -- a watcher's visit never resumes (`answers_true`)
             (.ok ∘ .error) <$> refused env s .notDone
-          | .error answer =>
+          | .ok (.error answer) =>
             (.ok ∘ .error) <$> refused env s answer
       else
         -- a result is shown, not resumed: only a saved session that is no result, or none, takes
-        -- the create/resume path, as does a name another process holds
+        -- the create/resume path; a name another process holds is looked at again
         match ← Client.connect s.id with
         | some fd =>
           attachSpoken env s fd mode
         | none =>
           adoptPane env s.name
           match ← (visitOffline env s false).toBaseIO with
-          | .ok (.ok (some outcome)) =>
+          | .ok (.error why) =>
+            pure (.error why)
+          | .ok (.ok (.ok (some outcome))) =>
             pure (.ok (.ok outcome))
           | _ =>
             match ← connectUpsert env s cmd with
@@ -1191,8 +1216,9 @@ private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (
             | .error answer =>
               (.ok ∘ .error) <$> refused env s answer
     -- a daemon that hung up before it said what it is, as an ending one hangs up on the
-    -- connections it has not answered: the name is looked at again once a daemon answers or it is
-    -- free, as an ending daemon holds it until it has gone
+    -- connections it has not answered, or a name another process holds with no daemon answering,
+    -- as an offline reader holds it while it reads: the name is looked at again once a daemon
+    -- answers or it is free, as an ending daemon holds it until it has gone
     match attached with
     | .ok result =>
       return ← attachEnded env s.name result
@@ -1800,14 +1826,20 @@ private inductive Unanswered where
 
 /-- Read the name's end record. A missing record or one that says how its program ended answers
 at once (`Record.settled`); only a running one needs the name held to read, since a reader that
-can hold the name knows the record's daemon is gone. A record that cannot be read throws. -/
-private def unanswered (name : String) : IO Unanswered := do
+can hold the name knows the record's daemon is gone: one look, which `wait` repeats, or, with
+`deadline`, looks until then, on the monotonic clock, while another process holds the name and no
+daemon answers for it (`Paths.withSessionLockBy`). A record that cannot be read throws. -/
+private def unanswered (name : String) (deadline : Option Nat) : IO Unanswered := do
   if let some answer := Linger.Session.Record.settled (← Record.load name) then
     return .recorded answer
+  let read : IO (Except IO.Error (Option (List UInt8))) := (Record.load name).toBaseIO
   let loaded ←
     try
-      Paths.withSessionLock name do
-          return ← (Record.load name).toBaseIO
+      match deadline with
+      | some due =>
+        Paths.withSessionLockBy name due read
+      | none =>
+        Paths.withSessionLock name read
     catch err =>
       return .held err.toString
   return .recorded (Linger.Session.store.readRecord (← IO.ofExcept loaded))
@@ -1830,7 +1862,7 @@ private def hear (s : Names.Ref) (m : Msg) (silenceMs : Int32) : IO (Wait.Heard 
   | some .done =>
     return (.refused, s!"no exit status from '{s.name}'")
   | some (.lost _) | none =>
-    match ← unanswered s.id with
+    match ← unanswered s.id none with
     | .recorded answer =>
       return (.recorded answer, "")
     | .held why =>
@@ -1915,12 +1947,13 @@ private def dropSaved (name : String) : IO Bool := do
     return true
   return final
 
-/-- Discard the saved or ended session `name` while holding the name: whether it had a checkpoint
-or a final screen to discard, or why another process holds the name. -/
+/-- Discard the saved or ended session `name` while holding the name, which another process may
+hold while it reads, for up to `Wait.heldNameMs` (`Paths.withSessionLockBy`): whether it had a
+checkpoint or a final screen to discard, or why another process holds the name. -/
 private def discardSaved (name : String) : IO (Except String Bool) := do
   let discarded ←
     try
-      Paths.withSessionLock name do
+      Paths.withSessionLockBy name ((← monotonicMs) + Linger.App.client.heldNameMs) do
           return ← (dropSaved name).toBaseIO
     catch err =>
       return .error err.toString
@@ -1996,10 +2029,10 @@ kill came left, its final screen and, when nobody saw it end, its checkpoint, is
 a session with no daemon. With no daemon, a saved session is discarded instead, an ended one
 included, its final screen too, whose end record stays for `wait` and `ls`, so a kill of a session
 whose ending was seen discards its final screen and is `done`; and a name no record names whose
-pane the latest
-tmux-resurrect save has gets the end record a kill leaves, which hides the pane
-(`Source.dismiss`). No session is `missing`; a refusal, or a saved session's name another process
-holds, says why and is `refused`. -/
+pane the latest tmux-resurrect save has gets the end record a kill leaves, which hides the pane
+(`Source.dismiss`), each holding the name, which another process may hold while it reads, for up
+to `Wait.heldNameMs`. No session is `missing`; a refusal, or a saved session's name another
+process still holds then, says why and is `refused`. -/
 private def cmdKill (env : Env) (m : Msg) (s : Names.Ref) : IO Found := do
   match ← askEnd s.id m with
   | some (.refused why) =>
@@ -2031,7 +2064,7 @@ private def cmdKill (env : Env) (m : Msg) (s : Names.Ref) : IO Found := do
     | .ok true =>
       return .done
     | .ok false =>
-      if ← env.source.dismiss s.name then
+      if ← env.source.dismiss s.name ((← monotonicMs) + Linger.App.client.heldNameMs) then
         return .done
       noSession env s.name
     | .error why =>
@@ -2069,9 +2102,10 @@ it its program, its terminal, its clients, its waiters, its description and its 
 files stay where they are: only its name changes, the old name's entry moving to the new name, or
 an entry made for it, neither replacing a name (`Names.move`, `Names.create`). An entry the new
 name has whose session is gone is removed first, holding that session's ID, as is a name that is
-its own free ID held, so that no start takes the new name meanwhile; a start that places it first
-wins, and the rename then refuses. A rename that takes a name an ended session had removes the
-final screen its program left, as a start that takes the name does. -/
+its own free ID held, so that no start takes the new name meanwhile, an ID another process holds
+while it reads being tried again for up to `Wait.heldNameMs`; a start that places it first wins,
+and the rename then refuses. A rename that takes a name an ended session had removes the final
+screen its program left, as a start that takes the name does. -/
 private def cmdRename (env : Env) (new old : String) : IO Found := do
   -- a new name is clean text; an older key that starts with `-` stays reachable, but is no new name
   let valid := Linger.Target.Name.usable new
@@ -2107,7 +2141,7 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
           let placed ←
             match newId with
             | some free =>
-              Paths.withSessionLock free do
+              Paths.withSessionLockBy free ((← monotonicMs) + Linger.App.client.heldNameMs) do
                   if ← held free then
                     return false
                   if (table.lookup new).isSome then
@@ -2157,7 +2191,8 @@ checkpoint for a name, its name and how the last session to hold it ended
 (`Session.endingFields`), from its end record, or with no record of it, the row of the latest
 tmux-resurrect save's pane of that name. A `name@host` target is listed by its host's `serve`, its
 record every field the host gave, named `name@host`. A name no session has taken is `missing`; one
-another process holds with no daemon answering says why and is `refused`. -/
+another process holds with no daemon answering is looked at for up to `Wait.heldNameMs`, and one
+still held then says why and is `refused`. -/
 private def cmdListNamed (env : Env) (porcelain : Bool) (names : List String) : IO Reply := do
   let some targets := names.mapM Linger.Target.Remote.parseTarget |
     do
@@ -2178,7 +2213,8 @@ private def cmdListNamed (env : Env) (porcelain : Bool) (names : List String) : 
       | some row =>
         shown := shown ++ [row]
       | none =>
-        match ← (← Names.find target.name).mapM (unanswered ·.id) with
+        let deadline := (← monotonicMs) + Linger.App.client.heldNameMs
+        match ← (← Names.find target.name).mapM (unanswered ·.id (some deadline)) with
         | none =>
           found := worse found (← noSession env target.name)
         | some (.recorded (some ending)) =>
@@ -2190,8 +2226,15 @@ private def cmdListNamed (env : Env) (porcelain : Bool) (names : List String) : 
           | none =>
             found := worse found (← noSession env target.name)
         | some (.held why) =>
-          say env s!"no answer for '{target.name}': {why}"
-          found := worse found .refused
+          -- the look ends once a daemon answers for the name, as one that came up meanwhile does:
+          -- its row is the name's
+          let again ← localRows (only := some [target.name])
+          match again.find? (·.lookup "name" == some target.name) with
+          | some row =>
+            shown := shown ++ [row]
+          | none =>
+            say env s!"no answer for '{target.name}': {why}"
+            found := worse found .refused
   return { found, shown := .rows porcelain shown }
 
 /-- `upgrade` of one live session: ask its daemon to replace its image with `Env.exe`, which

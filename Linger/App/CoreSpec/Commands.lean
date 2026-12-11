@@ -720,8 +720,9 @@ a capture of a saved session, the phases it runs them in and what it shows, what
 does with the session's daemon, what `send` answers of what it heard, and how long its commands
 wait for a daemon. linger's is `Linger.App.client`. -/
 structure Client.Policy (V : Type) where
-  /-- How long `wait` and `kill` look at a name another process holds while no daemon answers on
-  it (`Wait.heldNameMs`). -/
+  /-- How long a command looks at a name another process holds while no daemon answers on it:
+  `wait` and `kill`, which look again after each look, and every command whose answer rests on the
+  name's files, which it reads holding the name (`Wait.heldNameMs`). -/
   heldNameMs : Nat
   /-- What `wait` does after a look, given its deadline, when the looks before it first found the
   name held, the time and what the look heard (`Wait.decide`). -/
@@ -987,5 +988,12 @@ verdict rests on a wait shorter than the hang bound rejects it. -/
 @[expose]
 def Client.upgradesBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with upgradeWaitMs := 1000 }
+
+/-- A wrong client: `K`, but a command looks for a second at a name another process holds, as an
+offline reader holds it while it reads, before it answers that the name is held. The headline that
+no verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def Client.looksBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with heldNameMs := 1000 }
 
 end Linger.App

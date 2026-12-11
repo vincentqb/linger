@@ -30,15 +30,16 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 # program: they run apart from it, and its modules never import them.
 #   App/WorldCode/Api: a started daemon's report, every 10 ms for at most startWaitMs (30 s), then, once
 #     the daemon took the request's ticket, every 10 ms while it lives (`pause`); a spawned
-#     daemon's socket, every 30 ms for socketWaitFloorMs (3 s), then while that daemon lives,
-#     up to socketWaitCapMs (30 s); remote listings, every 5 ms for at most
+#     daemon's socket, every 30 ms while that daemon lives, up to socketWaitCapMs (30 s), and
+#     once more after; remote listings, every 5 ms for at most
 #     remoteQueryTimeoutMs (3 s); an attach, and `serve-table`'s, looks at a name whose daemon
-#     hung up before it said what it is every 20 ms for at most heldNameMs (8 s) from the first
-#     hang-up, and `capture` at a held name, or one whose daemon went before it answered, as
+#     hung up before it said what it is, or that another process holds with no daemon
+#     answering, every 20 ms for at most heldNameMs (10 s) from the first such look, and
+#     `capture` at a held name, or one whose daemon went before it answered, as
 #     often and as long from the look that first found it held; `send -` wakes only for input,
 #     replies and closes, and, once its daemon went having answered every fence, for input alone,
 #     with no timeout, and waits for its daemon as `send` does; `wait`
-#     looks at a held name every 20 ms for at most heldNameMs (8 s) from the look that first
+#     looks at a held name every 20 ms for at most heldNameMs (10 s) from the look that first
 #     found it so, as `Wait.decide` says, and `kill` at the name it asked to end as long from when
 #     its daemon took the request, as `Kill.decide` says, each look asking the daemon that answers
 #     for it no longer than replySilenceMs (10 s).
@@ -92,6 +93,10 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     exportMs (10 s) and an attached title's sample titleSampleMs (1 s).
 #   Session/WorldCode/Names: the names lock another rename holds, every 10 ms for at most
 #     lockWaitMs (10 s).
+#   Session/WorldCode/Paths: the locks of a name another process holds while no daemon answers
+#     for it, as an offline reader holds them while it reads, every 10 ms until the deadline of
+#     the read that waits for them: heldNameMs (10 s) from its start for a command's, and the
+#     deadline a listing shares with the daemons it asks for a listing's.
 timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:]])pause [0-9])' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
@@ -130,6 +135,7 @@ Linger/Session/WorldCode/Daemon.lean: nap deadline 10
 Linger/Session/WorldCode/Daemon.lean: unless ← nap deadline 10 do
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
 Linger/Session/WorldCode/Names.lean: unless ← Os.Shell.nap deadline 10 do
+Linger/Session/WorldCode/Paths.lean: Os.Shell.nap deadline 10
 packages/os/Os/WorldCode.lean: let _ ← poll #[fd] #[POLLOUT] (-1)
 packages/os/Os/WorldCode.lean: let _ ← poll #[3] #[POLLIN] (-1)
 packages/os/Os/WorldCode.lean: def nap (deadline step : Nat) : IO Bool := do

@@ -17,13 +17,16 @@ import_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Import/WorldCode.lean)
 ! code_grep '(^|[^[:alnum:]_])((Linger[.])?Import[.])?Resurrect[.](exportMs|commandMs)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell reads an import's wait by its name: read it through Linger.Import.impl, the import patient states"
 # An export gives each live session's daemon the import's `exportMs`, which `patient` holds to the
-# hang bound, to say where its program runs.
+# hang bound, to say where its program runs, and tries the locks of a saved session's name another
+# process holds, as an offline reader holds them while it reads, again until then. An adoption and
+# a dismissal try them again until the deadline their command gives, `Wait.heldNameMs` from its
+# start.
 for tie in \
   'def exportSave : IO String := do IO[.]ofExcept [(]renderSave [(]← snapshot[)][)]' \
-  'private def snapshot : IO [(]List [(]String × String[)][)] := do let rows ← Inventory[.]localRows [(]waitMs := Linger[.]Import[.]impl[.]exportMs[)]' \
+  'private def snapshot : IO [(]List [(]String × String[)][)] := do let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] Linger[.]Import[.]impl[.]exportMs let rows ← Inventory[.]localRows [(]waitMs := Linger[.]Import[.]impl[.]exportMs[)]' \
   'let some [(]_, panes[)] ← latest [|] return [[][]] return [(]Linger[.]Display[.]View[.]byName [(]·[.]name[)] [(]Linger[.]Import[.]impl[.]listed records panes[)][)][.]map sourceRow' \
-  'let contents ← capturedPane [(]← readArchive save[)] pane Paths[.]withSessionLock name do match Linger[.]Import[.]impl[.]adopt [(]← recordsOf name[)] pane contents with [|] none => return [.]recorded [|] some ck => if ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]ckptPath name[)] [(]Linger[.]Session[.]store[.]save ck[)] then return [.]written return [.]recorded' \
-  'Paths[.]withSessionLock name do let records ← recordsOf name if records[.]holds name then return false' \
+  'let contents ← capturedPane [(]← readArchive save[)] pane Paths[.]withSessionLockBy name deadline do match Linger[.]Import[.]impl[.]adopt [(]← recordsOf name[)] pane contents with [|] none => return [.]recorded [|] some ck => if ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]ckptPath name[)] [(]Linger[.]Session[.]store[.]save ck[)] then return [.]written return [.]recorded' \
+  'Paths[.]withSessionLockBy name deadline do let records ← recordsOf name if records[.]holds name then return false' \
   'for ended in [(]Linger[.]Import[.]impl[.]dismiss records name[)][.]endings do unless records[.]endings[.]contains ended do Record[.]save ended Linger[.]Import[.]impl[.]dismissal return true' \
   'let panes := panes[.]map fun pane => if pane[.]dir[.]isEmpty [|][|] [(]System[.]FilePath[.]mk pane[.]dir[)][.]isAbsolute then pane else [{] pane with dir := [(]origin / pane[.]dir[)][.]toString [}] return some [{] path, panes := named [(]panes[.]map [(]preparePane content panes[)][)] [}]'; do
   flat_has "$import_code" "$tie" \

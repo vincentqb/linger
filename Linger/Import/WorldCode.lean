@@ -284,17 +284,19 @@ inductive Adopted where
   | recorded
 
 /-- An attach or a resume of `name`, when no record names it and the latest save has a pane of
-that name: write the pane's checkpoint, with its captured contents, holding the name's locks, as
-`Resurrect.adopt` decides from the name's records there, and only where no file is
-(`Os.Shell.createFile`), so it never replaces a record. A name a record names reads no save. -/
-def adopt (name : String) : IO Adopted := do
+that name: write the pane's checkpoint, with its captured contents, holding the name's locks, which
+another process may hold while it reads, until `deadline`, on the monotonic clock
+(`Paths.withSessionLockBy`), as `Resurrect.adopt` decides from the name's records there, and only
+where no file is (`Os.Shell.createFile`), so it never replaces a record. A name a record names
+reads no save. -/
+def adopt (name : String) (deadline : Nat) : IO Adopted := do
   if (← recordsOf name).holds name then
     return .none
   let some found ← latest | return .none
   let (save, panes) := found
   let some pane := panes.find? (·.name == name) | return .none
   let contents ← capturedPane (← readArchive save) pane
-  Paths.withSessionLock name do
+  Paths.withSessionLockBy name deadline do
       match Linger.Import.impl.adopt (← recordsOf name) pane contents with
       | none =>
         return .recorded
@@ -308,13 +310,14 @@ def adopt (name : String) : IO Adopted := do
 
 /-- A kill of `name`, when no record names it and the latest save has a pane of that name: write
 the end record a kill leaves (`Resurrect.dismissal`) and nothing else, holding the name's locks,
-as `Resurrect.dismiss` models, so the pane is not listed again. `false`, writing nothing, when
-the save has no such pane or a record names it by then. -/
-def dismiss (name : String) : IO Bool := do
+which another process may hold while it reads, until `deadline`, on the monotonic clock
+(`Paths.withSessionLockBy`), as `Resurrect.dismiss` models, so the pane is not listed again.
+`false`, writing nothing, when the save has no such pane or a record names it by then. -/
+def dismiss (name : String) (deadline : Nat) : IO Bool := do
   if (← recordsOf name).holds name then
     return false
   let some _ ← paneNamed name | return false
-  Paths.withSessionLock name do
+  Paths.withSessionLockBy name deadline do
       let records ← recordsOf name
       if records.holds name then
         return false
@@ -328,8 +331,11 @@ def dismiss (name : String) : IO Bool := do
 Checkpoint decoding supplies the cwd for resumable sessions. A live session's daemon is given the
 import's `exportMs`, the hang bound (`patient`), to say where its program runs, all of them
 together, since a loaded host slows its answer and never changes it; one that has not answered
-by then is refused. -/
+by then is refused. So is a saved session's name another process holds, as an offline reader
+holds it while it reads, whose locks the export tries again until then
+(`Paths.withSessionLockBy`). -/
 private def snapshot : IO (List (String × String)) := do
+  let deadline := (← Os.Shell.monotonicMs) + Linger.Import.impl.exportMs
   let rows ← Inventory.localRows (waitMs := Linger.Import.impl.exportMs)
   rows.mapM fun row => do
       let name := (row.lookup "name").getD ""
@@ -338,7 +344,7 @@ private def snapshot : IO (List (String × String)) := do
           let some id ←
             Names.resolve
                 name | throw (IO.userError s!"could not read checkpoint for session: {name}")
-          Paths.withSessionLock id do
+          Paths.withSessionLockBy id deadline do
               let some saved := (← Resume.readCkpt id).bind Linger.Session.store.load
                 | throw (IO.userError s!"could not read checkpoint for session: {name}")
               pure saved.cwd

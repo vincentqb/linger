@@ -191,11 +191,13 @@ private def queryInfos (names : Array Paths.Listed) (deadline : Nat) (retainUnav
       discard <| IO.wait task
 
 /-- Remove a failed-connect socket, and the notification socket beside it, only while holding its
-name lock. `false` means another owner holds the lock or the probe itself failed; both fail
-closed. With the sockets gone, its name's lock files go too when nothing else names it (`Paths.Listed.withSessionLock`). -/
-private def removeStaleSocket (n : Paths.Listed) : IO Bool := do
+name lock, which another process may hold while it reads, so it is tried again until `deadline`,
+the listing's (`Paths.Listed.withLockBy`). `false` means another owner holds the lock then or the
+probe itself failed; both fail closed. With the sockets gone, its name's lock files go too when
+nothing else names it (`Paths.Listed.withSessionLock`). -/
+private def removeStaleSocket (n : Paths.Listed) (deadline : Nat) : IO Bool := do
   try
-    n.withLock do
+    n.withLockBy deadline do
         try
           IO.FS.removeFile (← n.socketPath)
         catch _ =>
@@ -265,11 +267,13 @@ def listingMs : Nat := 2000
 The IDs come from the directories, so no path here needs a spelling check, and each row is named as
 its ID shows in the names table, read once (`Names.nameOf`), never by the ID; an ID no name leads to
 is not listed. A saved session is listed as its end record says (`savedRow`), read while holding its
-ID. A description an older linger saved shows only while the session's name is its ID, so a rename
-ends it. With `statusOnly`, as for a summary, a row carries only its status, and a live session
-whose end record says what its daemon saw is read from the record without waking the daemon
-(`rowStatus_published`). With `only`, just the rows of the names it holds. A listing of every row
-also lets go of the locks of every ID nothing names, which deletes their lock files
+ID, which another process may hold while it reads, so its locks are tried again until the deadline
+its daemons share (`Paths.Listed.withSessionLockBy`), and one still held then is listed live with
+its status unknown. A description an older linger saved shows only while the session's name is its
+ID, so a rename ends it. With `statusOnly`, as for a summary, a row carries only its status, and a
+live session whose end record says what its daemon saw is read from the record without waking the
+daemon (`rowStatus_published`). With `only`, just the rows of the names it holds. A listing of every
+row also lets go of the locks of every ID nothing names, which deletes their lock files
 (`sweepLocks`). -/
 def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
     (only : Option (List String) := none) (waitMs : Nat := listingMs) :
@@ -315,7 +319,7 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
       confirmedLive := confirmedLive ++ [listed.name]
       rows := rows ++ [liveRow listed name (info.toOption.getD [])]
     | none =>
-      if !(← removeStaleSocket listed) then
+      if !(← removeStaleSocket listed deadline) then
         -- Failed connect while another process owns (or may own) the ID: keep
         -- the rendezvous path and list the identity as live/unknown.
         confirmedLive := confirmedLive ++ [listed.name]
@@ -323,10 +327,11 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
   for (listed, name) in ckpts do
     if !confirmedLive.contains listed.name then
       -- Another runtime directory may share this checkpoint namespace.
-      -- A busy or unreadable lock cannot establish that the session is offline.
+      -- A busy or unreadable lock cannot establish that the session is offline: one another
+      -- process holds is tried again until the listing's deadline, as its daemons are asked
       let record ←
         try
-          listed.withSessionLock (some <$> (Record.loadListed listed).toBaseIO)
+          listed.withSessionLockBy deadline (some <$> (Record.loadListed listed).toBaseIO)
         catch _ =>
           pure none
       let savedFields := fun (row : Linger.Display.Listing.Row) extra =>

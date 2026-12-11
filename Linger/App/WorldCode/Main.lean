@@ -19,7 +19,7 @@ session library reads only through what this supplies. -/
 private def source : Linger.App.Api.Source where
   rows := Linger.Import.Shell.sourceRows
   row := Linger.Import.Shell.sourceRow?
-  adopt name := (· matches .recorded) <$> Linger.Import.Shell.adopt name
+  adopt name deadline := (· matches .recorded) <$> Linger.Import.Shell.adopt name deadline
   dismiss := Linger.Import.Shell.dismiss
   save := Linger.Import.Shell.exportSave
 

@@ -341,9 +341,9 @@ structure ReadFail where
 
 /-- Resume, and then attach, a session whose checkpoint exists but cannot be read, which is not
 taken for no checkpoint: the resume says why at once, and the attach's daemon exits, so the client
-gives up once the 3 s floor of its wait for the daemon's socket has passed, long before the wait's
-30 s cap. The client says the same either way, so only when it gives up tells them apart, a claim
-about time that the perf suite reports. -/
+gives up once that daemon has gone, long before its wait's 30 s cap. The client says the same
+either way, so only when it gives up tells them apart, a claim about time that the perf suite
+reports. -/
 def readFailRun (e : Env) (cols rows : UInt32) : IO ReadFail := do
   let readPath := s!"{e.dir}/read-fail.ckpt"
   IO.FS.createDirAll readPath
@@ -791,9 +791,9 @@ def run : IO UInt32 :=
     let readFail ← readFailRun e cols rows
     expect readFail.held
         s!"checkpoint read failure is visible and does not start fresh ({readFail.seen})"
-    -- A daemon that holds its locks but needs longer than the 3 s floor to listen still
-    -- serves the attach that started it; a FIFO checkpoint holds its load for 4 s, and then
-    -- passes a checkpoint the daemon resumes.
+    -- A daemon that holds its locks but needs 4 s to listen still serves the attach that started
+    -- it, which waits while it lives; a FIFO checkpoint holds its load for 4 s, and then passes a
+    -- checkpoint the daemon resumes.
     let slowPath := s!"{e.dir}/slow.ckpt"
     let slowSource := s!"{e.dir}/slow.src"
     IO.FS.writeBinFile slowSource
@@ -811,8 +811,8 @@ def run : IO UInt32 :=
     let slowMs := (← Os.Shell.monotonicMs) - slowStart
     let _ ← waitOrKill release hangMs
     slow.bye
-    expect (made.exitCode == 0 && attached && slowMs ≥ 3000)
-        s!"a daemon slower than the 3 s window to listen still connects ({slowMs} ms)"
+    expect (made.exitCode == 0 && attached && slowMs ≥ 4000)
+        s!"a daemon that needs 4 s to listen still serves the attach that started it ({slowMs} ms)"
     e.killAll #["slow"]
     -- Delete failure is observable in the daemon log instead of silently leaving
     -- recovery state behind.

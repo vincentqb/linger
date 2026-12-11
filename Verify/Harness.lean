@@ -323,6 +323,27 @@ def whileStopped {α : Type} (pid : UInt32) (ms : Nat) (action : IO α) : IO (Ho
       await s!"process {pid} to run again" (return !(← stopped pid)))
     ms action
 
+/-- A hold, for `whileHeld`, of both locks of the session with ID `id` in the state directory
+`dir`, its socket's and its checkpoint's, as an offline reader holds them while it reads the
+session's files (`Paths.withSessionLock`): the first action takes them and says whether it took
+both, and the second lets go of what the first took, as such a reader does once it has read, and
+says whether it held both. -/
+def nameHold (dir id : String) : IO (IO Bool × IO Bool) := do
+  let held ← IO.mkRef ([] : List Int64)
+  let hold : IO Bool := do
+    IO.FS.createDirAll s!"{dir}/.locks"
+    let fds ← [s!"{dir}/{id}.lock", s!"{dir}/.locks/{id}.lock"].mapM (flock 0o600)
+    held.set fds
+    return fds.all (· ≥ 0)
+  let release : IO Bool := do
+    let fds ← held.get
+    held.set []
+    for fd in fds.reverse do
+      if fd ≥ 0 then
+        close fd.toUInt64.toUInt32
+    return !fds.isEmpty && fds.all (· ≥ 0)
+  return (hold, release)
+
 /-- Whether a look at `p` that ended before `deadline`, on the monotonic clock, saw it hold: the
 window of an assertion that something did not happen by a time. Each look's time is taken after
 it, so a look a loaded host delayed past the deadline counts for nothing, and load can only miss

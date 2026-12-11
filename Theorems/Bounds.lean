@@ -281,10 +281,11 @@ theorem bounded_rejects_unbounded :
 
 theorem patient :
     App.Patient Session.process Session.names App.client Import.impl Display.listing := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ _ _ => ?_⟩ <;>
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ _ _ => ?_⟩ <;>
     simp only [process_claimWaitMs, process_probeMs, process_replyMs, names_lockWaitMs,
       App.client_summaryMs, App.client_startWaitMs, App.client_socketWaitCapMs,
-      App.client_upgradeWaitMs, Import.impl_exportMs, Import.impl_commandMs, listing_held]
+      App.client_upgradeWaitMs, App.client_heldNameMs, Import.impl_exportMs,
+      Import.impl_commandMs, listing_held]
   all_goals first | decide | rfl
 
 theorem patient_rejects_brief_claim :
@@ -351,12 +352,20 @@ theorem patient_rejects_brief_upgrade :
   obtain ⟨-, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
+theorem patient_rejects_brief_look :
+    ¬App.Patient Session.process Session.names (App.Client.looksBriefly App.client) Import.impl
+        Display.listing := by
+  intro h
+  -- a command that answers that a name is held once an offline reader has held it a second
+  obtain ⟨-, -, -, -, -, -, -, -, brief, -⟩ := h
+  exact absurd brief (by decide)
+
 theorem patient_rejects_brief_export :
     ¬App.Patient Session.process Session.names App.client
         (Import.Importer.exportsBriefly Import.impl) Display.listing := by
   intro h
   -- an export that refuses a live daemon two seconds late
-  obtain ⟨-, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_brief_command :
@@ -364,7 +373,7 @@ theorem patient_rejects_brief_command :
         (Import.Importer.commandsBriefly Import.impl) Display.listing := by
   intro h
   -- an import that says a command timed out after a second
-  obtain ⟨-, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
 theorem patient_rejects_unheld :
@@ -373,7 +382,7 @@ theorem patient_rejects_unheld :
   intro h
   -- a live row whose daemon gave no answer, which the sample before counted as asking, would
   -- count nothing
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, held⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, held⟩ := h
   exact absurd (held (fun _ => ⟨.none, .unknown⟩) (some [("a", .asked)])
     [[("name", "a"), ("state", "live")]]) (by decide)
 

@@ -3383,12 +3383,12 @@ headline that a session stops exactly as asked rejects it. -/
 @[expose]
 def termFirst (P : Process) : Process := { P with ending := Stop.termFirst P.ending }
 
-/-- A wrong process: `P`, whose daemon drains its connections five seconds longer as its session
-ends, so that a client's patience for an ending that covered `P`'s drain and its program's stop
-covers them no longer. The headline that what linger says of an ending is what happened rejects
-it. -/
+/-- A wrong process: `P`, whose daemon drains its connections longer as its session ends, by the
+hang bound, so that a client's patience for an ending that covered `P`'s drain and its program's
+stop covers them no longer. The headline that what linger says of an ending is what happened
+rejects it. -/
 @[expose]
-def slowDrain (P : Process) : Process := { P with drainTimeoutMs := P.drainTimeoutMs + 5000 }
+def slowDrain (P : Process) : Process := { P with drainTimeoutMs := P.drainTimeoutMs + Os.hangMs }
 
 /-- A wrong process: its daemon's poll wakes every 100 ms, though it holds no deadline. The
 headline about what linger bounds rejects it. -/

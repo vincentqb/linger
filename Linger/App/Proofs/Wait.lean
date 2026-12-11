@@ -27,7 +27,7 @@ theorem saved_answer (signal : UInt8) :
     (Linger.Session.Ending.saved signal).answer = .saved signal := rfl
 
 /-- How long `wait`'s patience for a held name is. -/
-theorem heldNameMs_eq : heldNameMs = 8000 := rfl
+theorem heldNameMs_eq : heldNameMs = 10000 := rfl
 
 /-- The answer that tells how a program ended is `failed` only for an unknown ending. -/
 theorem outcome_failed (o : Linger.Session.Outcome) : o.answer = .failed ↔ o = .unknown := by

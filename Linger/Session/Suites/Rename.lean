@@ -289,7 +289,9 @@ private def textNameChecks (e : Env) : IO Unit := do
 daemon is stopped for a while, which it asks whether an older linger started it, renames it once
 the daemon answers again, and one while another holds the names lock for a while renames once
 the lock is let go, which its holder deletes as it lets it go, as a rename does
-(`Names.withLock`). The checks run after the others, which made the names directory. -/
+(`Names.withLock`), and one onto a name whose locks another process holds for a while, as an
+offline reader holds them, renames once they are let go. The checks run after the others, which
+made the names directory. -/
 private def stoppedChecks (e : Env) : IO Unit := do
   try
     let (startRc, _, _) ← e.cli #["start", "slow-a", "/bin/cat"]
@@ -328,8 +330,20 @@ private def stoppedChecks (e : Env) : IO Unit := do
         s!"a rename waits for the names lock another holds for a while, and renames once it is \
           let go ({locked.taken} {locked.released} {locked.outlasted} {lockedRc}: \
           {lockedErr.trimAscii})"
+    let (heldRc, _, _) ← e.cli #["start", "held-a", "/bin/cat"]
+    let heldPid ← e.info "held-a" "pid"
+    let (hold, release) ← nameHold e.dir "held-b"
+    let onto ← whileHeld hold release stopMs (e.cli #["rename", "held-a", "held-b"])
+    let (ontoRc, _, ontoErr) := onto.result
+    expect
+        (heldRc == 0 && onto.taken && onto.released && onto.outlasted && ontoRc == 0 &&
+          heldPid.isSome &&
+          (← e.info "held-b" "pid") == heldPid)
+        s!"a rename onto a name whose locks another process holds for a while renames once they \
+          are let go ({onto.taken} {onto.released} {onto.outlasted} {ontoRc}: \
+          {ontoErr.trimAscii})"
   finally
-    e.killAll #["slow-a", "slow-b", "lock-a", "lock-b"]
+    e.killAll #["slow-a", "slow-b", "lock-a", "lock-b", "held-a", "held-b"]
 
 /-- The rename suite. -/
 def run : IO UInt32 :=

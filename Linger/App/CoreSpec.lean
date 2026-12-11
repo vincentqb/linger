@@ -3679,8 +3679,9 @@ session's process (`P`), which tells how long a starting daemon waits for its na
 daemon for each probe of the binary an upgrade names and a command for a daemon's reply, the names
 directory (`N`), which tells how long a rename waits for the names lock another rename holds,
 linger's client (`K`), which tells how long `ls --summary` waits for the daemons it asks, `start`
-for its daemon's report and for the socket of a daemon it spawned, and `upgrade` for its daemon's
-answer, linger's import (`I`), which tells how long `ls --resurrect` waits for each live daemon
+for its daemon's report and for the socket of a daemon it spawned, `upgrade` for its daemon's
+answer, and a command for a name another process holds, as an offline reader holds it while it
+reads, linger's import (`I`), which tells how long `ls --resurrect` waits for each live daemon
 and how long each command an import runs may take, and listings (`L`), which tell what an
 attached client's sample counts: each of those waits is at least the hang bound, `Os.hangMs`, past
 which a silent peer is taken as hung, since a loaded host slows an answer and never changes it;
@@ -3698,6 +3699,7 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
     Os.hangMs ≤ K.startWaitMs ∧
     Os.hangMs ≤ K.socketWaitCapMs ∧
     Os.hangMs ≤ K.upgradeWaitMs ∧
+    Os.hangMs ≤ K.heldNameMs ∧
     Os.hangMs ≤ I.exportMs ∧
     Os.hangMs ≤ I.commandMs ∧
     ∀ (status : List (String × String) → Display.Status.Status)

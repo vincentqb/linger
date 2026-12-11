@@ -652,6 +652,95 @@ def heldClaim (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
+/-- A command that finds a name another process holds while no daemon answers for it, as an
+offline reader holds it while it reads, looks again for up to the hang bound (`patient`), and then
+answers as it would have, had nothing held the name: this check holds the name's locks itself, as
+such a reader does, for longer than one attempt takes (`whileHeld`), while `ls` lists a name whose
+daemon crashed, a read-only and a writable attach visit a session whose program ended, a viewer
+leaves one and discards it, and `kill` discards a saved session. -/
+def heldReads (e : Env) : IO Unit := do
+  let crash := "held-crash"
+  let viewed := [("held-view", #["--read-only"]), ("held-attach", #[])]
+  let saved := "held-saved"
+  let seen := "held-seen"
+  try
+    -- a crashed daemon's name, whose record says it runs: once a listing removed its dead
+    -- socket, no daemon answers for it
+    let (startRc, _, _) ← e.cli #["start", crash, "/bin/cat"]
+    let crashed ← e.crashDaemon crash
+    let _ ← e.cli #["ls"]
+    let unlistened := !(← System.FilePath.pathExists s!"{e.dir}/{crash}.sock")
+    let (hold, release) ← nameHold e.dir crash
+    let listed ← whileHeld hold release stopMs (e.cli #["ls", "--porcelain", crash])
+    let (listRc, listOut, listErr) := listed.result
+    expect
+        (startRc == 0 && crashed && unlistened && listed.taken && listed.released &&
+          listed.outlasted &&
+          listRc == 0 &&
+          (records listOut).contains ("name", crash))
+        s!"ls of a crashed daemon's name another process holds waits for the name and lists how \
+          its session ended ({listed.taken} {listed.released} {listed.outlasted} {listRc}: \
+          {listErr.trimAscii})"
+    -- a session whose program ended: either attach shows its screen and, once its viewer
+    -- leaves, says how it ended and discards it, and a writable one never runs it again
+    for (name, options) in viewed do
+      let _ ← e.typeIn name #["echo held-$((6*7)); exec sh -c 'exit 5'"]
+      let ended ← await s!"{name} to be listed as ended" (return (← e.state name) == .exitedBad)
+      let (hold, release) ← nameHold e.dir name
+      let visit ←
+        whileHeld hold release stopMs do
+            let client ← e.spawn (#["attach"] ++ options ++ #[name]) 80 24
+            try
+              let shown ← client.awaitNeedle "held-42"
+              client.detach
+              return (shown, ← drainStr client.fd hangMs)
+            finally
+              client.bye (sendDetach := false)
+      let (shown, told) := visit.result
+      expect
+          (ended && visit.taken && visit.released && visit.outlasted && shown &&
+            has told "ended (status 5)" &&
+            !(← System.FilePath.pathExists s!"{e.dir}/{name}.ckpt") &&
+            (← e.info name "pid").isNone)
+          s!"an attach {options} of an ended session another process holds waits for the name, \
+            then tells how its program ended and discards it ({visit.taken} {visit.released} \
+            {visit.outlasted} {shown}: {told.trimAscii})"
+    -- a session whose program ended, seen: the discard once its viewer leaves waits for the
+    -- name, which another process took while it was shown
+    let _ ← e.typeIn seen #["echo held-$((6*7)); exec sh -c 'exit 5'"]
+    let ended ← await s!"{seen} to be listed as ended" (return (← e.state seen) == .exitedBad)
+    let client ← e.spawn #["attach", "--read-only", seen] 80 24
+    let (shown, left) ←
+      try
+        let shown ← client.awaitNeedle "held-42"
+        let (hold, release) ← nameHold e.dir seen
+        let left ←
+          whileHeld hold release stopMs do
+              client.detach
+              drainStr client.fd hangMs
+        pure (shown, left)
+      finally
+        client.bye (sendDetach := false)
+    expect
+        (ended && shown && left.taken && left.released && left.outlasted &&
+          has left.result "ended (status 5)" &&
+          !(← System.FilePath.pathExists s!"{e.dir}/{seen}.ckpt"))
+        s!"a viewer that leaves an ended session another process took meanwhile waits for the \
+          name and discards the session ({left.taken} {left.released} {left.outlasted} {shown}: \
+          {left.result.trimAscii})"
+    -- a saved session: `kill` discards it once the name is let go
+    saveSession e saved longHistory
+    let (hold, release) ← nameHold e.dir saved
+    let killed ← whileHeld hold release stopMs (e.cli #["kill", saved])
+    let (killRc, _, killErr) := killed.result
+    expect
+        (killed.taken && killed.released && killed.outlasted && killRc == 0 &&
+          !(← System.FilePath.pathExists s!"{e.dir}/{saved}.ckpt"))
+        s!"kill of a saved session another process holds waits for the name and discards it \
+          ({killed.taken} {killed.released} {killed.outlasted} {killRc}: {killErr.trimAscii})"
+  finally
+    e.killAll (#[crash, saved, seen] ++ (viewed.map (·.1)).toArray)
+
 /-- Work a request needs never waits on optional work (`bounded`):
 `capture --history` of a saved session into a pipe nobody reads waits on its write for as long
 as nobody reads, and it lets the name's locks go before it writes, so a resume meanwhile comes
@@ -1151,6 +1240,7 @@ def run : IO UInt32 :=
     finally
       e.killAll #[free]
     heldClaim e
+    heldReads e
     -- ── 10. a capture its reader does not read holds no lock ──────────────────
     unreadCapture e
     -- ── 11. a write that finds its pipe full waits for the reader ─────────────
