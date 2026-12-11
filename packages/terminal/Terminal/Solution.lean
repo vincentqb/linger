@@ -3,6 +3,7 @@ module
 public import Terminal.CoreCode.Render
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreCode.Mediation
+public import Terminal.CoreCode.Title
 public import Terminal.CoreSpec
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
@@ -19,6 +20,7 @@ import all Terminal.Proofs.Render.PendingWrap
 import all Terminal.Proofs.Render.Scrollback
 import all Terminal.Proofs.Render.Shows
 import all Terminal.Proofs.Replay
+import all Terminal.Proofs.Title
 import all Terminal.Proofs.Conform
 import all Terminal.Proofs.Stream
 
@@ -353,6 +355,66 @@ theorem history_text_rejects_escape :
     decide
   · rw [← Render.utf8_eq_utf8EncodeChar] at byte
     exact absurd (Render.utf8_no_ctl c printable notDel _ byte).1 (by decide)
+
+theorem writes_stated (v : Vt.Vt) (title : String) :
+    Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
+      Title.update v title =
+        (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+      Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes :=
+  ⟨Title.ansi_stated title, Title.update_stated v title, Render.leave_stated⟩
+
+theorem writes_stated_rejects_escape :
+    ¬∀ (v : Vt.Vt) (title : String),
+        Title.passesEscape title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+  intro h
+  -- `ESC \` would end the title, and `ESC ] 52 ; c ; aGk= ESC \` set the clipboard to `hi`
+  exact absurd (h (Vt.Vt.init 1 1) "\x1b\\\x1b]52;c;aGk=\x1b\\").1 (by decide +kernel)
+
+theorem writes_stated_rejects_bell :
+    ¬∀ (v : Vt.Vt) (title : String),
+        Title.passesBell title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+  intro h
+  -- BEL would end the title at `x`, and `y` show as text
+  exact absurd (h (Vt.Vt.init 1 1) "x\x07y").1 (by decide +kernel)
+
+theorem writes_stated_rejects_c1 :
+    ¬∀ (v : Vt.Vt) (title : String),
+        Title.passesC1 title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+  intro h
+  -- a terminal that executes C1 controls would end the title at U+009C, ST, and take U+009D, OSC,
+  -- `52;c;aGk=` and U+009C for a write of `hi` to the clipboard
+  exact absurd (h (Vt.Vt.init 1 1) "\u009C\u009D52;c;aGk=\u009C").1 (by decide +kernel)
+
+theorem writes_stated_rejects_eager :
+    ¬∀ (v : Vt.Vt) (title : String),
+        Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.eager v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+  intro h
+  -- after `ESC [ 3`, the start of a program's `ESC [ 31 m`, the title's ESC would cut the SGR
+  -- short, and the program's `1m` would show as text
+  exact absurd (h ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x33]) "linger").2.1 (by decide +kernel)
+
+theorem writes_stated_rejects_soft_reset :
+    ¬∀ (v : Vt.Vt) (title : String),
+        Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.softReset Render.leaveAnsi = Render.handback.flatMap Render.Write.bytes := by
+  intro h
+  have same := congrArg List.length (h (Vt.Vt.init 1 1) "").2.2
+  rw [Render.softReset, Render.leave_stated, List.length_append] at same
+  simp [Render.Write.bytes] at same
 
 theorem leave_canonical_all (w : Vt.Vt) (h2 : 2 ≤ w.rowCount) :
     (w.feed Render.leaveAnsi).atBoundary = true ∧

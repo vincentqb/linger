@@ -6,6 +6,7 @@ import all Terminal.CoreCode.Title
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Render.Ends
+import all Terminal.Proofs.Render.Pen
 
 /-! Safe title emission is a terminal contract, independent of how an
 application composes its title. Parser observations stay with the VT. -/
@@ -71,5 +72,16 @@ public theorem update_nonempty_iff (v : Vt) (title : String) :
 theorem update_requires_boundary (v : Vt) (title : String) (h : update v title ≠ []) :
     v.pstate = .ground ∧ v.u8need = 0 :=
   (Terminal.Vt.atBoundary_iff v).mp ((update_nonempty_iff v title).mp h)
+
+/-- **The title is the one the specification states**: OSC 2 of the title's first `maxChars`
+characters, each scrubbed, ended by BEL. -/
+public theorem ansi_stated (title : String) : ansi title = (Write.title (shown title)).bytes := by
+  simp only [ansi, payload, Write.bytes, shown, cap, maxChars, utf8s, List.flatMap_map,
+    List.cons_append, List.nil_append, safeChar_scrub, utf8_eq_utf8EncodeChar, textChar_eq_scrub]
+
+/-- **An update writes the title at a boundary of the output it follows, and nothing elsewhere.** -/
+public theorem update_stated (v : Vt) (title : String) :
+    update v title = if v.atBoundary then (Write.title (shown title)).bytes else [] := by
+  rw [update, ansi_stated]
 
 end Terminal.Title

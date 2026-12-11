@@ -5,7 +5,8 @@ public section
 /-! # What terminal headlines are stated in
 
 The values a terminal shows (colours, pens, cells, rows, modes and the screen settings a
-repaint keeps), the bytes it is fed and the brackets of a synchronized update, the rows a history
+repaint keeps), the bytes it is fed and the brackets of a synchronized update, the sequences
+linger itself writes to the terminal it runs on, its titles and its handback, the rows a history
 keeps and the output that may ask to erase it, the marks a shell sends around its prompt and its
 commands, and predicates over the emulator's operations, which they take as parameters.
 Bodies are exposed: each definition here is its own specification.
@@ -890,7 +891,102 @@ def syncBegin : Bytes := [0x1B, 0x5B, 0x3F, 0x32, 0x30, 0x32, 0x36, 0x68]
 @[expose]
 def syncEnd : Bytes := [0x1B, 0x5B, 0x3F, 0x32, 0x30, 0x32, 0x36, 0x6C]
 
+/-- A character a terminal shows as itself: no C0 control, DEL or C1 control, any of which a
+terminal may execute instead of showing. -/
+@[expose, reducible]
+def Printable (c : Char) : Prop :=
+  0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F ∧ ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)
+
+/-- A character as linger writes it in a sequence of its own: itself when printable, else U+FFFD,
+the replacement character. -/
+@[expose]
+def scrub (c : Char) : Char := if Printable c then c else '\uFFFD'
+
+/-- A sequence linger itself writes to the terminal it runs on, in one of ECMA-48's forms. -/
+inductive Write where
+  /-- OSC 2, ended by BEL: the window title `text`. -/
+  | title (text : List Char)
+  /-- A control sequence: CSI, `?` when private, the parameters, the intermediate bytes and the
+  final byte. -/
+  | csi (priv : Bool) (params : List Nat) (inter : List UInt8) (final : UInt8)
+  /-- An escape sequence: ESC, the intermediate bytes and the final byte. -/
+  | esc (inter : List UInt8) (final : UInt8)
+  /-- A control function of one byte. -/
+  | control (byte : UInt8)
+
+/-- The bytes of a write: a title's text in UTF-8, the parameters in decimal, separated by `;`. -/
+@[expose]
+def Write.bytes : Write → Bytes
+  | .title text => [0x1B, 0x5D, 0x32, 0x3B] ++ text.flatMap String.utf8EncodeChar ++ [0x07]
+  | .csi priv params inter final =>
+    [0x1B, 0x5B] ++ (if priv then [0x3F] else []) ++ Vt.Ref.params params ++ inter ++ [final]
+  | .esc inter final => 0x1B :: inter ++ [final]
+  | .control byte => [byte]
+
+/-- What linger writes to hand the terminal back as a client detaches, and nothing more: the reset
+of each setting a program may have left that would hamper the shell after it. In order: ST
+(`ESC \`), which ends a string the program left open; the main screen (`?1049l`); replace mode
+(`4l`); the cursor shown (`?25h`) and in the terminal's own shape (`0 SP q`); bracketed paste off
+(`?2004l`); mouse reports off (`?1000l`, `?1002l`, `?1003l` and their encoding, `?1006l`) and
+focus reports off (`?1004l`); normal cursor keys (`?1l`) and keypad (`ESC >`); origin mode off
+(`?6l`) and autowrap on (`?7h`); the whole screen to scroll (`CSI r`); ASCII in G0 and G1
+(`ESC ( B`, `ESC ) B`), with G0 shifted in (SI); the cursor at the bottom left
+(`CSI 999 ; 1 H`); the default pen (`SGR 0`); and the empty title. -/
+@[expose]
+def handback : List Write :=
+  [.esc [] 0x5C, .csi true [1049] [] 0x6C, .csi false [4] [] 0x6C, .csi true [25] [] 0x68,
+    .csi false [0] [0x20] 0x71, .csi true [2004] [] 0x6C, .csi true [1000] [] 0x6C,
+    .csi true [1002] [] 0x6C, .csi true [1003] [] 0x6C, .csi true [1006] [] 0x6C,
+    .csi true [1004] [] 0x6C, .csi true [1] [] 0x6C, .esc [] 0x3E, .csi true [6] [] 0x6C,
+    .csi true [7] [] 0x68, .csi false [] [] 0x72, .esc [0x28] 0x42, .esc [0x29] 0x42, .control 0x0F,
+    .csi false [999, 1] [] 0x48, .csi false [0] [] 0x6D, .title []]
+
+/-- A wrong handback: `handback`, then DECSTR (`CSI ! p`), a soft reset it does not state, whose
+resets vary by terminal. -/
+@[expose]
+def softReset (handback : Bytes) : Bytes := handback ++ (Write.csi false [] [0x21] 0x70).bytes
+
 end Terminal.Render
+
+namespace Terminal.Title
+
+/-- The most characters of a title linger writes. -/
+@[expose]
+def cap : Nat := 500
+
+/-- The window title linger writes for `title`: its first `cap` characters, each scrubbed, so that
+none ends the title or begins a sequence of its own. -/
+@[expose]
+def shown (title : String) : List Char := (title.toList.take cap).map Render.scrub
+
+/-- A wrong title: ESC passes, so that `ESC \` ends the title and what follows is a sequence of its
+own. -/
+@[expose]
+def passesEscape (title : String) : Render.Bytes :=
+  (Render.Write.title
+      ((title.toList.take cap).map fun c => if c = '\x1b' then c else Render.scrub c)).bytes
+
+/-- A wrong title: BEL passes, so that it ends the title and what follows shows as text. -/
+@[expose]
+def passesBell (title : String) : Render.Bytes :=
+  (Render.Write.title
+      ((title.toList.take cap).map fun c => if c = '\x07' then c else Render.scrub c)).bytes
+
+/-- A wrong title: the C1 controls pass, which a terminal may execute, so that U+009C, ST, ends the
+title and U+009B, CSI, or U+009D, OSC, begins a sequence of its own. -/
+@[expose]
+def passesC1 (title : String) : Render.Bytes :=
+  (Render.Write.title
+      ((title.toList.take cap).map fun c =>
+        if 0x80 ≤ c.toNat ∧ c.toNat < 0xA0 then c else Render.scrub c)).bytes
+
+/-- A wrong title update: the title whatever the output before it, so that it may land inside a
+sequence the terminal has begun. -/
+@[expose]
+def eager {V : Type} (_ : V) (title : String) : Render.Bytes :=
+  (Render.Write.title (shown title)).bytes
+
+end Terminal.Title
 
 namespace Terminal.Replay
 

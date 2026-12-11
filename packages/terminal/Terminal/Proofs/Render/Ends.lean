@@ -140,6 +140,16 @@ theorem safeChar_eq_self {c : Char} (h0 : 0x20 ≤ c.toNat) (h7 : c.toNat ≠ 0x
     omega
   simp [safeChar, h]
 
+/-- `textChar` is the specification's `scrub`. -/
+theorem textChar_eq_scrub (c : Char) : textChar c = scrub c := by
+  unfold textChar safeChar scrub Printable
+  grind
+
+/-- `safeChar` keeps a scrubbed character. -/
+theorem safeChar_scrub (c : Char) : safeChar (scrub c) = scrub c := by
+  rw [← textChar_eq_scrub]
+  exact safeChar_eq_self (textChar_safe c).1 (textChar_safe c).2.1
+
 /-- `utf8s` is the UTF-8 encoding of the scrubbed characters, one codepoint at a time. -/
 theorem utf8s_eq_flatMap (cs : List Char) : utf8s cs = (cs.map safeChar).flatMap utf8 := by
   simp [utf8s, List.flatMap_map]

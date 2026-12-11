@@ -643,6 +643,13 @@ theorem leave_canonical (w : Vt) :
     (w.feed leaveAnsi).pstate = .ground ∧ (w.feed leaveAnsi).modes = ({} : Modes) :=
   ⟨leave_grounds w, leave_modes w⟩
 
+/-- **The hand-back writes the sequences the specification states, and no others.** -/
+theorem leave_stated : leaveAnsi = handback.flatMap Write.bytes := by
+  simp only [leaveAnsi, handback, Write.bytes, List.flatMap_cons, List.flatMap_nil, Ref.params,
+    escSeq, modeSet, csiPriv, csiNum, csiPlain, csiB, escB, shapeAnsi, escCharset, csiNum2,
+    defaultTitleAnsi]
+  decide +kernel
+
 /-! ## Restore installs the session's modes
 
 The mirror of `leave_modes`. `restore`'s prologue grounds any receiver; the chunks
