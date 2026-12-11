@@ -6,7 +6,8 @@ public section
 
 The physical input events a terminal application reads, and the decoder's state between bytes.
 Which action an event requests is the application's own binding, which the decoder does not
-know. -/
+know. The wrong decoders the kills put in place of the decoder are in
+`Input.CoreSpec.Wrong`. -/
 
 namespace Input
 
@@ -219,17 +220,5 @@ def reads (feed : State → UInt8 → State × List Key) (flush : State → Stat
       (run feed { paste := s.pasting } s.bytes).2 ++
         (flush (run feed { paste := s.pasting } s.bytes).1).2)
   else run feed { paste := s.pasting } s.bytes
-
-/-- A wrong decoder that drops the `SS3` cursor keys. -/
-@[expose]
-def ss3Dropped (feed : State → UInt8 → State × List Key) (state : State) (byte : UInt8) :
-    State × List Key :=
-  if state.mode = .ss3 then ({ paste := state.paste }, []) else feed state byte
-
-/-- A wrong decoder that reads DEL as the delete-char key, Ctrl-D, instead of Backspace. -/
-@[expose]
-def delDeletes (feed : State → UInt8 → State × List Key) (state : State) (byte : UInt8) :
-    State × List Key :=
-  if byte = 0x7F ∧ state.mode = .idle then (state, [.control 0x04]) else feed state byte
 
 end Input

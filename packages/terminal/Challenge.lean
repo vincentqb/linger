@@ -1,6 +1,7 @@
 module
 
 public import Terminal.CoreSpec
+public import Terminal.CoreSpec.Wrong
 meta import SoftwareChallenge
 
 public section

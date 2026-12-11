@@ -1,6 +1,7 @@
 module
 
 public import Os.CoreSpec
+public import Os.CoreSpec.Wrong
 public import Os.WorldSpec
 public import Os.CoreCode.Wait
 public import Os.CoreCode.Write

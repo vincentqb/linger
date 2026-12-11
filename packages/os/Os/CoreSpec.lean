@@ -11,7 +11,8 @@ lasts at least as long as it was asked to, is `Os.Wait.Lasts`, the one an upgrad
 on, that it keeps the process, its children and the descriptors it does not close, is
 `Os.Exec.Keeps`, and the one a report of what a process listens on rests on, that it is exact, is
 `Os.Listen.Reports`, each beside the foreign declarations in `Os.WorldSpec`; the other claims
-about a session's processes and descriptors are the session's, in `Linger.Session.WorldSpec`. -/
+about a session's processes and descriptors are the session's, in `Linger.Session.WorldSpec`. The
+wrong decision a kill puts in place of a full write's is in `Os.CoreSpec.Wrong`. -/
 
 namespace Os
 
@@ -63,14 +64,6 @@ inductive Next where
   /-- Stop: the reader is gone, so the bytes not written yet never will be. -/
   | gone
   deriving Repr, DecidableEq
-
-/-- A wrong decision: it takes a full descriptor for a reader that is gone, which stops the write,
-and otherwise decides as a full write must. The headline about full writes is shown to reject
-it. -/
-@[expose]
-def fullGone (size off : Nat) : Result → Next
-  | .wrote n => if size ≤ off + n then .done else if n = 0 then .gone else .write (off + n)
-  | .full | .gone => .gone
 
 end Os.Write
 

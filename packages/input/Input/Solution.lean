@@ -1,6 +1,7 @@
 module
 
 public import Input.CoreCode
+public import Input.CoreSpec.Wrong
 import all Input.CoreCode
 import Input.Proofs
 

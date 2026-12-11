@@ -1,6 +1,7 @@
 module
 
 public import Input.CoreSpec
+public import Input.CoreSpec.Wrong
 meta import SoftwareChallenge
 
 public section
