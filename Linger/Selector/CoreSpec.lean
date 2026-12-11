@@ -360,6 +360,16 @@ writes as it gives the terminal back is clean is shown to reject it. -/
 @[expose]
 def resetOnExit (Sel : Machine) : Machine := { Sel with exitAnsi := [0x1B, 0x63] }
 
+/-- A wrong chooser: `Sel`, but each row of a frame first erases its line (`ESC [ 2 K`), then
+paints what `Sel` paints. The headline that each row of a frame a chooser holds is clean is shown
+to reject it. -/
+@[expose]
+def erasesRows (Sel : Machine) : Machine :=
+  { Sel with
+    frameRows := fun s snapshot statusOf loaded withColor savedTmux remoteAge cols rows =>
+      (Sel.frameRows s snapshot statusOf loaded withColor savedTmux remoteAge cols rows).map
+        ([0x1B, 0x5B, 0x32, 0x4B] ++ ·) }
+
 end Machine
 
 end Linger.Selector

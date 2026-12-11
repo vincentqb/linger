@@ -3839,6 +3839,24 @@ def Cli.detachOwnsClients (C : Cli) : Cli :=
     fields :=
       C.fields.map fun f => if f.key = "clients" then { f with owner := .user .detach } else f }
 
+/-- A wrong command line: one whose record lists `pid`, the program's process, twice. -/
+@[expose]
+def Cli.listedTwice (C : Cli) : Cli :=
+  { C with fields := C.fields ++ C.fields.filter (·.key == "pid") }
+
+/-- A wrong command line: one whose record marks `pid`, which no human row prints, a human
+field. -/
+@[expose]
+def Cli.humanPid (C : Cli) : Cli :=
+  { C with fields := C.fields.map fun f => if f.key = "pid" then { f with kind := .human } else f }
+
+/-- A wrong command line: one whose record marks `status`, which a human row prints, a machine
+field. -/
+@[expose]
+def Cli.machineStatus (C : Cli) : Cli :=
+  { C with
+    fields := C.fields.map fun f => if f.key = "status" then { f with kind := .machine } else f }
+
 /-- A wrong command line: one whose every answer exits 0. -/
 @[expose]
 def Cli.zero (C : Cli) : Cli := { C with code := fun _ => 0 }

@@ -189,6 +189,22 @@ theorem writes_clean_rejects_reset_on_exit :
         Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
   Display.not_clean_reset h.2.2.2.2.2.2.2.2.1
 
+theorem writes_clean_rejects_erased_rows :
+    ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
+        (Selector.Machine.erasesRows Selector.impl) Terminal.Title.ansi Terminal.Title.update
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
+  -- a visit reaches the state it opens in, whose frame has a row, and each row begins with
+  -- `ESC [ 2 K`
+  have ⟨_, mem⟩ :=
+    List.exists_mem_of_ne_nil _
+      (show
+          Selector.impl.frameRows (Selector.Picker.opening false) {}
+              (fun _ => { attention := .none, state := .idle }) false false false none 0 0 ≠ [] by
+        decide +kernel)
+  Display.not_clean_erase_line_prefix _
+    ((h.2.2.2.2.2.1 false [] _ rfl {} (fun _ => { attention := .none, state := .idle }) false false
+        false none 0 0).2 _ (List.mem_map_of_mem mem))
+
 theorem signals_standard : App.Signals.Standard App.cli Session.process Os.env :=
   App.Signals.standard_holds
 

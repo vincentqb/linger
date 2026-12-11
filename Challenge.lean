@@ -428,6 +428,238 @@ theorem fields_from_owners_rejects_kept :
                     received := by
   sorry
 
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_listed_twice :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of (App.Cli.listedTwice App.cli) Session.impl Mediation.feed
+                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_human_pid :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of (App.Cli.humanPid App.cli) Session.impl Mediation.feed
+                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_machine_status :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of (App.Cli.machineStatus App.cli) Session.impl
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_forgotten_fields :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.forgetsFields Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_hidden_fields :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.hidesFields Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_never_asks :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.neverAsks Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_no_fgpid :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.omits "fgpid" Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_no_fgdir :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.omits "fgdir" Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_no_echo :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.omits "echo" Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_unobserved :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.unobserved Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_unnotified :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.unnotified Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_peek :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.peeks Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_noted_capture :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.notesCapture Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_rung_on_close :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.ringsOnClose Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_starting :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.saysStarting Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_dropped_metadata :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.dropsMetadata Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_fields_first :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.fieldsFirst Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_hidden_metadata :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.hidesMetadata Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
 theorem writers_only : WritersOnly.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount := by sorry
 
 @[kills writers_only]
@@ -458,11 +690,42 @@ theorem writers_only_rejects_silent :
         Vt.Vt.rowCount := by
   sorry
 
+@[kills writers_only]
+theorem writers_only_rejects_stopped_on_malformed :
+    ¬WritersOnly.of (Session.Machine.stopsOnMalformed Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount := by
+  sorry
+
+@[kills writers_only]
+theorem writers_only_rejects_all_writable :
+    ¬WritersOnly.of (Session.Machine.writesAll Session.impl) Vt.Vt.colCount Vt.Vt.rowCount := by
+  sorry
+
+@[kills writers_only]
+theorem writers_only_rejects_pty_only :
+    ¬WritersOnly.of (Session.Machine.resizesPtyOnly Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount := by
+  sorry
+
+@[kills writers_only]
+theorem writers_only_rejects_noted_unknown :
+    ¬WritersOnly.of (Session.Machine.notesUnknown Session.impl) Vt.Vt.colCount Vt.Vt.rowCount := by
+  sorry
+
+@[kills writers_only]
+theorem writers_only_rejects_noted_close :
+    ¬WritersOnly.of (Session.Machine.notesClose Session.impl) Vt.Vt.colCount Vt.Vt.rowCount := by
+  sorry
+
 theorem input_unrecorded : InputUnrecorded.of Session.impl := by sorry
 
 @[kills input_unrecorded]
 theorem input_unrecorded_rejects_kept :
     ¬InputUnrecorded.of (Session.Machine.keepsInput Session.impl) := by sorry
+
+@[kills input_unrecorded]
+theorem input_unrecorded_rejects_echoed :
+    ¬InputUnrecorded.of (Session.Machine.echoesInput Session.impl) := by sorry
 
 theorem user_alone :
     Os.env.dirMode = 0o700 ∧
@@ -1853,6 +2116,13 @@ theorem writes_clean_rejects_reset_on_enter :
 theorem writes_clean_rejects_reset_on_exit :
     ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
         (Selector.Machine.resetOnExit Selector.impl) Terminal.Title.ansi Terminal.Title.update
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
+  sorry
+
+@[kills writes_clean]
+theorem writes_clean_rejects_erased_rows :
+    ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
+        (Selector.Machine.erasesRows Selector.impl) Terminal.Title.ansi Terminal.Title.update
         Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := by
   sorry
 

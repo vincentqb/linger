@@ -248,4 +248,105 @@ theorem not_clean_reset_prefix (rest : List UInt8) : ¬Clean (0x1B :: 0x63 :: re
 /-- `ESC c`, which resets a terminal, is not clean. -/
 theorem not_clean_reset : ¬Clean [0x1B, 0x63] := not_clean_reset_prefix []
 
+/-- A number's decimal digits are some bytes. -/
+theorem digits_ne_nil (n : Nat) : digits n ≠ [] := by
+  rw [digits]
+  split <;> simp
+
+/-- A number's decimal digits are digits: `0` to `9`. -/
+theorem digits_range (n : Nat) : ∀ b ∈ digits n, 0x30 ≤ b ∧ b ≤ 0x39 := by
+  intro b hb
+  rw [← render_digits] at hb
+  exact Terminal.Render.digits_range n b hb
+
+/-- `ESC [ 2 K`, which erases a line, begins no clean bytes: a control sequence linger writes that
+starts with `ESC [ 2` goes on with a digit, a separator or a final byte other than `K`. -/
+theorem not_clean_erase_line_prefix (rest : List UInt8) :
+    ¬Clean (0x1B :: 0x5B :: 0x32 :: 0x4B :: rest) := by
+  rintro ⟨pieces, ok, eq⟩
+  cases pieces with
+  | nil => cases eq
+  | cons p more =>
+    have first := ok p (by simp)
+    cases p with
+    | text c =>
+      have printable : ∀ c' ∈ [c], Printable c' := by simpa [Piece.Ok] using first
+      have noEsc := Terminal.Render.utf8s_no_esc [c]
+      rw [utf8s_printable printable] at noEsc
+      simp only [List.flatMap_cons, Piece.bytes, List.flatMap_nil, List.append_nil] at eq noEsc
+      cases h : String.utf8EncodeChar c with
+      | nil => exact absurd h (by simp)
+      | cons b bs =>
+        rw [h] at eq noEsc
+        have : b = 0x1B := by simpa using congrArg List.head? eq
+        exact noEsc b (by simp) this
+    | lf => simp [Piece.bytes] at eq
+    | cr => simp [Piece.bytes] at eq
+    | tab => simp [Piece.bytes] at eq
+    | csi priv params final =>
+      cases priv with
+      | true => simp [Piece.bytes] at eq
+      | false =>
+        cases params with
+        | nil =>
+          -- with no parameter, `2` is the final byte
+          simp only [List.flatMap_cons, Piece.bytes, Bool.false_eq_true, ↓reduceIte, List.map_nil,
+            List.intersperse_nil, List.flatten_nil, List.nil_append, List.cons_append,
+            List.cons.injEq, true_and] at eq
+          obtain ⟨rfl, -⟩ := eq
+          simp [Piece.Ok] at first
+        | cons n
+          ns =>
+          obtain ⟨d, ds, hd⟩ : ∃ d ds, digits n = d :: ds :=
+            match h : digits n with
+            | [] => absurd h (digits_ne_nil n)
+            | d :: ds => ⟨d, ds, rfl⟩
+          have range := digits_range n
+          rw [hd] at range
+          cases ds with
+          | cons d' ds' =>
+            -- the first parameter goes on with a digit
+            have digit := (range d' (by simp)).2
+            simp only [List.flatMap_cons, Piece.bytes, Bool.false_eq_true, ↓reduceIte,
+              List.map_cons, hd, List.nil_append, List.cons_append] at eq
+            cases ns with
+            | nil =>
+              simp only [List.map_nil, List.intersperse_singleton, List.flatten_cons,
+                List.flatten_nil, List.append_nil, List.cons_append, List.cons.injEq,
+                true_and] at eq
+              rw [eq.2.1] at digit
+              exact absurd digit (by decide)
+            | cons m
+              ms =>
+              simp only [List.map_cons, List.intersperse_cons_cons, List.flatten_cons,
+                List.cons_append, List.cons.injEq, true_and] at eq
+              rw [eq.2.1] at digit
+              exact absurd digit (by decide)
+          | nil =>
+            cases ns with
+            | nil =>
+              -- the parameter `2` alone, then the final byte `K`
+              simp only [List.flatMap_cons, Piece.bytes, Bool.false_eq_true, ↓reduceIte,
+                List.map_cons, List.map_nil, List.intersperse_singleton, List.flatten_cons,
+                List.flatten_nil, List.append_nil, hd, List.nil_append, List.cons_append,
+                List.cons.injEq, true_and] at eq
+              obtain ⟨-, rfl, -⟩ := eq
+              simp [Piece.Ok] at first
+            | cons m ms =>
+              -- the parameter `2`, then a separator
+              simp only [List.flatMap_cons, Piece.bytes, Bool.false_eq_true, ↓reduceIte,
+                List.map_cons, List.intersperse_cons_cons, List.flatten_cons, hd, List.nil_append,
+                List.cons_append, List.cons.injEq, true_and] at eq
+              exact absurd eq.2.1 (by decide)
+    | title cs => simp [Piece.bytes] at eq
+    | esc final =>
+      simp only [Piece.Ok] at first
+      simp only [List.flatMap_cons, Piece.bytes, List.cons_append, List.nil_append,
+        List.cons.injEq] at eq
+      rcases first with rfl | rfl <;> simp at eq
+    | ascii g1 => cases g1 <;> simp [Piece.bytes] at eq
+    | shiftIn => simp [Piece.bytes] at eq
+    | shapeDefault => simp [Piece.bytes] at eq
+    | notify cs => simp [Piece.bytes] at eq
+
 end Linger.Display

@@ -809,6 +809,12 @@ def Seen.anyOutput {S : Type} (fields : S → List (String × String)) (seen : S
     Seen :=
   { seen s with unseen := ((fields s).lookup "behind").any fun count => count.toNat?.any (0 < ·) }
 
+/-- A wrong reading of a session: its program never asks for attention, whatever bell it rang or
+notification it posted. The headline that a session's fields come from their owners is shown to
+reject it. -/
+@[expose]
+def Seen.neverAsks {S : Type} (seen : S → Seen) (s : S) : Seen := { seen s with asks := false }
+
 /-- What one chunk of output tells of what the program owns, as the terminal package's mediator
 heard it: the title the terminal holds after it, whether it rang the bell or posted a
 notification, the text of its last notification, its last progress report, and the shell's marks,
@@ -1639,7 +1645,8 @@ def closeNotice : List UInt8 := [0x5B, 0x64, 0x65, 0x74, 0x61, 0x63, 0x68, 0x65,
 /-- A wrong transition: `step`, which, once it stepped an event that `marks` picks at the state it
 found, writes `notice` on the session's screen as the program's output, where no connection hears
 it, as a daemon that told whoever reads the screen what happened there would. The headlines that
-an ending, a writer's kill and a connection's close leave the screen as it was are shown to reject
+an ending, a writer's kill, a connection's close and a message this version does not know leave
+the screen as it was, and that a session's fields come from their owners, are shown to reject
 it. -/
 @[expose]
 def notes {S F : Type} (marks : S → Event → Bool) (notice : List UInt8)
@@ -1684,6 +1691,86 @@ that a connection's messages alone give it its rights is shown to reject it. -/
 @[expose]
 def watchesUnsized {S : Type} (peers : S → List Peer) (s : S) : List Peer :=
   (peers s).map fun c => { c with mode := if c.cols = 0 ∨ c.rows = 0 then .readOnly else c.mode }
+
+/-- A wrong transition: `step`, which keeps its state as it was at each reading of the world, as a
+daemon that never looked at its program's terminal would. The headline that a session's fields
+come from their owners is shown to reject it. -/
+@[expose]
+def unobserved {S F : Type} (step : S → Event → S × List F) (s : S) : Event → S × List F
+  | .observed _ => (s, [])
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which keeps its state as it was at each notification its program
+sends, as a daemon that never read its notification socket would. The headline that a session's
+fields come from their owners is shown to reject it. -/
+@[expose]
+def unnotified {S F : Type} (step : S → Event → S × List F) (s : S) : Event → S × List F
+  | .notified _ => (s, [])
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which answers a capture of the screen as `step` does but keeps its
+state as it was, so that the look clears nothing the program told. The headline that a session's
+fields come from their owners is shown to reject it. -/
+@[expose]
+def peeks {S F : Type} (step : S → Event → S × List F) (s : S) : Event → S × List F
+  | .msg id .screen => (s, (step s (.msg id .screen)).2)
+  | ev => step s ev
+
+/-- Whether an event is a capture of the screen. -/
+@[expose]
+def Event.captures : Event → Bool
+  | .msg _ .screen => true
+  | _ => false
+
+/-- What a daemon that told a capture on the screen would write there: `[captured]` and a line
+break. -/
+@[expose]
+def captureNotice : List UInt8 :=
+  [0x5B, 0x63, 0x61, 0x70, 0x74, 0x75, 0x72, 0x65, 0x64, 0x5D, 0x0D, 0x0A]
+
+/-- A notification no program sent: `STATUS=starting`. -/
+@[expose]
+def startingNote : List UInt8 :=
+  [0x53, 0x54, 0x41, 0x54, 0x55, 0x53, 0x3D, 0x73, 0x74, 0x61, 0x72, 0x74, 0x69, 0x6E, 0x67]
+
+/-- A wrong transition: `step`, which also stops the program when a connection sends bytes its
+framer cannot read, as a daemon that took them for a kill would. The headline that a connection
+that cannot write asks only effects addressed to it is shown to reject it. -/
+@[expose]
+def stopsOnMalformed {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .malformed id => ((step s (.malformed id)).1, (step s (.malformed id)).2 ++ [.stopProgram])
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which asks the pty for the size a resize message gives but keeps
+its state, its terminal's size among it, as it was. The headline that a message leaves the
+terminal the size the size rule gives it is shown to reject it. -/
+@[expose]
+def resizesPtyOnly {S F : Type} (step : S → Event → S × List F) (s : S) : Event → S × List F
+  | .msg id (.resize cols rows) => (s, (step s (.msg id (.resize cols rows))).2)
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which also sends a connection back as output the bytes its `input`
+message carries, as a daemon that echoed what a person typed would. The headline that input is
+never recorded is shown to reject it. -/
+@[expose]
+def echoesInput {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .msg id (.input bytes) =>
+    ((step s (.msg id (.input bytes))).1,
+      (step s (.msg id (.input bytes))).2 ++ [.send id (.output bytes)])
+  | ev => step s ev
+
+/-- What a daemon that told a message it does not know on the screen would write there:
+`[unknown]`. -/
+@[expose]
+def unknownNotice : List UInt8 := [0x5B, 0x75, 0x6E, 0x6B, 0x6E, 0x6F, 0x77, 0x6E, 0x5D]
+
+/-- Whether an event is a message this version does not know (`Unknown.is`). -/
+@[expose]
+def Event.isUnknown : Event → Bool
+  | .msg _ m => Unknown.is m
+  | _ => false
 
 /-! ## What reaches the screen and the program -/
 
@@ -3823,7 +3910,8 @@ def notesKill {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
 
 /-- A wrong machine: `M`, which writes `[detached]` on the session's screen as a connection leaves
 (`Session.notes`), so that every later attach and checkpoint show a leaving as the program's
-output. The headline that a session stops exactly as asked rejects it. -/
+output. The headlines that a session stops exactly as asked and that bytes a framer cannot read
+leave the screen as it was reject it. -/
 @[expose]
 def notesClose {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.notes (fun s ev => ev.leaves (M.client? s)) closeNotice M.step }
@@ -3888,6 +3976,39 @@ rejects it. -/
 def watchesUnsized {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with peers := Session.watchesUnsized M.peers }
 
+/-- A wrong machine: `M`, which also stops the program when a connection sends bytes its framer
+cannot read (`Session.stopsOnMalformed`). The headline that a connection that cannot write asks
+only effects addressed to it rejects it. -/
+@[expose]
+def stopsOnMalformed {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.stopsOnMalformed M.step }
+
+/-- A wrong machine: `M`, which shows every connection as one that can write, a watcher's among
+them. The headline that a connection's messages alone give it its rights rejects it. -/
+@[expose]
+def writesAll {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with peers := fun s => (M.peers s).map fun c => { c with mode := .writable } }
+
+/-- A wrong machine: `M`, which asks the pty for the size a resize message gives but keeps the
+terminal at its old size (`Session.resizesPtyOnly`). The headline that a message leaves the
+terminal the size the size rule gives it rejects it. -/
+@[expose]
+def resizesPtyOnly {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.resizesPtyOnly M.step }
+
+/-- A wrong machine: `M`, which writes `[unknown]` on the session's screen as it refuses a message
+this version does not know (`Session.notes`). The headline that such a message leaves the screen
+as it was rejects it. -/
+@[expose]
+def notesUnknown {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.notes (fun _ ev => ev.isUnknown) unknownNotice M.step }
+
+/-- A wrong machine: `M`, which also sends a connection back as output the bytes it typed
+(`Session.echoesInput`). The headline that input is never recorded rejects it. -/
+@[expose]
+def echoesInput {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.echoesInput M.step }
+
 /-- A wrong machine: `M`, which loads whatever a handoff's bytes decode to, without validating the
 state (`decode`). The headline that an ending is told as the protocol says rejects it. -/
 @[expose]
@@ -3930,6 +4051,88 @@ owners rejects it. -/
 @[expose]
 def anyOutput {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with status := Seen.anyOutput M.record M.status }
+
+/-- A wrong machine: `M`, which never asks for attention, whatever its program rang or posted
+(`Seen.neverAsks`). The headline that a session's fields come from their owners rejects it. -/
+@[expose]
+def neverAsks {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with status := Seen.neverAsks M.status }
+
+/-- A wrong machine: `M`, whose `info` answer lists none of the session's own record fields, its
+description among them. The headline that a session's fields come from their owners rejects
+it. -/
+@[expose]
+def hidesFields {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with record := fun s => (M.record s).filter fun kv => !recordField kv.1 }
+
+/-- A wrong machine: `M`, whose `info` answer leaves out the field `key`. The headline that a
+session's fields come from their owners rejects it for the foreground process's pid and directory
+and for the terminal's echo. -/
+@[expose]
+def omits {V Plan : Type} (key : String) (M : Machine V Plan) : Machine V Plan :=
+  { M with record := fun s => (M.record s).filter (·.1 != key) }
+
+/-- A wrong machine: `M`, which keeps its state as it was at each reading of the world
+(`Session.unobserved`). The headline that a session's fields come from their owners rejects it. -/
+@[expose]
+def unobserved {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.unobserved M.step }
+
+/-- A wrong machine: `M`, which keeps its state as it was at each notification its program sends
+(`Session.unnotified`). The headline that a session's fields come from their owners rejects it. -/
+@[expose]
+def unnotified {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.unnotified M.step }
+
+/-- A wrong machine: `M`, which answers a capture of the screen but keeps its state as it was
+(`Session.peeks`), so that the look clears nothing. The headline that a session's fields come from
+their owners rejects it. -/
+@[expose]
+def peeks {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.peeks M.step }
+
+/-- A wrong machine: `M`, which writes `[captured]` and a line break on the session's screen as it
+answers a capture (`Session.notes`), so that a look while nobody is attached adds an unseen line.
+The headline that a session's fields come from their owners rejects it. -/
+@[expose]
+def notesCapture {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.notes (fun _ ev => ev.captures) captureNotice M.step }
+
+/-- A wrong machine: `M`, which rings the bell on the session's screen as a connection leaves
+(`Session.notes`), so that the leaving asks for attention as its program would. The headline that
+a session's fields come from their owners rejects it. -/
+@[expose]
+def ringsOnClose {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.notes (fun s ev => ev.leaves (M.client? s)) [0x07] M.step }
+
+/-- A wrong machine: `M`, whose every boot then takes the notification `STATUS=starting`
+(`startingNote`), which its program never sent, as a daemon that told its own start as the
+program's status would. The headline that a session's fields come from their owners rejects
+it. -/
+@[expose]
+def saysStarting {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    boot := fun vt fields metadata =>
+      (M.step (M.boot vt fields metadata) (.notified startingNote)).1 }
+
+/-- A wrong machine: `M`, which holds no metadata, whatever its start gave it. The headline that a
+session's fields come from their owners rejects it. -/
+@[expose]
+def dropsMetadata {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with metadata := fun _ => [] }
+
+/-- A wrong machine: `M`, whose `info` answer lists the session's own record fields before its
+record, which then no longer begins with the metadata. The headline that a session's fields come
+from their owners rejects it. -/
+@[expose]
+def fieldsFirst {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with record := fun s => M.own s ++ M.record s }
+
+/-- A wrong machine: `M`, which holds no metadata while a client is attached, so that an attach
+changes it. The headline that a session's fields come from their owners rejects it. -/
+@[expose]
+def hidesMetadata {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with metadata := fun s => if seenBy (M.peers s) then [] else M.metadata s }
 
 /-- A wrong machine: `M`, whose record of a session saved by signal 15 says that its program ended
 in a way linger did not see. The headline that every command answers truly rejects it. -/
@@ -4021,7 +4224,8 @@ def bootsBlank {V Plan : Type} (vt : V) (M : Machine V Plan) : Machine V Plan :=
 
 /-- A wrong machine: `M`, whose every boot takes the terminal and the metadata it is given but none
 of the record fields, so that a resumed session loses its starter, its description and a tmux
-import's provenance. The headline that a resume restores the session rejects it. -/
+import's provenance. The headlines that a resume restores the session and that a session's fields
+come from their owners reject it. -/
 @[expose]
 def forgetsFields {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with boot := fun vt _ metadata => M.boot vt [] metadata }
