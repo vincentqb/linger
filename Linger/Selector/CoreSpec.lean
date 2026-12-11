@@ -334,6 +334,32 @@ reject it. -/
 @[expose]
 def unheld (Sel : Machine) : Machine := { Sel with hold := fun _ incoming _ => incoming }
 
+/-- A wrong chooser: `Sel`, but each frame first resets the terminal (`ESC c`) to clear it, then
+paints what `Sel` paints. The headline that each frame a chooser paints is clean is shown to reject
+it. -/
+@[expose]
+def resetFrames (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot statusOf loaded withColor savedTmux remoteAge cols rows =>
+      [0x1B, 0x63] ++ Sel.frame s snapshot statusOf loaded withColor savedTmux remoteAge cols rows }
+
+/-- A wrong chooser: `Sel`, but each update first resets the terminal (`ESC c`), then paints what
+`Sel` paints. The headline that an update to clean rows is clean is shown to reject it. -/
+@[expose]
+def resetUpdates (Sel : Machine) : Machine :=
+  { Sel with update := fun before after => [0x1B, 0x63] ++ Sel.update before after }
+
+/-- A wrong chooser: `Sel`, but it takes the terminal by resetting it (`ESC c`). The headline that
+what a chooser writes as it takes the terminal is clean is shown to reject it. -/
+@[expose]
+def resetOnEnter (Sel : Machine) : Machine := { Sel with enterAnsi := [0x1B, 0x63] }
+
+/-- A wrong chooser: `Sel`, but it gives the terminal back by resetting it (`ESC c`), which also
+erases what the terminal showed before the chooser took it. The headline that what a chooser
+writes as it gives the terminal back is clean is shown to reject it. -/
+@[expose]
+def resetOnExit (Sel : Machine) : Machine := { Sel with exitAnsi := [0x1B, 0x63] }
+
 end Machine
 
 end Linger.Selector

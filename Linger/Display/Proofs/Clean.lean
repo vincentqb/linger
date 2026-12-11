@@ -211,12 +211,12 @@ theorem history_clean (v : Terminal.Vt.Vt) : Clean (Terminal.Render.history v) :
   rw [text]
   exact clean_text fun c hc => (safe c hc).elim (fun h => .inr (.inl h)) .inl
 
-/-- `ESC c`, which resets a terminal, is not clean: no piece starts with it. -/
-theorem not_clean_reset : ¬Clean [0x1B, 0x63] := by
+/-- `ESC c`, which resets a terminal, begins no clean bytes: no piece starts with it. -/
+theorem not_clean_reset_prefix (rest : List UInt8) : ¬Clean (0x1B :: 0x63 :: rest) := by
   rintro ⟨pieces, ok, eq⟩
   cases pieces with
   | nil => cases eq
-  | cons p rest =>
+  | cons p more =>
     have first := ok p (by simp)
     cases p with
     | text c =>
@@ -244,5 +244,8 @@ theorem not_clean_reset : ¬Clean [0x1B, 0x63] := by
     | shiftIn => simp [Piece.bytes] at eq
     | shapeDefault => simp [Piece.bytes] at eq
     | notify cs => simp [Piece.bytes] at eq
+
+/-- `ESC c`, which resets a terminal, is not clean. -/
+theorem not_clean_reset : ¬Clean [0x1B, 0x63] := not_clean_reset_prefix []
 
 end Linger.Display

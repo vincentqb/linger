@@ -127,6 +127,13 @@ theorem writes_clean_rejects_raw :
     ¬App.WritesClean.of Display.listing (App.Serve.Json.raw App.Serve.json) Session.impl Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
   writes_clean_rejects_raw_parts
 
+theorem writes_clean_rejects_raw_notice :
+    ¬App.WritesClean.of (Display.Listings.rawNotice Display.listing) App.Serve.json Session.impl
+        Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText
+        Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
+  -- a notice of `ESC c`, written as it came, resets the terminal
+  Display.not_clean_reset (h.2.2.2.1 "" "\x1bc")
+
 private theorem writes_clean_rejects_escaped_info_parts :
     ¬App.WritesClean Display.listing App.Serve.json State.boot Handoff.load Session.step
         (fun (_ : State) => ([0x1B] : List UInt8)) Selector.impl Terminal.Title.ansi
@@ -153,6 +160,34 @@ private theorem writes_clean_rejects_escaped_info_parts :
 theorem writes_clean_rejects_escaped_info :
     ¬App.WritesClean.of Display.listing App.Serve.json (Session.Machine.escapedInfo Session.impl) Selector.impl Terminal.Title.ansi Terminal.Title.update Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi :=
   writes_clean_rejects_escaped_info_parts
+
+theorem writes_clean_rejects_reset_frames :
+    ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
+        (Selector.Machine.resetFrames Selector.impl) Terminal.Title.ansi Terminal.Title.update
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
+  -- a visit reaches the state it opens in, whose frame begins with `ESC c`
+  Display.not_clean_reset_prefix _
+    (h.2.2.2.2.2.1 false [] _ rfl {} (fun _ => { attention := .none, state := .idle }) false false
+        false none 0 0).1
+
+theorem writes_clean_rejects_reset_updates :
+    ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
+        (Selector.Machine.resetUpdates Selector.impl) Terminal.Title.ansi Terminal.Title.update
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
+  -- an update to no rows, all of them clean, begins with `ESC c`
+  Display.not_clean_reset_prefix _ (h.2.2.2.2.2.2.1 [] [] (by simp))
+
+theorem writes_clean_rejects_reset_on_enter :
+    ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
+        (Selector.Machine.resetOnEnter Selector.impl) Terminal.Title.ansi Terminal.Title.update
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
+  Display.not_clean_reset h.2.2.2.2.2.2.2.1
+
+theorem writes_clean_rejects_reset_on_exit :
+    ¬App.WritesClean.of Display.listing App.Serve.json Session.impl
+        (Selector.Machine.resetOnExit Selector.impl) Terminal.Title.ansi Terminal.Title.update
+        Terminal.Render.screenText Terminal.Render.history Terminal.Render.leaveAnsi := fun h =>
+  Display.not_clean_reset h.2.2.2.2.2.2.2.2.1
 
 theorem signals_standard : App.Signals.Standard App.cli Session.process Os.env :=
   App.Signals.standard_holds

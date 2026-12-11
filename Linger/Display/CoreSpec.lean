@@ -797,6 +797,13 @@ listing is clean is shown to reject them. -/
 def Listings.resetting (L : Listings) : Listings :=
   { L with terminalListing := fun _ _ _ => [0x1B, 0x63] }
 
+/-- Wrong listings: `L`, but a notification that writes its notice as it came, with no OSC 9
+around it and nothing taken out of it, so that a notice can reset the terminal. The headline that
+a notification is clean is shown to reject them. -/
+@[expose]
+def Listings.rawNotice (L : Listings) : Listings :=
+  { L with notification := fun _ notice => notice.toList.flatMap String.utf8EncodeChar }
+
 /-- Wrong listings: `L`, but a title that begins with the attention summary. The headline that a
 title keeps its end for the summary is shown to reject them. -/
 @[expose]
