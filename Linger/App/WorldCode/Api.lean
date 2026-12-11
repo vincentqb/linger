@@ -312,19 +312,25 @@ def serveDaemon (id name cwd client : String) (cmd : List String)
   Daemon.serve Session.impl id name cwd cmd (← Resume.saver Session.impl id) (Resume.dropCkpt id)
       (recoverFor { name, id }) (recordFile id) client (handed := handed)
 
-/-- The daemon `start` began for the client `client`, with the environment its command handed it,
-`handed`, if any. It reports what it did once, and a failure before that is reported too: as
-`running` when a live session took the name first, else as linger's own failure. -/
-def serveStart (report id name cwd client : String) (argv : List String)
-    (handed : Option (List (String × String))) : IO Unit := do
+/-- Serve the request at `report` for the session with ID `id`: `serve` is given the daemon's side
+of it (`daemonRequest`), which reports what the daemon did once. A report that the program runs
+is told at once; any other, that the daemon starts nothing, once `serve` has returned or thrown,
+the daemon having let go of the name, its socket, its notify socket and its locks, whose files go
+with them, so that a command that follows the answer finds none of them. A failure before a
+report is reported too: as `running` when a live session took the name first, else as linger's
+own failure. -/
+private def serveRequest (report id : String) (serve : Daemon.Request → IO Unit) : IO Unit := do
   let req ← daemonRequest report
   let told ← IO.mkRef false
+  let held ← IO.mkRef (none : Option Linger.Session.Start.Report)
   let tell (r : Linger.Session.Start.Report) : IO Unit := do
     told.set true
-    req.tell r
+    if r matches .started then
+      req.tell r
+    else
+      held.set (some r)
   try
-    Daemon.serve Session.impl id name cwd argv (← Resume.saver Session.impl id) (Resume.dropCkpt id)
-        (recoverFor { name, id }) (recordFile id) client (some { req with tell }) (handed := handed)
+    serve { req with tell }
   catch err =>
     unless ← told.get do
       match ← Client.connect id with
@@ -334,6 +340,18 @@ def serveStart (report id name cwd client : String) (argv : List String)
       | none =>
         tell (.failed (Linger.App.cli.code .failed).toUInt8 err.toString.toUTF8.toList)
     throw err
+  finally
+    if let some r← held.get then
+      req.tell r
+
+/-- The daemon `start` began for the client `client`, with the environment its command handed it,
+`handed`, if any, which reports what it did as `serveRequest` says. -/
+def serveStart (report id name cwd client : String) (argv : List String)
+    (handed : Option (List (String × String))) : IO Unit := do
+  serveRequest report id fun req => do
+      let saver ← Resume.saver Session.impl id
+      Daemon.serve Session.impl id name cwd argv saver (Resume.dropCkpt id)
+          (recoverFor { name, id }) (recordFile id) client (some req) (handed := handed)
 
 /-- How long `start` waits for its daemon's report. -/
 private abbrev startWaitMs : Nat := 30000
@@ -454,8 +472,8 @@ and with this environment, and return once the program runs. A live or saved ses
 one included, that holds the name is refused, saying which, and never resumed (`Start.result`);
 the daemon decides again holding the name. A program that cannot start finds the status a shell
 or `env` reports, 125 for its directory, 127 when not found and 126 when not runnable, and leaves
-no session, checkpoint or record behind. A daemon that does not answer within `startWaitMs`
-starts nothing, and `start` says so, `late`. -/
+no session, checkpoint, record, socket or lock behind once it answers (`serveRequest`). A daemon
+that does not answer within `startWaitMs` starts nothing, and `start` says so, `late`. -/
 private def cmdStart (env : Env) (s : Names.Ref) (argv : List String) : IO Found := do
   let live ←
     match ← Client.connect s.id with
@@ -482,24 +500,10 @@ private def cmdStart (env : Env) (s : Names.Ref) (argv : List String) : IO Found
 fields it saved. -/
 def serveResume (report id name cwd client : String) (handed : Option (List (String × String))) :
     IO Unit := do
-  let req ← daemonRequest report
-  let told ← IO.mkRef false
-  let tell (r : Linger.Session.Start.Report) : IO Unit := do
-    told.set true
-    req.tell r
-  try
-    Daemon.serve Session.impl id name cwd [] (← Resume.saver Session.impl id) (Resume.dropCkpt id)
-        (recoverFor { name, id }) (recordFile id) client (some { req with tell }) (resume := true)
-        (handed := handed)
-  catch err =>
-    unless ← told.get do
-      match ← Client.connect id with
-      | some fd =>
-        close fd
-        tell .running
-      | none =>
-        tell (.failed (Linger.App.cli.code .failed).toUInt8 err.toString.toUTF8.toList)
-    throw err
+  serveRequest report id fun req => do
+      let saver ← Resume.saver Session.impl id
+      Daemon.serve Session.impl id name cwd [] saver (Resume.dropCkpt id) (recoverFor { name, id })
+          (recordFile id) client (some req) (resume := true) (handed := handed)
 
 /-- The daemon that takes over the session the image this one replaced handed over at `path`, as
 `__upgraded` runs it, its program the process `pid`. -/

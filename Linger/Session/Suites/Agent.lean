@@ -252,6 +252,19 @@ private def startIn (e : Env) (cwd : String) (extra : Array (String × Option St
 private def listed (e : Env) : IO (List String) := do
   return (listingRecords (← e.out #["ls", "--porcelain"])).filterMap (·.lookup "name")
 
+/-- The files the session with ID `id` has: in the suite's directory and among its persistent
+locks, each `<id>.<suffix>`, its socket, notify socket, locks, checkpoint, record and final screen,
+and in its logs the request files of a start, `<id>.start-<nonce>`, but not its log. -/
+private def filesOf (e : Env) (id : String) : IO (List String) := do
+  let mut found := []
+  for (dir, pre) in
+    [(e.dir, s!"{id}."), (s!"{e.dir}/.locks", s!"{id}."), (s!"{e.dir}/logs", s!"{id}.start-")] do
+    if ← System.FilePath.isDir dir then
+      for entry in ← System.FilePath.readDir dir do
+        if entry.fileName.startsWith pre then
+          found := found ++ [s!"{dir}/{entry.fileName}"]
+  return found
+
 /-- `start` runs an exact argv in a new session, in the caller's directory and environment,
 refuses a name a live or saved session holds, and leaves nothing behind when the program cannot
 start: VERA's request N1. -/
@@ -351,20 +364,21 @@ private def startChecks (e : Env) : IO Unit := do
             records.any fun r =>
               r.lookup "name" == some name && r.lookup "state" == some "resumable"
   let before ← listed e
+  -- each start answers once nothing of its session is left, so the files are looked at at once
   let (missingRc, missingErr) ← startIn e work #[] #["stm", "linger-no-such-program-42"]
+  let missingLeft ← filesOf e "stm"
   let (deniedRc, deniedErr) ← startIn e work #[] #["stn", "/etc/passwd"]
+  let deniedLeft ← filesOf e "stn"
   let after ← listed e
-  let noRecords :=
-    !(← System.FilePath.pathExists s!"{e.dir}/stm.end") &&
-      !(← System.FilePath.pathExists s!"{e.dir}/stn.end")
   expect
       (missingRc == 127 && has missingErr "not found" && deniedRc == 126 &&
         has deniedErr "cannot be run" &&
         settled &&
         before == after &&
-        noRecords)
-      s!"a program that cannot start returns 127 or 126 and leaves nothing behind \
-        ({missingRc}, {deniedRc}, {before}, {after})"
+        missingLeft.isEmpty &&
+        deniedLeft.isEmpty)
+      s!"a program that cannot start returns 127 or 126 and leaves nothing behind once it \
+        answers ({missingRc}, {deniedRc}, {before}, {after}, {missingLeft}, {deniedLeft})"
   -- a directory the daemon cannot enter: the command runs in it, and takes its search
   -- permission away first
   let locked := s!"{e.dir}/start locked"
@@ -374,13 +388,13 @@ private def startChecks (e : Env) : IO Unit := do
     IO.Process.output
         { cmd := "/bin/sh", args := #["-c", "chmod 000 . && exec \"$0\" start stc true", e.bin],
           env := e.procEnv, cwd := some locked }
+  let lockedLeft ← filesOf e "stc"
   discard <| IO.Process.output { cmd := "chmod", args := #["755", locked] }
   expect
       (root ||
-        lockedRun.exitCode == 125 && has lockedRun.stderr "cannot enter" &&
-          !(← System.FilePath.pathExists s!"{e.dir}/stc.end"))
-      s!"start in a directory it cannot enter returns 125 and leaves nothing behind \
-        ({lockedRun.exitCode})"
+        lockedRun.exitCode == 125 && has lockedRun.stderr "cannot enter" && lockedLeft.isEmpty)
+      s!"start in a directory it cannot enter returns 125 and leaves nothing behind once it \
+        answers ({lockedRun.exitCode}, {lockedLeft})"
   e.killAll #["st1"]
   let (runRc, _, runErr) ← e.cli #["run", "st-run", "true"]
   let (shortRc, _, shortErr) ← e.cli #["r", "st-run"]
