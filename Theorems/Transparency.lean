@@ -88,6 +88,11 @@ theorem clients_see_screen_rejects_drop :
         Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start :=
   Session.clients_see_screen_rejects_drop_holds Handoff.load
 
+theorem clients_see_screen_rejects_told :
+    ¬ClientsSeeScreen.of (Session.Machine.tellsAlways Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start :=
+  Session.clients_see_screen_rejects_told_holds Handoff.load
+
 theorem screen_is_output : ScreenIsOutput.of Session.impl Vt.Vt.feed Vt.Vt.resize Mediation.feed :=
   Session.screen_is_output_holds Handoff.load
 
@@ -107,6 +112,14 @@ theorem program_hears_exactly_rejects_raw :
 theorem program_hears_exactly_rejects_unanswered :
     ¬HearsExactly.of (Session.Machine.unanswering Session.impl) Vt.Vt.getModes Mediation.feed :=
   Session.program_hears_exactly_rejects_unanswered_holds Handoff.load
+
+theorem program_hears_exactly_rejects_recorded :
+    ¬HearsExactly.of (Session.Machine.recordsAlways Session.impl) Vt.Vt.getModes Mediation.feed :=
+  Session.program_hears_exactly_rejects_recorded_holds Handoff.load
+
+theorem program_hears_exactly_rejects_told :
+    ¬HearsExactly.of (Session.Machine.tellsAlways Session.impl) Vt.Vt.getModes Mediation.feed :=
+  Session.program_hears_exactly_rejects_told_holds Handoff.load
 
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
     Buf.QueueExact Session.queue reads := Buf.queue_exact_holds reads delivers

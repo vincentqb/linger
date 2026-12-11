@@ -1,7 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
-import Os.WorldSpec
+public import Os.WorldSpec
 import all Linger.Session.CoreCode.Names
 import all Linger.Target.CoreCode.Name
 import all Linger.Target.CoreCode.Remote
@@ -81,14 +81,17 @@ theorem NamesOneToOne.rename_plan (h : NamesOneToOne placed N T)
   cases valid <;> cases oldHeld <;> cases older <;> cases newHeld <;>
     simp [Session.Names.Rename.planOf]
 
-/-- **`one_name`, which `names_one_to_one` replaced**: of any parts that meet it, of two
-placements of a name, once the first places a file the name holds it and the second fails. -/
-theorem NamesOneToOne.one_name (h : NamesOneToOne placed N T) (first second : Session.Names.Op)
+/-- **`one_name`, which `names_one_to_one` replaced**: of any parts that meet it, when the
+operating system never replaces a name, of two placements of a name, once the first places a file
+the name holds it and the second fails. -/
+theorem NamesOneToOne.one_name (h : NamesOneToOne placed N T)
+    (noReplace : Os.Place.NoReplace placed) (first second : Session.Names.Op)
     (names : String → Option Nat) (src src' dst : String) (file : Nat)
     (named : names src = some file) {after : String → Option Nat}
     (placedFirst : (N.call first).run placed names src dst = some after) :
     after dst = some file ∧ (N.call second).run placed after src' dst = none :=
-  h.2.2.2.2.2.2.1 first second names src src' dst file after named placedFirst
+  ⟨Session.Names.Call.run_keeps noReplace (N.call first) named placedFirst,
+    h.2.2.2.2.2.2.1 first second names src src' dst file after named placedFirst⟩
 
 /-- **`names_round_trip`, which `names_one_to_one` replaced**: of any parts that meet it, a name is
 accepted exactly as itself, clean text or a key, a usable name reads back from a command's target
@@ -148,7 +151,7 @@ theorem names_one_to_one_holds
     Session.Names.rename_moves wf found free other, fun _ wf _ _ unnamed fresh unused =>
     Session.Names.claim_fresh wf unnamed fresh unused, Session.Names.nameOf_shown, plan_planOf,
     fun first second _ _ _ _ _ _ named placedFirst =>
-    Session.Names.call_second_fails noReplace first second named placedFirst, fun s name =>
+    (Session.Names.call_second_fails noReplace first second named placedFirst).2, fun s name =>
     ⟨Target.Name.accept_eq_some_iff s name, fun usable =>
       ⟨Target.Remote.targetArgs_separated name [], Session.Names.entryName_entryFile name usable⟩⟩,
     (Target.Name.accept_eq_some_iff _ _).mpr

@@ -121,40 +121,50 @@ theorem mark_injective (a b : Attention) (h : mark a = mark b) : a = b := by
 theorem mark_ne_icon (a : Attention) (s : State) : mark a ≠ icon s := by
   cases a <;> cases s <;> decide
 
-/-- **The legend tells each glyph once**: `linger help` gives an `Attention` block, one line for
-each mark, which begins with it, then a `State` block, one line for each state's glyph. -/
+/-- **The legend tells each glyph once, with what it means**: `linger help` gives an `Attention`
+block, one line for each mark, the mark and what it means, then a `State` block, one line for each
+state, its glyph and what it means. -/
 theorem legend_blocks :
     ∃ marks states,
       legend = "Attention" :: marks ++ "State" :: states ∧
-        (∀ a : Attention,
-          a ≠ .none → (marks.map fun line => line.toList.head?).count (some (mark a)) = 1) ∧
-        (∀ line ∈ marks, ∃ a : Attention, a ≠ .none ∧ line.toList.head? = some (mark a)) ∧
-        (∀ st, (states.map fun line => line.toList.head?).count (some (icon st)) = 1) ∧
-        ∀ line ∈ states, ∃ st, line.toList.head? = some (icon st) := by
+        (∀ a : Attention, a ≠ .none → marks.count (legendLine (mark a) a.meaning) = 1) ∧
+        (∀ line ∈ marks, ∃ a : Attention, a ≠ .none ∧ line = legendLine (mark a) a.meaning) ∧
+        (∀ st, states.count (legendLine (icon st) st.meaning) = 1) ∧
+        ∀ line ∈ states, ∃ st, line = legendLine (icon st) st.meaning := by
   refine
-    ⟨counted.map (fun a => s!"{mark a}  {heard a}"),
-      legendOrder.map fun st => s!"{icon st}  {seen st}", rfl, ?_, ?_, ?_, ?_⟩
+    ⟨counted.map (fun a => legendLine (mark a) a.meaning),
+      legendOrder.map fun st => legendLine (icon st) st.meaning, rfl, ?_, ?_, ?_, ?_⟩
   · intro a ha
-    cases a <;> simp_all [counted, mark]
+    cases a
+    · decide
+    · decide
+    · exact absurd rfl ha
   · intro line h
     simp only [counted, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at h
     rcases h with h | h <;> subst h
-    · exact ⟨.asked, by decide, by simp [mark]⟩
-    · exact ⟨.unread, by decide, by simp [mark]⟩
+    · exact ⟨.asked, by decide, rfl⟩
+    · exact ⟨.unread, by decide, rfl⟩
   · intro st
-    cases st <;> simp [legendOrder, icon]
+    cases st <;> decide
   · intro line h
     simp only [legendOrder, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
       or_false] at h
     rcases h with h | h | h | h | h | h | h | h <;> subst h
-    · exact ⟨.errored, by simp [icon]⟩
-    · exact ⟨.working, by simp [icon]⟩
-    · exact ⟨.paused, by simp [icon]⟩
-    · exact ⟨.idle, by simp [icon]⟩
-    · exact ⟨.exitedOk, by simp [icon]⟩
-    · exact ⟨.exitedBad, by simp [icon]⟩
-    · exact ⟨.resumable, by simp [icon]⟩
-    · exact ⟨.unknown, by simp [icon]⟩
+    · exact ⟨.errored, rfl⟩
+    · exact ⟨.working, rfl⟩
+    · exact ⟨.paused, rfl⟩
+    · exact ⟨.idle, rfl⟩
+    · exact ⟨.exitedOk, rfl⟩
+    · exact ⟨.exitedBad, rfl⟩
+    · exact ⟨.resumable, rfl⟩
+    · exact ⟨.unknown, rfl⟩
+
+/-- **A state a convention gives a glyph has it** (`State.conventional`): `✓` for a program that
+exited 0, `✗` for one that failed, `?` for no answer and `!` for an error. -/
+theorem icon_conventional (x : State) (c : Char) (h : (x, c) ∈ State.conventional) :
+    icon x = c := by
+  simp only [State.conventional, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at h
+  rcases h with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
 /-- Porcelain names carry no separator or newline, so a row stays one
 unambiguous record — the invariant that makes tab-separated output safe
@@ -289,7 +299,7 @@ theorem legendOrder_nodup : legendOrder.Nodup := by decide
 
 /-- Distinct states are described in distinct words, as they are shown with distinct glyphs
 (`icon_injective`). -/
-theorem seen_injective (s t : State) (h : seen s = seen t) : s = t := by
+theorem meaning_injective (s t : State) (h : s.meaning = t.meaning) : s = t := by
   cases s <;> cases t <;>
     first
     | rfl

@@ -1153,20 +1153,17 @@ theorem Wire.Decoder.feed_start_nil :
   simpa [Wire.decode] using Wire.decode_encode_stream [] (by simp)
 
 /-- A framing whose ending takes every read the socket would give answers, of a new framer whose
-socket would give two reads of one `info` request each, both, past the one read the ending takes. -/
+socket would give an empty read and then two reads of one `info` request each, both, past the bound
+of the one read the ending takes. -/
 theorem framing_exact_rejects_greedy_holds : ¬FramingExact (Framing.greedy framer) wire := by
   intro h
-  have hd1 :
-    Wire.Decoder.feed {} (Wire.encode .info) = ({ buf := [], errored := false }, [.info]) := by
-    simpa [Wire.decode] using
-      Wire.decode_encode_stream [.info] (by simp [Wire.fits_wf .info trivial])
   have hd2 :
     Wire.Decoder.feed {} (Wire.encode .info ++ Wire.encode .info) =
       ({ buf := [], errored := false }, [.info, .info]) := by
     simpa [Wire.decode] using
       Wire.decode_encode_stream [.info, .info] (by simp [Wire.fits_wf .info trivial])
-  have := h.2.2.2.2.2.2.1 ({} : Framer) 0 [Wire.encode .info, Wire.encode .info]
-  simp [Framing.greedy, Framer.fences, Framer.take, Framer.pending, hd1, hd2, Event.fenceOf] at this
+  have := h.2.2.2.2.2.2.2.2 0 0 [] [[], Wire.encode .info, Wire.encode .info] trivial (by simp)
+  simp [Framing.greedy, Framing.run, Framer.fences, Framer.take, hd2] at this
 
 /-- A framing whose ending releases as a round does gives, of a framer that holds input and then
 `info`, both, the input the session did not step and the fence behind it. -/
@@ -1176,11 +1173,15 @@ theorem framing_exact_rejects_hasty_holds : ¬FramingExact (Framing.hasty framer
   simp [Framing.hasty, Framer.release, Framer.take, Framer.pending, Wire.Msg.isInput,
     Wire.Decoder.feed_start_nil, Event.fenceOf] at this
 
-/-- A framing whose ending answers no fence answers none of a framer that holds `info`. -/
+/-- A framing whose ending answers no fence drops, of a new framer whose socket would give one
+`info` request, the request its one read took. -/
 theorem framing_exact_rejects_deaf_holds : ¬FramingExact (Framing.deaf framer) wire := by
   intro h
-  have := h.2.2.2.2.2.2.1 ({ held := [.info] } : Framer) 0 []
-  simp [Framing.deaf, Framer.take, Framer.pending, Wire.Decoder.feed_start_nil,
-    Event.fenceOf] at this
+  have hd1 :
+    Wire.Decoder.feed {} (Wire.encode .info) = ({ buf := [], errored := false }, [.info]) := by
+    simpa [Wire.decode] using
+      Wire.decode_encode_stream [.info] (by simp [Wire.fits_wf .info trivial])
+  have := h.2.2.2.2.2.2.2.1 ({} : Framer) 0 [Wire.encode .info]
+  simp [Framing.deaf, Framer.take, Framer.pending, hd1] at this
 
 end Linger.Session

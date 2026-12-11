@@ -16,21 +16,21 @@ namespace Linger.App
 /-- **A session's fields come from their owners** (`fields_from_owners`), given the fields of the
 command line `C`, how a session boots, loads a handoff and steps, the fields it holds of its own,
 those `info` reports and the metadata it holds, what it keeps of what its program owns and what it
-sees of its program, its terminal, scanner and connections, also by id, the terminal's mediation
-and window title, what the operating system reports of a terminal's foreground
-and echo, with what the process sees and what the program set, and what a notification socket reads
-of the datagrams sent to it: the table lists each key once and every key a human row reads, marks a
-field human exactly when a human row prints it, and gives each field the user owns the one command
-of its operation, which writes no other field; a boot holds the start's own fields, filtered and
-capped, and the record of every state a boot's trace reaches begins with its metadata, past which
-its entries under the record's own keys are the session's own fields. At every state a daemon runs,
-the progress the session sees, whether it sees a command run and whether it asks are what its
-program owns; no event changes its own fields; what its program owns changes only by the program's
-own signals: output, as the terminal's mediation hears it after the screen and scanner the state
-holds, the daemon's reading of the world, a notification, or a message that is a look, which clears
-what was told, as a look from a connection not yet attached does; it sees unseen lines once output
-adds lines to its history while nobody is attached, those looks clear them, and no other event
-raises them; and the record of a reading of the world holds the foreground and the echo the
+sees of its program, its terminal, scanner and connections, also by id, the terminal's mediation and
+window title, what the operating system reports of a terminal's foreground and echo, with what the
+process sees and what the program set, and what a notification socket reads of the datagrams sent to
+it: the table lists each key once and every key a human row reads, marks a field human exactly when
+a human row prints it, and gives each field the user owns to the one command of the operation that
+writes it (`Commands.Op.writes`), which writes no other field; a boot holds the start's own fields,
+filtered and capped, and the record of every state a boot's trace reaches begins with its metadata,
+past which its entries under the record's own keys are the session's own fields. At every state a
+daemon runs, the progress the session sees, whether it sees a command run and whether it asks are
+what its program owns; no event changes its own fields; what its program owns changes only by the
+program's own signals: output, as the terminal's mediation hears it after the screen and scanner the
+state holds, the daemon's reading of the world, a notification, or a message that is a look, which
+clears what was told, as a look from a connection not yet attached does; it sees unseen lines once
+output adds lines to its history while nobody is attached, those looks clear them, and no other
+event raises them; and the record of a reading of the world holds the foreground and the echo the
 operating system reported of the terminal, as the process sees them and as the program set it. The
 readiness and status every state a boot's trace reaches holds are those its program sent, read
 whole; and two boots with the same metadata, which names no field of the program's, whose programs
@@ -51,8 +51,7 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
     (∀ key ∈ Display.Listing.sources, key ∈ C.fields.map (·.key)) ∧
     (∀ f ∈ C.fields, (f.kind = .human ↔ f.key ∈ Display.Listing.shown)) ∧
     (∀ f ∈ C.fields,
-      ∀ op,
-        f.owner = .user op → op ∈ Commands.Op.all ∧ ∀ g ∈ C.fields, g.owner = .user op → g = f) ∧
+      ∀ op, f.owner = .user op → f.key ∈ op.writes ∧ ∀ g ∈ C.fields, g.owner = .user op → g = f) ∧
     (∀ (vt : V) (fields metadata : List (String × String)),
       fieldList (boot vt fields metadata) =
         (fields.filter (Session.recordField ·.1)).take Session.maxFields) ∧
@@ -79,8 +78,9 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
           (∀ (master : UInt32) (ob : Session.Observation) (on : Bool),
             ob.echo = reportedEcho master →
               reportedEcho master = some on →
-              setEcho master = some on ∧
-                ("echo", toString on) ∈ infoFields (step s (.observed ob)).1) ∧
+              ∃ set,
+                setEcho master = some set ∧
+                  ("echo", toString set) ∈ infoFields (step s (.observed ob)).1) ∧
           ∀ ev,
             fieldList (step s ev).1 = fieldList s ∧
               (∀ chunk,

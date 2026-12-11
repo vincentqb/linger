@@ -53,7 +53,7 @@ theorem fields_from_owners_holds {reportedFg seenFg : UInt32 → Option Foregrou
   · rw [found] at read
     exact ⟨fg, foreground master fg found, infoFields_foreground s ob read⟩
   · rw [found] at read
-    exact ⟨echo master on found, infoFields_echo s ob read⟩
+    exact ⟨on, echo master on found, infoFields_echo s ob read⟩
   · exact
       ⟨fun chunk hev => by
         subst hev
@@ -215,7 +215,8 @@ theorem info_echo
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (master : UInt32) (ob : Observation) (read : ob.echo = reportedEcho master) {on : Bool}
     (found : reportedEcho master = some on) :
-    setEcho master = some on ∧ ("echo", toString on) ∈ infoFields (step s (.observed ob)).1 :=
+    ∃ set,
+      setEcho master = some set ∧ ("echo", toString set) ∈ infoFields (step s (.observed ob)).1 :=
   (h.2.2.2.2.2.2.1 o pre s reached).2.2.2.2.1 master ob on read found
 
 /-- **`unseen_lines`, which `fields_from_owners` replaced, at every state the machine reaches**:

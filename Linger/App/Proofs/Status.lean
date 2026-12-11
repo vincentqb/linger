@@ -26,9 +26,9 @@ theorem status_declared_holds : StatusDeclared status listing := by
     listing_rowStatus]
   refine
     ⟨Status.classify_iff, fun a b => ⟨Status.mark_injective a b, congrArg Status.mark⟩, fun x y =>
-      ⟨Status.icon_injective x y, congrArg Status.icon⟩, Status.mark_ne_icon, rfl,
-      Status.ofName_name, Status.ofAttentionName_attentionName, Status.legend_blocks,
-      Status.summary_exact, fun status st => ⟨?_, ?_, fun h => ?_⟩,
+      ⟨Status.icon_injective x y, congrArg Status.icon⟩, Status.icon_conventional,
+      Status.mark_ne_icon, rfl, Status.ofName_name, Status.ofAttentionName_attentionName,
+      Status.legend_blocks, Status.summary_exact, fun status st => ⟨?_, ?_, fun h => ?_⟩,
       (Status.classify_iff _ _).mpr ⟨⟨rfl, rfl⟩, rfl⟩⟩
   · rw [Listing.rowStatus_ended]
     split <;> simp_all [Status.Is, Status.Attention.Is, Status.State.Is]
@@ -90,23 +90,26 @@ theorem state_independent (d : StatusDeclared S L) (o o' : Status.Obs) (known : 
   cases x <;> simp_all [Status.State.Is]
 
 /-- **`icon_glyphs`, which `status_declared` replaced**: each attention has its own mark and each
-state its own icon, no mark is an icon, no attention marks a blank, and the legend gives each
-glyph one line, which begins with it, under its column's heading. -/
+state its own icon, the conventional one where a convention gives it, no mark is an icon, no
+attention marks a blank, and the legend gives each glyph one line, the glyph and what it means,
+under its column's heading. -/
 theorem icon_glyphs (d : StatusDeclared S L) :
     (∀ a b, S.mark a = S.mark b → a = b) ∧
       (∀ a b, S.icon a = S.icon b → a = b) ∧
+      (∀ x c, (x, c) ∈ Status.State.conventional → S.icon x = c) ∧
       (∀ a s, S.mark a ≠ S.icon s) ∧
       S.mark .none = ' ' ∧
       ∃ marks states,
         S.legend = "Attention" :: marks ++ "State" :: states ∧
           (∀ a : Status.Attention,
-            a ≠ .none → (marks.map fun line => line.toList.head?).count (some (S.mark a)) = 1) ∧
+            a ≠ .none → marks.count (Status.legendLine (S.mark a) a.meaning) = 1) ∧
           (∀ line ∈ marks,
-            ∃ a : Status.Attention, a ≠ .none ∧ line.toList.head? = some (S.mark a)) ∧
-          (∀ s, (states.map fun line => line.toList.head?).count (some (S.icon s)) = 1) ∧
-          ∀ line ∈ states, ∃ s, line.toList.head? = some (S.icon s) := by
-  obtain ⟨-, markOne, iconOne, apart, blank, -, -, legendOk, -⟩ := d
-  exact ⟨fun a b => (markOne a b).mp, fun a b => (iconOne a b).mp, apart, blank, legendOk⟩
+            ∃ a : Status.Attention, a ≠ .none ∧ line = Status.legendLine (S.mark a) a.meaning) ∧
+          (∀ s, states.count (Status.legendLine (S.icon s) s.meaning) = 1) ∧
+          ∀ line ∈ states, ∃ s, line = Status.legendLine (S.icon s) s.meaning := by
+  obtain ⟨-, markOne, iconOne, conventional, apart, blank, -, -, legendOk, -⟩ := d
+  exact
+    ⟨fun a b => (markOne a b).mp, fun a b => (iconOne a b).mp, conventional, apart, blank, legendOk⟩
 
 /-- **A host that does not answer reads `?` with no attention**, of any status that declares what
 it shows. -/

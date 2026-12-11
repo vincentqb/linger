@@ -90,6 +90,15 @@ def Op.all : List Op :=
   [.attach, .list, .start, .resume, .send, .detach, .kill, .rename, .capture, .resize, .wait,
     .upgrade, .serve, .serveTable]
 
+/-- The keys of a session's record an operation's command writes, of a session that exists: a
+rename gives the session its new name, and no other command writes a field of its record, though
+what one does may change what linger or the program reports there, as a detach changes who
+watches the session. -/
+@[expose]
+def Op.writes : Op → List String
+  | .rename => ["name"]
+  | _ => []
+
 /-- One row of the command table: the one command of an operation. -/
 structure Command where
   /-- The word that names the command, its only spelling. -/
@@ -156,16 +165,6 @@ structure Field where
 @[expose]
 def owns (table : List Field) (owner : Owner) (key : String) : Bool :=
   table.any fun f => f.key == key && f.owner == owner
-
-/-- A wrong table: today's before names said what a session is, the name and the description
-both the user's, and both what the user calls the session. The headline that each owner's fields
-have one role each is shown to reject it. -/
-@[expose]
-def namedTwice : List Field :=
-  [{ key := "name", kind := .human, owner := .user .rename,
-     role := "what the user calls the session" },
-    { key := "description", kind := .human, owner := .user .rename,
-      role := "what the user calls the session" }]
 
 end Linger.App.Fields
 
@@ -756,10 +755,30 @@ def Client.waitFails {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with wait := fun _ _ _ _ => .answer .unknown }
 
 /-- A wrong client: one that looks at a held name only for `drainMs`, an ending daemon's drain,
-and not for its program's stop too. -/
+and not for its program's stop too, and declares that patience: its `wait` gives up on a name
+held `drainMs` from the look that first found it so, its `kill` on a daemon that still answers as
+itself, or a process it cannot tell from it, `drainMs` after the daemon took its request, and both
+otherwise decide as `K`'s do, so that it is consistent with itself. -/
 @[expose]
 def Client.drainOnly {V : Type} (K : Client.Policy V) (drainMs : Nat) : Client.Policy V :=
-  { K with heldNameMs := drainMs }
+  { K with
+    heldNameMs := drainMs
+    wait := fun deadline heldSince now heard =>
+      match heard, heldSince with
+      | .held, some since =>
+        if since + drainMs ≤ now then .answer .unknown else K.wait deadline heldSince now .held
+      | heard, _ => K.wait deadline heldSince now heard
+    kill := fun taken now heard =>
+      match heard with
+      | .asked => if taken + drainMs ≤ now then .answer .refused else K.kill taken now .asked
+      | .held => if taken + drainMs ≤ now then .answer .unknown else K.kill taken now .held
+      | heard => K.kill taken now heard }
+
+/-- A wrong client: `K`, declaring a patience, `patienceMs`, that its `wait` and its `kill` do not
+read. -/
+@[expose]
+def Client.unreadPatience {V : Type} (K : Client.Policy V) (patienceMs : Nat) : Client.Policy V :=
+  { K with heldNameMs := patienceMs }
 
 /-- A wrong client: one whose `kill` follows the rule before linger's (`Kill.byLock`), with its own
 patience. -/

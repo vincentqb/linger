@@ -141,6 +141,38 @@ attention and its state each do. -/
 @[expose]
 def Is (s : Status) (o : Obs) : Prop := s.attention.Is o ∧ s.state.Is o
 
+/-- What an attention means, in the words its line in `linger help` gives it after its mark: the
+observation `Attention.Is` states. -/
+@[expose]
+def Attention.meaning : Attention → String
+  | .asked => "a bell or a notification since you looked"
+  | .unread => "new lines since you looked, or an ending nobody saw"
+  | .none => "nothing since you looked"
+
+/-- What a state means, in the words its line in `linger help` gives it after its glyph: the
+observation `State.Is` states. -/
+@[expose]
+def State.meaning : State → String
+  | .errored => "says an error stopped it"
+  | .working => "says it is working"
+  | .paused => "says it is paused"
+  | .idle => "runs and declares nothing"
+  | .exitedOk => "ended with status 0"
+  | .exitedBad => "ended with a failure status or a signal"
+  | .resumable => "not running, saved: attach resumes it"
+  | .unknown => "no answer"
+
+/-- A line of the legend: a glyph, two spaces and what it means. -/
+@[expose]
+def legendLine (glyph : Char) (meaning : String) : String := s!"{glyph}  {meaning}"
+
+/-- The states a convention gives a glyph, each with it: a check mark (`✓`, U+2713) for a program
+that exited 0, a ballot X (`✗`, U+2717) for one that ended any other way, a question mark for no
+answer, and an exclamation mark for a program that says an error stopped it. -/
+@[expose]
+def State.conventional : List (State × Char) :=
+  [(.exitedOk, '✓'), (.exitedBad, '✗'), (.unknown, '?'), (.errored, '!')]
+
 /-- A wrong classifier: the rule before asks, which lumps a bell and a notification in with the
 rest of what a session shows, so a running session that asks shows another status. The headline
 that a bell or a notification since the last look makes a running session ask is shown to reject
@@ -639,6 +671,40 @@ def Statuses.single (S : Statuses) : Statuses := { S with classify := Status.sin
 icon is shown to reject them. -/
 @[expose]
 def Statuses.unknownIcon (S : Statuses) : Statuses := { S with icon := fun _ => '?' }
+
+/-- Wrong statuses: `S`, but each ending shown with the other's icon, a ballot X for a program that
+exited 0 and a check mark for one that failed, under a legend that tells them so, each ending's
+line its new icon with its own words: statuses consistent with themselves. The headline that a
+state a convention gives a glyph has that icon is shown to reject them. -/
+@[expose]
+def Statuses.swappedIcons (S : Statuses) : Statuses :=
+  { S with
+    icon := fun x =>
+      if x = .exitedOk then S.icon .exitedBad
+      else if x = .exitedBad then S.icon .exitedOk else S.icon x
+    legend :=
+      S.legend.map fun l =>
+        if l = Status.legendLine (S.icon .exitedOk) Status.State.exitedOk.meaning then
+          Status.legendLine (S.icon .exitedBad) Status.State.exitedOk.meaning
+        else
+          if l = Status.legendLine (S.icon .exitedBad) Status.State.exitedBad.meaning then
+            Status.legendLine (S.icon .exitedOk) Status.State.exitedBad.meaning
+          else l }
+
+/-- Wrong statuses: `S`, but a legend that tells each ending's icon with the other's words, the
+check mark as a failure and the ballot X as a success. The headline that the legend tells each
+glyph with what it means is shown to reject them. -/
+@[expose]
+def Statuses.swappedWords (S : Statuses) : Statuses :=
+  { S with
+    legend :=
+      S.legend.map fun l =>
+        if l = Status.legendLine (S.icon .exitedOk) Status.State.exitedOk.meaning then
+          Status.legendLine (S.icon .exitedOk) Status.State.exitedBad.meaning
+        else
+          if l = Status.legendLine (S.icon .exitedBad) Status.State.exitedBad.meaning then
+            Status.legendLine (S.icon .exitedBad) Status.State.exitedOk.meaning
+          else l }
 
 /-- Wrong statuses: `S`, but a summary that is the count of the attentions. The headline that the
 summary counts the asks and the unread with their marks is shown to reject them. -/

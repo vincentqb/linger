@@ -152,11 +152,11 @@ theorem names_one_to_one_rejects_replace :
   intro h
   have :=
     ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.1 .create .create
-        (fun p => if p = "s" then some 0 else none) "s" "s" "d" 0
-        (fun p =>
-          if p = "d" then (if "s" = "s" then some 0 else none)
-          else if p = "s" then none else (if p = "s" then some 0 else none))
-        (by simp) rfl).2
+      (fun p => if p = "s" then some 0 else none) "s" "s" "d" 0
+      (fun p =>
+        if p = "d" then (if "s" = "s" then some 0 else none)
+        else if p = "s" then none else (if p = "s" then some 0 else none))
+      (by simp) rfl)
   simp [Names.Directory.replacing, Names.Call.run] at this
 
 theorem names_one_to_one_rejects_keyed :

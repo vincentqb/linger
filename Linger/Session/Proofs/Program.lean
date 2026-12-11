@@ -655,6 +655,41 @@ theorem program_hears_exactly_rejects_raw_holds {W : Type}
   change some [[]] = some [] at k
   exact List.cons_ne_nil _ _ (Option.some.inj k)
 
+/-- A transition that also leaves an end record at every event (`recordsAlways`) asks it, at a
+fresh session's query of the terminal's attributes, ahead of the answer it writes the program. -/
+theorem program_hears_exactly_rejects_recorded_holds {W : Type}
+    (load : List UInt8 → Option (State × W)) :
+    ¬HearsExactly State.boot load (recordsAlways step) State.client? State.peers State.terminal
+        State.scanner Vt.Vt.getModes Mediation.feed := by
+  intro h
+  have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] (.tick 0) 0 [0x1B, 0x5B, 0x63]).2
+  change
+    (Effect.ptyLeads
+          (recordsAlways step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut [0x1B, 0x5B, 0x63])).2 &&
+        (recordsAlways step (State.boot (Vt.Vt.init 2 1) [] [])
+              (.msg 0 (.input [0x1B, 0x5B, 0x63]))).2.all
+          (·.pty?.isSome)) =
+      true at k
+  have leads := ((Bool.and_eq_true _ _).mp k).1
+  revert leads
+  decide +kernel
+
+/-- A transition that also tells connection 0 that the program exited (`tellsAlways`) asks, at an
+input message to a fresh session, an effect that is no write to the program. -/
+theorem program_hears_exactly_rejects_told_holds {W : Type}
+    (load : List UInt8 → Option (State × W)) :
+    ¬HearsExactly State.boot load (tellsAlways step) State.client? State.peers State.terminal
+        State.scanner Vt.Vt.getModes Mediation.feed := by
+  intro h
+  have k := (h (.boot (Vt.Vt.init 2 1) [] []) [] (.tick 0) 0 []).2
+  change
+    (Effect.ptyLeads (tellsAlways step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut [])).2 &&
+        (tellsAlways step (State.boot (Vt.Vt.init 2 1) [] []) (.msg 0 (.input []))).2.all
+          (·.pty?.isSome)) =
+      true at k
+  have only := ((Bool.and_eq_true _ _).mp k).2
+  simp [tellsAlways, Effect.pty?] at only
+
 /-- A transition that drops what it writes the program at output (`unanswering`) leaves a fresh
 session's query of the terminal's attributes unanswered. -/
 theorem program_hears_exactly_rejects_unanswered_holds {W : Type}
@@ -1269,6 +1304,19 @@ theorem clients_see_screen_rejects_blank_holds {W : Type} (load : List UInt8 →
       List.append_nil] at owed
     have repainted := List.mem_iff_append.mpr ⟨_, [], owed⟩
     simp [without, Effect.replays] at repainted
+
+/-- A transition that also tells connection 0 that the program exited (`tellsAlways`) asks, at a
+fresh session's chunk of output, an effect that is neither a write to the program nor an `output`
+frame. -/
+theorem clients_see_screen_rejects_told_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬ClientsSeeScreen State.boot load (tellsAlways step) State.client? State.peers State.terminal
+        State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
+        Replay.start := by
+  intro h
+  have only :=
+    (h (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl (.tick 0) 0 .info
+        [0x41]).2.2.1
+  simp [tellsAlways, Effect.pty?, Effect.isOutput] at only
 
 /-- A transition that drops its rendered frames (`without Effect.rendered`) sends an attached
 connection nothing of a chunk of output that releases a byte. -/

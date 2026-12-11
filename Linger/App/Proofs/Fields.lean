@@ -18,11 +18,11 @@ theorem sources_listed : ∀ key ∈ Linger.Display.Listing.sources, key ∈ tab
 theorem kind_shown : ∀ f ∈ table, (f.kind = .human ↔ f.key ∈ Linger.Display.Listing.shown) := by
   decide
 
-/-- A field the user owns has one command that writes it, which writes no other field. -/
+/-- A field the user owns is one the command of its operation writes, which writes no other
+field. -/
 theorem user_one_writer :
     ∀ f ∈ table,
-      ∀ op,
-        f.owner = .user op → op ∈ Commands.Op.all ∧ ∀ g ∈ table, g.owner = .user op → g = f := by
+      ∀ op, f.owner = .user op → f.key ∈ op.writes ∧ ∀ g ∈ table, g.owner = .user op → g = f := by
   intro f hf op hop
   simp only [table, List.mem_cons, List.not_mem_nil, or_false] at hf
   rcases hf with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |

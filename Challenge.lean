@@ -86,6 +86,12 @@ theorem clients_see_screen_rejects_drop :
         Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
   sorry
 
+@[kills clients_see_screen]
+theorem clients_see_screen_rejects_told :
+    ¬ClientsSeeScreen.of (Session.Machine.tellsAlways Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
+  sorry
+
 theorem screen_is_output :
     ScreenIsOutput.of Session.impl Vt.Vt.feed Vt.Vt.resize Mediation.feed := by sorry
 
@@ -106,6 +112,17 @@ theorem program_hears_exactly_rejects_raw :
 @[kills program_hears_exactly]
 theorem program_hears_exactly_rejects_unanswered :
     ¬HearsExactly.of (Session.Machine.unanswering Session.impl) Vt.Vt.getModes Mediation.feed := by
+  sorry
+
+@[kills program_hears_exactly]
+theorem program_hears_exactly_rejects_recorded :
+    ¬HearsExactly.of (Session.Machine.recordsAlways Session.impl) Vt.Vt.getModes
+        Mediation.feed := by
+  sorry
+
+@[kills program_hears_exactly]
+theorem program_hears_exactly_rejects_told :
+    ¬HearsExactly.of (Session.Machine.tellsAlways Session.impl) Vt.Vt.getModes Mediation.feed := by
   sorry
 
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
@@ -339,6 +356,44 @@ theorem fields_from_owners_rejects_any_output :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners.of App.cli (Session.Machine.anyOutput Session.impl)
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_unlisted :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of (App.Cli.unlisted App.cli) Session.impl Mediation.feed
+                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_detach_owns :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of (App.Cli.detachOwnsClients App.cli) Session.impl
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
+                    received := by
+  sorry
+
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_kept :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of App.cli (Session.Machine.keepsInput Session.impl)
                     Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
                     received := by
   sorry
@@ -1936,6 +1991,23 @@ theorem answers_true_rejects_drain :
   sorry
 
 @[kills answers_true]
+theorem answers_true_rejects_unread_patience :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl
+            (App.Client.unreadPatience App.client Session.process.drainTimeoutMs) Session.process
+            Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_slow_drain :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl App.client
+            (Process.slowDrain Session.process) Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
 theorem answers_true_rejects_lock :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
@@ -2287,6 +2359,14 @@ theorem status_declared_rejects_unknown_rows :
 theorem status_declared_rejects_idle_rows :
     ¬App.StatusDeclared Display.status (Display.Listings.idleRows Display.listing) := by sorry
 
+@[kills status_declared]
+theorem status_declared_rejects_swapped_icons :
+    ¬App.StatusDeclared (Display.Statuses.swappedIcons Display.status) Display.listing := by sorry
+
+@[kills status_declared]
+theorem status_declared_rejects_swapped_words :
+    ¬App.StatusDeclared (Display.Statuses.swappedWords Display.status) Display.listing := by sorry
+
 theorem views_stable :
     App.ViewsStable.of Selector.impl
       (fun v : Vt.Vt =>
@@ -2594,6 +2674,13 @@ theorem listing_exact_rejects_single :
     ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_raw :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        (App.Serve.Json.raw App.Serve.json) ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 theorem chooser_explicit : Selector.Picker.Explicit Selector.impl Display.listing := by sorry

@@ -800,13 +800,45 @@ private theorem answers_true_rejects_drain_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.drainOnly App.client Session.process.drainTimeoutMs) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a wait that fails once a drain has passed, while the ending's signals still wait
+  -- a wait that gives up on a held name once a drain has passed, while the ending's signals may
+  -- still run
   have k := (h some (fun _ => rfl)).2.2.2.1 none (some 0) Session.process.drainTimeoutMs .held
-  exact k.2.2 rfl 0 rfl (by decide) (k.1.mpr (.inr (.inr ⟨rfl, 0, rfl, by simp [App.Client.drainOnly]⟩)))
+  exact k.2.2 rfl 0 rfl (by decide) (by decide)
 
 theorem answers_true_rejects_drain :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.drainOnly App.client Session.process.drainTimeoutMs) Session.process Session.impl afterSave :=
   answers_true_rejects_drain_parts
+
+private theorem answers_true_rejects_unread_patience_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Session.store Import.impl (App.Client.unreadPatience App.client Session.process.drainTimeoutMs) Session.process Session.outcomeFields Session.endingFields afterSave := by
+  intro h
+  -- a declared patience of a drain, while the wait looks on at a held name until its own passed
+  have k := (h some (fun _ => rfl)).2.2.2.1 none (some 0) Session.process.drainTimeoutMs .held
+  exact
+    absurd (k.1.mpr (.inr (.inr ⟨rfl, 0, rfl, by simp [App.Client.unreadPatience]⟩)))
+      (by decide)
+
+theorem answers_true_rejects_unread_patience :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.unreadPatience App.client Session.process.drainTimeoutMs) Session.process Session.impl afterSave :=
+  answers_true_rejects_unread_patience_parts
+
+private theorem answers_true_rejects_slow_drain_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Session.store Import.impl App.client (Process.slowDrain Session.process) Session.outcomeFields Session.endingFields afterSave := by
+  intro h
+  -- a kill that gives up on a held name once its patience passed, while a longer drain and the
+  -- ending's signals may still run
+  have k := (h some (fun _ => rfl)).2.2.2.2.1 0 App.client.heldNameMs .held
+  have still := k.2.2.2.2 (by decide)
+  revert still
+  decide
+
+theorem answers_true_rejects_slow_drain :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl App.client (Process.slowDrain Session.process) Session.impl afterSave :=
+  answers_true_rejects_slow_drain_parts
 
 private theorem answers_true_rejects_lock_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),

@@ -1134,7 +1134,8 @@ def Json.strict (J : Json) : Json :=
     readLine := fun bytes => ExactJSON.Value.readCanonical Linger.Display.Listing.depth bytes }
 
 /-- A wrong JSON: one whose records hold a listing's rows as they are, each key and value as the
-row holds it rather than as a listing shows it. -/
+row holds it rather than as a listing shows it. The headlines that linger writes clean text and
+that each listing shows exactly its records' fields reject it. -/
 @[expose]
 def Json.raw (J : Json) : Json :=
   { J with records := fun rows => rows.map Linger.Display.Listing.Record.ofRow }
@@ -2080,21 +2081,18 @@ def Near.took (near : Near) (n : Id) : Near :=
   if near.fenced = [] then { near with fenced := [n] }
   else { near with waiting := near.waiting ++ [n] }
 
-/-- **What a control of a writable attach or table of this host's session does**, of the connection
-whose states read as `watching` and whose results are `result`, for the request `n` of the attach
-or the table `key`, the watch `w`, the controls `near` its daemon has yet to confirm, the control's
-messages and the step that took it, `after`: one of no message is answered `done` at once; any
-other, while fewer than `awaitCap` controls await, goes on its connection, followed by an `info`
-when none is in flight (`Near.fence`), and awaits its daemon's answer (`Near.took`, `Link.heard`),
-so that `done` means its daemon stepped it, keys past what its program's terminal holds stepped
-by dropping them (`queue_exact`); at the cap it is refused (`nearFull`), handing its connection
-nothing. -/
+/-- **What a control of a writable attach or table of this host's session does once it carries a
+message**, of the connection whose states read as `watching`, for the request `n` of the attach or
+the table `key`, the watch `w`, the controls `near` its daemon has yet to confirm, the control's
+messages and the step that took it, `after`: one of a message, while fewer than `awaitCap` controls
+await, goes on its connection, followed by an `info` when none is in flight (`Near.fence`), and
+awaits its daemon's answer (`Near.took`, `Link.heard`), so that `done` means its daemon stepped it,
+keys past what its program's terminal holds stepped by dropping them (`queue_exact`); at the cap it
+is refused (`nearFull`), handing its connection nothing. -/
 @[expose]
-def Fenced {σ D : Type} (watching : σ → Id → Option (Watch D)) (result : Api.Found → Shows → Value)
-    (key n : Id) (w : Watch D) (near : Near) (messages : List Session.Wire.Msg)
-    (after : σ × List Effect) : Prop :=
-  (messages = [] → after.2 = [.respond (ExactJSON.RPC.response n (.ok (result .done {})))]) ∧
-    (messages ≠ [] →
+def Fenced.Sent {σ D : Type} (watching : σ → Id → Option (Watch D)) (key n : Id) (w : Watch D)
+    (near : Near) (messages : List Session.Wire.Msg) (after : σ × List Effect) : Prop :=
+  (messages ≠ [] →
       (near.fenced ++ near.waiting).length < awaitCap →
       after.2 = [.relay key (some n) (messages ++ near.fence)] ∧
         watching after.1 key = some (w.withLink (.near (near.took n)))) ∧
@@ -2102,19 +2100,29 @@ def Fenced {σ D : Type} (watching : σ → Id → Option (Watch D)) (result : A
       awaitCap ≤ (near.fenced ++ near.waiting).length →
       after.2 = [.respond (ExactJSON.RPC.response n (.error nearFull))])
 
-/-- **What a control of a writable attach or table over a host's bridge does**, of the connection
+/-- **What a control of a writable attach or table of this host's session does**, of the connection
 whose states read as `watching` and whose results are `result`, for the request `n` of the attach
-or the table `key`, the watch `w` with the bridge `far`, the control's messages and the step that
-took it, `after`: one of no message is answered `done` at once, as a local one is; any other, when
-the requests the bridge awaits and its own number at most `awaitCap`, is forwarded, written on the
-bridge as requests, and awaits the host's answer to each, last, so that the host, whose cap is as
-many, answers each in turn; past that it is refused (`farFull`), handing its connection nothing. -/
+or the table `key`, the watch `w`, the controls `near` its daemon has yet to confirm, the control's
+messages and the step that took it, `after`: one of no message is answered `done` at once, and any
+other does as `Fenced.Sent` says. -/
 @[expose]
-def Forwards {σ D : Type} (watching : σ → Id → Option (Watch D))
-    (result : Api.Found → Shows → Value) (key n : Id) (w : Watch D) (far : Far)
-    (messages : List Session.Wire.Msg) (after : σ × List Effect) : Prop :=
+def Fenced {σ D : Type} (watching : σ → Id → Option (Watch D)) (result : Api.Found → Shows → Value)
+    (key n : Id) (w : Watch D) (near : Near) (messages : List Session.Wire.Msg)
+    (after : σ × List Effect) : Prop :=
   (messages = [] → after.2 = [.respond (ExactJSON.RPC.response n (.ok (result .done {})))]) ∧
-    (messages ≠ [] →
+    Fenced.Sent watching key n w near messages after
+
+/-- **What a control of a writable attach or table over a host's bridge does once it carries a
+message**, of the connection whose states read as `watching`, for the request `n` of the attach or
+the table `key`, the watch `w` with the bridge `far`, the control's messages and the step that took
+it, `after`: one of a message, when the requests the bridge awaits and its own number at most
+`awaitCap`, is forwarded, written on the bridge as requests, and awaits the host's answer to each,
+last, so that the host, whose cap is as many, answers each in turn; past that it is refused
+(`farFull`), handing its connection nothing. -/
+@[expose]
+def Forwards.Sent {σ D : Type} (watching : σ → Id → Option (Watch D)) (key n : Id) (w : Watch D)
+    (far : Far) (messages : List Session.Wire.Msg) (after : σ × List Effect) : Prop :=
+  (messages ≠ [] →
       (far.awaiting.map (·.owed)).sum + messages.length ≤ awaitCap →
       after.2 = [.forward key (some n) messages] ∧
         watching after.1 key =
@@ -2127,25 +2135,37 @@ def Forwards {σ D : Type} (watching : σ → Id → Option (Watch D))
       awaitCap < (far.awaiting.map (·.owed)).sum + messages.length →
       after.2 = [.respond (ExactJSON.RPC.response n (.error (farFull far.host)))])
 
+/-- **What a control of a writable attach or table over a host's bridge does**, of the connection
+whose states read as `watching` and whose results are `result`, for the request `n` of the attach
+or the table `key`, the watch `w` with the bridge `far`, the control's messages and the step that
+took it, `after`: one of no message is answered `done` at once, as a local one is, and any other
+does as `Forwards.Sent` says. -/
+@[expose]
+def Forwards {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (result : Api.Found → Shows → Value) (key n : Id) (w : Watch D) (far : Far)
+    (messages : List Session.Wire.Msg) (after : σ × List Effect) : Prop :=
+  (messages = [] → after.2 = [.respond (ExactJSON.RPC.response n (.ok (result .done {})))]) ∧
+    Forwards.Sent watching key n w far messages after
+
 /-- **A control's answer means what happened**, of the connection whose states read as `watching`,
-whose transition is `step` and whose results are `result`, at `s`, for every attach or table
-`key` names and every request `n` alone on its line: `session/input` of base64 that decodes to
-`bytes`, and `session/resize` of a size from 1 to 1000 each way, of an attach or a table that
-converses writable (`Watch.converses`) with this host's session, are handed to the connection it
-converses over, the keys exactly, in input frames, and the size, and answered `done` once its
-daemon confirmed them (`Fenced`); of one with a bridge to a host, they are forwarded, the keys
-exactly, in input frames, or the size, and answered once the host answered every request they
-became (`Forwards`), with their host's answers (`Far.hear`): `done` only when it answered `done` to
-every one, and else the first error it answered; a read-only one refuses them
-(`readOnlyRefused`), and one that does not converse, not answered yet or none, refuses them as
-naming no subscription (`noSuchSubscription`), each handing its connection nothing; a size past 1
-to 1000 is refused as no size `serve` takes (`sizeRange`); once the connection it converses over
-parted, it converses read-only, so nothing is answered `done` that cannot reach its session, and
-every control its link awaits is answered that its daemon did not confirm it or that its host gave
-no answer (`Link.settle`), its link awaiting nothing more; an answer of a host for a watch with no
-bridge writes nothing; and `session/table` or `session/attach` of a target that names a host opens
-a watch of that host's session, and one of a target that names none a watch of a session of this
-host (`targetHost`). -/
+whose transition is `step` and whose results are `result`, at `s`, for every attach or table `key`
+names and every request `n` alone on its line: `session/input` of base64 that decodes to `bytes`,
+and `session/resize` of a size from 1 to 1000 each way, of an attach or a table that converses
+writable (`Watch.converses`) with this host's session, are handed to the connection it converses
+over, the keys exactly, in input frames, and the size, and answered `done` once its daemon confirmed
+them (`Fenced`, of a size, always a message, `Fenced.Sent`); of one with a bridge to a host, they
+are forwarded, the keys exactly, in input frames, or the size, and answered once the host answered
+every request they became (`Forwards`, of a size `Forwards.Sent`), with their host's answers
+(`Far.hear`): `done` only when it answered `done` to every one, and else the first error it
+answered; a read-only one refuses them (`readOnlyRefused`), and one that does not converse, not
+answered yet or none, refuses them as naming no subscription (`noSuchSubscription`), each handing
+its connection nothing; a size past 1 to 1000 is refused as no size `serve` takes (`sizeRange`);
+once the connection it converses over parted, it converses read-only, so nothing is answered `done`
+that cannot reach its session, and every control its link awaits is answered that its daemon did not
+confirm it or that its host gave no answer (`Link.settle`), its link awaiting nothing more; an
+answer of a host for a watch with no bridge writes nothing; and `session/table` or `session/attach`
+of a target that names a host opens a watch of that host's session, and one of a target that names
+none a watch of a session of this host (`targetHost`). -/
 @[expose]
 def ControlsReach {σ D : Type} (watching : σ → Id → Option (Watch D))
     (step : σ → Event → σ × List Effect) (result : Api.Found → Shows → Value) (s : σ) : Prop :=
@@ -2179,13 +2199,13 @@ def ControlsReach {σ D : Type} (watching : σ → Id → Option (Watch D))
             watching s key = some w →
               w.converses = some false →
               w.near? = some near →
-              Fenced watching result key n w near [.resize cols.toUInt32 rows.toUInt32]
+              Fenced.Sent watching key n w near [.resize cols.toUInt32 rows.toUInt32]
                 (step s (sizing n key cols rows))) ∧
           (∀ w far,
             watching s key = some w →
               w.converses = some false →
               w.far? = some far →
-              Forwards watching result key n w far [.resize cols.toUInt32 rows.toUInt32]
+              Forwards.Sent watching key n w far [.resize cols.toUInt32 rows.toUInt32]
                 (step s (sizing n key cols rows))) ∧
           ((watching s key).bind Watch.converses = some true →
             (step s (sizing n key cols rows)).2 =
@@ -3540,11 +3560,11 @@ a free one keeps the table one linger keeps, leads the new name to the session's
 elsewhere, and leaves every other name; a start's claim of an unnamed name for a fresh ID unused in
 the table does too, the name then leading to the ID; a name an ID shows as is its entry's, or the ID
 itself, checked; a rename plans as `Session.Names.Rename.planOf` says; of two placements of a name,
-once the first places a file the name holds it and the second fails; a name is accepted exactly as
-itself, clean text or a key, a usable name reads back from a command's target words and from its
-entry file, and clean text with spaces and symbols is a name; a name checks exactly as itself, when
-it is a key; a list of hosts checks exactly as itself, when no host repeats and each is clean; and a
-target is valid exactly by the one target grammar (`Target.Remote.validOf`). -/
+once the first places a file the second fails; a name is accepted exactly as itself, clean text or a
+key, a usable name reads back from a command's target words and from its entry file, and clean text
+with spaces and symbols is a name; a name checks exactly as itself, when it is a key; a list of
+hosts checks exactly as itself, when no host repeats and each is clean; and a target is valid
+exactly by the one target grammar (`Target.Remote.validOf`). -/
 @[expose, reducible]
 def NamesOneToOne
     (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
@@ -3581,7 +3601,7 @@ def NamesOneToOne
     (∀ first second names src src' dst file after,
       names src = some file →
         (N.call first).run placed names src dst = some after →
-        after dst = some file ∧ (N.call second).run placed after src' dst = none) ∧
+        (N.call second).run placed after src' dst = none) ∧
     (∀ s name,
       (T.accept s = some name ↔ name = s ∧ Target.Name.Accepted s) ∧
         (Target.Name.Usable name →
@@ -3660,9 +3680,11 @@ icons of its two columns, the legend, the summary and the words porcelain gives 
 state and reads back, and listings (`Display.Listings`), whose `rowStatus` reads a row's status: a
 status is the classification the legend's predicates state
 (`Display.Status.Is`), so its attention depends only on asks and unseen lines and its state only
-on the lifecycle; each attention has one mark and each state one icon, no mark is an icon, and no
-attention marks a blank; each state's and each attention's word reads back as it; the legend
-gives each glyph one line, which begins with it, under its column's heading; the summary counts
+on the lifecycle; each attention has one mark and each state one icon, the one a convention gives
+it where one does (`Display.Status.State.conventional`: a check mark for a program that exited 0,
+a ballot X for one that failed), no mark is an icon, and no attention marks a blank; each state's
+and each attention's word reads back as it; the legend gives each glyph one line, the glyph and
+what it means (`Display.Status.legendLine`), under its column's heading; the summary counts
 the asks and the unread with their marks; a saved session reads as its ending, and a remote row
 through its peer's words, as saved once the peer says its program ended; and a daemon that does
 not answer, a live socket that sent nothing, reads `?` with no attention. -/
@@ -3672,6 +3694,7 @@ def StatusDeclared (S : Display.Statuses) (L : Display.Listings) : Prop :=
       S.classify o = st ↔ Display.Status.Is st o) ∧
     (∀ a b, S.mark a = S.mark b ↔ a = b) ∧
     (∀ x y, S.icon x = S.icon y ↔ x = y) ∧
+    (∀ x c, (x, c) ∈ Display.Status.State.conventional → S.icon x = c) ∧
     (∀ a x, S.mark a ≠ S.icon x) ∧
     S.mark .none = ' ' ∧
     (∀ x, S.ofName (S.name x) = x) ∧
@@ -3679,11 +3702,12 @@ def StatusDeclared (S : Display.Statuses) (L : Display.Listings) : Prop :=
     (∃ marks states,
       S.legend = "Attention" :: marks ++ "State" :: states ∧
         (∀ a : Display.Status.Attention,
-          a ≠ .none → (marks.map fun line => line.toList.head?).count (some (S.mark a)) = 1) ∧
+          a ≠ .none → marks.count (Display.Status.legendLine (S.mark a) a.meaning) = 1) ∧
         (∀ line ∈ marks,
-          ∃ a : Display.Status.Attention, a ≠ .none ∧ line.toList.head? = some (S.mark a)) ∧
-        (∀ x, (states.map fun line => line.toList.head?).count (some (S.icon x)) = 1) ∧
-        ∀ line ∈ states, ∃ x, line.toList.head? = some (S.icon x)) ∧
+          ∃ a : Display.Status.Attention,
+            a ≠ .none ∧ line = Display.Status.legendLine (S.mark a) a.meaning) ∧
+        (∀ x, states.count (Display.Status.legendLine (S.icon x) x.meaning) = 1) ∧
+        ∀ line ∈ states, ∃ x, line = Display.Status.legendLine (S.icon x) x.meaning) ∧
     (∀ attentions : List Display.Status.Attention,
       S.summary attentions =
         String.intercalate " "
@@ -3748,10 +3772,31 @@ def Cli.hardcoded (C : Cli) (versionNumber : String) : Cli :=
 @[expose]
 def Cli.doneAnyway (C : Cli) : Cli := { C with answer := Serve.doneAnyway }
 
-/-- A wrong command line: one whose record's fields are `Fields.namedTwice`, the name and the
-description both the user's and both what the user calls the session. -/
+/-- A wrong command line: one whose record's description is the user's too, through `rename`, and
+says what the user calls the session, as the name does, so that `rename` writes two fields. -/
 @[expose]
-def Cli.namedTwice (C : Cli) : Cli := { C with fields := Fields.namedTwice }
+def Cli.namedTwice (C : Cli) : Cli :=
+  { C with
+    fields :=
+      C.fields.map fun f =>
+        if f.key = "description" then
+          { f with
+            owner := .user .rename, role := "what the user calls the session" }
+        else f }
+
+/-- A wrong command line: one whose record's fields leave out `status`, what the session is, a
+key a human row reads. -/
+@[expose]
+def Cli.unlisted (C : Cli) : Cli := { C with fields := C.fields.filter (·.key != "status") }
+
+/-- A wrong command line: one whose record gives `clients`, who watches the session, to the user,
+through `detach`, which ends every attachment but writes no field of the record: linger reports
+who watches from what it sees. -/
+@[expose]
+def Cli.detachOwnsClients (C : Cli) : Cli :=
+  { C with
+    fields :=
+      C.fields.map fun f => if f.key = "clients" then { f with owner := .user .detach } else f }
 
 /-- A wrong command line: one whose every answer exits 0. -/
 @[expose]

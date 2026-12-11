@@ -154,33 +154,16 @@ def summary (attentions : List Attention) : String :=
   String.intercalate " "
     ((attentionCounts attentions).map fun (a, count) => (toString count).push (mark a))
 
-/-- What linger heard, in the words `linger help` gives each attention that has a mark. -/
-def heard : Attention → String
-  | .asked => "a bell or a notification since you looked"
-  | .unread => "new lines since you looked, or an ending nobody saw"
-  | .none => "nothing since you looked"
-
-/-- What linger saw, in the words `linger help` gives each state. -/
-def seen : State → String
-  | .errored => "says an error stopped it"
-  | .working => "says it is working"
-  | .paused => "says it is paused"
-  | .idle => "runs and declares nothing"
-  | .exitedOk => "ended with status 0"
-  | .exitedBad => "ended with a failure status or a signal"
-  | .resumable => "not running, saved: attach resumes it"
-  | .unknown => "no answer"
-
 /-- The states in the order `linger help` lists them: a running program's, an ended one's, then
 a session with no program running. -/
 def legendOrder : List State :=
   [.errored, .working, .paused, .idle, .exitedOk, .exitedBad, .resumable, .unknown]
 
 /-- The legend `linger help` prints: an `Attention` block, one line per mark, then a `State`
-block, one line per state, each line its glyph and what linger heard or saw. -/
+block, one line per state, each line its glyph and what it means (`legendLine`). -/
 def legend : List String :=
-  "Attention" :: counted.map (fun a => s!"{mark a}  {heard a}") ++
-    "State" :: legendOrder.map fun st => s!"{icon st}  {seen st}"
+  "Attention" :: counted.map (fun a => legendLine (mark a) a.meaning) ++
+    "State" :: legendOrder.map fun st => legendLine (icon st) st.meaning
 
 end Linger.Display.Status
 

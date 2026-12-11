@@ -472,6 +472,19 @@ theorem rename_plan_eq (valid oldHeld older newHeld : Bool) :
 replaces. -/
 theorem call_safe (op : Op) : call op = .link ∨ call op = .renameNew := by cases op <;> simp [call]
 
+/-- Whatever call places a name, once it places it the name holds the source's file, when the
+operating system never replaces a name. -/
+theorem Call.run_keeps
+    {placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)}
+    (noReplace : Os.Place.NoReplace placed) (c : Call) {names : String → Option Nat}
+    {src dst : String} {file : Nat} (named : names src = some file) {after : String → Option Nat}
+    (placedOnce : c.run placed names src dst = some after) : after dst = some file := by
+  cases c <;> simp only [Call.run] at placedOnce
+  · rw [((noReplace false names src dst).2 after placedOnce).2.1, named]
+  · rw [((noReplace true names src dst).2 after placedOnce).2.1, named]
+  · obtain rfl := Option.some.inj placedOnce
+    simp [named]
+
 /-- Of two placements onto one name, whichever comes first, the second fails and the name keeps
 the first one's file, when the operating system never replaces a name. -/
 theorem call_second_fails
@@ -481,11 +494,7 @@ theorem call_second_fails
     {after : String → Option Nat}
     (placedFirst : (call first).run placed names src dst = some after) :
     after dst = some file ∧ (call second).run placed after src' dst = none := by
-  have keeps : after dst = some file := by
-    rcases call_safe first with h | h <;> rw [h] at placedFirst <;>
-      simp only [Call.run] at placedFirst
-    · rw [((noReplace false names src dst).2 after placedFirst).2.1, named]
-    · rw [((noReplace true names src dst).2 after placedFirst).2.1, named]
+  have keeps : after dst = some file := Call.run_keeps noReplace (call first) named placedFirst
   refine ⟨keeps, ?_⟩
   have taken : (after dst).isSome = true := by
     rw [keeps]; rfl

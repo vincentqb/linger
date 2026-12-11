@@ -1699,29 +1699,30 @@ theorem controls_reach_spec (s : State) (version : String) (ready : s.phase = .r
         (by rw [keyFrames_decoded decoded, converse_unconversed s _ key _ unconversed])]
     rfl
   · exact
-      fence_fences s n key w near _ _ held
-        (fun s' effects answer fenced =>
-          step_sizing s version ready n key cols rows s' effects answer
+      (fence_fences s n key w near _ _ held
+          (fun s' effects answer fenced =>
+            step_sizing s version ready n key cols rows s' effects answer
+              (by
+                rw [sizeFrames_sizable sizable,
+                  converse_local s _ key _ w near held writable local_]
+                exact fenced))
+          fun s' effects fenced =>
+          step_sizing_streams s version ready n key cols rows s' effects
             (by
               rw [sizeFrames_sizable sizable, converse_local s _ key _ w near held writable local_]
-              exact fenced))
-        fun s' effects fenced =>
-        step_sizing_streams s version ready n key cols rows s' effects
-          (by
-            rw [sizeFrames_sizable sizable, converse_local s _ key _ w near held writable local_]
-            exact fenced)
+              exact fenced)).2
   · exact
-      forward_forwards s n key w far _ _ held
-        (fun s' effects answer forwarded =>
-          step_sizing s version ready n key cols rows s' effects answer
+      (forward_forwards s n key w far _ _ held
+          (fun s' effects answer forwarded =>
+            step_sizing s version ready n key cols rows s' effects answer
+              (by
+                rw [sizeFrames_sizable sizable, converse_far s _ key _ w far held writable bridged]
+                exact forwarded))
+          fun s' effects forwarded =>
+          step_sizing_streams s version ready n key cols rows s' effects
             (by
               rw [sizeFrames_sizable sizable, converse_far s _ key _ w far held writable bridged]
-              exact forwarded))
-        fun s' effects forwarded =>
-        step_sizing_streams s version ready n key cols rows s' effects
-          (by
-            rw [sizeFrames_sizable sizable, converse_far s _ key _ w far held writable bridged]
-            exact forwarded)
+              exact forwarded)).2
   · rw [step_sizing s version ready n key cols rows s [] (.error readOnlyRefused)
         (by rw [sizeFrames_sizable sizable, converse_readOnly s _ key _ readsOnly])]
     rfl
@@ -1746,7 +1747,7 @@ theorem controls_reach_rejects_unrelayed (s : State) (key : Id) (w : Watch Sessi
           (by
             unfold Sizable; decide)).1
       w {} held writable local_
-  have sent := (fenced.2.1 (List.cons_ne_nil _ _) (by decide)).1
+  have sent := (fenced.1 (List.cons_ne_nil _ _) (by decide)).1
   have handed :
     Effect.relay key (some (.integer 3))
         ([.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32] ++ Near.fence {}) ∈
@@ -1784,7 +1785,7 @@ theorem controls_reach_rejects_hasty (r : Api.Found → Shows → Value) (s : St
           (by
             unfold Sizable; decide)).2.1
       w far held writable bridged
-  have sent := (forwards.2.1 (List.cons_ne_nil _ _) room).1
+  have sent := (forwards.1 (List.cons_ne_nil _ _) room).1
   have within :
     Effect.forward key (some (.integer 3)) [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32] ∈
       (hasty r step s (sizing (.integer 3) key 1 1)).2 := by
@@ -1808,7 +1809,7 @@ theorem controls_reach_rejects_written (r : Api.Found → Shows → Value) (s : 
           (by
             unfold Sizable; decide)).1
       w {} held writable local_
-  have sent := (fenced.2.1 (List.cons_ne_nil _ _) (by decide)).1
+  have sent := (fenced.1 (List.cons_ne_nil _ _) (by decide)).1
   have within :
     Effect.relay key (some (.integer 3))
         ([.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32] ++ Near.fence {}) ∈

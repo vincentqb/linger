@@ -1411,16 +1411,16 @@ def without {S E Plan : Type} (drop : Effect Plan → Bool) (step : S → E → 
 
 /-- A wrong transition: `step`, which also leaves the name an end record saying that its program
 ended in a way linger did not see, at every event, as a daemon that wrote its record whenever it
-looked would. The headline that a session's end record is written exactly when it ends, and says
-how, is shown to reject it. -/
+looked would. The headlines that a session's end record is written exactly when it ends, and says
+how, and that the program hears exactly what it is owed are shown to reject it. -/
 @[expose]
 def recordsAlways {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (s : S) (ev : E) :
     S × List (Effect Plan) := ((step s ev).1, .record (.ended .unknown) :: (step s ev).2)
 
 /-- A wrong transition: `step`, which also tells connection 0 that the program exited with status
-0, at every event, as a daemon that answered a wait before the end would. The headline that a
-client hears how a session ended exactly when its end record is written is shown to reject
-it. -/
+0, at every event, as a daemon that answered a wait before the end would. The headlines that a
+client hears how a session ended exactly when its end record is written, that clients see the
+screen and that the program hears exactly what it is owed are shown to reject it. -/
 @[expose]
 def tellsAlways {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (s : S) (ev : E) :
     S × List (Effect Plan) := ((step s ev).1, (step s ev).2 ++ [.send 0 (.exited 0)])
@@ -1475,8 +1475,8 @@ def outputNotifies {S F : Type} (step : S → Event → S × List F) (s : S) : E
 
 /-- A wrong transition: `step`, after which the bytes an `input` message carries reach the
 terminal as the program's output does, as a checkpoint that appended the last input would keep
-them. The headlines that input is never recorded and that a connection that cannot write leaves
-the screen as it was are shown to reject it. -/
+them. The headlines that input is never recorded, that a connection that cannot write leaves the
+screen as it was and that a session's fields come from their owners are shown to reject it. -/
 @[expose]
 def keepsInput {S F : Type} (step : S → Event → S × List F) (s : S) : Event → S × List F
   | .msg id (.input bytes) =>
@@ -3230,6 +3230,13 @@ its group outlives the session. The headline that a session stops exactly as ask
 @[expose]
 def pidOnly (P : Process) : Process := { P with ending := Stop.pidOnly }
 
+/-- A wrong process: `P`, whose daemon drains its connections five seconds longer as its session
+ends, so that a client's patience for an ending that covered `P`'s drain and its program's stop
+covers them no longer. The headline that what linger says of an ending is what happened rejects
+it. -/
+@[expose]
+def slowDrain (P : Process) : Process := { P with drainTimeoutMs := P.drainTimeoutMs + 5000 }
+
 /-- A wrong process: its daemon's poll wakes every 100 ms, though it holds no deadline. The
 headline about what linger bounds rejects it. -/
 @[expose]
@@ -3426,22 +3433,24 @@ def forgetsProgress {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.forgetsProgress M.step }
 
 /-- A wrong machine: `M`, after which the bytes an `input` message carries reach the terminal as
-the program's output does (`Session.keepsInput`). The headlines that input is never recorded and
-that a connection that cannot write leaves the screen as it was reject it. -/
+the program's output does (`Session.keepsInput`). The headlines that input is never recorded,
+that a connection that cannot write leaves the screen as it was and that a session's fields come
+from their owners reject it. -/
 @[expose]
 def keepsInput {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.keepsInput M.step }
 
 /-- A wrong machine: `M`, which also leaves the name an end record saying that its program ended
-in a way linger did not see, at every event (`Session.recordsAlways`). The headline that an
-ending is told as the protocol says rejects it. -/
+in a way linger did not see, at every event (`Session.recordsAlways`). The headlines that an
+ending is told as the protocol says and that the program hears exactly what it is owed reject
+it. -/
 @[expose]
 def recordsAlways {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.recordsAlways M.step }
 
 /-- A wrong machine: `M`, which also tells connection 0 that the program exited with status 0, at
-every event (`Session.tellsAlways`). The headline that an ending is told as the protocol says
-rejects it. -/
+every event (`Session.tellsAlways`). The headlines that an ending is told as the protocol says,
+that clients see the screen and that the program hears exactly what it is owed reject it. -/
 @[expose]
 def tellsAlways {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.tellsAlways M.step }

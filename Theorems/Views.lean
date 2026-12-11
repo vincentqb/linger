@@ -70,6 +70,7 @@ public import Linger.Target.CoreCode.Remote
 public import Terminal.CoreCode.Render
 import all Linger.Selector.Proofs.Explicit
 import all Linger.App.Proofs.Listing
+import all Terminal.Proofs.Render.Ends
 
 /-! # Part 11 of `Challenge.lean`, views: the proofs of its headline theorems and their kills
 
@@ -119,21 +120,47 @@ theorem status_declared_rejects_count :
     ¬App.StatusDeclared (Display.Statuses.counting Display.status) Display.listing := by
   -- a count of every attention, the blank among them, is no summary of the asks and the unread
   intro h
-  exact absurd (h.2.2.2.2.2.2.2.2.1 []) (by simp [Display.Statuses.counting])
+  exact absurd (h.2.2.2.2.2.2.2.2.2.1 []) (by simp [Display.Statuses.counting])
 
 theorem status_declared_rejects_unknown_rows :
     ¬App.StatusDeclared Display.status (Display.Listings.unknownRows Display.listing) := by
   -- a listing that reads every row unknown reads a saved session's ending as nothing
   intro h
   exact
-    absurd (h.2.2.2.2.2.2.2.2.2.1 0 default).1
+    absurd (h.2.2.2.2.2.2.2.2.2.2.1 0 default).1
       (by simp [Display.Listings.unknownRows, Status.Is, Status.Attention.Is])
 
 theorem status_declared_rejects_idle_rows :
     ¬App.StatusDeclared Display.status (Display.Listings.idleRows Display.listing) := by
   -- a listing that reads every row idle reads a daemon that sent nothing as idle, not `?`
   intro h
-  exact absurd h.2.2.2.2.2.2.2.2.2.2 (by simp [Display.Listings.idleRows])
+  exact absurd h.2.2.2.2.2.2.2.2.2.2.2 (by simp [Display.Listings.idleRows])
+
+theorem status_declared_rejects_swapped_icons :
+    ¬App.StatusDeclared (Display.Statuses.swappedIcons Display.status) Display.listing := by
+  -- a ballot X for a program that exited 0, under a legend that says so
+  intro h
+  exact absurd (h.2.2.2.1 .exitedOk '✓' (by decide)) (by decide)
+
+theorem status_declared_rejects_swapped_words :
+    ¬App.StatusDeclared (Display.Statuses.swappedWords Display.status) Display.listing := by
+  -- a legend that tells the check mark with a failure's words
+  intro h
+  obtain ⟨marks, states, legend, -, -, one, -⟩ := h.2.2.2.2.2.2.2.2.1
+  have mem :
+    Status.legendLine ((Display.Statuses.swappedWords Display.status).icon .exitedOk)
+        Status.State.exitedOk.meaning ∈
+      states :=
+    List.count_pos_iff.mp
+      (by
+        have := one .exitedOk; omega)
+  have told :
+    Status.legendLine ((Display.Statuses.swappedWords Display.status).icon .exitedOk)
+        Status.State.exitedOk.meaning ∈
+      (Display.Statuses.swappedWords Display.status).legend := by
+    rw [legend]
+    exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_cons_of_mem _ mem))
+  exact absurd told (by decide)
 
 theorem views_stable :
     App.ViewsStable.of Selector.impl
@@ -677,6 +704,29 @@ theorem listing_exact_rejects_single :
       · simp_all
       · simp at ho
   · simp at ho
+
+theorem listing_exact_rejects_raw :
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+        (App.Serve.Json.raw App.Serve.json) ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
+  intro h
+  -- serve's record holds the control character a listing shows replaced
+  have unkeyed : "".map Terminal.Render.textChar = "" := String.ext (by simp [String.toList_map])
+  have same := (h.2.2.2.2.2.2.1 [[("", String.singleton '\x01')]]).1
+  simp only [App.Serve.Json.raw, List.map_cons, List.map_nil, unkeyed, List.cons.injEq,
+    and_true] at same
+  have field := congrArg (·[""]?) same
+  rw [Linger.Display.Listing.ofRow_head "" _ (.text (String.singleton '\x01')) []
+      (by simp [Listing.Field.of, Listing.flagKeys, Listing.countKeys]),
+    Linger.Display.Listing.ofRow_head "" _
+      (.text ((String.singleton '\x01').map Terminal.Render.textChar)) []
+      (by simp [Listing.Field.of, Listing.flagKeys, Listing.countKeys])] at field
+  have chars := congrArg String.toList (Listing.Field.text.inj (Option.some.inj field))
+  simp only [String.toList_map, String.toList_singleton, List.map_cons, List.map_nil,
+    List.cons.injEq, and_true] at chars
+  have safe := (Terminal.Render.textChar_safe '\x01').1
+  rw [← chars] at safe
+  exact absurd safe (by decide)
 
 theorem chooser_explicit :
     Selector.Picker.Explicit Selector.impl Display.listing := Selector.Picker.explicit_holds

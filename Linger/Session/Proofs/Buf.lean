@@ -242,13 +242,15 @@ theorem queue_exact_holds (reads : Pty.Mode → ByteArray → ByteArray)
   exact inputLife_exact (run_life ops)
 
 /-- A queue that offers only the part of a frame that fits under the cap (`Queue.keepsPrefix`)
-takes a frame larger than the cap. -/
+accepts a frame larger than the cap and hands the program none of it. -/
 theorem queue_exact_rejects_prefix_holds :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
         Pty.Delivers reads → QueueExact (Queue.keepsPrefix queue) reads := by
   intro h
-  have refuses := (h (fun _ written => written) (fun _ => rfl) 0 [] ⟨#[0x61]⟩).2.1
-  exact absurd (refuses.mpr (by decide +kernel)) (by decide +kernel)
+  have read :=
+    congrArg ByteArray.size
+      (h (fun _ written => written) (fun _ => rfl) 0 [.offer ⟨#[0x61]⟩] ⟨#[]⟩).1
+  exact absurd read (by decide +kernel)
 
 /-- A queue that refuses every frame (`Queue.refusesAll`) refuses one that fits. -/
 theorem queue_exact_rejects_refusing_holds :
