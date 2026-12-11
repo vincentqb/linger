@@ -149,16 +149,16 @@ private def startProbe (e : Env) (name : String) : IO Bool := do
         return has (← e.out #["capture", name]) "TITLE-READY"
   return code == 0 && ready
 
-/-- The CPU milliseconds of process `pid` from `/proc`: its own while `window` runs, and its reaped
-children's since it started, which a window that load lets hold fewer samples cannot shrink;
-`none` where there is no `/proc`. -/
+/-- The CPU milliseconds of process `pid` from `/proc` while `window` runs: its own, and that of
+the children it reaped meanwhile, not of those it reaped before, such as the `stty` runs that put an
+attached client's terminal in raw mode (`Os.Shell.termRaw`); `none` where there is no `/proc`. -/
 def cpuDuring (pid : UInt32) (window : IO Unit) : IO (Option (Nat × Nat)) := do
   let start ← processCpuMs pid
   window
   let finish ← processCpuMs pid
   match start, finish with
-  | some (before, _), some (after, children) =>
-    return some (after - before, children)
+  | some (before, reaped), some (after, children) =>
+    return some (after - before, children - reaped)
   | _, _ =>
     return none
 
@@ -328,8 +328,10 @@ def run (binary : Option String := none) : IO UInt32 :=
         let composed ← awaitOutput c seen (titleIs (expectedTitle false))
         expect (ready && composed && hasText (← seen.get).bytes "TITLE-READY")
             "attach composes the session name and the application's editor title"
-        -- Sampling spawns no process, so the client reaps no children; what its own CPU costs
-        -- grows with the host's load, and `Linger.Session.Suites.Perf` reports it.
+        -- Sampling spawns no process, so the client reaps no child over the window, in which it
+        -- samples about once a second, and its children's CPU there is 0 at any load; the `stty`
+        -- runs that set its terminal end before the window, with what load charges them. What its
+        -- own CPU costs grows with the host's load, and `Linger.Session.Suites.Perf` reports it.
         let cost ← cpuDuring c.pid (receive c seen idleWindowMs)
         expectMeasured cost.isSome (cost.all (·.2 == 0))
             s!"an idle attached client samples its title in its own process over {idleWindowMs} ms (own CPU ms, children's: {cost})"
