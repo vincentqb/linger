@@ -571,9 +571,8 @@ private def runtimeChecks (e : Env) : IO Unit := do
         holds the name only while it reads, past the hang bound, and then reads it \
         ({read.taken} {read.released} {read.outlasted} {readRc}: {readErr.trimAscii})"
   let (otherKillRc, _, _) ← e.cliEnv (splitEnv e 2) #["kill", "work"]
-  -- a negative window: a deletion the refused kill set off would show within it, and load
-  -- can only hide one
-  IO.sleep 250
+  -- the refused kill reaches no daemon of the first runtime directory, whose sockets it does not
+  -- see, and starts none, so what it deletes it deletes before it ends, which it has
   let firstAfter ← workRecord e (splitEnv e 1)
   expect
       (otherKillRc != 0 && firstAfter.find? (·.1 == "pid") == firstPid &&
@@ -643,7 +642,10 @@ private def elsewhereChecks (e : Env) : IO Unit := do
               stdin := .null, stdout := .null, stderr := .null }
     let probed ← awaitProcess probe "the Lean caller's wait to reach its deadline" (ms + hangMs)
     let found := (← (IO.FS.readFile report).toBaseIO).toOption
-    -- a command's wait that gave up on the name has ended by now, and is reaped here
+    -- kept, a claim about time: the command's wait waits past its patience for a held name,
+    -- which only a span longer than that patience shows, the probe's, which began after the
+    -- command's wait and lasted a second past it: one that gave up has ended by now, and is
+    -- reaped here
     let early ← waitProcess waiter 0
     let (killRc, _, _) ← d.cliEnv (splitEnv d 1) #["kill", "far"]
     let code ←

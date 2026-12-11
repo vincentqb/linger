@@ -133,8 +133,13 @@ private def pollChecks (e : Env) : IO Unit := do
         { cmd := (← IO.appPath).toString, args := #["--poll-probe", untimed, ready], stdin := .null,
           stdout := .null, stderr := .null }
   let listening ← await s!"{ready} to exist" (System.FilePath.pathExists ready)
-  -- negative window: a poll that returns with nothing ready would have returned by now; load can
-  -- only make the window miss it
+  -- the window starts once the probe sleeps in its poll, or has ended, where there is `/proc`: a
+  -- loaded host may run the probe's poll as late after its `ready` as it likes
+  let polling ←
+    await "the probe to sleep in its poll" do
+        return (← asleep probe.pid).getD true || (← hasEnded probe.pid)
+  -- kept, a claim about time: a poll with no timeout still waits half a second on, which only
+  -- that span passing shows, and load only lengthens the span
   IO.sleep 500
   -- a probe that already returned is reaped by the look that sees it
   let returned ← probe.tryWait
@@ -151,7 +156,7 @@ private def pollChecks (e : Env) : IO Unit := do
       IO.FS.removeFile path
     catch _ =>
       pure ()
-  expect (listening && returned.isNone && client ≥ 0 && rc == some 0)
+  expect (listening && polling && returned.isNone && client ≥ 0 && rc == some 0)
       s!"a poll with no timeout returns only once a descriptor is ready ({rc}, \
         {if returned.isSome then "before a client connected" else "once one did"})"
 
@@ -228,6 +233,8 @@ def run : IO UInt32 :=
     let beforeWindows ← savedAt
     let (idle, burst, sending) ←
       do
+        -- kept, claims about time: what each window counts is that nothing happens over it, which
+        -- only time passing shows, and an event that ended one would itself wake the daemon
         let measured ← IO.asTask (wakeupsOver idlePid 3000) Task.Priority.dedicated
         let sent ← IO.asTask (wakeupsOver (some sender.pid) 3000) Task.Priority.dedicated
         let burst ← wakeupsOver burstPid 3000

@@ -6,16 +6,16 @@
 # lingertest's shim smoke test, which they never counted. The quiet suite's windows are a
 # daemon's own wakeups, counted once every event before them was handled and every thread
 # sleeps, and a poll with no timeout that must keep waiting, which only time passing can show.
-SUITE_SLEEP_CAP=25
+SUITE_SLEEP_CAP=19
 es_n="$(code_count 'IO[.]sleep([^[:alnum:]_]|$)' 'Verify/*' 'Linger/*/Suites/*' \
   ':!Linger/Os/Suites/Shim.lean')"
 [ "$es_n" -le "$SUITE_SLEEP_CAP" ] \
   || fail "suite fixed sleeps grew to $es_n (cap $SUITE_SLEEP_CAP); wait for the event with await"
 # Fixed drain windows: drain/drainStr with a literal deadline read for that long
 # whatever arrives. Positive waits poll with Client.awaitText/awaitNeedle/awaitFrame, and a read
-# to the end of a client that exits drains under `hangMs`, which returns at its end of file; the
-# window left is a negative assertion.
-SUITE_DRAIN_CAP=1
+# to the end of a client that exits drains under `hangMs`, which returns at its end of file; none
+# is left: a window in which nothing may arrive ends on an event the product emits.
+SUITE_DRAIN_CAP=0
 ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:space:]]+[0-9]' 'Verify/*' \
   'Linger/*/Suites/*' ':!Linger/Os/Suites/Shim.lean')"
 [ "$ed_n" -le "$SUITE_DRAIN_CAP" ] \

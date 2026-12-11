@@ -10,6 +10,7 @@ import Linger.Session.Suites.Delivery
 import Linger.Session.Tests.Reads
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.Session.CoreCode.Checkpoint
+import Linger.Session.CoreCode.Record
 import Linger.Session.CoreCode.Wire
 import Linger.Target.CoreCode.Name
 public import Linger.Session.CoreSpec
@@ -955,6 +956,40 @@ private def occurrences (needle : List UInt8) : List UInt8 → Nat
   | [] => 0
   | hay@(_ :: rest) => (if needle.isPrefixOf hay then 1 else 0) + occurrences needle rest
 
+/-- The window title a terminal shows once it has been written `out`. -/
+private def titleOf (out : ByteArray) : String := ((Vt.Vt.init 80 24).feed out.toList).windowTitle
+
+/-- Three samples more that the client `c` attached in `e` takes, each shown in its title, which
+counts the attention of each local session (`Status.summary`), so that the notifications of each
+are in `out` once the next is: `alert-tick`, which nobody looks at, twice gains lines of history
+and loses them to a look, and the client's title counts it unread, then not, then unread, then
+not, each once a sample has read the change: four samples at least, the fourth showing that the
+third's notifications came. `counted` is the summary of the other sessions' attention, which
+stays as it is meanwhile. -/
+private def threeSamples (e : Env) (c : Client) (out : IO.Ref ByteArray)
+    (counted : List Linger.Display.Status.Attention) : IO Bool := do
+  let unread := Linger.Display.Status.summary (counted ++ [.unread])
+  let read := Linger.Display.Status.summary counted
+  let shows (summary : String) (what : String) : IO Bool :=
+    c.awaitText out (fun o => (titleOf o).endsWith summary) (what := what)
+  let mut all := true
+  for round in [0:2] do
+    let _ ← e.cli #["send", "alert-tick", "seq 1 100\n"]
+    all := all && (← shows unread s!"the title to count alert-tick unread ({round})")
+    let _ ← e.cli #["capture", "alert-tick"]
+    all := all && (← shows read s!"the title to count alert-tick read ({round})")
+  return all
+
+/-- The notification texts of the OSC 9 sequences in `out`, in order, for a failure's message. -/
+private def notified : List UInt8 → List String
+  | [] => []
+  | rest@(_ :: tail) =>
+    let osc9 : List UInt8 := [0x1B, 0x5D, 0x39, 0x3B]
+    if osc9.isPrefixOf rest then
+      let body := (rest.drop osc9.length).takeWhile (fun b => b != 0x07 && b != 0x1B)
+      (String.fromUTF8? (ByteArray.mk body.toArray)).getD "?" :: notified tail
+    else notified tail
+
 /-- A client attached to one session tells its terminal, with one OSC 9 desktop notification,
 `<name>: <its notification's text, or bell>`, when another local session changes into asking: once
 per change into asking, so again only after a look cleared the ask and the session asked anew;
@@ -964,9 +999,16 @@ def alertChecks (e : Env) : IO Unit := do
   let asks := Linger.Display.Status.attentionName .asked
   let _ ← e.typeIn "alert-early" #["printf", "'\\a'"]
   let _ ← e.typeIn "alert-other" #["true"]
+  let _ ← e.typeIn "alert-tick" #["true"]
+  -- a sample reads what each daemon published to its name's end record, so the early ask is one
+  -- the first sample counts once the record says it
   let early ←
-    await "alert-early to be listed as asking"
-        (return (← e.field "alert-early" "attention") == some asks)
+    await "alert-early's end record to say it asked" do
+        match ← (IO.FS.readBinFile s!"{e.dir}/alert-early.end").toBaseIO with
+        | .ok bytes =>
+          return (Linger.Session.Record.published bytes.toList).any (·.asks)
+        | .error _ =>
+          return false
   let c ← e.spawn #["attach", "alert-own"] 80 24
   let out ← IO.mkRef ByteArray.empty
   try
@@ -980,16 +1022,15 @@ def alertChecks (e : Env) : IO Unit := do
     let _ ← e.cli #["send", "alert-other", "printf '\\a'\n"]
     let told := Linger.Display.Alert.notification "alert-other" ""
     let once ← c.awaitText out (hasBytes · told)
-    -- negative window: three more samples, in which a repeat would show; load can only make the
-    -- window miss it
-    c.collect out 3500
+    -- three samples more, in which a repeat would show, however long a loaded host makes them
+    let sampled ← threeSamples e c out [.asked, .asked]
     let first := (← out.get).toList
     let osc9 := [0x1B, 0x5D, 0x39, 0x3B]
     expect
-        (early && attached && titled && rang && once && occurrences osc9 first == 1 &&
+        (early && attached && titled && rang && once && sampled && occurrences osc9 first == 1 &&
           occurrences told first == 1)
         s!"an attached client tells its terminal once that another session asks, and never of its \
-          own or of one that asked before it attached ({occurrences osc9 first} notifications)"
+          own or of one that asked before it attached ({notified first})"
     -- a look clears the ask; asking anew is a new change into asking
     let _ ← e.cli #["capture", "alert-other"]
     let cleared ←
@@ -1003,16 +1044,16 @@ def alertChecks (e : Env) : IO Unit := do
     let _ ← e.cli #["send", "alert-other", "printf '\\033]9;review ready\\033\\\\'\n"]
     let again := Linger.Display.Alert.notification "alert-other" "review ready"
     let anew ← c.awaitText out (hasBytes · again)
-    -- negative window: a repeat of the new ask would show in these samples; load can only make the
-    -- window miss it
-    c.collect out 2500
+    -- three samples more, in which a repeat of the new ask would show
+    let resampledAgain ← threeSamples e c out [.asked, .asked]
     let all := (← out.get).toList
-    expect (cleared && resampled && anew && occurrences osc9 all == 2 && occurrences again all == 1)
-        s!"an ask after a look is told again, with its notification's text \
-          ({occurrences osc9 all} notifications)"
+    expect
+        (cleared && resampled && anew && resampledAgain && occurrences osc9 all == 2 &&
+          occurrences again all == 1)
+        s!"an ask after a look is told again, with its notification's text ({notified all})"
   finally
     c.bye
-  e.killAll #["alert-early", "alert-other", "alert-own"]
+  e.killAll #["alert-early", "alert-other", "alert-own", "alert-tick"]
 
 /-- Every regular file under `dir`, at any depth, whose bytes hold `needle`. A file that goes
 between the walk and the read, as a temporary file a save renames does, holds nothing. -/
@@ -1294,6 +1335,8 @@ private def patienceChecks (e : Env) (cols rows : UInt32) : IO Unit := do
             stderr := .piped })
   let viewer ← e.spawn #["attach", "--read-only", "w10"] cols rows
   let viewing ← e.awaitClients "w10" 1
+  -- kept, a claim about time: the wait is older than its patience for a held name before the kill
+  -- ends the session, which only that span passing makes it, and load only lengthens the span
   IO.sleep (Linger.App.Wait.heldNameMs + 1000).toUInt32
   let stillWaiting := (← longWaiter.tryWait).isNone
   let (longKillRc, _, _) ← e.cli #["kill", "w10"]

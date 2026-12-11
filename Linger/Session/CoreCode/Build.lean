@@ -20,7 +20,7 @@ namespace Linger.Session.Build
 these bytes when the program runs, so the upgrade suite makes a binary of another build by
 rewriting the digits in a copy of this one. -/
 @[noinline]
-def stamp : String := "linger-build:372"
+def stamp : String := "linger-build:373"
 
 /-- The number these ASCII decimal digits spell, most significant first: none for no bytes, or
 for bytes that are not all digits. Read a byte at a time, so the kernel reads a stamp's number as

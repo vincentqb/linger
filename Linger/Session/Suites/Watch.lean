@@ -31,6 +31,18 @@ namespace Linger.Session.Suites.Watch
 open Verify.Harness
 open Linger.Display.Status (Status)
 
+/-- Whether `drawn` is the redraw `first`, then the title a redraw writes after it, if any
+(`Terminal.Title.ansi`: `OSC 2 ;`, a payload with no control character, and `BEL`), and then the
+redraw `second`: two redraws and nothing else before the second. -/
+private def redrawsOnly (first second drawn : List UInt8) : Bool :=
+  let rest := drawn.drop first.length
+  let title := rest.takeWhile (· != 0x07)
+  let titled :=
+    [0x1B, 0x5D, 0x32, 0x3B].isPrefixOf title &&
+      (title.drop 4).all (fun b => b ≥ 0x20 && b != 0x7F) &&
+      second.isPrefixOf (rest.drop (title.length + 1))
+  first.isPrefixOf drawn && (second.isPrefixOf rest || titled)
+
 /-- Saved viewing is a terminal client over one immutable checkpoint, with no
 daemon lifetime. Exercise resize, ownership and chooser behavior independently
 of the live observer checks. -/
@@ -58,27 +70,31 @@ def checkpointChecks (e : Env) : IO Unit := do
     let title := ((Terminal.Vt.Vt.init 40 4).feed output.toList).windowTitle
     expect (has title "saved" && has title "editor" && has title "~")
         "a saved view identifies the session, application and checkpoint in its title"
-    viewer.type "echo unwanted-input\r"
-    -- negative window: what the input made the viewer draw would have come by now; load can only
-    -- make the window miss it
-    let quiet ← drain viewer.fd 400
-    expect
-        (quiet.isEmpty && (← IO.FS.readBinFile path).toList == bytes.toList &&
-          !(← System.FilePath.pathExists s!"{e.dir}/saved.sock"))
-        "saved viewing discards input without changing the checkpoint or starting a daemon"
     for lock in [s!"{e.dir}/saved.lock", s!"{e.dir}/.locks/saved.lock"] do
       let fd ← Os.Shell.flock 0o600 lock
       expect (fd ≥ 0) "saved viewing releases ownership after loading"
       if fd ≥ 0 then
         Os.Shell.close fd.toUInt64.toUInt32
+    viewer.type "echo unwanted-input\r"
+    -- the viewer reads its input before it next looks at its terminal's size, which it redraws
+    -- for, so what the input made it draw comes before the second redraw: the redraw for the
+    -- narrow size reads the input at the latest in the round it draws in, before the wide one
+    let narrowFrame := Terminal.Render.synced (vt.resize 12 2)
+    let wideFrame := Terminal.Render.synced vt
     viewer.resize 12 2
-    let narrow ← IO.mkRef ByteArray.empty
-    expect (← viewer.awaitText narrow (hasBytes · (Terminal.Render.synced (vt.resize 12 2))))
+    let redrawn ← IO.mkRef ByteArray.empty
+    expect (← viewer.awaitText redrawn (hasBytes · narrowFrame))
         "saved viewing redraws at the viewer's terminal size"
     viewer.resize 40 4
-    let wide ← IO.mkRef ByteArray.empty
-    expect (← viewer.awaitText wide (hasBytes · (Terminal.Render.synced vt)))
+    expect (← viewer.awaitText redrawn (hasBytes · wideFrame))
         "expanding a saved view restores the original snapshot after clipping"
+    let drawn := (← redrawn.get).toList
+    expect
+        (redrawsOnly narrowFrame wideFrame drawn &&
+          (← IO.FS.readBinFile path).toList == bytes.toList &&
+          !(← System.FilePath.pathExists s!"{e.dir}/saved.sock"))
+        s!"saved viewing discards input without changing the checkpoint or starting a daemon \
+          ({drawn.length} bytes drawn)"
     viewer.detach
     -- the viewer exits, so this reads to its end of file
     let back ← drain viewer.fd hangMs
@@ -246,28 +262,36 @@ def run : IO UInt32 :=
     -- 3. …and never owns the geometry
     expect ((← e.info "w" "cols") == some "80" && (← e.info "w" "rows") == some "24")
         "a 100x30 watcher does not resize the session (guard A)"
-    -- 4. keystrokes at the watcher never reach the pty. Assert on the EXPANSION,
-    -- not the typed text: if input were forwarded the shell would both echo and
-    -- run it, and the arithmetic result is the discriminating string.
-    obs.type "echo wmark-$((21+21))\r"
-    -- negative window: input forwarded from the watcher would have run by now; load can only
-    -- make the window miss it
-    IO.sleep 1200
-    expect (!has (← e.out #["capture", "w"]) "wmark-42")
-        "the watcher's keyboard does not reach the pty"
-    -- 5. non-vacuity for 4: the watcher really is receiving output
+    -- 4 and 6. resizing a watcher's own terminal moves nothing, and its keystrokes never reach
+    -- the pty. A second watcher at the first one's size resizes its terminal, the only way to
+    -- make guard B's code path execute at all (`lastSize` is seeded with the real size, so
+    -- nothing is sent until the terminal actually changes), then types and leaves. A client reads
+    -- its keyboard only after it has looked at its size, and the daemon steps a connection's
+    -- messages in order, before its end: once the daemon counts the typist gone, it has handled
+    -- whatever the typist sent.
+    let typist ← e.spawn #["attach", "--read-only", "w"] 100 30
+    let _ ← typist.awaitFrame "the typist's attach to w to draw its first frame"
+    let typing ← e.awaitClients "w" 3
+    typist.resize 120 40
+    typist.type "echo wmark-$((21+21))\r"
+    typist.detach
+    let typistRc ← typist.awaitExit "the typist to leave w"
+    typist.bye (sendDetach := false)
+    let left ← e.awaitClients "w" 2
+    expect
+        (typing && typistRc == 0 && left && (← e.info "w" "cols") == some "80" &&
+          (← e.info "w" "rows") == some "24")
+        "resizing the watcher's terminal does not resize the session"
+    -- 5. non-vacuity: the watcher really is receiving output. The shell runs its input in order,
+    -- and the typist's line, had the daemon written it, came before this one. Assert on the
+    -- EXPANSION, not the typed text: if input were forwarded the shell would both echo and run
+    -- it, and the arithmetic result is the discriminating string.
     real.type "echo mirror-$((20+22))\r"
     let mirrored ← IO.mkRef ByteArray.empty
     expect (← obs.awaitText mirrored (hasText · "mirror-42"))
         "the watcher mirrors the session output"
-    -- 6. resizing the watcher's own terminal moves nothing. The only way to make
-    -- guard B's code path execute at all: `lastSize` is seeded with the real size,
-    -- so nothing is sent until the terminal actually changes.
-    obs.resize 120 40
-    -- negative window: a resize forwarded from the watcher would have landed by now
-    IO.sleep 800
-    expect ((← e.info "w" "cols") == some "80")
-        "resizing the watcher's terminal does not resize the session"
+    expect (!has (← e.out #["capture", "--history", "w"]) "wmark-42")
+        "the watcher's keyboard does not reach the pty"
     -- 6b. a watcher may look and leave, nothing more, whatever its size. This one attaches
     -- read-only with a size of its own. On its own connection, what it types never reaches the
     -- program, its requests to end the session or disconnect every client are refused, and the
