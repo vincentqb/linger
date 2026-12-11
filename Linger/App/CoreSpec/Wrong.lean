@@ -987,6 +987,337 @@ def misasked {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (e
       | .relay key (some _) messages => .relay key (some key) messages
       | e => e)
 
+/-! ## Wrong watches
+
+The wrong parts of a watch's looks, flushes, reads and end, and of the sessions table's listings
+and writes. A family of them picks the watches it steps wrong by kind (`Watch.Kind`) and the events
+by occasion (`Watch.Occasion`). -/
+
+/-- A kind of watch, by which a wrong connection picks the watches it steps wrong. -/
+inductive Watch.Kind where
+  /-- Asked for, of a screen or a history, and not answered yet (`Watch.asked`). -/
+  | asked
+  /-- Open on a screen (`Watch.screen`). -/
+  | screen
+  /-- Open on a history (`Watch.history`). -/
+  | history
+  /-- An attach asked for and not answered yet (`Watch.attaching`). -/
+  | attaching
+  /-- An attach open (`Watch.stream`). -/
+  | stream
+  /-- A table asked for and not answered yet (`Watch.tabling`). -/
+  | tabling
+  /-- A table open (`Watch.table`). -/
+  | table
+  deriving DecidableEq
+
+/-- The kind of a watch. -/
+@[expose]
+def Watch.kind {D : Type} : Watch D → Watch.Kind
+  | .asked _ => .asked
+  | .screen .. => .screen
+  | .history _ => .history
+  | .attaching .. => .attaching
+  | .stream .. => .stream
+  | .tabling .. => .tabling
+  | .table .. => .table
+
+/-- An occasion of a watch, by which a wrong connection picks the events it steps wrong. -/
+inductive Watch.Occasion where
+  /-- A look at its session's terminal (`Event.watched`, `Event.tabled`). -/
+  | look
+  /-- The writer's flush of it (`Event.flush`). -/
+  | flush
+  /-- A read of its connection (`Event.read`). -/
+  | read
+  /-- Its end (`Event.unwatched`). -/
+  | ending
+  /-- The parting of its connection (`Event.parted`). -/
+  | parting
+  /-- Its host's answer (`Event.replied`). -/
+  | reply
+  deriving DecidableEq
+
+/-- The occasion of a watch an event is, with the watch's id; none for an event of no watch. -/
+@[expose]
+def Event.occasion? : Event → Option (Watch.Occasion × Id)
+  | .watched id _ _ | .tabled id _ => some (.look, id)
+  | .flush id => some (.flush, id)
+  | .read id _ => some (.read, id)
+  | .unwatched id _ _ => some (.ending, id)
+  | .parted id _ => some (.parting, id)
+  | .replied id _ => some (.reply, id)
+  | _ => none
+
+/-- A wrong part: a connection, of states read as `watching`, that on the occasion `o` of a watch of
+the kind `k` sends what `step` sends but keeps the state it had, and otherwise steps as `step`
+does. -/
+@[expose]
+def keepsOn {σ D : Type} (o : Watch.Occasion) (k : Watch.Kind)
+    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ)
+    (ev : Event) : σ × List Effect :=
+  match ev.occasion? with
+  | some (o', id) =>
+    if o' = o ∧ (watching s id).map Watch.kind = some k then (s, (step s ev).2) else step s ev
+  | none => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, that sends at a look at a watch of the
+kind `k` what a free writer would send of the watch after it, as well as what the look sends, and
+holds the state the look leaves, as if it had sent nothing, and otherwise steps as `step` does. -/
+@[expose]
+def lookSends {σ D : Type} (k : Watch.Kind) (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) : σ × List Effect :=
+  match ev.occasion? with
+  | some (.look, id) =>
+    if (watching s id).map Watch.kind = some k then
+      ((step s ev).1, (step s ev).2 ++ (step (step s ev).1 (.flush id)).2)
+    else step s ev
+  | _ => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, that holds after a look at a watch of
+the kind `k` the state a free writer would leave after it, as if it had sent what it would, while
+sending only what the look sends, and otherwise steps as `step` does. -/
+@[expose]
+def lookFlushes {σ D : Type} (k : Watch.Kind) (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) : σ × List Effect :=
+  match ev.occasion? with
+  | some (.look, id) =>
+    if (watching s id).map Watch.kind = some k then
+      ((step (step s ev).1 (.flush id)).1, (step s ev).2)
+    else step s ev
+  | _ => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, whose results are `result`, that
+answers a history's first look with what the result of a screen's shows of the screen it found,
+and otherwise steps as `step` does. -/
+@[expose]
+def historyShown {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (result : Api.Found → Shows → Value) (step : σ → Event → σ × List Effect) (s : σ) :
+    Event → σ × List Effect
+  | .watched id screen left =>
+    match watching s id with
+    | some (.asked true) =>
+      ((step s (.watched id screen left)).1, [.answer id (result .done screen.shows)])
+    | _ => step s (.watched id screen left)
+  | ev => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, whose results are `result`, that
+answers a screen's first look with a result that shows nothing, as a history's does, and otherwise
+steps as `step` does. -/
+@[expose]
+def screenUnshown {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (result : Api.Found → Shows → Value) (step : σ → Event → σ × List Effect) (s : σ) :
+    Event → σ × List Effect
+  | .watched id screen left =>
+    match watching s id with
+    | some (.asked false) => ((step s (.watched id screen left)).1, [.answer id (result .done {})])
+    | _ => step s (.watched id screen left)
+  | ev => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, whose free writer sends a history
+nothing while no line waits for it, even when it dropped lines since its last update, and otherwise
+steps as `step` does. -/
+@[expose]
+def dropsUnsent {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .flush id =>
+    match watching s id with
+    | some (.history pending) =>
+      if pending.tail.isEmpty then ((step s (.flush id)).1, []) else step s (.flush id)
+    | _ => step s (.flush id)
+  | ev => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, that sends the subscriber of an attach
+that never opened, when it ends, an update of no bytes, as if it were open, rather than answering
+its request, and otherwise steps as `step` does. -/
+@[expose]
+def unopenedUpdate {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .unwatched id found said =>
+    match watching s id with
+    | some (.attaching ..) =>
+      ((step s (.unwatched id found said)).1,
+        [.notify "session/output" (Output.json { data := "", subscription := id })])
+    | _ => step s (.unwatched id found said)
+  | ev => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, whose attaches decode their
+connections as `feed` does, which `failed` says broke, that takes a read of an open attach's
+connection that breaks its framing as a read of no bytes, and otherwise steps as `step` does. -/
+@[expose]
+def framingIgnored {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (feed : D → List UInt8 → D × List Session.Wire.Msg) (failed : D → Bool)
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .read id bytes =>
+    match watching s id with
+    | some (.stream _ dec _ _) =>
+      if failed (feed dec bytes).1 then step s (.read id []) else step s (.read id bytes)
+    | _ => step s (.read id bytes)
+  | ev => step s ev
+
+/-- A wrong part: a step that sends no notification of a read of an attach's or a table's
+connection, a last update among them, and otherwise steps as `step` does. -/
+@[expose]
+def silentReads {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .read id bytes =>
+    ((step s (.read id bytes)).1,
+      (step s (.read id bytes)).2.filter fun
+        | .notify .. => false
+        | _ => true)
+  | ev => step s ev
+
+/-- A wrong part: a step that sends the notifications of a read of an attach's or a table's
+connection, a last update among them, before the answers to the controls the read confirms, and
+otherwise steps as `step` does. -/
+@[expose]
+def notifiesFirst {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .read id bytes =>
+    ((step s (.read id bytes)).1,
+      (step s (.read id bytes)).2.filter
+          (fun
+            | .notify .. => true
+            | _ => false) ++
+        (step s (.read id bytes)).2.filter fun
+          | .notify .. => false
+          | _ => true)
+  | ev => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, that drops a read of an open attach's
+connection while bytes wait for its subscriber, and otherwise steps as `step` does. -/
+@[expose]
+def lossy {σ D : Type} (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect)
+    (s : σ) : Event → σ × List Effect
+  | .read id bytes =>
+    match watching s id with
+    | some (.stream _ _ (_ :: _) _) => (s, [])
+    | _ => step s (.read id bytes)
+  | ev => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, whose free writer sends an open
+attach's subscriber an update of no bytes when none wait, and otherwise steps as `step` does. -/
+@[expose]
+def emptyOutput {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .flush id =>
+    match watching s id with
+    | some (.stream _ _ [] _) =>
+      ((step s (.flush id)).1,
+        [.notify "session/output" (Output.json { data := "", subscription := id })])
+    | _ => step s (.flush id)
+  | ev => step s ev
+
+/-- A wrong part: a step whose free writer sends nothing and keeps every watch as it was, and
+otherwise steps as `step` does. -/
+@[expose]
+def holdsUpdates {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .flush _ => (s, [])
+  | ev => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, whose free writer sends a screen's
+subscriber an update of no change when the latest screen is the one it was told, and otherwise
+steps as `step` does. -/
+@[expose]
+def chattyScreen {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .flush id =>
+    match watching s id with
+    | some (.screen told latest) =>
+      if told = latest then
+        ((step s (.flush id)).1,
+          [.notify "session/screen/changed"
+              (Screen.update id { lines := [], removed := [], cursor := none, title := none })])
+      else step s (.flush id)
+    | _ => step s (.flush id)
+  | ev => step s ev
+
+/-- The line of `sessions/unsubscribe` of the subscription `key`, as the request `key`. -/
+@[expose]
+def unsubscribeLine (key : Id) : Event :=
+  .received (.ok (request key "sessions/unsubscribe" (Subscription.json { subscription := key })))
+
+/-- A wrong part: a connection, of states read as `subscription`, whose free writer, once it told
+the subscriber, closes the subscription, as `sessions/unsubscribe` of it does (`unsubscribeLine`),
+sending what telling sends, and otherwise steps as `step` does. -/
+@[expose]
+def tellsOnce {σ : Type} (subscription : σ → Option Id) (step : σ → Event → σ × List Effect)
+    (s : σ) : Event → σ × List Effect
+  | .writable =>
+    match subscription s with
+    | some key => ((step (step s .writable).1 (unsubscribeLine key)).1, (step s .writable).2)
+    | none => step s .writable
+  | ev => step s ev
+
+/-- A wrong part: a step whose free writer sends the sessions table's subscriber what it would but
+keeps the state it had, as if it had told the subscriber nothing, and otherwise steps as `step`
+does. -/
+@[expose]
+def retells {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .writable => (s, (step s .writable).2)
+  | ev => step s ev
+
+/-- A wrong part: a step whose free writer, once it told the sessions table's subscriber, holds the
+state a listing that found no records leaves, and otherwise steps as `step` does. -/
+@[expose]
+def forgetsLatest {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .writable => ((step (step s .writable).1 (.sampled [])).1, (step s .writable).2)
+  | ev => step s ev
+
+/-- A wrong part: a step that sends the subscriber of the sessions table its records as an update
+when the table opens, as well as telling them, and otherwise steps as `step` does. -/
+@[expose]
+def openingNotifies {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) :
+    Event → σ × List Effect
+  | .opened id records =>
+    ((step s (.opened id records)).1,
+      (step s (.opened id records)).2 ++ [.notify "sessions/changed" (update id records [])])
+  | ev => step s ev
+
+/-- A wrong part: a connection, of states read as `told`, that takes no opening of the sessions
+table once it told its subscriber records, and otherwise steps as `step` does. -/
+@[expose]
+def opensOnce {σ : Type} (told : σ → Option (List Record)) (step : σ → Event → σ × List Effect)
+    (s : σ) : Event → σ × List Effect
+  | .opened id records => if (told s).isSome then (s, []) else step s (.opened id records)
+  | ev => step s ev
+
+/-- A wrong part: a step that holds, once the sessions table opens, the state a listing that found
+no records leaves, and otherwise steps as `step` does. -/
+@[expose]
+def openedEmpty {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .opened id records =>
+    ((step (step s (.opened id records)).1 (.sampled [])).1, (step s (.opened id records)).2)
+  | ev => step s ev
+
+/-- A wrong part: a connection, of states read as `subscription`, that closes the subscription, as
+`sessions/unsubscribe` of it does (`unsubscribeLine`), when a listing finds no records, and
+otherwise steps as `step` does. -/
+@[expose]
+def closesWhenEmpty {σ : Type} (subscription : σ → Option Id) (step : σ → Event → σ × List Effect)
+    (s : σ) : Event → σ × List Effect
+  | .sampled [] =>
+    match subscription s with
+    | some key =>
+      ((step (step s (.sampled [])).1 (unsubscribeLine key)).1, (step s (.sampled [])).2)
+    | none => step s (.sampled [])
+  | ev => step s ev
+
+/-- A wrong part: a step that takes a listing's records as told to the subscriber, holding the state
+a free writer leaves after the listing, while sending what the listing sends, and otherwise steps as
+`step` does. -/
+@[expose]
+def sampledTold {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .sampled records =>
+    ((step (step s (.sampled records)).1 .writable).1, (step s (.sampled records)).2)
+  | ev => step s ev
+
+/-- A wrong part: a step that takes no listing after the sessions table's opening, and otherwise
+steps as `step` does. -/
+@[expose]
+def firstListingOnly {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) :
+    Event → σ × List Effect
+  | .sampled _ => (s, [])
+  | ev => step s ev
+
 /-! ## Wrong connections
 
 Each kill of a headline over `serve`'s connection changes its transition to a wrong part above. -/
@@ -1142,6 +1473,135 @@ def Machine.kept (M : Machine W) (result : Api.Found → Shows → Value) : Mach
 controls (`misasked`). -/
 @[expose]
 def Machine.misasked (M : Machine W) : Machine W := { M with step := Serve.misasked M.step }
+
+/-- A wrong connection: one that keeps its state on the occasion `o` of a watch of the kind `k`
+(`keepsOn`). -/
+@[expose]
+def Machine.keepsOn (o : Watch.Occasion) (k : Watch.Kind) (M : Machine W) : Machine W :=
+  { M with step := Serve.keepsOn o k M.watching M.step }
+
+/-- A wrong connection: one that sends at a look at a watch of the kind `k` what a free writer
+would send after it (`lookSends`). -/
+@[expose]
+def Machine.lookSends (k : Watch.Kind) (M : Machine W) : Machine W :=
+  { M with step := Serve.lookSends k M.watching M.step }
+
+/-- A wrong connection: one that holds after a look at a watch of the kind `k` the state a free
+writer would leave after it (`lookFlushes`). -/
+@[expose]
+def Machine.lookFlushes (k : Watch.Kind) (M : Machine W) : Machine W :=
+  { M with step := Serve.lookFlushes k M.watching M.step }
+
+/-- A wrong connection: one that answers a history's first look with what a screen's shows, its
+results `result` (`historyShown`). -/
+@[expose]
+def Machine.historyShown (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
+  { M with step := Serve.historyShown M.watching result M.step }
+
+/-- A wrong connection: one that answers a screen's first look with a result that shows nothing,
+its results `result` (`screenUnshown`). -/
+@[expose]
+def Machine.screenUnshown (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
+  { M with step := Serve.screenUnshown M.watching result M.step }
+
+/-- A wrong connection: one that sends a history nothing while no line waits for it
+(`dropsUnsent`). -/
+@[expose]
+def Machine.dropsUnsent (M : Machine W) : Machine W :=
+  { M with step := Serve.dropsUnsent M.watching M.step }
+
+/-- A wrong connection: one that sends the subscriber of an attach that never opened an update
+when it ends (`unopenedUpdate`). -/
+@[expose]
+def Machine.unopenedUpdate (M : Machine W) : Machine W :=
+  { M with step := Serve.unopenedUpdate M.watching M.step }
+
+/-- A wrong connection: one that takes a read that breaks an attach's framing as a read of no
+bytes (`framingIgnored`). -/
+@[expose]
+def Machine.framingIgnored (M : Machine W) : Machine W :=
+  { M with step := Serve.framingIgnored M.watching W.feed W.failed M.step }
+
+/-- A wrong connection: one that sends no notification of a read (`silentReads`). -/
+@[expose]
+def Machine.silentReads (M : Machine W) : Machine W := { M with step := Serve.silentReads M.step }
+
+/-- A wrong connection: one that sends a read's notifications before the answers to the controls it
+confirms (`notifiesFirst`). -/
+@[expose]
+def Machine.notifiesFirst (M : Machine W) : Machine W :=
+  { M with step := Serve.notifiesFirst M.step }
+
+/-- A wrong connection: one that drops a read while bytes wait for the attach's subscriber
+(`lossy`). -/
+@[expose]
+def Machine.lossy (M : Machine W) : Machine W := { M with step := Serve.lossy M.watching M.step }
+
+/-- A wrong connection: one that sends an attach's subscriber an update of no bytes
+(`emptyOutput`). -/
+@[expose]
+def Machine.emptyOutput (M : Machine W) : Machine W :=
+  { M with step := Serve.emptyOutput M.watching M.step }
+
+/-- A wrong connection: one whose free writer sends nothing (`holdsUpdates`). -/
+@[expose]
+def Machine.holdsUpdates (M : Machine W) : Machine W :=
+  { M with step := Serve.holdsUpdates M.step }
+
+/-- A wrong connection: one that sends a screen's subscriber an update of no change
+(`chattyScreen`). -/
+@[expose]
+def Machine.chattyScreen (M : Machine W) : Machine W :=
+  { M with step := Serve.chattyScreen M.watching M.step }
+
+/-- A wrong connection: one that closes its subscription once it told its subscriber
+(`tellsOnce`). -/
+@[expose]
+def Machine.tellsOnce (M : Machine W) : Machine W :=
+  { M with step := Serve.tellsOnce M.subscription M.step }
+
+/-- A wrong connection: one that keeps its state as it tells its subscriber (`retells`). -/
+@[expose]
+def Machine.retells (M : Machine W) : Machine W := { M with step := Serve.retells M.step }
+
+/-- A wrong connection: one that forgets the latest records once it told its subscriber
+(`forgetsLatest`). -/
+@[expose]
+def Machine.forgetsLatest (M : Machine W) : Machine W :=
+  { M with step := Serve.forgetsLatest M.step }
+
+/-- A wrong connection: one that sends the records of the sessions table's opening as an update
+(`openingNotifies`). -/
+@[expose]
+def Machine.openingNotifies (M : Machine W) : Machine W :=
+  { M with step := Serve.openingNotifies M.step }
+
+/-- A wrong connection: one that takes no opening once it told its subscriber records
+(`opensOnce`). -/
+@[expose]
+def Machine.opensOnce (M : Machine W) : Machine W :=
+  { M with step := Serve.opensOnce M.told M.step }
+
+/-- A wrong connection: one that forgets the latest records once the sessions table opens
+(`openedEmpty`). -/
+@[expose]
+def Machine.openedEmpty (M : Machine W) : Machine W := { M with step := Serve.openedEmpty M.step }
+
+/-- A wrong connection: one that closes its subscription when a listing finds no records
+(`closesWhenEmpty`). -/
+@[expose]
+def Machine.closesWhenEmpty (M : Machine W) : Machine W :=
+  { M with step := Serve.closesWhenEmpty M.subscription M.step }
+
+/-- A wrong connection: one that takes a listing's records as told (`sampledTold`). -/
+@[expose]
+def Machine.sampledTold (M : Machine W) : Machine W := { M with step := Serve.sampledTold M.step }
+
+/-- A wrong connection: one that takes no listing after the sessions table's opening
+(`firstListingOnly`). -/
+@[expose]
+def Machine.firstListingOnly (M : Machine W) : Machine W :=
+  { M with step := Serve.firstListingOnly M.step }
 
 end
 
