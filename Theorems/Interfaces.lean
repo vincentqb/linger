@@ -12,6 +12,7 @@ public import Linger.Session.CoreSpec
 public import Linger.Session.CoreSpec.Wrong
 public import Linger.Target.CoreCode.Remote
 public import Linger.Target.CoreSpec
+public import Linger.Target.CoreSpec.Wrong
 public import Terminal.CoreCode.Render
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
@@ -136,6 +137,46 @@ theorem cli_one_meaning_rejects_hardcoded :
   -- a line that writes its build by hand names build 241, which this binary is not
   exact App.Commands.hardcoded_ne h.2.2.2.2.2.2.2.2.2
 
+theorem cli_one_meaning_rejects_attach_by_name :
+    ¬App.CliOneMeaning (App.Cli.attachByName App.cli) Terminal.Mediation.versionNumber := by
+  intro h
+  -- a first word no command has would attach the session of that name
+  have := h.2.1 ["x"] ["x"] (.attach false "x" []) (by simp [App.Entry.Route.of]) (by decide)
+  revert this
+  decide
+
+theorem cli_one_meaning_rejects_hidden :
+    ¬App.CliOneMeaning (App.Cli.hidden App.cli) Terminal.Mediation.versionNumber := by
+  intro h
+  -- the table would hold no row of the last command
+  have := h.2.2.2.2.2.2.1
+  revert this
+  decide
+
+theorem cli_one_meaning_rejects_stale_help :
+    ¬App.CliOneMeaning (App.Cli.staleHelp App.cli) Terminal.Mediation.versionNumber := by
+  intro h
+  -- the help would hold a line fewer than the table holds commands
+  have := congrArg List.length h.2.2.2.2.2.2.2.1
+  revert this
+  decide
+
+theorem cli_one_meaning_rejects_argless :
+    ¬App.CliOneMeaning (App.Cli.argless App.cli) Terminal.Mediation.versionNumber := by
+  intro h
+  -- `attach`'s word would name it without the arguments its row gives it
+  have := (h.2.2.2.2.2.2.2.2.1 _ (List.mem_cons_self ..)).1
+  revert this
+  decide
+
+theorem cli_one_meaning_rejects_indented :
+    ¬App.CliOneMeaning (App.Cli.indented App.cli) Terminal.Mediation.versionNumber := by
+  intro h
+  -- a command's help line would begin with two spaces, not its word
+  obtain ⟨rest, line⟩ := (h.2.2.2.2.2.2.2.2.1 _ (List.mem_cons_self ..)).2
+  have := congrArg (fun s => s.toList.head?) line
+  simp [App.Cli.indented, String.toList_append] at this
+
 theorem one_request :
     App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl :=
   App.Serve.one_request_holds
@@ -246,6 +287,145 @@ theorem one_request_rejects_modeless :
         simp only [App.Serve.RemoteClient.modeless, App.Serve.remote_refusing]
         exact (App.Serve.Remote.refusing_iff false messages _).mpr ⟨rfl, stale⟩)
   exact Bool.noConfusion refused.1
+
+/-- A notification, which has no id, is read as its method and params. -/
+private theorem request?_notification (method : String) (ms : Array (String × ExactJSON.Value)) :
+    ExactJSON.RPC.request? (App.Serve.notification method (.table ms)) =
+      some (none, method, .table ms) := by
+  simp [ExactJSON.RPC.request?, App.Serve.notification, List.lookup, ExactJSON.RPC.params?,
+    ExactJSON.RPC.id?]
+
+/-- The state `leanvim`'s `initialize` leaves a fresh connection in. -/
+private theorem step_leanvim :
+    (App.Serve.step App.Serve.State.init
+          (.received
+            (.ok
+              (App.Serve.request (.integer 1) "initialize"
+                ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
+                   protocolVersion := App.Serve.protocolVersion } :
+                    App.Serve.Initialize).json)))).1 =
+      ({ stage := .negotiated App.Serve.protocolVersion, clientName := "leanvim" } :
+        App.Serve.StateRec) := by
+  have clean : App.Serve.cleanName "leanvim" = true :=
+    (App.Serve.cleanName_iff _).mpr App.Serve.clientName_leanvim
+  have spoken : App.Serve.protocolVersion ∈ App.Serve.versions := List.mem_singleton.mpr rfl
+  rw [App.Serve.handshake_line _ _ _ _ _ _ (App.Serve.request?_initialize _ _)
+      (App.Serve.read_initialize _) rfl]
+  simp only [App.Serve.greet, App.Serve.init_phase, clean, spoken, ↓reduceIte]
+  rfl
+
+/-- `reinitialized` steps leanvim's handshake as the step it wraps does. -/
+private theorem reach_reinitialized :
+    App.Serve.reach App.Serve.State.init
+        (App.Serve.reinitialized App.Serve.State.init App.Serve.State.phase App.Serve.step)
+        App.Serve.cleanHandshake =
+      App.Serve.reach App.Serve.State.init App.Serve.step App.Serve.cleanHandshake := by
+  simp only [App.Serve.reach, App.Serve.cleanHandshake, List.foldl_cons, List.foldl_nil,
+    App.Serve.reinitialized, App.Serve.init_phase]
+  rw [step_leanvim]
+  simp only [App.Serve.State.phase, request?_notification]
+
+theorem one_request_rejects_reinitialized :
+    ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.reinitialized App.Serve.impl)
+        App.Serve.remote Target.impl := by
+  intro h
+  -- after leanvim's handshake, a second `initialize` would rename the connection's client
+  have clean : App.Serve.cleanName "other" = true := by decide
+  have spoken : App.Serve.protocolVersion ∈ App.Serve.versions := List.mem_singleton.mpr rfl
+  have k :=
+    (h.2.2.2.1 App.Serve.cleanHandshake
+        (.received
+          (.ok
+            (App.Serve.request (.integer 2) "initialize"
+              ({ capabilities? := none, clientInfo := { name := "other", version? := none },
+                 protocolVersion := App.Serve.protocolVersion } :
+                  App.Serve.Initialize).json)))).2.1
+  simp only [App.Serve.Machine.reinitialized, App.Serve.impl] at k
+  rw [reach_reinitialized, App.Serve.reach_cleanHandshake] at k
+  simp only [App.Serve.reinitialized, App.Serve.State.phase, App.Serve.request?_initialize] at k
+  rw [App.Serve.handshake_line _ _ _ _ _ _ (App.Serve.request?_initialize _ _)
+      (App.Serve.read_initialize _) rfl] at k
+  have fresh : App.Serve.State.init.stage = .fresh := rfl
+  simp [App.Serve.greet, fresh, clean, spoken, App.Serve.State.client, App.Serve.State.phase] at k
+
+theorem one_request_rejects_miscoded :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.miscoded App.Serve.impl App.Serve.json.reader) App.Serve.remote
+        Target.impl := by
+  intro h
+  -- a fresh connection would refuse a client's name that is not clean as an invalid request
+  have dirty : ¬App.Serve.ClientName "\x07" := by
+    simp [App.Serve.ClientName, Display.Printable, App.Serve.clientNameBytes]
+  have k :=
+    (h.2.2.2.1 []
+          (.received
+            (.ok
+              (App.Serve.request (.integer 1) "initialize"
+                ({ capabilities? := none, clientInfo := { name := "\x07", version? := none },
+                   protocolVersion := App.Serve.protocolVersion } :
+                    App.Serve.Initialize).json)))).2.2
+      _ (.integer 1) _ none { name := "\x07", version? := none } App.Serve.protocolVersion
+      App.Serve.init_phase rfl (App.Serve.request?_initialize _ _) (App.Serve.read_initialize _)
+      dirty
+  simp only [App.Serve.Machine.miscoded, App.Serve.impl, App.Serve.reach, List.foldl_nil,
+    App.Serve.miscoded, App.Serve.request?_initialize, App.Serve.json_reader,
+    App.Serve.read_initialize] at k
+  rw [App.Serve.step_unclean _ _ (.integer 1) _ none { name := "\x07", version? := none }
+      App.Serve.protocolVersion App.Serve.init_phase (App.Serve.request?_initialize _ _)
+      (App.Serve.read_initialize _) dirty] at k
+  simp [App.Serve.init_phase, App.Serve.versions, ExactJSON.RPC.response, ExactJSON.RPC.Error.value,
+    App.Serve.refused, ExactJSON.RPC.invalidParams, ExactJSON.RPC.invalidRequest] at k
+
+theorem one_request_rejects_mute :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.mute App.Serve.remote) Target.impl := by
+  intro h
+  -- a host that wrote nothing and exited 2, as a linger without `serve` does, would read as silent
+  have refused := (h.2.2.2.2.1 .serve "x" [] [] 2 .done {} "far").2.2.1
+  have usage : App.Serve.Remote.Usage [] 2 := by
+    simp [App.Serve.Remote.Usage, App.Serve.Remote.Shook, App.Serve.Remote.answerOf]
+  have real : App.Serve.Remote.heard [] 2 = .refused :=
+    (App.Serve.Remote.heard_refused [] 2).mpr usage
+  have := refused.mpr usage
+  simp [App.Serve.RemoteClient.mute, App.Serve.remote_heard, real] at this
+
+theorem one_request_rejects_by_status :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.byStatus App.Serve.remote) Target.impl := by
+  intro h
+  -- a host that found no session would answer as a program that exited 127
+  have := (h.2.2.2.2.1 .serve "x" [] [] 0 .notFound {} "far").2.2.2.1
+  revert this
+  decide
+
+theorem one_request_rejects_unscrubbed :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.unscrubbed App.Serve.remote) Target.impl := by
+  intro h
+  -- a host that says an escape would have it written to the terminal
+  have := (h.2.2.2.2.1 .serve "x" [] [] 0 .done { said? := some ["\x1bx"] } "far").2.2.2.2
+  revert this
+  decide
+
+theorem one_request_rejects_unqualified :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.unqualified App.Serve.remote) Target.impl := by
+  intro h
+  -- a host's record with no name, which no target takes, would be listed
+  have := congrArg List.length (h.2.2.2.2.2.1 "far" [] 0 [∅]).2
+  simp [App.Serve.RemoteClient.unqualified, App.Serve.Record.key, Linger.Display.Listing.Record.key,
+    Linger.Display.Listing.Record.text?] at this
+  have refused : Target.impl.accept "" = none := by decide
+  simp [refused] at this
+
+theorem one_request_rejects_one_word :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.oneWord Target.impl) := by
+  intro h
+  -- a transport that runs its words as given would look for a program named `linger serve`
+  have := h.2.2.2.2.2.2.2 ⟨["ssh", "far"]⟩
+  revert this
+  decide
 
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
@@ -386,6 +566,467 @@ theorem serve_is_jsonrpc_rejects_chatty :
       "sessions/changed" (.table #[]) rfl
   obtain ⟨id, names, -⟩ := this
   simp [App.Serve.member?] at names
+
+theorem serve_is_jsonrpc_rejects_defaulted :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.defaulted App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a reader that fills in `readOnly` for an attach that leaves it out sees what the call lacks
+  have part := h.1.view_part (App.Serve.Method.json (.«session/attach» none "x" none))
+  have seen :
+    (App.Serve.Method.defaulted App.Serve.Method.reader).view
+        (App.Serve.Method.json (.«session/attach» none "x" none)) =
+      App.Serve.Method.json (.«session/attach» none "x" (some false)) := by
+    show
+      (match
+          App.Serve.Method.reader.fromValue?
+            (App.Serve.Method.json (.«session/attach» none "x" none)) with
+        | .ok (.«session/attach» command? name none) =>
+          App.Serve.Method.json (.«session/attach» command? name (some false))
+        | _ =>
+          App.Serve.Method.reader.view (App.Serve.Method.json (.«session/attach» none "x" none))) =
+        _
+    rw [App.Serve.Method.reader_json]
+  change
+    ((App.Serve.Method.defaulted App.Serve.Method.reader).view
+          (App.Serve.Method.json (.«session/attach» none "x" none))).Part
+      _ at part
+  rw [seen] at part
+  simp only [App.Serve.Method.json, App.Serve.Attaching.json, App.Serve.optional] at part
+  cases part with
+  | table members =>
+    cases members with
+    | keep inner _ =>
+      cases inner with
+      | table fields =>
+        have := fields.length_le
+        simp at this
+    | drop rest => cases rest
+
+theorem serve_is_jsonrpc_rejects_blind_to_many :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.blindToMany App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a reader that sees nothing of an object naming two calls loses each call it holds
+  have kept :=
+    h.1.view_max (.«session/kill» "x")
+      (.table
+        #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
+          ("session/screen", App.Serve.Named.json ⟨"y"⟩)])
+      (by
+        show (App.Serve.Method.json _).Part _
+        simp only [App.Serve.Method.json]
+        exact .table (.keep (ExactJSON.Value.Part.refl _) (.drop .nil)))
+  obtain ⟨e, refused⟩ :
+    ∃ e,
+      App.Serve.Method.reader.fromValue?
+          (.table
+            #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
+              ("session/screen", App.Serve.Named.json ⟨"y"⟩)]) =
+        .error e :=
+    ⟨_, rfl⟩
+  have blind :
+    (App.Serve.Method.blindToMany App.Serve.Method.reader).view
+        (.table
+          #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
+            ("session/screen", App.Serve.Named.json ⟨"y"⟩)]) =
+      .table #[] := by
+    show
+      (match
+          App.Serve.Method.reader.fromValue?
+            (.table
+              #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
+                ("session/screen", App.Serve.Named.json ⟨"y"⟩)]),
+          ExactJSON.Value.table
+            #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
+              ("session/screen", App.Serve.Named.json ⟨"y"⟩)] with
+        | .error _, .table members =>
+          if 2 ≤ members.size then (.table #[] : ExactJSON.Value)
+          else
+            App.Serve.Method.reader.view
+              (.table
+                #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
+                  ("session/screen", App.Serve.Named.json ⟨"y"⟩)])
+        | _, _ =>
+          App.Serve.Method.reader.view
+            (.table
+              #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
+                ("session/screen", App.Serve.Named.json ⟨"y"⟩)])) =
+        _
+    rw [refused]
+    rfl
+  change
+    (App.Serve.Method.json _).Part
+      ((App.Serve.Method.blindToMany App.Serve.Method.reader).view _) at kept
+  rw [blind] at kept
+  simp only [App.Serve.Method.json] at kept
+  cases kept with
+  | table members =>
+    have := members.length_le
+    simp at this
+
+theorem serve_is_jsonrpc_rejects_handshakeless :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.handshakeless App.Serve.impl) Terminal.Mediation.versionNumber
+        App.cli := by
+  intro h
+  -- a connection that starts ready, as if leanvim had shaken hands, starts past its handshake
+  have heard := h.2.2.2.2.1 [] .writable
+  unfold App.Serve.Negotiated at heard
+  have first := heard.1
+  simp only [App.Serve.Machine.handshakeless, App.Serve.impl] at first
+  change
+    App.Serve.State.phase
+        (App.Serve.reach App.Serve.State.init App.Serve.step App.Serve.cleanHandshake) =
+      _ at first
+  rw [App.Serve.reach_cleanHandshake] at first
+  simp [App.Serve.State.phase] at first
+
+theorem serve_is_jsonrpc_rejects_self_ready :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.selfReady App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a fresh connection would be ready on its own welcome, before the client's `initialized`
+  have heard :=
+    h.2.2.2.2.1 []
+      (.received
+        (.ok
+          (App.Serve.request (.integer 1) "initialize"
+            ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
+               protocolVersion := App.Serve.protocolVersion } :
+                App.Serve.Initialize).json)))
+  unfold App.Serve.Negotiated at heard
+  have ready := heard.2.2.1 App.Serve.protocolVersion
+  simp only [App.Serve.Machine.selfReady, App.Serve.impl, App.Serve.reach, List.foldl_nil,
+    App.Serve.selfReady, step_leanvim, App.Serve.State.phase] at ready
+  have done := App.Serve.reach_cleanHandshake
+  simp only [App.Serve.reach, App.Serve.cleanHandshake, List.foldl_cons, List.foldl_nil,
+    step_leanvim] at done
+  rw [done] at ready
+  simp [App.Serve.State.init] at ready
+
+theorem serve_is_jsonrpc_rejects_any_version :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.anyVersion App.Serve.impl App.Serve.json.reader
+          Terminal.Mediation.versionNumber App.cli.build)
+        Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a fresh connection would welcome a client in a version `serve` does not speak
+  have heard :=
+    h.2.2.2.2.1 []
+      (.received
+        (.ok
+          (App.Serve.request (.integer 1) "initialize"
+            ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
+               protocolVersion := "2" } :
+                App.Serve.Initialize).json)))
+  unfold App.Serve.Negotiated at heard
+  have spoken :=
+    (heard.2.2.2.1 (.integer 1) "2" Terminal.Mediation.versionNumber App.cli.build
+        (by
+          simp only [App.Serve.Machine.anyVersion, App.Serve.impl, App.Serve.reach, List.foldl_nil,
+            App.Serve.anyVersion, App.Serve.request?_initialize, App.Serve.json_reader,
+            App.Serve.read_initialize, App.Serve.init_phase]
+          simp [App.Serve.versions, App.Serve.protocolVersion])).1
+  simp [App.Serve.versions, App.Serve.protocolVersion] at spoken
+
+theorem serve_is_jsonrpc_rejects_own_version :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.ownVersion App.Serve.impl App.Serve.json.reader)
+        Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a fresh connection would welcome a client asking for version 2 in version 1
+  have heard :=
+    h.2.2.2.2.1 []
+      (.received
+        (.ok
+          (App.Serve.request (.integer 1) "initialize"
+            ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
+               protocolVersion := "2" } :
+                App.Serve.Initialize).json)))
+  unfold App.Serve.Negotiated at heard
+  obtain ⟨_, _, _, _, said, asked, read⟩ :=
+    (heard.2.2.2.1 (.integer 1) App.Serve.protocolVersion Terminal.Mediation.versionNumber
+        Session.Build.number
+        (by
+          simp only [App.Serve.Machine.ownVersion, App.Serve.impl, App.Serve.reach, List.foldl_nil,
+            App.Serve.ownVersion, App.Serve.request?_initialize, App.Serve.json_reader,
+            App.Serve.read_initialize, App.Serve.init_phase]
+          simp only [App.Serve.versions, App.Serve.protocolVersion, List.mem_singleton]
+          simp only [show ¬("2" = "1") from by decide, ↓reduceIte]
+          rw [App.Serve.step_initialize _ _ _ App.Serve.init_phase (List.mem_singleton.mpr rfl)
+              App.Serve.clientName_leanvim]
+          simp)).2
+  cases said
+  rw [App.Serve.request?_initialize] at asked
+  cases asked
+  rw [App.Serve.json_reader, App.Serve.read_initialize] at read
+  simp [App.Serve.protocolVersion] at read
+
+theorem serve_is_jsonrpc_rejects_misasked :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.misasked App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a writable attach's size would await its daemon under the attach's id, so nothing would
+  -- answer its request
+  have heard :=
+    h.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) []])
+      (App.Serve.sizing (.integer 3) (.integer 2) 1 1)
+  simp only [App.Serve.Machine.misasked, App.Serve.impl] at heard
+  rw [App.Serve.reach_states (f := App.Serve.misasked App.Serve.step) (g := App.Serve.step) _
+      (fun _ _ => rfl) _,
+    App.Serve.reach_stream] at heard
+  unfold App.Serve.Negotiated at heard
+  obtain ⟨e, mem, answers⟩ :=
+    heard.2.2.2.2.1 _ (.integer 3) "session/resize" _ rfl
+      (App.Serve.sizing_line (.integer 3) (.integer 2) 1 1).1
+  have fenced :=
+    ((App.Serve.controls_reach_spec
+              ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim",
+                 watches := [(.integer 2, .stream false {} [] (.near {}))] } :
+                App.Serve.StateRec)
+              App.Serve.protocolVersion rfl (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
+              ⟨"", none⟩ ⟨none, "", none⟩).2.1
+          (by
+            unfold App.Serve.Sizable; decide)).1
+      (.stream false {} [] (.near {})) {} rfl rfl rfl
+  have sent := (fenced.1 (List.cons_ne_nil _ _) (by decide)).1
+  simp only [App.Serve.misasked, sent, List.map_cons, List.map_nil, List.mem_singleton] at mem
+  subst mem
+  simp [App.Serve.Effect.Answers] at answers
+
+theorem serve_is_jsonrpc_rejects_types_always :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.typesAlways App.Serve.impl) Terminal.Mediation.versionNumber
+        App.cli := by
+  intro h
+  -- a read-only attach's keys would reach its session
+  have heard :=
+    h.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.readOnlyAttachLine, .read (.integer 2) []])
+      (App.Serve.typing (.integer 3) (.integer 2) "")
+  simp only [App.Serve.Machine.typesAlways, App.Serve.impl] at heard
+  rw [App.Serve.reach_states (f := App.Serve.typesAlways App.Serve.step) (g := App.Serve.step) _
+      (App.Serve.typesAlways_state App.Serve.step) _,
+    App.Serve.reach_readOnlyStream] at heard
+  unfold App.Serve.Negotiated at heard
+  have asked := (App.Serve.typing_line (.integer 3) (.integer 2) "").1
+  have typed :
+    .relay (.integer 2) none [.input []] ∈
+      (App.Serve.typesAlways App.Serve.step
+          ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim",
+             watches := [(.integer 2, .stream true {} [] (.near {}))] } :
+            App.Serve.StateRec)
+          (App.Serve.typing (.integer 3) (.integer 2) "")).2 := by
+    simp only [App.Serve.typing, App.Serve.typesAlways, asked]
+    exact List.mem_cons_self ..
+  rcases heard.2.2.2.2.2.2.1 _ typed (.integer 2) none [.input []] (.inl rfl) with ⟨_, _, _, held⟩ |
+    ⟨_, _, _, _, _, held⟩
+  · have read := congrArg (fun w => w.bind App.Serve.Watch.converses) held
+    change some true = some false at read
+    cases read
+  · have read := congrArg (fun w => w.bind App.Serve.Watch.converses) held
+    change some true = some false at read
+    cases read
+
+/-- Two steps that leave the same state on each of some events reach the same state on them. -/
+private theorem reach_agree {σ : Type} {f g : σ → App.Serve.Event → σ × List App.Serve.Effect} :
+    ∀ (init : σ) (evs : List App.Serve.Event),
+      (∀ s, ∀ ev ∈ evs, (f s ev).1 = (g s ev).1) →
+        App.Serve.reach init f evs = App.Serve.reach init g evs
+  | _, [], _ => rfl
+  | init, ev :: evs, agree => by
+    show App.Serve.reach (f init ev).1 f evs = App.Serve.reach (g init ev).1 g evs
+    rw [agree init ev (by simp)]
+    exact reach_agree _ evs fun s e mem => agree s e (by simp [mem])
+
+/-- `nullId` of any method but `initialized` steps leanvim's handshake as the step it wraps does. -/
+private theorem nullId_handshake (method : String) (other : "initialized" ≠ method) :
+    ∀ s,
+      ∀ ev ∈ App.Serve.cleanHandshake,
+        (App.Serve.nullId method App.Serve.step s ev).1 = (App.Serve.step s ev).1 := by
+  intro s ev mem
+  simp only [App.Serve.cleanHandshake, List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl
+  · simp only [App.Serve.nullId, App.Serve.request?_initialize]
+  · simp only [App.Serve.nullId, request?_notification, other]
+    rfl
+
+theorem serve_is_jsonrpc_rejects_null_subscribe :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.nullId App.Serve.impl "sessions/subscribe")
+        Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a `sessions/subscribe` notification, which has no id, would subscribe under id null
+  have heard :=
+    h.2.2.2.2.1 App.Serve.cleanHandshake
+      (.received (.ok (App.Serve.notification "sessions/subscribe" (.table #[]))))
+  simp only [App.Serve.Machine.nullId, App.Serve.impl] at heard
+  rw [reach_agree _ _ (nullId_handshake "sessions/subscribe" (by decide)),
+    App.Serve.reach_cleanHandshake] at heard
+  unfold App.Serve.Negotiated at heard
+  have opened := heard.2.2.2.2.2.2.2.1 .null
+  simp only [App.Serve.nullId, request?_notification, ↓reduceIte] at opened
+  rcases opened (App.Serve.subscribe_opens _ .null App.Serve.protocolVersion rfl) with held |
+    ⟨v, _, _, _, same, asked⟩
+  · simp [App.Serve.State.subscription] at held
+  · simp only [App.Serve.Event.received.injEq, Except.ok.injEq] at same
+    subst same
+    rw [request?_notification] at asked
+    simp at asked
+
+/-- `listOnce` steps leanvim's handshake as the step it wraps does. -/
+private theorem listOnce_handshake :
+    ∀ s,
+      ∀ ev ∈ App.Serve.cleanHandshake,
+        (App.Serve.listOnce App.Serve.step s ev).1 = (App.Serve.step s ev).1 := by
+  intro s ev mem
+  simp only [App.Serve.cleanHandshake, List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl
+  · simp only [App.Serve.listOnce, App.Serve.request?_initialize]
+    rfl
+  · simp only [App.Serve.listOnce, request?_notification]
+
+theorem serve_is_jsonrpc_rejects_list_once :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.listOnce App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- a ready connection's `sessions/subscribe` would list the sessions once and open nothing
+  have heard := h.2.2.2.2.1 App.Serve.cleanHandshake App.Serve.subscribeLine
+  simp only [App.Serve.Machine.listOnce, App.Serve.impl] at heard
+  rw [reach_agree _ _ listOnce_handshake, App.Serve.reach_cleanHandshake] at heard
+  unfold App.Serve.Negotiated at heard
+  have opens := heard.2.2.2.2.2.2.2.2.1 (.integer 2) App.Serve.protocolVersion rfl rfl
+  simp only [App.Serve.subscribeLine, App.Serve.listOnce, App.Serve.request?_request] at opens
+  rcases App.Serve.opens_subscription _ _ _ opens with held | ⟨v, _, _, _, same, asked⟩
+  · simp [App.Serve.State.subscription] at held
+  · simp only [App.Serve.Event.received.injEq, Except.ok.injEq] at same
+    subst same
+    rw [App.Serve.request?_request] at asked
+    simp at asked
+
+/-- `unclosed` steps leanvim's handshake, its subscription and the listing that opens it as the step
+it wraps does. -/
+private theorem unclosed_opened (done : ExactJSON.Value) :
+    ∀ s,
+      ∀ ev ∈ App.Serve.cleanHandshake ++ [App.Serve.subscribeLine, .opened (.integer 2) []],
+        (App.Serve.unclosed (D := Session.wire.D) App.Serve.State.subscription
+              App.Serve.State.watching done App.Serve.step s ev).1 =
+          (App.Serve.step s ev).1 := by
+  intro s ev mem
+  simp only [App.Serve.cleanHandshake, List.cons_append, List.nil_append, List.mem_cons,
+    List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl | rfl | rfl
+  · simp only [App.Serve.unclosed, App.Serve.request?_initialize]
+    rfl
+  · simp only [App.Serve.unclosed, request?_notification]
+  · simp only [App.Serve.subscribeLine, App.Serve.unclosed, App.Serve.request?_request]
+    rfl
+  · rfl
+
+theorem serve_is_jsonrpc_rejects_unclosed :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.unclosed App.Serve.impl App.Serve.json.result)
+        Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- `sessions/unsubscribe` of the subscription to the sessions would be answered, it left open
+  have heard :=
+    h.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.subscribeLine, .opened (.integer 2) []])
+      (.received
+        (.ok
+          (App.Serve.request (.integer 3) "sessions/unsubscribe"
+            (App.Serve.Subscription.json ⟨.integer 2⟩))))
+  simp only [App.Serve.Machine.unclosed, App.Serve.impl] at heard
+  rw [reach_agree _ _ (unclosed_opened _), App.Serve.reach_opened] at heard
+  unfold App.Serve.Negotiated at heard
+  have closes :=
+    heard.2.2.2.2.2.2.2.2.2.1 (.integer 2) (.integer 3) App.Serve.protocolVersion rfl rfl rfl
+  simp only [App.Serve.unclosed] at closes
+  change some (ExactJSON.RPC.RequestId.integer 2) = none at closes
+  cases closes
+
+theorem serve_is_jsonrpc_rejects_null_watch :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.nullId App.Serve.impl "session/history") Terminal.Mediation.versionNumber
+        App.cli := by
+  intro h
+  -- a `session/history` notification, which has no id, would open a watch under id null
+  have heard :=
+    h.2.2.2.2.1 App.Serve.cleanHandshake
+      (.received (.ok (App.Serve.notification "session/history" (.table #[("name", .string "a")]))))
+  simp only [App.Serve.Machine.nullId, App.Serve.impl] at heard
+  rw [reach_agree _ _ (nullId_handshake "session/history" (by decide)),
+    App.Serve.reach_cleanHandshake] at heard
+  unfold App.Serve.Negotiated at heard
+  have read :
+    App.Serve.Method.reader.fromValue?
+        (.table #[("session/history", .table #[("name", .string "a")])]) =
+      .ok (.«session/history» "a") :=
+    App.Serve.Method.reader_json (.«session/history» "a")
+  have opened := heard.2.2.2.2.2.2.2.2.2.2.1 .null
+  simp only [App.Serve.nullId, request?_notification, ↓reduceIte] at opened
+  rw [App.Serve.stream_line _ _ _ _ _ _ (App.Serve.request?_request _ _ _) read rfl
+      App.Serve.protocolVersion rfl (by rfl)] at opened
+  rcases opened rfl with held | ⟨v, _, _, _, same, asked⟩
+  · exact absurd held (by decide)
+  · simp only [App.Serve.Event.received.injEq, Except.ok.injEq] at same
+    subst same
+    simp [request?_notification] at asked
+
+/-- `kept` steps leanvim's handshake and its attach as the step it wraps does. -/
+private theorem kept_attach (done : ExactJSON.Value) :
+    ∀ s,
+      ∀ ev ∈ App.Serve.cleanHandshake ++ [App.Serve.attachLine],
+        (App.Serve.kept (D := Session.wire.D) App.Serve.State.subscription App.Serve.State.watching
+              done App.Serve.step s ev).1 =
+          (App.Serve.step s ev).1 := by
+  intro s ev mem
+  simp only [App.Serve.cleanHandshake, List.cons_append, List.nil_append, List.mem_cons,
+    List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl | rfl
+  · simp only [App.Serve.kept, App.Serve.request?_initialize]
+    rfl
+  · simp only [App.Serve.kept, request?_notification]
+  · simp only [App.Serve.attachLine, App.Serve.kept, App.Serve.request?_request]
+    rfl
+
+theorem serve_is_jsonrpc_rejects_kept :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.kept App.Serve.impl App.Serve.json.result)
+        Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- `sessions/unsubscribe` of an attach would be answered with the attach left open
+  have heard :=
+    h.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine])
+      (.received
+        (.ok
+          (App.Serve.request (.integer 3) "sessions/unsubscribe"
+            (App.Serve.Subscription.json ⟨.integer 2⟩))))
+  simp only [App.Serve.Machine.kept, App.Serve.impl] at heard
+  rw [reach_agree _ _ (kept_attach _), App.Serve.reach_attach] at heard
+  unfold App.Serve.Negotiated at heard
+  have closes :=
+    heard.2.2.2.2.2.2.2.2.2.2.2 (.integer 2) (.integer 3) App.Serve.protocolVersion rfl rfl rfl
+  simp only [App.Serve.kept] at closes
+  have still := congrArg Option.isNone closes
+  change false = true at still
+  cases still
+
+theorem serve_is_jsonrpc_rejects_off_build :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
+        Terminal.Mediation.versionNumber (App.Cli.offBuild App.cli) := by
+  intro h
+  -- the welcome names the build the binary was built at, not the command line's other one
+  have k :=
+    h.2.2.2.2.2 [] (.integer 1)
+      { capabilities? := none, clientInfo := { name := "leanvim", version? := none },
+        protocolVersion := App.Serve.protocolVersion }
+      App.Serve.init_phase (List.mem_singleton.mpr rfl) App.Serve.clientName_leanvim
+  simp only [App.Serve.impl, App.Serve.reach, List.foldl_nil] at k
+  rw [App.Serve.step_initialize _ _ _ App.Serve.init_phase (List.mem_singleton.mpr rfl)
+      App.Serve.clientName_leanvim] at k
+  simp [App.Cli.offBuild, App.cli_build, App.Serve.welcome, App.Serve.Welcome.json,
+    App.Serve.Welcome.of, App.Serve.Server.json, ExactJSON.RPC.response] at k
+  omega
 
 theorem subscriptions_exact :
     App.Serve.SubscriptionsExact
@@ -1128,5 +1769,173 @@ private theorem formats_round_trip_rejects_current_parts :
 theorem formats_round_trip_rejects_current :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of Session.wire Session.impl (Checkpoint.Store.versionBlind Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
   formats_round_trip_rejects_current_parts
+
+private theorem formats_round_trip_rejects_level_only_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip (Wire.Codec.levelOnly Session.wire) State.boot Handoff.load
+            Session.step Session.infoFields Handoff.save Handoff.decode Session.store Vt.Vt.init
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  intro h
+  -- a reader that keeps only the protocol level would lose a daemon's pid
+  have k := ((h some (fun _ => rfl)).2.2.2.1 [("pid", "1")]).2.2 "pid" (by decide) (by decide)
+  revert k
+  decide
+
+theorem formats_round_trip_rejects_level_only :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of (Wire.Codec.levelOnly Session.wire) Session.impl
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            afterSave :=
+  formats_round_trip_rejects_level_only_parts
+
+private theorem formats_round_trip_rejects_stale_header_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields
+            (fun s w =>
+              (Handoff.save s w).map fun bytes =>
+                Handoff.header 3 ++ bytes.drop (Handoff.header 3).length)
+            Handoff.decode Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            Vt.Vt.Decodable afterSave := by
+  intro h
+  -- a handoff of a daemon just booted, headed as format 3
+  have k :=
+    ((h some (fun _ => rfl)).2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] []) []
+        (State.boot (Vt.Vt.init 1 1) [] []) rfl).2 Handoff.someWorld
+  have saved :
+      Handoff.save (State.boot (Vt.Vt.init 1 1) [] []) Handoff.someWorld =
+        some (Handoff.encode (State.boot (Vt.Vt.init 1 1) [] []) Handoff.someWorld) := by
+    have q : (Vt.Vt.init 1 1).quiet = true := rfl
+    simp [Handoff.save, State.boot, Handoff.someWorld, q]
+  dsimp only at k
+  rw [saved] at k
+  simp [Handoff.headed, Handoff.header, Handoff.version, Handoff.magic] at k
+
+theorem formats_round_trip_rejects_stale_header :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire (Session.Machine.staleHeader Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            afterSave :=
+  formats_round_trip_rejects_stale_header_parts
+
+private theorem formats_round_trip_rejects_falls_back_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.save Handoff.decode
+            (Checkpoint.Store.fallsBack Session.store ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], "", []⟩)
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  intro h
+  -- no bytes, which no checkpoint is, would load as a screen caught in an escape
+  have refused : Checkpoint.loadBytes ByteArray.empty = none := rfl
+  have loaded :
+      (Checkpoint.Store.fallsBack Session.store ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], "", []⟩).load
+          ByteArray.empty =
+        some ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], "", []⟩ := by
+    simp [Checkpoint.Store.fallsBack, Session.store, refused]
+  have door := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 _ _ loaded).1
+  have esc : (Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B]).pstate = .esc := by decide +kernel
+  unfold Vt.Vt.Decodable Vt.Vt.ofDecoded at door
+  split at door
+  · have := congrArg (fun v : Vt.Vt => v.pstate) (Option.some.inj door)
+    simp only [esc] at this
+    cases this
+  · cases door
+
+theorem formats_round_trip_rejects_falls_back :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.fallsBack Session.store ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], "", []⟩)
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_falls_back_parts
+
+private theorem formats_round_trip_rejects_unreaped_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.save Handoff.decode
+            (Checkpoint.Store.unreaped Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  intro h
+  -- a program that exited 0 would read as an ending linger did not see
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2 (.exited 0) 0 none none).1
+  change some (Ending.program .unknown) = _ at k
+  simp at k
+
+theorem formats_round_trip_rejects_unreaped :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.unreaped Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_unreaped_parts
+
+private theorem formats_round_trip_rejects_leaves_running_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.save Handoff.decode
+            (Checkpoint.Store.leavesRunning Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  intro h
+  -- a session SIGTERM stopped would read as an ending linger did not see
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2 .unknown 15 none none).2.1
+  change some (Ending.program .unknown) = _ at k
+  simp at k
+
+theorem formats_round_trip_rejects_leaves_running :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.leavesRunning Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_leaves_running_parts
+
+private theorem formats_round_trip_rejects_presumes_success_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.save Handoff.decode
+            (Checkpoint.Store.presumesSuccess Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  intro h
+  -- a running session's record would read as that of a program that exited 0
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2 .unknown 0 none none).2.2.1
+  change some (Ending.program (.exited 0)) = _ at k
+  simp at k
+
+theorem formats_round_trip_rejects_presumes_success :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.presumesSuccess Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_presumes_success_parts
+
+private theorem formats_round_trip_rejects_answers_missing_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.save Handoff.decode
+            (Checkpoint.Store.answersMissing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  intro h
+  -- a name with no record file would read as an ending linger did not see
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2 .unknown 0 none none).2.2.2
+  revert k
+  decide
+
+theorem formats_round_trip_rejects_answers_missing :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.answersMissing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave :=
+  formats_round_trip_rejects_answers_missing_parts
 
 end Linger

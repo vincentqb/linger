@@ -442,6 +442,42 @@ that each listing shows exactly its records' fields reject it. -/
 def Json.raw (J : Json) : Json :=
   { J with records := fun rows => rows.map Linger.Display.Listing.Record.ofRow }
 
+/-- A wrong part: a reader of calls that reads a `session/attach` that leaves `readOnly` out as one
+that sets it false, and views it so, with a member its text does not hold, and reads and views any
+other call as `reader` does. -/
+@[expose, instance_reducible]
+def Method.defaulted (reader : FromValue Method) : FromValue Method where
+  fromValue? value :=
+    match reader.fromValue? value with
+    | .ok (.«session/attach» command? name none) =>
+      .ok (.«session/attach» command? name (some false))
+    | read => read
+  view value :=
+    match reader.fromValue? value with
+    | .ok (.«session/attach» command? name none) =>
+      Method.json (.«session/attach» command? name (some false))
+    | _ => reader.view value
+
+/-- A wrong part: a reader of calls that reads every call as `reader` does but views a table of two
+members or more that it refuses as the empty table, which keeps none of a call the table holds. -/
+@[expose, instance_reducible]
+def Method.blindToMany (reader : FromValue Method) : FromValue Method where
+  fromValue? := reader.fromValue?
+  view value :=
+    match reader.fromValue? value, value with
+    | .error _, .table members => if 2 ≤ members.size then .table #[] else reader.view value
+    | _, _ => reader.view value
+
+/-- A wrong JSON: one whose reader of calls reads a `session/attach` that leaves `readOnly` out as a
+writable one, and views it so (`Method.defaulted`). -/
+@[expose]
+def Json.defaulted (J : Json) : Json := { J with reader := Method.defaulted J.reader }
+
+/-- A wrong JSON: one whose reader of calls views a table of two members or more that it refuses as
+the empty table (`Method.blindToMany`). -/
+@[expose]
+def Json.blindToMany (J : Json) : Json := { J with reader := Method.blindToMany J.reader }
+
 /-- A wrong part: a connection that answers every request object at once with an empty result,
 whatever its handshake says, and otherwise steps as `step` does. -/
 @[expose]
@@ -614,6 +650,163 @@ def unpainted {σ D : Type} (watching : σ → Id → Option (Watch D))
     | _ => step s (.read id bytes)
   | ev => step s ev
 
+/-- A wrong part: a connection that takes an `initialize` request once its handshake has begun as
+the first message of a fresh connection, `init`, and otherwise steps as `step` does. -/
+@[expose]
+def reinitialized {σ : Type} (init : σ) (phase : σ → Phase) (step : σ → Event → σ × List Effect)
+    (s : σ) : Event → σ × List Effect
+  | .received (.ok v) =>
+    match phase s, ExactJSON.RPC.request? v with
+    | .fresh, _ => step s (.received (.ok v))
+    | _, some (some _, "initialize", _) => step init (.received (.ok v))
+    | _, _ => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a connection that refuses a fresh `initialize` of a version it speaks that its
+step leaves fresh, one whose client name is not clean, as an invalid request (`refused unclean`)
+rather than as invalid params, and otherwise steps as `step` does. -/
+@[expose]
+def miscoded {σ : Type} (reader : FromValue Method) (phase : σ → Phase)
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some id, "initialize", params) =>
+      match phase s, reader.fromValue? (.table #[("initialize", params)]),
+        phase (step s (.received (.ok v))).1 with
+      | .fresh, .ok (.initialize _ _ version), .fresh =>
+        if version ∈ versions then
+          (s, [.respond (ExactJSON.RPC.response id (.error (refused unclean)))])
+        else step s (.received (.ok v))
+      | _, _, _ => step s (.received (.ok v))
+    | _ => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a connection that welcomes a fresh `initialize` of a version it does not speak,
+under that version, linger's version `linger` and the build `build`, and otherwise steps as `step`
+does. -/
+@[expose]
+def anyVersion {σ : Type} (reader : FromValue Method) (linger : String) (build : Nat)
+    (phase : σ → Phase) (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some id, "initialize", params) =>
+      match phase s, reader.fromValue? (.table #[("initialize", params)]) with
+      | .fresh, .ok (.initialize _ _ version) =>
+        if version ∈ versions then step s (.received (.ok v))
+        else
+          ((step s (.received (.ok v))).1,
+            [.respond (ExactJSON.RPC.response id (.ok (welcome version linger build)))])
+      | _, _ => step s (.received (.ok v))
+    | _ => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a connection that takes a fresh `initialize` of a version it does not speak as one
+of its own version, `protocolVersion`, so that it welcomes a version no request asked for, and
+otherwise steps as `step` does. -/
+@[expose]
+def ownVersion {σ : Type} (reader : FromValue Method) (phase : σ → Phase)
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some id, "initialize", params) =>
+      match phase s, reader.fromValue? (.table #[("initialize", params)]) with
+      | .fresh, .ok (.initialize capabilities? clientInfo version) =>
+        if version ∈ versions then step s (.received (.ok v))
+        else
+          step s
+            (.received
+              (.ok
+                (request id "initialize"
+                  ({ capabilities?, clientInfo, protocolVersion := protocolVersion } :
+                      Initialize).json)))
+      | _, _ => step s (.received (.ok v))
+    | _ => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a connection that, at the step that negotiates its handshake, takes the client's
+`initialized` as heard too, so that it is ready before the client says it is, and otherwise steps
+as `step` does. -/
+@[expose]
+def selfReady {σ : Type} (phase : σ → Phase) (step : σ → Event → σ × List Effect) (s : σ)
+    (ev : Event) : σ × List Effect :=
+  match phase s, phase (step s ev).1 with
+  | .fresh, .negotiated _ =>
+    ((step (step s ev).1 (.received (.ok (notification "initialized" (.table #[]))))).1,
+      (step s ev).2 ++
+        (step (step s ev).1 (.received (.ok (notification "initialized" (.table #[]))))).2)
+  | _, _ => step s ev
+
+/-- A wrong part: a connection that takes a notification of `method`, which has no id, as a request
+of it whose id is `null`, and otherwise steps as `step` does. -/
+@[expose]
+def nullId {σ : Type} (method : String) (step : σ → Event → σ × List Effect) (s : σ) :
+    Event → σ × List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (none, called, params) =>
+      if called = method then step s (.received (.ok (request .null called params)))
+      else step s (.received (.ok v))
+    | _ => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a connection that answers `sessions/subscribe` as it answers `sessions/list`,
+listing the sessions once and opening no subscription, and otherwise steps as `step` does. -/
+@[expose]
+def listOnce {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some id, "sessions/subscribe", _) =>
+      step s (.received (.ok (request id "sessions/list" (.table #[]))))
+    | _ => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a connection whose states read as `subscription` and `watching` that answers
+`sessions/unsubscribe` of its subscription to the sessions with the result `done` and leaves the
+subscription open, and otherwise steps as `step` does. -/
+@[expose]
+def unclosed {σ D : Type} (subscription : σ → Option Id) (watching : σ → Id → Option (Watch D))
+    (done : Value) (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some n, "sessions/unsubscribe", params) =>
+      match (member? "subscription" params).bind ExactJSON.RPC.RequestId.of? with
+      | some key =>
+        if subscription s = some key ∧ (watching s key).isNone then
+          (s, [.respond (ExactJSON.RPC.response n (.ok done))])
+        else step s (.received (.ok v))
+      | none => step s (.received (.ok v))
+    | _ => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a connection whose states read as `subscription` and `watching` that answers
+`sessions/unsubscribe` of an attach, a table or a watch of a screen or a history with the result
+`done` and keeps it, and otherwise steps as `step` does. -/
+@[expose]
+def kept {σ D : Type} (subscription : σ → Option Id) (watching : σ → Id → Option (Watch D))
+    (done : Value) (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some n, "sessions/unsubscribe", params) =>
+      match (member? "subscription" params).bind ExactJSON.RPC.RequestId.of? with
+      | some key =>
+        if (watching s key).isSome ∧ subscription s ≠ some key then
+          (s, [.respond (ExactJSON.RPC.response n (.ok done))])
+        else step s (.received (.ok v))
+      | none => step s (.received (.ok v))
+    | _ => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a connection that relays each control that awaits its daemon's confirmation
+under the id of the attach or the table it controls rather than the request's, so that nothing
+answers the request, and otherwise steps as `step` does. -/
+@[expose]
+def misasked {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
+    σ × List Effect :=
+  ((step s ev).1,
+    (step s ev).2.map fun
+      | .relay key (some _) messages => .relay key (some key) messages
+      | e => e)
+
 /-! ## Wrong connections
 
 Each kill of a headline over `serve`'s connection changes its transition to a wrong part above. -/
@@ -698,6 +891,78 @@ read, its results `result` (`early`). -/
 def Machine.early (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
   { M with step := Serve.early M.watching (result .done {}) M.step }
 
+/-- A wrong connection: one that takes an `initialize` once its handshake has begun as a fresh
+connection's (`reinitialized`). -/
+@[expose]
+def Machine.reinitialized (M : Machine W) : Machine W :=
+  { M with step := Serve.reinitialized M.init M.phase M.step }
+
+/-- A wrong connection: one that refuses an `initialize` of an unclean client name, read by
+`reader`, as an invalid request (`miscoded`). -/
+@[expose]
+def Machine.miscoded (M : Machine W) (reader : FromValue Method) : Machine W :=
+  { M with step := Serve.miscoded reader M.phase M.step }
+
+/-- A wrong connection: one that starts as `M` stands once leanvim shook hands, ready before any
+client spoke. -/
+@[expose]
+def Machine.handshakeless (M : Machine W) : Machine W :=
+  { M with
+    init :=
+      reach M.init M.step
+        [.received
+            (.ok
+              (request (.integer 1) "initialize"
+                ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
+                   protocolVersion := protocolVersion } :
+                    Initialize).json)),
+          .received (.ok (notification "initialized" (.table #[])))] }
+
+/-- A wrong connection: one that welcomes an `initialize` of a version it does not speak, read by
+`reader`, under linger's version `linger` and the build `build` (`anyVersion`). -/
+@[expose]
+def Machine.anyVersion (M : Machine W) (reader : FromValue Method) (linger : String)
+    (build : Nat) : Machine W :=
+  { M with step := Serve.anyVersion reader linger build M.phase M.step }
+
+/-- A wrong connection: one that takes an `initialize` of a version it does not speak, read by
+`reader`, as one of its own version (`ownVersion`). -/
+@[expose]
+def Machine.ownVersion (M : Machine W) (reader : FromValue Method) : Machine W :=
+  { M with step := Serve.ownVersion reader M.phase M.step }
+
+/-- A wrong connection: one that is ready as soon as it negotiates its handshake (`selfReady`). -/
+@[expose]
+def Machine.selfReady (M : Machine W) : Machine W :=
+  { M with step := Serve.selfReady M.phase M.step }
+
+/-- A wrong connection: one that takes a notification of `method` as a request of it whose id is
+`null` (`nullId`). -/
+@[expose]
+def Machine.nullId (M : Machine W) (method : String) : Machine W :=
+  { M with step := Serve.nullId method M.step }
+
+/-- A wrong connection: one that answers `sessions/subscribe` as `sessions/list` (`listOnce`). -/
+@[expose]
+def Machine.listOnce (M : Machine W) : Machine W := { M with step := Serve.listOnce M.step }
+
+/-- A wrong connection: one that answers `sessions/unsubscribe` of its subscription to the sessions
+`done`, its results `result`, and leaves the subscription open (`unclosed`). -/
+@[expose]
+def Machine.unclosed (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
+  { M with step := Serve.unclosed M.subscription M.watching (result .done {}) M.step }
+
+/-- A wrong connection: one that answers `sessions/unsubscribe` of an attach, a table or a watch
+`done`, its results `result`, and keeps it (`kept`). -/
+@[expose]
+def Machine.kept (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
+  { M with step := Serve.kept M.subscription M.watching (result .done {}) M.step }
+
+/-- A wrong connection: one that relays each control that awaits its daemon under the id of what it
+controls (`misasked`). -/
+@[expose]
+def Machine.misasked (M : Machine W) : Machine W := { M with step := Serve.misasked M.step }
+
 end
 
 /-- A wrong part: a reading that takes request 2's result as `done`, listing no records, when its
@@ -744,6 +1009,35 @@ def Remote.undecoded (_ : Id) (message : Value) : List Session.Wire.Msg :=
 character, its base64 undecoded (`Remote.undecoded`). -/
 @[expose]
 def RemoteClient.undecoded (R : RemoteClient) : RemoteClient := { R with relay := Remote.undecoded }
+
+/-- A wrong remote client: one that reads a host that refused `serve`'s command line, as a linger
+without `serve` does, as one that said nothing. -/
+@[expose]
+def RemoteClient.mute (R : RemoteClient) : RemoteClient :=
+  { R with
+    heard := fun messages status =>
+      match R.heard messages status with
+      | .refused => .silent
+      | heard => heard }
+
+/-- A wrong remote client: one that finds of each answer a host gives the exit status that answer
+gives (`Os.Answer.standard`), as a program's, so that a host that found no session reads as a
+program that exited 127. -/
+@[expose]
+def RemoteClient.byStatus (R : RemoteClient) : RemoteClient :=
+  { R with found := fun answer _ => .status (Os.Answer.standard answer) }
+
+/-- A wrong remote client: one that says each line a host said as it came, neither the host's name
+nor the line made clean text, so that a host's escape reaches the terminal. -/
+@[expose]
+def RemoteClient.unscrubbed (R : RemoteClient) : RemoteClient :=
+  { R with said := fun host shows => (shows.said?.getD []).map fun text => host ++ ": " ++ text }
+
+/-- A wrong remote client: one that lists a host's records as they came, each under its own name
+rather than `name@host`, a name no target takes among them. -/
+@[expose]
+def RemoteClient.unqualified (R : RemoteClient) : RemoteClient :=
+  { R with rows := fun _ records => records }
 
 namespace Table
 
@@ -913,6 +1207,44 @@ def Cli.hardcoded (C : Cli) (versionNumber : String) : Cli :=
     versionLine :=
       "linger " ++ versionNumber ++ " build " ++ toString (241 : Nat) ++ " serve " ++
         Serve.protocolVersion }
+
+/-- A wrong command line: one that reads a line whose words no command parses as an attach of the
+session its first word names, as a command line that took a bare name for `attach` would, so that
+a word that names no command still runs one. -/
+@[expose]
+def Cli.attachByName (C : Cli) : Cli :=
+  { C with
+    parse := fun argv =>
+      (C.parse argv).orElse fun _ => some (.attach false (argv.headD "") (argv.drop 1)) }
+
+/-- A wrong command line: one whose table, and its help with it, leaves out its last command, which
+its words still name. -/
+@[expose]
+def Cli.hidden (C : Cli) : Cli :=
+  { C with table := C.table.dropLast, helpLines := C.table.dropLast.map C.helpLine }
+
+/-- A wrong command line: one whose help leaves out its last command's line, as a help written by
+hand before that command was added would. -/
+@[expose]
+def Cli.staleHelp (C : Cli) : Cli := { C with helpLines := C.helpLines.dropLast }
+
+/-- A wrong command line: one whose words name each command with no arguments, whatever arguments
+its table gives it. -/
+@[expose]
+def Cli.argless (C : Cli) : Cli :=
+  { C with lookup := fun word => (C.lookup word).map fun command => { command with args := "" } }
+
+/-- A wrong command line: one whose help indents each command's line by two spaces, so that the line
+does not begin with the command's word. -/
+@[expose]
+def Cli.indented (C : Cli) : Cli :=
+  { C with
+    helpLine := fun command => "  " ++ C.helpLine command
+    helpLines := C.helpLines.map ("  " ++ ·) }
+
+/-- A wrong command line: one whose build is the one after this binary's. -/
+@[expose]
+def Cli.offBuild (C : Cli) : Cli := { C with build := C.build + 1 }
 
 /-- A wrong command line: one that answers `done`, whatever a command found
 (`Serve.doneAnyway`). -/

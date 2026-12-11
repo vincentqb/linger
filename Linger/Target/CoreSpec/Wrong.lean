@@ -55,4 +55,9 @@ rejects them. -/
 @[expose]
 def anyHosts (T : Targets) : Targets := { T with checkHosts := fun hosts => .ok hosts }
 
+/-- Targets whose transports run `serve` as the one word `linger serve`, as a command line that
+quoted it would, so that a host looks for a program of that name: `one_request` rejects them. -/
+@[expose]
+def oneWord (T : Targets) : Targets := { T with argv := fun t => t.command ++ ["linger serve"] }
+
 end Linger.Target

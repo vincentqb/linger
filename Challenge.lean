@@ -790,6 +790,26 @@ theorem cli_one_meaning_rejects_hardcoded :
         Terminal.Mediation.versionNumber := by
   sorry
 
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_attach_by_name :
+    ¬App.CliOneMeaning (App.Cli.attachByName App.cli) Terminal.Mediation.versionNumber := by sorry
+
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_hidden :
+    ¬App.CliOneMeaning (App.Cli.hidden App.cli) Terminal.Mediation.versionNumber := by sorry
+
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_stale_help :
+    ¬App.CliOneMeaning (App.Cli.staleHelp App.cli) Terminal.Mediation.versionNumber := by sorry
+
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_argless :
+    ¬App.CliOneMeaning (App.Cli.argless App.cli) Terminal.Mediation.versionNumber := by sorry
+
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_indented :
+    ¬App.CliOneMeaning (App.Cli.indented App.cli) Terminal.Mediation.versionNumber := by sorry
+
 theorem one_request :
     App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl := by
   sorry
@@ -836,6 +856,49 @@ theorem one_request_rejects_modeless :
         (App.Serve.RemoteClient.modeless App.Serve.remote) Target.impl := by
   sorry
 
+@[kills one_request]
+theorem one_request_rejects_reinitialized :
+    ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.reinitialized App.Serve.impl)
+        App.Serve.remote Target.impl := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_miscoded :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.miscoded App.Serve.impl App.Serve.json.reader) App.Serve.remote
+        Target.impl := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_mute :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.mute App.Serve.remote) Target.impl := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_by_status :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.byStatus App.Serve.remote) Target.impl := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_unscrubbed :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.unscrubbed App.Serve.remote) Target.impl := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_unqualified :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.unqualified App.Serve.remote) Target.impl := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_one_word :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.oneWord Target.impl) := by
+  sorry
+
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
       Terminal.Mediation.versionNumber App.cli := by
@@ -875,6 +938,99 @@ theorem serve_is_jsonrpc_rejects_eager :
 theorem serve_is_jsonrpc_rejects_chatty :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.chatty App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_defaulted :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.defaulted App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_blind_to_many :
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.blindToMany App.Serve.json) ExactJSON.Value.read
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_handshakeless :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.handshakeless App.Serve.impl) Terminal.Mediation.versionNumber
+        App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_self_ready :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.selfReady App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_any_version :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.anyVersion App.Serve.impl App.Serve.json.reader
+          Terminal.Mediation.versionNumber App.cli.build)
+        Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_own_version :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.ownVersion App.Serve.impl App.Serve.json.reader)
+        Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_misasked :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.misasked App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_types_always :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.typesAlways App.Serve.impl) Terminal.Mediation.versionNumber
+        App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_null_subscribe :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.nullId App.Serve.impl "sessions/subscribe")
+        Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_list_once :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.listOnce App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_unclosed :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.unclosed App.Serve.impl App.Serve.json.result)
+        Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_null_watch :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.nullId App.Serve.impl "session/history") Terminal.Mediation.versionNumber
+        App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_kept :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.kept App.Serve.impl App.Serve.json.result)
+        Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_off_build :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
+        Terminal.Mediation.versionNumber (App.Cli.offBuild App.cli) := by
   sorry
 
 theorem subscriptions_exact :
@@ -1261,6 +1417,68 @@ theorem formats_round_trip_rejects_current :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.versionBlind Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_level_only :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of (Wire.Codec.levelOnly Session.wire) Session.impl Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_stale_header :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire (Session.Machine.staleHeader Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_falls_back :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.fallsBack Session.store ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], "", []⟩)
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_unreaped :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.unreaped Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_leaves_running :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.leavesRunning Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_presumes_success :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.presumesSuccess Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_answers_missing :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.answersMissing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   sorry
 

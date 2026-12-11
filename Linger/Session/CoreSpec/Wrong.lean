@@ -62,6 +62,12 @@ nothing included, so that both ends drop each connection before it brings a fram
 @[expose]
 def broken (W : Codec) : Codec := { W with failed := fun _ => true }
 
+/-- A wrong codec: `W`, which reads of an older daemon's `info` answer only its protocol level,
+`wire`, and drops every other field, its `pid` among them. -/
+@[expose]
+def levelOnly (W : Codec) : Codec :=
+  { W with named := fun fields => (W.named fields).filter (·.1 == "wire") }
+
 end Codec
 
 end Linger.Session.Wire
@@ -538,6 +544,52 @@ shown to reject it. -/
 @[expose]
 def alwaysRunning {V : Type} (S : Store V) : Store V :=
   { S with writeRecord := fun _ => S.writeRecord (.running none) }
+
+/-- A wrong store: `S`, loading `c` from any bytes it reads no checkpoint from, as a reader that
+fell back to a checkpoint it kept would. The headline that every format reads back is shown to
+reject it. -/
+@[expose]
+def fallsBack {V : Type} (S : Store V) (c : Ckpt V) : Store V :=
+  { S with load := fun b => (S.load b).or (some c) }
+
+/-- A wrong store: `S`, writing every ended program's record as an ending linger did not see, as a
+daemon that never reaped its program would. The headline that every format reads back is shown to
+reject it. -/
+@[expose]
+def unreaped {V : Type} (S : Store V) : Store V :=
+  { S with
+    writeRecord := fun record =>
+      match record with
+      | .ended _ => S.writeRecord (.ended .unknown)
+      | record => S.writeRecord record }
+
+/-- A wrong store: `S`, writing every saved session's record as a running session's, as a daemon
+that wrote no record of the signal that stopped it would. The headline that every format reads
+back is shown to reject it. -/
+@[expose]
+def leavesRunning {V : Type} (S : Store V) : Store V :=
+  { S with
+    writeRecord := fun record =>
+      match record with
+      | .saved _ => S.writeRecord (.running none)
+      | record => S.writeRecord record }
+
+/-- A wrong store: `S`, writing every running session's record as that of a program that exited 0,
+as a daemon that presumed its program's success would. The headline that every format reads back
+is shown to reject it. -/
+@[expose]
+def presumesSuccess {V : Type} (S : Store V) : Store V :=
+  { S with
+    writeRecord := fun record =>
+      match record with
+      | .running _ => S.writeRecord (.ended (.exited 0))
+      | record => S.writeRecord record }
+
+/-- A wrong store: `S`, reading a missing record file as an ending linger did not see, as though a
+record had said so. The headline that every format reads back is shown to reject it. -/
+@[expose]
+def answersMissing {V : Type} (S : Store V) : Store V :=
+  { S with readRecord := fun file => (S.readRecord file).or (some (.program .unknown)) }
 
 end Store
 
@@ -1422,6 +1474,15 @@ def unversioned {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
     decode := fun bytes =>
       M.decode
         (Handoff.header Handoff.version ++ bytes.drop (Handoff.header Handoff.version).length) }
+
+/-- A wrong machine: `M`, which heads every handoff it saves with the header of format 3, an older
+format's, rather than this version's. The headline that every format linger writes reads back
+rejects it. -/
+@[expose]
+def staleHeader {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    save := fun s w =>
+      (M.save s w).map fun bytes => Handoff.header 3 ++ bytes.drop (Handoff.header 3).length }
 
 /-- A wrong machine: `M`, whose every boot starts from the terminal `vt`, a resume's among them.
 The headline that a resume restores the session rejects it. -/
