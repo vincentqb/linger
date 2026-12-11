@@ -149,18 +149,24 @@ private def startProbe (e : Env) (name : String) : IO Bool := do
         return has (← e.out #["capture", name]) "TITLE-READY"
   return code == 0 && ready
 
-/-- The CPU milliseconds of process `pid` from `/proc` while `window` runs: its own, and that of
-the children it reaped meanwhile, not of those it reaped before, such as the `stty` runs that put an
-attached client's terminal in raw mode (`Os.Shell.termRaw`); `none` where there is no `/proc`. -/
-def cpuDuring (pid : UInt32) (window : IO Unit) : IO (Option (Nat × Nat)) := do
-  let start ← processCpuMs pid
+/-- What process `pid` uses from `/proc` while `window` runs: its own CPU milliseconds, and the CPU
+milliseconds and minor faults of the children it reaped meanwhile, not of those it reaped before,
+such as the `stty` runs that put an attached client's terminal in raw mode (`Os.Shell.termRaw`);
+`none` where there is no `/proc`. -/
+def usageDuring (pid : UInt32) (window : IO Unit) : IO (Option (Nat × Nat × Nat)) := do
+  let start ← processUsage pid
   window
-  let finish ← processCpuMs pid
+  let finish ← processUsage pid
   match start, finish with
-  | some (before, reaped), some (after, children) =>
-    return some (after - before, children - reaped)
+  | some (before, reaped, faulted), some (after, children, faults) =>
+    return some (after - before, children - reaped, faults - faulted)
   | _, _ =>
     return none
+
+/-- The CPU milliseconds of process `pid` while `window` runs, its own and those of the children it
+reaped meanwhile, as `usageDuring` measures them. -/
+def cpuDuring (pid : UInt32) (window : IO Unit) : IO (Option (Nat × Nat)) := do
+  return (← usageDuring pid window).map fun (own, children, _) => (own, children)
 
 /-- An idle attached client, for `Linger.Session.Suites.Perf`: start a session running the
 probe program, attach to it, and once the program's first output arrives measure the client's
@@ -329,12 +335,14 @@ def run (binary : Option String := none) : IO UInt32 :=
         expect (ready && composed && hasText (← seen.get).bytes "TITLE-READY")
             "attach composes the session name and the application's editor title"
         -- Sampling spawns no process, so the client reaps no child over the window, in which it
-        -- samples about once a second, and its children's CPU there is 0 at any load; the `stty`
-        -- runs that set its terminal end before the window, with what load charges them. What its
-        -- own CPU costs grows with the host's load, and `Linger.Session.Suites.Perf` reports it.
-        let cost ← cpuDuring c.pid (receive c seen idleWindowMs)
-        expectMeasured cost.isSome (cost.all (·.2 == 0))
-            s!"an idle attached client samples its title in its own process over {idleWindowMs} ms (own CPU ms, children's: {cost})"
+        -- samples about once a second, and the minor faults of the children it reaps there are 0
+        -- at any load: a child that runs raises that count, where CPU comes in 10 ms ticks of which
+        -- a short child is charged none. The `stty` runs that set its terminal end before the
+        -- window. What its own CPU costs grows with the host's load, and
+        -- `Linger.Session.Suites.Perf` reports it.
+        let cost ← usageDuring c.pid (receive c seen idleWindowMs)
+        expectMeasured cost.isSome (cost.all (·.2.2 == 0))
+            s!"an idle attached client samples its title in its own process over {idleWindowMs} ms (own CPU ms, children's CPU ms and minor faults: {cost})"
         let otherReady ← startProbe e "title-other"
         let changed ← attention e true
         let before := ((← e.info "title-other" "behind").getD "").toNat?
