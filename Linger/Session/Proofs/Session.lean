@@ -2749,6 +2749,25 @@ theorem step_msg_one_reply (s : State) (id : Nat) (m : Msg) :
           ⟨[], frames, [], by
             rw [hfr, hid]; simp, hall, rfl⟩
 
+/-- Effects whose last is a rendered frame answer no message once: the `done` that ends a reply's
+run comes after its frames. -/
+theorem not_oneReply_of_last_rendered {Plan : Type} {id : Nat} {effs : List (Effect Plan)}
+    (last : effs.getLast?.map Effect.rendered = some true) : ¬Effect.OneReply id effs := by
+  obtain ⟨e, he, rendered⟩ := Option.map_eq_some_iff.mp last
+  rintro (none | ⟨pre, frames, post, rfl, -, quiet⟩)
+  · have := List.all_eq_true.mp none e (List.mem_of_getLast? he)
+    simp [rendered] at this
+  · rw [List.getLast?_append] at he
+    cases tail : (Effect.send id .done :: post).getLast? with
+    | none => simp at tail
+    | some x =>
+      rw [tail, Option.some_or] at he
+      cases he
+      rcases List.mem_cons.mp (List.mem_of_getLast? tail) with rfl | inPost
+      · simp [Effect.rendered] at rendered
+      · have := List.all_eq_true.mp quiet _ (List.mem_append_right _ inPost)
+        simp [rendered] at this
+
 /-! ## Records under distinct identifiers -/
 
 /-- A roster that holds one record under each identifier holds no other record with a member's

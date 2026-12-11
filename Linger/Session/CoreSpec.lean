@@ -1434,6 +1434,14 @@ def closesFirst {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (
     S × List (Effect Plan) :=
   ((step s ev).1, (step s ev).2.filter Effect.closes ++ (step s ev).2.filter (!Effect.closes ·))
 
+/-- A wrong transition: `step`, which asks a reply's rendered frames after every other effect, as a
+daemon that queued a reply's frames behind its other writes would: a request's `done` then goes
+out ahead of the frames it ends. The headline about what linger bounds is shown to reject it. -/
+@[expose]
+def repliesLate {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (s : S) (ev : E) :
+    S × List (Effect Plan) :=
+  ((step s ev).1, (step s ev).2.filter (!Effect.rendered ·) ++ (step s ev).2.filter Effect.rendered)
+
 /-- A wrong transition: `step`, which at a message that asks the stop of the session's processes
 asks the daemon's exit in its place, as a daemon that took a client's kill for its own end would:
 it leaves the program running. The headline that only an ending or a writer's kill asks the stop,
@@ -1860,6 +1868,13 @@ def Offloop.run {R W : Type} (ask : Offloop R W → W → Offloop R W × Option 
 none is coalesced. The headline about off-loop writes is shown to reject it. -/
 @[expose]
 def Offloop.eager {R W : Type} (o : Offloop R W) (w : W) : Offloop R W × Option W := (o, some w)
+
+/-- A wrong decision: while a write runs, it drops the write it is asked for, where it should keep
+it to start when the running one ends, so that the latest state need never reach the disk. The
+headline about off-loop writes is shown to reject it. -/
+@[expose]
+def Offloop.skipsBusy {R W : Type} (o : Offloop R W) (w : W) : Offloop R W × Option W :=
+  if o.running.isSome then (o, none) else (o, some w)
 
 /-- What a daemon's off-loop writes of one kind hear: a write asked for, or the end of the one
 running. -/
@@ -3297,6 +3312,12 @@ rejects it. -/
 @[expose]
 def eager (P : Process) : Process := { P with ask := Offloop.eager }
 
+/-- A wrong process: while one of its daemon's off-loop writes runs, it drops a write it asks for
+(`Offloop.skipsBusy`), so that the latest state need never reach the disk. The headline about what
+linger bounds rejects it. -/
+@[expose]
+def skipsBusy (P : Process) : Process := { P with ask := Offloop.skipsBusy }
+
 /-- A wrong process: an upgrade's exec keeps the listening socket and the pty alone, and drops the
 connections, the signal pipe and the locks. The headline that an upgrade carries the session over
 rejects it. -/
@@ -3594,6 +3615,12 @@ headline about what linger bounds rejects it. -/
 @[expose]
 def resizesTwice {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := fun s _ => (s, [.resizePty 1 1, .resizePty 1 1]) }
+
+/-- A wrong machine: `M`, which asks a reply's rendered frames after every other effect
+(`Session.repliesLate`). The headline about what linger bounds rejects it. -/
+@[expose]
+def repliesLate {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.repliesLate M.step }
 
 /-- A wrong machine: `M`, which reads each connection whose terminal has no size as a watcher's
 (`Session.watchesUnsized`). The headline that a connection's messages alone give it its rights

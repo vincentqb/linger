@@ -132,6 +132,25 @@ theorem bounded_rejects_oversize :
     ¬App.Bounded.of (Session.Machine.oversends Session.impl) Session.process App.client Import.impl :=
   bounded_rejects_oversize_parts
 
+private theorem bounded_rejects_late_parts :
+    ¬App.Bounded State.boot Handoff.load (Session.repliesLate Session.step) State.peers
+        State.fieldList State.nextTick Session.process App.client Import.impl := by
+  intro h
+  -- a capture's `done` goes out ahead of the frames it ends, so that its last effect is a frame
+  have reached :
+      reach State.boot Handoff.load (Session.repliesLate Session.step)
+          (.boot (Vt.Vt.init 1 1) [] []) [.connected 0] =
+        some (trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 0]).1 := by
+    rw [reach_boot, trace_states Session.step (Session.repliesLate Session.step) fun _ _ => rfl]
+  exact
+    Session.not_oneReply_of_last_rendered (by decide +kernel)
+      ((h.1 _ _ _ reached).2.2.2.1 0 .screen).1
+
+theorem bounded_rejects_late :
+    ¬App.Bounded.of (Session.Machine.repliesLate Session.impl) Session.process App.client
+        Import.impl :=
+  bounded_rejects_late_parts
+
 private theorem bounded_rejects_twice_parts :
     ¬App.Bounded State.boot Handoff.load
         (fun (s : State) (_ : Event) =>
@@ -175,6 +194,19 @@ theorem bounded_rejects_polling :
     ¬App.Bounded.of Session.impl (Process.polling Session.process) App.client Import.impl :=
   bounded_rejects_polling_parts
 
+private theorem bounded_rejects_skipping_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+        State.nextTick (Process.skipsBusy Session.process) App.client Import.impl := by
+  intro h
+  -- a write asked for while another runs is dropped: the first starts last, and none waits
+  have last := (h.2.1 (W := Bool) [.ask false] true 0).1
+  revert last
+  decide
+
+theorem bounded_rejects_skipping :
+    ¬App.Bounded.of Session.impl (Process.skipsBusy Session.process) App.client Import.impl :=
+  bounded_rejects_skipping_parts
+
 private theorem bounded_rejects_eager_parts :
     ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
         State.nextTick (Process.eager Session.process) App.client Import.impl := by
@@ -197,6 +229,30 @@ private theorem bounded_rejects_held_parts :
 theorem bounded_rejects_held :
     ¬App.Bounded.of Session.impl Session.process (App.Client.heldThrough App.client) Import.impl :=
   bounded_rejects_held_parts
+
+private theorem bounded_rejects_unwritten_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+        State.nextTick Session.process (App.Client.writesNothing App.client) Import.impl := by
+  intro h
+  -- a capture that loads and renders, and writes nothing
+  exact absurd h.2.2.1.2.1 (by decide)
+
+theorem bounded_rejects_unwritten :
+    ¬App.Bounded.of Session.impl Session.process (App.Client.writesNothing App.client)
+        Import.impl :=
+  bounded_rejects_unwritten_parts
+
+private theorem bounded_rejects_unlocked_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+        State.nextTick Session.process (App.Client.readsUnlocked App.client) Import.impl := by
+  intro h
+  -- a capture that loads the checkpoint holding none of the locks
+  exact absurd h.2.2.1.2.2.1 (by decide)
+
+theorem bounded_rejects_unlocked :
+    ¬App.Bounded.of Session.impl Session.process (App.Client.readsUnlocked App.client)
+        Import.impl :=
+  bounded_rejects_unlocked_parts
 
 private theorem bounded_rejects_inside_parts :
     ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList

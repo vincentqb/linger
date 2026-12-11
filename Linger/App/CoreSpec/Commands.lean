@@ -802,6 +802,19 @@ def Client.heldThrough {V : Type} (K : Client.Policy V) : Client.Policy V :=
 def Client.writesInside {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with capture := [.acquire, .load, .render, .write, .release] }
 
+/-- A wrong client: one whose capture loads and renders under the locks and lets them go, but never
+writes what it rendered, so that it prints nothing. -/
+@[expose]
+def Client.writesNothing {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with capture := [.acquire, .load, .render, .release] }
+
+/-- A wrong client: one whose capture reads the checkpoint holding none of the name's locks, as a
+reader that trusted the atomic rename would, while a resume or a kill of the name may be under
+way. -/
+@[expose]
+def Client.readsUnlocked {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with capture := [.load, .render, .write] }
+
 /-- A wrong client: one whose attach keeps every daemon as it is. -/
 @[expose]
 def Client.keeps {V : Type} (K : Client.Policy V) : Client.Policy V :=

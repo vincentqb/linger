@@ -2116,6 +2116,12 @@ theorem bounded_rejects_oversize :
   sorry
 
 @[kills bounded]
+theorem bounded_rejects_late :
+    ¬App.Bounded.of (Session.Machine.repliesLate Session.impl) Session.process App.client
+        Import.impl := by
+  sorry
+
+@[kills bounded]
 theorem bounded_rejects_twice :
     ¬App.Bounded.of (Session.Machine.resizesTwice Session.impl) Session.process App.client
         Import.impl := by
@@ -2133,12 +2139,29 @@ theorem bounded_rejects_polling :
   sorry
 
 @[kills bounded]
+theorem bounded_rejects_skipping :
+    ¬App.Bounded.of Session.impl (Process.skipsBusy Session.process) App.client Import.impl := by
+  sorry
+
+@[kills bounded]
 theorem bounded_rejects_eager :
     ¬App.Bounded.of Session.impl (Process.eager Session.process) App.client Import.impl := by sorry
 
 @[kills bounded]
 theorem bounded_rejects_held :
     ¬App.Bounded.of Session.impl Session.process (App.Client.heldThrough App.client)
+        Import.impl := by
+  sorry
+
+@[kills bounded]
+theorem bounded_rejects_unwritten :
+    ¬App.Bounded.of Session.impl Session.process (App.Client.writesNothing App.client)
+        Import.impl := by
+  sorry
+
+@[kills bounded]
+theorem bounded_rejects_unlocked :
+    ¬App.Bounded.of Session.impl Session.process (App.Client.readsUnlocked App.client)
         Import.impl := by
   sorry
 
