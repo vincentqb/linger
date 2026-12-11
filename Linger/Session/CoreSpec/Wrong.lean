@@ -782,6 +782,19 @@ shorter than the hang bound rejects it. -/
 @[expose]
 def repliesBriefly (P : Process) : Process := { P with replyMs := 2000 }
 
+/-- A wrong process: a daemon cuts a connection off once it has drained it for three seconds,
+though a client a loaded host slows takes longer to read what it is owed. The headline that no
+verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def drainsBriefly (P : Process) : Process := { P with drainTimeoutMs := 3000 }
+
+/-- A wrong process: its ending gives the session's processes a second after each signal, so that
+a program a loaded host slows as it saves its work on SIGHUP is killed before it is done. The
+headline that no verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def stopsBriefly (P : Process) : Process :=
+  { P with ending := P.ending.map fun send => { send with wait := 1000 } }
+
 /-- A wrong process: its daemon listens on what `P`'s lists, and TCP port 8080 besides
 (`Session.listensTcp`). The headline that linger listens on no IP port rejects it. -/
 @[expose]

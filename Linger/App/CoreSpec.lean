@@ -3198,8 +3198,9 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
 
 /-- **No verdict linger gives rests on a wait shorter than the hang bound, and no wait waits for a
 daemon** (`patient`), given the session's process (`P`), which tells how long a starting daemon
-waits for its name's locks, a daemon for each probe of the binary an upgrade names and a command
-for a daemon's reply, the names directory (`N`), which tells how long a rename waits for the names
+waits for its name's locks, a daemon for each probe of the binary an upgrade names, a command for
+a daemon's reply, a daemon for a connection it closes to take what it is owed, and an ending for
+the session's processes after each of its signals, the names directory (`N`), which tells how long a rename waits for the names
 lock another rename holds and what a process does about a session's lock it tried, from who holds
 it, linger's client (`K`), which tells how long `ls --summary` waits for the daemons it asks,
 `start` for its daemon's report and for the socket of a daemon it spawned, `upgrade` for its
@@ -3229,6 +3230,8 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
     Os.hangMs ≤ K.heldNameMs ∧
     Os.hangMs ≤ I.exportMs ∧
     Os.hangMs ≤ I.commandMs ∧
+    Os.hangMs ≤ P.drainTimeoutMs ∧
+    (∀ send ∈ P.ending, Os.hangMs ≤ send.wait) ∧
     (∀ holder expired, N.onLock holder expired = Session.Claim.moveOf holder expired) ∧
     ∀ (status : List (String × String) → Display.Status.Status)
       (previous : Option (List (String × Display.Status.Attention)))

@@ -715,8 +715,8 @@ structure Sigkill where
 /-- SIGKILL a process that sleeps (`sleeping`) or keeps a CPU busy (any other `kind`), each
 ignoring SIGHUP, SIGINT, SIGQUIT and SIGTERM, and watch it end under the hang guard. It is this
 run's own child, left unreaped until the run has looked, so its end shows as it happens. That it
-ends within a second, as the daemon's own wait looks (`Signal.Ends`), is a claim about time, which
-the perf suite reports. -/
+ends within a second, far within the hang bound its claim states (`Signal.Ends`), is a matter of
+time, which the perf suite reports. -/
 def sigkillRun (kind : String) : IO Sigkill := do
   let body := if kind == "sleeping" then "exec sleep 600" else "while :; do :; done"
   let child ←

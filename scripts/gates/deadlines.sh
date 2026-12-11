@@ -1,0 +1,88 @@
+# The program's deadlines, each with what it decides. Deadlines are for tools that hang, never for
+# load: load changes latency, never a verdict, so a wait after which linger decides that something
+# failed, hung or is not there lasts no less than the hang bound (`Os.hangMs`, 10 s). Each
+# duration the program defines, a definition or a field whose name ends in `Ms`, on one line, is
+# one of these: the hang bound itself, or a number of milliseconds no smaller; the pure code's
+# definition of a field the headline `patient` holds to the hang bound (`App.Patient`), or a value
+# taken from such a field; a sample window, after which what has not answered shows as `?`, a
+# provisional view the next one replaces, never a verdict: a listing's, listingMs (2 s), an
+# attached title's, titleSampleMs (1 s), and a remote listing's, remoteQueryTimeoutMs (3 s); or a
+# cadence, which says only how often linger looks and decides nothing: serve's sampler's next
+# listing, sampleMs (1 s), a daemon's next try at a connection it could not accept, acceptRetryMs
+# (1 s), its look whether a checkpoint's save ended, saveCheckMs (50 ms), and its look for the end
+# of a program whose terminal closed, reapWaitMs (10 ms, doubling up to a second).
+dl_hang="$(sed -n 's/^def hangMs : Nat := \([0-9][0-9]*\)$/\1/p' packages/os/Os/CoreSpec.lean)"
+[ -n "$dl_hang" ] || fail "packages/os/Os/CoreSpec.lean must define the hang bound as \`def hangMs : Nat := N\`"
+dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
+  | grep -o 'Os[.]hangMs ≤ [A-Z][.][[:alnum:]]*' | sed 's/^.*[.]//' | sort -u)"
+[ -n "$dl_patient" ] || fail "Linger/App/CoreSpec.lean's \`Patient\` holds no field to the hang bound"
+dl_windows='listingMs titleSampleMs remoteQueryTimeoutMs'
+dl_cadences='sampleMs acceptRetryMs saveCheckMs reapWaitMs'
+dl_defs="$(code_grep '^[[:space:]]*((private|protected) )?(def|abbrev) [[:alnum:]_.]*Ms : [[:alnum:]]+ :=|^[[:space:]]+[[:lower:]][[:alnum:]]*Ms : (Nat|Int32) :=' 'Linger/*.lean' \
+    ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
+    'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
+    ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' ':!packages/*/Challenge.lean' \
+    ':!packages/*/Solution.lean')" || true
+printf '%s\n' "$dl_defs" | while IFS= read -r dl_line; do
+  [ -n "$dl_line" ] || continue
+  dl_code="${dl_line#*:}"; dl_code="${dl_code#*:}"
+  dl_name="$(printf '%s\n' "$dl_code" \
+    | sed -E 's/^[[:space:]]*((private|protected) )?((def|abbrev) )?([[:alnum:]_.]*Ms) : .*$/\5/')"
+  dl_name="${dl_name##*.}"
+  dl_rhs="$(printf '%s\n' "$dl_code" | sed -E 's/^[^=]*:=[[:space:]]*//; s/[[:space:]]+$//')"
+  [ -n "$dl_rhs" ] || fail "${dl_line%%:*}: $dl_name spans lines; define a duration on one line, which this gate reads"
+  dl_ok=''
+  [ "$dl_rhs" = 'Os.hangMs' ] && dl_ok=1
+  case "$dl_rhs" in
+    *[!0-9]*) ;;
+    *) [ "$dl_rhs" -ge "$dl_hang" ] && dl_ok=1 ;;
+  esac
+  for dl_field in $dl_patient; do
+    case "${dl_line%%:*}" in
+      */CoreCode.lean | */CoreCode/*) [ "$dl_name" = "$dl_field" ] && dl_ok=1 ;;
+    esac
+    printf '%s\n' "$dl_rhs" | grep -Eq "^(Int32[.]ofNat )?[[:alnum:]_.]+[.]$dl_field\$" && dl_ok=1
+  done
+  for dl_listed in $dl_windows $dl_cadences; do
+    [ "$dl_name" = "$dl_listed" ] && dl_ok=1
+  done
+  [ -n "$dl_ok" ] || fail "${dl_line%%:*}: $dl_name := $dl_rhs is shorter than the hang bound, or is no field \`patient\` holds to it; a verdict waits the hang bound, \`Os.hangMs\`, and a sample window or a cadence joins the list in scripts/gates/deadlines.sh with its reason"
+done
+for dl_listed in $dl_windows $dl_cadences; do
+  printf '%s\n' "$dl_defs" \
+    | grep -Eq "(def|abbrev) ([[:alnum:]_]+[.])*$dl_listed : |^[^:]+:[0-9]+:[[:space:]]+$dl_listed : " \
+    || fail "scripts/gates/deadlines.sh lists $dl_listed, which the program no longer defines"
+done
+# Each wait the program's code spells as a number, with its reason: the picker's poll, every
+# 50 ms, a cadence; its wait for the rest of a key's sequence, 150 ms, as readline and fzf wait,
+# which `Input.Seq.waits` says only whether a sequence takes; its listing each second, a cadence;
+# the stop of a listing command it no longer wants, a second after SIGTERM, cleanup after a
+# verdict; an attach's and a saved view's polls for a resize, every 200 ms, and an attach's
+# title sample once a second, cadences; the daemon's notice that a write waits on the disk,
+# after a second, a cadence, since it is a notice and decides nothing; its look for the end of a
+# program whose terminal is open, once a second, and the doubling of reapWaitMs up to a second,
+# cadences; the daemon's final drain and an info reply's read, each a poll of at most 100 ms
+# toward the deadline it waits for, cadences; and the reap of a tool killed once its patience ran
+# out, for at most a second, cleanup after the verdict.
+dl_sites="$(code_grep '(monotonicMs[)]|[^[:alnum:]_.]now) [+] (if [^[:space:]]+ then )?[0-9]|[[:alnum:]]Ms := min [0-9]|- [[:alnum:]_.]+ ≥ [0-9]|[.]stop [[:alnum:]_]+ [0-9]|(^|[^[:alnum:]_.])within [0-9]|← poll .* [1-9][0-9]*$|min [0-9]+ [(]deadline - now[)]|let [[:alnum:]_]*Ms( : [[:alnum:]]+)? := [0-9]' 'Linger/*.lean' \
+    ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
+    'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
+    ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' ':!packages/*/Challenge.lean' \
+    ':!packages/*/Solution.lean' \
+  | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
+expected_sites='Linger/Selector/WorldCode.lean: let ready ← poll fds events 50
+Linger/Selector/WorldCode.lean: else if Input.pending decoder && (← monotonicMs) - lastInput ≥ 150 then
+Linger/Selector/WorldCode.lean: nextListing := (← monotonicMs) + 1000
+Linger/Selector/WorldCode.lean: Os.Shell.Command.stop pending 1000
+Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
+Linger/Session/WorldCode/Client.lean: nextSummary := (← monotonicMs) + 1000
+Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] 200
+Linger/Session/WorldCode/Daemon.lean: let tellAt := (← monotonicMs) + 1000
+Linger/Session/WorldCode/Daemon.lean: deadlines := (now + if rt.ptyOpen then 1000 else rt.reapWaitMs) :: deadlines
+Linger/Session/WorldCode/Daemon.lean: rt := { rt with reapWaitMs := min 1000 (2 * rt.reapWaitMs) }
+Linger/Session/WorldCode/Daemon.lean: let revs ← poll fds (Array.replicate fds.size POLLOUT) (Int32.ofNat (min 100 (deadline - now)))
+Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
+packages/os/Os/WorldCode.lean: let reaped := (← monotonicMs) + 1000'
+[ "$dl_sites" = "$expected_sites" ] \
+  || fail "the waits the program spells as a number changed; a verdict waits the hang bound, \`Os.hangMs\`, and a cadence or cleanup after a verdict joins the list in scripts/gates/deadlines.sh with its reason:
+$dl_sites"

@@ -113,17 +113,18 @@ def Spawn.Clean
         (reset.mask = true → ∀ sig, started.blocked sig = false) ∧
         (reset.descriptors = true → ∀ fd, 3 ≤ fd → started.descriptor fd = none)
 
-/-- SIGKILL ends a process within a second. `gone sig ms pid` says whether the process `pid` has
-ended `ms` milliseconds after signal `sig` reached it: SIGKILL, which no process can catch,
-ignore or block, has ended each process it reached once a second has passed, whatever the process
-was doing. A process that SIGKILL reached and that still runs a second later falsifies it, as one
-stuck in the kernel does. A signal reaches only a running process of the sender's user, so of a
-terminal session linger's signals miss a process that left it with `setsid`, one that runs as
-another user and one forked after linger looked for the session's processes; on macOS, and on
-Linux before 5.3, a pid freed and reused between reading its session and signalling it could
-receive them instead. -/
+/-- SIGKILL ends a process within the hang bound. `gone sig ms pid` says whether the process `pid`
+has ended `ms` milliseconds after signal `sig` reached it: SIGKILL, which no process can catch,
+ignore or block, has ended each process it reached once the hang bound, `Os.hangMs`, has passed,
+whatever the process was doing and however loaded the host. A process that SIGKILL reached and
+that still runs that long after falsifies it, as one stuck in the kernel does. A signal reaches
+only a running process of the sender's user, so of a terminal session linger's signals miss a
+process that left it with `setsid`, one that runs as another user and one forked after linger
+looked for the session's processes; on macOS, and on Linux before 5.3, a pid freed and reused
+between reading its session and signalling it could receive them instead. -/
 @[expose, reducible]
-def Signal.Ends (gone : UInt32 → Nat → Nat → Bool) : Prop := ∀ pid ms, 1000 ≤ ms → gone 9 ms pid
+def Signal.Ends (gone : UInt32 → Nat → Nat → Bool) : Prop :=
+  ∀ pid ms, Os.hangMs ≤ ms → gone 9 ms pid
 
 /-- poll(2) waits out its timeout. `quiet timeout ms` says that a poll with that timeout returned
 after `ms` milliseconds with none of its descriptors ready and no signal caught. Such a poll

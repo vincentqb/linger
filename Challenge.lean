@@ -1895,6 +1895,18 @@ theorem patient_rejects_brief_command :
   sorry
 
 @[kills patient]
+theorem patient_rejects_brief_drain :
+    ¬App.Patient (Process.drainsBriefly Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_brief_stop :
+    ¬App.Patient (Process.stopsBriefly Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
 theorem patient_rejects_waits_out_owner :
     ¬App.Patient Session.process (Names.Directory.waitsOutOwner Session.names) App.client
         Import.impl Display.listing := by

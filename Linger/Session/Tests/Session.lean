@@ -1052,9 +1052,9 @@ example :
 
 /-- `stops_exactly`'s hypotheses can be met together, by a group that is not empty: the program 1
 and its job 2 are the members of the group 1, which a signal to the group reaches, and SIGKILL
-has ended each process it reached once the grace has passed. -/
+has ended each process it reached once the hang bound has passed. -/
 example :
-    Signal.Ends (fun signal ms _ => signal == 9 && decide (1000 ≤ ms)) ∧
+    Signal.Ends (fun signal ms _ => signal == 9 && decide (Os.hangMs ≤ ms)) ∧
       Os.Signal.Group (fun pgid pid => pgid == 1 && (pid == 1 || pid == 2))
         (fun pgid pid => pgid == 1 && (pid == 1 || pid == 2)) ∧
       [1, 2].all ((fun pgid pid => pgid == 1 && (pid == 1 || pid == 2)) 1) = true :=

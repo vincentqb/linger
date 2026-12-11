@@ -58,6 +58,7 @@ fail() { printf 'GATE FAIL: %s\n' "$1" >&2; kill -s TERM "$$"; exit 1; }
 
 . scripts/gates/ci.sh
 . scripts/gates/timers.sh
+. scripts/gates/deadlines.sh
 . scripts/gates/output.sh
 . scripts/gates/stamp.sh
 

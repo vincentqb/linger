@@ -538,21 +538,24 @@ def run : IO UInt32 :=
       expect (exportRc != 0 && has exportErr "could not read live session: work" && exportedAtOnce)
           s!"an export in another runtime directory refuses its live session at once: {exportErr.trimAscii}"
       -- an offline reader of the first runtime directory holds a name only while it reads, so a
-      -- command of the other one waits for it, as for a reader of its own, and then reads the name
+      -- command of the other one waits for it, as for a reader of its own, and then reads the
+      -- name: past the hang bound, as long as a session's ending may hold its name
       let readName := "held-other"
       let readVt := (Terminal.Vt.Vt.init 20 2).feedBytes "other\r\nreader".toUTF8
       IO.FS.writeBinFile s!"{stateDir}/{readName}.ckpt"
           (Linger.Session.Checkpoint.saveBytes ⟨readVt, e.dir, []⟩)
       let (hold, release) ←
         pathsHold [s!"{e.dir}/r1/linger/{readName}.lock", s!"{stateDir}/.locks/{readName}.lock"]
-      let read ← whileHeld hold release stopMs (e.cliEnv other #["capture", "--history", readName])
+      let read ←
+        whileHeld hold release (Os.hangMs + stopMs)
+            (e.cliEnv other #["capture", "--history", readName])
       let (readRc, readOut, readErr) := read.result
       expect
           (read.taken && read.released && read.outlasted && readRc == 0 &&
             readOut.toUTF8.toList == Terminal.Render.history readVt)
           s!"a command of another runtime directory waits for an offline reader of the first, which \
-            holds the name only while it reads, and then reads it ({read.taken} {read.released} \
-            {read.outlasted} {readRc}: {readErr.trimAscii})"
+            holds the name only while it reads, past the hang bound, and then reads it \
+            ({read.taken} {read.released} {read.outlasted} {readRc}: {readErr.trimAscii})"
       let (otherKillRc, _, _) ← e.cliEnv (splitEnv e 2) #["kill", "work"]
       -- a negative window: a deletion the refused kill set off would show within it, and load
       -- can only hide one

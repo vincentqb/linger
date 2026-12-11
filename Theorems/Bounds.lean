@@ -285,11 +285,13 @@ theorem bounded_rejects_unbounded :
 
 theorem patient :
     App.Patient Session.process Session.names App.client Import.impl Display.listing := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ _ => ?_, fun _ _ _ => ?_⟩ <;>
+  refine
+      ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ _ => ?_, fun _ _ _ => ?_⟩ <;>
     simp only [process_claimWaitMs, process_probeMs, process_replyMs, names_lockWaitMs,
       App.client_summaryMs, App.client_startWaitMs, App.client_socketWaitCapMs,
       App.client_upgradeWaitMs, App.client_heldNameMs, Import.impl_exportMs,
-      Import.impl_commandMs, names_onLock, Claim.move_eq_moveOf, listing_held]
+      Import.impl_commandMs, process_drainTimeoutMs, process_ending, names_onLock,
+      Claim.move_eq_moveOf, listing_held]
   all_goals first | decide | rfl
 
 theorem patient_rejects_brief_claim :
@@ -380,13 +382,29 @@ theorem patient_rejects_brief_command :
   obtain ⟨-, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
+theorem patient_rejects_brief_drain :
+    ¬App.Patient (Process.drainsBriefly Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  intro h
+  -- a daemon that cuts a connection off once it has drained it for three seconds
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  exact absurd brief (by decide)
+
+theorem patient_rejects_brief_stop :
+    ¬App.Patient (Process.stopsBriefly Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  intro h
+  -- an ending that gives the session's processes a second after each signal
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  exact absurd brief (by decide)
+
 theorem patient_rejects_waits_out_owner :
     ¬App.Patient Session.process (Names.Directory.waitsOutOwner Session.names) App.client
         Import.impl Display.listing := by
   intro h
   -- a process that finds a daemon holding a session's lock would wait for it until its deadline,
   -- though the daemon holds it for its life
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, moves, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, moves, -⟩ := h
   exact absurd (moves (some .daemon) false) (by
     simp only [Names.Directory.waitsOutOwner, names_onLock, Option.map_some, Claim.move_eq_moveOf]
     decide)
@@ -397,7 +415,7 @@ theorem patient_rejects_unheld :
   intro h
   -- a live row whose daemon gave no answer, which the sample before counted as asking, would
   -- count nothing
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, held⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, held⟩ := h
   exact absurd (held (fun _ => ⟨.none, .unknown⟩) (some [("a", .asked)])
     [[("name", "a"), ("state", "live")]]) (by decide)
 

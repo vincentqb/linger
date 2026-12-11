@@ -305,10 +305,12 @@ program's process group, and the rest of its terminal session, with each `Send` 
 ending in turn, then tells how the session ended and writes the end record. A process that left the
 terminal session with `setsid` is out of reach. -/
 
-/-- How long the processes of an ending session have, after the signal that asks them to end,
-before SIGKILL ends what remains: a second. -/
+/-- How long the processes of an ending session have after each signal: after the one that asks
+them to end, before SIGKILL ends what remains, and after SIGKILL, before the stop takes what still
+runs as stuck: the hang bound, `Os.hangMs`, since a loaded host slows a program that saves its work
+and never changes that it would. -/
 @[expose]
-def grace : Nat := 1000
+def grace : Nat := Os.hangMs
 
 /-- Whom one signal of an ending reaches. -/
 inductive Target where

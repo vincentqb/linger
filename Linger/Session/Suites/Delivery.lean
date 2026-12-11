@@ -360,6 +360,39 @@ def closeGrace (dir : String) (shutdown : Bool) : IO Unit := do
       expect (rt.conn? fd).isNone
           s!"delivery/{tag}/nonreader-released ({(← IO.monoMsNow) - began} ms)"
 
+/-- A client a loaded host slows gets what it is owed: the final drain serves a client that reads
+nothing for half the hang bound, longer than the three seconds the drain once gave it, every byte
+it is owed once it reads, and then closes it. -/
+def slowReader (dir : String) : IO Unit := do
+  withPair dir "slow-reader" (Terminal.Vt.Vt.init 20 5) fun rt peer fd => do
+      let mut rt := rt
+      let owed := 16 * Session.outputChunk
+      for _ in [:16] do
+        let (rt', feedback) ←
+          runEffect rt (.send fd.toNat (.output (List.replicate Session.outputChunk 0x41)))
+        rt ← pump rt' feedback
+      let reader ←
+        IO.asTask
+            (do
+              -- pacing: the reader a loaded host slows, which takes nothing for half the bound
+              IO.sleep (Os.hangMs / 2).toUInt32
+              drainUntilEnd peer)
+            Task.Priority.dedicated
+      rt ← drainConns rt
+      let (bytes, ended) ← IO.ofExcept (← IO.wait reader)
+      unless ended do
+        hung "the slow reader's end of file"
+      let (_, msgs) := ({} : Wire.Decoder).feed bytes.toList
+      let served :=
+        msgs.foldl
+          (fun n msg =>
+            match msg with
+            | .output payload => n + payload.length
+            | _ => n)
+          0
+      expect ((rt.conn? fd).isNone && served == owed)
+          s!"delivery/slow-reader/served ({served} of {owed} bytes)"
+
 /-- Removing a client from the pure roster must not permit unbounded retired
 socket plans. Exercise actual accepts while earlier clients stay stalled. -/
 def closingBound (dir : String) : IO Unit := do
@@ -767,8 +800,8 @@ def run (only : Option String := none) : IO UInt32 := do
       ("repeat", repeatedAttach), ("duplicate", duplicateEffect), ("prefix", prefixOrder),
       ("title", titleChunks), ("live-bound", liveBound),
       ("close-grace", fun dir => closeGrace dir false),
-      ("shutdown-grace", fun dir => closeGrace dir true), ("closing-bound", closingBound),
-      ("close-order", closeOrder), ("large-batch", largeBatch),
+      ("shutdown-grace", fun dir => closeGrace dir true), ("slow-reader", slowReader),
+      ("closing-bound", closingBound), ("close-order", closeOrder), ("large-batch", largeBatch),
       ("failure-feedback", failureFeedback), ("unwritable", unwritable),
       ("ending-held", endingHeld), ("ending-socket", endingSocket), ("ending-input", endingInput),
       ("ending-bound", endingBound), ("serve", serveTail)]

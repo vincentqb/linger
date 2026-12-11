@@ -62,8 +62,10 @@ def stopOf (bytes : List UInt8) : Option (UInt8 × Bool) :=
     (signal, !(bytes.takeWhile (!stopSignals.contains ·)).contains 0)
 
 /-- How long a daemon lets a connection finish the bytes it owes once it closes it, and every
-connection once the session has ended: one grace period for both. -/
-def drainTimeoutMs : Nat := 3000
+connection once the session has ended: the hang bound, for both, past which it takes a client that
+reads nothing as hung, since a loaded host slows a client's reads and never changes them. -/
+@[expose]
+def drainTimeoutMs : Nat := Os.hangMs
 
 /-- How long a starting daemon waits for its name's locks, which an offline reader holds only
 while it loads and prints a checkpoint: the hang bound, past which it takes the holder as hung and

@@ -30,13 +30,13 @@ label says what the deadline cut. A summary among stalled peers ends within half
 window for each would take, and, when strict, counts the responsive peer behind them, which
 answers within the shared window. An attach refuses a silent daemon once its `info` answer is
 overdue, `Client.replySilenceMs`, and a kill ends a program that ignores SIGHUP once its grace,
-`Stop.grace`, has passed, each within a second more; SIGKILL ends a process within a second, as the
-daemon's own wait looks (`Signal.Ends`); an attach whose daemon cannot read its checkpoint gives up
-long before the 30 s cap of its wait. First, and without a budget, it prints what each call of
-`Os.Shell` that Lean's runtime answers costs (`callsRun`). Each cost prints with its budget and the
-host's one-minute load average, so a slow run says how busy the host was. Budgets are about five
-times the cost measured when they were set, so on an idle host only a pathological regression
-exceeds one.
+`Stop.grace`, has passed, each within a second more; SIGKILL ends a process within a second, far
+within the hang bound its claim states (`Signal.Ends`); an attach whose daemon cannot read its
+checkpoint gives up long before the 30 s cap of its wait. First, and without a budget, it prints
+what each call of `Os.Shell` that Lean's runtime answers costs (`callsRun`). Each cost prints with
+its budget and the host's one-minute load average, so a slow run says how busy the host was.
+Budgets are about five times the cost measured when they were set, so on an idle host only a
+pathological regression exceeds one.
 
 `suites perf` reports: a cost over its budget says so and fails nothing. `suites perf strict`
 fails it. In either mode a workload that did not complete fails, since its cost would measure

@@ -377,8 +377,9 @@ public def checkSpawnClean : IO Unit := do
       finally
         stop pid master
 
-/-- SIGKILL ends a process within a second: a program in a terminal session of its own, which
-ignores SIGTERM, SIGINT and SIGHUP and sleeps, has ended a second after SIGKILL reached it. -/
+/-- SIGKILL ends a process within the hang bound: a program in a terminal session of its own,
+which ignores SIGTERM, SIGINT and SIGHUP and sleeps, has ended the hang bound, `Os.hangMs`, after
+SIGKILL reached it. -/
 @[tests Signal.Ends]
 public def checkSignalEnds : IO Unit := do
   let (pid, master) ←
@@ -389,11 +390,11 @@ public def checkSignalEnds : IO Unit := do
       refute "the program's terminal ended before it started"
     kill pid 9
     let sent ← monotonicMs
-    -- The claim's own bound, not a wait's window: the check fails only when a look a second or
-    -- more after SIGKILL finds the process running, and a look the host delays past the second
-    -- that finds it ended counts, so load on the check can only make it miss such a process.
+    -- The claim's own bound, not a wait's window: the check fails only when a look the hang
+    -- bound or more after SIGKILL finds the process running, and a look the host delays past the
+    -- bound that finds it ended counts, so load on the check can only make it miss such a process.
     let gone ←
-      within (sent + 1000) do
+      within (sent + Os.hangMs) do
           match ← reapNohang pid with
           | .running =>
             return false
@@ -401,7 +402,7 @@ public def checkSignalEnds : IO Unit := do
             reaped.set true
             return true
     unless gone do
-      refute "a process SIGKILL reached still ran a second later"
+      refute "a process SIGKILL reached still ran the hang bound later"
   finally
     stop pid master (← reaped.get)
 

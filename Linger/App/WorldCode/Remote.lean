@@ -170,8 +170,9 @@ structure Bridge where
   join : IO Asked
 
 /-- How long a host's `serve` may take to end once its attach is let go before its transport is
-stopped. -/
-def endMs : Nat := 5000
+stopped: the hang bound, past which it is taken as hung, since a loaded host slows its end and
+never changes it. -/
+def endMs : Nat := Os.hangMs
 
 /-- How a bridge of `serve`'s attach or table to a host's session, whose controls the step forwards
 to the host (`Effect.forward`), speaks for the step: whether each message the step forwarded on it

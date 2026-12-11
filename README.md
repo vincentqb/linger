@@ -58,9 +58,11 @@ time runs out first, as `timeout` does, and leaves the session running.
 
 Nobody hears that a session ended before its processes have. However it ends, by its program's
 own exit, a kill or a signal to its daemon, the session first ends every process of its program's
-process group and terminal session, with SIGHUP and, for one that outlives a second's grace,
-SIGKILL. So when a program exits leaving a job that ignores SIGHUP, a wait and an attached viewer
-hear how it ended up to that second later, as after a kill.
+process group and terminal session, with SIGHUP and, for one that outlives ten seconds' grace,
+SIGKILL: a loaded host slows a program that saves its work on SIGHUP, and never changes that it
+would. So when a program exits leaving a job that ignores SIGHUP, a wait and an attached viewer
+hear how it ended up to ten seconds later, and `linger kill` of a program that ignores SIGHUP
+returns ten seconds after it asked, once SIGKILL ended it.
 
 ## Capture
 
@@ -71,18 +73,19 @@ anyone hears how it ended, and a capture shows that screen until the next sessio
 by a start or a rename, or a kill discards it. A kill leaves none, so a capture after a kill finds
 no session. A capture that meets a daemon as it ends, one that goes before it answers, is answered
 as if it came after the ending: it looks at the name again while the ending holds it. A name held
-for ten seconds with no daemon answering gets the answer `wait` gives one, no answer, with
+for thirty seconds with no daemon answering gets the answer `wait` gives one, no answer, with
 status 125. An attach, or a `serve-table`, that meets a daemon as it ends, one that hangs up before
 it says what it is or closes the attach before it lets it in, looks at the name in the same way,
 then shows the screen the program left and says how it ended, as one that came after the ending
-does; a name held for ten seconds with no daemon saying what it is refuses the attach, saying
+does; a name held for thirty seconds with no daemon saying what it is refuses the attach, saying
 why.
 
 Another linger reading a session's files holds its name while it reads, which a loaded host
-slows. A command that reads them waits up to 10 s for such a reader: `ls NAME`, `ls --resurrect`
-and `ls --summary`, an attach, a kill, a rename onto the name, and the resume or kill of a saved
-tmux pane. A plain `ls` waits as long as it waits for daemons, 2 s, and then lists the session as
-live with its status `?`.
+slows, and so does a session as it ends. A command that reads them waits for such a holder:
+`ls --resurrect` and `ls --summary` up to 10 s, and `ls NAME`, an attach, a kill, a rename onto
+the name, and the resume or kill of a saved tmux pane up to 30 s, an ending's drain and its two
+signals' grace. A plain `ls` waits as long as it waits for daemons, 2 s, and then lists the session
+as live with its status `?`.
 
 ## Sending
 
