@@ -2,14 +2,17 @@ module
 
 public import Linger.App.CoreCode.Client
 public import Linger.Import.CoreCode.Resurrect
+public import Linger.Import.CoreSpec.Wrong
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Process
 public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Handoff
 public import Os.WorldSpec
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Wrong
 public import Linger.Session.CoreCode.Machine
 public import Linger.App.CoreSpec.Session
+public import Linger.App.CoreSpec.Wrong
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api

@@ -1,13 +1,16 @@
 module
 
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Wrong
 public import Linger.App.CoreSpec
 public import Os.WorldSpec
 public import Linger.Session.CoreCode.Names
 public import Linger.Session.CoreCode.Process
 public import Linger.Target.CoreCode.Remote
+public import Linger.Target.CoreSpec.Wrong
 public import Linger.Session.WorldSpec
 public import Linger.Import.CoreCode.Resurrect
+public import Linger.Import.CoreSpec.Wrong
 public import Linger.Session.CoreCode.Claim
 public import Terminal.CoreCode.Mediation
 public import Terminal.CoreSpec

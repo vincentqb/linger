@@ -12,6 +12,7 @@ import Input.Proofs
 import all Linger.Display.Proofs.View
 import all Linger.Display.Proofs.Listing
 public import Linger.Selector.CoreSpec
+public import Linger.Selector.CoreSpec.Wrong
 
 /-! Selection contracts within and between listing snapshots.
 

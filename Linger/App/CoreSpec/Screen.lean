@@ -20,11 +20,6 @@ structure Log (α : Type) where
   /-- How many entries before them were dropped. -/
   dropped : Nat := 0
 
-/-- A wrong part: a log that keeps every entry, whatever its cap. -/
-@[expose]
-def Log.keepAll {α : Type} (_ : Nat) (log : Log α) (entry : α) : Log α :=
-  { log with tail := log.tail ++ [entry] }
-
 /-! ## A session's terminal as rows
 
 A client with no terminal of its own follows a session's terminal as rows: the screen as a table
@@ -130,34 +125,6 @@ def Screen.Exact (told latest : Screen) (u : Screen.Update) : Prop :=
     u.removed.Nodup ∧
     u.cursor = (if told.cursor = latest.cursor then none else some latest.cursor) ∧
     u.title = (if told.title = latest.title then none else some latest.title)
-
-/-- A wrong part: an update that carries every line of the latest screen, changed or not, and its
-cursor and title. -/
-@[expose]
-def Screen.everyLine (_ latest : Screen) : Screen.Update :=
-  { lines := latest.lines.zipIdx.map fun (line, y) => (y, line), removed := [],
-    cursor := some latest.cursor, title := some latest.title }
-
-/-- A wrong part: an update that carries only the first line that changed. -/
-@[expose]
-def Screen.firstChange (told latest : Screen) : Screen.Update :=
-  {
-    lines :=
-      ((latest.lines.zipIdx.filter fun (line, y) => told.lines[y]? != some line).map
-            fun (line, y) => (y, line)).take
-        1,
-    removed := [], cursor := if told.cursor = latest.cursor then none else some latest.cursor,
-    title := if told.title = latest.title then none else some latest.title }
-
-/-- A wrong part: a second renderer of a terminal's screen, of the rows `rows` reads from it, which
-writes each cell's character as it is, keeping trailing blanks, and draws no pens. -/
-@[expose]
-def Screen.untrimmed {V : Type} (rows : V → List Terminal.Vt.Row) (v : V) : Screen :=
-  {
-    lines :=
-      (rows v).map fun row =>
-        { text := row.toList.flatMap fun c => String.utf8EncodeChar c.base, spans := [] },
-    cursor := { x := 0, y := 0, visible := true }, title := "" }
 
 /-- The size of the log a watch of a session's history keeps between two updates: the last this
 many lines that left the screen, and a count of those before them. -/
@@ -355,35 +322,6 @@ def Admits (f : Frame) : Prop :=
     f.cols ≤ 1000 ∧
     ∀ r ∈ f.changed, r.1 < f.rows ∧ ∀ s ∈ r.2, s.pen.attrs ≤ 63 ∧ ∀ c ∈ s.cells, Cell.Admitted c
 
-/-- A wrong part: a frame that carries every row of the latest grid, changed or not. -/
-@[expose]
-def everyRow (version : Nat) (_ : Option Grid) (latest : Grid) : Frame :=
-  { version, rows := latest.rows, cols := latest.cols,
-    changed := latest.lines.zipIdx.map fun (line, i) => (i, line), cursor := latest.cursor,
-    title := latest.title }
-
-/-- A wrong part: a frame that carries only the first row that changed. -/
-@[expose]
-def firstRow (version : Nat) (told : Option Grid) (latest : Grid) : Frame :=
-  { version, rows := latest.rows, cols := latest.cols,
-    changed :=
-      ((latest.lines.zipIdx.filter fun (line, i) =>
-                decide ((Grid.base told latest.rows latest.cols)[i]? ≠ some line)).map
-            fun (line, i) => (i, line)).take
-        1,
-    cursor := latest.cursor, title := latest.title }
-
-/-- A wrong part: a frame that carries the rows that differ from the grid's, as though a frame of
-another size kept the grid's rows. -/
-@[expose]
-def keepsRows (version : Nat) (told : Option Grid) (latest : Grid) : Frame :=
-  { version, rows := latest.rows, cols := latest.cols,
-    changed :=
-      (latest.lines.zipIdx.filter fun (line, i) =>
-            decide (((told.map (·.lines)).getD [])[i]? ≠ some line)).map
-        fun (line, i) => (i, line),
-    cursor := latest.cursor, title := latest.title }
-
 /-- **One renderer draws a table's grids**, of the terminals `live` admits, whose rows and
 columns `rowCount` and `colCount` count and whose rows `getRow` gives, where `utf8s` writes scalars
 in UTF-8, `trim` drops trailing blanks and `rowText` is a row as `capture` prints it, for the grids
@@ -409,21 +347,6 @@ def OneRenderer {V : Type} (live : V → Prop) (rowCount colCount : V → Nat)
         pensOf (row r) = r.toList.map (fun c => Pen.of c.pen) ∧
         Compact (row r) ∧
         utf8s (trim (scalarsOf (row r))) = rowText r ∧ Admits (changes sent told (render v))
-
-/-- A wrong part: runs of a row that drop each cell's marks. -/
-@[expose]
-def unmarked (row : Terminal.Vt.Row) : List Span :=
-  row.toList.map fun c =>
-    { pen := Pen.of c.pen,
-      cells := [{ width := c.width, scalars := if c.width = 0 then [] else [scalar c.base] }] }
-
-/-- A wrong part: runs of a row that spell the right half of a wide character with the blank it
-holds. -/
-@[expose]
-def spelledShadow (row : Terminal.Vt.Row) : List Span :=
-  row.toList.map fun c =>
-    { pen := Pen.of c.pen,
-      cells := [{ width := c.width, scalars := scalar c.base :: c.marks.map scalar }] }
 
 end Table
 

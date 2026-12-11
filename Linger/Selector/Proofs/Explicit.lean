@@ -1,6 +1,7 @@
 module
 
 public import Linger.Selector.CoreSpec
+public import Linger.Selector.CoreSpec.Wrong
 import all Linger.Selector.CoreCode.Picker
 import Linger.Display.CoreCode.View
 import all Linger.Selector.Proofs.Picker

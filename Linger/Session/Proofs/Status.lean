@@ -12,6 +12,7 @@ import all Linger.Session.Proofs.Checkpoint
 import all Linger.Session.Proofs.Session
 import Std.Data.String.ToNat
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Wrong
 
 /-! # What a session's status says
 

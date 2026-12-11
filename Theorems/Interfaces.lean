@@ -1,6 +1,7 @@
 module
 
 public import Linger.App.CoreCode.Cli
+public import Linger.App.CoreSpec.Wrong
 public import Linger.App.CoreCode.Serve
 public import Linger.App.CoreCode.Json
 public import Linger.App.CoreCode.RemoteClient
@@ -8,6 +9,7 @@ public import Linger.App.CoreCode.Screener
 public import Linger.App.CoreCode.Codec
 public import Linger.App.CoreCode.Peer
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Wrong
 public import Linger.Target.CoreCode.Remote
 public import Linger.Target.CoreSpec
 public import Terminal.CoreCode.Render

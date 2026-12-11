@@ -5,8 +5,10 @@ public import Linger.App.CoreCode.Recovery
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Wrong
 public import Linger.Session.CoreCode.Machine
 public import Linger.App.CoreSpec.Session
+public import Linger.App.CoreSpec.Wrong
 public import Linger.Session.WorldSpec
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec

@@ -19,8 +19,9 @@ command such as `docker exec`. Every remote command runs `linger serve` there, t
 the command reaches a shell: the world claim `Transport.Delivers` (`Linger.Target.WorldSpec`) says
 that a transport carries the bytes either way exactly, or runs nothing. What linger reads and
 checks of names, targets and hosts is one bundle (`Targets`), which `names_one_to_one`,
-`one_request` and `listing_exact` state, with the wrong bundles the kills put in place of linger's.
-Bodies are exposed: each definition here is its own specification. -/
+`one_request` and `listing_exact` state; the wrong bundles the kills put in place of linger's are
+in `Linger.Target.CoreSpec.Wrong`. Bodies are exposed: each definition here is its own
+specification. -/
 
 namespace Linger.Target.Name
 
@@ -57,15 +58,6 @@ name that is no key in hexadecimal, stays within a file name's 255 bytes. -/
 may start with `-` and so follows `--`, so that every session an older linger named stays
 reachable by its name. A new name is clean text. -/
 @[expose] def Accepted (s : String) : Prop := Usable s ∨ Valid s
-
-/-- A wrong acceptance: the one before names were clean text, which takes only a key, so a name
-with a space or a letter beyond ASCII is refused. The headline that a name round-trips through
-every command is shown to reject it. -/
-@[expose] def keyed (s : String) : Option String :=
-  if s.toList.length > 0 && s.toList.length ≤ maxLen && s.toList.all okChar &&
-      s.toList.head? != some '.' then
-    some s
-  else none
 
 end Linger.Target.Name
 
@@ -116,25 +108,5 @@ structure Targets where
   checkHosts : List String → Except String (List String)
   /-- Whether a word is a target. -/
   targetValid : String → Bool
-
-/-- Targets that accept only keys, as linger did before names were clean text (`Name.keyed`), so
-that a name with a space or a letter beyond ASCII is refused: `names_one_to_one` rejects them. -/
-@[expose]
-def keysOnly (T : Targets) : Targets := { T with accept := Name.keyed }
-
-/-- Targets whose check takes every word as a key, the empty one and `..` included:
-`names_one_to_one` rejects them. -/
-@[expose]
-def anyKey (T : Targets) : Targets := { T with check := fun s => some s }
-
-/-- Targets that take every word as a target, the empty one included: `names_one_to_one` rejects
-them. -/
-@[expose]
-def anyTarget (T : Targets) : Targets := { T with targetValid := fun _ => true }
-
-/-- Targets that take every list of hosts, one that repeats a host included: `names_one_to_one`
-rejects them. -/
-@[expose]
-def anyHosts (T : Targets) : Targets := { T with checkHosts := fun hosts => .ok hosts }
 
 end Linger.Target

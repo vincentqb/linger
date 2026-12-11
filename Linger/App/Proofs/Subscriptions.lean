@@ -1,6 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
+import Linger.App.CoreSpec.Wrong
 import Linger.App.CoreCode.Peer
 import Linger.App.CoreCode.Serve
 import Linger.Os.CoreCode.Answer

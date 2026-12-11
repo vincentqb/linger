@@ -4,6 +4,7 @@ import all Linger.Session.CoreCode
 import all Linger.Session.CoreCode.Driver
 import all Linger.Session.Proofs.Session
 import Linger.Session.CoreSpec
+import Linger.Session.CoreSpec.Wrong
 import Linger.Session.Proofs.Machine
 import Linger.Session.WorldSpec
 

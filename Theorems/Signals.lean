@@ -1,16 +1,21 @@
 module
 
 public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.Wrong
 public import Linger.App.CoreCode.Cli
 public import Linger.App.CoreCode.Json
 public import Linger.Display.CoreCode.Listing
+public import Linger.Display.CoreSpec.Wrong
 public import Linger.Selector.CoreCode.Picker
+public import Linger.Selector.CoreSpec.Wrong
 public import Linger.Os.CoreCode.Env
+public import Linger.Os.CoreSpec.Wrong
 public import Linger.Session.CoreCode.Start
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Process
 public import Linger.Session.CoreCode.Handoff
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Wrong
 public import Linger.Session.CoreCode.Machine
 public import Linger.App.CoreSpec.Session
 public import Terminal.CoreCode.Render

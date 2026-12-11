@@ -2,6 +2,7 @@ module
 
 import all Linger.Session.CoreCode.Buf
 import Linger.Session.CoreSpec
+import Linger.Session.CoreSpec.Wrong
 import Linger.Session.Proofs.Machine
 
 /-! # The runtime half of the bounds — the daemon's byte queues, proved

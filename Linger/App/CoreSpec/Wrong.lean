@@ -1,0 +1,975 @@
+module
+
+public import Linger.App.CoreSpec
+public import Linger.Os.CoreSpec.Wrong
+
+public section
+
+/-! # The command line's wrong parts
+
+The wrong parts the kills put in place of linger's: `serve`'s connections, JSON, screeners, remote
+clients and serve-table 1 peers, the command line, its command table and its route, `kill`'s
+rule, the handover's plans and the client's policies, each with what it gets wrong, and the parts
+they are built from, over `Linger.App.CoreSpec`, which imports what the command line is stated in,
+`Linger.App.CoreSpec.Commands`, and what `serve` shows of a terminal, `Linger.App.CoreSpec.Screen`.
+`Challenge.lean` imports this module for its kills. Bodies are exposed: each definition here is
+its own specification. -/
+
+namespace Linger.App.Commands
+
+/-- The command table before commands were one to one with operations, a wrong part: each of a
+command's spellings its own row, and `info` and `get` readers of what `ls` reports. Every
+operation has a command in it, but some have several. -/
+@[expose]
+def aliased : List Command :=
+  [("attach", .attach), ("a", .attach), ("ls", .list), ("list", .list), ("l", .list),
+        ("start", .start), ("resume", .resume), ("send", .send), ("s", .send), ("detach", .detach),
+        ("d", .detach), ("kill", .kill), ("k", .kill), ("info", .list), ("i", .list),
+        ("capture", .capture), ("c", .capture), ("resize", .resize), ("wait", .wait), ("w", .wait),
+        ("get", .list), ("g", .list), ("rename", .rename), ("upgrade", .upgrade)].map
+    fun (word, op) => { word, op, args := "", summary := "" }
+
+end Linger.App.Commands
+
+namespace Linger.App.Api
+
+/-- A wrong part: a route on which `detach` takes `kill`'s transition, and every other request
+its own. -/
+@[expose]
+def Request.crossed : Request → Act
+  | .detach target => (Request.kill target).act
+  | request => request.act
+
+end Linger.App.Api
+
+namespace Linger.App.Kill
+
+/-- The rule before the one `kill` follows, a wrong part, with its patience `patience`: only a name
+no process holds was an ending, so a newer session that took the name read as the session not
+ended, and so did a process `kill` cannot tell from the daemon it asked, once `patience` had
+passed since the daemon took the request at `taken`. -/
+@[expose]
+def byLock (patience taken now : Nat) : Heard → Next
+  | .free => .answer .done
+  | _ => if taken + patience ≤ now then .answer .refused else .again
+
+end Linger.App.Kill
+
+namespace Linger.App.Handover
+
+/-- A wrong plan, which a kill names: hand over every daemon that can hand its session to this
+binary, whatever its build, so an attach would hand a daemon over to an equal or a lower build. -/
+@[expose]
+def anyBuild (mode : Session.Mode) (_ : Nat) (fields : List (String × String)) : Plan :=
+  if mode = .writable ∧ (Daemon.ofInfo fields).hands = true then .handOver else .keep
+
+/-- A wrong plan, which a kill names: hand an older daemon over on a read-only attach too. -/
+@[expose]
+def anyMode (_ : Session.Mode) (b : Nat) (fields : List (String × String)) : Plan :=
+  if (Daemon.ofInfo fields).hands = true ∧ (Daemon.ofInfo fields).older b = true then .handOver
+  else .keep
+
+end Linger.App.Handover
+
+namespace Linger.App
+
+/-- A wrong client: one whose `wait` answers that it could not find out, whatever a look heard. -/
+@[expose]
+def Client.waitFails {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with wait := fun _ _ _ _ => .answer .unknown }
+
+/-- A wrong client: one that looks at a held name only for `drainMs`, an ending daemon's drain,
+and not for its program's stop too, and declares that patience: its `wait` gives up on a name
+held `drainMs` from the look that first found it so, its `kill` on a daemon that still answers as
+itself, or a process it cannot tell from it, `drainMs` after the daemon took its request, and both
+otherwise decide as `K`'s do, so that it is consistent with itself. -/
+@[expose]
+def Client.drainOnly {V : Type} (K : Client.Policy V) (drainMs : Nat) : Client.Policy V :=
+  { K with
+    heldNameMs := drainMs
+    wait := fun deadline heldSince now heard =>
+      match heard, heldSince with
+      | .held, some since =>
+        if since + drainMs ≤ now then .answer .unknown else K.wait deadline heldSince now .held
+      | heard, _ => K.wait deadline heldSince now heard
+    kill := fun taken now heard =>
+      match heard with
+      | .asked => if taken + drainMs ≤ now then .answer .refused else K.kill taken now .asked
+      | .held => if taken + drainMs ≤ now then .answer .unknown else K.kill taken now .held
+      | heard => K.kill taken now heard }
+
+/-- A wrong client: `K`, declaring a patience, `patienceMs`, that its `wait` and its `kill` do not
+read. -/
+@[expose]
+def Client.unreadPatience {V : Type} (K : Client.Policy V) (patienceMs : Nat) : Client.Policy V :=
+  { K with heldNameMs := patienceMs }
+
+/-- A wrong client: one whose `wait` looks again at a name whose end record says that a signal
+stopped its daemon, which saved the session, as a wait for its program's own end would, so that it
+waits for a resume nobody may make, where linger's answers that the session was saved, and by which
+signal; it otherwise decides as `K`'s does. The headline that what linger says of an ending is what
+happened rejects it. -/
+@[expose]
+def Client.waitsOnSaved {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    wait := fun deadline heldSince now heard =>
+      match heard with
+      | .recorded (some (.saved _)) => .again none
+      | heard => K.wait deadline heldSince now heard }
+
+/-- A wrong client: one whose `wait` counts a held name's time from its latest look, not from the
+first that found it held, so that a name held across looks closer together than `K.heldNameMs`
+never fails, and the wait goes on until its deadline, or for ever; it otherwise decides as `K`'s
+does. The headline that what linger says of an ending is what happened rejects it. -/
+@[expose]
+def Client.restartsHold {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    wait := fun deadline heldSince now heard =>
+      match K.wait deadline heldSince now heard with
+      | .again (some _) => .again (some now)
+      | next => next }
+
+/-- A wrong client: one whose `kill` follows the rule before linger's (`Kill.byLock`), with its own
+patience. -/
+@[expose]
+def Client.byLock {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with kill := Kill.byLock K.heldNameMs }
+
+/-- A wrong client: one whose `kill` answers that it timed out, as `timeout` does, of a look that
+hears `stuck` once `K.heldNameMs` has passed since the daemon it asked took its request, where
+linger's answers that the session did not end, when `stuck` is that daemon, or that it could not
+find out, when it is a process it cannot tell from that daemon; it otherwise decides as `K`'s does.
+The headline that what linger says of an ending is what happened rejects it, for `.asked` and for
+`.held`. -/
+@[expose]
+def Client.killsLate {V : Type} (K : Client.Policy V) (stuck : Kill.Heard) : Client.Policy V :=
+  { K with
+    kill := fun taken now heard =>
+      if heard = stuck ∧ taken + K.heldNameMs ≤ now then .answer .late else K.kill taken now heard }
+
+/-- A wrong client: one whose `kill` looks at the name once: where `K`'s looks again, it answers
+that it timed out, as `timeout` does, so that a session still ending reads as a kill that ran out
+of time. The headline that what linger says of an ending is what happened rejects it. -/
+@[expose]
+def Client.looksOnce {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    kill := fun taken now heard =>
+      match K.kill taken now heard with
+      | .again => .answer .late
+      | next => next }
+
+/-- A wrong client: one whose attach resumes a saved session, or shows it when read-only, whatever
+its end record says, so that an ended session's record is never told or discarded. -/
+@[expose]
+def Client.alwaysResumes {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with visit := fun readOnly _ => if readOnly then [.show] else [.resume] }
+
+/-- A wrong client: one whose attach reads a saved session, whose end record says that a signal
+stopped its daemon, which saved the session, as one whose program that signal killed: it tells
+that ending and discards the session, which a resume would run again. The headline that what
+linger says of an ending is what happened rejects it. -/
+@[expose]
+def Client.savedAsKilled {V : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V) :
+    Client.Policy V :=
+  { K with
+    visit := fun readOnly record =>
+      match store.readRecord record with
+      | some (.saved signal) => [.show, .tell (.signaled signal), .discard]
+      | _ => K.visit readOnly record }
+
+/-- A wrong client: one whose attach reads a name's end record as `wait` reads it
+(`store.readRecord`): it tells and discards a session whose record reads as its program's end, as
+linger's store reads the record of a session whose daemon died while its program ran, which a
+resume would run again from its last save. The headline that what linger says of an ending is
+what happened rejects it. -/
+@[expose]
+def Client.visitsAsWaits {V : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V) :
+    Client.Policy V :=
+  { K with
+    visit := fun readOnly record =>
+      match store.readRecord record with
+      | some (.program outcome) => [.show, .tell outcome, .discard]
+      | _ => if readOnly then [.show] else [.resume] }
+
+/-- A wrong client: one whose attach takes a saved session whose name has no end record for one
+that ended in a way linger did not see: it tells that ending and discards the session, which a
+resume would run again. The headline that what linger says of an ending is what happened rejects
+it. -/
+@[expose]
+def Client.missingEnded {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    visit := fun readOnly record =>
+      match record with
+      | none => [.show, .tell .unknown, .discard]
+      | some bytes => K.visit readOnly (some bytes) }
+
+/-- A wrong client: one that runs every step of a plan in one hold of the name's locks. -/
+@[expose]
+def Client.heldThrough {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with phases := fun steps => [.locked steps] }
+
+/-- A wrong client: one whose capture writes what it rendered before it lets the locks go. -/
+@[expose]
+def Client.writesInside {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with capture := [.acquire, .load, .render, .write, .release] }
+
+/-- A wrong client: one whose capture loads and renders under the locks and lets them go, but never
+writes what it rendered, so that it prints nothing. -/
+@[expose]
+def Client.writesNothing {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with capture := [.acquire, .load, .render, .release] }
+
+/-- A wrong client: one whose capture reads the checkpoint holding none of the name's locks, as a
+reader that trusted the atomic rename would, while a resume or a kill of the name may be under
+way. -/
+@[expose]
+def Client.readsUnlocked {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with capture := [.load, .render, .write] }
+
+/-- A wrong client: one whose attach keeps every daemon as it is. -/
+@[expose]
+def Client.keeps {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with handover := fun _ _ _ => .keep }
+
+/-- A wrong client: one whose attach hands a daemon over whatever its build
+(`Handover.anyBuild`). -/
+@[expose]
+def Client.anyBuild {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with handover := Handover.anyBuild }
+
+/-- A wrong client: one whose read-only attach hands an older daemon over too
+(`Handover.anyMode`). -/
+@[expose]
+def Client.anyMode {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with handover := Handover.anyMode }
+
+/-- A wrong client: one that takes a checkpoint that does not load, as `store` reads it, for no
+checkpoint, and so starts a new session over it when it may. -/
+@[expose]
+def Client.damagedAsMissing {V : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V) :
+    Client.Policy V :=
+  { K with
+    recover := fun create file =>
+      ((file.bind store.load).map Recovery.resume).getD
+        (if create then .fresh else .refuse .notFound) }
+
+/-- A wrong client: one whose capture shows a final screen before the checkpoint it read. -/
+@[expose]
+def Client.finalFirst {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with shows := fun saved final => K.shows (final.or saved) none }
+
+/-- A wrong client: one whose capture reads only a checkpoint, never a final screen. -/
+@[expose]
+def Client.checkpointOnly {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with shows := fun saved _ => K.shows saved none }
+
+/-- A wrong client: one that starts a new session over every name no live session holds, whatever
+its checkpoint holds. -/
+@[expose]
+def Client.alwaysFresh {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with recover := fun _ _ => .fresh }
+
+/-- A wrong client: one whose `send` answers done once it wrote its frames, whatever its daemon
+answered, as `send` did before it asked for the `info` after them. -/
+@[expose]
+def Client.unconfirmed {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with send := fun _ => .done }
+
+/-- A wrong client: `K`, but `ls --summary` waits a quarter of a second for the daemons it asks,
+as it did, and counts nothing of one a loaded host made later. The headline that no verdict rests
+on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def Client.summarizesBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with summaryMs := 250 }
+
+/-- A wrong client: `K`, but `start` waits a second for its daemon's report. The headline that no
+verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def Client.startsBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with startWaitMs := 1000 }
+
+/-- A wrong client: `K`, but a command waits at most a second for the socket of a daemon it
+spawned. The headline that no verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def Client.listensBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with socketWaitCapMs := 1000 }
+
+/-- A wrong client: `K`, but `upgrade` waits a second for its daemon's answer. The headline that no
+verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def Client.upgradesBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with upgradeWaitMs := 1000 }
+
+/-- A wrong client: `K`, but a command looks for a second at a name another process holds, as an
+offline reader holds it while it reads, before it answers that the name is held. The headline that
+no verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def Client.looksBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with heldNameMs := 1000 }
+
+end Linger.App
+
+namespace Linger.App.Serve
+
+/-- A wrong part: a log that keeps every entry, whatever its cap. -/
+@[expose]
+def Log.keepAll {α : Type} (_ : Nat) (log : Log α) (entry : α) : Log α :=
+  { log with tail := log.tail ++ [entry] }
+
+/-- A wrong part: an update that carries every line of the latest screen, changed or not, and its
+cursor and title. -/
+@[expose]
+def Screen.everyLine (_ latest : Screen) : Screen.Update :=
+  { lines := latest.lines.zipIdx.map fun (line, y) => (y, line), removed := [],
+    cursor := some latest.cursor, title := some latest.title }
+
+/-- A wrong part: an update that carries only the first line that changed. -/
+@[expose]
+def Screen.firstChange (told latest : Screen) : Screen.Update :=
+  {
+    lines :=
+      ((latest.lines.zipIdx.filter fun (line, y) => told.lines[y]? != some line).map
+            fun (line, y) => (y, line)).take
+        1,
+    removed := [], cursor := if told.cursor = latest.cursor then none else some latest.cursor,
+    title := if told.title = latest.title then none else some latest.title }
+
+/-- A wrong part: a second renderer of a terminal's screen, of the rows `rows` reads from it, which
+writes each cell's character as it is, keeping trailing blanks, and draws no pens. -/
+@[expose]
+def Screen.untrimmed {V : Type} (rows : V → List Terminal.Vt.Row) (v : V) : Screen :=
+  {
+    lines :=
+      (rows v).map fun row =>
+        { text := row.toList.flatMap fun c => String.utf8EncodeChar c.base, spans := [] },
+    cursor := { x := 0, y := 0, visible := true }, title := "" }
+
+namespace Table
+
+/-- A wrong part: a frame that carries every row of the latest grid, changed or not. -/
+@[expose]
+def everyRow (version : Nat) (_ : Option Grid) (latest : Grid) : Frame :=
+  { version, rows := latest.rows, cols := latest.cols,
+    changed := latest.lines.zipIdx.map fun (line, i) => (i, line), cursor := latest.cursor,
+    title := latest.title }
+
+/-- A wrong part: a frame that carries only the first row that changed. -/
+@[expose]
+def firstRow (version : Nat) (told : Option Grid) (latest : Grid) : Frame :=
+  { version, rows := latest.rows, cols := latest.cols,
+    changed :=
+      ((latest.lines.zipIdx.filter fun (line, i) =>
+                decide ((Grid.base told latest.rows latest.cols)[i]? ≠ some line)).map
+            fun (line, i) => (i, line)).take
+        1,
+    cursor := latest.cursor, title := latest.title }
+
+/-- A wrong part: a frame that carries the rows that differ from the grid's, as though a frame of
+another size kept the grid's rows. -/
+@[expose]
+def keepsRows (version : Nat) (told : Option Grid) (latest : Grid) : Frame :=
+  { version, rows := latest.rows, cols := latest.cols,
+    changed :=
+      (latest.lines.zipIdx.filter fun (line, i) =>
+            decide (((told.map (·.lines)).getD [])[i]? ≠ some line)).map
+        fun (line, i) => (i, line),
+    cursor := latest.cursor, title := latest.title }
+
+/-- A wrong part: runs of a row that drop each cell's marks. -/
+@[expose]
+def unmarked (row : Terminal.Vt.Row) : List Span :=
+  row.toList.map fun c =>
+    { pen := Pen.of c.pen,
+      cells := [{ width := c.width, scalars := if c.width = 0 then [] else [scalar c.base] }] }
+
+/-- A wrong part: runs of a row that spell the right half of a wide character with the blank it
+holds. -/
+@[expose]
+def spelledShadow (row : Terminal.Vt.Row) : List Span :=
+  row.toList.map fun c =>
+    { pen := Pen.of c.pen,
+      cells := [{ width := c.width, scalars := scalar c.base :: c.marks.map scalar }] }
+
+end Table
+
+open ExactJSON (Value ToValue FromValue toValue)
+
+/-- A wrong part: a reader of calls that reads `session/detach` of a session by name as
+`session/kill` of it, and any other call as `reader` reads it. -/
+@[expose, instance_reducible]
+def Method.crossed (reader : FromValue Method) : FromValue Method where
+  fromValue? value :=
+    match reader.fromValue? value with
+    | .ok (.«session/detach» (some name) none) => .ok (.«session/kill» name)
+    | read => read
+  view := reader.view
+
+/-- A wrong part: a call that is `session/detach` of a session by name taken as `session/kill` of
+that session, and any other call as it is. -/
+@[expose]
+def Call.crossed : Call → Call
+  | .detach params => .kill params
+  | call => call
+
+/-- A wrong JSON: one that takes a call that is `session/detach` of a session by name for
+`session/kill` of that session (`Call.crossed`). -/
+@[expose]
+def Json.crossedCalls (J : Json) : Json :=
+  { J with request? := fun call => J.request? call.crossed }
+
+/-- A wrong JSON: one whose results say a request did what was asked, `done` with code 0, whatever
+it found. -/
+@[expose]
+def Json.outside (J : Json) : Json :=
+  { J with result := fun _ shows => Result.json { toShows := shows, answer := "done", code := 0 } }
+
+/-- A wrong JSON: one whose reader of calls reads `session/detach` of a session by name as
+`session/kill` of it (`Method.crossed`). -/
+@[expose]
+def Json.crossedMethods (J : Json) : Json := { J with reader := Method.crossed J.reader }
+
+/-- A wrong JSON: one that reads a line only in its canonical spelling, nested at most
+`Listing.depth` deep (`Value.readCanonical`). -/
+@[expose]
+def Json.strict (J : Json) : Json :=
+  { J with
+    readLine := fun bytes => ExactJSON.Value.readCanonical Linger.Display.Listing.depth bytes }
+
+/-- A wrong JSON: one whose records hold a listing's rows as they are, each key and value as the
+row holds it rather than as a listing shows it. The headlines that linger writes clean text and
+that each listing shows exactly its records' fields reject it. -/
+@[expose]
+def Json.raw (J : Json) : Json :=
+  { J with records := fun rows => rows.map Linger.Display.Listing.Record.ofRow }
+
+/-- A wrong part: a connection that answers every request object at once with an empty result,
+whatever its handshake says, and otherwise steps as `step` does. -/
+@[expose]
+def eager {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some id, _, _) => (s, [.respond (ExactJSON.RPC.response id (.ok .null))])
+    | _ => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a connection that performs every request as the command line, `cli`, whatever
+name its client gave, and otherwise steps as `step` does. -/
+@[expose]
+def asCli {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) : σ × List Effect :=
+  ((step s ev).1,
+    (step s ev).2.map fun
+      | .perform asker method request input _ => .perform asker method request input "cli"
+      | e => e)
+
+/-- A wrong part: a connection that sends an update each time the writer is free, whether or not
+a subscription is open or anything changed, and otherwise steps as `step` does. -/
+@[expose]
+def chatty {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .writable => ((step s .writable).1, [.notify "sessions/changed" (.table #[])])
+  | ev => step s ev
+
+/-- A wrong part: a connection that queues each listing's records as an update when it comes,
+whether or not the writer is free, and otherwise steps as `step` does. -/
+@[expose]
+def queued {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .sampled records =>
+    ((step s (.sampled records)).1,
+      (step s (.sampled records)).2 ++
+        [.notify "sessions/changed"
+            (.table #[("records", .array (records.map Record.json).toArray)])])
+  | ev => step s ev
+
+/-- A wrong part: a connection that answers a line that is no JSON text with JSON-RPC's parse
+error without its data, where reading stopped and why, and otherwise steps as `step` does. -/
+@[expose]
+def dataless {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.error e) =>
+    (s,
+      [.respond
+          (ExactJSON.RPC.response .null
+            (.error { ExactJSON.RPC.parseError e with data? := none }))])
+  | ev => step s ev
+
+/-- A wrong part: a connection that answers each value of a batch as a line of its own, and
+otherwise steps as `step` does. -/
+@[expose]
+def oneByOne {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.ok (.array items)) =>
+    items.toList.foldl
+      (fun (acc : σ × List Effect) item =>
+        ((step acc.1 (.received (.ok item))).1, acc.2 ++ (step acc.1 (.received (.ok item))).2))
+      (s, [])
+  | ev => step s ev
+
+/-- A wrong part: a connection that forgets how many lines a watch's look dropped, and otherwise
+steps as `step` does. -/
+@[expose]
+def uncounted {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .watched id screen left => step s (.watched id screen { left with dropped := 0 })
+  | ev => step s ev
+
+/-- A wrong part: a step that parts a table as if its session's program left no grid, whatever its
+parting carries, and otherwise steps as `step` does. -/
+@[expose]
+def Table.gridless {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .parted id _ => step s (.parted id none)
+  | ev => step s ev
+
+/-- A wrong part: a step that hands no attach's or table's connection anything, and otherwise
+steps as `step` does. -/
+@[expose]
+def unrelayed {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
+    σ × List Effect := ((step s ev).1,
+    (step s ev).2.filter fun
+      | .relay .. => false
+      | _ => true)
+
+/-- A wrong part: a step that hands the connection of the attach or the table a `session/input`
+names its keys whatever the attach or the table, a read-only one included, and otherwise steps as
+`step` does. -/
+@[expose]
+def typesAlways {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (_, "session/input", params) =>
+      match (member? "subscription" params).bind ExactJSON.RPC.RequestId.of?,
+        member? "data" params with
+      | some key, some (.string data) =>
+        match Base64.decode data.toList with
+        | some bytes =>
+          ((step s (.received (.ok v))).1,
+            .relay key none [.input bytes] :: (step s (.received (.ok v))).2)
+        | none => step s (.received (.ok v))
+      | _, _ => step s (.received (.ok v))
+    | _ => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a step that writes on a host's bridge each message it forwards, as it hands a
+local session's connection a control's messages, and answers the control `done` at once, its results
+`result`, as `serve` answered before it awaited a host's answers, taking nothing the host answers
+then, and otherwise steps as `step` does. -/
+@[expose]
+def hasty {σ : Type} (result : Api.Found → Shows → Value) (step : σ → Event → σ × List Effect)
+    (s : σ) (ev : Event) : σ × List Effect :=
+  ((step s ev).1,
+    (step s ev).2.flatMap fun
+      | .forward key asker messages =>
+        .relay key none messages ::
+          (asker.map fun n =>
+              Effect.respond (ExactJSON.RPC.response n (.ok (result .done {})))).toList
+      | .reply .. => []
+      | e => [e])
+
+/-- A wrong part: a step that answers a control of an attach or a table of this host's session
+`done`, its results `result`, as it hands its connection the control's messages, before its daemon
+confirmed them, and otherwise steps as `step` does. -/
+@[expose]
+def written {σ : Type} (result : Api.Found → Shows → Value) (step : σ → Event → σ × List Effect)
+    (s : σ) (ev : Event) : σ × List Effect :=
+  ((step s ev).1,
+    (step s ev).2.flatMap fun
+      | .relay key (some n) messages =>
+        [.relay key none messages, .respond (ExactJSON.RPC.response n (.ok (result .done {})))]
+      | e => [e])
+
+/-- A wrong part: a step, of states read as `watching`, that answers `done` every control an
+`info` in flight covers at any read of its connection, whatever it holds, and otherwise steps as
+`step` does. -/
+@[expose]
+def early {σ D : Type} (watching : σ → Id → Option (Watch D)) (done : Value)
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .read id bytes =>
+    match (watching s id).bind Watch.near? with
+    | some near =>
+      ((step s (.read id bytes)).1,
+        near.fenced.map (fun n => .reply n (.ok done)) ++ (step s (.read id bytes)).2)
+    | none => step s (.read id bytes)
+  | ev => step s ev
+
+/-- A wrong part: a step that takes each answer of a host as `done`, its results `result`, whatever
+the host answered, and otherwise steps as `step` does. -/
+@[expose]
+def agreeable {σ : Type} (result : Api.Found → Shows → Value) (step : σ → Event → σ × List Effect)
+    (s : σ) : Event → σ × List Effect
+  | .replied key _ => step s (.replied key (.ok (result .done {})))
+  | ev => step s ev
+
+/-- A wrong part: a shown screen read as its bytes, unframed, which an attach client's decoder
+reads as frames. -/
+@[expose]
+def unframed (screen : List UInt8) : List UInt8 := screen
+
+/-- A wrong part: the answer `done`, whatever an attach found. -/
+@[expose]
+def doneAnyway (_ : Api.Found) : Os.Answer := .done
+
+/-- A wrong part: a connection whose attach drops what its first read took, the bytes that open
+the daemon's repaint, and otherwise steps as `step` does. -/
+@[expose]
+def unpainted {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .read id bytes =>
+    match watching s id with
+    | some (.attaching _ _) => step s (.read id [])
+    | _ => step s (.read id bytes)
+  | ev => step s ev
+
+/-! ## Wrong connections
+
+Each kill of a headline over `serve`'s connection changes its transition to a wrong part above. -/
+
+section
+
+variable {W : Session.Wire.Codec}
+
+/-- A wrong connection: one that answers every request object at once with an empty result
+(`eager`). -/
+@[expose]
+def Machine.eager (M : Machine W) : Machine W := { M with step := Serve.eager M.step }
+
+/-- A wrong connection: one that performs every request as the command line (`asCli`). -/
+@[expose]
+def Machine.asCli (M : Machine W) : Machine W := { M with step := Serve.asCli M.step }
+
+/-- A wrong connection: one that sends an update each time the writer is free (`chatty`). -/
+@[expose]
+def Machine.chatty (M : Machine W) : Machine W := { M with step := Serve.chatty M.step }
+
+/-- A wrong connection: one that queues each listing's records as an update when it comes
+(`queued`). -/
+@[expose]
+def Machine.queued (M : Machine W) : Machine W := { M with step := Serve.queued M.step }
+
+/-- A wrong connection: one that answers a line that is no JSON text with JSON-RPC's parse error
+without its data (`dataless`). -/
+@[expose]
+def Machine.dataless (M : Machine W) : Machine W := { M with step := Serve.dataless M.step }
+
+/-- A wrong connection: one that answers each value of a batch as a line of its own
+(`oneByOne`). -/
+@[expose]
+def Machine.oneByOne (M : Machine W) : Machine W := { M with step := Serve.oneByOne M.step }
+
+/-- A wrong connection: one that forgets how many lines a watch's look dropped (`uncounted`). -/
+@[expose]
+def Machine.uncounted (M : Machine W) : Machine W := { M with step := Serve.uncounted M.step }
+
+/-- A wrong connection: one that parts a table as if its session's program left no grid
+(`Table.gridless`). -/
+@[expose]
+def Machine.gridless (M : Machine W) : Machine W := { M with step := Table.gridless M.step }
+
+/-- A wrong connection: one that hands no attach's or table's connection anything
+(`unrelayed`). -/
+@[expose]
+def Machine.unrelayed (M : Machine W) : Machine W := { M with step := Serve.unrelayed M.step }
+
+/-- A wrong connection: one that hands an attach's or a table's connection the keys a
+`session/input` names, a read-only one's included (`typesAlways`). -/
+@[expose]
+def Machine.typesAlways (M : Machine W) : Machine W := { M with step := Serve.typesAlways M.step }
+
+/-- A wrong connection: one whose attach drops what its first read took (`unpainted`). -/
+@[expose]
+def Machine.unpainted (M : Machine W) : Machine W :=
+  { M with step := Serve.unpainted M.watching M.step }
+
+/-- A wrong connection: one that answers each control it forwards to a host `done` at once, its
+results `result`, whatever the host answers (`hasty`). -/
+@[expose]
+def Machine.hasty (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
+  { M with step := Serve.hasty result M.step }
+
+/-- A wrong connection: one that takes each answer of a host as `done`, its results `result`
+(`agreeable`). -/
+@[expose]
+def Machine.agreeable (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
+  { M with step := Serve.agreeable result M.step }
+
+/-- A wrong connection: one that answers a local control `done` as it hands it on, its results
+`result` (`written`). -/
+@[expose]
+def Machine.written (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
+  { M with step := Serve.written result M.step }
+
+/-- A wrong connection: one that answers the controls an `info` in flight covers `done` at any
+read, its results `result` (`early`). -/
+@[expose]
+def Machine.early (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
+  { M with step := Serve.early M.watching (result .done {}) M.step }
+
+end
+
+/-- A wrong part: a reading that takes request 2's result as `done`, listing no records, when its
+`answer` says so, whatever request 1 got, and reads any other answer as silent. -/
+@[expose]
+def Remote.unshaken (messages : List Value) (_ : UInt32) : Remote.Heard :=
+  match (Remote.answerOf messages 2 "result").bind (member? "answer") with
+  | some (.string "done") => .answered .done { records? := some [] }
+  | _ => .silent
+
+/-- A wrong remote client: one that reads request 2's result as `done`, listing no records, when its
+`answer` says so, whatever request 1 got (`Remote.unshaken`). -/
+@[expose]
+def RemoteClient.unshaken (R : RemoteClient) : RemoteClient := { R with heard := Remote.unshaken }
+
+/-- A wrong remote client: one whose call of a `detach` asks the host to `kill` the session it
+names. -/
+@[expose]
+def RemoteClient.crossed (R : RemoteClient) : RemoteClient :=
+  { R with
+    call := fun request name input =>
+      R.call (if request.op = .detach then .kill name else request) name input }
+
+/-- A wrong remote client: one that opens a writable attach or table on a host of any build. -/
+@[expose]
+def RemoteClient.lenient (R : RemoteClient) : RemoteClient := { R with refusing := fun _ _ => none }
+
+/-- A wrong remote client: one that refuses a read-only attach or table as a writable one. -/
+@[expose]
+def RemoteClient.modeless (R : RemoteClient) : RemoteClient :=
+  { R with refusing := fun _ messages => R.refusing false messages }
+
+/-- A wrong part: a relay that writes an update's `data` as the text it is, a byte a character,
+its base64 undecoded, and ends the attach on `closed`. -/
+@[expose]
+def Remote.undecoded (_ : Id) (message : Value) : List Session.Wire.Msg :=
+  match (member? "params" message).bind (member? "data") with
+  | some (.string text) =>
+    [.output (text.toList.map fun c => c.toNat.toUInt8)] ++
+      (if ((member? "params" message).bind (member? "closed")).isSome then [.err []] else [])
+  | _ => []
+
+/-- A wrong remote client: one that relays an update's `data` as the text it is, a byte a
+character, its base64 undecoded (`Remote.undecoded`). -/
+@[expose]
+def RemoteClient.undecoded (R : RemoteClient) : RemoteClient := { R with relay := Remote.undecoded }
+
+namespace Table
+
+/-- A wrong part: a start that writes a frame, of an empty grid, before the hello, and otherwise
+starts as `start` does. -/
+@[expose]
+def Peer.framesFirst {σ : Type} (start : String → Bool → σ × List Peer.Effect) (name : String)
+    (ro : Bool) : σ × List Peer.Effect :=
+  ((start name ro).1,
+    .write
+        (notification "screen/changed"
+          (Frame.json
+            { version := 1, rows := 0, cols := 0, changed := [],
+              cursor := { x := 0, y := 0, visible := true }, title := "" })) ::
+      (start name ro).2)
+
+/-- A wrong part: a peer that hands `serve` each `ui/input` request's params as a `session/input`,
+read-only or not, and otherwise steps as `step` does. -/
+@[expose]
+def Peer.typist {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
+    Peer.Event → σ × List Peer.Effect
+  | .pane (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (_, "ui/input", params) =>
+      ((step s (.pane (.ok v))).1,
+        .ask (request (.integer 0) "session/input" params) :: (step s (.pane (.ok v))).2)
+    | _ => step s (.pane (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a peer that answers each `ui/input` request at once, by its id, as frame 0, before
+`serve` answers what it hands it, and otherwise steps as `step` does. -/
+@[expose]
+def Peer.eager {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
+    Peer.Event → σ × List Peer.Effect
+  | .pane (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some id, "ui/input", _) =>
+      ((step s (.pane (.ok v))).1,
+        .write (ExactJSON.RPC.response id (.ok (Peer.answer 0))) :: (step s (.pane (.ok v))).2)
+    | _ => step s (.pane (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a peer that answers each line of the pane's that is no JSON text with JSON-RPC's
+parse error, whether or not its table ended, and otherwise steps as `step` does. -/
+@[expose]
+def Peer.lateParser {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
+    Peer.Event → σ × List Peer.Effect
+  | .pane (.error why) =>
+    ((step s (.pane (.error why))).1,
+      [.write (ExactJSON.RPC.response .null (.error (ExactJSON.RPC.parseError why)))])
+  | ev => step s ev
+
+/-- A wrong peer: one that writes a frame, of an empty grid, before the hello
+(`Peer.framesFirst`). -/
+@[expose]
+def Peer.Machine.framesFirst (P : Peer.Machine) : Peer.Machine :=
+  { P with start := Peer.framesFirst P.start }
+
+/-- A wrong peer: one that hands `serve` each `ui/input` request's params as a `session/input`,
+read-only or not (`Peer.typist`). -/
+@[expose]
+def Peer.Machine.typist (P : Peer.Machine) : Peer.Machine := { P with step := Peer.typist P.step }
+
+/-- A wrong peer: one that answers each `ui/input` request at once, as frame 0, before `serve`
+answers what it hands it (`Peer.eager`). -/
+@[expose]
+def Peer.Machine.eager (P : Peer.Machine) : Peer.Machine := { P with step := Peer.eager P.step }
+
+/-- A wrong peer: one that answers each line of the pane's that is no JSON text with JSON-RPC's
+parse error, whether or not its table ended (`Peer.lateParser`). -/
+@[expose]
+def Peer.Machine.lateParser (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.lateParser P.step }
+
+end Table
+
+/-- A wrong screener: one with a second renderer of a terminal's screen, of the rows `rows` reads
+from it, which writes each cell's character as it is, keeping trailing blanks, and draws no pens
+(`Screen.untrimmed`). -/
+@[expose]
+def Screener.untrimmed {V : Type} (Sc : Screener V) (rows : V → List Terminal.Vt.Row) :
+    Screener V := { Sc with render := Screen.untrimmed rows }
+
+/-- A wrong screener: one whose updates carry every line of the latest screen, changed or not
+(`Screen.everyLine`). -/
+@[expose]
+def Screener.everyLine {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with changes := Screen.everyLine }
+
+/-- A wrong screener: one whose updates carry only the first line that changed
+(`Screen.firstChange`). -/
+@[expose]
+def Screener.firstChange {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with changes := Screen.firstChange }
+
+/-- A wrong screener: one whose logs keep every entry, whatever their cap (`Log.keepAll`). -/
+@[expose]
+def Screener.keepAll {V : Type} (Sc : Screener V) : Screener V := { Sc with push := Log.keepAll }
+
+/-- A wrong screener: one that shows a screen as its bytes, unframed (`unframed`). -/
+@[expose]
+def Screener.unframed {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with paint := Serve.unframed }
+
+/-- A wrong screener: one whose runs of a row drop each cell's marks (`Table.unmarked`). -/
+@[expose]
+def Screener.unmarked {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with runs := Table.unmarked }
+
+/-- A wrong screener: one whose runs of a row spell the right half of a wide character with the
+blank it holds (`Table.spelledShadow`). -/
+@[expose]
+def Screener.spelledShadow {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with runs := Table.spelledShadow }
+
+/-- A wrong screener: one whose frames carry every row of the latest grid, changed or not
+(`Table.everyRow`). -/
+@[expose]
+def Screener.everyRow {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with frames := Table.everyRow }
+
+/-- A wrong screener: one whose frames carry only the first row that changed (`Table.firstRow`). -/
+@[expose]
+def Screener.firstRow {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with frames := Table.firstRow }
+
+/-- A wrong screener: one whose frames carry the rows that differ from the grid's, as though a
+frame of another size kept the grid's rows (`Table.keepsRows`). -/
+@[expose]
+def Screener.keepsRows {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with frames := Table.keepsRows }
+
+end Linger.App.Serve
+
+namespace Linger.App
+
+/-- A wrong command line: one that sends every command line to the session CLI, `attach` alone
+too, so that no command line opens the selector. -/
+@[expose]
+def Cli.noSelector (C : Cli) : Cli := { C with route := fun args => .session args }
+
+/-- A wrong command line: one on which `detach` takes `kill`'s transition
+(`Api.Request.crossed`). -/
+@[expose]
+def Cli.crossed (C : Cli) : Cli := { C with plan := Api.Request.crossed }
+
+/-- A wrong command line: one that answers that its time ran out, whatever a command found. -/
+@[expose]
+def Cli.timesOut (C : Cli) : Cli := { C with answer := fun _ => .timedOut }
+
+/-- A wrong command line: one that writes what a command says bare, with no `linger: ` and no
+line of its own. -/
+@[expose]
+def Cli.bare (C : Cli) : Cli := { C with render := fun said => said.text ++ "\n" }
+
+/-- A wrong command line: one whose words name the commands of `Commands.aliased`, a command's
+spellings each its own row. -/
+@[expose]
+def Cli.aliased (C : Cli) : Cli :=
+  { C with lookup := fun word => Commands.aliased.find? fun command => command.word == word }
+
+/-- A wrong command line: one whose version line, for linger's version `versionNumber`, writes its
+build by hand, 241. -/
+@[expose]
+def Cli.hardcoded (C : Cli) (versionNumber : String) : Cli :=
+  { C with
+    versionLine :=
+      "linger " ++ versionNumber ++ " build " ++ toString (241 : Nat) ++ " serve " ++
+        Serve.protocolVersion }
+
+/-- A wrong command line: one that answers `done`, whatever a command found
+(`Serve.doneAnyway`). -/
+@[expose]
+def Cli.doneAnyway (C : Cli) : Cli := { C with answer := Serve.doneAnyway }
+
+/-- A wrong command line: one whose record's description is the user's too, through `rename`, and
+says what the user calls the session, as the name does, so that `rename` writes two fields. -/
+@[expose]
+def Cli.namedTwice (C : Cli) : Cli :=
+  { C with
+    fields :=
+      C.fields.map fun f =>
+        if f.key = "description" then
+          { f with
+            owner := .user .rename, role := "what the user calls the session" }
+        else f }
+
+/-- A wrong command line: one whose record's fields leave out `status`, what the session is, a
+key a human row reads. -/
+@[expose]
+def Cli.unlisted (C : Cli) : Cli := { C with fields := C.fields.filter (·.key != "status") }
+
+/-- A wrong command line: one whose record gives `clients`, who watches the session, to the user,
+through `detach`, which ends every attachment but writes no field of the record: linger reports
+who watches from what it sees. -/
+@[expose]
+def Cli.detachOwnsClients (C : Cli) : Cli :=
+  { C with
+    fields :=
+      C.fields.map fun f => if f.key = "clients" then { f with owner := .user .detach } else f }
+
+/-- A wrong command line: one whose record lists `pid`, the program's process, twice. -/
+@[expose]
+def Cli.listedTwice (C : Cli) : Cli :=
+  { C with fields := C.fields ++ C.fields.filter (·.key == "pid") }
+
+/-- A wrong command line: one whose record marks `pid`, which no human row prints, a human
+field. -/
+@[expose]
+def Cli.humanPid (C : Cli) : Cli :=
+  { C with fields := C.fields.map fun f => if f.key = "pid" then { f with kind := .human } else f }
+
+/-- A wrong command line: one whose record marks `status`, which a human row prints, a machine
+field. -/
+@[expose]
+def Cli.machineStatus (C : Cli) : Cli :=
+  { C with
+    fields := C.fields.map fun f => if f.key = "status" then { f with kind := .machine } else f }
+
+/-- A wrong command line: one whose every answer exits 0. -/
+@[expose]
+def Cli.zero (C : Cli) : Cli := { C with code := fun _ => 0 }
+
+/-- A wrong command line: one whose answers' codes are those linger gave before a status said
+which signal it stood for (`Os.Answer.lumped`). -/
+@[expose]
+def Cli.lumped (C : Cli) : Cli := { C with code := Os.Answer.lumped }
+
+end Linger.App

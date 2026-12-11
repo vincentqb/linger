@@ -17,6 +17,7 @@ import all Linger.Session.Proofs.Wire
 import all Linger.Session.Proofs.Checkpoint
 import Std.Data.String.ToNat
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Wrong
 
 /-! # The daemon state machine theorems
 

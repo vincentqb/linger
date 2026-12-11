@@ -54,11 +54,11 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
 
 - `Linger/<Component>/`: `CoreSpec.lean` holds what gives headline theorems their meaning: value
   types, reference models and predicates over the program's operations, never the
-  representation of a state or code that runs, and the wrong parts kills name. `WorldSpec.lean`
-  holds the component's world claims. `CoreCode.lean` and `CoreCode/` hold its pure code,
-  `WorldCode.lean` and `WorldCode/` its IO, and `WorldCode/Checks.lean` the checks of its world
-  claims; then `Proofs/`, `Tests/` (elaboration-time unit tests) and `Suites/` (executable
-  suites).
+  representation of a state or code that runs, and `CoreSpec/Wrong.lean` the wrong parts kills
+  name. `WorldSpec.lean` holds the component's world claims. `CoreCode.lean` and `CoreCode/` hold
+  its pure code, `WorldCode.lean` and `WorldCode/` its IO, and `WorldCode/Checks.lean` the checks
+  of its world claims; then `Proofs/`, `Tests/` (elaboration-time unit tests) and `Suites/`
+  (executable suites).
 - `Linger/Os/`: the answers every command gives (`CoreSpec.lean`, `CoreCode/Answer.lean`),
   linger's environment policy, what each variable means and the modes of the directories and
   files it keeps, one bundle, `Linger.Os.env`, of the spec's `Env.Policy` (`CoreCode/Env.lean`),

@@ -1,9 +1,11 @@
 module
 
 public import Linger.Session.CoreCode.Process
+public import Linger.Session.CoreSpec.Wrong
 import all Linger.Os.Proofs.Env
 import Linger.Session.Proofs.Sockets
 public import Linger.Os.CoreCode.Env
+public import Linger.Os.CoreSpec.Wrong
 
 /-! # Part 3 of `Challenge.lean`, access: the proofs of its headline theorems and their kills
 

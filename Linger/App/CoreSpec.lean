@@ -477,16 +477,6 @@ def Method.json : Method → Value
   | .«session/wait» name => .table #[("session/wait", Named.json { name })]
   | .«session/upgrade» name => .table #[("session/upgrade", Named.json { name })]
 
-/-- A wrong part: a reader of calls that reads `session/detach` of a session by name as
-`session/kill` of it, and any other call as `reader` reads it. -/
-@[expose, instance_reducible]
-def Method.crossed (reader : FromValue Method) : FromValue Method where
-  fromValue? value :=
-    match reader.fromValue? value with
-    | .ok (.«session/detach» (some name) none) => .ok (.«session/kill» name)
-    | read => read
-  view := reader.view
-
 /-- **A request of a method `methods` lists**: the method, as one constructor each, and its typed
 params. -/
 inductive Call where
@@ -575,13 +565,6 @@ base64 (`Base64.decode`), none for text that is no base64, and nothing for any o
 def Call.input : Call → Option (List UInt8)
   | .send p => Base64.decode p.data.toList
   | _ => some []
-
-/-- A wrong part: a call that is `session/detach` of a session by name taken as `session/kill` of
-that session, and any other call as it is. -/
-@[expose]
-def Call.crossed : Call → Call
-  | .detach params => .kill params
-  | call => call
 
 /-- **The command line's request a call is**: each method `methods` lists, as its `Call`, with
 its typed params, `session/detach` and `session/resize` when they name a session and no
@@ -1109,37 +1092,6 @@ structure Json where
   /-- The records `serve` gives of a listing's rows, which `ls --porcelain` prints (`records`). -/
   records : List (List (String × String)) → List Record
 
-/-- A wrong JSON: one that takes a call that is `session/detach` of a session by name for
-`session/kill` of that session (`Call.crossed`). -/
-@[expose]
-def Json.crossedCalls (J : Json) : Json :=
-  { J with request? := fun call => J.request? call.crossed }
-
-/-- A wrong JSON: one whose results say a request did what was asked, `done` with code 0, whatever
-it found. -/
-@[expose]
-def Json.outside (J : Json) : Json :=
-  { J with result := fun _ shows => Result.json { toShows := shows, answer := "done", code := 0 } }
-
-/-- A wrong JSON: one whose reader of calls reads `session/detach` of a session by name as
-`session/kill` of it (`Method.crossed`). -/
-@[expose]
-def Json.crossedMethods (J : Json) : Json := { J with reader := Method.crossed J.reader }
-
-/-- A wrong JSON: one that reads a line only in its canonical spelling, nested at most
-`Listing.depth` deep (`Value.readCanonical`). -/
-@[expose]
-def Json.strict (J : Json) : Json :=
-  { J with
-    readLine := fun bytes => ExactJSON.Value.readCanonical Linger.Display.Listing.depth bytes }
-
-/-- A wrong JSON: one whose records hold a listing's rows as they are, each key and value as the
-row holds it rather than as a listing shows it. The headlines that linger writes clean text and
-that each listing shows exactly its records' fields reject it. -/
-@[expose]
-def Json.raw (J : Json) : Json :=
-  { J with records := fun rows => rows.map Linger.Display.Listing.Record.ofRow }
-
 /-! ## Lines as JSON-RPC 2.0
 
 `serve` answers each line as ExactJSON's JSON-RPC answers it (`RPC.respond`), so the envelope is
@@ -1611,65 +1563,6 @@ def Effect.Answers (id : Id) : Effect → Prop
   | .relay _ asker _ | .forward _ asker _ => asker = some id
   | .answer .. | .notify .. | .reply .. => False
 
-/-- A wrong part: a connection that answers every request object at once with an empty result,
-whatever its handshake says, and otherwise steps as `step` does. -/
-@[expose]
-def eager {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .received (.ok v) =>
-    match ExactJSON.RPC.request? v with
-    | some (some id, _, _) => (s, [.respond (ExactJSON.RPC.response id (.ok .null))])
-    | _ => step s (.received (.ok v))
-  | ev => step s ev
-
-/-- A wrong part: a connection that performs every request as the command line, `cli`, whatever
-name its client gave, and otherwise steps as `step` does. -/
-@[expose]
-def asCli {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) : σ × List Effect :=
-  ((step s ev).1,
-    (step s ev).2.map fun
-      | .perform asker method request input _ => .perform asker method request input "cli"
-      | e => e)
-
-/-- A wrong part: a connection that sends an update each time the writer is free, whether or not
-a subscription is open or anything changed, and otherwise steps as `step` does. -/
-@[expose]
-def chatty {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .writable => ((step s .writable).1, [.notify "sessions/changed" (.table #[])])
-  | ev => step s ev
-
-/-- A wrong part: a connection that queues each listing's records as an update when it comes,
-whether or not the writer is free, and otherwise steps as `step` does. -/
-@[expose]
-def queued {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .sampled records =>
-    ((step s (.sampled records)).1,
-      (step s (.sampled records)).2 ++
-        [.notify "sessions/changed"
-            (.table #[("records", .array (records.map Record.json).toArray)])])
-  | ev => step s ev
-
-/-- A wrong part: a connection that answers a line that is no JSON text with JSON-RPC's parse
-error without its data, where reading stopped and why, and otherwise steps as `step` does. -/
-@[expose]
-def dataless {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .received (.error e) =>
-    (s,
-      [.respond
-          (ExactJSON.RPC.response .null
-            (.error { ExactJSON.RPC.parseError e with data? := none }))])
-  | ev => step s ev
-
-/-- A wrong part: a connection that answers each value of a batch as a line of its own, and
-otherwise steps as `step` does. -/
-@[expose]
-def oneByOne {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .received (.ok (.array items)) =>
-    items.toList.foldl
-      (fun (acc : σ × List Effect) item =>
-        ((step acc.1 (.received (.ok item))).1, acc.2 ++ (step acc.1 (.received (.ok item))).2))
-      (s, [])
-  | ev => step s ev
-
 /-- **A connection negotiates before it acts, and notifies only subscriptions open**, of the
 connection whose calls `reader` reads, whose first state is `init`, whose states read as `phase`,
 `subscription` and `watching` and whose transition is `step`, at `s` hearing `ev`: it starts before
@@ -1843,13 +1736,6 @@ def ScreenTable {σ D : Type} (watching : σ → Id → Option (Watch D))
           else [.notify "session/screen/changed" (Screen.update id (changes told latest))]) ∧
         watching (step s (.flush id)).1 id = some (.screen latest latest)) ∧
     Screen.Exact told latest (changes told latest)
-
-/-- A wrong part: a connection that forgets how many lines a watch's look dropped, and otherwise
-steps as `step` does. -/
-@[expose]
-def uncounted {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .watched id screen left => step s (.watched id screen { left with dropped := 0 })
-  | ev => step s ev
 
 /-- **A history's log counts what it drops**, of the connection whose states read as `watching`,
 whose transition is `step` and whose results are `result`, at `s` for the watch `id`: a history's
@@ -2035,13 +1921,6 @@ def TableFollows {σ D : Type} (watching : σ → Id → Option (Watch D))
       (latest.lines.length = latest.rows →
         (∀ g, told = some g → g.lines.length = g.rows) →
         Table.Exact told latest (changes (version + 1) told latest))
-
-/-- A wrong part: a step that parts a table as if its session's program left no grid, whatever its
-parting carries, and otherwise steps as `step` does. -/
-@[expose]
-def Table.gridless {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .parted id _ => step s (.parted id none)
-  | ev => step s ev
 
 /-- `session/input` of the keys `data` encodes in base64, for the attach or the table `key` names,
 as the request `n`, alone on its line. -/
@@ -2240,85 +2119,6 @@ def ControlsReach {σ D : Type} (watching : σ → Id → Option (Watch D))
             some w →
           w.host? = targetHost attaching.name
 
-/-- A wrong part: a step that hands no attach's or table's connection anything, and otherwise
-steps as `step` does. -/
-@[expose]
-def unrelayed {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
-    σ × List Effect := ((step s ev).1,
-    (step s ev).2.filter fun
-      | .relay .. => false
-      | _ => true)
-
-/-- A wrong part: a step that hands the connection of the attach or the table a `session/input`
-names its keys whatever the attach or the table, a read-only one included, and otherwise steps as
-`step` does. -/
-@[expose]
-def typesAlways {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .received (.ok v) =>
-    match ExactJSON.RPC.request? v with
-    | some (_, "session/input", params) =>
-      match (member? "subscription" params).bind ExactJSON.RPC.RequestId.of?,
-        member? "data" params with
-      | some key, some (.string data) =>
-        match Base64.decode data.toList with
-        | some bytes =>
-          ((step s (.received (.ok v))).1,
-            .relay key none [.input bytes] :: (step s (.received (.ok v))).2)
-        | none => step s (.received (.ok v))
-      | _, _ => step s (.received (.ok v))
-    | _ => step s (.received (.ok v))
-  | ev => step s ev
-
-/-- A wrong part: a step that writes on a host's bridge each message it forwards, as it hands a
-local session's connection a control's messages, and answers the control `done` at once, its results
-`result`, as `serve` answered before it awaited a host's answers, taking nothing the host answers
-then, and otherwise steps as `step` does. -/
-@[expose]
-def hasty {σ : Type} (result : Api.Found → Shows → Value) (step : σ → Event → σ × List Effect)
-    (s : σ) (ev : Event) : σ × List Effect :=
-  ((step s ev).1,
-    (step s ev).2.flatMap fun
-      | .forward key asker messages =>
-        .relay key none messages ::
-          (asker.map fun n =>
-              Effect.respond (ExactJSON.RPC.response n (.ok (result .done {})))).toList
-      | .reply .. => []
-      | e => [e])
-
-/-- A wrong part: a step that answers a control of an attach or a table of this host's session
-`done`, its results `result`, as it hands its connection the control's messages, before its daemon
-confirmed them, and otherwise steps as `step` does. -/
-@[expose]
-def written {σ : Type} (result : Api.Found → Shows → Value) (step : σ → Event → σ × List Effect)
-    (s : σ) (ev : Event) : σ × List Effect :=
-  ((step s ev).1,
-    (step s ev).2.flatMap fun
-      | .relay key (some n) messages =>
-        [.relay key none messages, .respond (ExactJSON.RPC.response n (.ok (result .done {})))]
-      | e => [e])
-
-/-- A wrong part: a step, of states read as `watching`, that answers `done` every control an
-`info` in flight covers at any read of its connection, whatever it holds, and otherwise steps as
-`step` does. -/
-@[expose]
-def early {σ D : Type} (watching : σ → Id → Option (Watch D)) (done : Value)
-    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .read id bytes =>
-    match (watching s id).bind Watch.near? with
-    | some near =>
-      ((step s (.read id bytes)).1,
-        near.fenced.map (fun n => .reply n (.ok done)) ++ (step s (.read id bytes)).2)
-    | none => step s (.read id bytes)
-  | ev => step s ev
-
-/-- A wrong part: a step that takes each answer of a host as `done`, its results `result`, whatever
-the host answered, and otherwise steps as `step` does. -/
-@[expose]
-def agreeable {σ : Type} (result : Api.Found → Shows → Value) (step : σ → Event → σ × List Effect)
-    (s : σ) : Event → σ × List Effect
-  | .replied key _ => step s (.replied key (.ok (result .done {})))
-  | ev => step s ev
-
 /-! ## A session's terminal as bytes
 
 A client that is a terminal follows a session as an attach client does: `session/attach` attaches
@@ -2430,112 +2230,6 @@ def AttachStream {σ D : Type} (watching : σ → Id → Option (Watch D))
               closed.answer = answerName (answerOf found) ∧
               closed.code = (code (answerOf found)).toNat) ∧
           watching (step s (.unwatched id found said)).1 id = none)
-
-/-- A wrong part: a shown screen read as its bytes, unframed, which an attach client's decoder
-reads as frames. -/
-@[expose]
-def unframed (screen : List UInt8) : List UInt8 := screen
-
-/-- A wrong part: the answer `done`, whatever an attach found. -/
-@[expose]
-def doneAnyway (_ : Api.Found) : Os.Answer := .done
-
-/-- A wrong part: a connection whose attach drops what its first read took, the bytes that open
-the daemon's repaint, and otherwise steps as `step` does. -/
-@[expose]
-def unpainted {σ D : Type} (watching : σ → Id → Option (Watch D))
-    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .read id bytes =>
-    match watching s id with
-    | some (.attaching _ _) => step s (.read id [])
-    | _ => step s (.read id bytes)
-  | ev => step s ev
-
-/-! ## Wrong connections
-
-Each kill of a headline over `serve`'s connection changes its transition to a wrong part above. -/
-
-section
-
-variable {W : Session.Wire.Codec}
-
-/-- A wrong connection: one that answers every request object at once with an empty result
-(`eager`). -/
-@[expose]
-def Machine.eager (M : Machine W) : Machine W := { M with step := Serve.eager M.step }
-
-/-- A wrong connection: one that performs every request as the command line (`asCli`). -/
-@[expose]
-def Machine.asCli (M : Machine W) : Machine W := { M with step := Serve.asCli M.step }
-
-/-- A wrong connection: one that sends an update each time the writer is free (`chatty`). -/
-@[expose]
-def Machine.chatty (M : Machine W) : Machine W := { M with step := Serve.chatty M.step }
-
-/-- A wrong connection: one that queues each listing's records as an update when it comes
-(`queued`). -/
-@[expose]
-def Machine.queued (M : Machine W) : Machine W := { M with step := Serve.queued M.step }
-
-/-- A wrong connection: one that answers a line that is no JSON text with JSON-RPC's parse error
-without its data (`dataless`). -/
-@[expose]
-def Machine.dataless (M : Machine W) : Machine W := { M with step := Serve.dataless M.step }
-
-/-- A wrong connection: one that answers each value of a batch as a line of its own
-(`oneByOne`). -/
-@[expose]
-def Machine.oneByOne (M : Machine W) : Machine W := { M with step := Serve.oneByOne M.step }
-
-/-- A wrong connection: one that forgets how many lines a watch's look dropped (`uncounted`). -/
-@[expose]
-def Machine.uncounted (M : Machine W) : Machine W := { M with step := Serve.uncounted M.step }
-
-/-- A wrong connection: one that parts a table as if its session's program left no grid
-(`Table.gridless`). -/
-@[expose]
-def Machine.gridless (M : Machine W) : Machine W := { M with step := Table.gridless M.step }
-
-/-- A wrong connection: one that hands no attach's or table's connection anything
-(`unrelayed`). -/
-@[expose]
-def Machine.unrelayed (M : Machine W) : Machine W := { M with step := Serve.unrelayed M.step }
-
-/-- A wrong connection: one that hands an attach's or a table's connection the keys a
-`session/input` names, a read-only one's included (`typesAlways`). -/
-@[expose]
-def Machine.typesAlways (M : Machine W) : Machine W := { M with step := Serve.typesAlways M.step }
-
-/-- A wrong connection: one whose attach drops what its first read took (`unpainted`). -/
-@[expose]
-def Machine.unpainted (M : Machine W) : Machine W :=
-  { M with step := Serve.unpainted M.watching M.step }
-
-/-- A wrong connection: one that answers each control it forwards to a host `done` at once, its
-results `result`, whatever the host answers (`hasty`). -/
-@[expose]
-def Machine.hasty (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
-  { M with step := Serve.hasty result M.step }
-
-/-- A wrong connection: one that takes each answer of a host as `done`, its results `result`
-(`agreeable`). -/
-@[expose]
-def Machine.agreeable (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
-  { M with step := Serve.agreeable result M.step }
-
-/-- A wrong connection: one that answers a local control `done` as it hands it on, its results
-`result` (`written`). -/
-@[expose]
-def Machine.written (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
-  { M with step := Serve.written result M.step }
-
-/-- A wrong connection: one that answers the controls an `info` in flight covers `done` at any
-read, its results `result` (`early`). -/
-@[expose]
-def Machine.early (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
-  { M with step := Serve.early M.watching (result .done {}) M.step }
-
-end
 
 /-! ## Remote hosts through `serve`
 
@@ -2697,14 +2391,6 @@ def Remote.Rows (heard : List Value → UInt32 → Remote.Heard)
       (records.filter fun record => accept record.key == some record.key).map fun record =>
         record.key ++ "@" ++ host
 
-/-- A wrong part: a reading that takes request 2's result as `done`, listing no records, when its
-`answer` says so, whatever request 1 got, and reads any other answer as silent. -/
-@[expose]
-def Remote.unshaken (messages : List Value) (_ : UInt32) : Remote.Heard :=
-  match (Remote.answerOf messages 2 "result").bind (member? "answer") with
-  | some (.string "done") => .answered .done { records? := some [] }
-  | _ => .silent
-
 /-! ## What linger does as a remote host's client -/
 
 /-- What linger does as the client of a remote host's `serve`: how it writes a remote call, reads
@@ -2735,28 +2421,6 @@ structure RemoteClient where
   /-- The build of a host's `serve` on which linger refuses an attach or a table of `serve`'s, of
   whether it is read-only and what the host wrote, or none (`Remote.refusing`). -/
   refusing : Bool → List Value → Option Nat
-
-/-- A wrong remote client: one that reads request 2's result as `done`, listing no records, when its
-`answer` says so, whatever request 1 got (`Remote.unshaken`). -/
-@[expose]
-def RemoteClient.unshaken (R : RemoteClient) : RemoteClient := { R with heard := Remote.unshaken }
-
-/-- A wrong remote client: one whose call of a `detach` asks the host to `kill` the session it
-names. -/
-@[expose]
-def RemoteClient.crossed (R : RemoteClient) : RemoteClient :=
-  { R with
-    call := fun request name input =>
-      R.call (if request.op = .detach then .kill name else request) name input }
-
-/-- A wrong remote client: one that opens a writable attach or table on a host of any build. -/
-@[expose]
-def RemoteClient.lenient (R : RemoteClient) : RemoteClient := { R with refusing := fun _ _ => none }
-
-/-- A wrong remote client: one that refuses a read-only attach or table as a writable one. -/
-@[expose]
-def RemoteClient.modeless (R : RemoteClient) : RemoteClient :=
-  { R with refusing := fun _ messages => R.refusing false messages }
 
 /-- **A call names one request and gets one answer**, of what `serve` reads and writes as JSON,
 `J`, whose `request?` reads a call's request and input, whose `result` is the result `serve` gives
@@ -2855,21 +2519,6 @@ def Remote.Relays (relay : Id → Value → List Session.Wire.Msg) (keys : Id �
       member? "subscription" params = some id.value →
         (member? "closed" params).isSome → ∃ m ∈ relay id (Remote.output params), m.ends = true) ∧
     Carries id typed (keys id typed)
-
-/-- A wrong part: a relay that writes an update's `data` as the text it is, a byte a character,
-its base64 undecoded, and ends the attach on `closed`. -/
-@[expose]
-def Remote.undecoded (_ : Id) (message : Value) : List Session.Wire.Msg :=
-  match (member? "params" message).bind (member? "data") with
-  | some (.string text) =>
-    [.output (text.toList.map fun c => c.toNat.toUInt8)] ++
-      (if ((member? "params" message).bind (member? "closed")).isSome then [.err []] else [])
-  | _ => []
-
-/-- A wrong remote client: one that relays an update's `data` as the text it is, a byte a
-character, its base64 undecoded (`Remote.undecoded`). -/
-@[expose]
-def RemoteClient.undecoded (R : RemoteClient) : RemoteClient := { R with relay := Remote.undecoded }
 
 /-! ## serve-table 1 on standard input and output
 
@@ -3076,55 +2725,6 @@ def Peer.Projects {σ : Type} (start : String → Bool → σ × List Peer.Effec
                   (.serve (notification "session/table/changed" (update Peer.table f closed)))).1 =
             f.version
 
-/-- A wrong part: a start that writes a frame, of an empty grid, before the hello, and otherwise
-starts as `start` does. -/
-@[expose]
-def Peer.framesFirst {σ : Type} (start : String → Bool → σ × List Peer.Effect) (name : String)
-    (ro : Bool) : σ × List Peer.Effect :=
-  ((start name ro).1,
-    .write
-        (notification "screen/changed"
-          (Frame.json
-            { version := 1, rows := 0, cols := 0, changed := [],
-              cursor := { x := 0, y := 0, visible := true }, title := "" })) ::
-      (start name ro).2)
-
-/-- A wrong part: a peer that hands `serve` each `ui/input` request's params as a `session/input`,
-read-only or not, and otherwise steps as `step` does. -/
-@[expose]
-def Peer.typist {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
-    Peer.Event → σ × List Peer.Effect
-  | .pane (.ok v) =>
-    match ExactJSON.RPC.request? v with
-    | some (_, "ui/input", params) =>
-      ((step s (.pane (.ok v))).1,
-        .ask (request (.integer 0) "session/input" params) :: (step s (.pane (.ok v))).2)
-    | _ => step s (.pane (.ok v))
-  | ev => step s ev
-
-/-- A wrong part: a peer that answers each `ui/input` request at once, by its id, as frame 0, before
-`serve` answers what it hands it, and otherwise steps as `step` does. -/
-@[expose]
-def Peer.eager {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
-    Peer.Event → σ × List Peer.Effect
-  | .pane (.ok v) =>
-    match ExactJSON.RPC.request? v with
-    | some (some id, "ui/input", _) =>
-      ((step s (.pane (.ok v))).1,
-        .write (ExactJSON.RPC.response id (.ok (Peer.answer 0))) :: (step s (.pane (.ok v))).2)
-    | _ => step s (.pane (.ok v))
-  | ev => step s ev
-
-/-- A wrong part: a peer that answers each line of the pane's that is no JSON text with JSON-RPC's
-parse error, whether or not its table ended, and otherwise steps as `step` does. -/
-@[expose]
-def Peer.lateParser {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
-    Peer.Event → σ × List Peer.Effect
-  | .pane (.error why) =>
-    ((step s (.pane (.error why))).1,
-      [.write (ExactJSON.RPC.response .null (.error (ExactJSON.RPC.parseError why)))])
-  | ev => step s ev
-
 /-! ## serve-table 1's peer -/
 
 /-- serve-table 1's peer, a table's projection: its states, the state it starts in and what it
@@ -3147,28 +2747,6 @@ structure Peer.Machine where
   reader : FromValue Peer.Control
   /-- How a peer steps on a message of `serve`'s or a line of the pane's (`Peer.step`). -/
   step : State → Peer.Event → State × List Peer.Effect
-
-/-- A wrong peer: one that writes a frame, of an empty grid, before the hello
-(`Peer.framesFirst`). -/
-@[expose]
-def Peer.Machine.framesFirst (P : Peer.Machine) : Peer.Machine :=
-  { P with start := Peer.framesFirst P.start }
-
-/-- A wrong peer: one that hands `serve` each `ui/input` request's params as a `session/input`,
-read-only or not (`Peer.typist`). -/
-@[expose]
-def Peer.Machine.typist (P : Peer.Machine) : Peer.Machine := { P with step := Peer.typist P.step }
-
-/-- A wrong peer: one that answers each `ui/input` request at once, as frame 0, before `serve`
-answers what it hands it (`Peer.eager`). -/
-@[expose]
-def Peer.Machine.eager (P : Peer.Machine) : Peer.Machine := { P with step := Peer.eager P.step }
-
-/-- A wrong peer: one that answers each line of the pane's that is no JSON text with JSON-RPC's
-parse error, whether or not its table ended (`Peer.lateParser`). -/
-@[expose]
-def Peer.Machine.lateParser (P : Peer.Machine) : Peer.Machine :=
-  { P with step := Peer.lateParser P.step }
 
 end Table
 
@@ -3196,62 +2774,6 @@ structure Screener (V : Type) where
   /-- The frame `serve` sends of a table's version, the grid it told and the latest one
   (`Table.changes`). -/
   frames : Nat → Option Table.Grid → Table.Grid → Table.Frame
-
-/-- A wrong screener: one with a second renderer of a terminal's screen, of the rows `rows` reads
-from it, which writes each cell's character as it is, keeping trailing blanks, and draws no pens
-(`Screen.untrimmed`). -/
-@[expose]
-def Screener.untrimmed {V : Type} (Sc : Screener V) (rows : V → List Terminal.Vt.Row) :
-    Screener V := { Sc with render := Screen.untrimmed rows }
-
-/-- A wrong screener: one whose updates carry every line of the latest screen, changed or not
-(`Screen.everyLine`). -/
-@[expose]
-def Screener.everyLine {V : Type} (Sc : Screener V) : Screener V :=
-  { Sc with changes := Screen.everyLine }
-
-/-- A wrong screener: one whose updates carry only the first line that changed
-(`Screen.firstChange`). -/
-@[expose]
-def Screener.firstChange {V : Type} (Sc : Screener V) : Screener V :=
-  { Sc with changes := Screen.firstChange }
-
-/-- A wrong screener: one whose logs keep every entry, whatever their cap (`Log.keepAll`). -/
-@[expose]
-def Screener.keepAll {V : Type} (Sc : Screener V) : Screener V := { Sc with push := Log.keepAll }
-
-/-- A wrong screener: one that shows a screen as its bytes, unframed (`unframed`). -/
-@[expose]
-def Screener.unframed {V : Type} (Sc : Screener V) : Screener V :=
-  { Sc with paint := Serve.unframed }
-
-/-- A wrong screener: one whose runs of a row drop each cell's marks (`Table.unmarked`). -/
-@[expose]
-def Screener.unmarked {V : Type} (Sc : Screener V) : Screener V :=
-  { Sc with runs := Table.unmarked }
-
-/-- A wrong screener: one whose runs of a row spell the right half of a wide character with the
-blank it holds (`Table.spelledShadow`). -/
-@[expose]
-def Screener.spelledShadow {V : Type} (Sc : Screener V) : Screener V :=
-  { Sc with runs := Table.spelledShadow }
-
-/-- A wrong screener: one whose frames carry every row of the latest grid, changed or not
-(`Table.everyRow`). -/
-@[expose]
-def Screener.everyRow {V : Type} (Sc : Screener V) : Screener V :=
-  { Sc with frames := Table.everyRow }
-
-/-- A wrong screener: one whose frames carry only the first row that changed (`Table.firstRow`). -/
-@[expose]
-def Screener.firstRow {V : Type} (Sc : Screener V) : Screener V :=
-  { Sc with frames := Table.firstRow }
-
-/-- A wrong screener: one whose frames carry the rows that differ from the grid's, as though a
-frame of another size kept the grid's rows (`Table.keepsRows`). -/
-@[expose]
-def Screener.keepsRows {V : Type} (Sc : Screener V) : Screener V :=
-  { Sc with frames := Table.keepsRows }
 
 /-- **Subscriptions are exact**, of what `serve` shows of a terminal, `Sc` (`Screener`), whose
 `render` gives the screens of the terminals `live` admits, as `capture` prints them
@@ -3773,98 +3295,6 @@ end Linger.App
 namespace Linger.App
 
 /-! ## What the command line means -/
-
-/-- A wrong command line: one that sends every command line to the session CLI, `attach` alone
-too, so that no command line opens the selector. -/
-@[expose]
-def Cli.noSelector (C : Cli) : Cli := { C with route := fun args => .session args }
-
-/-- A wrong command line: one on which `detach` takes `kill`'s transition
-(`Api.Request.crossed`). -/
-@[expose]
-def Cli.crossed (C : Cli) : Cli := { C with plan := Api.Request.crossed }
-
-/-- A wrong command line: one that answers that its time ran out, whatever a command found. -/
-@[expose]
-def Cli.timesOut (C : Cli) : Cli := { C with answer := fun _ => .timedOut }
-
-/-- A wrong command line: one that writes what a command says bare, with no `linger: ` and no
-line of its own. -/
-@[expose]
-def Cli.bare (C : Cli) : Cli := { C with render := fun said => said.text ++ "\n" }
-
-/-- A wrong command line: one whose words name the commands of `Commands.aliased`, a command's
-spellings each its own row. -/
-@[expose]
-def Cli.aliased (C : Cli) : Cli :=
-  { C with lookup := fun word => Commands.aliased.find? fun command => command.word == word }
-
-/-- A wrong command line: one whose version line, for linger's version `versionNumber`, writes its
-build by hand, 241. -/
-@[expose]
-def Cli.hardcoded (C : Cli) (versionNumber : String) : Cli :=
-  { C with
-    versionLine :=
-      "linger " ++ versionNumber ++ " build " ++ toString (241 : Nat) ++ " serve " ++
-        Serve.protocolVersion }
-
-/-- A wrong command line: one that answers `done`, whatever a command found
-(`Serve.doneAnyway`). -/
-@[expose]
-def Cli.doneAnyway (C : Cli) : Cli := { C with answer := Serve.doneAnyway }
-
-/-- A wrong command line: one whose record's description is the user's too, through `rename`, and
-says what the user calls the session, as the name does, so that `rename` writes two fields. -/
-@[expose]
-def Cli.namedTwice (C : Cli) : Cli :=
-  { C with
-    fields :=
-      C.fields.map fun f =>
-        if f.key = "description" then
-          { f with
-            owner := .user .rename, role := "what the user calls the session" }
-        else f }
-
-/-- A wrong command line: one whose record's fields leave out `status`, what the session is, a
-key a human row reads. -/
-@[expose]
-def Cli.unlisted (C : Cli) : Cli := { C with fields := C.fields.filter (·.key != "status") }
-
-/-- A wrong command line: one whose record gives `clients`, who watches the session, to the user,
-through `detach`, which ends every attachment but writes no field of the record: linger reports
-who watches from what it sees. -/
-@[expose]
-def Cli.detachOwnsClients (C : Cli) : Cli :=
-  { C with
-    fields :=
-      C.fields.map fun f => if f.key = "clients" then { f with owner := .user .detach } else f }
-
-/-- A wrong command line: one whose record lists `pid`, the program's process, twice. -/
-@[expose]
-def Cli.listedTwice (C : Cli) : Cli :=
-  { C with fields := C.fields ++ C.fields.filter (·.key == "pid") }
-
-/-- A wrong command line: one whose record marks `pid`, which no human row prints, a human
-field. -/
-@[expose]
-def Cli.humanPid (C : Cli) : Cli :=
-  { C with fields := C.fields.map fun f => if f.key = "pid" then { f with kind := .human } else f }
-
-/-- A wrong command line: one whose record marks `status`, which a human row prints, a machine
-field. -/
-@[expose]
-def Cli.machineStatus (C : Cli) : Cli :=
-  { C with
-    fields := C.fields.map fun f => if f.key = "status" then { f with kind := .machine } else f }
-
-/-- A wrong command line: one whose every answer exits 0. -/
-@[expose]
-def Cli.zero (C : Cli) : Cli := { C with code := fun _ => 0 }
-
-/-- A wrong command line: one whose answers' codes are those linger gave before a status said
-which signal it stood for (`Os.Answer.lumped`). -/
-@[expose]
-def Cli.lumped (C : Cli) : Cli := { C with code := Os.Answer.lumped }
 
 /-- **The command line means one thing**, of the command line `C` and linger's version: every
 command line goes where `Entry.Route.of` says; the request of a command line that reaches the

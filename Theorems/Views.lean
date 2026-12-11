@@ -1,12 +1,16 @@
 module
 
 public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.Wrong
 public import Linger.Display.CoreCode.Listing
+public import Linger.Display.CoreSpec.Wrong
 public import Linger.Display.CoreCode.Status
 public import Linger.Session.CoreCode
 public import Linger.Selector.CoreCode.Fetch
+public import Linger.Selector.CoreSpec.Wrong
 public import Linger.Selector.CoreCode.Picker
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Wrong
 public import Linger.Session.CoreCode.Machine
 public import Linger.App.CoreSpec.Session
 public import Terminal.CoreCode.Replay
@@ -66,6 +70,7 @@ import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
 public import Linger.App.CoreCode.Json
 public import Linger.Import.CoreCode.Resurrect
+public import Linger.Import.CoreSpec.Wrong
 public import Linger.Target.CoreCode.Remote
 public import Terminal.CoreCode.Render
 import all Linger.Selector.Proofs.Explicit

@@ -1,11 +1,13 @@
 module
 
 public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.Wrong
 public import Linger.App.CoreCode.Cli
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Process
 public import Os.WorldSpec
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Wrong
 public import Linger.Session.CoreCode.Machine
 public import Linger.App.CoreSpec.Session
 public import Linger.Session.WorldSpec

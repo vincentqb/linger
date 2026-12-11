@@ -1,6 +1,7 @@
 module
 
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Wrong
 import all Linger.Session.CoreCode.Wire
 
 /-! # The wire protocol theorems

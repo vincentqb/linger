@@ -66,7 +66,7 @@ flat_has "$daemon_code" 'IO Unit := do closeInherited let own := [(]← environm
 # mode it gives first, and the program passes `fileMode` to each writer of a file and `dirMode` to
 # the one of directories, in `Paths.ensureDir` alone, makes no file or directory and sets no mode
 # another way, and spells no mode outside `Linger.Os.Env`, the policy's code and the wrong policies
-# the os spec gives `user_alone`'s kills; and its daemon binds only the two
+# `Linger.Os.CoreSpec.Wrong` gives `user_alone`'s kills; and its daemon binds only the two
 # sockets `Paths` names by `Session.listenPath`, which reads `listens`, whose names no other
 # program module spells.
 access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|flock|spawnDetached|makeDirs?)([^[:alnum:]_]|$)' \
@@ -94,7 +94,7 @@ access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|floc
     ':!Linger/*/WorldCode/Checks.lean' \
   || fail "the program makes a file or a directory, or sets a mode, other than through the os package's writers, which take the mode Linger.Os.Env gives (user_alone)"
 ! code_grep '(^|[^[:alnum:]_])0o[0-7]' 'Linger/*.lean' ':!Linger/Os/CoreCode/Env.lean' \
-    ':!Linger/Os/CoreSpec.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/Os/CoreSpec/Wrong.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
   || fail "a mode is spelled outside Linger.Os.Env, whose modes user_alone states"
 [ "$(code_count '(^|[^[:alnum:]_])(unixListen|dgramBind)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \

@@ -8,6 +8,7 @@ import Linger.Session.Proofs.Machine
 import all Terminal.CoreCode.Vt
 import Terminal.Proofs.Vt.State
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Wrong
 
 /-! # The screen is the program's output, the program hears exactly what it is owed, and clients
 see the screen

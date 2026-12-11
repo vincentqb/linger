@@ -3,6 +3,7 @@ module
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Buf
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Wrong
 public import Linger.Session.CoreCode.Machine
 public import Linger.Session.WorldSpec
 public import Terminal.CoreCode.Mediation

@@ -1,0 +1,336 @@
+module
+
+public import Linger.Display.CoreSpec
+
+public section
+
+/-! # The status's and the listing's wrong parts
+
+The wrong classifiers, orders, alerts and porcelain the kills put in place of linger's, and the
+wrong bundles of statuses and listings, each with what it gets wrong, and the parts they are built
+from, over `Linger.Display.CoreSpec`. `Challenge.lean` imports this module for its kills. Bodies
+are exposed: each definition here is its own specification. -/
+
+namespace Linger.Display.Status
+
+/-- A state of a running program: `!`, `⣷`, `⣤` or `⣀`. -/
+@[expose]
+def State.live : State → Bool
+  | .errored | .working | .paused | .idle => true
+  | _ => false
+
+/-- A wrong classifier: the rule before asks, which lumps a bell and a notification in with the
+rest of what a session shows, so a running session that asks shows another status. The headline
+that a bell or a notification since the last look makes a running session ask is shown to reject
+it. -/
+@[expose]
+def lumped (classify : Obs → Status) (o : Obs) : Status := classify { o with asks := false }
+
+/-- A wrong classifier: the single glyph before a row had two columns, which shows one of ten
+statuses, so a flag hides what a running program does and what it declared hides its new lines.
+The headlines that a row shows every attention with every state, and that each column reads only
+its own sources, are shown to reject it. -/
+@[expose]
+def single (classify : Obs → Status) (o : Obs) : Status :=
+  if (classify o).state.live then
+    if (classify o).attention = .asked then ⟨.asked, .idle⟩
+    else if (classify o).state = .idle then classify o else ⟨.none, (classify o).state⟩
+  else ⟨.none, (classify o).state⟩
+
+end Linger.Display.Status
+
+namespace Linger.Display.Listing
+
+/-- A wrong part: the porcelain linger printed before canonical JSON, each row a line for each
+field, its key, a tab and its value, then a blank line. -/
+@[expose]
+def tsv (rows : List (List (String × String))) : String :=
+  String.join
+    (rows.map fun row =>
+      String.join (row.map fun (key, value) => key ++ "\t" ++ value ++ "\n") ++ "\n")
+
+end Linger.Display.Listing
+
+namespace Linger.Display
+
+/-- A wrong order: it keeps rows as they arrived, whatever their statuses. The headline that a
+view lists the sessions that want attention first is shown to reject it. -/
+@[expose]
+def View.arrival {α : Type} (_ : α → Status.Status) (rows : List α) : List α := rows
+
+/-- Rows in the order of `places`, each a list of statuses, every attention's places in turn
+from `⚑` to blank. -/
+@[expose]
+def View.byPlaces {α : Type} (places : List (List Status.State)) (status : α → Status.Status)
+    (rows : List α) : List α :=
+  ([Status.Attention.asked, .unread, .none].flatMap fun a =>
+        places.map fun place => (a, place)).flatMap
+    fun (a, place) =>
+    rows.filter fun x => (status x).attention == a && place.contains (status x).state
+
+/-- A wrong order: each state has its own place, a working session's before a quiet one's, so
+a row moves whenever its program starts or stops saying it works. The headline that a running
+session's row keeps its place is shown to reject it. -/
+@[expose]
+def View.byActivity {α : Type} (status : α → Status.Status) (rows : List α) : List α :=
+  View.byPlaces
+    [[.working], [.paused], [.errored], [.idle], [.resumable], [.exitedOk, .exitedBad], [.unknown]]
+    status rows
+
+/-- A wrong order: one that puts ended sessions above those a resume runs again. The headline
+that a view is ordered by attention, then by lifecycle, is shown to reject it. -/
+@[expose]
+def View.endedAboveSaved {α : Type} (status : α → Status.Status) (rows : List α) : List α :=
+  View.byPlaces
+    [[.errored, .working, .paused, .idle], [.exitedOk, .exitedBad], [.resumable], [.unknown]] status
+    rows
+
+/-- A wrong order: one that puts a session that ended or can only be resumed above the live ones
+of its attention. The headline that no row that ended or can only be resumed sits above a live one
+of its attention is shown to reject it. -/
+@[expose]
+def View.doneAboveLive {α : Type} (status : α → Status.Status) (rows : List α) : List α :=
+  View.byPlaces
+    [[.exitedOk, .exitedBad, .resumable], [.errored, .working, .paused, .idle], [.unknown]] status
+    rows
+
+end Linger.Display
+
+namespace Linger.Display.Alert
+
+open Linger.Display.Status (Attention)
+
+/-- A wrong alert: one for every session that asks in each sample, the first included, whether
+or not it asked before, and never for the attached session. The headline that an alert fires once
+per change into asking is shown to reject it. -/
+@[expose]
+def everySample (_ : Option (List (String × Attention))) (current : List (String × Attention))
+    (own : String) : List String :=
+  (current.filter fun row => row.2 == .asked && row.1 != own).map (·.1)
+
+/-- A wrong alert: one for every session that changed into asking since the previous sample, the
+attached session included, whose own bell its terminal already hears. The headline that an
+alert never names the attached session is shown to reject it. -/
+@[expose]
+def withSelf (previous : Option (List (String × Attention))) (current : List (String × Attention))
+    (_ : String) : List String :=
+  match previous with
+  | none => []
+  | some before => (current.filter fun row => row.2 == .asked && !before.contains row).map (·.1)
+
+end Linger.Display.Alert
+
+namespace Linger.Display
+
+/-! ## Wrong statuses and listings
+
+Each wrong bundle below is linger's with one field changed, the part a kill puts in place of
+linger's. -/
+
+/-- Wrong listings: `L`, but a sample counts each row's attention as its status says, so that a
+live row whose daemon did not answer in time counts nothing, as though it no longer asked. The
+headline that no verdict rests on a wait shorter than the hang bound rejects them. -/
+@[expose]
+def Listings.unheld (L : Listings) : Listings :=
+  { L with
+    held := fun status _ rows =>
+      rows.map fun row => ((row.lookup "name").getD "", (status row).attention) }
+
+/-- Wrong statuses: `S`, but every row classified idle with no attention. The headline that a
+status is the classification the legend's predicates state is shown to reject them. -/
+@[expose]
+def Statuses.allIdle (S : Statuses) : Statuses :=
+  { S with classify := fun _ => { attention := .none, state := .idle } }
+
+/-- Wrong statuses: `S`, but a row classified as if no bell or notification had asked
+(`Status.lumped`). The headline that a status is the classification the legend's predicates state
+is shown to reject them. -/
+@[expose]
+def Statuses.lumped (S : Statuses) : Statuses := { S with classify := Status.lumped S.classify }
+
+/-- Wrong statuses: `S`, but a row classified by the single glyph before a row had two columns
+(`Status.single`). The headlines that a status is the classification the legend's predicates
+state, and that each attention and state is the status of some observation, are shown to reject
+them. -/
+@[expose]
+def Statuses.single (S : Statuses) : Statuses := { S with classify := Status.single S.classify }
+
+/-- Wrong statuses: `S`, but `?` the icon of every state. The headline that each state has one
+icon is shown to reject them. -/
+@[expose]
+def Statuses.unknownIcon (S : Statuses) : Statuses := { S with icon := fun _ => '?' }
+
+/-- Wrong statuses: `S`, but each ending shown with the other's icon, a ballot X for a program that
+exited 0 and a check mark for one that failed, under a legend that tells them so, each ending's
+line its new icon with its own words: statuses consistent with themselves. The headline that a
+state a convention gives a glyph has that icon is shown to reject them. -/
+@[expose]
+def Statuses.swappedIcons (S : Statuses) : Statuses :=
+  { S with
+    icon := fun x =>
+      if x = .exitedOk then S.icon .exitedBad
+      else if x = .exitedBad then S.icon .exitedOk else S.icon x
+    legend :=
+      S.legend.map fun l =>
+        if l = Status.legendLine (S.icon .exitedOk) Status.State.exitedOk.meaning then
+          Status.legendLine (S.icon .exitedBad) Status.State.exitedOk.meaning
+        else
+          if l = Status.legendLine (S.icon .exitedBad) Status.State.exitedBad.meaning then
+            Status.legendLine (S.icon .exitedOk) Status.State.exitedBad.meaning
+          else l }
+
+/-- Wrong statuses: `S`, but a legend that tells each ending's icon with the other's words, the
+check mark as a failure and the ballot X as a success. The headline that the legend tells each
+glyph with what it means is shown to reject them. -/
+@[expose]
+def Statuses.swappedWords (S : Statuses) : Statuses :=
+  { S with
+    legend :=
+      S.legend.map fun l =>
+        if l = Status.legendLine (S.icon .exitedOk) Status.State.exitedOk.meaning then
+          Status.legendLine (S.icon .exitedOk) Status.State.exitedBad.meaning
+        else
+          if l = Status.legendLine (S.icon .exitedBad) Status.State.exitedBad.meaning then
+            Status.legendLine (S.icon .exitedBad) Status.State.exitedOk.meaning
+          else l }
+
+/-- Wrong statuses: `S`, but a summary that is the count of the attentions. The headline that the
+summary counts the asks and the unread with their marks is shown to reject them. -/
+@[expose]
+def Statuses.counting (S : Statuses) : Statuses :=
+  { S with summary := fun all => toString all.length }
+
+/-- Wrong listings: `L`, but every row shown unknown with no attention. The headline that a saved
+session reads as its ending is shown to reject them. -/
+@[expose]
+def Listings.unknownRows (L : Listings) : Listings :=
+  { L with rowStatus := fun _ => { attention := .none, state := .unknown } }
+
+/-- Wrong listings: `L`, but every row shown idle with no attention. The headline that a daemon
+that does not answer reads `?` is shown to reject them. -/
+@[expose]
+def Listings.idleRows (L : Listings) : Listings :=
+  { L with rowStatus := fun _ => { attention := .none, state := .idle } }
+
+/-- Wrong listings: `L`, but a row's fields the session's answer as it came. The headline that a
+row's fields name its socket is shown to reject them. -/
+@[expose]
+def Listings.asReplied (L : Listings) : Listings := { L with rowFields := fun _ info => info }
+
+/-- Wrong listings: `L`, but a row's text every value of its fields. The headline that a row's
+text reads only the keys a listing shows is shown to reject them. -/
+@[expose]
+def Listings.everyField (L : Listings) : Listings :=
+  { L with rowText := fun _ _ info => info.flatMap fun kv => kv.2.toList }
+
+/-- Wrong listings: `L`, but a caption that is always the description. The headline that the
+caption is the title, else the status text, else the description is shown to reject them. -/
+@[expose]
+def Listings.described (L : Listings) : Listings :=
+  { L with caption := fun info => (info.lookup "description").getD "" }
+
+/-- Wrong listings: `L`, but a row's text its columns before its name, by `S`'s glyphs, its name,
+each of its characters as `textChar` shows it, and an ellipsis, whatever its width. The headline
+that a row's text is no wider than its width is shown to reject them. -/
+@[expose]
+def Listings.overflowing (S : Statuses) (textChar : Char → Char) (L : Listings) : Listings :=
+  { L with
+    rowText := fun _ _ info =>
+      S.mark (S.ofAttentionName ((info.lookup "attention").getD "")) ::
+        ' ' ::
+        S.icon (S.ofName ((info.lookup "status").getD "")) ::
+        ' ' :: (((info.lookup "name").getD "").toList.map textChar ++ ['…', '…', '…']) }
+
+/-- Wrong listings: `L`, but a row's values joined in one column. The headline that a row's
+columns lay out its text is shown to reject them. -/
+@[expose]
+def Listings.joined (L : Listings) : Listings :=
+  { L with columns := fun _ info => [(String.intercalate " " (info.map (·.2))).toList] }
+
+/-- Wrong listings: `L`, but a row's values in one cell. The headline that a cell reads only its
+sources is shown to reject them. -/
+@[expose]
+def Listings.oneCell (L : Listings) : Listings :=
+  { L with cells := fun info => [String.join (info.map (·.2))] }
+
+/-- Wrong listings: `L`, but porcelain as tab-separated values (`Listing.tsv`). The headline that
+porcelain is the records, one JSON line each, is shown to reject them. -/
+@[expose]
+def Listings.tsv (L : Listings) : Listings := { L with porcelain := Listing.tsv }
+
+/-- Wrong listings: `L`, but a row's text an escape. The headline that a row's text is printable
+is shown to reject them. -/
+@[expose]
+def Listings.escapedRow (L : Listings) : Listings := { L with rowText := fun _ _ _ => ['\x1b'] }
+
+/-- Wrong listings: `L`, but a terminal listing that resets the terminal. The headline that a
+listing is clean is shown to reject them. -/
+@[expose]
+def Listings.resetting (L : Listings) : Listings :=
+  { L with terminalListing := fun _ _ _ => [0x1B, 0x63] }
+
+/-- Wrong listings: `L`, but a notification that writes its notice as it came, with no OSC 9
+around it and nothing taken out of it, so that a notice can reset the terminal. The headline that
+a notification is clean is shown to reject them. -/
+@[expose]
+def Listings.rawNotice (L : Listings) : Listings :=
+  { L with notification := fun _ notice => notice.toList.flatMap String.utf8EncodeChar }
+
+/-- Wrong listings: `L`, but a title that begins with the attention summary. The headline that a
+title keeps its end for the summary is shown to reject them. -/
+@[expose]
+def Listings.summaryFirst (L : Listings) : Listings :=
+  { L with compose := fun session application summary _ => summary ++ session ++ application }
+
+/-- Wrong listings: `L`, but alerts for every session that asks in each sample
+(`Alert.everySample`). The headline that an alert fires once per change into asking is shown to
+reject them. -/
+@[expose]
+def Listings.everySample (L : Listings) : Listings := { L with announce := Alert.everySample }
+
+/-- Wrong listings: `L`, but alerts that name one's own session too (`Alert.withSelf`). The
+headline that an alert never names one's own session is shown to reject them. -/
+@[expose]
+def Listings.withSelf (L : Listings) : Listings := { L with announce := Alert.withSelf }
+
+/-- Wrong listings: `L`, but rows as they arrived (`View.arrival`). The headline that a sort puts
+the rows that need attention first is shown to reject them. -/
+@[expose]
+def Listings.arrival (L : Listings) : Listings := { L with sort := View.arrival }
+
+/-- Wrong listings: `L`, but rows by activity, a working session's before a quiet one's
+(`View.byActivity`). The headline that a sort keeps each row's place when no row's attention
+changed and every live row stays live is shown to reject them. -/
+@[expose]
+def Listings.byActivity (L : Listings) : Listings := { L with sort := View.byActivity }
+
+/-- Wrong listings: `L`, but rows that ended above the live ones of their attention
+(`View.doneAboveLive`). The headline that no row that ended sits above a live one of its attention
+is shown to reject them. -/
+@[expose]
+def Listings.doneAboveLive (L : Listings) : Listings := { L with sort := View.doneAboveLive }
+
+/-- Wrong listings: `L`, but ended rows above those a resume runs again (`View.endedAboveSaved`).
+The headline that a sort orders the rows by attention, then by lifecycle, is shown to reject
+them. -/
+@[expose]
+def Listings.endedAboveSaved (L : Listings) : Listings := { L with sort := View.endedAboveSaved }
+
+/-- Wrong listings: `L`, but no name before another. The headline that names compare as a strict
+total order is shown to reject them. -/
+@[expose]
+def Listings.unordered (L : Listings) : Listings := { L with before := fun _ _ => false }
+
+/-- Wrong listings: `L`, but names compared character by character. The headline that names
+compare reading numbers by value is shown to reject them. -/
+@[expose]
+def Listings.lexicographic (L : Listings) : Listings :=
+  { L with before := fun a b => decide (a < b) }
+
+/-- Wrong listings: `L`, but one target left out of any targets, under a count that names none.
+The headline that the count of the targets left out is the sum of the counts it names is shown to
+reject them. -/
+@[expose]
+def Listings.shortHidden (L : Listings) : Listings := { L with hidden := fun _ => (1, [("a", 0)]) }
+
+end Linger.Display

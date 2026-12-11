@@ -2,6 +2,7 @@ module
 
 public import Linger.Session.CoreSpec
 import all Linger.App.CoreSpec
+public import Linger.App.CoreSpec.Wrong
 import all Linger.App.CoreCode.Kill
 import all Linger.App.CoreCode.Wait
 import all Linger.App.Proofs.Wait

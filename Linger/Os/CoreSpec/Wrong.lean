@@ -1,0 +1,67 @@
+module
+
+public import Linger.Os.CoreSpec
+
+public section
+
+/-! # The exit statuses' and the environment's wrong parts
+
+The codes linger gave before a status said which signal it stood for, and the wrong environment
+policies, which the kills put in place of linger's, over `Linger.Os.CoreSpec`. `Challenge.lean`
+imports this module for its kills. Bodies are exposed: each definition here is its own
+specification. -/
+
+namespace Linger.Os
+
+/-- The codes linger gave before a status said which signal it stood for: every signal that
+stopped a command, or a session's daemon, gave 130, the status of SIGINT, which a cancelled
+chooser also gives. -/
+@[expose]
+def Answer.lumped : Answer → UInt32
+  | .done => 0
+  | .notDone => 1
+  | .usage => 2
+  | .timedOut => 124
+  | .failed => 125
+  | .cannotRun => 126
+  | .notFound => 127
+  | .cancelled | .stopped _ | .saved _ => 130
+  | .program status => status
+
+/-- A policy that colors by NO_COLOR's presence and ignores TERM, so that an empty NO_COLOR turns
+color off and a `dumb` terminal takes escape sequences: `signals_standard` rejects it. -/
+@[expose]
+def Env.colorByPresence (E : Env.Policy) : Env.Policy :=
+  { E with withColor := fun terminal noColor _ => terminal && noColor.isNone }
+
+/-- A policy that starts `sh` whatever SHELL names: `signals_standard` rejects it. -/
+@[expose]
+def Env.fixedShell (E : Env.Policy) : Env.Policy := { E with shellOf := fun _ => "sh" }
+
+/-- A policy whose detach key never detaches, so that a read-only view has no way out:
+`signals_standard` rejects it. -/
+@[expose]
+def Env.neverDetaches (E : Env.Policy) : Env.Policy := { E with detachEnabled := fun _ _ => false }
+
+/-- A policy that reads one remote hosts file whatever HOME is, unset or empty included, so that
+another account could choose the hosts: `signals_standard` rejects it. -/
+@[expose]
+def Env.sharedRemotes (E : Env.Policy) : Env.Policy :=
+  { E with remotesFile := fun _ => some "remotes" }
+
+/-- A policy that resumes in the saved directory even once it is gone: `signals_standard` rejects
+it. -/
+@[expose]
+def Env.goneResume (E : Env.Policy) : Env.Policy :=
+  { E with resumeDir := fun _ saved _ => some saved }
+
+/-- A policy whose directories every account may read and enter, 0755: `user_alone` rejects
+it. -/
+@[expose]
+def Env.sharedDirs (E : Env.Policy) : Env.Policy := { E with dirMode := 0o755 }
+
+/-- A policy whose files every account may read, 0644: `user_alone` rejects it. -/
+@[expose]
+def Env.sharedFiles (E : Env.Policy) : Env.Policy := { E with fileMode := 0o644 }
+
+end Linger.Os

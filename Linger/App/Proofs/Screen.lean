@@ -2,6 +2,7 @@ module
 
 public import Linger.App.CoreSpec.Screen
 import all Linger.App.CoreSpec
+import Linger.App.CoreSpec.Wrong
 import all Linger.App.CoreCode.Serve
 import all Linger.Display.CoreCode.Listing
 import all Terminal.CoreCode.Vt
