@@ -351,6 +351,13 @@ shown to reject it. -/
 @[expose]
 def pidOnly : List Send := [⟨.program, 1, grace⟩, ⟨.program, 9, grace⟩]
 
+/-- A wrong ending: `sends`, with SIGTERM where it sends SIGHUP, as a stop that asks as `kill` asks
+by default would, where linger's asks as a terminal's hangup does. The headline that a session
+stops exactly as asked is shown to reject it. -/
+@[expose]
+def termFirst (sends : List Send) : List Send :=
+  sends.map fun send => if send.signal = 1 then { send with signal := 15 } else send
+
 end Linger.Session.Stop
 
 namespace Linger.Session.Wire
@@ -1470,6 +1477,47 @@ def exitsOnClose {S Plan : Type} (step : S → Event → S × List (Effect Plan)
     Event → S × List (Effect Plan)
   | .closed id => ((step s (.closed id)).1, (step s (.closed id)).2 ++ [.exit])
   | ev => step s ev
+
+/-- A wrong transition: `step`, which also saves the checkpoint at each chunk of the program's
+output, as a daemon that saved on every change would, where linger's saves at its cadence's tick.
+The headline that only a tick, a leaving or an ending saves is shown to reject it. -/
+@[expose]
+def savesOnOutput {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .ptyOut chunk => ((step s (.ptyOut chunk)).1, (step s (.ptyOut chunk)).2 ++ [.checkpoint])
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which also drops the checkpoint when a save of it fails, as a
+daemon that took a failed save for a damaged checkpoint would, losing the last save that held. The
+headline that only an ending drops the checkpoint is shown to reject it. -/
+@[expose]
+def dropsOnFailure {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .checkpointFailed =>
+    ((step s .checkpointFailed).1, (step s .checkpointFailed).2 ++ [.dropCheckpoint])
+  | ev => step s ev
+
+/-- What a wrong daemon writes on the session's screen as the session ends: `[exited]`. -/
+@[expose]
+def endNotice : List UInt8 := [0x5B, 0x65, 0x78, 0x69, 0x74, 0x65, 0x64, 0x5D]
+
+/-- What a wrong daemon writes on the session's screen as it heeds a writer's kill: `[killed]`. -/
+@[expose]
+def killNotice : List UInt8 := [0x5B, 0x6B, 0x69, 0x6C, 0x6C, 0x65, 0x64, 0x5D]
+
+/-- What a wrong daemon writes on the session's screen as a connection leaves: `[detached]`. -/
+@[expose]
+def closeNotice : List UInt8 := [0x5B, 0x64, 0x65, 0x74, 0x61, 0x63, 0x68, 0x65, 0x64, 0x5D]
+
+/-- A wrong transition: `step`, which, once it stepped an event that `marks` picks at the state it
+found, writes `notice` on the session's screen as the program's output, where no connection hears
+it, as a daemon that told whoever reads the screen what happened there would. The headlines that
+an ending, a writer's kill and a connection's close leave the screen as it was are shown to reject
+it. -/
+@[expose]
+def notes {S F : Type} (marks : S → Event → Bool) (notice : List UInt8)
+    (step : S → Event → S × List F) (s : S) (ev : Event) : S × List F :=
+  bif marks s ev then ((step (step s ev).1 (.ptyOut notice)).1, (step s ev).2) else step s ev
 
 /-- A wrong transition: `step`, which also reads a program's notifications from its output, as
 if each chunk the program wrote to its terminal were a datagram to its notification socket. The
@@ -3330,6 +3378,11 @@ its group outlives the session. The headline that a session stops exactly as ask
 @[expose]
 def pidOnly (P : Process) : Process := { P with ending := Stop.pidOnly }
 
+/-- A wrong process: its ending sends SIGTERM where `P`'s sends SIGHUP (`Stop.termFirst`). The
+headline that a session stops exactly as asked rejects it. -/
+@[expose]
+def termFirst (P : Process) : Process := { P with ending := Stop.termFirst P.ending }
+
 /-- A wrong process: `P`, whose daemon drains its connections five seconds longer as its session
 ends, so that a client's patience for an ending that covered `P`'s drain and its program's stop
 covers them no longer. The headline that what linger says of an ending is what happened rejects
@@ -3604,6 +3657,39 @@ def stopsOnClose {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
 @[expose]
 def exitsOnClose {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.exitsOnClose M.step }
+
+/-- A wrong machine: `M`, which also saves the checkpoint at each chunk of output
+(`Session.savesOnOutput`). The headline that a session stops exactly as asked rejects it. -/
+@[expose]
+def savesOnOutput {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.savesOnOutput M.step }
+
+/-- A wrong machine: `M`, which also drops the checkpoint when a save of it fails
+(`Session.dropsOnFailure`). The headline that a session stops exactly as asked rejects it. -/
+@[expose]
+def dropsOnFailure {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.dropsOnFailure M.step }
+
+/-- A wrong machine: `M`, which writes `[exited]` on the session's screen as the session ends
+(`Session.notes`), so that the final screen it keeps shows linger's words as the program's. The
+headline that an ending is told as the protocol says rejects it. -/
+@[expose]
+def notesEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.notes (fun _ ev => (ev.ends true).isSome) endNotice M.step }
+
+/-- A wrong machine: `M`, which writes `[killed]` on the session's screen as it heeds a writer's
+kill (`Session.notes`), so that the screen it holds and saves while the program stops is no longer
+the program's. The headline that a session stops exactly as asked rejects it. -/
+@[expose]
+def notesKill {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.notes (fun s ev => ev.kills (M.client? s)) killNotice M.step }
+
+/-- A wrong machine: `M`, which writes `[detached]` on the session's screen as a connection leaves
+(`Session.notes`), so that every later attach and checkpoint show a leaving as the program's
+output. The headline that a session stops exactly as asked rejects it. -/
+@[expose]
+def notesClose {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.notes (fun s ev => ev.leaves (M.client? s)) closeNotice M.step }
 
 /-- A wrong machine: `M`, which also resizes the pty at each resize message, whoever sent it
 (`Session.watcherSizes`). The headline that a connection that cannot write asks only effects

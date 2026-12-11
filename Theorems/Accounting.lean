@@ -436,6 +436,38 @@ theorem ending_protocol_rejects_unvalidated :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event), ((ev.ends true).isSome = true → ((Session.Machine.unvalidated Session.impl).reach o pre).map (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2) = ((Session.Machine.unvalidated Session.impl).reach o pre).map (fun s => Ending.effects ev ((Session.Machine.unvalidated Session.impl).peers s) (((Session.Machine.unvalidated Session.impl).step s ev).2.filter Effect.isOutput)) ∧ ((Session.Machine.unvalidated Session.impl).reach o (pre ++ [ev])).map (Session.Machine.unvalidated Session.impl).screen = ((Session.Machine.unvalidated Session.impl).reach o pre).map (Session.Machine.unvalidated Session.impl).screen) ∧ ((ev.ends true).isNone = true → ((Session.Machine.unvalidated Session.impl).reach o pre).all (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2.all (!·.final)) = true ∧ ((∀ e ∈ pre, (e.ends true).isNone) → ((Session.Machine.unvalidated Session.impl).reach o pre).all (fun s => ((Session.Machine.unvalidated Session.impl).step s ev).2.all (!·.tells)) = true)) :=
   ending_protocol_rejects_unvalidated_parts
 
+theorem ending_protocol_rejects_noted :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
+        ((ev.ends true).isSome = true →
+            ((Session.Machine.notesEnd Session.impl).reach o pre).map
+                  (fun s => ((Session.Machine.notesEnd Session.impl).step s ev).2) =
+                ((Session.Machine.notesEnd Session.impl).reach o pre).map
+                  (fun s =>
+                    Ending.effects ev ((Session.Machine.notesEnd Session.impl).peers s)
+                      (((Session.Machine.notesEnd Session.impl).step s ev).2.filter
+                        Effect.isOutput)) ∧
+              ((Session.Machine.notesEnd Session.impl).reach o (pre ++ [ev])).map
+                  (Session.Machine.notesEnd Session.impl).screen =
+                ((Session.Machine.notesEnd Session.impl).reach o pre).map
+                  (Session.Machine.notesEnd Session.impl).screen) ∧
+          ((ev.ends true).isNone = true →
+            ((Session.Machine.notesEnd Session.impl).reach o pre).all
+                  (fun s => ((Session.Machine.notesEnd Session.impl).step s ev).2.all (!·.final)) =
+                true ∧
+              ((∀ e ∈ pre, (e.ends true).isNone) →
+                ((Session.Machine.notesEnd Session.impl).reach o pre).all
+                    (fun s =>
+                      ((Session.Machine.notesEnd Session.impl).step s ev).2.all (!·.tells)) =
+                  true)) := by
+  intro h
+  -- the wrong daemon writes `[exited]` on the screen as the program ends by itself, which moves
+  -- the cursor
+  have kept :=
+    congrArg (Option.map Vt.Vt.cursorPos)
+      ((h (.boot (Vt.Vt.init 20 1) [] []) [] (.childExited .unknown)).1 rfl).2
+  revert kept
+  decide +kernel
+
 theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
     (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone) (member reaches : Nat → Nat → Bool)
     (group : Os.Signal.Group member reaches) (program : Nat) (alive : List Nat)
@@ -725,6 +757,334 @@ theorem stops_exactly_rejects_pid :
     (h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0) 0 .info _ ends _ _ group 0 [1] rfl).2.2.2.2.2.2.2
   exact absurd survives (by decide)
 
+/-- A conjunction that holds at the state a trace reaches holds of its first conjunct. -/
+private theorem all_and_left {α : Type} {o : Option α} {p q : α → Bool}
+    (h : o.all (fun s => p s && q s) = true) : o.all p = true := by
+  cases o <;> simp_all
+
+/-- A conjunction that holds at the state a trace reaches holds of its second conjunct. -/
+private theorem all_and_right {α : Type} {o : Option α} {p q : α → Bool}
+    (h : o.all (fun s => p s && q s) = true) : o.all q = true := by
+  cases o <;> simp_all
+
+theorem stops_exactly_rejects_saves_on_output :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              ∀ (program : Nat) (alive : List Nat),
+                alive.all (member program) = true →
+                  ((Session.Machine.savesOnOutput Session.impl).reach o pre).all
+                        (fun s =>
+                          !(((Session.Machine.savesOnOutput Session.impl).step s ev).2.any
+                                Effect.stops) ||
+                            ((ev.ends true).isSome ||
+                              ev.kills ((Session.Machine.savesOnOutput Session.impl).client? s))) =
+                      true ∧
+                    ((Session.Machine.savesOnOutput Session.impl).reach o pre).all
+                        (fun s =>
+                          (!(((Session.Machine.savesOnOutput Session.impl).step s ev).2.any
+                                  Effect.saves) ||
+                              (ev.isTick ||
+                                ev.leaves
+                                  ((Session.Machine.savesOnOutput Session.impl).client? s) ||
+                                (ev.ends true).isSome)) &&
+                            (!(((Session.Machine.savesOnOutput Session.impl).step s ev).2.any
+                                  Effect.drops) ||
+                              (ev.ends true).isSome)) =
+                      true ∧
+                    ((Session.Machine.savesOnOutput Session.impl).reach o pre).all
+                        (fun s =>
+                          !(Event.msg id m).kills
+                                ((Session.Machine.savesOnOutput Session.impl).client? s) ||
+                            Kill.only id
+                              ((Session.Machine.savesOnOutput Session.impl).step s (.msg id m)).2) =
+                      true ∧
+                    ((Session.Machine.savesOnOutput Session.impl).reach o (pre ++ [.msg id m])).map
+                        (Session.Machine.savesOnOutput Session.impl).screen =
+                      ((Session.Machine.savesOnOutput Session.impl).reach o pre).map
+                        (fun s =>
+                          bif
+                              (Event.msg id m).kills
+                                ((Session.Machine.savesOnOutput Session.impl).client? s) then
+                            (Session.Machine.savesOnOutput Session.impl).screen s
+                          else
+                            (Session.Machine.savesOnOutput Session.impl).screen
+                              ((Session.Machine.savesOnOutput Session.impl).step s (.msg id m)).1) ∧
+                    ((Session.Machine.savesOnOutput Session.impl).reach o pre).all
+                        (fun s =>
+                          ((Session.Machine.savesOnOutput Session.impl).step s (.closed id)).2.all
+                            Effect.closeOnly) =
+                      true ∧
+                    ((Session.Machine.savesOnOutput Session.impl).reach o (pre ++ [.closed id])).map
+                        (Session.Machine.savesOnOutput Session.impl).screen =
+                      ((Session.Machine.savesOnOutput Session.impl).reach o pre).map
+                        (Session.Machine.savesOnOutput Session.impl).screen ∧
+                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
+                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
+                        alive =
+                      [] := by
+  intro h
+  -- the wrong daemon saves at a chunk of output, which is no tick, no leaving and no ending
+  have saves :=
+    (h (.boot (Vt.Vt.init 1 1) [] []) [] (.ptyOut [0x41]) 0 .info (fun _ _ _ => true)
+        (fun _ _ _ => rfl) (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).2.1
+  exact absurd (all_and_left saves) (by decide +kernel)
+
+theorem stops_exactly_rejects_drops_on_failure :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              ∀ (program : Nat) (alive : List Nat),
+                alive.all (member program) = true →
+                  ((Session.Machine.dropsOnFailure Session.impl).reach o pre).all
+                        (fun s =>
+                          !(((Session.Machine.dropsOnFailure Session.impl).step s ev).2.any
+                                Effect.stops) ||
+                            ((ev.ends true).isSome ||
+                              ev.kills ((Session.Machine.dropsOnFailure Session.impl).client? s))) =
+                      true ∧
+                    ((Session.Machine.dropsOnFailure Session.impl).reach o pre).all
+                        (fun s =>
+                          (!(((Session.Machine.dropsOnFailure Session.impl).step s ev).2.any
+                                  Effect.saves) ||
+                              (ev.isTick ||
+                                ev.leaves
+                                  ((Session.Machine.dropsOnFailure Session.impl).client? s) ||
+                                (ev.ends true).isSome)) &&
+                            (!(((Session.Machine.dropsOnFailure Session.impl).step s ev).2.any
+                                  Effect.drops) ||
+                              (ev.ends true).isSome)) =
+                      true ∧
+                    ((Session.Machine.dropsOnFailure Session.impl).reach o pre).all
+                        (fun s =>
+                          !(Event.msg id m).kills
+                                ((Session.Machine.dropsOnFailure Session.impl).client? s) ||
+                            Kill.only id
+                              ((Session.Machine.dropsOnFailure Session.impl).step s
+                                  (.msg id m)).2) =
+                      true ∧
+                    ((Session.Machine.dropsOnFailure Session.impl).reach o (pre ++ [.msg id m])).map
+                        (Session.Machine.dropsOnFailure Session.impl).screen =
+                      ((Session.Machine.dropsOnFailure Session.impl).reach o pre).map
+                        (fun s =>
+                          bif
+                              (Event.msg id m).kills
+                                ((Session.Machine.dropsOnFailure Session.impl).client? s) then
+                            (Session.Machine.dropsOnFailure Session.impl).screen s
+                          else
+                            (Session.Machine.dropsOnFailure Session.impl).screen
+                              ((Session.Machine.dropsOnFailure Session.impl).step s
+                                  (.msg id m)).1) ∧
+                    ((Session.Machine.dropsOnFailure Session.impl).reach o pre).all
+                        (fun s =>
+                          ((Session.Machine.dropsOnFailure Session.impl).step s (.closed id)).2.all
+                            Effect.closeOnly) =
+                      true ∧
+                    ((Session.Machine.dropsOnFailure Session.impl).reach o
+                            (pre ++ [.closed id])).map
+                        (Session.Machine.dropsOnFailure Session.impl).screen =
+                      ((Session.Machine.dropsOnFailure Session.impl).reach o pre).map
+                        (Session.Machine.dropsOnFailure Session.impl).screen ∧
+                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
+                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
+                        alive =
+                      [] := by
+  intro h
+  -- the wrong daemon drops the checkpoint as a save fails, which ends nothing
+  have drops :=
+    (h (.boot (Vt.Vt.init 1 1) [] []) [] .checkpointFailed 0 .info (fun _ _ _ => true)
+        (fun _ _ _ => rfl) (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).2.1
+  exact absurd (all_and_right drops) (by decide +kernel)
+
+theorem stops_exactly_rejects_noted_kill :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              ∀ (program : Nat) (alive : List Nat),
+                alive.all (member program) = true →
+                  ((Session.Machine.notesKill Session.impl).reach o pre).all
+                        (fun s =>
+                          !(((Session.Machine.notesKill Session.impl).step s ev).2.any
+                                Effect.stops) ||
+                            ((ev.ends true).isSome ||
+                              ev.kills ((Session.Machine.notesKill Session.impl).client? s))) =
+                      true ∧
+                    ((Session.Machine.notesKill Session.impl).reach o pre).all
+                        (fun s =>
+                          (!(((Session.Machine.notesKill Session.impl).step s ev).2.any
+                                  Effect.saves) ||
+                              (ev.isTick ||
+                                ev.leaves ((Session.Machine.notesKill Session.impl).client? s) ||
+                                (ev.ends true).isSome)) &&
+                            (!(((Session.Machine.notesKill Session.impl).step s ev).2.any
+                                  Effect.drops) ||
+                              (ev.ends true).isSome)) =
+                      true ∧
+                    ((Session.Machine.notesKill Session.impl).reach o pre).all
+                        (fun s =>
+                          !(Event.msg id m).kills
+                                ((Session.Machine.notesKill Session.impl).client? s) ||
+                            Kill.only id
+                              ((Session.Machine.notesKill Session.impl).step s (.msg id m)).2) =
+                      true ∧
+                    ((Session.Machine.notesKill Session.impl).reach o (pre ++ [.msg id m])).map
+                        (Session.Machine.notesKill Session.impl).screen =
+                      ((Session.Machine.notesKill Session.impl).reach o pre).map
+                        (fun s =>
+                          bif
+                              (Event.msg id m).kills
+                                ((Session.Machine.notesKill Session.impl).client? s) then
+                            (Session.Machine.notesKill Session.impl).screen s
+                          else
+                            (Session.Machine.notesKill Session.impl).screen
+                              ((Session.Machine.notesKill Session.impl).step s (.msg id m)).1) ∧
+                    ((Session.Machine.notesKill Session.impl).reach o pre).all
+                        (fun s =>
+                          ((Session.Machine.notesKill Session.impl).step s (.closed id)).2.all
+                            Effect.closeOnly) =
+                      true ∧
+                    ((Session.Machine.notesKill Session.impl).reach o (pre ++ [.closed id])).map
+                        (Session.Machine.notesKill Session.impl).screen =
+                      ((Session.Machine.notesKill Session.impl).reach o pre).map
+                        (Session.Machine.notesKill Session.impl).screen ∧
+                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
+                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
+                        alive =
+                      [] := by
+  intro h
+  -- the wrong daemon writes `[killed]` on the screen as it heeds a writer's kill, which moves the
+  -- cursor
+  have kept :=
+    congrArg (Option.map Vt.Vt.cursorPos)
+      (h (.boot (Vt.Vt.init 20 1) [] []) [.connected 1] (.tick 0) 1 .kill (fun _ _ _ => true)
+          (fun _ _ _ => rfl) (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 []
+          rfl).2.2.2.1
+  revert kept
+  decide +kernel
+
+theorem stops_exactly_rejects_noted_close :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              ∀ (program : Nat) (alive : List Nat),
+                alive.all (member program) = true →
+                  ((Session.Machine.notesClose Session.impl).reach o pre).all
+                        (fun s =>
+                          !(((Session.Machine.notesClose Session.impl).step s ev).2.any
+                                Effect.stops) ||
+                            ((ev.ends true).isSome ||
+                              ev.kills ((Session.Machine.notesClose Session.impl).client? s))) =
+                      true ∧
+                    ((Session.Machine.notesClose Session.impl).reach o pre).all
+                        (fun s =>
+                          (!(((Session.Machine.notesClose Session.impl).step s ev).2.any
+                                  Effect.saves) ||
+                              (ev.isTick ||
+                                ev.leaves ((Session.Machine.notesClose Session.impl).client? s) ||
+                                (ev.ends true).isSome)) &&
+                            (!(((Session.Machine.notesClose Session.impl).step s ev).2.any
+                                  Effect.drops) ||
+                              (ev.ends true).isSome)) =
+                      true ∧
+                    ((Session.Machine.notesClose Session.impl).reach o pre).all
+                        (fun s =>
+                          !(Event.msg id m).kills
+                                ((Session.Machine.notesClose Session.impl).client? s) ||
+                            Kill.only id
+                              ((Session.Machine.notesClose Session.impl).step s (.msg id m)).2) =
+                      true ∧
+                    ((Session.Machine.notesClose Session.impl).reach o (pre ++ [.msg id m])).map
+                        (Session.Machine.notesClose Session.impl).screen =
+                      ((Session.Machine.notesClose Session.impl).reach o pre).map
+                        (fun s =>
+                          bif
+                              (Event.msg id m).kills
+                                ((Session.Machine.notesClose Session.impl).client? s) then
+                            (Session.Machine.notesClose Session.impl).screen s
+                          else
+                            (Session.Machine.notesClose Session.impl).screen
+                              ((Session.Machine.notesClose Session.impl).step s (.msg id m)).1) ∧
+                    ((Session.Machine.notesClose Session.impl).reach o pre).all
+                        (fun s =>
+                          ((Session.Machine.notesClose Session.impl).step s (.closed id)).2.all
+                            Effect.closeOnly) =
+                      true ∧
+                    ((Session.Machine.notesClose Session.impl).reach o (pre ++ [.closed id])).map
+                        (Session.Machine.notesClose Session.impl).screen =
+                      ((Session.Machine.notesClose Session.impl).reach o pre).map
+                        (Session.Machine.notesClose Session.impl).screen ∧
+                    (Session.process.ending.head?.map (·.signal)) = some 1 ∧
+                    Session.process.ending.foldl (Stop.survivors (Stop.reach program reaches) gone)
+                        alive =
+                      [] := by
+  intro h
+  -- the wrong daemon writes `[detached]` on the screen as a connection closes, which moves the
+  -- cursor
+  have kept :=
+    congrArg (Option.map Vt.Vt.cursorPos)
+      (h (.boot (Vt.Vt.init 20 1) [] []) [] (.tick 0) 0 .info (fun _ _ _ => true)
+          (fun _ _ _ => rfl) (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 []
+          rfl).2.2.2.2.2.1
+  revert kept
+  decide +kernel
+
+theorem stops_exactly_rejects_term_first :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              ∀ (program : Nat) (alive : List Nat),
+                alive.all (member program) = true →
+                  (Session.impl.reach o pre).all
+                        (fun s =>
+                          !((Session.impl.step s ev).2.any Effect.stops) ||
+                            ((ev.ends true).isSome || ev.kills (Session.impl.client? s))) =
+                      true ∧
+                    (Session.impl.reach o pre).all
+                        (fun s =>
+                          (!((Session.impl.step s ev).2.any Effect.saves) ||
+                              (ev.isTick || ev.leaves (Session.impl.client? s) ||
+                                (ev.ends true).isSome)) &&
+                            (!((Session.impl.step s ev).2.any Effect.drops) ||
+                              (ev.ends true).isSome)) =
+                      true ∧
+                    (Session.impl.reach o pre).all
+                        (fun s =>
+                          !(Event.msg id m).kills (Session.impl.client? s) ||
+                            Kill.only id (Session.impl.step s (.msg id m)).2) =
+                      true ∧
+                    (Session.impl.reach o (pre ++ [.msg id m])).map Session.impl.screen =
+                      (Session.impl.reach o pre).map
+                        (fun s =>
+                          bif (Event.msg id m).kills (Session.impl.client? s) then
+                            Session.impl.screen s
+                          else Session.impl.screen (Session.impl.step s (.msg id m)).1) ∧
+                    (Session.impl.reach o pre).all
+                        (fun s => (Session.impl.step s (.closed id)).2.all Effect.closeOnly) =
+                      true ∧
+                    (Session.impl.reach o (pre ++ [.closed id])).map Session.impl.screen =
+                      (Session.impl.reach o pre).map Session.impl.screen ∧
+                    ((Process.termFirst Session.process).ending.head?.map (·.signal)) = some 1 ∧
+                    (Process.termFirst Session.process).ending.foldl
+                        (Stop.survivors (Stop.reach program reaches) gone) alive =
+                      [] := by
+  intro h
+  -- the wrong stop's first signal is SIGTERM
+  have first :=
+    (h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0) 0 .info (fun _ _ _ => true)
+        (fun _ _ _ => rfl) (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 []
+        rfl).2.2.2.2.2.2.1
+  exact absurd first (by decide +kernel)
+
 theorem answers_true (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave) :
     App.AnswersTrue.of Session.store Import.impl App.client Session.process Session.impl afterSave :=
   App.answers_true_holds afterSave kept
@@ -893,6 +1253,95 @@ private theorem answers_true_rejects_unconfirmed_parts :
 theorem answers_true_rejects_unconfirmed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.unconfirmed App.client) Session.process Session.impl afterSave :=
   answers_true_rejects_unconfirmed_parts
+
+theorem answers_true_rejects_saved_as_killed :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl
+            (App.Client.savedAsKilled App.client Session.store) Session.process Session.impl
+            afterSave := by
+  intro h
+  -- an attach that tells a saved session as one its signal killed, and discards it
+  have visit := ((h some (fun _ => rfl)).2.1 false .unknown 15 none).2.1
+  simp only [App.Client.savedAsKilled] at visit
+  rw [store_readRecord, store_writeRecord, Record.answer_saved] at visit
+  simp at visit
+
+theorem answers_true_rejects_visits_as_waits :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl
+            (App.Client.visitsAsWaits App.client Session.store) Session.process Session.impl
+            afterSave := by
+  intro h
+  -- an attach that tells a running session's record as an ending linger did not see
+  have visit := ((h some (fun _ => rfl)).2.1 false .unknown 15 none).2.2.1
+  simp only [App.Client.visitsAsWaits] at visit
+  rw [store_readRecord, store_writeRecord, Record.answer_running] at visit
+  simp at visit
+
+theorem answers_true_rejects_missing_ended :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.missingEnded App.client)
+            Session.process Session.impl afterSave := by
+  intro h
+  -- an attach that tells a name with no record as an ending linger did not see
+  have visit := ((h some (fun _ => rfl)).2.1 false .unknown 15 none).2.2.2
+  simp [App.Client.missingEnded] at visit
+
+theorem answers_true_rejects_waits_on_saved :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.waitsOnSaved App.client)
+            Session.process Session.impl afterSave := by
+  intro h
+  -- a wait that looks again at a saved session's record
+  have told := ((h some (fun _ => rfl)).2.2.1 none none 0 (.saved 15)).2
+  simp [App.Client.waitsOnSaved] at told
+
+theorem answers_true_rejects_restarted_hold :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.restartsHold App.client)
+            Session.process Session.impl afterSave := by
+  intro h
+  -- a wait that counts a name held since 0 from its look at 1
+  have again :=
+    ((h some (fun _ => rfl)).2.2.2.1 none (some 0) 1 .held).2.1 rfl (fun _ due => nomatch due)
+      (fun _ since => by cases since; decide +kernel)
+  revert again
+  decide +kernel
+
+theorem answers_true_rejects_late_asked :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.killsLate App.client .asked)
+            Session.process Session.impl afterSave := by
+  intro h
+  -- a kill that says it timed out of a daemon that still answers as itself past its patience
+  have k := ((h some (fun _ => rfl)).2.2.2.2.1 0 App.client.heldNameMs .asked).2.1
+  exact absurd (k.mpr ⟨rfl, by decide +kernel⟩) (by decide +kernel)
+
+theorem answers_true_rejects_late_held :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.killsLate App.client .held)
+            Session.process Session.impl afterSave := by
+  intro h
+  -- a kill that says it timed out of a name held past its patience
+  have k := ((h some (fun _ => rfl)).2.2.2.2.1 0 App.client.heldNameMs .held).2.2.1
+  exact absurd (k.mpr ⟨rfl, by decide +kernel⟩) (by decide +kernel)
+
+theorem answers_true_rejects_looks_once :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.looksOnce App.client)
+            Session.process Session.impl afterSave := by
+  intro h
+  -- a kill that answers at its first look, as the daemon it asked takes its request
+  have k := ((h some (fun _ => rfl)).2.2.2.2.1 0 0 .asked).2.2.2.1
+  exact absurd (k.mpr ⟨.inl rfl, by decide +kernel⟩) (by decide +kernel)
 
 theorem daemon_performs_model {S Plan : Type} (step : S → Event → S × List (Effect Plan))
     {m : Type → Type} [Monad m] [LawfulMonad m] {World : Type}
