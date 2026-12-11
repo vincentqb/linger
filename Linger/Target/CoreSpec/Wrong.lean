@@ -32,6 +32,14 @@ that a name with a space or a letter beyond ASCII is refused: `names_one_to_one`
 @[expose]
 def keysOnly (T : Targets) : Targets := { T with accept := Name.keyed }
 
+/-- Targets whose reader of a command's words takes no `--`, so that it refuses a name that follows
+one, as a key an older linger kept that starts with `-` must: `names_one_to_one` rejects them. -/
+@[expose]
+def noSeparator (T : Targets) : Targets :=
+  { T with
+    targetArgs := fun args =>
+      args.head?.bind fun name => if name.startsWith "-" then none else some (name, args.tail) }
+
 /-- Targets whose check takes every word as a key, the empty one and `..` included:
 `names_one_to_one` rejects them. -/
 @[expose]

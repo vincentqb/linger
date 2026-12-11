@@ -1339,6 +1339,62 @@ theorem names_one_to_one_rejects_any_hosts :
           App.NamesOneToOne placed Session.names (Target.anyHosts Target.impl) := by
   sorry
 
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_unguarded :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.unguarded Session.names) Target.impl := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_entries_only :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.entriesOnly Session.names) Target.impl := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_kept_old :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.keepsOld Session.names) Target.impl := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_dropped_id :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.dropsId Session.names) Target.impl := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_reserving :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.reserving Session.names) Target.impl := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_evicting :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.evicting Session.names) Target.impl := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_no_separator :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Session.names (Target.noSeparator Target.impl) := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_unspelled :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.unspelled Session.names) Target.impl := by
+  sorry
+
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
     App.OneOwner grant Session.names Session.process Import.impl := by sorry
 
@@ -1421,6 +1477,15 @@ theorem runs_what_was_asked_rejects_inherited :
 @[kills runs_what_was_asked]
 theorem runs_what_was_asked_rejects_silent :
     ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.dirOnly Session.process) := by sorry
+
+@[kills runs_what_was_asked]
+theorem runs_what_was_asked_rejects_through_shell :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.throughShell Session.process) := by
+  sorry
+
+@[kills runs_what_was_asked]
+theorem runs_what_was_asked_rejects_cli_only :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.cliOnly Session.process) := by sorry
 
 theorem ending_protocol : EndingProtocol.of Session.impl := by sorry
 

@@ -200,6 +200,127 @@ theorem names_one_to_one_rejects_any_hosts :
         rfl).2.1
   simp at twice
 
+theorem names_one_to_one_rejects_unguarded :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.unguarded Session.names) Target.impl := by
+  intro h
+  -- `a` leads to `.1`, the ID of the session a start named `a`, yet the ID `a` shows as `a`
+  have valid : Name.check "a" = some "a" :=
+    (Name.check_eq_some_iff "a" "a").mpr
+      ⟨rfl, by
+        unfold Name.Valid; decide⟩
+  have shows :=
+    ((h App.placeNew App.placeNew_noReplace).1 [("a", ".1")] (by simp [Names.Wf]) "a" "a" "a").2
+  simp [Names.Directory.unguarded, Session.names, Names.resolve, Names.nameOf, valid] at shows
+
+theorem names_one_to_one_rejects_entries_only :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.entriesOnly Session.names) Target.impl := by
+  intro h
+  -- with no entries, the key `a`, which names the session whose ID it is, leads nowhere
+  have valid : Name.check "a" = some "a" :=
+    (Name.check_eq_some_iff "a" "a").mpr
+      ⟨rfl, by
+        unfold Name.Valid; decide⟩
+  have led : (Names.Directory.entriesOnly Session.names).resolve [] "a" = Name.check "a" :=
+    (h App.placeNew App.placeNew_noReplace).2.1 "a"
+  rw [valid] at led
+  simp [Names.Directory.entriesOnly] at led
+
+theorem names_one_to_one_rejects_kept_old :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.keepsOld Session.names) Target.impl := by
+  intro h
+  -- `a`, the name of `.1`, renamed `b`: `.1` is in the table twice
+  have kept :=
+    ((h App.placeNew App.placeNew_noReplace).2.2.1 [("a", ".1")] (by simp [Names.Wf]) "a" "b" ".1"
+        (by simp [Names.Directory.keepsOld, Session.names, Names.resolve]) (by decide)
+        (by decide)).1
+  simp [Names.Directory.keepsOld, Names.Wf] at kept
+
+theorem names_one_to_one_rejects_dropped_id :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.dropsId Session.names) Target.impl := by
+  intro h
+  -- `z` leads to `a`, the ID of a session a rename named `z`; renaming `a`, the name of `.1`, to
+  -- `b` drops `z`'s entry too, so `z` leads to `z`
+  have valid : Name.check "z" = some "z" :=
+    (Name.check_eq_some_iff "z" "z").mpr
+      ⟨rfl, by
+        unfold Name.Valid; decide⟩
+  have moved :=
+    ((h App.placeNew App.placeNew_noReplace).2.2.1 [("a", ".1"), ("z", "a")] (by simp [Names.Wf])
+          "a" "b" ".1" (by simp [Names.Directory.dropsId, Session.names, Names.resolve]) (by decide)
+          (by decide)).2.2.2
+      "z" (by decide) (by decide)
+  simp [Names.Directory.dropsId, Session.names, Names.resolve, List.lookup_cons, valid] at moved
+
+theorem names_one_to_one_rejects_reserving :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.reserving Session.names) Target.impl := by
+  intro h
+  -- `n` renamed `x`, so `n` leads nowhere; a start that names a session `n` holds `n` twice
+  have unnamed : Names.resolve [("x", "n")] "n" = none := by simp [Names.resolve, List.lookup_cons]
+  have fresh : Names.Fresh ".a" := ⟨['a'], rfl, by simp, by decide⟩
+  have claimed :=
+    ((h App.placeNew App.placeNew_noReplace).2.2.2.1 [("x", "n")] (by simp [Names.Wf]) "n" ".a"
+        unnamed fresh (by decide)).1
+  simp [Names.Directory.reserving, Names.Wf] at claimed
+
+theorem names_one_to_one_rejects_evicting :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.evicting Session.names) Target.impl := by
+  intro h
+  -- `x` leads to `n`, the ID of a session a rename named `x`; a start that names a session `n`
+  -- drops `x`'s entry, so `x` leads to `x`
+  have valid : Name.check "x" = some "x" :=
+    (Name.check_eq_some_iff "x" "x").mpr
+      ⟨rfl, by
+        unfold Name.Valid; decide⟩
+  have unnamed : Names.resolve [("x", "n")] "n" = none := by simp [Names.resolve, List.lookup_cons]
+  have fresh : Names.Fresh ".a" := ⟨['a'], rfl, by simp, by decide⟩
+  have claimed :=
+    ((h App.placeNew App.placeNew_noReplace).2.2.2.1 [("x", "n")] (by simp [Names.Wf]) "n" ".a"
+          unnamed fresh (by decide)).2.2
+      "x" (by decide)
+  simp [Names.Directory.evicting, Session.names, Names.resolve, valid] at claimed
+
+theorem names_one_to_one_rejects_no_separator :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Session.names (Target.noSeparator Target.impl) := by
+  intro h
+  -- the words `-- a`, whose `--` the wrong reader takes for an option
+  have read :=
+    (((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.1 "a" "a").2
+        ((Name.usable_iff _).mp (by decide))).1
+  simp [Target.noSeparator] at read
+
+theorem names_one_to_one_rejects_unspelled :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.unspelled Session.names) Target.impl := by
+  intro h
+  -- `a b`, no key, whose entry the wrong directory puts in the file `a b`, which holds no name
+  have invalid : (Name.check "a b").isSome = false := by
+    cases hc : Name.check "a b" with
+    | none => rfl
+    | some r =>
+      exact
+        absurd ((Name.check_eq_some_iff "a b" r).mp hc).2
+          (by
+            unfold Name.Valid; decide)
+  have read :=
+    (((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.1 "a b" "a b").2
+        ((Name.usable_iff _).mp (by decide))).2
+  simp [Names.Directory.unspelled, Session.names, Names.entryName, invalid] at read
+
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
     App.OneOwner grant Session.names Session.process Import.impl :=
   App.one_owner_holds grant exclusive
@@ -335,5 +456,19 @@ theorem runs_what_was_asked_rejects_silent :
   intro h
   have said := congrArg List.length (h.2.2.2.2.1 "a" "1" "0" "sh" "/" none)
   simp [Process.dirOnly, Start.metadataOf] at said
+
+theorem runs_what_was_asked_rejects_through_shell :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.throughShell Session.process) := by
+  -- `ls`, which the wrong start runs as `sh -c ls`
+  intro h
+  have ran := h.1 "sh" ["ls"]
+  simp [Process.throughShell] at ran
+
+theorem runs_what_was_asked_rejects_cli_only :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.cliOnly Session.process) := by
+  -- a session an editor's request started, whose record the wrong start says the command line did
+  intro h
+  have said := h.2.2.2.2.2 "editor"
+  simp [Process.cliOnly] at said
 
 end Linger

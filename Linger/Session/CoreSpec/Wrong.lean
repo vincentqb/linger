@@ -739,6 +739,58 @@ headline that of two placements of a name the second fails is shown to reject it
 @[expose]
 def replacing (N : Directory) : Directory := { N with call := fun _ => .replace }
 
+/-- A wrong directory: `N`, but an ID that no entry holds shows as itself whenever it is a key, even
+when an entry has since taken that name, as `Names.nameOf` would without its look at the entries'
+names, so that two sessions show as one name. The headline that a name leads to an ID exactly when
+the ID shows as that name is shown to reject it. -/
+@[expose]
+def unguarded (N : Directory) : Directory :=
+  { N with nameOf := fun t id => ((t.find? (·.2 == id)).map (·.1)).orElse fun _ => N.nameOf [] id }
+
+/-- A wrong directory: `N`, but a name leads only to its entry's ID and an ID shows only as its
+entry's name, so that a session whose ID is its name, as a session a key names is, cannot be
+reached by its name. The headline that with no entries every name leads to its check is shown to
+reject it. -/
+@[expose]
+def entriesOnly (N : Directory) : Directory :=
+  { N with
+    resolve := fun t name => t.lookup name
+    nameOf := fun t id => (t.find? (·.2 == id)).map (·.1) }
+
+/-- A wrong directory: `N`, but a rename writes the new name's entry and keeps the old one's, so
+that the session's ID is in the table twice. The headline that a rename keeps the table one linger
+keeps is shown to reject it. -/
+@[expose]
+def keepsOld (N : Directory) : Directory := { N with rename := fun t _ new id => (new, id) :: t }
+
+/-- A wrong directory: `N`, but a rename drops every entry that holds the old name, as an ID too, so
+that it drops the entry of the session whose ID is that name, which a rename gave another name. The
+headline that a rename leaves every other name where it led is shown to reject it. -/
+@[expose]
+def dropsId (N : Directory) : Directory :=
+  { N with rename := fun t old new id => (new, id) :: t.filter (fun e => e.1 != old && e.2 != old) }
+
+/-- A wrong directory: `N`, but a start reserves its name under an empty ID before it has its fresh
+one, and leaves the reservation behind its entry, so that the table holds the name twice. The
+headline that a start's claim keeps the table one linger keeps is shown to reject it. -/
+@[expose]
+def reserving (N : Directory) : Directory :=
+  { N with claim := fun t name id => (name, id) :: (name, "") :: t }
+
+/-- A wrong directory: `N`, but a start that claims a name drops, as stale, the entry of the session
+whose ID is that name, which a rename gave another name, so that the name it was given leads
+elsewhere. The headline that a start's claim leaves every other name where it led is shown to
+reject it. -/
+@[expose]
+def evicting (N : Directory) : Directory :=
+  { N with claim := fun t name id => (name, id) :: t.filter (fun e => e.2 != name) }
+
+/-- A wrong directory: `N`, but a name's entry is in the file of the name itself, as every entry was
+before names were clean text, so that a name that is no key reads back from no entry file. The
+headline that a usable name reads back from its entry file is shown to reject it. -/
+@[expose]
+def unspelled (N : Directory) : Directory := { N with entryFile := fun name => name }
+
 /-- A wrong directory: `N`, but a process that holds a session's socket lock acts as its owner,
 whatever it holds of the checkpoint lock. The headline that no two processes enter leases that
 share a resource is shown to reject it. -/
@@ -846,6 +898,21 @@ start runs what was asked rejects it. -/
 @[expose]
 def dirOnly (P : Process) : Process :=
   { P with metadata := fun _ _ _ _ dir _ => [("start_dir", dir)] }
+
+/-- A wrong process: a start runs the command through the session's shell, `-c` and its words
+joined by spaces, as tmux does, so that the shell splits and expands again the words linger passes
+verbatim. The headline that a start runs what was asked rejects it. -/
+@[expose]
+def throughShell (P : Process) : Process :=
+  { P with
+    programOf := fun shell argv =>
+      if argv.isEmpty then (shell, #[]) else (shell, #["-c", " ".intercalate argv]) }
+
+/-- A wrong process: the record of a session started new says that the command line started it,
+whatever client's request did, as a daemon that passed the command line's name where the request's
+client belongs would. The headline that a start runs what was asked rejects it. -/
+@[expose]
+def cliOnly (P : Process) : Process := { P with started := fun _ => [("started_by", "cli")] }
 
 /-- A wrong process: its ending signals the program alone (`Stop.pidOnly`), so that the rest of
 its group outlives the session. The headline that a session stops exactly as asked rejects it. -/
