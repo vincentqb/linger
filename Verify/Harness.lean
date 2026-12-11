@@ -8,6 +8,7 @@ public import Linger.Display.CoreCode.Listing
 import Linger.Selector.CoreCode.Picker
 public import ExactJSON.Codec
 public import Terminal.CoreCode.Render
+import Std.Sync.Mutex
 
 public section
 
@@ -402,6 +403,36 @@ def parallel {α : Type} (limit : Nat) (jobs : List (IO α)) (done : Except IO.E
     active := remaining
     done result
 
+/-- Serializes this process's launches of what may outlive a moment: `spawnPty` reads libc's one
+`ptsname` buffer and holds its terminal's master open across exec until it marks it close-on-exec,
+so a pty another thread spawned meanwhile could take the wrong terminal, and a process another
+thread launched meanwhile would keep the master open, and the terminal from hanging up, while it
+lives. -/
+private initialize launchMutex : Std.Mutex Unit ←
+  Std.Mutex.new ()
+
+/-- Run `act`, a launch, under the launch lock (`launchMutex`), as `Env.spawnEnv`, `Env.cliEnv` and
+`Env.cliTimeout` launch: of groups of checks that run at once (`together`), each launches its
+ptys through it, and, beside a group that launches ptys, each process that may outlive a moment,
+and waits for what it launched outside it. -/
+def launch {α : Type} (act : IO α) : IO α := launchMutex.atomically fun _ => act
+
+/-- Run the check groups `groups` at once, each on a thread of its own, and wait for all of them,
+so that groups that wait, each on sessions of its own, take as long as the longest, not as long
+as all. A group that throws stops none of the others; once all have ended, the first error is
+thrown again, as a suite's own would be. The groups launch as `launch` says and share the
+recorded failures (`recordFailure`), and a check's `FAIL` line says what bears on its own
+thread's checks (`expect`). -/
+def together (groups : List (IO Unit)) : IO Unit := do
+  let tasks ← groups.mapM (·.asTask .dedicated)
+  let mut failed : Option IO.Error := none
+  for task in tasks do
+    if let .error err← IO.wait task then
+      if failed.isNone then
+        failed := some err
+  if let some err := failed then
+    throw err
+
 /-- First index of `needle` in `hay`, walking the haystack once.
 
 The primitive the other three are built on, and the reason it is `Option Nat`
@@ -480,6 +511,15 @@ def Env.make (slug : String) : IO Env := do
   IO.FS.createDirAll (System.FilePath.mk dir)
   return { bin, dir }
 
+/-- A state directory of its own, `name` below this one, for checks that run beside the rest
+(`together`): a listing, a summary, a chooser and an attached client's attention sample ask every
+daemon of their directory and count its sessions, and a fixture daemon may serve one connection,
+which such a look would take from the command it waits for. -/
+def Env.apart (e : Env) (name : String) : IO Env := do
+  let dir := s!"{e.dir}/{name}"
+  IO.FS.createDirAll (System.FilePath.mk dir)
+  return { e with dir }
+
 /-- Where a suite's linger looks for a tmux-resurrect save, so that it never lists the user's: the
 tmux server it asks for its directory is one at a socket in the suite's directory that nothing
 creates, as `TMUX` names it, so tmux neither reaches a server nor creates its own directory, and
@@ -514,10 +554,11 @@ structure Client where
 on the child's environment.
 
 `spawnPty` sets the size before exec, so the client's startup `winsizeGet` reads it
-(`Linger.Session.Suites.Watch`'s subject); `extra` overrides `ptyEnv`. -/
+(`Linger.Session.Suites.Watch`'s subject); `extra` overrides `ptyEnv`. It spawns under the launch
+lock (`launch`). -/
 def Env.spawnEnv (e : Env) (extra : Array String) (args : Array String) (cols : UInt32 := 80)
     (rows : UInt32 := 24) : IO Client := do
-  let (pid, fd) ← spawnPty cols rows "" e.bin args (e.ptyEnv ++ extra)
+  let (pid, fd) ← launch (spawnPty cols rows "" e.bin args (e.ptyEnv ++ extra))
   return { pid, fd }
 
 /-- `Env.spawnEnv` with no extra environment. -/
@@ -852,11 +893,19 @@ code, stdout, stderr — the three things the suites assert on.
 environment, so `extra` last is an override and `("K", none)` removes a variable
 outright. Both are load-bearing for a suite whose SUBJECT is the environment:
 `Linger.Terminal.Suites.Mediation` needs `TERM` inherited as one value, as another, and then absent
-entirely, and `Linger.Target.Suites.Remote` needs a `PATH` whose first entry holds a fake `ssh`. -/
+entirely, and `Linger.Target.Suites.Remote` needs a `PATH` whose first entry holds a fake `ssh`. It
+runs as `IO.Process.output` does, its spawn under the launch lock (`launch`). -/
 def Env.cliEnv (e : Env) (extra : Array (String × Option String)) (args : Array String) :
     IO (UInt32 × String × String) := do
-  let out ← IO.Process.output { cmd := e.bin, args, env := e.procEnv ++ extra }
-  return (out.exitCode, out.stdout, out.stderr)
+  let child ←
+    launch
+        (IO.Process.spawn
+          { cmd := e.bin, args, env := e.procEnv ++ extra, stdin := .null, stdout := .piped,
+            stderr := .piped })
+  let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+  let err ← child.stderr.readToEnd
+  let code ← child.wait
+  return (code, ← IO.ofExcept out.get, err)
 
 /-- `Env.cliEnv` with no extra environment. -/
 def Env.cli (e : Env) (args : Array String) : IO (UInt32 × String × String) := e.cliEnv #[] args
@@ -894,12 +943,15 @@ running when the guard expired, which it reports (`hung`).
 stdin is at EOF and a guard bounds the run, so a verb that blocks on input
 fails instead of hanging (Overview's `linger ls`). Both pipes are read while the verb runs:
 read only after it exited, output larger than a pipe's buffer, such as a full ring's
-`capture --history`, would hold it up until the deadline. -/
+`capture --history`, would hold it up until the deadline. It spawns under the launch lock
+(`launch`). -/
 def Env.cliTimeout (e : Env) (args : Array String) (ms : Nat := hangMs) :
     IO (Option (UInt32 × String × String)) := do
   let child ←
-    IO.Process.spawn
-        { cmd := e.bin, args, env := e.procEnv, stdin := .null, stdout := .piped, stderr := .piped }
+    launch
+        (IO.Process.spawn
+          { cmd := e.bin, args, env := e.procEnv, stdin := .null, stdout := .piped,
+            stderr := .piped })
   let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
   let err ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
   let code ← waitOrKill child ms

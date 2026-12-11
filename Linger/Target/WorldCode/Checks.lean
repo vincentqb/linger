@@ -26,8 +26,9 @@ public def shells : List String :=
 
 /-- Bytes a transport could change, drop, add or reorder: every byte value, in order and in
 reverse, NUL, newlines, carriage returns, an escape, invalid UTF-8, a run longer than a pipe holds,
-and the lines a handshake writes. -/
-public def hostile : List (List UInt8) :=
+and the lines a handshake writes. A function, so that only a check that sends them builds them, and
+not every start of a binary that holds the checks. -/
+public def hostile (_ : Unit) : List (List UInt8) :=
   [(List.range 256).map UInt8.ofNat, ((List.range 256).map UInt8.ofNat).reverse, [0], [10, 13, 10],
     [27, 91, 50, 74], [195, 40, 255, 254],
     (List.range 300000).map fun i => UInt8.ofNat (i * 7 % 251),
@@ -75,7 +76,7 @@ def carries (transport : Linger.Target.Remote.Transport) : IO Unit := do
       IO.FS.createDirAll bin
       IO.FS.writeFile (bin / "linger") echoLinger
       Os.Shell.chmod (bin / "linger").toString 0o755
-      for bytes in hostile do
+      for bytes in hostile () do
         let (wrote, given) ← through dir bin (Linger.Target.Remote.argv transport) bytes
         unless given == ["serve"] do
           throw (IO.userError s!"{transport.command} ran linger with {repr given}")

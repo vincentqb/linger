@@ -39,32 +39,37 @@ lakefile stanza.
 
 Each suite prints `PASS <name>` / `FAIL <name>` / `SKIP <name>` per check and `FAILURES: <n>`
 last; `scripts/verify.sh` supplies the exact recorded check and skip counts to the batch runner
-as `<suite>:<checks>` or `<suite>:<checks>:<skips>`, whose logs go to `LINGER_LOG_DIR` (default
-`Verify.Harness.tempRoot`), and which fails a run that leaves a scratch directory its suites
-created, or a daemon, running when it ends (`Verify.Runner.run`). An unknown name is an error, not
-a silent success. -/
+as `<suite>:<checks>` or `<suite>:<checks>:<skips>`, which starts them the longest first
+(`suites`), whose logs go to `LINGER_LOG_DIR` (default `Verify.Harness.tempRoot`), and which fails
+a run that leaves a scratch directory its suites created, or a daemon, running when it ends
+(`Verify.Runner.run`). An unknown name is an error, not a silent success. -/
 
+/-- Every suite by name, the longest first, by what each took on average in two runs of the suites
+of `scripts/verify.sh` together, four at a time, on a loaded host (2026-12-11, at loads from 60
+to 120): the batch runner starts the suites it runs in this order (`--suites`), so that the last
+to start are the shortest, and no long one starts as the rest end. `ci` and `hygiene` are the
+verifier's own regression checks, apart from the live product suites; `remote-live` and `perf`
+are opt-in, so not in `scripts/verify.sh`. -/
 def suites : List (String × IO UInt32) :=
-  [("watch", Linger.Session.Suites.Watch.run), ("status", Linger.Display.Suites.Status.run),
-    ("overview", Linger.Session.Suites.Paths.run),
-    ("graphics", Linger.Terminal.Suites.Graphics.run), ("agent", Linger.Session.Suites.Agent.run),
-    ("resume", Linger.Session.Suites.Resume.run), ("attach", Linger.Session.Suites.Attach.run),
-    ("delivery", Linger.Session.Suites.Delivery.run), ("robust", Linger.Session.Suites.Robust.run),
-    ("remote", Linger.Target.Suites.Remote.run), ("shells", Linger.Target.Suites.Shells.run),
-    ("terminal", Linger.Terminal.Suites.Mediation.run), ("title", Linger.Display.Suites.Title.run),
-    ("recipes", Linger.Import.Suites.Recipes.run), ("interop", Linger.Import.Suites.Interop.run),
-    ("manager", Linger.App.Suites.Manager.run),
-    -- opt-in: needs a real reachable host, so NOT in scripts/verify.sh
+  [("upgrade", Linger.Session.Suites.Upgrade.run), ("remote", Linger.Target.Suites.Remote.run),
+    ("attach", Linger.Session.Suites.Attach.run), ("ci", Verify.Ci.run),
+    ("watch", Linger.Session.Suites.Watch.run), ("identity", Linger.Session.Suites.Identity.run),
+    ("manager", Linger.App.Suites.Manager.run), ("resume", Linger.Session.Suites.Resume.run),
+    ("serve", Linger.App.Suites.Serve.run), ("interop", Linger.Import.Suites.Interop.run),
+    ("status", Linger.Display.Suites.Status.run), ("table", Linger.App.Suites.Table.run),
+    ("rename", Linger.Session.Suites.Rename.run), ("robust", Linger.Session.Suites.Robust.run),
+    ("title", Linger.Display.Suites.Title.run), ("hygiene", Verify.Hygiene.run),
+    ("agent", Linger.Session.Suites.Agent.run), ("delivery", Linger.Session.Suites.Delivery.run),
+    ("quiet", Linger.Session.Suites.Quiet.run), ("overview", Linger.Session.Suites.Paths.run),
+    ("recipes", Linger.Import.Suites.Recipes.run),
+    ("graphics", Linger.Terminal.Suites.Graphics.run),
+    ("terminal", Linger.Terminal.Suites.Mediation.run), ("shells", Linger.Target.Suites.Shells.run),
+    ("api", Linger.App.Suites.Api.run),
+    -- opt-in: needs a real reachable host
     ("remote-live", Linger.Target.Suites.RemoteLive.run),
-    -- opt-in: reports what workloads cost on this host, so NOT in scripts/verify.sh;
-    -- `suites perf strict` fails a cost over its budget
-    ("perf", Linger.Session.Suites.Perf.run false),
-    -- Verifier regression checks, separate from the live product suites.
-    ("ci", Verify.Ci.run), ("hygiene", Verify.Hygiene.run),
-    ("identity", Linger.Session.Suites.Identity.run), ("quiet", Linger.Session.Suites.Quiet.run),
-    ("upgrade", Linger.Session.Suites.Upgrade.run), ("rename", Linger.Session.Suites.Rename.run),
-    ("api", Linger.App.Suites.Api.run), ("serve", Linger.App.Suites.Serve.run),
-    ("table", Linger.App.Suites.Table.run)]
+    -- opt-in: reports what workloads cost on this host; `suites perf strict` fails a cost over
+    -- its budget
+    ("perf", Linger.Session.Suites.Perf.run false)]
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -141,7 +146,10 @@ def main (args : List String) : IO UInt32 := do
     let logDir :=
       ((← IO.getEnv "LINGER_LOG_DIR").filter (!·.isEmpty)).getD (← Verify.Harness.tempRoot).toString
     IO.println s!"  suite logs: {logDir}/linger-<suite>.out"
-    Verify.Runner.run (← IO.appPath).toString #[] logDir specs (checkLeaks := true)
+    -- the longest first, in the order of `suites`, whatever the order given
+    let rank (name : String) : Nat := (suites.findIdx? (·.1 == name)).getD suites.length
+    let ordered := (specs.toArray.qsort fun a b => rank a.1 < rank b.1).toList
+    Verify.Runner.run (← IO.appPath).toString #[] logDir ordered (checkLeaks := true)
   | ["delivery", check] =>
     Linger.Session.Suites.Delivery.run (some check)
   | ["title", binary] =>

@@ -527,9 +527,10 @@ def deadlineRun (e : Env) : IO DeadlineRun := do
   let hosts := "quick" :: stalledHosts
   let spawned ← Os.Shell.monotonicMs
   let command ←
-    IO.Process.spawn
-        { cmd := e.bin, args := #["ls", "--porcelain", "-r", String.intercalate "," hosts],
-          env := state.procEnv ++ #[("PATH", some path)], stdout := .piped, stderr := .null }
+    launch <|
+        IO.Process.spawn
+          { cmd := e.bin, args := #["ls", "--porcelain", "-r", String.intercalate "," hosts],
+            env := state.procEnv ++ #[("PATH", some path)], stdout := .piped, stderr := .null }
   try
     -- the stalled hosts' descendants outlive the hang guard, so a listing that waited for their
     -- pipes would trip it
@@ -574,9 +575,10 @@ three in time. -/
 def barrierRun (e : Env) : IO BarrierRun := do
   let (state, root, path) ← discoverySetup e "barrier"
   let server ←
-    IO.Process.spawn
-        { cmd := (← IO.appPath).toString, args := #["--discovery-info", root], stdout := .null,
-          stderr := .null }
+    launch <|
+        IO.Process.spawn
+          { cmd := (← IO.appPath).toString, args := #["--discovery-info", root], stdout := .null,
+            stderr := .null }
   try
     unless
       ←
@@ -585,9 +587,10 @@ def barrierRun (e : Env) : IO BarrierRun := do
       throw (IO.userError "discovery info server did not start")
     let spawned ← Os.Shell.monotonicMs
     let listing ←
-      IO.Process.spawn
-          { cmd := e.bin, args := #["ls", "--porcelain", "-r", "first,second"],
-            env := state.procEnv ++ #[("PATH", some path)], stdout := .piped, stderr := .null }
+      launch <|
+          IO.Process.spawn
+            { cmd := e.bin, args := #["ls", "--porcelain", "-r", "first,second"],
+              env := state.procEnv ++ #[("PATH", some path)], stdout := .piped, stderr := .null }
     let seen ← watchDiscovery root listing spawned ["first", "second"]
     if seen.code.isNone then
       reapOrKill listing 0
@@ -666,9 +669,10 @@ that the host never ran. -/
 private def lateOnce (e : Env) (runs : Nat) : IO (Option LateRun) := do
   let (state, root, path) ← discoverySetup e s!"late-{runs}" holdsListing
   let listing ←
-    IO.Process.spawn
-        { cmd := e.bin, args := #["ls", "--porcelain", "-r", "held"],
-          env := state.procEnv ++ #[("PATH", some path)], stdout := .piped, stderr := .null }
+    launch <|
+        IO.Process.spawn
+          { cmd := e.bin, args := #["ls", "--porcelain", "-r", "held"],
+            env := state.procEnv ++ #[("PATH", some path)], stdout := .piped, stderr := .null }
   -- until the listing is continued, which a later reap could hand to another process
   let continued ← IO.mkRef false
   let resume : IO (Option UInt32) := do
@@ -747,10 +751,11 @@ private def signalOnce (e : Env) (runs : Nat) : IO SignalRun := do
   let host := "stall-signal"
   let (state, root, path) ← discoverySetup e s!"signal-{runs}" (signallingHost host)
   let listing ←
-    IO.Process.spawn
-        { cmd := e.bin, args := #["ls", "--porcelain", "-r", host],
-          env := state.procEnv ++ #[("PATH", some path)], stdin := .null, stdout := .null,
-          stderr := .null }
+    launch <|
+        IO.Process.spawn
+          { cmd := e.bin, args := #["ls", "--porcelain", "-r", host],
+            env := state.procEnv ++ #[("PATH", some path)], stdin := .null, stdout := .null,
+            stderr := .null }
   try
     let ended ← awaitEnding listing.pid "the signalled listing to end"
     let started ← leafStarted root host
@@ -932,13 +937,14 @@ private def heldOnce (e : Env) (env : Array (String × Option String)) (args : A
   let dir := (System.FilePath.mk e.dir) / "held" / s!"{slug}-{runs}"
   IO.FS.createDirAll dir
   let listing ←
-    IO.Process.spawn
-        { cmd := e.bin, args, cwd,
-          env :=
-            e.procEnv ++ env ++
-              #[("REMOTE_TEST_HOLD", some dir.toString), ("REMOTE_TEST_HOLDER", some holder),
-                ("REMOTE_TEST_AFTER", some (" ".intercalate after))],
-          stdin := .null, stdout := .piped, stderr := .piped }
+    launch <|
+        IO.Process.spawn
+          { cmd := e.bin, args, cwd,
+            env :=
+              e.procEnv ++ env ++
+                #[("REMOTE_TEST_HOLD", some dir.toString), ("REMOTE_TEST_HOLDER", some holder),
+                  ("REMOTE_TEST_AFTER", some (" ".intercalate after))],
+            stdin := .null, stdout := .piped, stderr := .piped }
   let out ← IO.asTask listing.stdout.readToEnd Task.Priority.dedicated
   let err ← IO.asTask listing.stderr.readToEnd Task.Priority.dedicated
   -- a held listing ends only once continued, and one not yet reaped keeps its pid
@@ -1127,9 +1133,10 @@ private def verbChecks (e : Env) (h : Hosts) : IO Unit := do
   let armed ← await s!"{ready} to exist" (System.FilePath.pathExists ready)
   IO.FS.writeFile h.queryLog ""
   let sender0 ←
-    IO.Process.spawn
-        { cmd := e.bin, args := #["send", "sink@far", "-"], env := e.procEnv ++ h.procPath,
-          stdin := .piped, stdout := .null, stderr := .inherit }
+    launch <|
+        IO.Process.spawn
+          { cmd := e.bin, args := #["send", "sink@far", "-"], env := e.procEnv ++ h.procPath,
+            stdin := .piped, stdout := .null, stderr := .inherit }
   let sender ←
     do
       let (input, child) ← sender0.takeStdin
@@ -1280,9 +1287,10 @@ private def outputOf (lines : Array String) : ByteArray :=
 private def serveChecks (e : Env) (h : Hosts) : IO Unit := do
   let (startRc, _, _) ← e.cliEnv h.procPath #["start", "served@far", "/bin/sh"]
   let child0 ←
-    IO.Process.spawn
-        { cmd := e.bin, args := #["serve"], env := e.procEnv ++ h.procPath, stdin := .piped,
-          stdout := .piped, stderr := .null }
+    launch <|
+        IO.Process.spawn
+          { cmd := e.bin, args := #["serve"], env := e.procEnv ++ h.procPath, stdin := .piped,
+            stdout := .piped, stderr := .null }
   let (handle, child) ← child0.takeStdin
   let input ← IO.mkRef (some handle)
   let lines ← IO.mkRef (#[] : Array String)
@@ -1352,9 +1360,10 @@ attach at most a buffer of 4096 bytes a read. -/
 private def burstChecks (e : Env) (h : Hosts) : IO Unit := do
   let base := s!"{h.far.dir}/burst"
   let server ←
-    IO.Process.spawn
-        { cmd := (← IO.appPath).toString, args := #["--fence-daemon", base], stdout := .null,
-          stderr := .null }
+    launch <|
+        IO.Process.spawn
+          { cmd := (← IO.appPath).toString, args := #["--fence-daemon", base], stdout := .null,
+            stderr := .null }
   let payload := String.ofList ((List.range 1048576).map fun i => Char.ofNat (97 + i % 26))
   let typed : IO String := do
     let record ← Linger.App.Suites.Serve.recordOf base
@@ -1449,9 +1458,10 @@ nothing past the handshake; a read-only attach there opens as before. The host i
 (`priorChecks`). -/
 private def staleChecks (e : Env) (h : Hosts) : IO Unit := do
   let child0 ←
-    IO.Process.spawn
-        { cmd := e.bin, args := #["serve"], env := e.procEnv ++ h.procPath, stdin := .piped,
-          stdout := .piped, stderr := .null }
+    launch <|
+        IO.Process.spawn
+          { cmd := e.bin, args := #["serve"], env := e.procEnv ++ h.procPath, stdin := .piped,
+            stdout := .piped, stderr := .null }
   let (handle, child) ← child0.takeStdin
   let input ← IO.mkRef (some handle)
   let lines ← IO.mkRef (#[] : Array String)
@@ -1669,74 +1679,80 @@ private def homeChecks (e : Env) (h : Hosts) : IO Unit := do
             !has listed.stdout s!"@{devHost}")
           s!"ls -r with HOME {label} reads no remotes file and runs no SSH"
 
-/-- The hermetic remote suite: a fake `ssh` and a far linger on `PATH`, a `HOME` of the suite's
-own, so no check reads the user's remotes file, and the far linger also reached through the
+/-- The checks of the suite's hosts: a fake `ssh` and a far linger on `PATH`, a `HOME` of the
+suite's own, so no check reads the user's remotes file, and the far linger also reached through the
 command a remotes file names. -/
+private def hostChecks (e : Env) : IO Unit := do
+  let root := System.FilePath.mk e.dir
+  let fakebin := root / "fakebin"
+  let home := root / "home"
+  let transport := root / "transport"
+  let far : Env := { e with dir := (root / "far").toString }
+  for dir in [fakebin, home / ".config" / "linger", transport, root / "far"] do
+    IO.FS.createDirAll dir
+  let script (path : System.FilePath) (body : String) : IO String := do
+    IO.FS.writeFile path body
+    chmod path.toString 0o755
+    return path.toString
+  let sshLog := root / "ssh.log"
+  let evil := root / "evil.json"
+  IO.FS.writeFile evil evilLines
+  let spelledFile := root / "spelled.json"
+  IO.FS.writeFile spelledFile spelledLines
+  let unbuilt := root / "unbuilt.json"
+  IO.FS.writeFile unbuilt unbuiltLines
+  let prior := root / "prior.json"
+  IO.FS.writeFile prior priorLines
+  let priorInput := root / "prior.in"
+  discard <|
+      script (fakebin / "ssh")
+        (fakeSsh sshLog.toString evil.toString spelledFile.toString unbuilt.toString prior.toString
+          priorInput.toString)
+  discard <| script (fakebin / "linger") (farLinger e.bin far.dir)
+  let queryLog := transport / "query.log"
+  let olderLog := transport / "older.log"
+  let query ←
+    script (transport / "query")
+        (fakeTransport e.bin queryLog.toString far.dir ("host=far\n" ++ holdLines))
+  let older ← script (transport / "older") (olderLinger olderLog.toString)
+  let stall ← script (transport / "stall") (transportFor "slow" "  exec sleep 600\n")
+  let failing ← script (transport / "failing") (transportFor "down" "  exit 3\n")
+  let remotes := home / ".config" / "linger" / "remotes"
+  let configured :=
+    String.intercalate "\n"
+        ["# the remote suite's hosts", "", s!"far {query}", s!"old\t{older}", s!"slow {stall}",
+          s!"  down {failing}  ", devHost] ++
+      "\n"
+  IO.FS.writeFile remotes configured
+  let newPath := s!"{fakebin}:{(← IO.getEnv "PATH").getD "/usr/bin:/bin"}"
+  let hosts : Hosts :=
+    { far, procPath := #[("PATH", some newPath), ("HOME", some home.toString)],
+      ptyPath := #[s!"PATH={newPath}", s!"HOME={home}"], sshLog, queryLog, olderLog, priorInput }
+  let _ ← e.typeInEnv hosts.procPath "localsess" #["echo local-content"]
+  let (alphaRc, _, _) ← far.cli #["start", "alpha", "sleep", "600"]
+  try
+    expect (alphaRc == 0) "the far linger starts a session of its own"
+    listingChecks e hosts
+    verbChecks e hosts
+    attachChecks e hosts
+    serveChecks e hosts
+    burstChecks e hosts
+    priorChecks e hosts
+    staleChecks e hosts
+    refusalChecks e hosts
+    fileChecks e hosts remotes query configured
+    homeChecks e hosts
+  finally
+    e.killAll #["localsess"]
+    far.killAll
+        #["alpha", "work", "moved", "ends", "rs", "sink", "term", "made", "--read-only", "served"]
+
+/-- The hermetic remote suite: the checks of its hosts (`hostChecks`), and beside them
+(`together`) the discovery checks, which wait out the deadline of hosts that never answer, in a
+directory of their own (`Env.apart`). -/
 def run : IO UInt32 :=
   Env.suite "remote" fun e => do
-    let root := System.FilePath.mk e.dir
-    let fakebin := root / "fakebin"
-    let home := root / "home"
-    let transport := root / "transport"
-    let far : Env := { e with dir := (root / "far").toString }
-    for dir in [fakebin, home / ".config" / "linger", transport, root / "far"] do
-      IO.FS.createDirAll dir
-    let script (path : System.FilePath) (body : String) : IO String := do
-      IO.FS.writeFile path body
-      chmod path.toString 0o755
-      return path.toString
-    let sshLog := root / "ssh.log"
-    let evil := root / "evil.json"
-    IO.FS.writeFile evil evilLines
-    let spelledFile := root / "spelled.json"
-    IO.FS.writeFile spelledFile spelledLines
-    let unbuilt := root / "unbuilt.json"
-    IO.FS.writeFile unbuilt unbuiltLines
-    let prior := root / "prior.json"
-    IO.FS.writeFile prior priorLines
-    let priorInput := root / "prior.in"
-    discard <|
-        script (fakebin / "ssh")
-          (fakeSsh sshLog.toString evil.toString spelledFile.toString unbuilt.toString
-            prior.toString priorInput.toString)
-    discard <| script (fakebin / "linger") (farLinger e.bin far.dir)
-    let queryLog := transport / "query.log"
-    let olderLog := transport / "older.log"
-    let query ←
-      script (transport / "query")
-          (fakeTransport e.bin queryLog.toString far.dir ("host=far\n" ++ holdLines))
-    let older ← script (transport / "older") (olderLinger olderLog.toString)
-    let stall ← script (transport / "stall") (transportFor "slow" "  exec sleep 600\n")
-    let failing ← script (transport / "failing") (transportFor "down" "  exit 3\n")
-    let remotes := home / ".config" / "linger" / "remotes"
-    let configured :=
-      String.intercalate "\n"
-          ["# the remote suite's hosts", "", s!"far {query}", s!"old\t{older}", s!"slow {stall}",
-            s!"  down {failing}  ", devHost] ++
-        "\n"
-    IO.FS.writeFile remotes configured
-    let newPath := s!"{fakebin}:{(← IO.getEnv "PATH").getD "/usr/bin:/bin"}"
-    let hosts : Hosts :=
-      { far, procPath := #[("PATH", some newPath), ("HOME", some home.toString)],
-        ptyPath := #[s!"PATH={newPath}", s!"HOME={home}"], sshLog, queryLog, olderLog, priorInput }
-    let _ ← e.typeInEnv hosts.procPath "localsess" #["echo local-content"]
-    let (alphaRc, _, _) ← far.cli #["start", "alpha", "sleep", "600"]
-    try
-      expect (alphaRc == 0) "the far linger starts a session of its own"
-      listingChecks e hosts
-      verbChecks e hosts
-      attachChecks e hosts
-      serveChecks e hosts
-      burstChecks e hosts
-      priorChecks e hosts
-      staleChecks e hosts
-      refusalChecks e hosts
-      fileChecks e hosts remotes query configured
-      homeChecks e hosts
-    finally
-      e.killAll #["localsess"]
-      far.killAll
-          #["alpha", "work", "moved", "ends", "rs", "sink", "term", "made", "--read-only", "served"]
-    discoveryChecks e
+    let discovery ← e.apart "discovery"
+    together [discoveryChecks discovery, hostChecks e]
 
 end Linger.Target.Suites.Remote

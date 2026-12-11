@@ -34,9 +34,10 @@ outlasts: the exit code (`none` once it had to be killed), elapsed milliseconds 
 private def summaryWithin (waiting : Env) : IO (Option UInt32 × Nat × String) := do
   let start ← Os.Shell.monotonicMs
   let command ←
-    IO.Process.spawn
-        { cmd := waiting.bin, args := #["ls", "--summary"], env := waiting.procEnv,
-          stdout := .piped, stderr := .null }
+    launch
+        (IO.Process.spawn
+          { cmd := waiting.bin, args := #["ls", "--summary"], env := waiting.procEnv,
+            stdout := .piped, stderr := .null })
   let code ← waitOrKill command hangMs
   if code.isNone then
     hung "ls --summary to end"
@@ -62,12 +63,13 @@ private def summaryAmong (waiting : Env) (names : Array String) (ready : String)
         IO.FS.removeFile path
   let servers : Array (IO.Process.Child { stdout := .null, stderr := .null }) ←
     names.mapM fun name =>
-        IO.Process.spawn
-          { cmd := self.toString,
-            args :=
-              #["--info-server", s!"{waiting.dir}/{name}.sock", s!"{waiting.dir}/{name}.ready",
-                if name == ready then "unread-info" else "timeout"],
-            stdout := .null, stderr := .null }
+        launch
+          (IO.Process.spawn
+            { cmd := self.toString,
+              args :=
+                #["--info-server", s!"{waiting.dir}/{name}.sock", s!"{waiting.dir}/{name}.ready",
+                  if name == ready then "unread-info" else "timeout"],
+              stdout := .null, stderr := .null })
   try
     for name in names do
       unless
@@ -749,7 +751,9 @@ def checkLateSummary (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
-/-- The status suite: attaching marks a session seen and detached output marks it unread. -/
+/-- The status suite: attaching marks a session seen and detached output marks it unread. The
+checks that wait out a stopped daemon or a window of looks, each of which looks at every session
+of its directory, run beside one another, each in a directory of its own (`Env.apart`). -/
 def run : IO UInt32 :=
   Env.suite "status" fun e => do
     let (emptyCode, empty, _) ← e.cli #["ls", "--summary"]
@@ -833,14 +837,13 @@ def run : IO UInt32 :=
     checkInputUnowned e
     checkNotify e
     checkAsks e
-    checkLate e
-    checkLateSummary e
-    checkDeclared e
-    checkRedraw e
-    checkLines e
-    checkStates e
-    checkEndings e
-    checkDeadline e
-    checkBacklog e
+    -- each of these looks at every session of its directory, and most wait out a stopped daemon
+    -- or a window of looks: each runs in a directory of its own, beside the others
+    together
+        [checkLate (← e.apart "late"), checkLateSummary (← e.apart "late-summary"),
+          checkDeclared (← e.apart "declared"), checkRedraw (← e.apart "redraw"),
+          checkLines (← e.apart "lines"), checkStates (← e.apart "states"),
+          checkEndings (← e.apart "endings"), checkDeadline (← e.apart "deadline"),
+          checkBacklog (← e.apart "full")]
 
 end Linger.Display.Suites.Status

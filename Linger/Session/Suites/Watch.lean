@@ -141,12 +141,16 @@ def checkpointChecks (e : Env) : IO Unit := do
           s!"saved viewing uses checkpoint dimensions when terminal size is unspecified ({cols}x{rows})"
     finally
       unsized.bye
-  for lock in [s!"{e.dir}/saved.lock", s!"{e.dir}/.locks/saved.lock"] do
+  -- a viewer waits for a name another process holds a lock of until its patience for a held name
+  -- has passed, so the socket's lock and the checkpoint's are held at once, each of a name of its
+  -- own (`together`)
+  IO.FS.writeBinFile s!"{e.dir}/owned.ckpt" bytes
+  let refused (name lock : String) : IO Unit := do
     let fd ← Os.Shell.flock 0o600 lock
     unless fd ≥ 0 do
       throw (IO.userError s!"fixture lock unavailable: {lock}")
     try
-      let blocked ← e.spawn #["attach", "--read-only", "saved"] 40 4
+      let blocked ← e.spawn #["attach", "--read-only", name] 40 4
       try
         -- refused, the viewer exits, so this reads to its end of file
         let output ← drain blocked.fd hangMs
@@ -158,6 +162,9 @@ def checkpointChecks (e : Env) : IO Unit := do
         blocked.bye
     finally
       Os.Shell.close fd.toUInt64.toUInt32
+  IO.FS.createDirAll s!"{e.dir}/.locks"
+  together [refused "saved" s!"{e.dir}/saved.lock", refused "owned" s!"{e.dir}/.locks/owned.lock"]
+  e.killAll #["owned"]
   IO.FS.writeBinFile s!"{e.dir}/bad.ckpt" ⟨#[1, 2, 3]⟩
   let bad ← e.spawn #["attach", "--read-only", "bad"]
   try

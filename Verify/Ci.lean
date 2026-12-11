@@ -600,13 +600,15 @@ def run : IO UInt32 := do
   finally
     for dir in ← dated.get do
       IO.FS.removeDirAll (System.FilePath.mk dir)
-  lakeBuilds root
-  lakeDrivers root
-  suiteRunner
-  leakLook
-  dependencyInstall root
-  verificationInputs root
-  inputsTakeNoLock root
+  -- the Lake probes, the runner's and the rest, each in directories of its own, run beside one
+  -- another (`together`), so that the suite takes as long as the longest, not as long as all
+  together
+      [lakeBuilds root, lakeDrivers root, do
+        suiteRunner
+        leakLook, do
+        dependencyInstall root
+        verificationInputs root
+        inputsTakeNoLock root]
   finish
 
 end Verify.Ci

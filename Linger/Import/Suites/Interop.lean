@@ -31,9 +31,10 @@ open Linger.Session.Checkpoint
 private def process (args : IO.Process.SpawnArgs) (ms : Nat := hangMs) :
     IO (UInt32 × String × String) := do
   let child ←
-    IO.Process.spawn
-        { args with
-          stdin := .null, stdout := .piped, stderr := .piped }
+    launch
+        (IO.Process.spawn
+          { args with
+            stdin := .null, stdout := .piped, stderr := .piped })
   match ← waitOrKill child ms with
   | some code =>
     return (code, ← child.stdout.readToEnd, ← child.stderr.readToEnd)
@@ -1566,13 +1567,6 @@ def runWith (binary : String) : IO UInt32 := do
           obsoleteProvenance f false),
         ("matching obsolete provenance cannot replace current fields and stays untouched", fun f =>
           obsoleteProvenance f true),
-        ("an unresponsive live socket refuses a partial export", incompleteSnapshot),
-        ("a live session whose daemon is stopped for a while is exported once it answers",
-          stoppedExport),
-        ("a saved session whose name another process holds a while is exported once it is let go",
-          heldExport),
-        ("a held name's dead socket goes once the name is let go, and its saved session exported",
-          heldStaleExport),
         ("unrepresentable cwd fields are refused without a partial export", unrepresentableCwd),
         ("discarded saved commands are never executed after a shell completion barrier",
           discardedCommands),
@@ -1606,25 +1600,14 @@ def runWith (binary : String) : IO UInt32 := do
         ("an attach or a resume never replaces a record of the pane's name", adoptExclusive),
         ("a kill of a saved pane leaves only an end record that says it was dismissed, and hides it for good",
           killDismisses),
-        ("a resume of a saved pane another process holds a while adopts it once it is let go",
-          heldAdopt),
-        ("a kill of a saved pane another process holds a while dismisses it once it is let go",
-          heldDismiss),
         ("tmux is an unknown word, refused as any other", retiredSpellings),
         ("a configured directory with no last lists no pane, without falling back or scanning history",
           fun f => missingDiscovery f true),
         ("a conventional directory with no last lists no pane, without scanning history", fun f =>
           missingDiscovery f false),
-        ("tmux discovery times out, and the listing still lists the sessions", discoveryTimeout),
-        ("ls lists a save's panes when tmux answers its query slowly", slowListing),
-        ("a resume of a saved pane runs it in its directory when tmux answers its query slowly",
-          slowResume),
-        ("an attach of a saved pane attaches to it in its directory when tmux answers its query slowly",
-          slowAttach),
         ("resume keeps independent pane contents, layout, metadata and fresh shells; a second resume preserves them",
           captureImport),
         ("empty captures remain distinct from missing pane captures", emptyCapture),
-        ("a resume of a captured pane reads its capture when tar extracts it slowly", slowCapture),
         ("bounded command stdout overflow drains the pipe and releases ownership", fun f =>
           boundedCommand f false),
         ("bounded command stderr overflow drains the pipe and releases ownership", fun f =>
@@ -1668,12 +1651,42 @@ def runWith (binary : String) : IO UInt32 := do
       cases ++
         [(s!"ls discovers {label} using only the read-only current-server query", fun f =>
             discovery f config)]
+  -- the cases that wait out an unresponsive or stopped daemon, a held name, a slow tool or a
+  -- tool's timeout, each in a fixture of its own as every case is, run beside the rest
+  -- (`together`), each on a thread of its own
+  let waits : List (String × (Fixture → IO Bool)) :=
+    [("an unresponsive live socket refuses a partial export", incompleteSnapshot),
+      ("a live session whose daemon is stopped for a while is exported once it answers",
+        stoppedExport),
+      ("a saved session whose name another process holds a while is exported once it is let go",
+        heldExport),
+      ("a held name's dead socket goes once the name is let go, and its saved session exported",
+        heldStaleExport),
+      ("a resume of a saved pane another process holds a while adopts it once it is let go",
+        heldAdopt),
+      ("a kill of a saved pane another process holds a while dismisses it once it is let go",
+        heldDismiss),
+      ("tmux discovery times out, and the listing still lists the sessions", discoveryTimeout),
+      ("ls lists a save's panes when tmux answers its query slowly", slowListing),
+      ("a resume of a saved pane runs it in its directory when tmux answers its query slowly",
+        slowResume),
+      ("an attach of a saved pane attaches to it in its directory when tmux answers its query slowly",
+        slowAttach),
+      ("a resume of a captured pane reads its capture when tar extracts it slowly", slowCapture)]
   -- This run created the fixture root with `mktemp`, so it removes it, green or red, whatever
   -- `LINGER_TEST_DIR` says, a red run once it has printed what its daemons logged.
   let before ← failureCount
   try
-    for ((label, body), index) in cases.zipIdx do
+    let indexed := (cases ++ waits).zipIdx
+    let one := fun (((label, body), index) : (String × (Fixture → IO Bool)) × Nat) =>
       check root bin.toString index label body
+    -- the rest in two lanes beside them, each lane every other case in turn
+    together
+        ((indexed.drop cases.length).map one ++
+          [0, 1].map fun lane => do
+            for case in indexed.take cases.length do
+              if case.2 % 2 == lane then
+                one case)
   finally
     if (← failureCount) != before then
       printLogs root

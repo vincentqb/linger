@@ -305,6 +305,28 @@ def probe (args : List String) : IO UInt32 := do
       IO.eprintln s!"manager probe: {err}"
     return 98
 
+/-- The paths of `stty` and `tty`, which every fixture's terminal observations run, once the first
+fixture has looked them up (`observers`). -/
+private initialize observerPaths : IO.Ref (Option (String × String)) ←
+  IO.mkRef none
+
+/-- The paths of `stty` and `tty`, looked up by the first fixture made and kept for the rest: a
+check that cannot observe its terminal fails. -/
+private def observers : IO (String × String) := do
+  if let some paths← observerPaths.get then
+    return paths
+  let find (tool what : String) : IO String := do
+    let out ←
+      withLaunchLock <|
+          IO.Process.output { cmd := "/bin/sh", args := #["-c", s!"command -v {tool}"] }
+    if out.exitCode != 0 || out.stdout.trimAscii.isEmpty then
+      throw (IO.userError s!"{tool} is required to observe {what}")
+    return out.stdout.trimAscii.toString
+  let paths :=
+    (← find "stty" "manager terminal restoration", ← find "tty" "the manager terminal path")
+  observerPaths.set (some paths)
+  return paths
+
 private structure Fixture where
   root : System.FilePath
   manager : String
@@ -322,14 +344,7 @@ private def Fixture.make (e : Env) (slug : String) : IO Fixture := do
   let self := (← IO.appPath).toString
   let pickerExecutable := (← IO.getEnv "MANAGER_TEST_PICKER").getD self
   let executable := ((← IO.FS.realPath root) / "record command").toString
-  let observer ←
-    withLaunchLock <| IO.Process.output { cmd := "/bin/sh", args := #["-c", "command -v stty"] }
-  if observer.exitCode != 0 || observer.stdout.trimAscii.isEmpty then
-    throw (IO.userError "stty is required to observe manager terminal restoration")
-  let tty ←
-    withLaunchLock <| IO.Process.output { cmd := "/bin/sh", args := #["-c", "command -v tty"] }
-  if tty.exitCode != 0 || tty.stdout.trimAscii.isEmpty then
-    throw (IO.userError "tty is required to observe the manager terminal path")
+  let (stty, tty) ← observers
   IO.FS.writeFile executable s!"#!/bin/sh\nexec {quote self} --manager-probe command \"$@\"\n"
   chmod executable 0o755
   IO.FS.writeFile (root / "listing") (namesListing ["Alpha", "Beta", "Gamma"])
@@ -340,9 +355,8 @@ private def Fixture.make (e : Env) (slug : String) : IO Fixture := do
     e.procEnv ++
       #[("PATH", some bin.toString), ("HOME", some root.toString), ("TERM", some "xterm-256color"),
         ("LINGER_SESSION", none), ("LINGER_NO_DETACH_KEY", none),
-        ("MANAGER_TEST_CASE", some root.toString),
-        ("MANAGER_TEST_STTY", some observer.stdout.trimAscii.toString),
-        ("MANAGER_TEST_TTY", some tty.stdout.trimAscii.toString)]
+        ("MANAGER_TEST_CASE", some root.toString), ("MANAGER_TEST_STTY", some stty),
+        ("MANAGER_TEST_TTY", some tty)]
   return { root, manager := e.bin, self, pickerExecutable, executable, env }
 
 private def Fixture.picker (f : Fixture) : Fixture :=
@@ -1041,6 +1055,7 @@ private def failureChecks (e : Env) : IO Unit := do
               !hasBytes (← s.output.get) (modeSet 1049 true))
         "readonly-output"
 
+/-- The selection checks of the highlight: the row an attach takes and the keys that move it. -/
 private def selectionChecks (e : Env) : IO Unit := do
   for (slug, target) in
     [("remote", "work@me@dev-a"), ("leading", "-leading+name"),
@@ -1101,6 +1116,10 @@ private def selectionChecks (e : Env) : IO Unit := do
         let moved ← s.selected "Beta"
         return !cleared && near && moved && (← acceptThenCancel s) &&
             (← f.visits) == attachVisit ["Beta"]
+
+/-- The selection checks of the query: what it matches, how keys edit it, and the creation row it
+offers or suppresses. -/
+private def queryChecks (e : Env) : IO Unit := do
   check e "subsequence" "picker probe filtering is case-insensitive, subsequence-based and stable"
       fun f => do
       f.listing (namesListing ["Prefix", "Work", "weak"])
@@ -1186,6 +1205,10 @@ private def selectionChecks (e : Env) : IO Unit := do
             let suppressed := !hasText screen s!"Create {absent}"
             let clean ← acceptThenCancel s "\x1b[F\r"
             return suppressed && clean && (← f.visits) == attachVisit [target]
+
+/-- The selection checks of creation: beside a name that differs only in case, from an edited
+creation row, and of a query no session could take as its name. -/
+private def creationChecks (e : Env) : IO Unit := do
   check e "case-distinct"
       "picker probe permits explicit case-distinct creation beside a folded existing match" fun f =>
       do
@@ -1774,6 +1797,8 @@ private def Fixture.completedAt (f : Fixture) (serial : Nat) : IO (Option Nat) :
 it has read the refresh key, and no update of the rows that changed writes. -/
 private def fullFrame : List UInt8 := Terminal.Render.csiNum 0 0x6D ++ Terminal.Render.csiPlain 0x48
 
+/-- The refresh checks of what an automatic refresh keeps of the rows a visit shows, and what it
+changes. -/
 private def refreshChecks (e : Env) : IO Unit := do
   check e "refresh-reordered"
       "automatic refresh retains query and exact highlighted target across changed ordering"
@@ -1934,6 +1959,10 @@ private def refreshChecks (e : Env) : IO Unit := do
               has screen "↵ attach" &&
               (← acceptThenCancel s) &&
               (← f.visits) == attachVisit ["work"]
+
+/-- The refresh checks of the keys and of an idle picker: Ctrl-L lists and paints everything again,
+Ctrl-R neither, and a picker no key moves lists again about once a second. -/
+private def refreshKeyChecks (e : Env) : IO Unit := do
   check e "ctrl-l-refresh"
       "picker Ctrl-L clears and redraws the whole screen, keeps query and highlight and lists remote hosts again at once"
       fun f => do
@@ -2051,6 +2080,10 @@ private def refreshChecks (e : Env) : IO Unit := do
         s.text "\x03"
         return repeated && quiet && spaced && (← restored s 130) && (← f.visits) == listed &&
             !(← (f.root / "listing-overlap").pathExists)
+
+/-- The refresh checks of the remote rows: when the picker queries remote hosts, and the age its
+header gives their listing. -/
+private def refreshRemoteChecks (e : Env) : IO Unit := do
   check e "remote-on-events"
       "picker lists local rows every second and queries remote hosts only when it opens and on Ctrl-L"
       fun f => do
@@ -2161,6 +2194,10 @@ private def refreshChecks (e : Env) : IO Unit := do
               !has screen "work@host" &&
               (← restored s 130) &&
               (← f.visits) == listed
+
+/-- The refresh checks of a listing that fails or ends short, and of a refresh that completes while
+keys move the highlight. -/
+private def refreshFailureChecks (e : Env) : IO Unit := do
   for (slug, text, rc, error) in
     [("failure", (namesListing ["Partial"]), 9, "could not list sessions (exit 9)"),
       ("duplicate", (namesListing ["Fresh", "Fresh"]), 1, "duplicate session target"),
@@ -2235,6 +2272,10 @@ private def refreshChecks (e : Env) : IO Unit := do
           unless ← s.selected "gamma.x" start do
             return false
           return displayed && (← acceptThenCancel s) && (← f.visits) == attachVisit ["gamma.x"]
+
+/-- The refresh checks of a slow listing, which a key cancels, and of what a resized or a short
+terminal shows. -/
+private def refreshSlowChecks (e : Env) : IO Unit := do
   for (phase, serial) in [("initial", 1), ("refresh", 2)] do
     for (slug, key) in [("ctrl-c", "\x03"), ("escape", "\x1b")] do
       let caseName := if serial == 1 then s!"initial-cancel-{slug}" else s!"slow-cancel-{slug}"
@@ -2894,21 +2935,24 @@ def run : IO UInt32 :=
     let e := { e with bin := (← IO.getEnv "MANAGER_TEST_LINGER").getD e.bin }
     -- Each check owns a distinct fixture directory, pty and child process tree;
     -- withLaunchLock serializes the process-wide acquisition state.
-    -- Overlap two independent groups, keeping each group's observation windows
-    -- and deadlines unchanged. Start the long refresh and selection groups first;
+    -- Overlap four independent groups, keeping each group's observation windows
+    -- and deadlines unchanged. Start the longest groups first, each a part of the
+    -- checks of its kind that takes about as long as the others;
     -- wait for every started group before verdict removes their shared parent.
     let groups : List (String × (Env → IO Unit)) :=
-      [("refresh", refreshChecks), ("selection", selectionChecks), ("usage", usageChecks),
-        ("failure", failureChecks), ("input", inputChecks), ("display", displayChecks),
-        ("status", statusChecks), ("fuzzy", fuzzyChecks), ("default", defaultChecks),
-        ("real", realCheck), ("program", programChecks), ("saved", savedChecks),
-        ("color", colorChecks), ("signal", signalChecks)]
+      [("query", queryChecks), ("refresh-remote", refreshRemoteChecks), ("refresh", refreshChecks),
+        ("refresh-slow", refreshSlowChecks), ("creation", creationChecks),
+        ("refresh-keys", refreshKeyChecks), ("selection", selectionChecks), ("usage", usageChecks),
+        ("default", defaultChecks), ("refresh-failure", refreshFailureChecks),
+        ("input", inputChecks), ("failure", failureChecks), ("status", statusChecks),
+        ("saved", savedChecks), ("fuzzy", fuzzyChecks), ("color", colorChecks), ("real", realCheck),
+        ("display", displayChecks), ("program", programChecks), ("signal", signalChecks)]
     let notes ← IO.mkRef (#[] : Array String)
     let timed (name : String) (checks : Env → IO Unit) : IO (String × Nat) := do
       let start ← monotonicMs
       checks e
       return (name, (← monotonicMs) - start)
-    parallel 2 (groups.map fun (name, checks) => timed name checks) fun
+    parallel 4 (groups.map fun (name, checks) => timed name checks) fun
         | .error err => do
           recordFailure
           notes.modify (·.push s!"note: manager check group: {err}")

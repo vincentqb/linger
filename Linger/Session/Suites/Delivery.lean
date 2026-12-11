@@ -792,6 +792,11 @@ def endingBound (dir : String) : IO Unit :=
         "delivery/ending-bound/one-more-read"
     expect rt.exiting "delivery/ending-bound/ended"
 
+/-- The checks of the delivery suite that wait out a grace, a slow reader or an ending, which run
+beside the rest (`together`): each runs its own daemon at a socket of its own. -/
+private def waiting : List String :=
+  ["close-grace", "shutdown-grace", "slow-reader", "ending-bound", "serve"]
+
 /-- The delivery suite, or only the check named `only`. -/
 def run (only : Option String := none) : IO UInt32 := do
   let checks : List (String × (String → IO Unit)) :=
@@ -811,8 +816,12 @@ def run (only : Option String := none) : IO UInt32 := do
   -- `Env.make` puts the state directory under `socketRoot`, so Unix socket paths depend
   -- on neither the checkout's length nor `TMPDIR`.
   Env.suite "delivery" fun e => do
-      for (name, check) in checks do
-        if only.isNone || only == some name then
-          check e.dir
+      let chosen := checks.filter fun (name, _) => only.isNone || only == some name
+      let (waits, rest) := chosen.partition fun (name, _) => waiting.contains name
+      together
+          (waits.map (·.2 e.dir) ++
+            [do
+              for (_, check) in rest do
+                check e.dir])
 
 end Linger.Session.Suites.Delivery

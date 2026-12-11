@@ -1040,9 +1040,10 @@ private def hangUpChecks (e : Env) : IO Unit := do
   let daemon ← e.daemonPid "cutoff"
   let program := ((← e.info "cutoff" "pid").bind String.toNat?).map UInt32.ofNat
   let child0 ←
-    IO.Process.spawn
-        { cmd := e.bin, args := #["serve"], env := e.procEnv, stdin := .piped, stdout := .piped,
-          stderr := .null }
+    launch <|
+        IO.Process.spawn
+          { cmd := e.bin, args := #["serve"], env := e.procEnv, stdin := .piped, stdout := .piped,
+            stderr := .null }
   let (handle, child) ← child0.takeStdin
   let input ← IO.mkRef (some handle)
   let say (line : String) : IO Unit := do
@@ -1869,34 +1870,42 @@ private def roomChecks (e : Env) : IO Unit := do
       catch _ =>
         pure ()
 
-/-- The suite. -/
+/-- The checks one `serve`, the peer, answers, in order, and its exit once its input ends. -/
+private def peerChecks (e : Env) : IO Unit := do
+  let p ← Peer.start e
+  try
+    handshake e p
+    table p
+    operations e p
+    sameList e p
+    refusals e p
+    batches p
+    ids p
+    porcelainLines e p
+    screenTable p
+    historyLog p
+    attachStream e p
+    everySession e p
+    starters e p
+    resubscribe e p
+    previousChecks e p
+    fenceChecks e p
+    reuseChecks e p
+    roomChecks e
+    let rc ← p.close
+    expect (rc == some 0) s!"once its standard input ends, serve exits 0 ({rc})"
+  finally
+    reapOrKill p.child 1000
+
+/-- The suite: the peer's checks, and beside them (`together`) the hang-up checks, which wait out a
+daemon's drain, in a directory of their own (`Env.apart`), whose sessions no listing or
+subscription of the peer's sees. -/
 def run : IO UInt32 :=
   Env.suite "serve" fun e => do
-    let p ← Peer.start e
+    let hangUp ← e.apart "hangup"
     try
-      handshake e p
-      table p
-      operations e p
-      sameList e p
-      refusals e p
-      batches p
-      ids p
-      porcelainLines e p
-      screenTable p
-      historyLog p
-      attachStream e p
-      hangUpChecks e
-      everySession e p
-      starters e p
-      resubscribe e p
-      previousChecks e p
-      fenceChecks e p
-      reuseChecks e p
-      roomChecks e
-      let rc ← p.close
-      expect (rc == some 0) s!"once its standard input ends, serve exits 0 ({rc})"
+      together [hangUpChecks hangUp, peerChecks e]
     finally
-      reapOrKill p.child 1000
       e.endSessions
 
 end Linger.App.Suites.Serve

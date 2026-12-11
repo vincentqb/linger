@@ -232,11 +232,12 @@ private def cutRun (e : Env) (name : String) (args : Array String) :
   let socketPath := s!"{e.dir}/{name}.sock"
   let readyPath := s!"{e.dir}/{name}.ready"
   let countPath := s!"{e.dir}/{name}.cut"
+  let app := (← IO.appPath).toString
   let server ←
-    IO.Process.spawn
-        { cmd := (← IO.appPath).toString,
-          args := #["--cutting-daemon", socketPath, readyPath, countPath], stdout := .null,
-          stderr := .null }
+    launch
+        (IO.Process.spawn
+          { cmd := app, args := #["--cutting-daemon", socketPath, readyPath, countPath],
+            stdout := .null, stderr := .null })
   try
     unless ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath) do
       throw (IO.userError s!"cutting daemon {name} did not become ready")
@@ -469,22 +470,31 @@ private def pidAt (path : String) : IO (Option UInt32) := do
     return none
   return ((← IO.FS.readFile path).trimAscii.toString.toNat?).map UInt32.ofNat
 
-/-- A session's ending ends its program's whole process group and the rest of its terminal
-session, at the grace for a process that ignores SIGHUP and SIGTERM, before anyone hears how it
-ended or its end record says so: a kill returns once none of a background job, a job in a process
-group of its own and the stubborn one runs, a `wait` on a program that exits by itself returns once
-its stubborn job is gone, and a wait the daemon read before such a program ended hears how it
-ended only once its stubborn job is gone. Anything left running is ended here, so a failed check
-leaves nothing behind. -/
-private def groupChecks (e : Env) : IO Unit := do
+/-- The directory of the group checks' scripts and of the pids their jobs record, made if need
+be. -/
+private def groupDir (e : Env) : IO String := do
   let dir := s!"{e.dir}/group"
   IO.FS.createDirAll dir
-  let record (job : String) := s!"echo $! > {dir}/{job}; : > {dir}/{job}.done"
-  let stubborn := "(trap '' HUP TERM; while :; do sleep 1; done) &"
+  return dir
+
+/-- The shell line that records, in `dir`, the pid of the job just started as `job`, then says it
+has (`pidAt`). -/
+private def recordJob (dir job : String) : String := s!"echo $! > {dir}/{job}; : > {dir}/{job}.done"
+
+/-- A background job that ignores SIGHUP and SIGTERM, which only the SIGKILL a grace ends in
+ends. -/
+private def stubbornJob : String := "(trap '' HUP TERM; while :; do sleep 1; done) &"
+
+/-- A session's ending ends its program's whole process group and the rest of its terminal
+session, at the grace for a process that ignores SIGHUP and SIGTERM, before anyone hears how it
+ended: a kill returns once none of a background job, a job in a process group of its own and the
+stubborn one runs. Anything left running is ended here, so a failed check leaves nothing behind. -/
+private def groupKillChecks (e : Env) : IO Unit := do
+  let dir ← groupDir e
+  let record := recordJob dir
   IO.FS.writeFile s!"{dir}/kill.sh"
       (s!"sleep 600 & {record "bg"}\nset -m\nsleep 600 & {record "pg"}\nset +m\n" ++
-        s!"{stubborn} {record "stubborn"}\nwait\n")
-  IO.FS.writeFile s!"{dir}/exit.sh" s!"{stubborn} {record "left"}\nexit 37\n"
+        s!"{stubbornJob} {record "stubborn"}\nwait\n")
   let (startRc, _, _) ← e.cli #["start", "wg", "/bin/sh", s!"{dir}/kill.sh"]
   let jobs ← ["bg", "pg", "stubborn"].mapM fun job => pidAt s!"{dir}/{job}"
   let pgids ←
@@ -522,6 +532,13 @@ private def groupChecks (e : Env) : IO Unit := do
         allGone)
       s!"kill ends the program's process group and terminal session, at the grace for a job \
         that ignores SIGHUP and SIGTERM (pgids {pgids}, alive at half the grace: {stubbornAtHalf})"
+
+/-- A `wait` on a program that exits by itself returns once a job of its process group that
+ignores SIGHUP and SIGTERM is gone, before the end record says the program ended. Anything left
+running is ended here, so a failed check leaves nothing behind. -/
+private def groupExitChecks (e : Env) : IO Unit := do
+  let dir ← groupDir e
+  IO.FS.writeFile s!"{dir}/exit.sh" s!"{stubbornJob} {recordJob dir "left"}\nexit 37\n"
   let (_, _, _) ← e.cli #["start", "wx", "/bin/sh", s!"{dir}/exit.sh"]
   let left ← pidAt s!"{dir}/left"
   let (exitRc, _, _) ← e.cli #["wait", "wx"]
@@ -538,11 +555,18 @@ private def groupChecks (e : Env) : IO Unit := do
   expect (exitRc == 37 && leftGone)
       s!"a program's own end ends a job of its group that ignores SIGHUP and SIGTERM before its \
         end record says it ended (rc={exitRc})"
+
+/-- A wait the daemon read before a program ended by itself hears how it ended only once a job of
+its process group that ignores SIGHUP and SIGTERM is gone. Anything left running is ended here, so
+a failed check leaves nothing behind. -/
+private def groupWaitChecks (e : Env) : IO Unit := do
+  let dir ← groupDir e
   -- a wait that the daemon has read before the program ends by itself: the daemon reads it no
   -- later than an info sent after it, which it answers before the program, waiting for `go`, can
   -- end
   IO.FS.writeFile s!"{dir}/own.sh"
-      s!"{stubborn} {record "own"}\nwhile [ ! -e {dir}/go ]; do sleep 0.05; done\nexit 41\n"
+      (s!"{stubbornJob} {recordJob dir "own"}\n" ++
+        s!"while [ ! -e {dir}/go ]; do sleep 0.05; done\nexit 41\n")
   let (ownStartRc, _, _) ← e.cli #["start", "wo", "/bin/sh", s!"{dir}/own.sh"]
   let own ← pidAt s!"{dir}/own"
   let socket := s!"{e.dir}/wo.sock"
@@ -720,9 +744,10 @@ time, which the perf suite reports. -/
 def sigkillRun (kind : String) : IO Sigkill := do
   let body := if kind == "sleeping" then "exec sleep 600" else "while :; do :; done"
   let child ←
-    IO.Process.spawn
-        { cmd := "/bin/sh", args := #["-c", s!"trap '' HUP INT QUIT TERM; echo up; {body}"],
-          stdin := .null, stdout := .piped, stderr := .null }
+    launch <|
+        IO.Process.spawn
+          { cmd := "/bin/sh", args := #["-c", s!"trap '' HUP INT QUIT TERM; echo up; {body}"],
+            stdin := .null, stdout := .piped, stderr := .null }
   try
     let up := (← child.stdout.getLine).trimAscii.toString == "up"
     Os.Shell.kill child.pid 9
@@ -822,10 +847,12 @@ answers `info` as `mode` says (`--older-daemon`). -/
 def olderRun (e : Env) (name mode : String) (options : Array String) : IO OlderRun := do
   let socketPath := s!"{e.dir}/{name}.sock"
   let readyPath := s!"{e.dir}/{name}.ready"
+  let app := (← IO.appPath).toString
   let server ←
-    IO.Process.spawn
-        { cmd := (← IO.appPath).toString, args := #["--older-daemon", socketPath, readyPath, mode],
-          stdout := .null, stderr := .null }
+    launch
+        (IO.Process.spawn
+          { cmd := app, args := #["--older-daemon", socketPath, readyPath, mode], stdout := .null,
+            stderr := .null })
   try
     unless ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath) do
       throw (IO.userError s!"older daemon {name} did not become ready")
@@ -892,11 +919,12 @@ private def unletChecks (e : Env) : IO Unit := do
         pure false
     let socketPath := s!"{e.dir}/{name}.sock"
     let readyPath := s!"{e.dir}/{name}.ready"
+    let app := (← IO.appPath).toString
     let server ←
-      IO.Process.spawn
-          { cmd := (← IO.appPath).toString
-            args := #["--older-daemon", socketPath, readyPath, "ending"]
-            stdout := .null, stderr := .null }
+      launch
+          (IO.Process.spawn
+            { cmd := app, args := #["--older-daemon", socketPath, readyPath, "ending"],
+              stdout := .null, stderr := .null })
     try
       let listening ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath)
       let client ← e.spawn (#["attach"] ++ options ++ #[name])
@@ -1089,9 +1117,32 @@ def stubbornKillRun (e : Env) : IO StubbornKill := do
   let (_, record, _) ← e.cli #["ls", name, "--porcelain"]
   return { killed := trapped && killRc == 0 && has record "\"signal\":9", ms }
 
+/-- A kill returns once its session has ended, however the program treats SIGHUP: one that ignores
+it lasts until the SIGKILL its grace ends in. -/
+private def stubbornKillChecks (e : Env) : IO Unit := do
+  let trapFile := s!"{e.dir}/w7.trapped"
+  let _ ← e.typeIn "w7" #[s!"exec sh -c \"trap '' HUP; : > {trapFile}; while :; do sleep 1; done\""]
+  let trapped ← awaitPath trapFile
+  let (stubbornRc, _, _) ← e.cli #["kill", "w7"]
+  let (_, stubbornInfo, _) ← e.cli #["ls", "w7", "--porcelain"]
+  expect (trapped && stubbornRc == 0 && has stubbornInfo "\"signal\":9")
+      "kill ends a program that ignores SIGHUP"
+
+/-- A session's end ends a job of its terminal session that ignores SIGHUP after its program exits
+by itself, at the grace that ends in SIGKILL. -/
+private def stubbornEndChecks (e : Env) : IO Unit := do
+  let job9 := s!"{e.dir}/w9.job"
+  let _ ← e.typeIn "w9" #[s!"exec sh -c \"trap '' HUP; sleep 600 & echo \\$! > {job9}; exit 37\""]
+  let (ownRc, _, _) ← e.cli #["wait", "w9"]
+  let ownEnded ← jobEnds job9
+  expect (ownRc == 37 && ownEnded)
+      s!"a session's end ends a job of its terminal session that ignores SIGHUP (rc={ownRc})"
+
 /-- `wait` and `kill`: a wait returns the program's status, or how a signal ended it, and a kill
-returns once its session has ended, however the program treats SIGHUP, ending every job of the
-session's terminal session with it and discarding a saved session with no daemon. -/
+returns once its session has ended, ending every job of the session's terminal session with it and
+discarding a saved session with no daemon. A program that ignores SIGHUP is the stubborn checks'
+(`stubbornKillChecks`, `stubbornEndChecks`) and the group checks' (`groupKillChecks`,
+`groupExitChecks`, `groupWaitChecks`). -/
 private def waitChecks (e : Env) : IO Unit := do
   -- 7. wait returns the exit status. `typeIn` types its command into the session
   -- shell, so the command must `exec` to make its status the shell's. The status is the
@@ -1138,9 +1189,10 @@ private def waitChecks (e : Env) : IO Unit := do
   -- what `timeout 0.5 linger wait w6` relies on: a wait that SIGTERM stops ends at once, and
   -- the session runs on
   let waiter ←
-    IO.Process.spawn
-        { cmd := e.bin, args := #["wait", "w6"], env := e.procEnv, stdin := .null, stdout := .null,
-          stderr := .null }
+    launch
+        (IO.Process.spawn
+          { cmd := e.bin, args := #["wait", "w6"], env := e.procEnv, stdin := .null,
+            stdout := .null, stderr := .null })
   -- the signal stops a wait in progress only once the wait has connected to the session
   let looked ←
     await "the wait of w6 to connect to its daemon" do
@@ -1155,28 +1207,15 @@ private def waitChecks (e : Env) : IO Unit := do
   let (_, killedInfo, _) ← e.cli #["ls", "w6", "--porcelain"]
   expect (killRc == 0 && has killedInfo "\"signal\":1")
       s!"kill returns once the session has ended (rc={killRc})"
-  let trapFile := s!"{e.dir}/w7.trapped"
-  let _ ← e.typeIn "w7" #[s!"exec sh -c \"trap '' HUP; : > {trapFile}; while :; do sleep 1; done\""]
-  let trapped ← awaitPath trapFile
-  let (stubbornRc, _, _) ← e.cli #["kill", "w7"]
-  let (_, stubbornInfo, _) ← e.cli #["ls", "w7", "--porcelain"]
-  expect (trapped && stubbornRc == 0 && has stubbornInfo "\"signal\":9")
-      "kill ends a program that ignores SIGHUP"
   -- Nothing of the session's terminal session outlives it: not a background job of a shell
-  -- that kill ends, nor one that ignores SIGHUP after its program exits by itself.
+  -- that kill ends, nor one that ignores SIGHUP after its program exits by itself
+  -- (`stubbornEndChecks`).
   let job8 := s!"{e.dir}/w8.job"
   let _ ← e.typeIn "w8" #[s!"sleep 600 & echo $! > {job8}"]
   let started ← awaitPath job8
   let (bgKillRc, _, _) ← e.cli #["kill", "w8"]
   let bgEnded ← jobEnds job8
   expect (started && bgKillRc == 0 && bgEnded) "kill ends the session's background jobs"
-  let job9 := s!"{e.dir}/w9.job"
-  let _ ← e.typeIn "w9" #[s!"exec sh -c \"trap '' HUP; sleep 600 & echo \\$! > {job9}; exit 37\""]
-  let (ownRc, _, _) ← e.cli #["wait", "w9"]
-  let ownEnded ← jobEnds job9
-  expect (ownRc == 37 && ownEnded)
-      s!"a session's end ends a job of its terminal session that ignores SIGHUP (rc={ownRc})"
-  groupChecks e
   -- With no daemon, kill discards a saved session, and then finds none.
   let savedPath := s!"{e.dir}/w-saved.ckpt"
   IO.FS.writeBinFile savedPath
@@ -1187,8 +1226,7 @@ private def waitChecks (e : Env) : IO Unit := do
   expect (savedRc == 0 && discarded && absentRc == 127 && has absentErr "no session")
       "kill discards a saved session, then finds none"
 
-/-- A transport loss is neither a detach nor a successful wait, and a wait or an attached client,
-however long it has waited, hears how a killed program ended. -/
+/-- A transport loss is neither a detach nor a successful wait. -/
 private def lossChecks (e : Env) (cols rows : UInt32) (receiver : Vt) (emptyTitle : List UInt8) :
     IO Unit := do
   -- A transport loss is neither a detach nor a successful wait.
@@ -1224,29 +1262,36 @@ private def lossChecks (e : Env) (cols rows : UInt32) (receiver : Vt) (emptyTitl
   lost.bye (sendDetach := false)
   let _ ← e.typeIn "wait-lost" #["sleep", "600"]
   let waiter ←
-    IO.Process.spawn
-        { cmd := e.bin, args := #["wait", "wait-lost"], env := e.procEnv, stdout := .null,
-          stderr := .piped }
-  -- pacing only: a wait the crash finds waiting hears its daemon go, and one that starts after
-  -- it finds the record of a running session whose daemon is gone; either answers 125
-  IO.sleep 800
+    launch
+        (IO.Process.spawn
+          { cmd := e.bin, args := #["wait", "wait-lost"], env := e.procEnv, stdout := .null,
+            stderr := .piped })
+  -- a wait the crash finds waiting hears its daemon go, and one that starts after it finds the
+  -- record of a running session whose daemon is gone; either answers 125, and the crash comes
+  -- once the wait has connected to the session, or its guard has passed
+  let _ ←
+    await "the wait of wait-lost to connect to its daemon" do
+        return (← socketsHeld waiter.pid).any (· > 0)
   unless (← e.crashDaemon "wait-lost") do
     throw (IO.userError "wait-lost daemon did not crash")
   let waitCode ← awaitProcess waiter "the wait of wait-lost to end"
   let waitErr ← waiter.stderr.readToEnd
   expect (waitCode == some 125 && has waitErr "outcome unknown")
       "wait exits 125, its outcome unknown, when the daemon disappears"
-  -- However long a wait has lasted, the kill that ends its session tells it how the program
-  -- ended, and so does an attached client. The program ignores SIGHUP, so the daemon's ending
-  -- lasts until SIGKILL ends it, and the wait began longer ago than its patience for a name
-  -- held with no daemon answering.
+
+/-- However long a wait has lasted, the kill that ends its session tells it how the program ended,
+and so does an attached client. The program ignores SIGHUP, so the daemon's ending lasts until
+SIGKILL ends it, and the wait began longer ago than its patience for a name held with no daemon
+answering. -/
+private def patienceChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let trap10 := s!"{e.dir}/w10.trapped"
   let _ ← e.typeIn "w10" #[s!"exec sh -c \"trap '' HUP; : > {trap10}; while :; do sleep 1; done\""]
   let trapped10 ← awaitPath trap10
   let longWaiter ←
-    IO.Process.spawn
-        { cmd := e.bin, args := #["wait", "w10"], env := e.procEnv, stdout := .null,
-          stderr := .piped }
+    launch
+        (IO.Process.spawn
+          { cmd := e.bin, args := #["wait", "w10"], env := e.procEnv, stdout := .null,
+            stderr := .piped })
   let viewer ← e.spawn #["attach", "--read-only", "w10"] cols rows
   let viewing ← e.awaitClients "w10" 1
   IO.sleep (Linger.App.Wait.heldNameMs + 1000).toUInt32
@@ -1366,8 +1411,9 @@ private def rawCleanupChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let text (path : String) : IO String := return (← readText path).trimAscii.toString
   let outTty := s!"{e.dir}/raw-cleanup.out-tty"
   let (outPid, outFd) ←
-    Os.Shell.spawnPty cols rows "" "sh"
-        #["-c", s!"tty > {outTty}.tmp && mv {outTty}.tmp {outTty}; exec sleep 600"] e.ptyEnv
+    launch
+        (Os.Shell.spawnPty cols rows "" "sh"
+          #["-c", s!"tty > {outTty}.tmp && mv {outTty}.tmp {outTty}; exec sleep 600"] e.ptyEnv)
   let _ ← await s!"{outTty} to name a terminal" (return (← text outTty).startsWith "/dev/")
   let rawTty := s!"{e.dir}/raw-cleanup.tty"
   let beforePath := s!"{e.dir}/raw-cleanup.before"
@@ -1378,7 +1424,7 @@ private def rawCleanupChecks (e : Env) (cols rows : UInt32) : IO Unit := do
        {e.bin} attach raw-cleanup >{← text outTty} 2>/dev/null; rc=$?; after=$(stty -g); \
        printf '%s\\n%s\\n%s\\n' \"$before\" \"$after\" \"$rc\" > {modesPath}.tmp && \
        mv {modesPath}.tmp {modesPath}"
-  let (rawPid, rawFd) ← Os.Shell.spawnPty cols rows "" "sh" #["-c", cleanupScript] e.ptyEnv
+  let (rawPid, rawFd) ← launch (Os.Shell.spawnPty cols rows "" "sh" #["-c", cleanupScript] e.ptyEnv)
   let rawProbe : Verify.Harness.Client := { pid := rawPid, fd := rawFd }
   -- attach registers before it enters raw mode, so wait for the mode itself. The tty
   -- path is written before `before`, and only a successful, nonempty read counts.
@@ -1513,123 +1559,138 @@ private def scrollbackChecks (e : Env) (cols rows : UInt32) : IO Unit := do
       "scrollback: the client survives the truecolour burst"
   s3.bye (sendDetach := false)
 
-/-- The attach suite: attach, detach, reattach, mirroring, waiting, hand-back and
-scrollback, a client's death, that input reaches no record, the alerts of another session's ask, the refusal of a daemon an older linger started, the look again at a daemon that closes the attach
-before it lets it in, and that nothing of an ended session's terminal session outlives it. -/
+/-- Attach, detach, reattach, mirroring, waiting, hand-back and scrollback, a client's death, the
+look again at a daemon that closes the attach before it lets it in, and that nothing of an ended
+session's terminal session outlives it, on a pty of `cols` by `rows`, the attach suite's checks
+that wait out no grace or patience. -/
+private def mainChecks (e : Env) (cols rows : UInt32) : IO Unit := do
+  sigkillChecks
+  closeChecks e
+  focusChecks e
+  unsizedChecks e
+  unletChecks e
+  let receiver := Vt.init cols.toNat rows.toNat
+  -- The emitter supplies the expected default bytes; public VT observers check
+  -- the terminal state reached by the actual output stream.
+  let emptyTitle := titleAnsi receiver
+  -- 1. attach creates a live shell. Assert on the EXPANSION, not the typed text:
+  -- the tty echoes what was typed, so `marker-$((21+21))` would appear on screen
+  -- even if nothing ran; only `marker-42` says the shell executed it.
+  let c1 ← e.spawn #["attach", "demo"] cols rows
+  let _ ← e.awaitClients "demo" 1
+  c1.type "echo marker-$((21+21))\r"
+  expect (← c1.awaitText (← IO.mkRef ByteArray.empty) (hasText · "marker-42"))
+      "attach: command executes, output streams back"
+  -- 2. ctrl-\ detaches; the client exits but the session lives. WNOHANG waitpid
+  -- sees the child gone (`Client.reap` returns the status; `-1` is "still running").
+  c1.detach
+  let st1 ← c1.awaitExit "the detached client of demo to exit"
+  expect (st1 ≥ 0) "detach: client exited on ctrl-backslash"
+  c1.bye (sendDetach := false) -- fd and any zombie only; the client already left
+  expect (has (← e.out #["ls"]) "demo") "detach: session still listed"
+  -- 3. background output while detached reaches the emulator: a session with zero
+  -- clients still advances
+  let _ ← e.cli #["send", "demo", "echo while-detached-$((40+2))\n"]
+  expect (← e.awaitCapture "demo" "while-detached-42") "session advances while nobody attached"
+  -- 4. reattach: restore shows the old screen contents
+  let c2 ← e.spawn #["attach", "demo"] cols rows
+  -- the repaint is one synchronized update, read until it closes
+  let seen2 ← IO.mkRef ByteArray.empty
+  let _ ← c2.awaitText seen2 (hasBytes · Render.syncEnd) (what := "the repaint of demo to close")
+  let out2 ← seen2.get
+  expect (hasText out2 "marker-42" && hasText out2 "while-detached-42")
+      "reattach: restore replays prior screen"
+  -- The repaint is one synchronized update: the first bytes the attaching client writes open
+  -- it, and the history and the screen arrive before it closes.
+  let synced :=
+    match findBytes out2 Render.syncEnd with
+    | some close =>
+        let inside := out2.extract Render.syncBegin.length close
+        out2.toList.take Render.syncBegin.length == Render.syncBegin &&
+        !hasBytes inside Render.syncBegin &&
+        hasText inside "marker-42" &&
+        hasText inside "while-detached-42"
+    | none => false
+  expect synced "reattach: the repaint opens the client's output and is one synchronized update"
+  shapeChecks e cols rows
+  -- 5. two clients mirror output
+  let c3 ← e.spawn #["attach", "demo"] cols rows
+  let seen3 ← IO.mkRef ByteArray.empty
+  let _ ←
+    c3.awaitText seen3 (hasBytes · Render.syncEnd) (what := "the second repaint of demo to close")
+  let out3 ← seen3.get
+  c2.type "printf '\\033]2;hostile-exit\\007'; echo both-$((2+1))\r"
+  -- the title precedes the echo in the stream, so it has arrived with `both-3`
+  let mirror2 ← IO.mkRef ByteArray.empty
+  let mirror3 ← IO.mkRef ByteArray.empty
+  let _ ← c2.awaitText mirror2 (hasText · "both-3")
+  let _ ← c3.awaitText mirror3 (hasText · "both-3")
+  let o2 ← mirror2.get
+  let o3 ← mirror3.get
+  expect (hasText o2 "both-3" && hasText o3 "both-3") "two clients mirror the session"
+  let receiver2 := (receiver.feed out2.toList).feed o2.toList
+  let receiver3 := (receiver.feed out3.toList).feed o3.toList
+  expect (has receiver2.windowTitle "hostile-exit" && has receiver3.windowTitle "hostile-exit")
+      "shell exit: both receivers hold the application's nonempty title"
+  -- 6. exit inside the shell ends the session and notifies clients, who saw it end, so
+  -- nothing of it stays listed; its end record still answers `wait`
+  c2.type "exit\r"
+  -- Read both handbacks while the clients exit: Darwin discards a closed pty's unread
+  -- output after about a second.
+  let drain2 ← IO.asTask (drainUntilEnd c2.fd)
+  let drain3 ← IO.asTask (drainUntilEnd c3.fd)
+  expect
+      (←
+        await "demo to be listed no longer" do
+            return (← e.field "demo" "status").isNone && (← e.info "demo" "pid").isNone &&
+                !(← System.FilePath.pathExists s!"{e.dir}/demo.ckpt"))
+      "shell exit in an attached session ends it, and nothing of it stays listed"
+  let (seenRc, _, _) ← e.cli #["wait", "demo"]
+  expect (seenRc == 0) s!"a seen ending's record still answers wait (rc={seenRc})"
+  let (exit2, ended2) ← IO.ofExcept (← IO.wait drain2)
+  let (exit3, ended3) ← IO.ofExcept (← IO.wait drain3)
+  unless ended2 do
+    hung "the first client of demo to end its output"
+  unless ended3 do
+    hung "the second client of demo to end its output"
+  let handed2 := receiver2.feed exit2.toList
+  let handed3 := receiver3.feed exit3.toList
+  expect
+      (hasBytes exit2 emptyTitle && hasBytes exit3 emptyTitle && handed2.windowTitle.isEmpty &&
+        handed2.atBoundary &&
+        handed3.windowTitle.isEmpty &&
+        handed3.atBoundary)
+      "shell exit clears the title on both attached terminals"
+  c2.bye (sendDetach := false)
+  c3.bye (sendDetach := false)
+  waitChecks e
+  lossChecks e cols rows receiver emptyTitle
+  chooserChecks e cols rows
+  handbackChecks e cols rows receiver
+  rawCleanupChecks e cols rows
+  noDetachChecks e cols rows
+  scrollbackChecks e cols rows
+
+/-- The attach suite: attach, detach, reattach, mirroring, waiting, hand-back and scrollback, a
+client's death, that input reaches no record, the alerts of another session's ask, the refusal of
+a daemon an older linger started, the look again at a daemon that closes the attach before it lets
+it in, and that nothing of an ended session's terminal session outlives it. The checks that wait
+out an alert's window, a stop's grace, an older daemon's silence or a wait's patience run beside
+the rest, each on sessions of its own (`together`), once the secret checks, which read every file
+of the state directory, have run: the alerts, which every ask of their directory bears on, the
+older daemons, which serve one connection, and the patience's attached client, which samples every
+daemon of its directory, each in a directory of its own (`Env.apart`). -/
 def run : IO UInt32 :=
   Env.suite "attach" fun e => do
     secretChecks e
-    alertChecks e
-    sigkillChecks
-    closeChecks e
-    focusChecks e
-    unsizedChecks e
-    olderDaemonChecks e
-    unletChecks e
-    -- one source for the pty geometry and for the off-the-screen window below
+    -- one source for the pty geometry and for the off-the-screen window
     let cols : UInt32 := 80
     let rows : UInt32 := 24
-    let receiver := Vt.init cols.toNat rows.toNat
-    -- The emitter supplies the expected default bytes; public VT observers check
-    -- the terminal state reached by the actual output stream.
-    let emptyTitle := titleAnsi receiver
-    -- 1. attach creates a live shell. Assert on the EXPANSION, not the typed text:
-    -- the tty echoes what was typed, so `marker-$((21+21))` would appear on screen
-    -- even if nothing ran; only `marker-42` says the shell executed it.
-    let c1 ← e.spawn #["attach", "demo"] cols rows
-    let _ ← e.awaitClients "demo" 1
-    c1.type "echo marker-$((21+21))\r"
-    expect (← c1.awaitText (← IO.mkRef ByteArray.empty) (hasText · "marker-42"))
-        "attach: command executes, output streams back"
-    -- 2. ctrl-\ detaches; the client exits but the session lives. WNOHANG waitpid
-    -- sees the child gone (`Client.reap` returns the status; `-1` is "still running").
-    c1.detach
-    let st1 ← c1.awaitExit "the detached client of demo to exit"
-    expect (st1 ≥ 0) "detach: client exited on ctrl-backslash"
-    c1.bye (sendDetach := false) -- fd and any zombie only; the client already left
-    expect (has (← e.out #["ls"]) "demo") "detach: session still listed"
-    -- 3. background output while detached reaches the emulator: a session with zero
-    -- clients still advances
-    let _ ← e.cli #["send", "demo", "echo while-detached-$((40+2))\n"]
-    expect (← e.awaitCapture "demo" "while-detached-42") "session advances while nobody attached"
-    -- 4. reattach: restore shows the old screen contents
-    let c2 ← e.spawn #["attach", "demo"] cols rows
-    -- the repaint is one synchronized update, read until it closes
-    let seen2 ← IO.mkRef ByteArray.empty
-    let _ ← c2.awaitText seen2 (hasBytes · Render.syncEnd) (what := "the repaint of demo to close")
-    let out2 ← seen2.get
-    expect (hasText out2 "marker-42" && hasText out2 "while-detached-42")
-        "reattach: restore replays prior screen"
-    -- The repaint is one synchronized update: the first bytes the attaching client writes open
-    -- it, and the history and the screen arrive before it closes.
-    let synced :=
-      match findBytes out2 Render.syncEnd with
-      | some close =>
-        let inside := out2.extract Render.syncBegin.length close
-        out2.toList.take Render.syncBegin.length == Render.syncBegin &&
-          !hasBytes inside Render.syncBegin &&
-          hasText inside "marker-42" &&
-          hasText inside "while-detached-42"
-      | none => false
-    expect synced "reattach: the repaint opens the client's output and is one synchronized update"
-    shapeChecks e cols rows
-    -- 5. two clients mirror output
-    let c3 ← e.spawn #["attach", "demo"] cols rows
-    let seen3 ← IO.mkRef ByteArray.empty
-    let _ ←
-      c3.awaitText seen3 (hasBytes · Render.syncEnd) (what := "the second repaint of demo to close")
-    let out3 ← seen3.get
-    c2.type "printf '\\033]2;hostile-exit\\007'; echo both-$((2+1))\r"
-    -- the title precedes the echo in the stream, so it has arrived with `both-3`
-    let mirror2 ← IO.mkRef ByteArray.empty
-    let mirror3 ← IO.mkRef ByteArray.empty
-    let _ ← c2.awaitText mirror2 (hasText · "both-3")
-    let _ ← c3.awaitText mirror3 (hasText · "both-3")
-    let o2 ← mirror2.get
-    let o3 ← mirror3.get
-    expect (hasText o2 "both-3" && hasText o3 "both-3") "two clients mirror the session"
-    let receiver2 := (receiver.feed out2.toList).feed o2.toList
-    let receiver3 := (receiver.feed out3.toList).feed o3.toList
-    expect (has receiver2.windowTitle "hostile-exit" && has receiver3.windowTitle "hostile-exit")
-        "shell exit: both receivers hold the application's nonempty title"
-    -- 6. exit inside the shell ends the session and notifies clients, who saw it end, so
-    -- nothing of it stays listed; its end record still answers `wait`
-    c2.type "exit\r"
-    -- Read both handbacks while the clients exit: Darwin discards a closed pty's unread
-    -- output after about a second.
-    let drain2 ← IO.asTask (drainUntilEnd c2.fd)
-    let drain3 ← IO.asTask (drainUntilEnd c3.fd)
-    expect
-        (←
-          await "demo to be listed no longer" do
-              return (← e.field "demo" "status").isNone && (← e.info "demo" "pid").isNone &&
-                  !(← System.FilePath.pathExists s!"{e.dir}/demo.ckpt"))
-        "shell exit in an attached session ends it, and nothing of it stays listed"
-    let (seenRc, _, _) ← e.cli #["wait", "demo"]
-    expect (seenRc == 0) s!"a seen ending's record still answers wait (rc={seenRc})"
-    let (exit2, ended2) ← IO.ofExcept (← IO.wait drain2)
-    let (exit3, ended3) ← IO.ofExcept (← IO.wait drain3)
-    unless ended2 do
-      hung "the first client of demo to end its output"
-    unless ended3 do
-      hung "the second client of demo to end its output"
-    let handed2 := receiver2.feed exit2.toList
-    let handed3 := receiver3.feed exit3.toList
-    expect
-        (hasBytes exit2 emptyTitle && hasBytes exit3 emptyTitle && handed2.windowTitle.isEmpty &&
-          handed2.atBoundary &&
-          handed3.windowTitle.isEmpty &&
-          handed3.atBoundary)
-        "shell exit clears the title on both attached terminals"
-    c2.bye (sendDetach := false)
-    c3.bye (sendDetach := false)
-    waitChecks e
-    lossChecks e cols rows receiver emptyTitle
-    chooserChecks e cols rows
-    handbackChecks e cols rows receiver
-    rawCleanupChecks e cols rows
-    noDetachChecks e cols rows
-    scrollbackChecks e cols rows
+    together
+        [alertChecks (← e.apart "alerts"), olderDaemonChecks (← e.apart "older"),
+          stubbornKillChecks e, stubbornEndChecks e, groupKillChecks e, groupExitChecks e,
+          groupWaitChecks e, patienceChecks (← e.apart "patience") cols rows,
+          mainChecks e cols rows]
     e.killAll #["sb", "w2"]
 
 end Linger.Session.Suites.Attach

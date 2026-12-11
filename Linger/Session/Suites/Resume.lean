@@ -195,11 +195,8 @@ private def lockFree (path : String) : IO Bool := do
   Os.Shell.close fd.toUInt64.toUInt32
   return true
 
-/-- A request's answer is true (`start_answer_true`). A daemon whose request's ticket is gone, as
-when the command that asked took it, starts nothing and reports nothing. A resume whose daemon
-cannot load its checkpoint within the command's 30 s wait answers 124, that nothing starts, and
-the daemon starts nothing once it has loaded it: a FIFO holds the load until the command has
-answered. -/
+/-- A request's answer is true (`start_answer_true`): a daemon whose request's ticket is gone, as
+when the command that asked took it, starts nothing and reports nothing. -/
 private def answerChecks (e : Env) : IO Unit := do
   let report := s!"{e.dir}/logs/taken.start-check"
   IO.FS.createDirAll s!"{e.dir}/logs"
@@ -214,6 +211,12 @@ private def answerChecks (e : Env) : IO Unit := do
       s!"a daemon whose request's ticket is gone starts nothing and reports nothing \
         ({ran.map (·.1)})"
   e.killAll #["taken"]
+
+/-- A request's answer is true (`start_answer_true`): a resume whose daemon cannot load its
+checkpoint within the command's 30 s wait answers 124, that nothing starts, and the daemon starts
+nothing once it has loaded it: a FIFO holds the load until the command has answered. It runs in a
+directory of its own, beside the rest (`together`). -/
+private def lateChecks (e : Env) : IO Unit := do
   let a : Env := { e with dir := s!"{e.dir}/answer" }
   IO.FS.createDirAll a.dir
   let fifo := s!"{a.dir}/late.ckpt"
@@ -229,9 +232,10 @@ private def answerChecks (e : Env) : IO Unit := do
       a.cliTimeout #["resume", "late"] (30000 + hangMs)
     finally
       let feed ←
-        IO.Process.spawn
-            { cmd := "sh", args := #["-c", s!"cat '{source}' > '{fifo}'"], stdin := .null,
-              stdout := .null, stderr := .null }
+        launch <|
+            IO.Process.spawn
+              { cmd := "sh", args := #["-c", s!"cat '{source}' > '{fifo}'"], stdin := .null,
+                stdout := .null, stderr := .null }
       fed.set (← waitOrKill feed hangMs)
   let waitedMs := (← Os.Shell.monotonicMs) - begun
   let settled ← await "the lock of late to be free" (lockFree s!"{a.dir}/late.lock")
@@ -555,295 +559,300 @@ private def signalChecks (e : Env) : IO Unit := do
           return true
   e.killAll #[attached]
 
-/-- The resume suite: checkpoint, crash and restore, and where a resume runs. -/
-def run : IO UInt32 :=
-  Env.suite "resume" fun e => do
-    signalChecks e
-    directoryChecks e
-    answerChecks e
-    checkpointRetry
-    scaleChecks e
-    -- one source for the pty geometry and for the off-the-screen window below
-    let cols : UInt32 := 80
-    let rows : UInt32 := 24
-    let marker := "survives-the-reboot-42"
-    -- a session an older linger saved with a description, resumed working in this suite's
-    -- directory, with a marker left on screen
-    let legacy : Linger.Session.Checkpoint.Ckpt Terminal.Vt.Vt :=
-      { vt := Terminal.Vt.Vt.init cols.toNat rows.toNat, cwd := e.dir,
-        fields := [("description", "kept across")] }
-    IO.FS.writeBinFile s!"{e.dir}/boot.ckpt" (Linger.Session.Checkpoint.saveBytes legacy)
-    let boot ← e.spawn #["attach", "boot"] cols rows
-    let _ ← e.awaitClients "boot" 1
-    boot.type s!"cd '{e.dir}' && echo survives-the-reboot-$((40+2))\r"
-    let _ ← boot.awaitText (← IO.mkRef ByteArray.empty) (hasText · marker)
-    -- …then push it off the screen. Before scrollback replay the marker below had
-    -- to be on the visible grid for the reattach assertion to pass, so that
-    -- assertion proved only that the *screen* survived the checkpoint. With 60
-    -- lines after it on a 24-row terminal it is in the ring, and the same
-    -- assertion now proves the ring survived the checkpoint AND reached the
-    -- terminal. It fails against a restore that drops history.
-    boot.type "i=1; while [ $i -le 60 ]; do echo filler-$i; i=$((i+1)); done\r"
-    -- the typed line says `filler-$i`; only the output says `filler-60`
-    let _ ← boot.awaitText (← IO.mkRef ByteArray.empty) (hasText · "filler-60")
-    -- exact-line membership, not substring: the typed line the tty echoed back
-    -- says `echo survives-the-reboot-$((40+2))`, and only the shell's *output*
-    -- line is the marker itself; `has` would weaken it.
-    let hist0 := lines (← e.out #["capture", "--history", "boot"])
-    expect (hist0.contains marker && !(hist0.drop (hist0.length - rows.toNat)).contains marker)
-        "the pre-reboot marker is in the ring, off the 24-row screen"
-    -- detach (last attached client): the machine checkpoints here
-    boot.detach
-    -- the save runs on its own thread, so the daemon answers at once: it is on disk once the
-    -- checkpoint holds the description given just before the detach
-    let _ ← e.awaitClients "boot" 0
-    let _ ←
-      await "the checkpoint of boot to hold its description" do
-          match ← (IO.FS.readBinFile s!"{e.dir}/boot.ckpt").toBaseIO with
-          | .ok bytes =>
-            return (Linger.Session.Checkpoint.loadBytes bytes).any
-                (·.fields.contains ("description", "kept across"))
-          | .error _ =>
-            return false
-    boot.bye (sendDetach := false) -- fd and zombie only; the client already left
-    let ckpts ← e.dirNames ".ckpt"
-    let ckptOk := ckpts == ["boot.ckpt"]
-    -- …and it is a checkpoint in THIS format, compared against the writer's own
-    -- tag. Read only when the name check passed, so a missing file is a FAIL line
-    -- rather than an exception that costs the `FAILURES:` verdict entirely.
-    let magicOk ←
-      if ckptOk then
-        do
-          let bytes ← IO.FS.readBinFile s!"{e.dir}/boot.ckpt"
-          pure (startsWithBytes bytes Linger.Session.Checkpoint.magic)
-      else
-        pure false
-    expect (ckptOk && magicOk) s!"checkpoint written on last detach ({ckpts})"
-    -- simulate reboot: SIGKILL the DAEMON (the pid in `list` is the shell —
-    -- killing that ends the program, which leaves an ended session, not an
-    -- interrupted one). Aborts the
-    -- suite rather than printing a check: with no crash there is nothing below
-    -- this line left to mean anything.
-    unless (← e.crashDaemon "boot") do
-      throw (IO.userError "daemon for this LINGER_DIR not found, or the SIGKILL did not land")
-    expect ((← e.state "boot") == .resumable && has (← e.out #["ls"]) "boot")
-        "killed session listed as resumable"
-    -- attach again: fresh shell, restored screen, restored description, saved cwd
-    let boot2 ← e.spawn #["attach", "boot"] cols rows
-    let replay ← IO.mkRef ByteArray.empty
-    expect (← boot2.awaitText replay (hasText · marker))
-        "reattach replays the pre-reboot scrollback, not just the screen"
-    boot2.type "pwd -P\r"
-    -- The checkpoint records the physical cwd, which is what `pwd -P` prints whatever
-    -- `PWD` the fresh shell inherits.
-    let savedCwd ← IO.FS.realPath e.dir
-    expect (← boot2.awaitText (← IO.mkRef ByteArray.empty) (hasText · savedCwd.toString))
-        "fresh shell starts in the saved cwd"
-    expect ((← e.info "boot" "description") == some "kept across")
-        "the description survives the reboot"
-    -- a clean exit nobody sees keeps the session as a result: its last screen stays saved,
-    -- listed as ended with status 0. The marker is an expansion, so the typed line cannot show
-    -- it, and the program ends only once the client has left.
-    let trigger := s!"{e.dir}/boot.leave"
-    boot2.type s!"echo LAST-$((6*7)); exec sh -c 'while [ ! -e {trigger} ]; do sleep 0.1; done'\r"
-    let _ ← boot2.awaitNeedle "LAST-42"
-    boot2.bye
-    IO.FS.writeFile trigger ""
-    let ended ← await "boot to be listed as ended" (return (← e.state "boot") == .exitedOk)
-    let ckpts2 ← e.dirNames ".ckpt"
-    expect
-        (ended && (← e.field "boot" "exit") == some "0" && ckpts2 == ["boot.ckpt"] &&
-          has (← e.out #["capture", "boot"]) "LAST-42")
-        s!"a clean exit nobody sees keeps the last screen, listed as ended with status 0 \
-          ({ckpts2})"
-    -- `resume` runs an ended session's program again without attaching and leaves a live one as
-    -- it is; a name no session holds starts nothing
-    let (resumedRc, _, _) ← e.cli #["resume", "boot"]
-    let live ←
-      await "boot to run again" do
-          return (← e.state "boot") != .exitedOk && (← e.info "boot" "pid").isSome
-    let pid ← e.info "boot" "pid"
-    let (againRc, _, _) ← e.cli #["resume", "boot"]
-    expect
-        (resumedRc == 0 && live && has (← e.out #["capture", "--history", "boot"]) "LAST-42" &&
-          (← e.info "boot" "description") == some "kept across" &&
-          againRc == 0 &&
-          (← e.info "boot" "pid") == pid)
-        "resume runs an ended session's program again on its last screen, and leaves a live one as it is"
-    -- the resumed shell ends with nobody attached; the first attach shows its last screen and how
-    -- it ended, and once it leaves, nothing of the session stays but its end record and its
-    -- final screen
-    let _ ← e.cli #["send", "boot", "exit\n"]
-    let _ ← await "boot to be listed as ended again" (return (← e.state "boot") == .exitedOk)
-    let boot3 ← e.spawn #["attach", "boot"] cols rows
-    let shown ← boot3.awaitNeedle "LAST-42"
-    boot3.detach
-    let told ← drainStr boot3.fd hangMs
-    boot3.bye (sendDetach := false)
-    let (seenRc, _, _) ← e.cli #["wait", "boot"]
-    expect
-        (shown && has told "ended (status 0)" && (← e.dirNames ".ckpt") == [] &&
-          (← e.field "boot" "status").isNone &&
-          seenRc == 0)
-        "attach shows an ended session's last screen and how it ended, then discards it"
-    let (missingRc, _, missingErr) ← e.cli #["resume", "nosuch"]
-    expect
-        (missingRc == 127 && has missingErr "no session 'nosuch'" &&
-          !(← System.FilePath.pathExists s!"{e.dir}/nosuch.ckpt") &&
-          !(← System.FilePath.pathExists s!"{e.dir}/nosuch.sock"))
-        "resume of a name no session holds starts nothing and exits 127"
-    -- what a seen ending leaves is its final screen, which capture shows until a kill discards it
-    let (finalRc, final, _) ← e.cli #["capture", "--history", "boot"]
-    let (goneRc, _, _) ← e.cli #["kill", "boot"]
-    let (afterRc, _, afterErr) ← e.cli #["capture", "boot"]
-    let (againRc, _, _) ← e.cli #["kill", "boot"]
-    let ckpts3 ← e.dirNames ".ckpt"
-    expect
-        (finalRc == 0 && has final "LAST-42" && goneRc == 0 && afterRc == 127 &&
-          has afterErr "no session" &&
-          againRc == 127 &&
-          ckpts3 == [] &&
-          !has (← e.out #["ls"]) "boot")
-        s!"a seen ending leaves its final screen, which kill discards, and then nothing \
-          (rc={finalRc}, {goneRc}, {afterRc}, {againRc}; {ckpts3})"
-    damagedChecks e
-    durableChecks e
-    -- ── the resumed pty is born at the CHECKPOINT's size, not a fixed 80x24 ────
-    -- Measured with NO sizing attach: `resume` and `send` never send `.attach`,
-    -- so nothing reconciles the pty with the restored Vt. With an attach the
-    -- assertion passes either way (`.resizePty` fixes the winsize in
-    -- milliseconds), which is the version of this test that cannot fail.
-    let gCols : UInt32 := 100
-    let gRows : UInt32 := 40
-    let geom ← e.spawn #["attach", "geom"] gCols gRows
-    let _ ← geom.awaitFrame "the attach to geom to draw its first frame"
-    -- output at the attached size, which the last detach saves; the needle is the shell's, not
-    -- the echo of the typed line
-    geom.type "printf 'geom-%s\\n' ready\r"
-    let _ ← geom.awaitNeedle "geom-ready"
-    geom.detach -- last detach → checkpoint at 100x40
-    let _ ← e.awaitClients "geom" 0
-    -- the save runs on its own thread: wait for a checkpoint at the attached size
-    let _ ←
-      await s!"the checkpoint of geom to hold {gCols} columns" do
-          match ← (IO.FS.readBinFile s!"{e.dir}/geom.ckpt").toBaseIO with
-          | .ok bytes =>
-            return (Linger.Session.Checkpoint.loadBytes bytes).any (·.vt.colCount == gCols.toNat)
-          | .error _ =>
-            return false
-    geom.bye (sendDetach := false)
-    let _ ← e.crashDaemon "geom" -- simulated reboot; tolerated if already gone
-    let sizePath := s!"{e.dir}/geom.size"
-    -- The probe must run on the far side of the resumed pty; this suite binary is
-    -- already a Lean child probe for the terminal suite, so reuse it rather than
-    -- embedding a second-language ioctl script.
-    let probe ← IO.appPath
-    let _ ← e.typeIn "geom" #[probe.toString, "--winsize-probe", sizePath]
-    -- `writeFile` creates the file before it writes, so wait for its contents
-    let _ ←
-      await s!"{sizePath} to hold a size" do
-          if ← System.FilePath.pathExists sizePath then
-            return !(← IO.FS.readFile sizePath).isEmpty
+/-- Checkpoint, crash and restore, and where a resume runs: every check of the resume suite but the
+late resume's (`lateChecks`). -/
+private def mainChecks (e : Env) : IO Unit := do
+  signalChecks e
+  directoryChecks e
+  answerChecks e
+  checkpointRetry
+  scaleChecks e
+  -- one source for the pty geometry and for the off-the-screen window below
+  let cols : UInt32 := 80
+  let rows : UInt32 := 24
+  let marker := "survives-the-reboot-42"
+  -- a session an older linger saved with a description, resumed working in this suite's
+  -- directory, with a marker left on screen
+  let legacy : Linger.Session.Checkpoint.Ckpt Terminal.Vt.Vt :=
+    { vt := Terminal.Vt.Vt.init cols.toNat rows.toNat, cwd := e.dir,
+      fields := [("description", "kept across")] }
+  IO.FS.writeBinFile s!"{e.dir}/boot.ckpt" (Linger.Session.Checkpoint.saveBytes legacy)
+  let boot ← e.spawn #["attach", "boot"] cols rows
+  let _ ← e.awaitClients "boot" 1
+  boot.type s!"cd '{e.dir}' && echo survives-the-reboot-$((40+2))\r"
+  let _ ← boot.awaitText (← IO.mkRef ByteArray.empty) (hasText · marker)
+  -- …then push it off the screen. Before scrollback replay the marker below had
+  -- to be on the visible grid for the reattach assertion to pass, so that
+  -- assertion proved only that the *screen* survived the checkpoint. With 60
+  -- lines after it on a 24-row terminal it is in the ring, and the same
+  -- assertion now proves the ring survived the checkpoint AND reached the
+  -- terminal. It fails against a restore that drops history.
+  boot.type "i=1; while [ $i -le 60 ]; do echo filler-$i; i=$((i+1)); done\r"
+  -- the typed line says `filler-$i`; only the output says `filler-60`
+  let _ ← boot.awaitText (← IO.mkRef ByteArray.empty) (hasText · "filler-60")
+  -- exact-line membership, not substring: the typed line the tty echoed back
+  -- says `echo survives-the-reboot-$((40+2))`, and only the shell's *output*
+  -- line is the marker itself; `has` would weaken it.
+  let hist0 := lines (← e.out #["capture", "--history", "boot"])
+  expect (hist0.contains marker && !(hist0.drop (hist0.length - rows.toNat)).contains marker)
+      "the pre-reboot marker is in the ring, off the 24-row screen"
+  -- detach (last attached client): the machine checkpoints here
+  boot.detach
+  -- the save runs on its own thread, so the daemon answers at once: it is on disk once the
+  -- checkpoint holds the description given just before the detach
+  let _ ← e.awaitClients "boot" 0
+  let _ ←
+    await "the checkpoint of boot to hold its description" do
+        match ← (IO.FS.readBinFile s!"{e.dir}/boot.ckpt").toBaseIO with
+        | .ok bytes =>
+          return (Linger.Session.Checkpoint.loadBytes bytes).any
+              (·.fields.contains ("description", "kept across"))
+        | .error _ =>
           return false
-    let got ←
-      if (← System.FilePath.pathExists sizePath) then
-        pure ((← IO.FS.readFile sizePath).trimAscii.toString.splitOn " ")
-      else
-        pure []
-    expect (got == [toString gCols, toString gRows])
-        s!"resumed pty is born at the checkpoint size, not 80x24 ({got})"
-    e.killAll #["geom"]
-    -- Save failure: a bad tmp path is reported, but the daemon keeps serving.
-    let saveFail ← e.spawn #["attach", "save-fail"] cols rows
-    let _ ← saveFail.awaitFrame "the attach to save-fail to draw its first frame"
-    let saveTmp := s!"{e.dir}/save-fail.ckpt.tmp"
-    -- the daemon's first save may hold the path as its file until it renames it, for as long as a
-    -- loaded disk takes: the directory is made once the path is free
-    let tmpBlocked ←
-      await s!"{saveTmp} to be made a directory" do
-          try
-            IO.FS.createDirAll saveTmp
-            return true
-          catch _ =>
-            return false
-    -- Produce output *after* the bad tmp path exists. The last-detach save fires
-    -- only when there is something new to save, and the daemon's first tick is
-    -- eligible immediately (`lastCkptMs` starts at 0), so it can checkpoint the
-    -- shell's prompt — clearing `dirty` — before this point in the test. Asserted
-    -- rather than slept on: a silent miss here used to look like a save-report bug.
-    saveFail.type "echo save-fail-dirty\n"
-    let seen ← IO.mkRef ByteArray.empty
-    let dirtied ← saveFail.awaitText seen (hasText · "save-fail-dirty")
-    expect (tmpBlocked && dirtied) "session has unsaved output once the bad tmp path exists"
-    saveFail.detach
-    let _ ← e.awaitClients "save-fail" 0
-    saveFail.bye (sendDetach := false)
-    let saveReported ←
-      await "the log of save-fail to report the failed save"
-          (return has (← e.log "save-fail") "checkpoint save failed")
-    let saveLog ← e.log "save-fail"
-    let savePid ← e.info "save-fail" "pid"
-    expect (saveReported && savePid.isSome)
-        s!"checkpoint save failure is reported without killing the daemon (pid={savePid}, log='{saveLog}')"
-    IO.FS.removeDirAll saveTmp
-    e.killAll #["save-fail"]
-    -- Existing but unreadable recovery state is not equivalent to no checkpoint.
-    let readFail ← readFailRun e cols rows
-    expect readFail.held
-        s!"checkpoint read failure is visible and does not start fresh ({readFail.seen})"
-    -- A daemon that holds its locks but needs 4 s to listen still serves the attach that started
-    -- it, which waits while it lives; a FIFO checkpoint holds its load for 4 s, and then passes a
-    -- checkpoint the daemon resumes.
-    let slowPath := s!"{e.dir}/slow.ckpt"
-    let slowSource := s!"{e.dir}/slow.src"
-    IO.FS.writeBinFile slowSource
-        (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, e.dir, []⟩)
-    let made ← IO.Process.output { cmd := "mkfifo", args := #[slowPath] }
-    -- taken before the release starts its 4 s, so that however late the spawn returns, the
-    -- daemon listens at least 4 s after it
-    let slowStart ← Os.Shell.monotonicMs
-    let release ←
-      IO.Process.spawn
+  boot.bye (sendDetach := false) -- fd and zombie only; the client already left
+  let ckpts ← e.dirNames ".ckpt"
+  let ckptOk := ckpts == ["boot.ckpt"]
+  -- …and it is a checkpoint in THIS format, compared against the writer's own
+  -- tag. Read only when the name check passed, so a missing file is a FAIL line
+  -- rather than an exception that costs the `FAILURES:` verdict entirely.
+  let magicOk ←
+    if ckptOk then
+      do
+        let bytes ← IO.FS.readBinFile s!"{e.dir}/boot.ckpt"
+        pure (startsWithBytes bytes Linger.Session.Checkpoint.magic)
+    else
+      pure false
+  expect (ckptOk && magicOk) s!"checkpoint written on last detach ({ckpts})"
+  -- simulate reboot: SIGKILL the DAEMON (the pid in `list` is the shell —
+  -- killing that ends the program, which leaves an ended session, not an
+  -- interrupted one). Aborts the
+  -- suite rather than printing a check: with no crash there is nothing below
+  -- this line left to mean anything.
+  unless (← e.crashDaemon "boot") do
+    throw (IO.userError "daemon for this LINGER_DIR not found, or the SIGKILL did not land")
+  expect ((← e.state "boot") == .resumable && has (← e.out #["ls"]) "boot")
+      "killed session listed as resumable"
+  -- attach again: fresh shell, restored screen, restored description, saved cwd
+  let boot2 ← e.spawn #["attach", "boot"] cols rows
+  let replay ← IO.mkRef ByteArray.empty
+  expect (← boot2.awaitText replay (hasText · marker))
+      "reattach replays the pre-reboot scrollback, not just the screen"
+  boot2.type "pwd -P\r"
+  -- The checkpoint records the physical cwd, which is what `pwd -P` prints whatever
+  -- `PWD` the fresh shell inherits.
+  let savedCwd ← IO.FS.realPath e.dir
+  expect (← boot2.awaitText (← IO.mkRef ByteArray.empty) (hasText · savedCwd.toString))
+      "fresh shell starts in the saved cwd"
+  expect ((← e.info "boot" "description") == some "kept across")
+      "the description survives the reboot"
+  -- a clean exit nobody sees keeps the session as a result: its last screen stays saved,
+  -- listed as ended with status 0. The marker is an expansion, so the typed line cannot show
+  -- it, and the program ends only once the client has left.
+  let trigger := s!"{e.dir}/boot.leave"
+  boot2.type s!"echo LAST-$((6*7)); exec sh -c 'while [ ! -e {trigger} ]; do sleep 0.1; done'\r"
+  let _ ← boot2.awaitNeedle "LAST-42"
+  boot2.bye
+  IO.FS.writeFile trigger ""
+  let ended ← await "boot to be listed as ended" (return (← e.state "boot") == .exitedOk)
+  let ckpts2 ← e.dirNames ".ckpt"
+  expect
+      (ended && (← e.field "boot" "exit") == some "0" && ckpts2 == ["boot.ckpt"] &&
+        has (← e.out #["capture", "boot"]) "LAST-42")
+      s!"a clean exit nobody sees keeps the last screen, listed as ended with status 0 \
+          ({ckpts2})"
+  -- `resume` runs an ended session's program again without attaching and leaves a live one as
+  -- it is; a name no session holds starts nothing
+  let (resumedRc, _, _) ← e.cli #["resume", "boot"]
+  let live ←
+    await "boot to run again" do
+        return (← e.state "boot") != .exitedOk && (← e.info "boot" "pid").isSome
+  let pid ← e.info "boot" "pid"
+  let (againRc, _, _) ← e.cli #["resume", "boot"]
+  expect
+      (resumedRc == 0 && live && has (← e.out #["capture", "--history", "boot"]) "LAST-42" &&
+        (← e.info "boot" "description") == some "kept across" &&
+        againRc == 0 &&
+        (← e.info "boot" "pid") == pid)
+      "resume runs an ended session's program again on its last screen, and leaves a live one as it is"
+  -- the resumed shell ends with nobody attached; the first attach shows its last screen and how
+  -- it ended, and once it leaves, nothing of the session stays but its end record and its
+  -- final screen
+  let _ ← e.cli #["send", "boot", "exit\n"]
+  let _ ← await "boot to be listed as ended again" (return (← e.state "boot") == .exitedOk)
+  let boot3 ← e.spawn #["attach", "boot"] cols rows
+  let shown ← boot3.awaitNeedle "LAST-42"
+  boot3.detach
+  let told ← drainStr boot3.fd hangMs
+  boot3.bye (sendDetach := false)
+  let (seenRc, _, _) ← e.cli #["wait", "boot"]
+  expect
+      (shown && has told "ended (status 0)" && (← e.dirNames ".ckpt") == [] &&
+        (← e.field "boot" "status").isNone &&
+        seenRc == 0)
+      "attach shows an ended session's last screen and how it ended, then discards it"
+  let (missingRc, _, missingErr) ← e.cli #["resume", "nosuch"]
+  expect
+      (missingRc == 127 && has missingErr "no session 'nosuch'" &&
+        !(← System.FilePath.pathExists s!"{e.dir}/nosuch.ckpt") &&
+        !(← System.FilePath.pathExists s!"{e.dir}/nosuch.sock"))
+      "resume of a name no session holds starts nothing and exits 127"
+  -- what a seen ending leaves is its final screen, which capture shows until a kill discards it
+  let (finalRc, final, _) ← e.cli #["capture", "--history", "boot"]
+  let (goneRc, _, _) ← e.cli #["kill", "boot"]
+  let (afterRc, _, afterErr) ← e.cli #["capture", "boot"]
+  let (againRc, _, _) ← e.cli #["kill", "boot"]
+  let ckpts3 ← e.dirNames ".ckpt"
+  expect
+      (finalRc == 0 && has final "LAST-42" && goneRc == 0 && afterRc == 127 &&
+        has afterErr "no session" &&
+        againRc == 127 &&
+        ckpts3 == [] &&
+        !has (← e.out #["ls"]) "boot")
+      s!"a seen ending leaves its final screen, which kill discards, and then nothing \
+          (rc={finalRc}, {goneRc}, {afterRc}, {againRc}; {ckpts3})"
+  damagedChecks e
+  durableChecks e
+  -- ── the resumed pty is born at the CHECKPOINT's size, not a fixed 80x24 ────
+  -- Measured with NO sizing attach: `resume` and `send` never send `.attach`,
+  -- so nothing reconciles the pty with the restored Vt. With an attach the
+  -- assertion passes either way (`.resizePty` fixes the winsize in
+  -- milliseconds), which is the version of this test that cannot fail.
+  let gCols : UInt32 := 100
+  let gRows : UInt32 := 40
+  let geom ← e.spawn #["attach", "geom"] gCols gRows
+  let _ ← geom.awaitFrame "the attach to geom to draw its first frame"
+  -- output at the attached size, which the last detach saves; the needle is the shell's, not
+  -- the echo of the typed line
+  geom.type "printf 'geom-%s\\n' ready\r"
+  let _ ← geom.awaitNeedle "geom-ready"
+  geom.detach -- last detach → checkpoint at 100x40
+  let _ ← e.awaitClients "geom" 0
+  -- the save runs on its own thread: wait for a checkpoint at the attached size
+  let _ ←
+    await s!"the checkpoint of geom to hold {gCols} columns" do
+        match ← (IO.FS.readBinFile s!"{e.dir}/geom.ckpt").toBaseIO with
+        | .ok bytes =>
+          return (Linger.Session.Checkpoint.loadBytes bytes).any (·.vt.colCount == gCols.toNat)
+        | .error _ =>
+          return false
+  geom.bye (sendDetach := false)
+  let _ ← e.crashDaemon "geom" -- simulated reboot; tolerated if already gone
+  let sizePath := s!"{e.dir}/geom.size"
+  -- The probe must run on the far side of the resumed pty; this suite binary is
+  -- already a Lean child probe for the terminal suite, so reuse it rather than
+  -- embedding a second-language ioctl script.
+  let probe ← IO.appPath
+  let _ ← e.typeIn "geom" #[probe.toString, "--winsize-probe", sizePath]
+  -- `writeFile` creates the file before it writes, so wait for its contents
+  let _ ←
+    await s!"{sizePath} to hold a size" do
+        if ← System.FilePath.pathExists sizePath then
+          return !(← IO.FS.readFile sizePath).isEmpty
+        return false
+  let got ←
+    if (← System.FilePath.pathExists sizePath) then
+      pure ((← IO.FS.readFile sizePath).trimAscii.toString.splitOn " ")
+    else
+      pure []
+  expect (got == [toString gCols, toString gRows])
+      s!"resumed pty is born at the checkpoint size, not 80x24 ({got})"
+  e.killAll #["geom"]
+  -- Save failure: a bad tmp path is reported, but the daemon keeps serving.
+  let saveFail ← e.spawn #["attach", "save-fail"] cols rows
+  let _ ← saveFail.awaitFrame "the attach to save-fail to draw its first frame"
+  let saveTmp := s!"{e.dir}/save-fail.ckpt.tmp"
+  -- the daemon's first save may hold the path as its file until it renames it, for as long as a
+  -- loaded disk takes: the directory is made once the path is free
+  let tmpBlocked ←
+    await s!"{saveTmp} to be made a directory" do
+        try
+          IO.FS.createDirAll saveTmp
+          return true
+        catch _ =>
+          return false
+  -- Produce output *after* the bad tmp path exists. The last-detach save fires
+  -- only when there is something new to save, and the daemon's first tick is
+  -- eligible immediately (`lastCkptMs` starts at 0), so it can checkpoint the
+  -- shell's prompt — clearing `dirty` — before this point in the test. Asserted
+  -- rather than slept on: a silent miss here used to look like a save-report bug.
+  saveFail.type "echo save-fail-dirty\n"
+  let seen ← IO.mkRef ByteArray.empty
+  let dirtied ← saveFail.awaitText seen (hasText · "save-fail-dirty")
+  expect (tmpBlocked && dirtied) "session has unsaved output once the bad tmp path exists"
+  saveFail.detach
+  let _ ← e.awaitClients "save-fail" 0
+  saveFail.bye (sendDetach := false)
+  let saveReported ←
+    await "the log of save-fail to report the failed save"
+        (return has (← e.log "save-fail") "checkpoint save failed")
+  let saveLog ← e.log "save-fail"
+  let savePid ← e.info "save-fail" "pid"
+  expect (saveReported && savePid.isSome)
+      s!"checkpoint save failure is reported without killing the daemon (pid={savePid}, log='{saveLog}')"
+  IO.FS.removeDirAll saveTmp
+  e.killAll #["save-fail"]
+  -- Existing but unreadable recovery state is not equivalent to no checkpoint.
+  let readFail ← readFailRun e cols rows
+  expect readFail.held
+      s!"checkpoint read failure is visible and does not start fresh ({readFail.seen})"
+  -- A daemon that holds its locks but needs 4 s to listen still serves the attach that started
+  -- it, which waits while it lives; a FIFO checkpoint holds its load for 4 s, and then passes a
+  -- checkpoint the daemon resumes.
+  let slowPath := s!"{e.dir}/slow.ckpt"
+  let slowSource := s!"{e.dir}/slow.src"
+  IO.FS.writeBinFile slowSource
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, e.dir, []⟩)
+  let made ← IO.Process.output { cmd := "mkfifo", args := #[slowPath] }
+  -- taken before the release starts its 4 s, so that however late the spawn returns, the
+  -- daemon listens at least 4 s after it
+  let slowStart ← Os.Shell.monotonicMs
+  let release ←
+    launch <|
+        IO.Process.spawn
           { cmd := "sh", args := #["-c", s!"sleep 4; cat '{slowSource}' > '{slowPath}'"],
             stdin := .null, stdout := .null, stderr := .null }
-    let slow ← e.spawn #["attach", "slow"] cols rows
-    let attached ← e.awaitClients "slow" 1
-    let slowMs := (← Os.Shell.monotonicMs) - slowStart
-    let _ ← waitOrKill release hangMs
-    slow.bye
-    expect (made.exitCode == 0 && attached && slowMs ≥ 4000)
-        s!"a daemon that needs 4 s to listen still serves the attach that started it ({slowMs} ms)"
-    e.killAll #["slow"]
-    -- Delete failure is observable in the daemon log instead of silently leaving
-    -- recovery state behind.
-    let _ ← e.typeIn "drop-fail" #["sleep", "600"]
-    let dropPath := s!"{e.dir}/drop-fail.ckpt"
-    -- a save of the typed line may rename its checkpoint into the path until the path is a
-    -- directory, so the path is cleared and made one until it is
-    let dropBlocked ←
-      await s!"{dropPath} to be made a directory" do
-          try
-            unless ← System.FilePath.isDir dropPath do
-              try
-                IO.FS.removeFile dropPath
-              catch _ =>
-                pure ()
-              IO.FS.createDirAll dropPath
-            return true
-          catch _ =>
-            return false
-    let _ ← e.cli #["kill", "drop-fail"]
-    let dropReported ←
-      await "the log of drop-fail to report the failed delete"
-          (return has (← e.log "drop-fail") "checkpoint delete failed")
-    expect (dropBlocked && dropReported && (← System.FilePath.pathExists dropPath))
-        "checkpoint delete failure is reported"
-    -- …and reporting it is not the same as surviving it. A logged cleanup failure
-    -- must still let `.exit` run: this suite leaked a `drop-fail` daemon that
-    -- outlived its run by two hours, because nothing here asked.
-    expect (← await "the daemon of drop-fail to exit" (return (← e.daemonPid "drop-fail").isNone))
-        "a reported delete failure still lets the daemon exit"
-    IO.FS.removeDirAll dropPath
-    e.killAll #["drop-fail"]
+  let slow ← e.spawn #["attach", "slow"] cols rows
+  let attached ← e.awaitClients "slow" 1
+  let slowMs := (← Os.Shell.monotonicMs) - slowStart
+  let _ ← waitOrKill release hangMs
+  slow.bye
+  expect (made.exitCode == 0 && attached && slowMs ≥ 4000)
+      s!"a daemon that needs 4 s to listen still serves the attach that started it ({slowMs} ms)"
+  e.killAll #["slow"]
+  -- Delete failure is observable in the daemon log instead of silently leaving
+  -- recovery state behind.
+  let _ ← e.typeIn "drop-fail" #["sleep", "600"]
+  let dropPath := s!"{e.dir}/drop-fail.ckpt"
+  -- a save of the typed line may rename its checkpoint into the path until the path is a
+  -- directory, so the path is cleared and made one until it is
+  let dropBlocked ←
+    await s!"{dropPath} to be made a directory" do
+        try
+          unless ← System.FilePath.isDir dropPath do
+            try
+              IO.FS.removeFile dropPath
+            catch _ =>
+              pure ()
+            IO.FS.createDirAll dropPath
+          return true
+        catch _ =>
+          return false
+  let _ ← e.cli #["kill", "drop-fail"]
+  let dropReported ←
+    await "the log of drop-fail to report the failed delete"
+        (return has (← e.log "drop-fail") "checkpoint delete failed")
+  expect (dropBlocked && dropReported && (← System.FilePath.pathExists dropPath))
+      "checkpoint delete failure is reported"
+  -- …and reporting it is not the same as surviving it. A logged cleanup failure
+  -- must still let `.exit` run: this suite leaked a `drop-fail` daemon that
+  -- outlived its run by two hours, because nothing here asked.
+  expect (← await "the daemon of drop-fail to exit" (return (← e.daemonPid "drop-fail").isNone))
+      "a reported delete failure still lets the daemon exit"
+  IO.FS.removeDirAll dropPath
+  e.killAll #["drop-fail"]
+
+/-- The resume suite: checkpoint, crash and restore, and where a resume runs. The late resume,
+which waits out the command's 30 s, runs beside the rest (`together`). -/
+def run : IO UInt32 := Env.suite "resume" fun e => together [lateChecks e, mainChecks e]
 
 end Linger.Session.Suites.Resume

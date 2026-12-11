@@ -131,8 +131,8 @@ private def startRace (e : Env) (name : String) : IO (Nat × Nat × Nat × Bool)
       return n
     let early ← (List.range 6).mapM fun _ => spawn #["capture", name]
     let listers ← (List.range 4).mapM fun _ => spawn #["ls", "--porcelain"]
-    -- let go once every daemon waits, or 400 ms after the first did, well within the second a
-    -- starting daemon waits for the locks, so that one still waits when they go
+    -- let go once every daemon waits, or 400 ms after the first did, well within the hang bound
+    -- a starting daemon waits for the locks (`claimWaitMs`), so that one still waits when they go
     let first ← IO.mkRef (none : Option Nat)
     let _ ←
       await "the starts to find the name's locks held" do
@@ -234,9 +234,10 @@ private def play (e : Env) (name : String) : IO Played := do
         catch _ =>
           pure ()
     let killer ←
-      IO.Process.spawn
-          { cmd := e.bin, args := #["kill", name], env := e.procEnv, stdin := .null,
-            stdout := .null, stderr := .piped }
+      launch <|
+          IO.Process.spawn
+            { cmd := e.bin, args := #["kill", name], env := e.procEnv, stdin := .null,
+              stdout := .null, stderr := .piped }
     return { listener, killer, socket, stopListening, release }
   catch err =>
     release
@@ -443,153 +444,178 @@ private def lockChecks (e : Env) : IO Unit := do
         reads race (taken while held, daemons that waited, taken by the race, taken after it): \
         {rounds}"
 
+/-- An offline read refuses a saved session, `name`, whose name another process holds a lock of,
+`lock`, its socket's or its checkpoint's, as an owner does: it waits for the name as for a reader's
+until its patience for a held name has passed, and then reads nothing. -/
+private def ownedChecks (e : Env) (name lock : String) : IO Unit := do
+  IO.FS.createDirAll s!"{e.dir}/.locks"
+  let fd ← flock 0o600 lock
+  unless fd ≥ 0 do
+    throw (IO.userError s!"fixture lock unavailable: {lock}")
+  try
+    let (rc, out, _) ← e.cli #["capture", "--history", name]
+    expect (rc != 0 && out.isEmpty) s!"offline reads refuse an owned resource: {lock}"
+  finally
+    close fd.toUInt64.toUInt32
+
+/-- A saved terminal, as a session's checkpoint holds it, under the name `name`, which no record
+names but its checkpoint: its emulator and the checkpoint's bytes. -/
+private def saveTerminal (e : Env) (name : String) : IO (Terminal.Vt.Vt × ByteArray) := do
+  let vt := (Terminal.Vt.Vt.init 20 2).feedBytes "old\r\nmiddle\r\nscreen".toUTF8
+  let bytes := Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, [(name, "yes")]⟩
+  IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt" bytes
+  return (vt, bytes)
+
+/-- Exact command targets: a command names a session only by its exact name, never by a prefix, a
+similar name or another case, and an offline read of a saved session reads its terminal exactly,
+starting nothing, unless another process holds its name's socket lock (`ownedChecks`). -/
+private def targetChecks (e : Env) : IO Unit := do
+  let _ ← e.typeIn "a_b" #["true"]
+  let pid ← e.info "a_b" "pid"
+  for name in ["", "   ", "a\tb", "a\u009bb", String.ofList (List.replicate 121 'a')] do
+    let (rc, _, _) ← e.cli #["ls", name, "--porcelain"]
+    expect (rc == 2) s!"invalid target {repr name} is a usage error"
+  let (prefixRc, _, _) ← e.cli #["ls", "a", "--porcelain"]
+  expect (prefixRc != 0) "command lookup never selects a name by prefix"
+  let (killRc, _, _) ← e.cli #["kill", "a b"]
+  expect (killRc == Linger.Os.Answer.code .notFound && (← e.info "a_b" "pid") == pid && pid.isSome)
+      "a kill of a name no session has is never rewritten into a similar one's"
+  let (waitRc, _, _) ← e.cli #["wait", "missing name"]
+  expect (waitRc == Linger.Os.Answer.code .notFound)
+      "wait of a clean name no session has answers that none has it"
+  let (describeRc, _, _) ← e.cli #["describe", "a_b", "text"]
+  expect (describeRc == 2 && (← e.info "a_b" "description").isNone)
+      "describe is no command: a usage error that changes no session"
+  let (vt, bytes) ← saveTerminal e "saved"
+  let path := s!"{e.dir}/saved.ckpt"
+  for (args, expected) in
+    [(#["capture", "--history", "saved"], Terminal.Render.history vt),
+      (#["capture", "saved"], Terminal.Render.screenText vt)] do
+    let (rc, out, _) ← e.cli args
+    expect (rc == 0 && out.toUTF8.toList == expected)
+        s!"offline {repr args} reads the saved terminal exactly"
+  expect
+      ((← IO.FS.readBinFile path).toList == bytes.toList &&
+        !(← System.FilePath.pathExists s!"{e.dir}/saved.sock"))
+      "offline reads preserve the checkpoint and do not start a daemon"
+  let (caseLiveRc, _, _) ← e.cli #["ls", "A_B", "--porcelain"]
+  let (caseSavedRc, caseSavedOut, _) ← e.cli #["capture", "--history", "SAVED"]
+  expect (caseLiveRc != 0 && caseSavedRc != 0 && caseSavedOut.isEmpty)
+      "case variants never resolve to an existing live or saved session"
+  IO.FS.writeBinFile s!"{e.dir}/bad.ckpt" ⟨#[1, 2, 3]⟩
+  let (badRc, badOut, _) ← e.cli #["capture", "bad"]
+  expect (badRc != 0 && badOut.isEmpty) "corrupt offline data fails without output"
+  ownedChecks e "saved" s!"{e.dir}/saved.lock"
+
+/-- Exclusive ownership across runtime directories that share a state directory: a daemon of one
+holds its name, and its checkpoint, against every command of the other, which tells so at once,
+and an offline reader of one holds a name only while it reads; independent runtime and state
+directories each have a session of the name, and ownership moves once its owner has ended. -/
+private def runtimeChecks (e : Env) : IO Unit := do
+  let host := Linger.Target.Name.sanitize (← gethostname)
+  let stateDir := s!"{e.dir}/state/linger/{host}"
+  let checkpoint := s!"{stateDir}/work.ckpt"
+  let daemonLock := s!"{stateDir}/.locks/work.daemon"
+  let (firstRc, _, _) ← e.typeInEnv (splitEnv e 1) "work" #["true"]
+  let saved ← awaitPath checkpoint
+  let first ← workRecord e (splitEnv e 1)
+  let firstPid := first.find? (·.1 == "pid")
+  expect (firstRc == 0 && saved && firstPid.isSome)
+      "first runtime owns a live session and its checkpoint"
+  expect (← lockHeld daemonLock)
+      "a daemon that answers holds its daemon lock, in the state directory runtime directories share"
+  -- a daemon holds its name for its life, in whichever runtime directory, so a command of the
+  -- other one that finds the name's locks held tells at once that a daemon holds it: one that
+  -- waited for the locks would take its whole bound on every try, which load only lengthens
+  let other := splitEnv e 2
+  let ((secondRc, _, _), claimedAtOnce) ←
+    quickly e other #["resume", "work"] Linger.Session.process.claimWaitMs
+  expect (secondRc != 0 && claimedAtOnce)
+      "another runtime directory cannot claim the same saved session, as its daemon finds at once"
+  let ((offlineRc, offlineOut, _), capturedAtOnce) ←
+    quickly e other #["capture", "--history", "work"] Linger.App.client.heldNameMs
+  expect (offlineRc != 0 && offlineOut.isEmpty && capturedAtOnce)
+      "a session live in another runtime directory cannot masquerade as offline, as a capture finds at once"
+  let ((_, otherListing, _), listedAtOnce) ←
+    quickly e other #["ls", "--porcelain"] Linger.Session.Shell.Inventory.listingMs
+  expect
+      ((records otherListing).contains ("state", "live") &&
+        (records otherListing).contains ("status", Linger.Display.Status.name .unknown) &&
+        listedAtOnce)
+      "listing does not offer another runtime's owned checkpoint as resumable, and lists it live at once"
+  let ((summaryRc, summary, _), summedAtOnce) ←
+    quickly e other #["ls", "--summary"] Linger.App.client.summaryMs
+  expect (summaryRc == 0 && summary.trimAscii.isEmpty && summedAtOnce)
+      "a summary in another runtime directory counts its live session at once, with no attention to show"
+  let ((exportRc, _, exportErr), exportedAtOnce) ←
+    quickly e other #["ls", "--resurrect"] Linger.Import.impl.exportMs
+  expect (exportRc != 0 && has exportErr "could not read live session: work" && exportedAtOnce)
+      s!"an export in another runtime directory refuses its live session at once: {exportErr.trimAscii}"
+  -- an offline reader of the first runtime directory holds a name only while it reads, so a
+  -- command of the other one waits for it, as for a reader of its own, and then reads the
+  -- name: past the hang bound, as long as a session's ending may hold its name
+  let readName := "held-other"
+  let readVt := (Terminal.Vt.Vt.init 20 2).feedBytes "other\r\nreader".toUTF8
+  IO.FS.writeBinFile s!"{stateDir}/{readName}.ckpt"
+      (Linger.Session.Checkpoint.saveBytes ⟨readVt, e.dir, []⟩)
+  let (hold, release) ←
+    pathsHold [s!"{e.dir}/r1/linger/{readName}.lock", s!"{stateDir}/.locks/{readName}.lock"]
+  let read ←
+    whileHeld hold release (Os.hangMs + stopMs) (e.cliEnv other #["capture", "--history", readName])
+  let (readRc, readOut, readErr) := read.result
+  expect
+      (read.taken && read.released && read.outlasted && readRc == 0 &&
+        readOut.toUTF8.toList == Terminal.Render.history readVt)
+      s!"a command of another runtime directory waits for an offline reader of the first, which \
+        holds the name only while it reads, past the hang bound, and then reads it \
+        ({read.taken} {read.released} {read.outlasted} {readRc}: {readErr.trimAscii})"
+  let (otherKillRc, _, _) ← e.cliEnv (splitEnv e 2) #["kill", "work"]
+  -- a negative window: a deletion the refused kill set off would show within it, and load
+  -- can only hide one
+  IO.sleep 250
+  let firstAfter ← workRecord e (splitEnv e 1)
+  expect
+      (otherKillRc != 0 && firstAfter.find? (·.1 == "pid") == firstPid &&
+        (← System.FilePath.pathExists checkpoint))
+      "commands in the other runtime cannot delete the live owner's saved state"
+  let isolated := isolatedEnv e
+  let (isolatedRc, _, _) ← e.typeInEnv isolated "work" #["true"]
+  let separate ← workRecord e isolated
+  let separatePid := separate.find? (·.1 == "pid")
+  expect (isolatedRc == 0 && separatePid.isSome && separatePid != firstPid)
+      "independent runtime and state directories allow the same session name"
+  let _ ← e.cliEnv isolated #["kill", "work"]
+  let original ← workRecord e (splitEnv e 1)
+  expect (original.find? (·.1 == "pid") == firstPid)
+      "ending an independent namesake leaves the original session intact"
+  let _ ← e.cliEnv (splitEnv e 1) #["kill", "work"]
+  let released ←
+    await "the first runtime's work socket to go" do
+        return !(← System.FilePath.pathExists s!"{e.dir}/r1/linger/work.sock")
+  expect (released && !(← lockHeld daemonLock))
+      "a daemon lets its daemon lock go before it stops listening"
+  let (handoffRc, _, _) ← e.typeInEnv (splitEnv e 2) "work" #["true"]
+  let successor ← workRecord e (splitEnv e 2)
+  expect
+      (released && handoffRc == 0 && (successor.find? (·.1 == "pid")).isSome &&
+        successor.find? (·.1 == "pid") != firstPid &&
+        (← lockHeld daemonLock))
+      "ownership can transfer after cleanup, the lock files kept while a record names the name"
+
 /-- The identity suite: exact command targets and exclusive ownership of sockets and saved
-state. -/
+state. The checks that wait out a patience for an ending or for a held name run beside the rest,
+each on names of its own (`together`), once the lock checks, which listings of every name bear
+on, have been checked. -/
 def run : IO UInt32 :=
   Env.suite "identity" fun e => do
     try
       lockChecks e
-      killChecks e
-      let _ ← e.typeIn "a_b" #["true"]
-      let pid ← e.info "a_b" "pid"
-      for name in ["", "   ", "a\tb", "a\u009bb", String.ofList (List.replicate 121 'a')] do
-        let (rc, _, _) ← e.cli #["ls", name, "--porcelain"]
-        expect (rc == 2) s!"invalid target {repr name} is a usage error"
-      let (prefixRc, _, _) ← e.cli #["ls", "a", "--porcelain"]
-      expect (prefixRc != 0) "command lookup never selects a name by prefix"
-      let (killRc, _, _) ← e.cli #["kill", "a b"]
-      expect
-          (killRc == Linger.Os.Answer.code .notFound && (← e.info "a_b" "pid") == pid && pid.isSome)
-          "a kill of a name no session has is never rewritten into a similar one's"
-      let (waitRc, _, _) ← e.cli #["wait", "missing name"]
-      expect (waitRc == Linger.Os.Answer.code .notFound)
-          "wait of a clean name no session has answers that none has it"
-      let (describeRc, _, _) ← e.cli #["describe", "a_b", "text"]
-      expect (describeRc == 2 && (← e.info "a_b" "description").isNone)
-          "describe is no command: a usage error that changes no session"
-      let vt := (Terminal.Vt.Vt.init 20 2).feedBytes "old\r\nmiddle\r\nscreen".toUTF8
-      let bytes := Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, [("saved", "yes")]⟩
-      let path := s!"{e.dir}/saved.ckpt"
-      IO.FS.writeBinFile path bytes
-      for (args, expected) in
-        [(#["capture", "--history", "saved"], Terminal.Render.history vt),
-          (#["capture", "saved"], Terminal.Render.screenText vt)] do
-        let (rc, out, _) ← e.cli args
-        expect (rc == 0 && out.toUTF8.toList == expected)
-            s!"offline {repr args} reads the saved terminal exactly"
-      expect
-          ((← IO.FS.readBinFile path).toList == bytes.toList &&
-            !(← System.FilePath.pathExists s!"{e.dir}/saved.sock"))
-          "offline reads preserve the checkpoint and do not start a daemon"
-      let (caseLiveRc, _, _) ← e.cli #["ls", "A_B", "--porcelain"]
-      let (caseSavedRc, caseSavedOut, _) ← e.cli #["capture", "--history", "SAVED"]
-      expect (caseLiveRc != 0 && caseSavedRc != 0 && caseSavedOut.isEmpty)
-          "case variants never resolve to an existing live or saved session"
-      IO.FS.createDirAll s!"{e.dir}/.locks"
-      for lock in [s!"{e.dir}/saved.lock", s!"{e.dir}/.locks/saved.lock"] do
-        let fd ← flock 0o600 lock
-        unless fd ≥ 0 do
-          throw (IO.userError s!"fixture lock unavailable: {lock}")
-        try
-          let (rc, out, _) ← e.cli #["capture", "--history", "saved"]
-          expect (rc != 0 && out.isEmpty) s!"offline reads refuse an owned resource: {lock}"
-        finally
-          close fd.toUInt64.toUInt32
-      IO.FS.writeBinFile s!"{e.dir}/bad.ckpt" ⟨#[1, 2, 3]⟩
-      let (badRc, badOut, _) ← e.cli #["capture", "bad"]
-      expect (badRc != 0 && badOut.isEmpty) "corrupt offline data fails without output"
-      let host := Linger.Target.Name.sanitize (← gethostname)
-      let stateDir := s!"{e.dir}/state/linger/{host}"
-      let checkpoint := s!"{stateDir}/work.ckpt"
-      let daemonLock := s!"{stateDir}/.locks/work.daemon"
-      let (firstRc, _, _) ← e.typeInEnv (splitEnv e 1) "work" #["true"]
-      let saved ← awaitPath checkpoint
-      let first ← workRecord e (splitEnv e 1)
-      let firstPid := first.find? (·.1 == "pid")
-      expect (firstRc == 0 && saved && firstPid.isSome)
-          "first runtime owns a live session and its checkpoint"
-      expect (← lockHeld daemonLock)
-          "a daemon that answers holds its daemon lock, in the state directory runtime directories share"
-      -- a daemon holds its name for its life, in whichever runtime directory, so a command of the
-      -- other one that finds the name's locks held tells at once that a daemon holds it: one that
-      -- waited for the locks would take its whole bound on every try, which load only lengthens
-      let other := splitEnv e 2
-      let ((secondRc, _, _), claimedAtOnce) ←
-        quickly e other #["resume", "work"] Linger.Session.process.claimWaitMs
-      expect (secondRc != 0 && claimedAtOnce)
-          "another runtime directory cannot claim the same saved session, as its daemon finds at once"
-      let ((offlineRc, offlineOut, _), capturedAtOnce) ←
-        quickly e other #["capture", "--history", "work"] Linger.App.client.heldNameMs
-      expect (offlineRc != 0 && offlineOut.isEmpty && capturedAtOnce)
-          "a session live in another runtime directory cannot masquerade as offline, as a capture finds at once"
-      let ((_, otherListing, _), listedAtOnce) ←
-        quickly e other #["ls", "--porcelain"] Linger.Session.Shell.Inventory.listingMs
-      expect
-          ((records otherListing).contains ("state", "live") &&
-            (records otherListing).contains ("status", Linger.Display.Status.name .unknown) &&
-            listedAtOnce)
-          "listing does not offer another runtime's owned checkpoint as resumable, and lists it live at once"
-      let ((summaryRc, summary, _), summedAtOnce) ←
-        quickly e other #["ls", "--summary"] Linger.App.client.summaryMs
-      expect (summaryRc == 0 && summary.trimAscii.isEmpty && summedAtOnce)
-          "a summary in another runtime directory counts its live session at once, with no attention to show"
-      let ((exportRc, _, exportErr), exportedAtOnce) ←
-        quickly e other #["ls", "--resurrect"] Linger.Import.impl.exportMs
-      expect (exportRc != 0 && has exportErr "could not read live session: work" && exportedAtOnce)
-          s!"an export in another runtime directory refuses its live session at once: {exportErr.trimAscii}"
-      -- an offline reader of the first runtime directory holds a name only while it reads, so a
-      -- command of the other one waits for it, as for a reader of its own, and then reads the
-      -- name: past the hang bound, as long as a session's ending may hold its name
-      let readName := "held-other"
-      let readVt := (Terminal.Vt.Vt.init 20 2).feedBytes "other\r\nreader".toUTF8
-      IO.FS.writeBinFile s!"{stateDir}/{readName}.ckpt"
-          (Linger.Session.Checkpoint.saveBytes ⟨readVt, e.dir, []⟩)
-      let (hold, release) ←
-        pathsHold [s!"{e.dir}/r1/linger/{readName}.lock", s!"{stateDir}/.locks/{readName}.lock"]
-      let read ←
-        whileHeld hold release (Os.hangMs + stopMs)
-            (e.cliEnv other #["capture", "--history", readName])
-      let (readRc, readOut, readErr) := read.result
-      expect
-          (read.taken && read.released && read.outlasted && readRc == 0 &&
-            readOut.toUTF8.toList == Terminal.Render.history readVt)
-          s!"a command of another runtime directory waits for an offline reader of the first, which \
-            holds the name only while it reads, past the hang bound, and then reads it \
-            ({read.taken} {read.released} {read.outlasted} {readRc}: {readErr.trimAscii})"
-      let (otherKillRc, _, _) ← e.cliEnv (splitEnv e 2) #["kill", "work"]
-      -- a negative window: a deletion the refused kill set off would show within it, and load
-      -- can only hide one
-      IO.sleep 250
-      let firstAfter ← workRecord e (splitEnv e 1)
-      expect
-          (otherKillRc != 0 && firstAfter.find? (·.1 == "pid") == firstPid &&
-            (← System.FilePath.pathExists checkpoint))
-          "commands in the other runtime cannot delete the live owner's saved state"
-      let isolated := isolatedEnv e
-      let (isolatedRc, _, _) ← e.typeInEnv isolated "work" #["true"]
-      let separate ← workRecord e isolated
-      let separatePid := separate.find? (·.1 == "pid")
-      expect (isolatedRc == 0 && separatePid.isSome && separatePid != firstPid)
-          "independent runtime and state directories allow the same session name"
-      let _ ← e.cliEnv isolated #["kill", "work"]
-      let original ← workRecord e (splitEnv e 1)
-      expect (original.find? (·.1 == "pid") == firstPid)
-          "ending an independent namesake leaves the original session intact"
-      let _ ← e.cliEnv (splitEnv e 1) #["kill", "work"]
-      let released ←
-        await "the first runtime's work socket to go" do
-            return !(← System.FilePath.pathExists s!"{e.dir}/r1/linger/work.sock")
-      expect (released && !(← lockHeld daemonLock))
-          "a daemon lets its daemon lock go before it stops listening"
-      let (handoffRc, _, _) ← e.typeInEnv (splitEnv e 2) "work" #["true"]
-      let successor ← workRecord e (splitEnv e 2)
-      expect
-          (released && handoffRc == 0 && (successor.find? (·.1 == "pid")).isSome &&
-            successor.find? (·.1 == "pid") != firstPid &&
-            (← lockHeld daemonLock))
-          "ownership can transfer after cleanup, the lock files kept while a record names the name"
+      let _ ← saveTerminal e "owned"
+      together
+          [killChecks e, targetChecks e, ownedChecks e "owned" s!"{e.dir}/.locks/owned.lock",
+            runtimeChecks e]
     finally
-      e.killAll #["a_b", "saved", "ended", "race0", "race1", "race2", "race3"]
+      e.killAll #["a_b", "saved", "owned", "ended", "race0", "race1", "race2", "race3"]
       let _ ← e.cliEnv (splitEnv e 2) #["kill", "held-other"]
       for runtime in [1, 2] do
         let _ ← e.cliEnv (splitEnv e runtime) #["kill", "work"]

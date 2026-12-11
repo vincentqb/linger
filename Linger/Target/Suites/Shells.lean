@@ -46,7 +46,7 @@ def run : IO UInt32 :=
     let mut misnamed : List String := []
     let mut changed : List String := []
     for (name, shell) in shells do
-      for bytes in hostile do
+      for bytes in hostile () do
         let (wrote, given) ← through root bin [shell, "-c", "linger serve"] bytes
         unless given == ["serve"] do
           misnamed := misnamed ++ [s!"{name}: {repr given}"]
