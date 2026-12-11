@@ -6,6 +6,7 @@ public import Linger.App.CoreCode.Base64
 
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Serve
+import Linger.App.WorldCode.Serve
 
 import Linger.Selector.CoreCode.Picker
 import Linger.Session.CoreCode.Checkpoint
@@ -45,7 +46,10 @@ frames: through a daemon that reads nothing until the suite lets it, keys go una
 reads nothing, then are answered once each, in order, past 64 awaiting one is refused at once, and
 those it never reads are answered -32803 when it hangs up; and an attach under the id of one
 detached while its daemon read nothing takes none of that daemon's late answers for its own, its
-key unanswered until its own daemon reads it. A method `serve` does not
+key unanswered until its own daemon reads it; and a burst of more keys than may wait, sent as
+notifications while an attach's daemon reads nothing, so that `serve` reads no more input, reaches
+the daemon whole once it reads, though it answers nothing, and `serve` then answers the request
+after them. A method `serve` does not
 answer, params it does not take and a line that is no JSON get JSON-RPC's errors, as ExactJSON's
 JSON-RPC writes them; a request whose JSON is no canonical text, one with a space, keys out of
 order, a raw line separator or an escape in uppercase, is read as any JSON text is and served, as is
@@ -113,6 +117,12 @@ def Peer.say (p : Peer) (line : String) : IO Unit := do
   if let some handle← p.input.get then
     handle.putStr (line ++ "\n")
     handle.flush
+
+/-- Write the lines `lines` to the peer, more than its pipe holds, on a thread of its own, since the
+handle blocks while the peer reads nothing: the thread, which ends once the peer took the last of
+them, or once the peer is gone. -/
+def Peer.pour (p : Peer) (lines : List String) : IO (Task (Except IO.Error Unit)) :=
+  IO.asTask (p.say ("\n".intercalate lines)) .dedicated
 
 /-- A request, as JSON-RPC 2.0's object, in canonical text. -/
 def request (id : Nat) (method : String) (params : Json) : String :=
@@ -1780,6 +1790,85 @@ private def reuseChecks (e : Env) (p : Peer) : IO Unit := do
       catch _ =>
         pure ()
 
+/-- `serve` reads its input again once an attach's relayer wrote what waited, though the attach's
+daemon answers nothing. The daemon is the fence's (`fenceDaemon`), which reads nothing while a
+burst of keys arrives, as notifications, which await no answer: first a key larger than its
+connection holds unread, which the attach's relayer is then still writing, then twice
+`maxInFlight` more, the first `maxInFlight` of which fill what may wait to be written, so that
+`serve` reads no more input, and a mark among them, which `serve` answers once it stepped every line
+before it. Once the mark is answered the daemon reads every frame, muted, sending nothing back, so
+that nothing but the relayer, as it writes what waited, frees the room `serve` waits for: every key
+of the burst reaches the daemon, in order, and `serve` answers the request that follows them. -/
+private def roomChecks (e : Env) : IO Unit := do
+  let name := "roomy"
+  let base := s!"{e.dir}/{name}"
+  let server ←
+    IO.Process.spawn
+        { cmd := (← IO.appPath).toString, args := #["--fence-daemon", base], stdout := .null,
+          stderr := .null }
+  let q ← Peer.ready e "room-suite"
+  -- a key of the attach 2, as a notification
+  let key (text : String) : String :=
+    Json.render
+      (.obj
+        [("jsonrpc", .str "2.0"), ("method", .str "session/input"),
+          ("params", onAttach 2 [("data", .str (Base64.encode text.toUTF8.toList))])])
+  -- a method serve does not have, answered at once, after every line before it was stepped
+  let mark (id : Nat) : String := request id "session/zoom" (.obj [])
+  -- more than a connection holds unread: 8 KiB on macOS, about 208 KiB on Linux
+  let big := String.ofList ((List.range 700000).map fun i => Char.ofNat (97 + i % 26))
+  let cap := Linger.App.Serve.Shell.maxInFlight
+  let keys := (List.range (2 * cap)).map fun i => s!"k{i}."
+  let typed : IO String := do
+    let record ← recordOf base
+    return String.join (record.filterMap fun line => (line.dropPrefix? "input:").map (·.toString))
+  try
+    let ready ← await s!"{base}.ready to exist" (System.FilePath.pathExists s!"{base}.ready")
+    q.say (request 2 "session/attach" (named name))
+    let opened ← q.answer 2
+    let painted ←
+      await "the stream of attach 2 to show FENCED-SCREEN"
+          (return hasText (← q.stream 2) "FENCED-SCREEN")
+    let held ← phaseTo base "hold"
+    -- the mark leaves room for the big key, should its relayer not have taken it yet
+    let (first, rest) := keys.splitAt (cap - 2)
+    let pouring ← q.pour ([key big] ++ first.map key ++ [mark 3] ++ rest.map key ++ [mark 4])
+    let marked ← q.answer 3
+    let muted ← phaseTo base "mute"
+    let expected := big ++ String.join keys
+    let whole ←
+      await "every key of the burst to reach the fence's daemon" (return (← typed) == expected)
+    let poured ←
+      if whole then
+        await "serve to read the burst" (IO.hasFinished pouring)
+      else
+        pure false
+    let after ←
+      if poured then
+        q.answer 4
+      else
+        pure none
+    expect
+        (ready && answerOf opened == some ("done", "0") && painted && held &&
+          errorOf marked == some "-32601" &&
+          muted &&
+          whole &&
+          poured &&
+          errorOf after == some "-32601")
+        s!"serve reads its input again once an attach's relayer wrote what waited, its daemon answering nothing: a burst of more keys than may wait reaches the daemon whole, and serve answers the request after it ({answerOf opened}, {painted}, {held}, {errorOf marked}, {(← typed).length} of {expected.length} bytes, {errorOf after})"
+    setPhase base "close"
+    if poured then
+      discard <| q.close
+  finally
+    IO.FS.writeFile s!"{base}.stop" ""
+    reapOrKill server hangMs
+    reapOrKill q.child 1000
+    for suffix in [".sock", ".ready", ".stop", ".phase", ".ack", ".record"] do
+      try
+        IO.FS.removeFile s!"{base}{suffix}"
+      catch _ =>
+        pure ()
+
 /-- The suite. -/
 def run : IO UInt32 :=
   Env.suite "serve" fun e => do
@@ -1803,6 +1892,7 @@ def run : IO UInt32 :=
       previousChecks e p
       fenceChecks e p
       reuseChecks e p
+      roomChecks e
       let rc ← p.close
       expect (rc == some 0) s!"once its standard input ends, serve exits 0 ({rc})"
     finally

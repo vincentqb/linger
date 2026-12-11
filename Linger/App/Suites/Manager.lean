@@ -468,7 +468,8 @@ private def Session.await (s : Session) (what : String) (p : IO Bool) : IO Bool 
     s.observe 20
     p
 
-private def Session.send (s : Session) (bytes : ByteArray) : IO Unit := writeAll s.client.fd bytes
+private def Session.send (s : Session) (bytes : ByteArray) : IO Unit :=
+  discard <| s.client.put bytes "the chooser's terminal to take keys"
 
 private def Session.text (s : Session) (text : String) : IO Unit := s.send text.toUTF8
 

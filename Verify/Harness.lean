@@ -457,7 +457,8 @@ def Env.spawnEnv (e : Env) (extra : Array String) (args : Array String) (cols : 
 def Env.spawn (e : Env) (args : Array String) (cols : UInt32 := 80) (rows : UInt32 := 24) :
     IO Client := e.spawnEnv #[] args cols rows
 
-/-- Everything readable within a monotonic deadline; returns early on EOF. -/
+/-- Everything readable within a monotonic deadline; returns early on EOF. A read that would block,
+as one of a client's terminal can once a write made it nonblocking (`Client.put`), is no end. -/
 def drain (fd : UInt32) (ms : Nat) : IO ByteArray := do
   let deadline := (← monotonicMs) + ms
   let mut acc := ByteArray.empty
@@ -469,14 +470,13 @@ def drain (fd : UInt32) (ms : Nat) : IO ByteArray := do
     | none =>
       return acc
     | some bs =>
-      if bs.isEmpty then
-        return acc
       acc := acc ++ bs
   return acc
 
 /-- Read `fd` to its end of file within `ms`: what came, and whether the end came. A task that
 drains uses it, and whoever waits for the task reports an end that never came (`hung`), since a
-hang note bears on the checks of the thread that raised it. -/
+hang note bears on the checks of the thread that raised it. A read that would block is no end, as
+in `drain`. -/
 def drainUntilEnd (fd : UInt32) (ms : Nat := hangMs) : IO (ByteArray × Bool) := do
   let deadline := (← monotonicMs) + ms
   let mut acc := ByteArray.empty
@@ -488,8 +488,6 @@ def drainUntilEnd (fd : UInt32) (ms : Nat := hangMs) : IO (ByteArray × Bool) :=
     | none =>
       return (acc, true)
     | some bs =>
-      if bs.isEmpty then
-        return (acc, true)
       acc := acc ++ bs
   return (acc, false)
 
@@ -508,17 +506,15 @@ throw. -/
 def drainStr (fd : UInt32) (ms : Nat) : IO String := do
   return String.fromUTF8? (← drain fd ms) |>.getD ""
 
-/-- Type at a client. -/
-def Client.type (c : Client) (s : String) : IO Unit := do
-  let _ ← write c.fd s.toUTF8 0
-
-/-- Paste at a client: write all of `s` to its terminal, waiting while its reader takes it, which
-a terminal hands on at most a buffer at a time, under the hang guard: whether all of it went, a
-terminal that takes nothing more for `ms` being reported as the wait for `what` (`hung`), and one
-whose reader is gone taking no more. -/
-def Client.paste (c : Client) (s : String) (what := "the client to take a paste") (ms := hangMs) :
-    IO Bool := do
-  let bytes := s.toUTF8
+/-- Write all of `bytes` to a client's terminal, attempt after attempt, each from where the last
+one stopped, as `Os.Write.next` decides, under the hang guard: the terminal is made nonblocking,
+so that a write never blocks, and while it is full the write waits for room, which its reader makes
+as it reads, until `ms` have passed since it last took some, when it is reported as the wait for
+`what` (`hung`): a client whose reader takes nothing more, as one whose `serve` reads no input,
+fails the check that wrote to it instead of holding the suite. Whether all of it went, a terminal
+whose reader is gone taking no more. Every write a suite makes to a client goes through it. -/
+def Client.put (c : Client) (bytes : ByteArray) (what : String) (ms := hangMs) : IO Bool := do
+  setNonblock c.fd
   let mut off : Nat := 0
   let mut deadline := (← monotonicMs) + ms
   repeat
@@ -537,9 +533,18 @@ def Client.paste (c : Client) (s : String) (what := "the client to take a paste"
       return false
   return false
 
-/-- Send the detach key. Suites never touch `write` themselves. -/
+/-- Type at a client, all of `s` (`Client.put`). -/
+def Client.type (c : Client) (s : String) : IO Unit := do
+  discard <| c.put s.toUTF8 s!"the client to take the keys {s.quote}"
+
+/-- Paste at a client: write all of `s` to its terminal, which a terminal hands its reader at most
+a buffer at a time (`Client.put`): whether all of it went. -/
+def Client.paste (c : Client) (s : String) (what := "the client to take a paste") (ms := hangMs) :
+    IO Bool := c.put s.toUTF8 what ms
+
+/-- Send the detach key (`Client.put`). Suites never touch `write` themselves. -/
 def Client.detach (c : Client) : IO Unit := do
-  let _ ← write c.fd detachKey 0
+  discard <| c.put detachKey "the client to take the detach key"
 
 /-- Resize a client's terminal, as dragging the window would. -/
 def Client.resize (c : Client) (cols rows : UInt32) : IO Unit := winsizeSet c.fd cols rows

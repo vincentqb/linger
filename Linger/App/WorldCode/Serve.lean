@@ -93,22 +93,76 @@ def saidCap : Nat := 32
 /-- How long after a subscription's listing ends the next one starts: the chooser's cadence. -/
 def sampleMs : Nat := 1000
 
-/-- What a connection's threads share: its state, the messages waiting to be written, in order,
-how many requests it is performing, whether a sampler runs, and whether input ended or writing
-failed. -/
-private structure Shared where
-  /-- The connection's state. -/
-  state : State := Linger.App.Serve.impl.init
+/-- What decides whether there is room for another line (`Room.free`): the messages waiting to be
+written, in order, how many requests are being performed, the messages the steps relayed to an
+attach or a table, or forwarded on its bridge, which wait for its relayer (`relayer`), and whether
+writing failed. It changes only as one of its transitions below gives it, and only through
+`reroom`, which wakes every thread that waits on the connection. -/
+private structure Room where
   /-- The messages waiting to be written, in order. -/
   outbox : List ExactJSON.Value := []
   /-- How many requests are being performed. -/
   inFlight : Nat := 0
+  /-- The messages the steps relayed to an attach or a table, or forwarded on its bridge, by the
+  connection they go on, in the order the steps gave them, which its relayer writes
+  (`relayer`). -/
+  relays : List (UInt32 × List Linger.Session.Wire.Msg) := []
+  /-- Whether writing failed. -/
+  broken : Bool := false
+
+/-- Whether there is room for another line: writing failed, after which a line is dropped, or the
+requests performed and the messages and relays waiting are fewer than `maxInFlight`. -/
+private def Room.free (r : Room) : Bool :=
+  r.broken || r.inFlight + r.outbox.length + r.relays.length < maxInFlight
+
+/-- The room once a step queued the messages `sent` to be written and the relays `relayed`, each
+after what waits. -/
+private def Room.queue (r : Room) (sent : List ExactJSON.Value)
+    (relayed : List (UInt32 × List Linger.Session.Wire.Msg)) : Room :=
+  { r with
+    outbox := r.outbox ++ sent, relays := r.relays ++ relayed }
+
+/-- The room once `n` more requests are being performed. -/
+private def Room.perform (r : Room) (n : Nat) : Room := { r with inFlight := r.inFlight + n }
+
+/-- The room once a request being performed has answered. -/
+private def Room.answered (r : Room) : Room := { r with inFlight := r.inFlight - 1 }
+
+/-- The room once the writer took the first message waiting, to write it. -/
+private def Room.written (r : Room) : Room := { r with outbox := r.outbox.drop 1 }
+
+/-- The messages of the first relay waiting for the connection `fd`. -/
+private def Room.next (r : Room) (fd : UInt32) : Option (List Linger.Session.Wire.Msg) :=
+  match r.relays.span (·.1 != fd) with
+  | (_, (_, messages) :: _) => some messages
+  | _ => none
+
+/-- The room once the relayer of the connection `fd` took the first relay waiting for it
+(`Room.next`), to write it. -/
+private def Room.relayed (r : Room) (fd : UInt32) : Room :=
+  match r.relays.span (·.1 != fd) with
+  | (before, _ :: after) => { r with relays := before ++ after }
+  | _ => r
+
+/-- The room once a write on the connection `fd` failed: what waits for it is dropped. -/
+private def Room.lost (r : Room) (fd : UInt32) : Room :=
+  { r with relays := r.relays.filter (·.1 != fd) }
+
+/-- The room once writing failed. -/
+private def Room.failed (r : Room) : Room := { r with broken := true }
+
+/-- What a connection's threads share: its state, what decides whether there is room for another
+line (`Room`), whether a sampler runs, and whether input ended. -/
+private structure Shared where
+  /-- The connection's state. -/
+  state : State := Linger.App.Serve.impl.init
+  /-- What decides whether there is room for another line, which changes only through
+  `reroom`. -/
+  room : Room := {}
   /-- Whether a sampler runs. -/
   sampling : Bool := false
   /-- Whether standard input ended. -/
   ended : Bool := false
-  /-- Whether writing failed. -/
-  broken : Bool := false
   /-- Whether `Client.replySilenceMs` passed since input ended with controls awaiting answers. -/
   silent : Bool := false
   /-- The connections the watches attach over, by the watch's id, while its follow holds it
@@ -119,10 +173,6 @@ private structure Shared where
   attached : List (Id × UInt32) := []
   /-- How many watches and attaches are followed. -/
   following : Nat := 0
-  /-- The messages the steps relayed to an attach or a table, or forwarded on its bridge, by the
-  connection they go on, in the order the steps gave them, which its relayer writes
-  (`relayer`). -/
-  relays : List (UInt32 × List Linger.Session.Wire.Msg) := []
   /-- The watches, the attaches and the tables followed, by their id, each from the step that
   opened it to the step that closed it: the number of its follow, and, for a bridge to a host,
   whether each message the step forwarded on it and the bridge has not yet written is a request
@@ -130,6 +180,14 @@ private structure Shared where
   followed : List (Id × Nat × IO.Ref (List Bool)) := []
   /-- How many watches, attaches and tables have been followed, the number of the next. -/
   follows : Nat := 0
+
+/-- Change the connection's room as `change` gives it, and wake every thread that waits on its
+condition, `wake`: the one way the room changes, so that a reader that waits for room
+(`Room.free`) hears each change that makes some, as a relayer's that took what waited, which no
+other wake need follow, its daemon sending nothing back and no request answering. -/
+private def reroom (wake : Std.Condvar) (change : Room → Room) : Std.AtomicT Shared IO Unit := do
+  modify fun s => { s with room := change s.room }
+  wake.notifyAll
 
 /-- Write one message, its line (`Serve.line`): JSON text, which holds no C0 control, DEL, C1
 control, U+2028 or U+2029 as itself (`render_no_control`), then a newline. -/
@@ -139,10 +197,9 @@ private def emit (out : ExactJSON.Value) : IO Unit := writeAll stdoutFd (Serve.l
 request waits there for its answer already: the answer wakes the watcher, after the output that came
 before it. -/
 private def askWatcher (key : Id) : Std.AtomicT Shared IO Unit := do
-  let s ← get
-  match s.watchers.lookup key with
+  match (← get).watchers.lookup key with
   | some (fd, false) =>
-    set
+    modify fun s =>
         { s with
           watchers :=
             s.watchers.map fun (entry : Id × UInt32 × Bool) =>
@@ -157,10 +214,10 @@ private def askWatcher (key : Id) : Std.AtomicT Shared IO Unit := do
 /-- Wake what follows the watch under `key` to let its connections go: its watcher, asked for its
 daemon's `info` (`askWatcher`), and the connection its attach or its table converses over, asked
 for its `info` too, after what waits for it, whose answer wakes it. -/
-private def wakeWatch (key : Id) : Std.AtomicT Shared IO Unit := do
+private def wakeWatch (wake : Std.Condvar) (key : Id) : Std.AtomicT Shared IO Unit := do
   askWatcher key
   if let some fd := (← get).attached.lookup key then
-    modify fun s => { s with relays := s.relays ++ [(fd, [.info])] }
+    reroom wake (·.queue [] [(fd, [.info])])
 
 /-- Step the connection with `ev`, queue what the step writes, wake what follows each watch the
 step closed, and give back what it performs, each with the client it performs it as. What the step
@@ -170,14 +227,14 @@ bridge before it is written (`Remote.Asks.kinds`). Each watch, attach or table t
 followed under the next number, and one it closed is followed no more, nor are the connections its
 follow registered its own (`Shared.followed`), so that nothing a follow that is ending hands the
 step, nor a relay, reaches a later watch, attach or table with the same id (`holds`). -/
-private def stepShared (ev : Event) :
+private def stepShared (wake : Std.Condvar) (ev : Event) :
     Std.AtomicT Shared IO (List (Asker × String × Api.Request × List UInt8 × String)) := do
   let shared ← get
   let (state, effects) := Linger.App.Serve.impl.step shared.state ev
   let sent : List ExactJSON.Value := effects.filterMap Effect.line?
   -- a relay goes on the connection its attach or its table registered, after what waits for it,
   -- and so does what the step forwards to a host, on its bridge
-  let relays : List (UInt32 × List Linger.Session.Wire.Msg) :=
+  let relayed : List (UInt32 × List Linger.Session.Wire.Msg) :=
     effects.filterMap fun (effect : Effect) =>
       match effect with
       | .relay key _ messages | .forward key _ messages =>
@@ -187,12 +244,11 @@ private def stepShared (ev : Event) :
     if let .forward key asker messages := effect then
       if let some (_, kinds) := shared.followed.lookup key then
         kinds.modify (· ++ messages.map fun _ => asker.isSome)
-  set
-      { shared with
-        state, outbox := shared.outbox ++ sent, relays := shared.relays ++ relays }
+  modify fun s => { s with state }
+  reroom wake (·.queue sent relayed)
   for (key, _) in shared.state.watches do
     if (Linger.App.Serve.impl.watching state key).isNone then
-      wakeWatch key
+      wakeWatch wake key
       modify fun s =>
           { s with
             followed :=
@@ -235,35 +291,35 @@ private def writer (emit : ExactJSON.Value → IO Unit) (conn : Std.Mutex Shared
       conn.atomicallyOnce wake
           (do
             let s ← get
-            return !s.outbox.isEmpty || s.state.due || s.state.watchDue.isSome || s.ended ||
-                s.broken)
+            return !s.room.outbox.isEmpty || s.state.due || s.state.watchDue.isSome || s.ended ||
+                s.room.broken)
           (do
             let s ← get
-            match s.outbox with
-            | out :: rest =>
-              set { s with outbox := rest }
+            match s.room.outbox with
+            | out :: _ =>
+              reroom wake (·.written)
               return some out
             | [] =>
               let free := if s.state.due then some .writable else s.state.watchDue.map .flush
               match free with
               | some ev =>
-                if s.ended || s.broken then
+                if s.ended || s.room.broken then
                   return none
                 else
                   let (state, effects) := Linger.App.Serve.impl.step s.state ev
-                  set { s with state }
+                  modify fun s => { s with state }
                   return effects.findSome? Effect.line?
               | none =>
                 return none)
     match next with
     | none =>
-      if ← conn.atomically (return (← get).ended || (← get).broken) then
+      if ← conn.atomically (return (← get).ended || (← get).room.broken) then
         writing := false
     | some out =>
       try
         emit out
       catch _ =>
-        conn.atomically (modify fun s => { s with broken := true })
+        conn.atomically (reroom wake (·.failed))
         writing := false
       wake.notifyAll
 
@@ -279,8 +335,8 @@ private def sampler (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condva
     let open? ←
       conn.atomically do
           let s ← get
-          if (Linger.App.Serve.impl.subscription s.state).isNone || s.ended || s.broken then
-            set { s with sampling := false }
+          if (Linger.App.Serve.impl.subscription s.state).isNone || s.ended || s.room.broken then
+            modify fun s => { s with sampling := false }
             return false
           return true
     if !open? then
@@ -289,7 +345,7 @@ private def sampler (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condva
     else
       let reply ← Api.perform env (.list (.every true none))
       if let .rows _ rows := reply.shown then
-        discard <| conn.atomically (stepShared (.sampled (Linger.App.Serve.json.records rows)))
+        discard <| conn.atomically (stepShared wake (.sampled (Linger.App.Serve.json.records rows)))
         wake.notifyAll
       next := (← monotonicMs) + sampleMs
 
@@ -341,7 +397,7 @@ private def holds (id : Id) (number : Nat) : Std.AtomicT Shared IO Bool := do
 more (`holds`), or input ended or writing failed. -/
 private def watchClosed (id : Id) (number : Nat) : Std.AtomicT Shared IO Bool := do
   let s ← get
-  return !(← holds id number) || s.ended || s.broken
+  return !(← holds id number) || s.ended || s.room.broken
 
 /-- Hand the step a watch's look, the screen the mirror renders and the lines that left it, while
 the follow numbered `number` holds the watch (`holds`), and, when the look answers the watch's
@@ -354,9 +410,9 @@ private def look (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (numbe
           match Linger.App.Serve.impl.watching (← get).state id with
           | some (.asked _) => true
           | _ => false
-        discard <| stepShared (.watched id (Linger.App.Serve.screen.render mirror) left)
+        discard <| stepShared wake (.watched id (Linger.App.Serve.screen.render mirror) left)
         if asked then
-          modify fun s => { s with inFlight := s.inFlight - 1 }
+          reroom wake (·.answered)
           opened.set true
   wake.notifyAll
 
@@ -529,11 +585,10 @@ private def followWatch (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Co
   let wasOpened ← opened.get
   conn.atomically do
       if ← holds id number then
-        discard <| stepShared (.unwatched id found (← said.get))
-      modify fun s =>
-          { s with
-            inFlight := if wasOpened then s.inFlight else s.inFlight - 1
-            following := s.following - 1 }
+        discard <| stepShared wake (.unwatched id found (← said.get))
+      unless wasOpened do
+        reroom wake (·.answered)
+      modify fun s => { s with following := s.following - 1 }
   wake.notifyAll
 
 /-- How many bytes may wait for an attach's subscriber before `serve` reads the attach's connection
@@ -555,12 +610,13 @@ private def endingIn (messages : List Linger.Session.Wire.Msg) :
   | _ => none
 
 /-- Write what the steps relay on the connection `fd` of the attach or the table `id`, and the
-`info` requests that wake it, in the order they were queued (`Shared.relays`), one message after
-another, until the connection is let go and nothing waits for it. A write that fails, its daemon
-having closed the connection as the keys came, loses them: what waits for the connection is
-dropped, and the attach or the table, while the connection is still its own, parts, so that every
-control its link awaits is answered that its daemon did not confirm it (`Link.settle`) and a later
-one is refused. -/
+`info` requests that wake it, in the order they were queued (`Room.relays`), one message after
+another, until the connection is let go and nothing waits for it. What it takes leaves room, which
+wakes a reader that waits for some (`reroom`), so that it reads on though the daemon sends nothing
+back. A write that fails, its daemon having closed the connection as the keys came, loses them:
+what waits for the connection is dropped, and the attach or the table, while the connection is
+still its own, parts, so that every control its link awaits is answered that its daemon did not
+confirm it (`Link.settle`) and a later one is refused. -/
 private def relayer (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (fd : UInt32) :
     IO Unit := do
   repeat
@@ -568,24 +624,20 @@ private def relayer (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (fd
       conn.atomicallyOnce wake
           (do
             let s ← get
-            return s.relays.any (·.1 == fd) || !s.attached.contains (id, fd))
+            return s.room.relays.any (·.1 == fd) || !s.attached.contains (id, fd))
           (do
-            let s ← get
-            match s.relays.span (·.1 != fd) with
-            | (before, (_, messages) :: after) =>
-              set { s with relays := before ++ after }
-              return some messages
-            | _ =>
-              return none)
+            let some messages := (← get).room.next fd | return none
+            reroom wake (·.relayed fd)
+            return some messages)
     let some messages := next | break
     try
       for message in messages do
         Linger.Session.Shell.Client.sendMsg fd message
     catch _ =>
       conn.atomically do
-          modify fun s => { s with relays := s.relays.filter (·.1 != fd) }
+          reroom wake (·.lost fd)
           if (← get).attached.contains (id, fd) then
-            discard <| stepShared (.parted id none)
+            discard <| stepShared wake (.parted id none)
       wake.notifyAll
 
 /-- Converse with a session's daemon over `fd`, as the attach or the table `id`: attach in `mode`
@@ -613,10 +665,8 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
     conn.atomically do
         let held ← holds id number
         if held then
-          modify fun s =>
-              { s with
-                attached := s.attached.filter (·.1 != id) ++ [(id, fd)]
-                relays := s.relays ++ [(fd, [.attach mode 0 0])] }
+          modify fun s => { s with attached := s.attached.filter (·.1 != id) ++ [(id, fd)] }
+          reroom wake (·.queue [] [(fd, [.attach mode 0 0])])
         return held
   unless held do
     close fd
@@ -650,9 +700,9 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
               match Linger.App.Serve.impl.watching (← get).state id with
               | some (.attaching ..) => true
               | _ => false
-            discard <| stepShared (.read id bytes.toList)
+            discard <| stepShared wake (.read id bytes.toList)
             if asked then
-              modify fun s => { s with inFlight := s.inFlight - 1 }
+              reroom wake (·.answered)
               opened.set true
       wake.notifyAll
       let (next, messages) := Linger.Session.wire.feed dec bytes.toList
@@ -667,7 +717,7 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
     -- relayed on it, and the connection is let go once its relayer wrote what waits for it
     conn.atomically do
         if ← holds id number then
-          discard <| stepShared (.parted id none)
+          discard <| stepShared wake (.parted id none)
         modify fun s => { s with attached := s.attached.filter (· != (id, fd)) }
     wake.notifyAll
     discard <| IO.wait relaying
@@ -703,10 +753,10 @@ private def showOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (num
           match Linger.App.Serve.impl.watching (← get).state id with
           | some (.attaching ..) => true
           | _ => false
-        discard <| stepShared (.read id shown)
-        discard <| stepShared (.parted id none)
+        discard <| stepShared wake (.read id shown)
+        discard <| stepShared wake (.parted id none)
         if asked then
-          modify fun s => { s with inFlight := s.inFlight - 1 }
+          reroom wake (·.answered)
           opened.set true
   wake.notifyAll
   if hold then
@@ -730,7 +780,7 @@ private def followWith (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Con
       replied := fun answer => do
         conn.atomically do
             if ← holds id number then
-              discard <| stepShared (.replied id answer)
+              discard <| stepShared wake (.replied id answer)
         wake.notifyAll }
   let said ← IO.mkRef ({} : Log String)
   let opened ← IO.mkRef false
@@ -746,11 +796,10 @@ private def followWith (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Con
   let wasOpened ← opened.get
   conn.atomically do
       if ← holds id number then
-        discard <| stepShared (.unwatched id found (← said.get))
-      modify fun s =>
-          { s with
-            inFlight := if wasOpened then s.inFlight else s.inFlight - 1
-            following := s.following - 1 }
+        discard <| stepShared wake (.unwatched id found (← said.get))
+      unless wasOpened do
+        reroom wake (·.answered)
+      modify fun s => { s with following := s.following - 1 }
   wake.notifyAll
 
 /-- Follow an attach, `session/attach`, of the session its request names, as `attach` attaches to
@@ -773,9 +822,9 @@ private def tableLook (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (
           match Linger.App.Serve.impl.watching (← get).state id with
           | some (.tabling ..) => true
           | _ => false
-        discard <| stepShared (.tabled id grid)
+        discard <| stepShared wake (.tabled id grid)
         if asked then
-          modify fun s => { s with inFlight := s.inFlight - 1 }
+          reroom wake (·.answered)
           opened.set true
   wake.notifyAll
 
@@ -791,13 +840,13 @@ private def tablePart (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (
           match Linger.App.Serve.impl.watching (← get).state id with
           | some (.tabling ..) => true
           | _ => false
-        discard <| stepShared (.parted id last)
+        discard <| stepShared wake (.parted id last)
         let answered :=
           match Linger.App.Serve.impl.watching (← get).state id with
           | some (.table ..) => true
           | _ => false
         if asked && answered then
-          modify fun s => { s with inFlight := s.inFlight - 1 }
+          reroom wake (·.answered)
           opened.set true
   wake.notifyAll
 
@@ -920,14 +969,14 @@ private def answer (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar
   let members := shows reply.shown reply.found (← said.get)
   let start ←
     conn.atomically do
-        modify fun s => { s with inFlight := s.inFlight - 1 }
-        discard <| stepShared (.answered asker reply.found members)
+        reroom wake (·.answered)
+        discard <| stepShared wake (.answered asker reply.found members)
         if let .stream id := asker then
           if let .rows _ rows := reply.shown then
-            discard <| stepShared (.opened id (Linger.App.Serve.json.records rows))
+            discard <| stepShared wake (.opened id (Linger.App.Serve.json.records rows))
           let s ← get
           if !s.sampling && Linger.App.Serve.impl.subscription s.state == some id then
-            set { s with sampling := true }
+            modify fun s => { s with sampling := true }
             return true
         return false
   wake.notifyAll
@@ -967,20 +1016,17 @@ private def Machine.hear (env : Api.Env) (m : Machine)
   -- room for what the line asks: the requests performed, and the messages and relays waiting,
   -- below their cap
   let performs ←
-    m.conn.atomicallyOnce m.wake
+    m.conn.atomicallyOnce m.wake (return (← get).room.free)
         (do
-          let s ← get
-          return s.broken || s.inFlight + s.outbox.length + s.relays.length < maxInFlight)
-        (do
-          if (← get).broken then
+          if (← get).room.broken then
             return []
           -- an attach whose daemon hung up on its connection, as one does on a client that does
           -- not read, takes no more controls: it parts before the line is stepped
           for (key, fd) in (← get).attached do
             if ← hungUp fd then
-              discard <| stepShared (.parted key none)
-          let performs ← stepShared (.received read)
-          modify fun s => { s with inFlight := s.inFlight + performs.length }
+              discard <| stepShared m.wake (.parted key none)
+          let performs ← stepShared m.wake (.received read)
+          reroom m.wake (·.perform performs.length)
           -- a watch, an attach or a table the line opened is followed under the number the step
           -- gave its follow
           let followed := (← get).followed
@@ -995,7 +1041,7 @@ private def Machine.hear (env : Api.Env) (m : Machine)
         IO.asTask (answer env m.conn m.wake asker method request bytes client follow) .dedicated
 
 /-- Whether the machine's writing failed. -/
-private def Machine.broken (m : Machine) : IO Bool := m.conn.atomically (return (← get).broken)
+private def Machine.broken (m : Machine) : IO Bool := m.conn.atomically (return (← get).room.broken)
 
 /-- Whether an attach or a table awaits its daemon's confirmation of a control, or its host's
 answer to one (`Link.settle`). -/
@@ -1021,19 +1067,19 @@ private def Machine.finish (m : Machine) : IO Api.Found := do
   m.conn.atomicallyOnce m.wake
       (do
         let s ← get
-        return s.inFlight == 0 && (!awaits s.state || s.silent) || s.broken)
+        return s.room.inFlight == 0 && (!awaits s.state || s.silent) || s.room.broken)
       (do
         for (key, w) in (← get).state.watches do
           if w.link?.any (!·.settle.isEmpty) then
-            discard <| stepShared (.parted key none)
+            discard <| stepShared m.wake (.parted key none)
         modify fun s => { s with ended := true }
         let s ← get
         for key in (s.watchers.map (·.1) ++ s.attached.map (·.1)).eraseDups do
-          wakeWatch key)
+          wakeWatch m.wake key)
   m.wake.notifyAll
   discard <| IO.wait m.writing
   m.conn.atomicallyOnce m.wake (return !(← get).sampling && (← get).following == 0) (pure ())
-  return if (← m.conn.atomically get).broken then .refused else .done
+  return if (← m.conn.atomically get).room.broken then .refused else .done
 
 /-- Read standard input a line at a time, handing each line, as read, to `hear`, until it ends,
 `true`, or `stop` says to, once `woken`, when given, or standard input can be read. -/
