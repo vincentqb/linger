@@ -149,8 +149,9 @@ private def startProbe (e : Env) (name : String) : IO Bool := do
         return has (← e.out #["capture", name]) "TITLE-READY"
   return code == 0 && ready
 
-/-- The CPU milliseconds of process `pid` while `window` runs, its own and its reaped children's,
-from `/proc`; `none` where there is none. -/
+/-- The CPU milliseconds of process `pid` from `/proc`: its own while `window` runs, and its reaped
+children's since it started, which a window that load lets hold fewer samples cannot shrink;
+`none` where there is no `/proc`. -/
 def cpuDuring (pid : UInt32) (window : IO Unit) : IO (Option (Nat × Nat)) := do
   let start ← processCpuMs pid
   window
@@ -209,7 +210,9 @@ private def splitCase (e : Env) (c : Client) (seen : IO.Ref Receiver)
   let incomplete ← seen.get
   let changed ← attention e unread
   -- Allow a stale in-flight sample to complete, then a fresh sample after the
-  -- one-second interval, including the response budget and client polling.
+  -- one-second interval, including the response budget and client polling. A time claim, kept:
+  -- the real client shows no event when it samples, so a host that delays the fresh sample past
+  -- the window can only make the check miss a title written early, never fail a client that waits.
   receive c seen 2500
   let held ← seen.get
   let waited :=
@@ -289,9 +292,8 @@ private def sampleCase (base : Env) : IO Unit := do
       let cleared ← awaitOutput c seen (titleIs "")
       let released ←
         await s!"{name} to count 0 clients" (return (← e.info name "clients") == some "0")
-      -- negative window: a client that did not wait for its held sample would have exited by
-      -- now; load can only make the window miss it
-      let joining := (← c.reap 300) == -1
+      -- a client that did not wait for its held sample returns from attach while the sample still
+      -- runs, which the probe's status says (`attachProbe`), however late it returns
       IO.FS.writeFile s!"{e.dir}/release-valid" ""
       let code ← c.awaitExit
       let handedBack := hasBytes (since (← seen.get) detachStart) Terminal.Render.leaveAnsi
@@ -303,7 +305,7 @@ private def sampleCase (base : Env) : IO Unit := do
             return before.isSome && after.getD 0 > before.getD 0 &&
                 has (← e.out #["capture", name]) "TITLE-PONG"
       expect
-          (outstanding && cleared && released && joining && code == 0 && handedBack &&
+          (outstanding && cleared && released && code == 0 && handedBack &&
             (← count "sample-finished") == held &&
             sendCode == 0 &&
             survived)

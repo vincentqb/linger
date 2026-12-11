@@ -62,21 +62,21 @@ def present (e : Env) : IO Unit :=
     -- without `/proc` no row shows a program or its directory (`Os.Lack.words`): those checks
     -- say SKIP, and the porcelain then carries neither
     let measured := !(← Os.Shell.lacks).contains .words
-    let _ ← e.typeIn "sleeper" #["cd", shellQuote dir, "&&", "sleep", "100"]
+    let _ ← e.typeIn "sleeper" #["cd", shellQuote dir, "&&", "sleep", "600"]
     let busy ←
       if measured then
-        await "the row of sleeper to show sleep 100 and its directory" do
+        await "the row of sleeper to show sleep 600 and its directory" do
             let row ← rowOf e "sleeper"
-            return has row "sleep 100" && has row dir
+            return has row "sleep 600" && has row dir
       else
         pure false
     let sleeper ← rowOf e "sleeper"
     expectMeasured measured (sleeper != "" && (!measured || busy))
-        s!"a session running sleep 100 shows sleep 100 and its directory: {sleeper}"
+        s!"a session running sleep 600 shows sleep 600 and its directory: {sleeper}"
     let fg ← e.field "sleeper" "fg"
     let fgdir ← e.field "sleeper" "fgdir"
     expectMeasured measured
-        (if measured then fgdir == some dir && fg == some "sleep 100"
+        (if measured then fgdir == some dir && fg == some "sleep 600"
         else fg.isNone && fgdir.isNone)
         "porcelain carries the foreground program and its directory"
     let client ← e.spawn #["attach", "prompt"]
@@ -102,7 +102,7 @@ names no word of what it runs. -/
 def echoes (e : Env) : IO Unit :=
   IO.FS.withTempDir fun scratch => do
     let script := scratch / "quiet.sh"
-    IO.FS.writeFile script "read -r line\nstty -echo\nexec sleep 100\n"
+    IO.FS.writeFile script "read -r line\nstty -echo\nexec sleep 600\n"
     let _ ← e.cli #["start", "hushed", "sh", script.toString]
     let on ←
       await "the record of hushed to say its terminal echoes"
@@ -112,10 +112,16 @@ def echoes (e : Env) : IO Unit :=
       await "the record of hushed to say its terminal does not echo"
           (return (← e.info "hushed" "echo") == some "false")
     expect (on && off) "the porcelain says whether the program's terminal echoes, as it set it"
-    let row ← rowOf e "hushed"
     -- without `/proc` the row shows no program (`Os.Lack.words`), and still not the echo
     let measured := !(← Os.Shell.lacks).contains .words
-    expect (row != "" && (!measured || has row "sleep 100") && !has row "echo" && !has row "false")
+    -- the script turns echo off before it runs `sleep 600`, so the row may show the shell first
+    let row ← IO.mkRef ""
+    let running ←
+      await "the row of hushed to show sleep 600" do
+          row.set (← rowOf e "hushed")
+          return (← row.get) != "" && (!measured || has (← row.get) "sleep 600")
+    let row ← row.get
+    expect (running && !has row "echo" && !has row "false")
         s!"no human row shows whether a terminal echoes: {row}"
     e.killAll #["hushed"]
 
@@ -138,21 +144,25 @@ def aligned (e : Env) : IO Unit :=
       let _ ←
         e.typeIn name
             #["printf", s!"'\\033]2;{caption}\\007'", "&&", "cd", shellQuote dir, "&&", "sleep",
-              "100"]
+              "600"]
     -- without `/proc` no row shows a program (`Os.Lack.words`): the captions still align, and the
     -- check says SKIP
     let measured := !(← Os.Shell.lacks).contains .words
+    -- alignment is a property of one listing, whose columns are as wide as its widest row's, and a
+    -- daemon that answers one listing late narrows its row there: both rows come from one listing
+    -- in which both daemons answered (`Env.rows`)
+    let listed ← IO.mkRef ([] : List String)
+    let row := fun (name : String) => do
+      return ((← listed.get).find? fun r => rowName r == name).getD ""
+    let (shortText, longText) := if measured then ("sleep 600", "sleep 600") else ("漢字", "abcdefgh")
     let ready ←
-      if measured then
-        await "the rows of a and longer-name to show sleep 100" do
-            return has (← rowOf e "a") "sleep 100" && has (← rowOf e "longer-name") "sleep 100"
-      else
-        await "the rows of a and longer-name to show their captions" do
-            return has (← rowOf e "a") "漢字" && has (← rowOf e "longer-name") "abcdefgh"
-    let short ← rowOf e "a"
-    let long ← rowOf e "longer-name"
+      await s!"the rows of a and longer-name, in one listing, to show {shortText} and {longText}" do
+          listed.set (← e.rows ["a", "longer-name"])
+          return has (← row "a") shortText && has (← row "longer-name") longText
+    let short ← row "a"
+    let long ← row "longer-name"
     let programs :=
-      (columnOf short "sleep 100").isSome && columnOf short "sleep 100" == columnOf long "sleep 100"
+      (columnOf short "sleep 600").isSome && columnOf short "sleep 600" == columnOf long "sleep 600"
     expectMeasured measured
         (ready && (!measured || programs) && columnOf short "漢字" == columnOf long "abcdefgh")
         s!"each field starts at one display column in every row: {short} / {long}"
@@ -169,18 +179,18 @@ def columns (e : Env) : IO Unit := do
   let icon := fun (st : Linger.Display.Status.State) => Linger.Display.Status.icon st
   let head := fun (a : Linger.Display.Status.Attention) (st : Linger.Display.Status.State) name =>
     s!"{mark a} {icon st} {name}"
-  let _ ← e.cli #["start", "a-alt", "sh", "-c", "printf '\\033[?1049h'; exec sleep 100"]
-  let _ ← e.cli #["start", "b-printed", "sh", "-c", "seq 100; exec sleep 100"]
-  let _ ← e.cli #["start", "c-rang", "sh", "-c", "printf '\\033]9;4;3;\\007\\a'; exec sleep 100"]
+  let _ ← e.cli #["start", "a-alt", "sh", "-c", "printf '\\033[?1049h'; exec sleep 600"]
+  let _ ← e.cli #["start", "b-printed", "sh", "-c", "seq 100; exec sleep 600"]
+  let _ ← e.cli #["start", "c-rang", "sh", "-c", "printf '\\033]9;4;3;\\007\\a'; exec sleep 600"]
   let _ ← e.cli #["start", "d-ended", "sh", "-c", "seq 100; exit 3"]
   -- without `/proc` no record names a program (`Os.Lack.words`), so a-alt has settled once its
-  -- record says that it is on the alternate screen, which it enters before it runs `sleep 100`
+  -- record says that it is on the alternate screen, which it enters before it runs `sleep 600`
   let measured := !(← Os.Shell.lacks).contains .words
   let settled ←
-    await "c-rang to ask, b-printed to read unread, a-alt to run sleep 100 and d-ended to end" do
+    await "c-rang to ask, b-printed to read unread, a-alt to run sleep 600 and d-ended to end" do
         let quiet ←
           if measured then
-            pure ((← e.field "a-alt" "fg") == some "sleep 100")
+            pure ((← e.field "a-alt" "fg") == some "sleep 600")
           else
             pure ((← e.field "a-alt" "alt") == some (toString true))
         return (← e.status "c-rang") == ⟨.asked, .working⟩ &&

@@ -1,6 +1,7 @@
 module
 
 public import Verify.Harness
+import Linger.Session.CoreCode.Record
 
 public section
 
@@ -260,15 +261,20 @@ def checkInputUnowned (e : Env) : IO Unit := do
       fields.lookup "attention" != some asksName
   expect (ready && synced && untouched) s!"a client's input sets nothing the program owns: {fields}"
   let _ ← e.cli #["send", "typed", "emit\n"]
-  let titled ←
-    await "typed to be titled owned-title" (return (← e.info "typed" "title") == some "owned-title")
-  let fields := ((← e.reading "typed" #["ls", "--porcelain", "--", "typed"]).record).getD []
-  expect
-      (titled && fields.lookup "notice" == some "owned-notice" &&
-        fields.lookup "lastcmd" == some "owned-cmd" &&
-        fields.lookup "lastexit" == some "3" &&
-        fields.lookup "attention" == some asksName)
-      s!"the program's own output sets each of them: {fields}"
+  -- the program writes the sequences at once, and its daemon may read them in parts, answering
+  -- between them: the check waits for the record to show each one
+  let owned := fun (fields : List (String × String)) =>
+    fields.lookup "title" == some "owned-title" && fields.lookup "notice" == some "owned-notice" &&
+      fields.lookup "lastcmd" == some "owned-cmd" &&
+      fields.lookup "lastexit" == some "3" &&
+      fields.lookup "attention" == some asksName
+  let shown ← IO.mkRef ([] : List (String × String))
+  let set ←
+    await "the record of typed to show each sequence its program wrote" do
+        let fields := ((← e.reading "typed" #["ls", "--porcelain", "--", "typed"]).record).getD []
+        shown.set fields
+        return owned fields
+  expect set s!"the program's own output sets each of them: {← shown.get}"
   e.killAll #["typed"]
 
 /-- A program asks for you when it rings the bell or posts a desktop notification, OSC 9 or
@@ -417,7 +423,9 @@ def checkEndings (e : Env) : IO Unit := do
 def statusSamples : Nat := 10
 
 /-- Session `name`'s status, read back to back at least `statusSamples` times and over at least
-`spanMs`, so the reads cover that much of its program's time. -/
+`spanMs`, so the reads cover that much of its program's time. A check that a status holds is a
+claim about time, kept as one: load makes each read slower and the span longer, never shorter, so
+it can only widen the window in which a flip would show. -/
 private def sampleStatus (e : Env) (name : String) (spanMs : Nat) : IO (List Status) := do
   let start ← Os.Shell.monotonicMs
   let mut read := []
@@ -499,9 +507,19 @@ def checkStates (e : Env) : IO Unit := do
           #["echo", "cleared-$((3+3))", "&&", "sleep", "600"])
   let failed ← printed e "states" "failed-2"
   let errored ← sampleStatus e "states" 2500
+  -- a summary reads a session from what its end record says the daemon saw, and asks the daemon
+  -- only while the record does not say it, within a reply window a loaded host can make it miss,
+  -- which counts nothing: the summary is read once the record says the program declared an error
+  let recorded ←
+    await "the end record of states to say that its program declared an error" do
+        match ← (IO.FS.readBinFile s!"{e.dir}/states.end").toBaseIO with
+        | .ok bytes =>
+          return (Linger.Session.Record.published bytes.toList).any (·.progress == some .error)
+        | .error _ =>
+          return false
   let (_, summary, _) ← e.cli #["ls", "--summary"]
   IO.FS.writeFile failedRead ""
-  let counted := !has summary (String.singleton (icon .errored))
+  let counted := recorded && !has summary (String.singleton (icon .errored))
   expect (failed && errored.all (·.state == .errored) && counted)
       s!"a program that declared an error reads running-error, a state, which the summary does \
         not count beside its unread lines: {names errored}"
