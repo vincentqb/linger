@@ -3672,6 +3672,45 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
     (∀ now deadlines, Q.pollTimeout now deadlines = Session.Poll.timeoutOf now deadlines) ∧
     ∀ contents, (I.captureBytes contents).length ≤ 2 * I.captureLimit
 
+/-! ## What linger waits for -/
+
+/-- **No verdict linger gives rests on a wait shorter than the hang bound** (`patient`), given the
+session's process (`P`), which tells how long a starting daemon waits for its name's locks, a
+daemon for each probe of the binary an upgrade names and a command for a daemon's reply, the names
+directory (`N`), which tells how long a rename waits for the names lock another rename holds,
+linger's client (`K`), which tells how long `ls --summary` waits for the daemons it asks, `start`
+for its daemon's report and for the socket of a daemon it spawned, and `upgrade` for its daemon's
+answer, linger's import (`I`), which tells how long `ls --resurrect` waits for each live daemon
+and how long each command an import runs may take, and listings (`L`), which tell what an
+attached client's sample counts: each of those waits is at least the hang bound, `Os.hangMs`, past
+which a silent peer is taken as hung, since a loaded host slows an answer and never changes it;
+and a sample, whose window is shorter, is a provisional view: a live row whose daemon gave no
+answer within it, whose status is unknown, counts what the sample before counted for its name, so
+that a late daemon changes no count and is told no second time. -/
+@[expose, reducible]
+def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : Client.Policy V)
+    (I : Import.Importer V) (L : Display.Listings) : Prop :=
+  Os.hangMs ≤ P.claimWaitMs ∧
+    Os.hangMs ≤ P.probeMs ∧
+    Os.hangMs ≤ P.replyMs ∧
+    Os.hangMs ≤ N.lockWaitMs ∧
+    Os.hangMs ≤ K.summaryMs ∧
+    Os.hangMs ≤ K.startWaitMs ∧
+    Os.hangMs ≤ K.socketWaitCapMs ∧
+    Os.hangMs ≤ K.upgradeWaitMs ∧
+    Os.hangMs ≤ I.exportMs ∧
+    Os.hangMs ≤ I.commandMs ∧
+    ∀ (status : List (String × String) → Display.Status.Status)
+      (previous : Option (List (String × Display.Status.Attention)))
+      (rows : List (List (String × String))),
+      L.held status previous rows =
+        rows.map fun row =>
+          ((row.lookup "name").getD "",
+            if row.lookup "state" = some "live" ∧ (status row).state = .unknown then
+              (previous.bind fun before => before.lookup ((row.lookup "name").getD "")).getD
+                (status row).attention
+            else (status row).attention)
+
 /-! ## What a status declares -/
 
 /-- **A status is what its legend declares** (`status_declared`), given statuses

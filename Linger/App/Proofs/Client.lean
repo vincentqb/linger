@@ -4,6 +4,7 @@ import all Linger.App.CoreCode.Client
 import Linger.App.CoreCode.Capture
 import Linger.App.CoreCode.Handover
 import Linger.App.CoreCode.Kill
+import Linger.App.CoreCode.Patience
 import Linger.App.CoreCode.Recovery
 import Linger.App.CoreCode.Send
 import Linger.App.CoreCode.Wait
@@ -55,5 +56,21 @@ theorem client_handover : client.handover = Handover.plan := rfl
 /-- linger's `send` answers of what it heard what `Send.decide` does. -/
 @[simp]
 theorem client_send : client.send = Send.decide := rfl
+
+/-- linger's `ls --summary` waits for its daemons `Patience.summaryMs`. -/
+@[simp]
+theorem client_summaryMs : client.summaryMs = Patience.summaryMs := rfl
+
+/-- linger's `start` waits for its daemon's report `Patience.startWaitMs`. -/
+@[simp]
+theorem client_startWaitMs : client.startWaitMs = Patience.startWaitMs := rfl
+
+/-- linger's commands wait for a spawned daemon's socket at most `Patience.socketWaitCapMs`. -/
+@[simp]
+theorem client_socketWaitCapMs : client.socketWaitCapMs = Patience.socketWaitCapMs := rfl
+
+/-- linger's `upgrade` waits for its daemon's answer `Patience.upgradeWaitMs`. -/
+@[simp]
+theorem client_upgradeWaitMs : client.upgradeWaitMs = Patience.upgradeWaitMs := rfl
 
 end Linger.App

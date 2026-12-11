@@ -277,6 +277,52 @@ def hasEnded (pid : UInt32) : IO Bool := do
   let state := out.stdout.trimAscii.toString
   return state.isEmpty || state.startsWith "Z"
 
+/-- How long a check holds what a patient wait waits on (`whileHeld`): longer than the two seconds
+a listing gave a live daemon, the longest deadline such a wait gave up after before it waited for
+the hang bound, and well within that bound, ten seconds. -/
+def stopMs : Nat := 3000
+
+/-- What an action did while a check held what it waits on (`whileHeld`). -/
+structure Hold (α : Type) where
+  /-- What the action gave. -/
+  result : α
+  /-- Whether the hold was taken. -/
+  taken : Bool
+  /-- Whether the action had not ended when the hold did, so that it waited across the hold. -/
+  outlasted : Bool
+  /-- Whether the hold was let go, so that the check reached its release. -/
+  released : Bool
+
+/-- Take a hold with `hold`, run `action` on a task of its own, let the hold last `ms`, then let it
+go with `release`, in a `finally`, whatever the hold did, and wait for the action. A check of a
+wait that load may lengthen holds what the action waits on for longer than a deadline that gives
+up too soon, and well within the hang bound: an action that waits through the hold, then gives
+its verdict, is patient, and one that gives up meanwhile is not. Load can only shorten what the
+action waits through, never make a patient one give up. -/
+def whileHeld {α : Type} (hold release : IO Bool) (ms : Nat) (action : IO α) : IO (Hold α) := do
+  let released ← IO.mkRef false
+  let (taken, task, outlasted) ←
+    try
+      let taken ← hold
+      let task ← IO.asTask action Task.Priority.dedicated
+      IO.sleep ms.toUInt32
+      pure (taken, task, !(← IO.hasFinished task))
+    finally
+      released.set (← release)
+  return { result := ← IO.ofExcept (← IO.wait task), taken, outlasted, released := ← released.get }
+
+/-- `whileHeld` with the process `pid` stopped: SIGSTOP, held once `ps` reports it stopped, and
+SIGCONT, let go once `ps` reports it running again, each sent by name (`signalByName`). -/
+def whileStopped {α : Type} (pid : UInt32) (ms : Nat) (action : IO α) : IO (Hold α) :=
+  whileHeld
+    (do
+      signalByName pid "STOP"
+      await s!"process {pid} to stop" (stopped pid))
+    (do
+      signalByName pid "CONT"
+      await s!"process {pid} to run again" (return !(← stopped pid)))
+    ms action
+
 /-- Whether a look at `p` that ended before `deadline`, on the monotonic clock, saw it hold: the
 window of an assertion that something did not happen by a time. Each look's time is taken after
 it, so a look a loaded host delayed past the deadline counts for nothing, and load can only miss

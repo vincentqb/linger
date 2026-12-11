@@ -191,6 +191,6 @@ def run (strict : Bool) : IO UInt32 :=
         s!"a summary among {stalled} stalled peers ends in one shared reply window, \
           {if counted then "counting" else "not counting"} the responsive peer behind them"
         (summary.code == some 0 && (counted || !strict)) (some summary.ms)
-        (stalled * Linger.Display.Suites.Status.summaryWindowMs / 2)
+        (Linger.Display.Suites.Status.summaryWindowMs * 3 / 2)
 
 end Linger.Session.Suites.Perf

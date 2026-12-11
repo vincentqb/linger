@@ -39,6 +39,17 @@ add-zsh-hook preexec _linger_preexec
 
 A command's ending is no session status: `✓` and `✗` stay for the session's own program.
 
+## Attention
+
+`linger ls --summary` prints how many sessions ask for you, as `2⚑`, and how many have output you
+have not seen, as `1∙`, the way a prompt shows them ([recipes](recipes/README.md)); a client
+attached to a session shows the same counts in its title, once a second. A session's
+daemon writes what it saw to its end record, which the count reads. The daemon of a session whose
+record does not say is asked, and `ls --summary` waits up to 10 s for it, all such daemons
+together, since it has no unknown count to show: a stopped or hung daemon makes it take that
+long. A title gives them a second, and counts a session whose daemon has not answered as it last
+did.
+
 ## Waiting
 
 `linger wait NAME...` waits for each session's program to end and exits with its status, as a
@@ -312,7 +323,9 @@ yes within ten seconds it removes what it wrote, keeps running and says why. The
 process group of its own, and its answer is complete only once it has ended and nothing it left in
 that group still holds its output open; one that has not answered within the ten seconds is killed
 with its group. A linger that predates the question never answers yes, so no session moves onto
-one.
+one. `upgrade` gives a daemon 10 s to say what it is and a minute to answer the upgrade, so a
+daemon a loaded host slows still moves; one that answers neither in time, as a stopped one, keeps
+running, and `upgrade` says why.
 
 ## Names
 
@@ -322,7 +335,8 @@ the session was created. A new session's ID is its name; a name whose ID a renam
 holds gets a fresh one. `rename` refuses a name a live or saved session has, an ended one `ls`
 still lists included, and a session an older linger started until `linger upgrade` moves it onto
 this one. A name whose session's ending was seen it takes as a start does, and the final screen
-that session left goes.
+that session left goes. `rename` waits up to 10 s for the session's daemon to say what it is, and
+for another rename to let the names go, and refuses, changing nothing, when either takes longer.
 
 ## tmux-resurrect saves
 
@@ -334,7 +348,8 @@ under the pane's name; `linger ls --porcelain` gives those rows the field `sourc
 its saved screen, and never runs its saved command; a name that is already a session's stays
 that session's. `linger kill NAME` hides the pane for good, recording the ending a kill leaves.
 `linger ls --resurrect` writes your sessions' names and directories as a save, to standard output
-only.
+only. It waits up to 10 s for the daemons of your live sessions to answer, all of them together,
+and refuses, writing nothing, when one has not answered by then.
 
 ## Remote hosts
 

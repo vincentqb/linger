@@ -3,6 +3,7 @@ module
 public import Verify.Harness
 import Linger.Session.CoreCode.Build
 import Linger.Session.CoreCode.Handoff
+import Linger.Session.CoreCode.Process
 import Linger.Session.CoreCode.Wire
 import Linger.Session.WorldCode.Daemon
 
@@ -298,6 +299,26 @@ private def hearUntil (fd : UInt32) (h : Heard) (dones deadline : Nat) : IO Hear
             pure ()
   return h
 
+/-- An upgrade of a session whose daemon is stopped for longer than a listing's provisional
+window, and well within the hang bound, carries the session over once its daemon answers again:
+`upgrade` waits for a silent daemon up to the hang bound (`patient`), and refuses only one that
+does not answer by then. The upgrade's target is `next`, a second copy of the built binary. -/
+def stoppedUpgrade (e : Env) (next : String) : IO Unit := do
+  let name := "slow-up"
+  try
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
+    let some pid ← e.daemonPid name | expect false s!"no daemon answered for {name}"
+    let held ← whileStopped pid stopMs (runAs e next #["upgrade", name])
+    let (rc, out, err) := held.result.getD (999, "", "")
+    expect
+        (startRc == 0 && held.taken && held.released && held.outlasted && rc == 0 &&
+          has out s!"upgraded {name}")
+        s!"an upgrade waits for a session whose daemon is stopped for a while, and carries it \
+          over once its daemon answers ({held.taken} {held.released} {held.outlasted} {rc}: \
+          {out.trimAscii} {err.trimAscii})"
+  finally
+    e.killAll #[name]
+
 /-- The upgrade suite. -/
 def run : IO UInt32 :=
   Env.suite "upgrade" fun e => do
@@ -447,7 +468,7 @@ def run : IO UInt32 :=
           "*' __upgraded '*) for a; do pid=$a; done; kill -9 \"$pid\" ;;\n" ++
           s!"*) exec '{next}' \"$@\" ;;\nesac\n")
     discard <| IO.Process.output { cmd := "chmod", args := #["+x", holds] }
-    let probeMs := Linger.Session.Shell.Daemon.probeMs
+    let probeMs := Linger.Session.process.probeMs
     let askedAt ← monotonicMs
     let held ← askUpgrade socket holds (probeMs + hangMs)
     let tookMs := (← monotonicMs) - askedAt
@@ -758,5 +779,6 @@ def run : IO UInt32 :=
     expect ((← e.info "r" "build") == some "0" && (← imageOf (rDaemon.getD 0)) == some olderImage)
         "the daemon that refused the hand-over serves on as it was"
     e.killAll #["a", "w", "r"]
+    stoppedUpgrade e next
 
 end Linger.Session.Suites.Upgrade

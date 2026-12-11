@@ -3105,8 +3105,17 @@ structure Directory where
   enters : Bool → Bool → Bool
   /-- What a process that held a name's locks leaves of the lock files as it lets them go. -/
   release : Records → String → Records
+  /-- How long, in milliseconds, a rename waits for the names lock another rename holds before
+  it refuses. -/
+  lockWaitMs : Nat
 
 namespace Directory
+
+/-- A wrong directory: `N`, but a rename refuses once it has waited a second for the names lock
+another rename holds, as long as a loaded host makes that rename take. The headline that no
+verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def locksBriefly (N : Directory) : Directory := { N with lockWaitMs := 1000 }
 
 /-- A wrong directory: `N`, but a name leads to the ID that is the name even when a rename gave
 that ID's session another name (`Names.resolveStale`). The headline that names lead to sessions
@@ -3234,8 +3243,35 @@ structure Process where
   proceeds : Option (List Nat) → Option Bool → Bool
   /-- What the daemon of the session of an ID listens on or is bound to in a directory. -/
   listens : String → String → List Os.Listen.Endpoint
+  /-- How long, in milliseconds, a starting daemon waits for its name's locks, which another
+  process holds, as an offline reader does while it loads a checkpoint, before it gives up its
+  start. -/
+  claimWaitMs : Nat
+  /-- How long, in milliseconds, a daemon waits for each probe of the binary an upgrade names to
+  answer, before it refuses the upgrade, and then for one it killed to end. -/
+  probeMs : Nat
+  /-- How long, in milliseconds, a command waits in silence for a daemon's reply, its `info`
+  answer or a request's, before it takes the daemon as hung. -/
+  replyMs : Nat
 
 namespace Process
+
+/-- A wrong process: a starting daemon gives up its start once it has waited a second for its
+name's locks, which an offline reader holds as long as a loaded host makes it take. The headline
+that no verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def claimsBriefly (P : Process) : Process := { P with claimWaitMs := 1000 }
+
+/-- A wrong process: a daemon refuses an upgrade whose target's probe has not answered within a
+second. The headline that no verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def probesBriefly (P : Process) : Process := { P with probeMs := 1000 }
+
+/-- A wrong process: a command takes a daemon that has not replied within two seconds as hung, as
+`upgrade` and `rename` did of its `info` answer. The headline that no verdict rests on a wait
+shorter than the hang bound rejects it. -/
+@[expose]
+def repliesBriefly (P : Process) : Process := { P with replyMs := 2000 }
 
 /-- A wrong process: its daemon listens on what `P`'s lists, and TCP port 8080 besides
 (`Session.listensTcp`). The headline that linger listens on no IP port rejects it. -/

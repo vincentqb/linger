@@ -1020,14 +1020,13 @@ def drainConns (rt : Rt M) : IO (Rt M) := do
     close c.fd
   return { rt with conns := [] }
 
-/-- How long a starting daemon waits for its locks. An offline reader holds both only
-while it loads and prints a checkpoint. `connectUpsert` gives up on the socket no sooner
-than 3 s, and after that only once this daemon exits or 30 s have passed. -/
-private def claimWaitMs : Nat := 1000
-
-/-- The line a starting daemon logs the first time it finds a lock held. -/
+/-- The line a starting daemon logs the first time it finds a lock held: it waits for its locks
+up to the process's `claimWaitMs`, the hang bound (`patient`), since an offline reader holds both
+only while it loads and prints a checkpoint, which a loaded host slows. `connectUpsert` waits for
+the socket while this daemon lives, for at most `socketWaitCapMs`. -/
 def claimWaitLine (name : String) : String :=
-  s!"linger: session '{name}' is busy; waiting up to {claimWaitMs} ms for its locks"
+  s!"linger: session '{name}' is busy; waiting up to {Linger.Session.process.claimWaitMs} ms for \
+    its locks"
 
 /-- Retry a held startup claim until `deadline`, unless a live daemon answers on the
 session's socket and so owns the name for its lifetime. Report the first wait. -/
@@ -1066,23 +1065,19 @@ private def refuse (rt : Rt M) (id : Nat) (why : String) : IO (Rt M) := do
   let (rt, events) ← runEffect rt (.send id (.err why.toUTF8.toList))
   pump rt events
 
-/-- How long a probe of the binary an upgrade names may take to answer, and how long the daemon
-then takes to reap one that did not, which it has killed: no wait for a probe is longer. -/
-def probeMs : Nat := 10000
-
-/-- What the binary at `exe`, run with `args` and no input, printed, when it ended with status 0
-and its output ended within `probeMs`, or why it gave no answer: it cannot be run, it printed more
-than an answer holds (`Upgrade.answerCap`), it did not answer in time, or it failed. The binary
-runs in a session and process group of its own, and the daemon reaps it only once it has
-answered, so that its pid stays its group's id: its answer ends when it has ended and its group
-has closed its output, which a child it left in the background holds open as long as it runs.
-The daemon reads that output a read at a time of what the cap leaves room for and a byte more
-(`Upgrade.room`), and holds no more of it than the cap (`Upgrade.gather_size`). As soon as a
-probe's output passes the cap, or once `probeMs` has passed and it has not answered, the probe is
-killed with its group, SIGKILL, and reaped within `probeMs` more (`within`), so that the daemon's
-loop never waits for a probe longer: a process that left the probe's group is not reached, and the
-probe's output is read until that process closes it or it passes the cap, which the daemon no
-longer waits for. -/
+/-- What the binary at `exe`, run with `args` and no input, printed, when it ended with status 0 and
+its output ended within the process's `probeMs`, the hang bound (`patient`), since a loaded host
+slows a probe's answer and never changes it, or why it gave no answer: it cannot be run, it printed
+more than an answer holds (`Upgrade.answerCap`), it did not answer in time, or it failed. The binary
+runs in a session and process group of its own, and the daemon reaps it only once it has answered,
+so that its pid stays its group's id: its answer ends when it has ended and its group has closed its
+output, which a child it left in the background holds open as long as it runs. The daemon reads that
+output a read at a time of what the cap leaves room for and a byte more (`Upgrade.room`), and holds
+no more of it than the cap (`Upgrade.gather_size`). As soon as a probe's output passes the cap, or
+once `probeMs` has passed and it has not answered, the probe is killed with its group, SIGKILL, and
+reaped within `probeMs` more (`within`), so that the daemon's loop never waits for a probe longer: a
+process that left the probe's group is not reached, and the probe's output is read until that
+process closes it or it passes the cap, which the daemon no longer waits for. -/
 private def probe (exe : String) (args : Array String) : IO (Except String String) := do
   let child ←
     try
@@ -1103,7 +1098,7 @@ private def probe (exe : String) (args : Array String) : IO (Except String Strin
             held := more
           return some held)
         Task.Priority.dedicated
-  let deadline := (← monotonicMs) + probeMs
+  let deadline := (← monotonicMs) + Linger.Session.process.probeMs
   let mut ended := Reaped.running
   let mut answered := false
   let mut passed := false
@@ -1120,11 +1115,11 @@ private def probe (exe : String) (args : Array String) : IO (Except String Strin
     -- its group, whose id its unreaped leader keeps, ends with it
     discard <| (signalGroup child.pid 9).toBaseIO
     discard <|
-        within probeMs 10 do
+        within Linger.Session.process.probeMs 10 do
           return (← reapNohang child.pid) != .running
     if passed then
       return .error s!"printed more than {Linger.Session.Upgrade.answerCap} bytes"
-    return .error s!"did not answer within {probeMs} ms"
+    return .error s!"did not answer within {Linger.Session.process.probeMs} ms"
   discard <| reapNohang child.pid
   let text :=
     match ← IO.wait printed with
@@ -1542,7 +1537,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
   closeInherited
   let own := (← environment).toList
   let command := handed.getD own
-  let deadline := (← monotonicMs) + claimWaitMs
+  let deadline := (← monotonicMs) + Linger.Session.process.claimWaitMs
   let reported ← IO.mkRef false
   let retry := claimRetry name (← Paths.socketPath id) deadline reported
   Paths.withSessionLockHeld id retry fun locks => do

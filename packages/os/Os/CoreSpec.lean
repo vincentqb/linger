@@ -4,14 +4,24 @@ public section
 
 /-! # What the OS boundary's headlines and world claims are stated in
 
-How a polling wait runs against the monotonic clock, what one write attempt reports and what a
-full write does after it, and what a process listens on. Bodies are exposed: each definition here
-is its own specification. The world claim the waits rest on, that a sleep lasts at least as long
-as it was asked to, is `Os.Wait.Lasts`, the one an upgrade's exec rests on, that it keeps the
-process, its children and the descriptors it does not close, is `Os.Exec.Keeps`, and the one a
-report of what a process listens on rests on, that it is exact, is `Os.Listen.Reports`, each beside
-the foreign declarations in `Os.WorldSpec`; the other claims about a session's processes and
-descriptors are the session's, in `Linger.Session.WorldSpec`. -/
+The hang bound, how a polling wait runs against the monotonic clock, what one write attempt
+reports and what a full write does after it, and what a process listens on. Bodies are exposed:
+each definition here is its own specification. The world claim the waits rest on, that a sleep
+lasts at least as long as it was asked to, is `Os.Wait.Lasts`, the one an upgrade's exec rests
+on, that it keeps the process, its children and the descriptors it does not close, is
+`Os.Exec.Keeps`, and the one a report of what a process listens on rests on, that it is exact, is
+`Os.Listen.Reports`, each beside the foreign declarations in `Os.WorldSpec`; the other claims
+about a session's processes and descriptors are the session's, in `Linger.Session.WorldSpec`. -/
+
+namespace Os
+
+/-- **The hang bound**, ten seconds: how long a wait gives a peer that has not answered, a tool
+run, a daemon or a lock's holder, before it takes the peer as hung. A loaded host slows an answer
+and never changes it, so no verdict rests on a shorter wait (`tool_patient`). -/
+@[expose]
+def hangMs : Nat := 10000
+
+end Os
 
 namespace Os.Wait
 

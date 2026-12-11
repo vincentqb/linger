@@ -1,6 +1,7 @@
 module
 
 public import Verify.Harness
+import Linger.App.CoreCode.Client
 import Linger.Session.CoreCode.Record
 
 public section
@@ -41,12 +42,12 @@ private def summaryWithin (waiting : Env) : IO (Option UInt32 × Nat × String) 
     hung "ls --summary to end"
   return (code, (← Os.Shell.monotonicMs) - start, ← command.stdout.readToEnd)
 
-/-- The reply window `ls --summary` gives its peers, in milliseconds: `summaryText` in
-`Linger.App.Shell`. -/
-def summaryWindowMs : Nat := 250
+/-- The reply window `ls --summary` gives its peers, all of them together, in milliseconds:
+linger's client's `summaryMs`, the hang bound (`patient`). -/
+def summaryWindowMs : Nat := Linger.App.client.summaryMs
 
-/-- How many peers never answer in `deadlineRun`: enough that waiting out the reply window
-once per peer would take ten seconds. -/
+/-- How many peers never answer in `deadlineRun`: forty, so that a summary that waited out the
+reply window once per peer would take forty windows. -/
 def stalledPeers : Nat := 40
 
 /-- `summaryWithin` against fresh fake daemons at the sockets `names` in `waiting`'s state dir:
@@ -96,9 +97,9 @@ structure DeadlineRun where
 state directory `slug` below `e`'s. Four stalled peers are fake daemons that send a plausible
 partial reply and never finish it; the rest are listeners that never accept, whose connections
 the kernel queues. The responsive peer sorts after the four, so a summary that waited for each
-peer in turn would reach it only after a second, and would end only after `stalledPeers` reply
-windows, ten seconds; one that asked them one at a time within one shared window would never
-count it, since the four take the whole window first. -/
+peer in turn would reach it only after four reply windows, and would end only after
+`stalledPeers` of them, past the hang guard; one that asked them one at a time within one shared
+window would never count it, since the first takes the whole window. -/
 def deadlineRun (e : Env) (slug : String) : IO DeadlineRun := do
   let waiting := { e with dir := s!"{e.dir}/{slug}" }
   IO.FS.createDirAll waiting.dir
@@ -620,7 +621,8 @@ and again (`views_stable`): with its daemon stopped, `late-b`, which asks, keeps
 and its icon, and its place first in a chooser, through a listing and the sort the refresh key
 starts, and keeps them once its daemon answers again; and a client attached to another session
 keeps counting its ask in its title, and tells no second time that it asks once its daemon answers
-again. Each wait is for a listing or a sample that began after what it waits on: a title set in
+again, though its end record no longer says what its daemon saw, so that each sample asks the
+daemon. Each wait is for a listing or a sample that began after what it waits on: a title set in
 `late-c`, which its row in the chooser shows as its caption, as long as the one it has when the
 chooser opens, whose column then fits it, a bell another session rings, which the attached client
 tells, and a line it echoes. -/
@@ -670,10 +672,14 @@ def checkLate (e : Env) : IO Unit := do
     let mut during := []
     let mut again := false
     let mut rung := false
+    let mut resumed := false
     if let some pid := daemon then
       signalByName pid "STOP"
       try
         let halted ← await "late-b's daemon to stop" (stopped pid)
+        -- its end record no longer says what its daemon saw, so each sample from now on asks the
+        -- daemon, which does not answer, rather than read the record
+        IO.FS.writeFile s!"{e.dir}/late-b.end" "unreadable"
         -- the refresh key sorts the rows at once, and the listing it starts sorts them again; the
         -- second caption shows once a listing that began after the first ended, so after the sort
         chooser.type "\x0c"
@@ -685,6 +691,7 @@ def checkLate (e : Env) : IO Unit := do
         rung ← bell "late-e"
       finally
         signalByName pid "CONT"
+      resumed ← await "late-b's daemon to run again" (return !(← stopped pid))
       let captioned ← caption "late-mark-3"
       let recaptioned ← caption "late-mark-4"
       again := captioned && recaptioned && first (← painted.get)
@@ -695,14 +702,14 @@ def checkLate (e : Env) : IO Unit := do
     expect (rang && titled && published && listed && kept)
         s!"a chooser keeps a session whose daemon does not answer where it was, with the row it \
           answered, through a listing and a sort: {during}"
-    expect (listed && again) s!"and keeps it there once its daemon answers again: {rows}"
+    expect (listed && resumed && again) s!"and keeps it there once its daemon answers again: {rows}"
     let bytes := (← told.get).toList
     let summaries := (runs ((titlesIn bytes).map summaryIn)).dropWhile (· != one)
     let expected := [1, 2, 3].map fun n => Linger.Display.Status.summary (List.replicate n .asked)
     let osc9 := [0x1B, 0x5D, 0x39, 0x3B]
     let repeated := Linger.Display.listing.notification "late-b" ""
     expect
-        (counted && rung && summaries == expected && occurrences osc9 bytes == 2 &&
+        (counted && resumed && rung && summaries == expected && occurrences osc9 bytes == 2 &&
           occurrences repeated bytes == 0)
         s!"a client attached elsewhere keeps counting the ask of a session whose daemon does not \
           answer, and tells it no second time once its daemon answers again: {summaries}, \
@@ -715,6 +722,32 @@ def checkLate (e : Env) : IO Unit := do
     chooser.bye (sendDetach := false)
     attached.bye
   e.killAll lateNames.toArray
+
+/-- A summary waits for a live daemon it asks up to the hang bound (`patient`), since it counts
+what each session asks and has no `unknown` to show: with the daemon of a session that asks
+stopped for a while, and its end record unreadable, so that the summary asks the daemon,
+`ls --summary` counts the ask once the daemon answers again. -/
+def checkLateSummary (e : Env) : IO Unit := do
+  let name := "late-sum"
+  try
+    let _ ← e.typeIn name #["printf", "'\\a'", "&&", "echo", "sum-$((1+1))"]
+    let rang ← printed e name "sum-2"
+    let one := Linger.Display.Status.summary [.asked] ++ "\n"
+    let published ← summaryBecomes e one
+    let some daemon ← e.daemonPid name | expect false s!"no daemon answered for {name}"
+    let held ←
+      whileStopped daemon stopMs do
+          IO.FS.writeFile s!"{e.dir}/{name}.end" "unreadable"
+          e.cli #["ls", "--summary"]
+    let (code, text, _) := held.result
+    expect
+        (rang && published && held.taken && held.released && held.outlasted && code == 0 &&
+          text == one)
+        s!"a summary waits for a daemon stopped for a while whose record does not say what it \
+          saw, and counts its ask once it answers ({held.taken} {held.released} \
+          {held.outlasted} {code}: {text.quote})"
+  finally
+    e.killAll #[name]
 
 /-- The status suite: attaching marks a session seen and detached output marks it unread. -/
 def run : IO UInt32 :=
@@ -801,6 +834,7 @@ def run : IO UInt32 :=
     checkNotify e
     checkAsks e
     checkLate e
+    checkLateSummary e
     checkDeclared e
     checkRedraw e
     checkLines e

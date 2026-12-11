@@ -14,15 +14,16 @@ long its poll waits and how it decides its off-loop writes (`Linger.Session`); h
 name and what a start comes to, how a request's ticket decides whether its program runs and what
 the command that asked answers, and the program, variables, reset, metadata, record fields and
 failure status a start gives (`Start`); the descriptors an upgrade's exec keeps, whether a binary
-takes a handoff and whether an upgrade proceeds (`Handoff.kept`, `Upgrade`); and what a session's
-daemon listens on (`listens`). -/
+takes a handoff and whether an upgrade proceeds (`Handoff.kept`, `Upgrade`); what a session's
+daemon listens on (`listens`); and how long a daemon waits for its name's locks and for an
+upgrade's probes, and a command for a daemon's reply (`claimWaitMs`, `probeMs`, `replyMs`). -/
 
 namespace Linger.Session
 
 /-- **linger's session process**, the bundle `user_alone`, `one_owner`, `runs_what_was_asked`,
-`stops_exactly`, `answers_true`, `bounded`, `upgrade_continues` and `signals_standard` state: each
-field is the function of its name, `runs` the daemon's decision `Start.proceeds`, which the pure
-code calls by that name and the `WorldCode` modules through the bundle. -/
+`stops_exactly`, `answers_true`, `bounded`, `patient`, `upgrade_continues` and `signals_standard`
+state: each field is the function of its name, `runs` the daemon's decision `Start.proceeds`, which
+the pure code calls by that name and the `WorldCode` modules through the bundle. -/
 @[expose]
 def process : Process where
   ending := ending
@@ -45,5 +46,8 @@ def process : Process where
   takes := Upgrade.takes
   proceeds := Upgrade.proceeds
   listens := listens
+  claimWaitMs := claimWaitMs
+  probeMs := probeMs
+  replyMs := replyMs
 
 end Linger.Session

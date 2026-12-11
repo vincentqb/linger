@@ -70,6 +70,12 @@ structure Importer (V : Type) where
   captureBytes : String → List UInt8
   /-- The checkpoint an import gives a saved pane, of what its capture holds when it has one. -/
   checkpoint : Resurrect.Pane → Option String → Session.Checkpoint.Ckpt V
+  /-- How long, in milliseconds, `ls --resurrect` waits for each live session's daemon to say
+  where its program runs, before it refuses the export. -/
+  exportMs : Nat
+  /-- How long, in milliseconds, each command an import runs may take, the query of a running
+  tmux server and each read of a pane's capture archive, before the import says it timed out. -/
+  commandMs : Nat
 
 variable {V : Type}
 
@@ -98,6 +104,17 @@ its name. -/
 @[expose]
 def Importer.overwrites (I : Importer V) : Importer V :=
   { I with adopt := fun _ pane contents => some (I.checkpoint pane contents) }
+
+/-- A wrong import: one whose export refuses once it has waited two seconds for a live session's
+daemon, as long as a loaded host makes the daemon take. The headline that no verdict rests on a
+wait shorter than the hang bound rejects it. -/
+@[expose]
+def Importer.exportsBriefly (I : Importer V) : Importer V := { I with exportMs := 2000 }
+
+/-- A wrong import: one that says a command it runs timed out once it has run a second. The
+headline that no verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def Importer.commandsBriefly (I : Importer V) : Importer V := { I with commandMs := 1000 }
 
 /-- A wrong import: one that gives every pane the checkpoint of `screen`, in no directory and with
 no field. -/

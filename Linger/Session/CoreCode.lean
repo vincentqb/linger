@@ -1,5 +1,6 @@
 module
 
+public import Os.CoreSpec
 public import Linger.Session.CoreCode.Wire
 public import Linger.Session.CoreCode.Record
 public import Terminal.CoreCode.Vt
@@ -63,6 +64,23 @@ def stopOf (bytes : List UInt8) : Option (UInt8 × Bool) :=
 /-- How long a daemon lets a connection finish the bytes it owes once it closes it, and every
 connection once the session has ended: one grace period for both. -/
 def drainTimeoutMs : Nat := 3000
+
+/-- How long a starting daemon waits for its name's locks, which an offline reader holds only
+while it loads and prints a checkpoint: the hang bound, past which it takes the holder as hung and
+gives up its start. -/
+@[expose]
+def claimWaitMs : Nat := Os.hangMs
+
+/-- How long a daemon waits for each probe of the binary an upgrade names to answer, and then for
+one it killed to end: the hang bound. -/
+@[expose]
+def probeMs : Nat := Os.hangMs
+
+/-- How long a command waits in silence for a daemon's reply, its `info` answer or a request's,
+before it takes the daemon as hung: the hang bound. A daemon that renders a long history on a
+loaded host is silent while it works. -/
+@[expose]
+def replyMs : Nat := Os.hangMs
 
 /-- How long a daemon's poll sleeps, from the time now and the deadlines the daemon holds: until
 the earliest of them, at once for one already past, and for an event however long that takes,

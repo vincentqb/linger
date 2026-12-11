@@ -603,8 +603,10 @@ def saveSession (e : Env) (name : String) (vt : Terminal.Vt.Vt) : IO Unit :=
   IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt" (Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, []⟩)
 
 /-- An offline reader holds both of a name's locks while it loads the name's checkpoint, and the
-daemon a `resume` starts meanwhile waits for them rather than exit; its log says that it found
-them held. This check holds them itself, as such a reader does, until the log says so. -/
+daemon a `resume` starts meanwhile waits for them, up to the hang bound (`patient`), rather than
+exit; its log says that it found them held. This check holds them itself, as such a reader does,
+until the log says so and for a while after (`whileHeld`), longer than the second a daemon waited
+for them before it waited for the hang bound. -/
 def heldClaim (e : Env) : IO Unit := do
   let name := "offline-reader"
   try
@@ -619,26 +621,34 @@ def heldClaim (e : Env) : IO Unit := do
         for fd in locks do
           if fd ≥ 0 then
             Os.Shell.close fd.toUInt64.toUInt32
-    let (found, startCode) ←
+    let held ←
       try
         let starter ←
           IO.Process.spawn
               { cmd := e.bin, args := #["resume", name], env := e.procEnv, stdin := .null,
                 stdout := .null, stderr := .null }
-        let found ←
-          await s!"the log of {name} to show the resume waiting for its claim"
-              (return has (← e.log name) (claimWaitLine name))
-        release
-        pure (found, ← waitOrKill starter hangMs)
+        whileHeld
+            (await s!"the log of {name} to show the resume waiting for its claim"
+              (return has (← e.log name) (claimWaitLine name)))
+            (do
+              release
+              return true)
+            stopMs (waitOrKill starter hangMs)
       finally
         release
+    let startCode := held.result
     let (sendCode, _, _) ← e.cli #["send", name, "echo resumed-$((40+2))\n"]
     let resumed ←
       await s!"capture of {name} to show resumed-42"
           (return has (← e.out #["capture", name]) "resumed-42")
-    expect (locks.all (· ≥ 0) && found && startCode == some 0 && sendCode == 0 && resumed)
-        s!"a daemon started while another process holds the name's locks waits for them and \
-          resumes (resume exit {startCode})"
+    expect
+        (locks.all (· ≥ 0) && held.taken && held.released && held.outlasted &&
+          startCode == some 0 &&
+          sendCode == 0 &&
+          resumed)
+        s!"a daemon started while another process holds the name's locks waits for them, past \
+          a second, and resumes (resume exit {startCode}, {held.taken} {held.released} \
+          {held.outlasted})"
   finally
     e.killAll #[name]
 

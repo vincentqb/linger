@@ -717,8 +717,8 @@ namespace Linger.App
 the terminals `V`: how long a held name is looked at, what `wait` and `kill` do after a look, what
 a command does with a name no live session holds and an attach with a saved session, the steps of
 a capture of a saved session, the phases it runs them in and what it shows, what an attach
-does with the session's daemon, and what `send` answers of what it heard. linger's is
-`Linger.App.client`. -/
+does with the session's daemon, what `send` answers of what it heard, and how long its commands
+wait for a daemon. linger's is `Linger.App.client`. -/
 structure Client.Policy (V : Type) where
   /-- How long `wait` and `kill` look at a name another process holds while no daemon answers on
   it (`Wait.heldNameMs`). -/
@@ -748,6 +748,18 @@ structure Client.Policy (V : Type) where
   /-- What `send` answers once it heard what it heard of its daemon, after it wrote its frames and
   the `info` after them (`Send.decide`). -/
   send : Send.Heard → Api.Found
+  /-- How long, in milliseconds, `ls --summary` waits for the daemons it asks, all of them
+  together, before it counts what they answered (`Patience.summaryMs`). -/
+  summaryMs : Nat
+  /-- How long, in milliseconds, `start` waits for its daemon's report before it says the daemon
+  did not report (`Patience.startWaitMs`). -/
+  startWaitMs : Nat
+  /-- The longest, in milliseconds, a command waits for the socket of a daemon it spawned while
+  that daemon lives (`Patience.socketWaitCapMs`). -/
+  socketWaitCapMs : Nat
+  /-- How long, in milliseconds, `upgrade`, and an attach that hands its daemon over, wait in
+  silence for the daemon's answer (`Patience.upgradeWaitMs`). -/
+  upgradeWaitMs : Nat
 
 /-- A wrong client: one whose `wait` answers that it could not find out, whatever a look heard. -/
 @[expose]
@@ -863,5 +875,30 @@ answered, as `send` did before it asked for the `info` after them. -/
 @[expose]
 def Client.unconfirmed {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with send := fun _ => .done }
+
+/-- A wrong client: `K`, but `ls --summary` waits a quarter of a second for the daemons it asks,
+as it did, and counts nothing of one a loaded host made later. The headline that no verdict rests
+on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def Client.summarizesBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with summaryMs := 250 }
+
+/-- A wrong client: `K`, but `start` waits a second for its daemon's report. The headline that no
+verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def Client.startsBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with startWaitMs := 1000 }
+
+/-- A wrong client: `K`, but a command waits at most a second for the socket of a daemon it
+spawned. The headline that no verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def Client.listensBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with socketWaitCapMs := 1000 }
+
+/-- A wrong client: `K`, but `upgrade` waits a second for its daemon's answer. The headline that no
+verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def Client.upgradesBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with upgradeWaitMs := 1000 }
 
 end Linger.App

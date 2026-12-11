@@ -14,8 +14,13 @@ import_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Import/WorldCode.lean)
   || fail "the save reader starts a program; an attach of a pane writes its checkpoint only"
 ! code_grep '(IO[.]FS[.](writeFile|writeBinFile|removeFile|removeDir|removeDirAll|rename|createDir|createDirAll|hardLink|withFile|Handle[.]mk)|Os[.]Shell[.](replaceFile|writeFile|makeDirs?|chmod)|setAccessRights)' Linger/Import/WorldCode.lean \
   || fail "the save reader names a call that writes, moves or deletes a file; it writes only a checkpoint (Os.Shell.createFile) and an end record (Record.save)"
+! code_grep '(^|[^[:alnum:]_])((Linger[.])?Import[.])?Resurrect[.](exportMs|commandMs)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  || fail "a runtime shell reads an import's wait by its name: read it through Linger.Import.impl, the import patient states"
+# An export gives each live session's daemon the import's `exportMs`, which `patient` holds to the
+# hang bound, to say where its program runs.
 for tie in \
   'def exportSave : IO String := do IO[.]ofExcept [(]renderSave [(]← snapshot[)][)]' \
+  'private def snapshot : IO [(]List [(]String × String[)][)] := do let rows ← Inventory[.]localRows [(]waitMs := Linger[.]Import[.]impl[.]exportMs[)]' \
   'let some [(]_, panes[)] ← latest [|] return [[][]] return [(]Linger[.]Display[.]View[.]byName [(]·[.]name[)] [(]Linger[.]Import[.]impl[.]listed records panes[)][)][.]map sourceRow' \
   'let contents ← capturedPane [(]← readArchive save[)] pane Paths[.]withSessionLock name do match Linger[.]Import[.]impl[.]adopt [(]← recordsOf name[)] pane contents with [|] none => return [.]recorded [|] some ck => if ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]ckptPath name[)] [(]Linger[.]Session[.]store[.]save ck[)] then return [.]written return [.]recorded' \
   'Paths[.]withSessionLock name do let records ← recordsOf name if records[.]holds name then return false' \
@@ -39,12 +44,13 @@ for tie in \
     || fail "a pane's capture lost its bounded reader or frozen archive: $tie"
 done
 # Configuration lookup and each archive read wait for an owned subprocess through one wait, for at
-# most the hang bound `commandMs`, past which it says what timed out. Cleanup force-retires that
+# most the import's `commandMs`, which `patient` holds to the hang bound, past which it says what
+# timed out. Cleanup force-retires that
 # group. readSave resolves the current symlink target each time.
 for tie in \
   'Command[.]start "tmux" #[[]"show-options", "-gqv", "@resurrect-dir"[]]' \
   'pending[.]set [(]some job[)] let output ← ended pending "tmux configuration query"' \
-  'def commandMs : Nat := 10000' \
+  'def commandMs : Nat := Linger[.]Import[.]impl[.]commandMs' \
   'let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] commandMs repeat if let some output[[:space:]]*← Command[.]poll pending then return output unless ← Os[.]Shell[.]nap deadline 10 do break throw [(]IO[.]userError s!"[{]what[}] timed out"[)]' \
   'finally Command[.]stop pending' \
   'let path ← if let some dir[[:space:]]*← configuredDirectory then' \

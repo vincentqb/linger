@@ -12,7 +12,9 @@ samples the others' attention for its title once a second; from one sample to th
 exactly the sessions whose attention changed into asking, `⚑`, whatever their state, other than its own, whose bell and
 notifications already reach its terminal, and none on the first sample, whose asks the title
 counts (`announce_changes`). Each is told as one OSC 9 desktop notification, the name and the
-session's notification text, or `bell`, as clean text (`notification_clean`). -/
+session's notification text, or `bell`, as clean text (`notification_clean`). A session whose
+daemon does not answer within a sample's window counts what it counted before (`held`), so that
+it is told no second time once it answers. -/
 
 namespace Linger.Display.Alert
 
@@ -27,6 +29,22 @@ def announce (previous : Option (List (String × Attention))) (current : List (S
   | none => []
   | some before =>
     (current.filter fun row => row.2 == .asked && row.1 != own && !before.contains row).map (·.1)
+
+/-- The attention a sample counts of each of `rows`, by its name: what `status` says of it, but
+for a live row whose daemon gave no answer within the sample's window, whose status is unknown,
+what `previous`, the sample before, counted for its name, when it counted anything. A late daemon
+changes no count and is told no second time: what it last answered stands until it answers
+again. -/
+@[expose]
+def held (status : List (String × String) → Linger.Display.Status.Status)
+    (previous : Option (List (String × Attention))) (rows : List (List (String × String))) :
+    List (String × Attention) :=
+  rows.map fun row =>
+    ((row.lookup "name").getD "",
+      if row.lookup "state" = some "live" ∧ (status row).state = .unknown then
+        (previous.bind fun before => before.lookup ((row.lookup "name").getD "")).getD
+          (status row).attention
+      else (status row).attention)
 
 /-- What a notification of session `name`'s ask says: its name, then its notification's text,
 or `bell` when it rang the bell, cleaned as a title is and held to a title's length. -/

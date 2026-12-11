@@ -214,8 +214,9 @@ still lives: a concurrent start whose daemon lost the name to another one still 
 connects within it. -/
 private abbrev socketWaitFloorMs : Nat := 3000
 
-/-- The longest `connectUpsert` waits for the socket of a daemon it spawned. -/
-private abbrev socketWaitCapMs : Nat := 30000
+/-- The longest `connectUpsert` waits for the socket of a daemon it spawned: the client's
+`socketWaitCapMs`, past the hang bound (`patient`). -/
+private abbrev socketWaitCapMs : Nat := Linger.App.client.socketWaitCapMs
 
 /-- The name's end record on disk, as a daemon of linger's session machine keeps it. -/
 private def recordFile (name : String) : Daemon.RecordFile Session.impl :=
@@ -353,8 +354,9 @@ def serveStart (report id name cwd client : String) (argv : List String)
       Daemon.serve Session.impl id name cwd argv saver (Resume.dropCkpt id)
           (recoverFor { name, id }) (recordFile id) client (some req) (handed := handed)
 
-/-- How long `start` waits for its daemon's report. -/
-private abbrev startWaitMs : Nat := 30000
+/-- How long `start` waits for its daemon's report: the client's `startWaitMs`, past the hang
+bound (`patient`). -/
+private abbrev startWaitMs : Nat := Linger.App.client.startWaitMs
 
 /-- The report `start` named, once its daemon has written it; reading it removes it. -/
 private def takeReport (path : String) : IO (Option (Option Linger.Session.Start.Report)) := do
@@ -791,30 +793,40 @@ private def listRemotes (client : String)
     return .error signal
   return .ok listed
 
-/-- Local attention counts under one 250 ms reply window: the text `ls --summary`
-gives and an attached title shows, computed in the calling process. A daemon whose end record
-says what it saw is not asked. -/
+/-- Local attention counts, the text `ls --summary` gives, computed in the calling process: the
+daemons it asks, all of them together, are given the client's `summaryMs`, the hang bound
+(`patient`), since a summary counts attention and has no unknown count to show for a daemon that
+has not answered. A daemon whose end record says what it saw is not asked. -/
 private def summaryText : IO String := do
-  let rows ← localRows (some ((← monotonicMs) + 250)) (statusOnly := true)
+  let rows ← localRows (some ((← monotonicMs) + Linger.App.client.summaryMs)) (statusOnly := true)
   return Linger.Display.status.summary
       (rows.map fun info => (Linger.Display.Listing.statusOf info).attention)
 
-/-- One attention sample for a client attached to `own`: the summary `summaryText` gives, each
-local session's attention, and a notification for each session that changed into asking since
-`previous`, other than `own` (`Alert.announce`), with its notification's text, which only those
-sessions are asked for, or `bell`. -/
+/-- How long an attached client's sample waits for the daemons it asks, all of them together, and
+then for the notification texts it asks: a second, so that a detach waits for a sample at most
+that long. A sample is a provisional view, which the next one replaces: a live session whose
+daemon has not answered within it counts what the sample before counted for it
+(`Linger.Display.listing.held`), so that a late daemon changes no count and is told no second
+time. -/
+private def titleSampleMs : Nat := 1000
+
+/-- One attention sample for a client attached to `own`: each local session's attention, which
+counts a live session whose daemon did not answer within `titleSampleMs` as `previous`, the sample
+before, did (`Linger.Display.listing.held`), its summary, and a notification for each session
+that changed into asking since `previous`, other than `own` (`Alert.announce`), with its
+notification's text, which only those sessions are asked for, within the same window, or
+`bell`. -/
 private def attentionSample (own : String)
     (previous : Option (List (String × Linger.Display.Status.Attention))) : IO Client.Sample := do
-  let rows ← localRows (some ((← monotonicMs) + 250)) (statusOnly := true)
-  let statuses :=
-    rows.map fun info =>
-      ((info.lookup "name").getD "", (Linger.Display.Listing.statusOf info).attention)
+  let stopAt := (← monotonicMs) + titleSampleMs
+  let rows ← localRows (some stopAt) (statusOnly := true)
+  let statuses := Linger.Display.listing.held Linger.Display.Listing.statusOf previous rows
   let announced := Linger.Display.listing.announce previous statuses own
   let told ←
     if announced.isEmpty then
       pure []
     else
-      localRows (some ((← monotonicMs) + 250)) (only := some announced)
+      localRows (some stopAt) (only := some announced)
   let alerts :=
     announced.map fun name =>
       Linger.Display.listing.notification name
@@ -833,8 +845,9 @@ private def endingFound : Client.Ending → Found
 private def unshown (_ : ByteArray) : IO Unit := pure ()
 
 /-- How long `upgrade`, and an attach that hands its daemon over, wait for the daemon's answer: its
-probe of the new binary, its saves and the new image's start, which a loaded host slows. -/
-private def upgradeWaitMs : Int32 := 60000
+probe of the new binary, its saves and the new image's start, which a loaded host slows; the
+client's `upgradeWaitMs`, past the hang bound (`patient`). -/
+private def upgradeWaitMs : Int32 := Int32.ofNat Linger.App.client.upgradeWaitMs
 
 /-- The `info` answer of `fd`'s daemon, within `Client.replySilenceMs`, and whether that window
 passed before the answer came or failed: a silent daemon's, as against one that hung up, or said

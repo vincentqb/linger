@@ -695,4 +695,8 @@ theorem listing_announce : listing.announce = Alert.announce := rfl
 @[simp]
 theorem listing_notification : listing.notification = Alert.notification := rfl
 
+/-- linger's listings hold a late daemon's attention as `Alert.held` does. -/
+@[simp]
+theorem listing_held : listing.held = Alert.held := rfl
+
 end Linger.Display

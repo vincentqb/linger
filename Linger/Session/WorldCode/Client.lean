@@ -13,6 +13,7 @@ import Linger.Target.CoreCode.Remote
 import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreSpec
 import Linger.Display.CoreCode.Status
+import Linger.Session.CoreCode.Process
 import Linger.Session.WorldCode.Paths
 
 public section
@@ -95,9 +96,9 @@ def replyText (fallback : String) (bytes : List UInt8) : String :=
 
 /-- The silence budget of every one-shot request: past it the request reports that no reply came,
 instead of waiting on a daemon that never answers, as one from before a verb existed or a stopped
-one. Generous, because a daemon rendering a long history on a loaded host is silent while it
-works. -/
-def replySilenceMs : Int32 := 10000
+one. The process's `replyMs`, the hang bound (`patient`), because a daemon rendering a long
+history on a loaded host is silent while it works. -/
+def replySilenceMs : Int32 := Int32.ofNat Linger.Session.process.replyMs
 
 /-- Read frames until the daemon closes or the requested terminator arrives, the `dones`th
 `done` when it awaits several, decoding on from `dec`, what the conversation decoded before.

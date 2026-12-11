@@ -6,6 +6,7 @@ import Os.CoreCode.Wait
 import Os.CoreCode.Write
 import Os.CoreCode.Lock
 import Os.CoreCode.Listen
+public import Os.CoreCode.Tool
 public import Os.CoreCode.Lack
 public import Std.Async.Signal
 import Std.Async.System
@@ -991,11 +992,6 @@ def nap (deadline step : Nat) : IO Bool := do
 take it (`scripts/gates.sh`), each on something that ends without waiting itself. -/
 def pause (ms : Nat) : IO Unit := IO.sleep ms.toUInt32
 
-/-- How long a tool linger runs (`Tool.run`) may take before linger takes it to hang: 10 s, as
-long as an upgrade lets the image it probes take to answer. A slow host makes a tool slower and
-leaves its answer as it was. -/
-def Tool.patienceMs : Nat := 10000
-
 /-- How much of each of a tool's outputs linger keeps: 64 KiB. -/
 def Tool.cap : Nat := 64 * 1024
 
@@ -1029,7 +1025,7 @@ reaped, so that nothing it was asked happens after linger gave it up, and the ca
 as it does when its outputs stay open past the deadline; a tool that SIGKILL leaves running for a
 second more, as one stuck in the kernel, is left to a task that reaps it. -/
 def Tool.run (exe : String) (args : Array String) (env : Array (String × Option String) := #[])
-    (patienceMs : Nat := Tool.patienceMs) (terminal : Bool := false) : IO (Option Tool.Ran) := do
+    (patienceMs : Nat := Os.Tool.patienceMs) (terminal : Bool := false) : IO (Option Tool.Ran) := do
   unless exe.startsWith "/" do
     throw (IO.userError s!"Tool.run: {exe} is not an absolute path")
   checkCommand "Tool.run" exe args
@@ -1341,7 +1337,7 @@ process may set it (`holdForeground`): what it printed. Throws with what it said
 when it does not end within `Tool.patienceMs`. -/
 private def stty (args : Array String) : IO String := do
   holdForeground stdinFd
-  let hung := IO.userError s!"stty did not end within {Tool.patienceMs} ms"
+  let hung := IO.userError s!"stty did not end within {Os.Tool.patienceMs} ms"
   let some ran ← Tool.run "/bin/stty" args (terminal := true) | throw hung
   unless ran.status == 0 do
     let said := ((String.fromUTF8? ran.err).getD "").trimAscii.toString

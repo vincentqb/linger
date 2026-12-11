@@ -122,14 +122,20 @@ def Rename.plan (valid oldHeld older newHeld : Bool) : Rename.Plan :=
     if !oldHeld then .refuse .missing
     else if newHeld then .refuse .taken else if older then .refuse .older else .move
 
+/-- How long a rename waits for the names lock another rename holds before it refuses: the hang
+bound, past which it takes the holder as hung. -/
+@[expose]
+def lockWaitMs : Nat := Os.hangMs
+
 end Linger.Session.Names
 
 namespace Linger.Session
 
-/-- **linger's names directory**, the bundle `names_one_to_one` and `one_owner` state: each field
-is the function of its name in `Linger.Session.Names`, `renamePlan` its `Rename.plan`, and `enters`
-and `release` `Claim.enters` and `Locks.release` (`Linger/Session/CoreCode/Claim.lean`), which the
-pure code calls by those names and the runtime through the bundle. -/
+/-- **linger's names directory**, the bundle `names_one_to_one`, `one_owner` and `patient` state:
+each field is the function of its name in `Linger.Session.Names`, `renamePlan` its `Rename.plan`,
+and `enters` and `release` `Claim.enters` and `Locks.release`
+(`Linger/Session/CoreCode/Claim.lean`), which the pure code calls by those names and the runtime
+through the bundle. -/
 @[expose]
 def names : Names.Directory where
   resolve := Names.resolve
@@ -142,5 +148,6 @@ def names : Names.Directory where
   entryName := Names.entryName
   enters := Claim.enters
   release := Locks.release
+  lockWaitMs := Names.lockWaitMs
 
 end Linger.Session

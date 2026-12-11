@@ -12,6 +12,7 @@ public import Linger.Display.CoreSpec
 import Linger.Display.CoreCode.View
 import Linger.Session.CoreCode.Names
 import Linger.Session.CoreCode.Machine
+import Linger.Session.CoreCode.Process
 
 public section
 
@@ -38,10 +39,12 @@ What it reads after the window is at most the reply's cap and one frame more, so
 keeps writing cannot extend it. Only `done` completes an answer; a failed prefix is never
 returned as info. The answer is read as this linger names its fields (`Wire.named`): a daemon an
 earlier linger started names its wire level `protocol`, which an attach, a watch, a listing and
-`serve`'s records read as its `wire`. -/
+`serve`'s records read as its `wire`. With no window, the window is the process's `replyMs`, the
+hang bound (`patient`), as for `upgrade` and `rename`, which refuse a daemon that does not answer
+within it. -/
 def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × String)) := do
   Client.sendMsg fd .info
-  let deadline := stopAt.getD ((← monotonicMs) + 2000)
+  let deadline := stopAt.getD ((← monotonicMs) + Linger.Session.process.replyMs)
   let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
   let mut acc : Linger.Session.Buf.Buf := Linger.Session.queue.empty
   let mut go := true
@@ -252,20 +255,26 @@ private def publishedSeen (listed : Paths.Listed) : IO (Option Linger.Session.Se
       pure false
   return if free then none else some seen
 
-/-- Common local snapshot for the listing and prompt. Concurrent queries share
-one deadline (two seconds for a listing); unqueried peers stay unknown. The IDs come from
-the directories, so no path here needs a spelling check, and each row is named as its ID shows
-in the names table, read once (`Names.nameOf`), never by the ID; an ID no name leads to is not
-listed. A saved session is listed as its end record says (`savedRow`), read while holding its
+/-- How long a listing waits for the daemons it asks, all of them together: two seconds, after
+which a daemon that has not answered is listed live with its status unknown, a provisional view
+the next listing replaces, never a verdict. -/
+def listingMs : Nat := 2000
+
+/-- Common local snapshot for the listing and prompt. Concurrent queries share one deadline,
+`stopAt`, or `waitMs` from now with none (`listingMs` for a listing); unqueried peers stay unknown.
+The IDs come from the directories, so no path here needs a spelling check, and each row is named as
+its ID shows in the names table, read once (`Names.nameOf`), never by the ID; an ID no name leads to
+is not listed. A saved session is listed as its end record says (`savedRow`), read while holding its
 ID. A description an older linger saved shows only while the session's name is its ID, so a rename
-ends it. With `statusOnly`, as for a summary, a row carries only its status, and a live session whose
-end record says what its daemon saw is read from the record without waking the daemon
+ends it. With `statusOnly`, as for a summary, a row carries only its status, and a live session
+whose end record says what its daemon saw is read from the record without waking the daemon
 (`rowStatus_published`). With `only`, just the rows of the names it holds. A listing of every row
 also lets go of the locks of every ID nothing names, which deletes their lock files
 (`sweepLocks`). -/
 def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
-    (only : Option (List String) := none) : IO (List (List (String × String))) := do
-  let deadline := stopAt.getD ((← monotonicMs) + 2000)
+    (only : Option (List String) := none) (waitMs : Nat := listingMs) :
+    IO (List (List (String × String))) := do
+  let deadline := stopAt.getD ((← monotonicMs) + waitMs)
   let table ← Names.load
   let named (ids : List Paths.Listed) : List (Paths.Listed × String) :=
     ids.filterMap fun listed =>

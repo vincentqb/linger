@@ -291,13 +291,25 @@ def renderSave (fields : List (String × String)) : Except String String :=
       if common panes == fields then .ok content
       else .error "generated tmux save changed session identity or cwd"
 
+/-- How long `ls --resurrect` waits for each live session's daemon to say where its program runs,
+all of them at once: the hang bound, past which it takes a silent daemon as hung and refuses the
+export, which would otherwise give that session's start directory. -/
+@[expose]
+def exportMs : Nat := Os.hangMs
+
+/-- How long each command the import runs may take, the query of a running tmux server and each
+read of a pane's capture archive: the hang bound, past which the import retires the command and
+says that it timed out. -/
+@[expose]
+def commandMs : Nat := Os.hangMs
+
 end Linger.Import.Resurrect
 
 namespace Linger.Import
 
-/-- linger's import, the bundle `answers_true`, `bounded`, `listing_exact`, `one_owner` and
-`resume_restores` state: each field is the function of its name above, which the pure code calls
-by that name and the `WorldCode` modules through the bundle. -/
+/-- linger's import, the bundle `answers_true`, `bounded`, `patient`, `listing_exact`, `one_owner`
+and `resume_restores` state: each field is the function of its name above, which the pure code
+calls by that name and the `WorldCode` modules through the bundle. -/
 def impl : Importer Terminal.Vt.Vt where
   listed := Resurrect.listed
   adopt := Resurrect.adopt
@@ -306,5 +318,7 @@ def impl : Importer Terminal.Vt.Vt where
   captureLimit := Resurrect.captureLimit
   captureBytes := Resurrect.captureBytes
   checkpoint := Resurrect.checkpoint
+  exportMs := Resurrect.exportMs
+  commandMs := Resurrect.commandMs
 
 end Linger.Import

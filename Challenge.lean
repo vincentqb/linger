@@ -2177,6 +2177,75 @@ theorem bounded_rejects_unbounded :
         (Import.Importer.uncapped Import.impl) := by
   sorry
 
+theorem patient :
+    App.Patient Session.process Session.names App.client Import.impl Display.listing := by sorry
+
+@[kills patient]
+theorem patient_rejects_brief_claim :
+    ¬App.Patient (Process.claimsBriefly Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_brief_probe :
+    ¬App.Patient (Process.probesBriefly Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_brief_reply :
+    ¬App.Patient (Process.repliesBriefly Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_brief_lock :
+    ¬App.Patient Session.process (Names.Directory.locksBriefly Session.names) App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_brief_summary :
+    ¬App.Patient Session.process Session.names (App.Client.summarizesBriefly App.client) Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_brief_start :
+    ¬App.Patient Session.process Session.names (App.Client.startsBriefly App.client) Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_brief_socket :
+    ¬App.Patient Session.process Session.names (App.Client.listensBriefly App.client) Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_brief_upgrade :
+    ¬App.Patient Session.process Session.names (App.Client.upgradesBriefly App.client) Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_brief_export :
+    ¬App.Patient Session.process Session.names App.client
+        (Import.Importer.exportsBriefly Import.impl) Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_brief_command :
+    ¬App.Patient Session.process Session.names App.client
+        (Import.Importer.commandsBriefly Import.impl) Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_unheld :
+    ¬App.Patient Session.process Session.names App.client Import.impl
+        (Display.Listings.unheld Display.listing) := by
+  sorry
+
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
     (keeps : Os.Exec.Keeps exec) :
     App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable

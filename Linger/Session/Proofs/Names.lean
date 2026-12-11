@@ -551,4 +551,8 @@ theorem names_enters : names.enters = Claim.enters := rfl
 @[simp]
 theorem names_release : names.release = Locks.release := rfl
 
+/-- linger's names directory has a rename wait `Names.lockWaitMs` for the names lock. -/
+@[simp]
+theorem names_lockWaitMs : names.lockWaitMs = Names.lockWaitMs := rfl
+
 end Linger.Session

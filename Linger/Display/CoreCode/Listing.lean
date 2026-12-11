@@ -402,9 +402,9 @@ end Linger.Display.Listing
 namespace Linger.Display
 
 /-- linger's listings, the bundle `listing_exact`, `status_declared`, `writes_clean`,
-`views_stable` and `chooser_explicit` state: each field is the function of its name here or in
-`Linger/Display/CoreCode/View.lean`, `Title.lean` and `Alert.lean`, which the pure code calls by
-that name and the `WorldCode` modules through the bundle. -/
+`views_stable`, `chooser_explicit` and `patient` state: each field is the function of its name here
+or in `Linger/Display/CoreCode/View.lean`, `Title.lean` and `Alert.lean`, which the pure code calls
+by that name and the `WorldCode` modules through the bundle. -/
 def listing : Listings where
   rowFields := Listing.rowFields
   rowStatus := Listing.rowStatus
@@ -421,5 +421,6 @@ def listing : Listings where
   compose := Title.compose
   announce := Alert.announce
   notification := Alert.notification
+  held := Alert.held
 
 end Linger.Display

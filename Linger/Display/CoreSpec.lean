@@ -647,6 +647,22 @@ structure Listings : Type 1 where
       List (String × Status.Attention) → String → List String
   /-- A notification's bytes, of a session's name and its notice. -/
   notification : String → String → List UInt8
+  /-- The attention an attached client's sample counts of each row, by its name, of each row's
+  status, what the sample before it counted, if any, and the rows: a live row whose daemon gave no
+  answer within the sample's window keeps what the sample before counted for its name. -/
+  held :
+    (List (String × String) → Status.Status) →
+      Option (List (String × Status.Attention)) →
+      List (List (String × String)) → List (String × Status.Attention)
+
+/-- Wrong listings: `L`, but a sample counts each row's attention as its status says, so that a
+live row whose daemon did not answer in time counts nothing, as though it no longer asked. The
+headline that no verdict rests on a wait shorter than the hang bound rejects them. -/
+@[expose]
+def Listings.unheld (L : Listings) : Listings :=
+  { L with
+    held := fun status _ rows =>
+      rows.map fun row => ((row.lookup "name").getD "", (status row).attention) }
 
 /-- Wrong statuses: `S`, but every row classified idle with no attention. The headline that a
 status is the classification the legend's predicates state is shown to reject them. -/

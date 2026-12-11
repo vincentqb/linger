@@ -5,10 +5,12 @@ public import Os.WorldSpec
 public import Os.CoreCode.Wait
 public import Os.CoreCode.Write
 public import Os.CoreCode.Lock
+public import Os.CoreCode.Tool
 import all Os.Proofs.Wait
 import all Os.Proofs.Write
 import all Os.Proofs.Lock
 import all Os.Proofs.Listen
+import all Os.Proofs.Tool
 
 /-! The OS boundary's headline theorems, proved of the package: `lake comparator` checks that
 these are exactly the statements of `Challenge.lean`. Of what a process listens on, the package
@@ -95,5 +97,9 @@ theorem lock_named_rejects_unchecked :
   intro h
   -- a lock kept of a file the path no longer names
   cases ((h id (fun _ => rfl) 0 false).1.mp rfl)
+
+theorem tool_patient : Os.hangMs ≤ Os.Tool.patienceMs := Os.Tool.patient
+
+theorem tool_patient_rejects_brief : ¬Os.hangMs ≤ (1000 : Nat) := by decide
 
 end Os

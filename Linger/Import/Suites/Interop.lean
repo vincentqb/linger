@@ -244,16 +244,9 @@ writing a file of the same name and `.tmp` and renaming it over the one it repla
 private def daemonTemporary (name : String) : Bool :=
   name.endsWith ".ckpt.tmp" || name.endsWith ".end.tmp"
 
-/-- Whether an export, what `ls --resurrect` gave, refused because the daemon of a live session it
-lists had not answered by the listing's deadline (`Inventory.localRows`): `snapshot` reads no
-working directory for such a session and refuses the export, which a loaded host can make of any
-live session's. -/
-private def exportLate : UInt32 × String × String → Bool
-  | (code, _, err) => code == 1 && has err "could not read live session"
-
-/-- `ls --resurrect`, which writes no file, from an export in which the daemon of each live session
-answered (`readThrough`, `exportLate`), or the first export with `through` false, for an export
-that must refuse. A live session's daemon writes on its own schedule: its end record whenever what
+/-- `ls --resurrect`, which writes no file: its one run is the verdict, which no retry replaces,
+since it waits for each live session's daemon up to the hang bound (`patient`), which no load
+outlasts. A live session's daemon writes on its own schedule: its end record whenever what
 it sees of the output changes, and its checkpoint on the first output and then every minute while
 output comes, or as the last client leaves, each through a temporary (`daemonTemporary`) over a
 file the state directory holds, a new session's first checkpoint once `Fixture.start` has returned.
@@ -261,11 +254,10 @@ So the listing after the export is the first that holds no daemon's temporary th
 did not: every write that began while the export ran has ended, and the names the export left read
 apart from the daemons'. -/
 private def Fixture.export (f : Fixture) (extra : Array (String × Option String) := #[])
-    (cwd : Option System.FilePath := none) (through : Bool := true) : IO Export := do
+    (cwd : Option System.FilePath := none) : IO Export := do
   let state ← namesIn (System.FilePath.mk f.env.dir)
   let outs ← namesIn (f.root / "out")
-  let ((code, out, err), _) ←
-    readThrough [] (f.cli #["ls", "--resurrect"] extra cwd) (through && exportLate ·)
+  let (code, out, err) ← f.cli #["ls", "--resurrect"] extra cwd
   let after ← IO.mkRef state
   let _ ←
     await "the writes the daemons began during the export to end" do
@@ -305,10 +297,9 @@ private def Fixture.exportFields (f : Fixture) (file : String) (expected : List 
   return (← f.ran what e) && (← f.kept what e) &&
       (← f.wrote what (f.root / "home").toString e expected)
 
-/-- `ls --resurrect` refuses, writing nothing to standard output and saying why: the first export,
-since a refusal may be of a daemon that never answers (`incompleteSnapshot`). -/
+/-- `ls --resurrect` refuses, writing nothing to standard output and saying why. -/
 private def Fixture.refused (f : Fixture) : IO Bool := do
-  let e ← f.export (through := false)
+  let e ← f.export
   return (← f.holds (e.code == 1) s!"the export exited {e.code}, not 1") &&
       (← f.holds e.out.isEmpty s!"the export printed {e.out.utf8ByteSize} bytes") &&
       (← f.holds (e.err.startsWith "linger: ") s!"the export said {e.err.quote}") &&
@@ -1015,6 +1006,26 @@ private def incompleteSnapshot (f : Fixture) : IO Bool := do
     Os.Shell.close fd
     IO.FS.removeFile socket
 
+/-- A live session whose daemon is stopped for longer than a listing's provisional window, and
+well within the hang bound, is exported once its daemon answers again: `ls --resurrect` waits for
+each live daemon up to the hang bound (`patient`), and refuses only one that does not answer by
+then (`incompleteSnapshot`). The first export is the verdict, which no retry replaces. -/
+private def stoppedExport (f : Fixture) : IO Bool := do
+  let dir := f.root / "home"
+  let name := "stopped.name"
+  f.start name dir
+  let some pid ← f.env.daemonPid name | f.holds false s!"no daemon answered for {name}"
+  let held ← whileStopped pid stopMs (f.cli #["ls", "--resurrect"])
+  let (code, out, err) := held.result
+  let fields := commonFields (f.root / "home").toString out
+  return (← f.holds held.taken s!"the daemon of {name} did not stop") &&
+      (← f.holds held.released s!"the daemon of {name} did not run again") &&
+      (← f.holds held.outlasted s!"the export ended while the daemon of {name} was stopped") &&
+      (← f.holds (code == 0) s!"the export exited {code}: {err.quote}") &&
+      (←
+        f.holds (fields.any (sameFields · [(name, dir.toString)]))
+            s!"the export wrote the fields {fields}")
+
 private def unrepresentableCwd (f : Fixture) : IO Bool := do
   f.seed "valid" (f.root / "home").toString
   for (label, suffix) in
@@ -1368,18 +1379,13 @@ private def nativeFallback (f : Fixture) (home : Option String) (mixed : Bool) :
         let selected := if observedDir == native then original else alternate
         Std.Async.System.setEnvVar "XDG_STATE_HOME" selected.toString
         Linger.Import.Shell.snapshot
-      -- an export a loaded host refused, the live daemon late to answer (`exportLate`), is taken
-      -- again, each in the namespace it observes, which the one before redirected
-      let (outcome, _) ←
-        readThrough []
-            (withVariables #[("XDG_STATE_HOME", none)]
+      -- one export, in the namespace it observes, is the verdict: it waits for the live daemon
+      -- up to the hang bound (`patient`)
+      let outcome ←
+        (withVariables #[("XDG_STATE_HOME", none)]
               (do
-                  let text ← IO.ofExcept (Linger.Import.Resurrect.renderSave (← capture))
-                  IO.FS.writeFile target text).toBaseIO)
-            fun outcome =>
-            match outcome with
-            | .error error => exportLate (1, "", toString error)
-            | .ok _ => false
+                let text ← IO.ofExcept (Linger.Import.Resurrect.renderSave (← capture))
+                IO.FS.writeFile target text)).toBaseIO
       let actual :=
         (← readBytes target).bind fun bytes =>
           (String.fromUTF8? bytes).bind (commonFields (f.root / "home").toString)
@@ -1484,6 +1490,8 @@ def runWith (binary : String) : IO UInt32 := do
         ("matching obsolete provenance cannot replace current fields and stays untouched", fun f =>
           obsoleteProvenance f true),
         ("an unresponsive live socket refuses a partial export", incompleteSnapshot),
+        ("a live session whose daemon is stopped for a while is exported once it answers",
+          stoppedExport),
         ("unrepresentable cwd fields are refused without a partial export", unrepresentableCwd),
         ("discarded saved commands are never executed after a shell completion barrier",
           discardedCommands),

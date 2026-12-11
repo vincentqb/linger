@@ -68,12 +68,10 @@ private def context : IO (System.FilePath × String) := do
       throw (IO.userError "could not determine the account home directory")
 
 /-- How long each command the import runs may take, the query of a running tmux server and each
-read of the capture archive: a hang bound, past which the import retires the command and says
-that it timed out. Generous, as linger's other waits on another program are
-(`Linger.Session.Shell.Client.replySilenceMs`, `Linger.Session.Shell.Daemon.probeMs`), since a
-loaded host slows a command's answer without changing it, and only a hang may change what linger
-reads. -/
-def commandMs : Nat := 10000
+read of the capture archive: the import's `commandMs`, the hang bound (`patient`), past which the
+import retires the command and says that it timed out, since a loaded host slows a command's
+answer without changing it, and only a hang may change what linger reads. -/
+def commandMs : Nat := Linger.Import.impl.commandMs
 
 /-- What the command `pending` holds wrote, once it has ended, looking every 10 ms for at most
 `commandMs`; past that, the error that `what` timed out. Its owner retires it either way. -/
@@ -327,9 +325,12 @@ def dismiss (name : String) : IO Bool := do
       return true
 
 /-- A failed live observation must not export a stale startup directory.
-Checkpoint decoding supplies the cwd for resumable sessions. -/
+Checkpoint decoding supplies the cwd for resumable sessions. A live session's daemon is given the
+import's `exportMs`, the hang bound (`patient`), to say where its program runs, all of them
+together, since a loaded host slows its answer and never changes it; one that has not answered
+by then is refused. -/
 private def snapshot : IO (List (String × String)) := do
-  let rows ← Inventory.localRows
+  let rows ← Inventory.localRows (waitMs := Linger.Import.impl.exportMs)
   rows.mapM fun row => do
       let name := (row.lookup "name").getD ""
       let dir ←

@@ -14,6 +14,8 @@ def Os.Lock.attempts : Nat := sorry
 
 def Os.Lock.next : (attempt : Nat) → (named : Bool) → Os.Lock.Next := sorry
 
+def Os.Tool.patienceMs : Nat := sorry
+
 namespace Os
 
 theorem wait_ends (after : Nat → Nat → Nat) (lasts : Os.Wait.Lasts after) (deadline step : Nat) :
@@ -80,5 +82,10 @@ theorem lock_named_rejects_unchecked :
               ((fun (_ : Nat) (_ : Bool) => Os.Lock.Next.hold) attempt (reads named) = .again →
                 attempt + 1 < Os.Lock.attempts) := by
   sorry
+
+theorem tool_patient : Os.hangMs ≤ Os.Tool.patienceMs := by sorry
+
+@[kills tool_patient]
+theorem tool_patient_rejects_brief : ¬Os.hangMs ≤ (1000 : Nat) := by sorry
 
 end Os

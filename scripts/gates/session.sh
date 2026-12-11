@@ -50,7 +50,7 @@ flat_has "$client_code" 'try Paths[.]checkSpelling path return some fd catch err
   || fail "successful connects must reject case-folded aliases and close on failure"
 # A daemon started fresh first closes what the command that started it left open across exec
 # (`Os.Shell.closeInherited`), and then runs its recovery and lifetime inside both ownership locks.
-flat_has "$daemon_code" 'IO Unit := do closeInherited let own := [(]← environment[)][.]toList let command := handed[.]getD own let deadline := [(]← monotonicMs[)] [+] claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
+flat_has "$daemon_code" 'IO Unit := do closeInherited let own := [(]← environment[)][.]toList let command := handed[.]getD own let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
   || fail "daemon recovery and lifetime must execute inside both ownership locks, once the name still leads to the ID"
 # What linger keeps and listens on is its user's alone (`user_alone`): the directories it keeps
 # its sessions in are `Linger.Os.Env.dirMode` and every file it writes there
@@ -126,8 +126,12 @@ flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld 
 # `one_owner` state, `Linger.Session.names`, as the ties above pin, and none by the name the bundle
 # is built of: the `Names.resolve`, `Names.nameOf` and `Names.claim` it calls bare are its own IO
 # (`Linger.Session.Shell.Names`), which reads the directory on disk.
-! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.]Names[.](resolve|nameOf|claim|rename|call|entryFile|entryName|Rename[.]plan)|((Linger[.])?Session[.])?(Claim[.]enters|Locks[.]release))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.]Names[.](resolve|nameOf|claim|rename|call|entryFile|entryName|Rename[.]plan)|((Linger[.])?Session[.])?(Claim[.]enters|Locks[.]release|Names[.]lockWaitMs))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of the names directory by its name: call it through Linger.Session.names, the directory the headlines state"
+# A rename waits for the names lock another rename holds for the directory's `lockWaitMs`, which
+# `patient` holds to the hang bound, and then refuses.
+flat_has "$names_code" 'let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] Linger[.]Session[.]names[.]lockWaitMs let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode path while fd < 0 do unless ← Os[.]Shell[.]nap deadline 10 do break' \
+  || fail "a rename waits for the names lock other than for Linger.Session.names.lockWaitMs"
 # A start takes a name only by the process's `result` (`start_one_owner`), as its `plan` says,
 # decided before the program's start, by the command and again by the daemon holding the name, and
 # never loads a checkpoint; a resume runs only a saved session's program, by Start.resumePlan, or
@@ -241,7 +245,7 @@ done
 # `Linger.Session.process`, as the ties above pin, and none by the name the bundle is built of: the
 # `Offloop.ask` the daemon defines is its own, which runs on a thread the write the process's `ask`
 # lets start.
-! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|pollTimeout|Start[.](plan|result|programOf|proceeds|answer|environment|fromCommand|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|claimWaitMs|probeMs|replyMs|pollTimeout|Start[.](plan|result|programOf|proceeds|answer|environment|fromCommand|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of the session's process by its name: call it through Linger.Session.process, the process the headlines state"
 # The runtime calls each part of the session machine through the bundle the headlines state,
 # `Linger.Session.impl`, which the Lean API hands the daemon and its checkpoint hooks, as the ties
@@ -253,15 +257,15 @@ done
   && ! code_grep '(^|[^[:alnum:]_])st[.](client[?]|terminal|roster|peers|fieldList|metadata|metaKv|scanner|seen|owned|nextTick)([^[:alnum:]_?]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*'; } \
   || fail "a runtime shell calls a part of the session machine by its name: call it through Linger.Session.impl, the machine the headlines state"
 # An offline reader holds both locks briefly, while it loads and renders, so the daemon's
-# startup claim retries a held lock for a bounded, positive time, and stops at once when a live
-# daemon answers on the socket. A retry is asked only after a failed attempt. Every other
+# startup claim retries a held lock for the process's `claimWaitMs`, which `patient` holds to the
+# hang bound, as the tie above pins, and stops at once when a live daemon answers on the socket. A retry is asked only after a failed attempt. Every other
 # acquisition is withLock or withSessionLock, one attempt each, and only the claim names a
 # retrying acquisition, so no reader can pass a retry by position. The Claim model reads each
 # failed attempt as an unchanged step. Linger.Session.Suites.Robust holds both of a name's locks
 # while resume starts the session, as an offline reader does, and checks that a claim finding
 # both free logs no wait.
-code_grep '^private def claimWaitMs : Nat := [1-9][0-9]*$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
-  || fail "the startup claim must wait a positive, fixed time"
+flat_has "$daemon_code" 'is busy; waiting up to [{]Linger[.]Session[.]process[.]claimWaitMs[}] ms for' \
+  || fail "the startup claim must say that it waits the process's claimWaitMs, the time it waits"
 flat_has "$daemon_code" 'if [(]← monotonicMs[)] ≥ deadline then return false let live ← unixConnect sockPath if live ≥ 0 then close live[.]toUInt64[.]toUInt32 return false' \
   || fail "the startup claim must stop at its deadline and when a live daemon answers"
 retrying="$(code_grep '(^|[^[:alnum:]_])with(Session)?Lock(Retrying|Held)([^[:alnum:]_]|$)' 'Linger/*' \

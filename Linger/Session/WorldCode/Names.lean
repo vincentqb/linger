@@ -172,14 +172,15 @@ def claim (name : String) : IO Ref := do
     throw (IO.userError s!"session '{name}' could not be given an ID")
 
 /-- Run `action` holding the names lock, `names/.lock`, which every rename and every removal of
-an entry holds; one held by another rename is tried again for up to a second. Its holder deletes
-the lock file as it lets it go, since it names no session (`Os.Shell.unlinkHeld`), and the next
-holder creates it again (`Os.Shell.flock`). -/
+an entry holds; one held by another rename is tried again for up to the directory's
+`lockWaitMs`, the hang bound (`patient`), since a loaded host slows the rename that holds it and
+never changes what it does. Its holder deletes the lock file as it lets it go, since it names no
+session (`Os.Shell.unlinkHeld`), and the next holder creates it again (`Os.Shell.flock`). -/
 def withLock {α : Type} (action : IO α) : IO α := do
   let dir ← namesDir
   Paths.ensureDir dir
   let path := s!"{dir}/.lock"
-  let deadline := (← Os.Shell.monotonicMs) + 1000
+  let deadline := (← Os.Shell.monotonicMs) + Linger.Session.names.lockWaitMs
   let mut fd ← Os.Shell.flock Linger.Os.Env.fileMode path
   while fd < 0 do
     unless ← Os.Shell.nap deadline 10 do

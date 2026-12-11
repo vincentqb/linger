@@ -5,6 +5,8 @@ public import Linger.App.CoreSpec
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Process
+public import Linger.Session.CoreCode.Names
+public import Linger.Display.CoreCode.Listing
 public import Linger.Session.CoreCode.Handoff
 public import Linger.Session.CoreSpec
 public import Linger.Session.CoreCode.Machine
@@ -40,6 +42,7 @@ import Linger.Target.Proofs.Remote
 import all Linger.Session.Proofs.Bounds
 import all Linger.Session.Proofs.Buf
 import all Linger.Session.Proofs.Offloop
+import all Linger.Session.Proofs.Process
 import all Linger.Session.Proofs.Present
 import all Linger.Session.Proofs.Checkpoint
 import all Linger.Session.Proofs.Handoff
@@ -275,5 +278,103 @@ private theorem bounded_rejects_unbounded_parts :
 theorem bounded_rejects_unbounded :
     ¬App.Bounded.of Session.impl Session.process App.client (Import.Importer.uncapped Import.impl) :=
   bounded_rejects_unbounded_parts
+
+theorem patient :
+    App.Patient Session.process Session.names App.client Import.impl Display.listing := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ _ _ => ?_⟩ <;>
+    simp only [process_claimWaitMs, process_probeMs, process_replyMs, names_lockWaitMs,
+      App.client_summaryMs, App.client_startWaitMs, App.client_socketWaitCapMs,
+      App.client_upgradeWaitMs, Import.impl_exportMs, Import.impl_commandMs, listing_held]
+  all_goals first | decide | rfl
+
+theorem patient_rejects_brief_claim :
+    ¬App.Patient (Process.claimsBriefly Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  intro h
+  -- a starting daemon that gives up on its name's locks after a second
+  obtain ⟨brief, -⟩ := h
+  exact absurd brief (by decide)
+
+theorem patient_rejects_brief_probe :
+    ¬App.Patient (Process.probesBriefly Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  intro h
+  -- a daemon that refuses an upgrade whose probe took a second
+  obtain ⟨-, brief, -⟩ := h
+  exact absurd brief (by decide)
+
+theorem patient_rejects_brief_reply :
+    ¬App.Patient (Process.repliesBriefly Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  intro h
+  -- a command that takes a daemon silent for two seconds as hung
+  obtain ⟨-, -, brief, -⟩ := h
+  exact absurd brief (by decide)
+
+theorem patient_rejects_brief_lock :
+    ¬App.Patient Session.process (Names.Directory.locksBriefly Session.names) App.client Import.impl
+        Display.listing := by
+  intro h
+  -- a rename that refuses once another has held the names lock a second
+  obtain ⟨-, -, -, brief, -⟩ := h
+  exact absurd brief (by decide)
+
+theorem patient_rejects_brief_summary :
+    ¬App.Patient Session.process Session.names (App.Client.summarizesBriefly App.client) Import.impl
+        Display.listing := by
+  intro h
+  -- a summary that counts nothing of a daemon a quarter of a second late
+  obtain ⟨-, -, -, -, brief, -⟩ := h
+  exact absurd brief (by decide)
+
+theorem patient_rejects_brief_start :
+    ¬App.Patient Session.process Session.names (App.Client.startsBriefly App.client) Import.impl
+        Display.listing := by
+  intro h
+  -- a start that waits a second for its daemon's report
+  obtain ⟨-, -, -, -, -, brief, -⟩ := h
+  exact absurd brief (by decide)
+
+theorem patient_rejects_brief_socket :
+    ¬App.Patient Session.process Session.names (App.Client.listensBriefly App.client) Import.impl
+        Display.listing := by
+  intro h
+  -- a command that waits a second for a spawned daemon's socket
+  obtain ⟨-, -, -, -, -, -, brief, -⟩ := h
+  exact absurd brief (by decide)
+
+theorem patient_rejects_brief_upgrade :
+    ¬App.Patient Session.process Session.names (App.Client.upgradesBriefly App.client) Import.impl
+        Display.listing := by
+  intro h
+  -- an upgrade that waits a second for its daemon's answer
+  obtain ⟨-, -, -, -, -, -, -, brief, -⟩ := h
+  exact absurd brief (by decide)
+
+theorem patient_rejects_brief_export :
+    ¬App.Patient Session.process Session.names App.client
+        (Import.Importer.exportsBriefly Import.impl) Display.listing := by
+  intro h
+  -- an export that refuses a live daemon two seconds late
+  obtain ⟨-, -, -, -, -, -, -, -, brief, -⟩ := h
+  exact absurd brief (by decide)
+
+theorem patient_rejects_brief_command :
+    ¬App.Patient Session.process Session.names App.client
+        (Import.Importer.commandsBriefly Import.impl) Display.listing := by
+  intro h
+  -- an import that says a command timed out after a second
+  obtain ⟨-, -, -, -, -, -, -, -, -, brief, -⟩ := h
+  exact absurd brief (by decide)
+
+theorem patient_rejects_unheld :
+    ¬App.Patient Session.process Session.names App.client Import.impl
+        (Display.Listings.unheld Display.listing) := by
+  intro h
+  -- a live row whose daemon gave no answer, which the sample before counted as asking, would
+  -- count nothing
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, held⟩ := h
+  exact absurd (held (fun _ => ⟨.none, .unknown⟩) (some [("a", .asked)])
+    [[("name", "a"), ("state", "live")]]) (by decide)
 
 end Linger

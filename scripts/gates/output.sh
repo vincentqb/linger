@@ -92,6 +92,18 @@ printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Cl
 [ "$(code_count 'silenceMs := ' 'Linger/App/*.lean' 'Linger/Session/WorldCode/*.lean')" -eq 3 ] \
   && code_grep '[(]silenceMs := upgradeWaitMs[)]' Linger/App/WorldCode/Api.lean >/dev/null \
   || fail "only wait and upgrade may choose a one-shot request's silence budget"
+# Each of those waits is one `patient` holds to the hang bound: the silence budget is the
+# process's `replyMs`, and `start`'s wait for its daemon's report, a command's for the socket of a
+# daemon it spawned and `upgrade`'s for its daemon's answer are linger's client's.
+flat_has "$client_code" 'def replySilenceMs : Int32 := Int32[.]ofNat Linger[.]Session[.]process[.]replyMs' \
+  || fail "the reply silence budget is not the process's replyMs, which patient states"
+for tie in \
+  'private abbrev socketWaitCapMs : Nat := Linger[.]App[.]client[.]socketWaitCapMs' \
+  'private abbrev startWaitMs : Nat := Linger[.]App[.]client[.]startWaitMs' \
+  'private def upgradeWaitMs : Int32 := Int32[.]ofNat Linger[.]App[.]client[.]upgradeWaitMs'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "a command waits for a daemon other than as linger's client says, which patient states: $tie"
+done
 
 # An attach hands its session's daemon over to its own binary exactly as `Handover.plan` decides of
 # the attach's mode, this binary's build and the daemon's `info` answer (`upgrade_continues`), and

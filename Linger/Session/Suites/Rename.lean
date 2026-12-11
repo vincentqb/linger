@@ -285,6 +285,52 @@ private def textNameChecks (e : Env) : IO Unit := do
       s!"a session started under a name with spaces is reached by it, its files keyed by an ID: \
         {sockets}"
 
+/-- A rename waits for what it reads up to the hang bound (`patient`): one of a session whose
+daemon is stopped for a while, which it asks whether an older linger started it, renames it once
+the daemon answers again, and one while another holds the names lock for a while renames once
+the lock is let go, which its holder deletes as it lets it go, as a rename does
+(`Names.withLock`). The checks run after the others, which made the names directory. -/
+private def stoppedChecks (e : Env) : IO Unit := do
+  try
+    let (startRc, _, _) ← e.cli #["start", "slow-a", "/bin/cat"]
+    let pid ← e.info "slow-a" "pid"
+    let some daemon ← e.daemonPid "slow-a" | expect false "no daemon answered for slow-a"
+    let held ← whileStopped daemon stopMs (e.cli #["rename", "slow-a", "slow-b"])
+    let (rc, _, err) := held.result
+    expect
+        (startRc == 0 && held.taken && held.released && held.outlasted && rc == 0 && pid.isSome &&
+          (← e.info "slow-b" "pid") == pid)
+        s!"a rename waits for a session's daemon stopped for a while, and renames it once the \
+          daemon answers ({held.taken} {held.released} {held.outlasted} {rc}: {err.trimAscii})"
+    let (lockRc, _, _) ← e.cli #["start", "lock-a", "/bin/cat"]
+    let lockPid ← e.info "lock-a" "pid"
+    let path := s!"{e.dir}/names/.lock"
+    let fd ← IO.mkRef (-1 : Int64)
+    let locked ←
+      whileHeld
+          (do
+            fd.set (← Os.Shell.flock 0o600 path)
+            return (← fd.get) ≥ 0)
+          (do
+            let taken ← fd.get
+            if taken ≥ 0 then
+              try
+                Os.Shell.unlinkHeld taken.toUInt64.toUInt32 path
+              finally
+                Os.Shell.close taken.toUInt64.toUInt32
+            return taken ≥ 0)
+          stopMs (e.cli #["rename", "lock-a", "lock-b"])
+    let (lockedRc, _, lockedErr) := locked.result
+    expect
+        (lockRc == 0 && locked.taken && locked.released && locked.outlasted && lockedRc == 0 &&
+          lockPid.isSome &&
+          (← e.info "lock-b" "pid") == lockPid)
+        s!"a rename waits for the names lock another holds for a while, and renames once it is \
+          let go ({locked.taken} {locked.released} {locked.outlasted} {lockedRc}: \
+          {lockedErr.trimAscii})"
+  finally
+    e.killAll #["slow-a", "slow-b", "lock-a", "lock-b"]
+
 /-- The rename suite. -/
 def run : IO UInt32 :=
   Env.suite "rename" fun e => do
@@ -294,6 +340,7 @@ def run : IO UInt32 :=
       raceChecks e
       layoutChecks e
       textNameChecks e
+      stoppedChecks e
     finally
       e.endSessions
 

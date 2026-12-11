@@ -96,4 +96,16 @@ theorem process_proceeds : process.proceeds = Upgrade.proceeds := rfl
 @[simp]
 theorem process_listens : process.listens = listens := rfl
 
+/-- linger's session process waits `claimWaitMs` for a name's locks. -/
+@[simp]
+theorem process_claimWaitMs : process.claimWaitMs = claimWaitMs := rfl
+
+/-- linger's session process waits `probeMs` for each probe of an upgrade's target. -/
+@[simp]
+theorem process_probeMs : process.probeMs = probeMs := rfl
+
+/-- linger's session process waits `replyMs` in silence for a daemon's reply. -/
+@[simp]
+theorem process_replyMs : process.replyMs = replyMs := rfl
+
 end Linger.Session

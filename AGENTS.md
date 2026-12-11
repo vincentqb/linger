@@ -93,8 +93,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
 - `Linger/App/`: the command line and the Lean API: the `Entry` route, and the typed requests
   `CoreCode/Api.lean` parses and plans, with the command table, a record's fields, each answer's
   code and the build, one bundle, `Linger.App.cli`, of the spec's `Cli` (`CoreCode/Cli.lean`);
-  what the commands decide as a daemon answers them, one bundle, `Linger.App.client`, of the
-  spec's `Client.Policy` (`CoreCode/Client.lean`); `WorldCode/Api.lean`, the Lean API, performs
+  what the commands decide as a daemon answers them and how long they wait for one
+  (`CoreCode/Patience.lean`), one bundle, `Linger.App.client`, of the spec's `Client.Policy`
+  (`CoreCode/Client.lean`); `WorldCode/Api.lean`, the Lean API, performs
   the requests and writes to no standard stream, a remote session's through its host's `serve`
   (`WorldCode/Remote.lean`), as that host's client, one bundle, `Linger.App.Serve.remote`, of the
   spec's `Serve.RemoteClient` (`CoreCode/RemoteClient.lean`), and `WorldCode.lean`, the command
@@ -135,9 +136,10 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   holds the foreign declarations and the world claims the bounded waits, an upgrade's exec, the
   names of sessions, a session's ending and a report of what a process listens on rest on,
   `c/shim.c` the C they bind, `WorldCode.lean` the checked surface callers use,
-  `CoreCode/Wait.lean` the bounded wait, `CoreCode/Write.lean` what a full write does after each
-  attempt, `CoreCode/Listen.lean` how a report reads the system's socket tables and
-  `CoreCode/Lack.lean` what a host without `/proc` keeps from a daemon; its test
+  `CoreCode/Wait.lean` the bounded wait, `CoreCode/Tool.lean` how long a tool it runs may take,
+  `CoreCode/Write.lean` what a full write does after each attempt, `CoreCode/Listen.lean` how a
+  report reads the system's socket tables and `CoreCode/Lack.lean` what a host without `/proc`
+  keeps from a daemon; its test
   driver, `oschecks` (`OsChecks.lean`), runs the checks of its world claims, which wait under the
   hang guard of `WorldCode/Checks/Guard.lean`, as linger's checks, suites and smoke tests do. The
   challenge library trusts every module outside linger's package, and linger's headlines may name a

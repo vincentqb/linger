@@ -66,7 +66,7 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     write's; a daemon's read of the environment its command handed it on descriptor 3
 #     (`takeHanded`), with no deadline, on that command, which writes it all and then closes the
 #     pipe, as a blocking read's; a tool's end and then its outputs', every 5 ms for at most its
-#     patience (`Tool.patienceMs`, 10 s), and the reap of one still running then, which it kills,
+#     patience (`Os.Tool.patienceMs`, 10 s), and the reap of one still running then, which it kills,
 #     every 5 ms for at most 1 s; on Linux, a process that stopped itself in its terminal's
 #     background before it sets the terminal (`stopSelf`), every 10 ms with no deadline (`pause`)
 #     until it has been continued, which SIGCONT tells, or SIGTTOU no longer stops it: it looks
@@ -80,15 +80,18 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #   Session/WorldCode/Daemon: a write waiting on the disk says so after a second, looking every
 #     10 ms; the loop, until an event or a deadline; the final drain, at most drainTimeoutMs
 #     (3 s); stopping a program, in 10 ms steps for at most 2 s, and the rest of its session, in
-#     50 ms steps for at most 2 s; a held startup claim, every 10 ms for at most claimWaitMs (1 s);
+#     50 ms steps for at most 2 s; a held startup claim, every 10 ms for at most claimWaitMs (10 s);
 #     each probe of the binary an upgrade names, whether it reads the handoff's format and whether
 #     it takes the handoff, every 10 ms for at most probeMs (10 s) for its end and its output's,
 #     and the reap of one that has not answered, killed with its process group, as often and as
 #     long.
 #   Session/WorldCode/Inventory: an info reply, until the request's deadline, then reads of what
 #     waits, at most the reply's cap and a frame more: replySilenceMs (10 s) for the one an attach
-#     asks for its daemon's protocol level.
-#   Session/WorldCode/Names: the names lock another rename holds, every 10 ms for at most 1 s.
+#     asks for its daemon's protocol level, and replyMs (10 s) for one asked with no deadline; a
+#     listing's, all of them together, listingMs (2 s), a summary's summaryMs (10 s), an export's
+#     exportMs (10 s) and an attached title's sample titleSampleMs (1 s).
+#   Session/WorldCode/Names: the names lock another rename holds, every 10 ms for at most
+#     lockWaitMs (10 s).
 timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:]])pause [0-9])' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \

@@ -594,4 +594,12 @@ theorem impl_captureBytes : impl.captureBytes = Resurrect.captureBytes := rfl
 @[simp]
 theorem impl_checkpoint : impl.checkpoint = Resurrect.checkpoint := rfl
 
+/-- linger's import waits `Resurrect.exportMs` for each live daemon of an export. -/
+@[simp]
+theorem impl_exportMs : impl.exportMs = Resurrect.exportMs := rfl
+
+/-- linger's import gives each command it runs `Resurrect.commandMs`. -/
+@[simp]
+theorem impl_commandMs : impl.commandMs = Resurrect.commandMs := rfl
+
 end Linger.Import
