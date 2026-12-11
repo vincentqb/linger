@@ -2460,16 +2460,25 @@ end Linger.Session
 /-! ## A connection's framing
 
 The daemon reads each connection's bytes into a framing of its own, which holds the messages they
-carry until the session steps them, a round at a time. -/
+carry until the session steps them, a round at a time, and at the session's ending gives it the
+fences it holds. -/
 
 namespace Linger.Session
+
+/-- Whether an event is a fence of the connection `id`: its `info` request, which `send` writes
+after its frames, so that the answer says the daemon stepped every frame before it. -/
+@[expose]
+def Event.fenceOf (id : Nat) : Event → Bool
+  | .msg i .info => i == id
+  | _ => false
 
 /-- **A connection's framing**, between its socket and the session: what it holds of the bytes the
 connection sent (`F`), from a connection that sent nothing (`start`), a read's bytes taken in
 (`take`), one round's release for the connection `id`, which gives the session events, in order
-(`release`), the events it holds, in the order its releases give them (`pending`), and whether it
-holds any (`holds`): the daemon reads nothing from a connection while its framing holds an event,
-and its poll does not wait. -/
+(`release`), the events it holds, in the order its releases give them (`pending`), whether it holds
+any (`holds`), and what it gives the session at the session's ending, of the reads the connection's
+socket would give (`fences`): the daemon reads nothing from a connection while its framing holds
+an event, and its poll does not wait. -/
 structure Framing where
   /-- What a framing holds of the bytes a connection sent. -/
   F : Type
@@ -2484,6 +2493,10 @@ structure Framing where
   pending : F → Nat → List Event
   /-- Whether a framing holds an event to release. -/
   holds : F → Bool
+  /-- The session's ending, for the connection `id`, of a framing whose connection's socket would
+  give the reads `reads`: the framing after it, and the fences it releases, in order, which the
+  session answers before it ends. -/
+  fences : F → Nat → List (List UInt8) → F × List Event
 
 namespace Framing
 
@@ -2547,6 +2560,28 @@ a connection's messages as its bytes carry them is shown to reject it. -/
 @[expose]
 def unread (P : Framing) : Framing := { P with take := fun f _ => f }
 
+/-- A wrong framing: `P`, whose ending takes every read its connection's socket would give, not
+only the first, so that a client that keeps writing keeps the ending reading, past the bound of one
+read. The headline that the session hears a connection's messages as its bytes carry them is shown
+to reject it. -/
+@[expose]
+def greedy (P : Framing) : Framing :=
+  { P with fences := fun f id reads => P.fences f id [reads.flatten] }
+
+/-- A wrong framing: `P`, whose ending releases as a round's release does, the input it holds and
+the request after it, so that the session would step input after its program ended and answer the
+fence behind it, saying that the input was stepped. The headline that the session hears a
+connection's messages as its bytes carry them is shown to reject it. -/
+@[expose]
+def hasty (P : Framing) : Framing :=
+  { P with fences := fun f id reads => P.release (P.take f (reads.headD [])) id }
+
+/-- A wrong framing: `P`, whose ending answers no fence, as a daemon that drops what a connection's
+framing holds when the session ends does. The headline that the session hears a connection's
+messages as its bytes carry them is shown to reject it. -/
+@[expose]
+def deaf (P : Framing) : Framing := { P with fences := fun f _ _ => (f, []) }
+
 end Framing
 
 /-- **The session hears a connection's messages as its bytes carry them, a request a round**
@@ -2560,11 +2595,21 @@ one request of a connection, after all the input before it; what a release gives
 framing it leaves holds, is what the framing held; a framing says that it holds an event exactly
 when it holds one, and a release gives one while it does, so that the daemon, which reads nothing
 from a connection while its framing holds an event and does not wait in its poll, steps every one;
-and over any run that reads only while the framing holds nothing, each read at most `perRead`
-bytes, five times the events the framing holds is at most `perRead + 9`: a read completes at most a
-fifth of its bytes in messages, rounded up, since 5 bytes, a header with no payload, is the
-smallest frame and the first a read completes may begin in the bytes the framing held before it,
-and `malformed` comes once. -/
+over any run that reads only while the framing holds nothing, each read at most `perRead` bytes,
+five times the events the framing holds is at most `perRead + 9`: a read completes at most a fifth
+of its bytes in messages, rounded up, since 5 bytes, a header with no payload, is the smallest
+frame and the first a read completes may begin in the bytes the framing held before it, and
+`malformed` comes once; at the session's ending, the framing takes the first of the reads its
+connection's socket would give, and no other, so that a client that keeps writing does not keep
+the ending reading, and releases exactly the fences it then holds ahead of any other event: the
+connection's `info` requests before its first event of another kind, so that the session answers
+every fence ahead of that event and none behind it, neither behind input the session did not
+step, which its program, ended, would never read, nor behind a resize or any other request it did
+not step; what it releases, then what the framing it leaves holds, is what it held after that
+read; and over any
+paced run, then the ending with a first read of at most `perRead` bytes, five times the fences the
+ending releases is at most `2 * perRead + 8`, a fifth of the bytes of what the framing held and
+of the one more read, each rounded up. -/
 @[expose, reducible]
 def FramingExact (P : Framing) (codec : Wire.Codec) : Prop :=
   (∀ (id : Nat) (ops : List (Option (List UInt8))),
@@ -2581,9 +2626,19 @@ def FramingExact (P : Framing) (codec : Wire.Codec) : Prop :=
       (P.release f id).2 ++ P.pending (P.release f id).1 id = P.pending f id) ∧
     (∀ (f : P.F) (id : Nat), P.holds f = true ↔ P.pending f id ≠ []) ∧
     (∀ (f : P.F) (id : Nat), P.holds f = true → (P.release f id).2 ≠ []) ∧
-    ∀ (id perRead : Nat) (ops : List (Option (List UInt8))),
+    (∀ (id perRead : Nat) (ops : List (Option (List UInt8))),
       P.Paced id perRead P.start ops →
-        (P.pending (P.run id P.start ops).1 id).length * 5 ≤ perRead + 9
+        (P.pending (P.run id P.start ops).1 id).length * 5 ≤ perRead + 9) ∧
+    (∀ (f : P.F) (id : Nat) (reads : List (List UInt8)),
+      (P.fences f id reads).2 =
+        (P.pending (P.take f (reads.headD [])) id).takeWhile (Event.fenceOf id)) ∧
+    (∀ (f : P.F) (id : Nat) (reads : List (List UInt8)),
+      (P.fences f id reads).2 ++ P.pending (P.fences f id reads).1 id =
+        P.pending (P.take f (reads.headD [])) id) ∧
+    ∀ (id perRead : Nat) (ops : List (Option (List UInt8))) (reads : List (List UInt8)),
+      P.Paced id perRead P.start ops →
+        (reads.headD []).length ≤ perRead →
+        (P.fences (P.run id P.start ops).1 id reads).2.length * 5 ≤ 2 * perRead + 8
 
 end Linger.Session
 

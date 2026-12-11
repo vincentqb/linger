@@ -39,6 +39,15 @@ messages, and one more (`framing_exact`); and a client that writes many requests
 its replies is cut at `outbufCap`, its framer and what it holds dropped with it, as the bytes its
 socket holds unread are.
 
+The round that raises the session's ending, its program's end or a stop signal, reads each open
+connection once more, at most 64 KiB, without waiting, and gives the session, ahead of the
+ending's events, the `info` requests its framer then holds ahead of any other message, which the
+session answers before it ends: the fences `send` writes after what it types, so that a send whose
+frames the session stepped hears so (`framing_exact`). A client that keeps writing gets that one
+read more, a fence behind input or any other request the session did not step goes unanswered,
+and a kill, which ends the session as the effect that stops its program feeds back, not in a
+round, answers no fence a framer still holds.
+
 Active and retired client transports share `maxClients`. Logical close reports
 `.closed` immediately; accepted bytes may drain until the connection's fixed
 deadline. Final shutdown also has a finite drain grace period.
@@ -151,8 +160,9 @@ structure Conn where
   fd : UInt32
   /-- The connection's framer, which the daemon keeps through linger's framing (`framer`): the
   part of a frame its reads hold and the messages they completed that the session has not stepped,
-  which a release gives it a round at a time. A connection that closes, or is cut at `outbufCap`,
-  drops what its framer holds, as it drops the bytes its socket holds unread. -/
+  which a release gives it a round at a time, and the session's ending the fences ahead of the
+  rest. A connection that closes, or is cut at `outbufCap`, drops what its framer holds, as it
+  drops the bytes its socket holds unread. -/
   framer : Linger.Session.Framer := Session.framer.start
   /-- The client's backlog. Starts empty and is sealed: every state this field
   can reach is covered by `Buf.reachableOut_bound` — within `outbufCap` for the
@@ -771,7 +781,11 @@ one release of its framer a round (`framing_exact`); while an upgrade waits for 
 connection is read and none is admitted (`upgradeAsked`). The program's end is asked after only
 when the signal pipe carried a byte, or every round without one, and a stop signal the pipe
 carried is the session's event, before the program's end when it came first
-(`Session.stopOf`). -/
+(`Session.stopOf`). The round that raises the session's ending reads each open connection once
+more, at most 64 KiB, without waiting, since its socket is nonblocking, and gives the session,
+ahead of the ending's events, the fences its framer then holds ahead of any other message, which
+the session answers before it ends (`framing_exact`): a client that keeps writing gets one read
+more, and a fence behind input or any other request the session did not step goes unanswered. -/
 def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Event) := do
   let now ← monotonicMs
   let rt ← expireConns rt now
@@ -952,8 +966,23 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
         catch err =>
           report s!"linger: reading the program's last output failed: {err}"
       ended := ended ++ [.childExited outcome]
-  -- a stop that came before every child's end ends the session even if the program ended too
-  match Linger.Session.stopOf heard with
+  -- the ending answers each open connection's fences first: those its framer holds ahead of any
+  -- other message once it took one more read, which does not wait, of what its socket holds; and a
+  -- stop that came before every child's end ends the session even if the program ended too
+  let stop := Linger.Session.stopOf heard
+  if !ended.isEmpty || stop.isSome then
+    for c in rt.conns do
+      if !c.closing then
+        let received ←
+          try
+            read c.fd 65536
+          catch _ =>
+            pure none
+        let (framer, fences) :=
+          Session.framer.fences c.framer c.fd.toNat [(received.getD ByteArray.empty).toList]
+        rt := rt.setConn { c with framer }
+        events := events ++ fences
+  match stop with
   | some (signal, true) =>
     events := events ++ .signal signal :: ended
   | some (signal, false) =>

@@ -90,12 +90,25 @@ code_grep '^[[:space:]]+rt ← drainConns rt$' 'Linger/Session/WorldCode/Daemon.
 # Linger.Session.Suites.Robust writes two requests at once and hears both answered, and a history
 # flood leaves another connection answered; Linger.Session.Suites.Upgrade asks an upgrade while
 # another connection's framer holds requests and hears every one answered.
+# The round that raises the session's ending, its program's end or a stop signal, reads each open
+# connection once more, without waiting, and gives the session, ahead of the ending's events, the
+# fences its framer then holds ahead of any other message (`Session.framer.fences`), which the
+# session answers before it ends (`framing_exact`): no connection is read elsewhere, and no fence
+# released another way. Linger.Session.Suites.Delivery hears three fences of one read and three of
+# two reads answered before the ending, a fence behind input unanswered, and a socket that holds
+# more than two reads of fences give the ending's round two reads and no more.
 flat_has "$daemon_code" 'if r &&& [(]POLLIN [|][|][|] POLLHUP [|][|][|] POLLERR[)] != 0 && !Session[.]framer[.]holds current[.]framer && !waiting then let received ← try read c[.]fd 65536 catch _ => pure none match received with [|] some bs => if bs[.]size > 0 then rt := rt[.]setConn [{] current with framer := Session[.]framer[.]take current[.]framer bs[.]toList [}] [|] none => rt ← rt[.]closeConn c[.]fd events := events [+][+] [[][.]closed c[.]fd[.]toNat[]]' \
   || fail "client read errors must close only that peer through the proved transition, and a read must reach the session through its framer, only while it holds nothing and no upgrade waits"
 flat_has "$daemon_code" 'if let some current := rt[.]conn[?] c[.]fd then let [(]framer, released[)] := Session[.]framer[.]release current[.]framer c[.]fd[.]toNat rt := rt[.]setConn [{] current with framer [}] events := events [+][+] released' \
   || fail "a connection's events must reach the session one release of its framer a round, through Linger.Session.framer"
 [ "$(code_count 'framer[.](take|release)([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/*.lean')" -eq 2 ] \
   || fail "the daemon feeds or releases a connection's framer outside its one read and its one release a round"
+flat_has "$daemon_code" 'if !ended[.]isEmpty [|][|] stop[.]isSome then for c in rt[.]conns do if !c[.]closing then let received ← try read c[.]fd 65536 catch _ => pure none let [(]framer, fences[)] := Session[.]framer[.]fences c[.]framer c[.]fd[.]toNat [[][(]received[.]getD ByteArray[.]empty[)][.]toList[]] rt := rt[.]setConn [{] c with framer [}] events := events [+][+] fences match stop with' \
+  || fail "the round that raises the session's ending must give the session, ahead of the ending's events, each open connection's fences, after one more read, through Linger.Session.framer"
+[ "$(code_count 'framer[.]fences([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/*.lean')" -eq 1 ] \
+  || fail "the daemon releases a connection's fences outside the round that raises the session's ending"
+[ "$(code_count 'read c[.]fd([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/*.lean')" -eq 2 ] \
+  || fail "the daemon reads a connection outside its round's one read and the ending's one more"
 flat_has "$daemon_code" 'if rt[.]conns[.]any [(]Session[.]framer[.]holds ·[.]framer[)] then deadlines := now :: deadlines let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines' \
   || fail "the poll must not wait while a connection's framer holds a message"
 flat_has "$daemon_code" 'evts := evts[.]push [(][(]if c[.]closing [|][|] Session[.]framer[.]holds c[.]framer [|][|] waiting then 0 else POLLIN[)] [|][|][|] [(]if c[.]pending then POLLOUT else 0[)][)]' \
@@ -172,13 +185,15 @@ code_grep '^[[:space:]]+[|] [.]stopProgram, outcome => [[][.]stopped outcome[]]$
   || fail "the driver no longer hands a stopped program's end back to the session"
 # A stop signal to the daemon reaches the session as its event (`step_signal_saves`): the signal
 # pipe carries it, and the first stop signal a round heard is the session's event, before the
-# program's end when it came first (`Session.stopOf`); the end record the session asks for
+# program's end when it came first (`Session.stopOf`), after the fences the ending answers, read
+# once more from each open connection, as above; the end record the session asks for
 # (`Effect.record`) is the one the daemon writes as it gives the name up. Linger.Session.Suites.Resume
 # sends SIGTERM to a daemon and reads what it left.
 for tie in \
   'let signals ← match ← signalPipe[.]toBaseIO with' \
   'if watchEnd && revs[[]2[]]! &&& [(]POLLIN [|][|][|] POLLHUP [|][|][|] POLLERR[)] != 0 then asked := true if let [.]ok [(]some bytes[)][[:space:]]*← [(]read [(]rt[.]signals[.]getD closedFd[)] 65536[)][.]toBaseIO then heard := bytes[.]toList' \
-  'match Linger[.]Session[.]stopOf heard with [|] some [(]signal, true[)] => events := events [+][+] [.]signal signal :: ended [|] some [(]signal, false[)] => events := events [+][+] ended [+][+] [[][.]signal signal[]] [|] none => events := events [+][+] ended return [(]rt, events[)]' \
+  'let stop := Linger[.]Session[.]stopOf heard if !ended[.]isEmpty [|][|] stop[.]isSome then for c in rt[.]conns do' \
+  'events := events [+][+] fences match stop with [|] some [(]signal, true[)] => events := events [+][+] [.]signal signal :: ended [|] some [(]signal, false[)] => events := events [+][+] ended [+][+] [[][.]signal signal[]] [|] none => events := events [+][+] ended return [(]rt, events[)]' \
   '[|] [.]record r => do return [(][{] rt with final := some r [}], [(][)][)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a stop signal ends a daemon other than as the session's event, or its end record is not the session's: $tie"

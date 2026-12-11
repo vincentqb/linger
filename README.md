@@ -76,14 +76,21 @@ only once it stepped every frame before it, so a send exits 0 once its daemon co
 typed, `send -` once its input ended and the daemon answered the request after each read. As for
 `session/input`, the daemon drops, whole, each frame of keys that would pass the 4 MiB it holds
 for a program that does not read its terminal, and confirms those too. What ends the session's
-program, as `exit` ends its shell, is confirmed before the session ends, so its send exits 0. A
-session that ends once its daemon confirmed all `send -` wrote leaves `send -` to exit only at its
-input's next byte or end: 0 at its end, though the session ended first, and 1 at a byte more,
+program, as `exit` ends its shell, is confirmed before the session ends, so its send exits 0. When
+the daemon finds that the session's program ended, or a stop signal stops it, it reads each
+connection once more, at most 64 KiB, without waiting, and before the session ends answers the
+`info` requests the connection then holds ahead of anything else, so that a send whose keys the
+session stepped hears them confirmed if its request had reached the daemon by then. A request behind
+keys or another request the session did not step goes unanswered, since what it would confirm never
+happened, as does one that reaches the daemon after that read; a kill ends the session without that
+read, so that a send that races a kill of its session exits 1, even when the session stepped all it
+typed. A session that ends once its daemon confirmed all `send -` wrote leaves `send -` to exit only
+at its input's next byte or end: 0 at its end, though the session ended first, and 1 at a byte more,
 which can no longer reach it; with its input held open, it waits for that input, as it does while
 the session runs, since only the input can say whether all it was given reached the session. A
-session that ends before its daemon confirmed all `send -` wrote gets exit 1 at once. A daemon that takes or answers nothing for 10 s, as
-a stopped one, gets exit 1, `no answer from 'NAME': what was sent may or may not have reached it`.
-`session/send` answers as `send` exits, with what it said.
+session that ends before its daemon confirmed all `send -` wrote gets exit 1 at once. A daemon that
+takes or answers nothing for 10 s, as a stopped one, gets exit 1, `no answer from 'NAME': what was
+sent may or may not have reached it`. `session/send` answers as `send` exits, with what it said.
 
 ## A Lean library
 

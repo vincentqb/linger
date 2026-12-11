@@ -942,6 +942,83 @@ theorem Framer.pending_length_le (f : Framer) (id : Nat) :
   unfold Framer.pending
   split <;> simp
 
+/-! ## The session's ending -/
+
+/-- A message of the connection `id` is a fence exactly when it is `info`. -/
+theorem Event.fenceOf_msg (id : Nat) (m : Wire.Msg) :
+    Event.fenceOf id (.msg id m) = (m == .info) := by cases m <;> simp [Event.fenceOf]
+
+/-- The fences ahead of the messages `l`, as events of the connection `id`, then events whose
+first is no fence: the `info`s before the first message of another kind. -/
+theorem takeWhile_fences (id : Nat) (l : List Wire.Msg) (T : List Event)
+    (hT : T.takeWhile (Event.fenceOf id) = []) :
+    (l.map (Event.msg id) ++ T).takeWhile (Event.fenceOf id) =
+      (l.takeWhile (· == .info)).map (Event.msg id) := by
+  induction l with
+  | nil => simpa using hT
+  | cons m l
+    ih =>
+    simp only [List.map_cons, List.cons_append, List.takeWhile_cons, Event.fenceOf_msg]
+    split <;> simp [ih]
+
+/-- **The ending releases exactly the leading fences**: what a framer's ending gives, of the reads
+its connection's socket would give, is the `info`s ahead of every other event it holds once it
+took the first of them, so that a fence behind input the session did not step, or behind any
+other request, goes unanswered. -/
+theorem Framer.fences_takeWhile (f : Framer) (id : Nat) (reads : List (List UInt8)) :
+    (f.fences id reads).2 =
+      ((f.take (reads.headD [])).pending id).takeWhile (Event.fenceOf id) := by
+  unfold Framer.fences Framer.pending
+  rw [takeWhile_fences]
+  split <;> rfl
+
+/-- What the ending releases, then what the framer it leaves holds, is what the framer held once it
+took the first of the reads. -/
+theorem Framer.fences_pending (f : Framer) (id : Nat) (reads : List (List UInt8)) :
+    (f.fences id reads).2 ++ (f.fences id reads).1.pending id =
+      (f.take (reads.headD [])).pending id := by
+  unfold Framer.fences Framer.pending
+  simp only [← List.append_assoc, ← List.map_append, List.takeWhile_append_dropWhile]
+
+/-- A run keeps a quiet buffer quiet. -/
+theorem Framer.run_quiet (id : Nat) (ops : List (Option (List UInt8))) :
+    ∀ f : Framer,
+      Wire.takeFrames f.decoder.buf = (f.decoder.buf, false, []) →
+        Wire.takeFrames (Framer.run id f ops).1.decoder.buf =
+          ((Framer.run id f ops).1.decoder.buf, false, []) := by
+  induction ops with
+  | nil =>
+    intro f hq; exact hq
+  | cons op ops ih =>
+    intro f hq
+    cases op with
+    | some chunk => exact ih _ (Wire.Decoder.feed_quiet f.decoder chunk hq)
+    | none =>
+      apply ih (f.release id).1
+      rw [Framer.release_decoder]
+      exact hq
+
+/-- **The ending is bounded by one more read**: over a paced run from a new framer, then the
+ending with a first read of at most `n` bytes, the fences it releases are at most what the framer
+held, a fifth of `n` bytes in messages and one more, and what the one more read completes, as
+many: a client that keeps writing gets one read's answers more, however much it wrote. -/
+theorem Framer.paced_fences_le (id n : Nat) (ops : List (Option (List UInt8)))
+    (reads : List (List UInt8)) (paced : Framer.Paced id n {} ops)
+    (hread : (reads.headD []).length ≤ n) :
+    ((Framer.run id {} ops).1.fences id reads).2.length * 5 ≤ 2 * n + 8 := by
+  have held := Framer.paced_held_le id n ops paced
+  have hq := Framer.run_quiet id ops {} (by simp)
+  have hfeed := Wire.Decoder.feed_quiet_msgs_le (Framer.run id {} ops).1.decoder (reads.headD []) hq
+  have hle :
+    ((Framer.run id {} ops).1.fences id reads).2.length ≤
+      (Framer.run id {} ops).1.held.length +
+        ((Framer.run id {} ops).1.decoder.feed (reads.headD [])).2.length := by
+    unfold Framer.fences
+    simp only [List.length_map]
+    refine Nat.le_trans (List.takeWhile_sublist _).length_le ?_
+    simp [Framer.take, wire_feed]
+  omega
+
 /-! ## linger's framing
 
 `framer` bundles a connection's framer's parts: each of its fields is the part this module proves
@@ -970,6 +1047,10 @@ theorem framer_pending : framer.pending = Framer.pending := rfl
 @[simp]
 theorem framer_holds : framer.holds = Framer.holds := rfl
 
+/-- linger's framing gives the session's ending its fences as `Framer.fences` does. -/
+@[simp]
+theorem framer_fences : framer.fences = Framer.fences := rfl
+
 /-- A run of linger's framing is the framer's. -/
 theorem framer_run (id : Nat) (f : framer.F) (ops : List (Option (List UInt8))) :
     framer.run id f ops = Framer.run id f ops := by
@@ -997,12 +1078,16 @@ linger's framing and codec: the framer's releases are the decoded stream (`Frame
 each input and at most one other event (`Framer.release_shape`), the first events it holds
 (`Framer.release_pending`), one while it holds one (`Framer.holds_iff`, `Framer.release_ne_nil`),
 and a paced run leaves it at most one read's messages (`Framer.paced_held_le`) and `.malformed`
-once. -/
+once; the session's ending releases exactly the fences ahead of every other event it holds after
+one more read (`Framer.fences_takeWhile`, `Framer.fences_pending`), at most one read's answers more
+(`Framer.paced_fences_le`). -/
 theorem framing_exact_holds : FramingExact framer wire := by
   refine
     ⟨fun id ops => ?_, fun f id => Framer.release_shape f id, fun f id =>
       Framer.release_pending f id, fun f id => Framer.holds_iff f id, fun f id h =>
-      Framer.release_ne_nil f id h, fun id n ops paced => ?_⟩
+      Framer.release_ne_nil f id h, fun id n ops paced => ?_, fun f id reads =>
+      Framer.fences_takeWhile f id reads, fun f id reads => Framer.fences_pending f id reads,
+      fun id n ops reads paced hread => ?_⟩
   · rw [framer_run]
     exact Framer.run_stream id ops
   · rw [framer_paced] at paced
@@ -1011,6 +1096,9 @@ theorem framing_exact_holds : FramingExact framer wire := by
     have := Framer.pending_length_le (Framer.run id {} ops).1 id
     show (Framer.pending (Framer.run id {} ops).1 id).length * 5 ≤ n + 9
     omega
+  · rw [framer_paced] at paced
+    rw [framer_run]
+    exact Framer.paced_fences_le id n ops reads paced hread
 
 /-- A framing whose release gives its request ahead of the input before it gives, of a framer that
 holds an input and then `info`, the `info` first, not what the framer held in order. -/
@@ -1058,5 +1146,41 @@ theorem framing_exact_rejects_unread_holds : ¬FramingExact (Framing.unread fram
       Wire.decode_encode_stream [.info] (by simp [Wire.fits_wf .info trivial])
   have := h.1 0 [some (Wire.encode .info)]
   simp [Framing.run, Framing.unread, Framer.pending, hd] at this
+
+/-- A new framer's decoder reads nothing of no bytes. -/
+theorem Wire.Decoder.feed_start_nil :
+    Wire.Decoder.feed {} [] = ({ buf := [], errored := false }, []) := by
+  simpa [Wire.decode] using Wire.decode_encode_stream [] (by simp)
+
+/-- A framing whose ending takes every read the socket would give answers, of a new framer whose
+socket would give two reads of one `info` request each, both, past the one read the ending takes. -/
+theorem framing_exact_rejects_greedy_holds : ¬FramingExact (Framing.greedy framer) wire := by
+  intro h
+  have hd1 :
+    Wire.Decoder.feed {} (Wire.encode .info) = ({ buf := [], errored := false }, [.info]) := by
+    simpa [Wire.decode] using
+      Wire.decode_encode_stream [.info] (by simp [Wire.fits_wf .info trivial])
+  have hd2 :
+    Wire.Decoder.feed {} (Wire.encode .info ++ Wire.encode .info) =
+      ({ buf := [], errored := false }, [.info, .info]) := by
+    simpa [Wire.decode] using
+      Wire.decode_encode_stream [.info, .info] (by simp [Wire.fits_wf .info trivial])
+  have := h.2.2.2.2.2.2.1 ({} : Framer) 0 [Wire.encode .info, Wire.encode .info]
+  simp [Framing.greedy, Framer.fences, Framer.take, Framer.pending, hd1, hd2, Event.fenceOf] at this
+
+/-- A framing whose ending releases as a round does gives, of a framer that holds input and then
+`info`, both, the input the session did not step and the fence behind it. -/
+theorem framing_exact_rejects_hasty_holds : ¬FramingExact (Framing.hasty framer) wire := by
+  intro h
+  have := h.2.2.2.2.2.2.1 ({ held := [.input [0], .info] } : Framer) 0 []
+  simp [Framing.hasty, Framer.release, Framer.take, Framer.pending, Wire.Msg.isInput,
+    Wire.Decoder.feed_start_nil, Event.fenceOf] at this
+
+/-- A framing whose ending answers no fence answers none of a framer that holds `info`. -/
+theorem framing_exact_rejects_deaf_holds : ¬FramingExact (Framing.deaf framer) wire := by
+  intro h
+  have := h.2.2.2.2.2.2.1 ({ held := [.info] } : Framer) 0 []
+  simp [Framing.deaf, Framer.take, Framer.pending, Wire.Decoder.feed_start_nil,
+    Event.fenceOf] at this
 
 end Linger.Session

@@ -299,8 +299,10 @@ they came. The daemon reads from a connection only while its framer holds nothin
 that of one request, however many its read carried; its releases give the session exactly the
 messages its bytes decode, in order (`Framer.run_stream`), and what it holds never exceeds a fifth
 of one read's bytes, and one message more (`Framer.paced_held_le`), as `framing_exact` states of
-linger's framing. A connection that closes, or that the daemon cuts at its output cap, drops what
-its framer holds, as it drops the bytes its socket holds unread. -/
+linger's framing. At the session's ending the daemon reads it once more and steps the fences it then
+holds ahead of any other message (`Framer.fences`), at most a fifth of two reads' bytes, and two
+more (`Framer.paced_fences_le`). A connection that closes, or that the daemon cuts at its output
+cap, drops what its framer holds, as it drops the bytes its socket holds unread. -/
 structure Framer where
   /-- The decoder, which holds the part of a frame the connection's reads have sent. -/
   decoder : Wire.Decoder := {}
@@ -345,10 +347,20 @@ def Framer.release (f : Framer) (id : Nat) : Framer × List Event :=
         f.held.map (.msg id) ++ [.malformed id])
     else ({ f with held := [] }, f.held.map (.msg id))
 
+/-- **The session's ending**, for the connection `id`: the framer takes the first of `reads`, the
+reads its connection's socket would give, and no other, then releases the fences it holds ahead of
+any other message, the `info` requests before its first message of another kind, each as a
+`.msg`, and holds the rest, which the connection's close drops: a fence behind input the session
+did not step, or behind any other request, goes unanswered (`Framer.fences_takeWhile`). -/
+def Framer.fences (f : Framer) (id : Nat) (reads : List (List UInt8)) : Framer × List Event :=
+  let g := f.take (reads.headD [])
+  ({ g with held := g.held.dropWhile (· == .info) }, (g.held.takeWhile (· == .info)).map (.msg id))
+
 /-- **linger's framing**, which the daemon keeps for each connection: a `Framer`, which starts with
 nothing, takes a read's bytes as `Framer.take` does, releases as `Framer.release` does, holds what
-`Framer.pending` lists and says that it holds an event as `Framer.holds` does, so that the session
-hears a connection's messages as its bytes carry them, a request a round (`framing_exact`). -/
+`Framer.pending` lists, says that it holds an event as `Framer.holds` does and gives the session's
+ending its fences as `Framer.fences` does, so that the session hears a connection's messages as
+its bytes carry them, a request a round (`framing_exact`). -/
 @[expose]
 def framer : Framing where
   F := Framer
@@ -357,5 +369,6 @@ def framer : Framing where
   release := Framer.release
   pending := Framer.pending
   holds := Framer.holds
+  fences := Framer.fences
 
 end Linger.Session

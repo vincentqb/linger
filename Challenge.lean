@@ -155,6 +155,18 @@ theorem framing_exact_rejects_stalled :
 theorem framing_exact_rejects_unread :
     ¬Session.FramingExact (Session.Framing.unread Session.framer) Session.wire := by sorry
 
+@[kills framing_exact]
+theorem framing_exact_rejects_greedy :
+    ¬Session.FramingExact (Session.Framing.greedy Session.framer) Session.wire := by sorry
+
+@[kills framing_exact]
+theorem framing_exact_rejects_hasty :
+    ¬Session.FramingExact (Session.Framing.hasty Session.framer) Session.wire := by sorry
+
+@[kills framing_exact]
+theorem framing_exact_rejects_deaf :
+    ¬Session.FramingExact (Session.Framing.deaf Session.framer) Session.wire := by sorry
+
 theorem fields_from_owners (reportedFg seenFg : UInt32 → Option Foreground)
     (foreground : Pty.Foreground reportedFg seenFg) (reportedEcho setEcho : UInt32 → Option Bool)
     (echo : Pty.Echo reportedEcho setEcho) (received : Nat → List (List UInt8) → List (List UInt8))

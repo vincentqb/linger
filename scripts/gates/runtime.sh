@@ -26,7 +26,7 @@
 # on a framer, whose type reaches them by a dot: each call names the framing (`Session.framer.take`),
 # so the patterns find `Framer.take`, `framer.take` on a local and `c.framer.take`, a field's,
 # wherever `.framer` follows anything but `Session`.
-! code_grep '(^|[^[:alnum:]_])Framer[.](take|release|pending|holds)([^[:alnum:]_]|$)|(^|[^[:alnum:]_.])framer[.](take|release|pending|holds)([^[:alnum:]_]|$)|([^n]|[^o]n|[^i]on|[^s]ion|[^s]sion|[^e]ssion|[^S]ession|[[:alnum:]_]Session)[.]framer[.](take|release|pending|holds)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+! code_grep '(^|[^[:alnum:]_])Framer[.](take|release|pending|holds|fences)([^[:alnum:]_]|$)|(^|[^[:alnum:]_.])framer[.](take|release|pending|holds|fences)([^[:alnum:]_]|$)|([^n]|[^o]n|[^i]on|[^s]ion|[^s]sion|[^e]ssion|[^S]ession|[[:alnum:]_]Session)[.]framer[.](take|release|pending|holds|fences)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of a connection's framer by its name or on a framer: call it through Linger.Session.framer, the framing framing_exact states"
 # The chooser's runtime calls its parts through the bundle the chooser's headlines state,
 # `Linger.Selector.impl`, and none by the name the bundle is built of.

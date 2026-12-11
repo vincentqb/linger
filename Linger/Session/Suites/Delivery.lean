@@ -34,6 +34,8 @@ structure Received where
   bounded : Bool := true
   /-- Whether the peer reached end of file. -/
   eof : Bool := false
+  /-- How many `done`s came, each the end of an answer. -/
+  dones : Nat := 0
 
 /-- Decode the real wire stream, recording exit's position among output bytes. -/
 def receive (peer : UInt32) (r : Received) : IO Received := do
@@ -60,6 +62,10 @@ def receive (peer : UInt32) (r : Received) : IO Received := do
           r := { r with endings := r.endings ++ [(r.bytes.size, outcome)] }
         | .err bytes =>
           r := { r with errors := r.errors ++ [bytes] }
+        | .done =>
+          r := { r with dones := r.dones + 1 }
+        | .infoReply _ =>
+          pure ()
         | _ =>
           r := { r with bounded := false }
   return r
@@ -592,6 +598,167 @@ def unwritable (dir : String) : IO Unit :=
         "delivery/unwritable/client-lost"
     IO.FS.removeFile path
 
+/-- A session of two connections over socket pairs, beside a program that runs as the leader of a
+session of its own: a control connection, `fd`, whose peer is `peer`, and one that waits for the
+session's end (`.wait`), whose peer is `watch`, as `linger wait` does. `stop` ends the program and
+waits until it has ended, unreaped, so that the next round finds its end, as the daemon's round
+finds its program's, and raises the session's ending: with no signal pipe every round asks after
+it, and with the terminal closed its end reads no last output. When the ending saves the final
+screen, once it stopped the program and before it notifies the waiter and records how the session
+ended, `atEnd` takes what each peer has received by then, and nothing when a peer's connection was
+cut, which its peer reads as reset. -/
+private def withProgram (dir tag : String)
+    (f :
+      Rt Session.impl →
+        UInt32 → UInt32 → UInt32 → IO.Ref (Option (Received × Received)) → IO Unit → IO Unit) :
+    IO Unit := do
+  let child ←
+    IO.Process.spawn
+        { cmd := "sleep", args := #["300"], setsid := true, stdin := .null, stdout := .null,
+          stderr := .null }
+  try
+    let path := s!"{dir}/{tag}.sock"
+    let listener ← unixListen path
+    let idle ← unixListen s!"{path}.idle"
+    try
+      let pair : IO (UInt32 × UInt32) := do
+        let connected ← unixConnect path
+        let accepted ← accept listener
+        if connected < 0 || accepted < 0 then
+          throw (IO.userError "delivery socket pair was not accepted")
+        let peer := connected.toUInt64.toUInt32
+        let fd := accepted.toUInt64.toUInt32
+        setNonblock peer
+        setNonblock fd
+        return (peer, fd)
+      let (peer, fd) ← pair
+      let (watch, waiter) ← pair
+      try
+        setNonblock listener
+        setNonblock idle
+        let atEnd ← IO.mkRef (none : Option (Received × Received))
+        let st := (Session.step (.boot (Vt.Vt.init 20 5) [] []) (.connected fd.toNat)).1
+        let st := (Session.step st (.connected waiter.toNat)).1
+        let rt : Rt Session.impl :=
+          { st, listenFd := listener, ptyFd := idle, childPid := child.pid, ptyOpen := false,
+            conns := [{ fd }, { fd := waiter }], saveCkpt := fun _ => pure (), dropCkpt := pure (),
+            saveFinal := fun _ => do
+              try
+                atEnd.set (some (← receive peer {}, ← receive watch {}))
+              catch _ =>
+                pure () }
+        let rt ← deliver rt waiter (Wire.encode .wait)
+        let stop : IO Unit := do
+          kill child.pid 9
+          discard <|
+              await "the session's program to end" do
+                return (← peekNohang child.pid) != .running
+        f rt peer fd watch atEnd stop
+      finally
+        close peer
+        close fd
+        close watch
+        close waiter
+    finally
+      close listener
+      close idle
+      IO.FS.removeFile path
+      IO.FS.removeFile s!"{path}.idle"
+  finally
+    if (← peekNohang child.pid) == .running then
+      kill child.pid 9
+    discard child.wait
+
+/-- The session's ending answers the fences a connection's framer holds: three `info`s in one
+read, to a session whose program has ended, are each answered, though a round releases one
+request, and before the ending notifies the waiter and records how the session ended. -/
+def endingHeld (dir : String) : IO Unit :=
+  withProgram dir "ending-held" fun rt peer _ watch atEnd stop => do
+    stop
+    writeAll peer (ByteArray.mk ([Wire.Msg.info, .info, .info].flatMap Wire.encode).toArray)
+    let (rt, events) ← pollRound rt (limitMs := some 100)
+    let rt ← pump rt events
+    let saved ← atEnd.get
+    let (heard, told) := saved.getD ({}, {})
+    let told' ← receive watch told
+    IO.println s!"delivery/ending-held: {heard.dones} of 3 fences answered before the ending"
+    expect (rt.exiting && rt.final.isSome && saved.isSome && told'.endings.length == 1)
+        "delivery/ending-held/ended"
+    expect (heard.dones == 3 && told.endings.isEmpty) "delivery/ending-held/every-fence-first"
+
+/-- The session's ending reads a connection's socket once more for the fences it holds: two
+`info`s in one read, a round that answers the first, a third that the socket holds while the
+framer holds the second, so that no round reads it, and the program's end: the round that finds
+the end answers the second, reads the third and answers it too, before the ending notifies the
+waiter and records how the session ended. -/
+def endingSocket (dir : String) : IO Unit :=
+  withProgram dir "ending-socket" fun rt peer _ watch atEnd stop => do
+    writeAll peer (ByteArray.mk ([Wire.Msg.info, .info].flatMap Wire.encode).toArray)
+    let (rt, events) ← pollRound rt (limitMs := some 100)
+    let rt ← pump rt events
+    writeAll peer (ByteArray.mk (Wire.encode .info).toArray)
+    stop
+    let (rt, events) ← pollRound rt (limitMs := some 100)
+    let rt ← pump rt events
+    let saved ← atEnd.get
+    let (heard, told) := saved.getD ({}, {})
+    let told' ← receive watch told
+    IO.println s!"delivery/ending-socket: {heard.dones} of 3 fences answered before the ending"
+    expect
+        (rt.exiting && rt.final.isSome && saved.isSome && heard.dones == 3 &&
+          told.endings.isEmpty &&
+          told'.endings.length == 1)
+        "delivery/ending-socket/every-fence-first"
+
+/-- The session's ending answers no fence behind a message it did not step: an `info`, input and
+an `info` in one read, to a session whose program has ended, get the first answered, and the
+input, which no program reads, never reaches the terminal, so that the second, which would say it
+did, goes unanswered. -/
+def endingInput (dir : String) : IO Unit :=
+  withProgram dir "ending-input" fun rt peer _ _ atEnd stop => do
+    stop
+    writeAll peer (ByteArray.mk ([Wire.Msg.info, .input [0x78], .info].flatMap Wire.encode).toArray)
+    let (rt, events) ← pollRound rt (limitMs := some 100)
+    let rt ← pump rt events
+    let heard ← receive peer ((← atEnd.get).elim {} (·.1))
+    IO.println s!"delivery/ending-input: {heard.dones} of 2 fences answered"
+    expect (rt.exiting && heard.dones == 1 && Session.queue.owed rt.ptyIn == 0)
+        "delivery/ending-input/stops-at-input"
+
+/-- The session's ending reads a connection once, whatever it keeps writing: a socket that holds
+more `info`s than two reads take, to a session whose program has ended, gives the round that finds
+the end its read and the ending's one more, and no further, and the ending comes in that round. -/
+def endingBound (dir : String) : IO Unit :=
+  withProgram dir "ending-bound" fun rt peer fd _ _ stop => do
+    stop
+    let fences := ByteArray.mk ((List.replicate 60000 Wire.Msg.info).flatMap Wire.encode).toArray
+    let mut written := 0
+    repeat
+      match ← write peer fences (USize.ofNat written) with
+      | .wrote n =>
+        written := written + n
+        if n == 0 || written ≥ fences.size then
+          break
+      | _ =>
+        break
+    let (rt, events) ← pollRound rt (limitMs := some 100)
+    let infos :=
+      events.countP fun
+        | .msg id .info => id == fd.toNat
+        | _ => false
+    let ends :=
+      events.any fun
+        | .childExited _ => true
+        | _ => false
+    let rt ← pump rt events
+    let twoReads := min written (2 * 65536)
+    IO.println
+        s!"delivery/ending-bound: {written} bytes of fences written, {infos} released in the \
+      round that found the end"
+    expect (ends && infos * 5 ≤ twoReads + 8 && twoReads ≤ infos * 5 + 10)
+        "delivery/ending-bound/one-more-read"
+    expect rt.exiting "delivery/ending-bound/ended"
+
 /-- The delivery suite, or only the check named `only`. -/
 def run (only : Option String := none) : IO UInt32 := do
   let checks : List (String × (String → IO Unit)) :=
@@ -602,7 +769,9 @@ def run (only : Option String := none) : IO UInt32 := do
       ("close-grace", fun dir => closeGrace dir false),
       ("shutdown-grace", fun dir => closeGrace dir true), ("closing-bound", closingBound),
       ("close-order", closeOrder), ("large-batch", largeBatch),
-      ("failure-feedback", failureFeedback), ("unwritable", unwritable), ("serve", serveTail)]
+      ("failure-feedback", failureFeedback), ("unwritable", unwritable),
+      ("ending-held", endingHeld), ("ending-socket", endingSocket), ("ending-input", endingInput),
+      ("ending-bound", endingBound), ("serve", serveTail)]
   if let some name := only then
     if !(checks.any (·.1 == name)) then
       throw (IO.userError s!"unknown delivery check '{name}'")

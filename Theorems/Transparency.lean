@@ -153,4 +153,16 @@ theorem framing_exact_rejects_unread :
     ¬Session.FramingExact (Session.Framing.unread Session.framer) Session.wire :=
   Session.framing_exact_rejects_unread_holds
 
+theorem framing_exact_rejects_greedy :
+    ¬Session.FramingExact (Session.Framing.greedy Session.framer) Session.wire :=
+  Session.framing_exact_rejects_greedy_holds
+
+theorem framing_exact_rejects_hasty :
+    ¬Session.FramingExact (Session.Framing.hasty Session.framer) Session.wire :=
+  Session.framing_exact_rejects_hasty_holds
+
+theorem framing_exact_rejects_deaf :
+    ¬Session.FramingExact (Session.Framing.deaf Session.framer) Session.wire :=
+  Session.framing_exact_rejects_deaf_holds
+
 end Linger
