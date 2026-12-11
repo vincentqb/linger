@@ -329,6 +329,11 @@ namespace Linger.App.Serve
 def Log.keepAll {α : Type} (_ : Nat) (log : Log α) (entry : α) : Log α :=
   { log with tail := log.tail ++ [entry] }
 
+/-- A wrong part: a log that keeps its last entries, at most its cap, but counts none it dropped. -/
+@[expose]
+def Log.uncounted {α : Type} (cap : Nat) (log : Log α) (entry : α) : Log α :=
+  { tail := (log.tail ++ [entry]).drop ((log.tail ++ [entry]).length - cap), dropped := 0 }
+
 /-- A wrong part: an update that carries every line of the latest screen, changed or not, and its
 cursor and title. -/
 @[expose]
@@ -356,6 +361,80 @@ def Screen.untrimmed {V : Type} (rows : V → List Terminal.Vt.Row) (v : V) : Sc
       (rows v).map fun row =>
         { text := row.toList.flatMap fun c => String.utf8EncodeChar c.base, spans := [] },
     cursor := { x := 0, y := 0, visible := true }, title := "" }
+
+/-- A wrong part: a screen as `render` renders it, without its last line. -/
+@[expose]
+def Screen.bottomless {V : Type} (render : V → Screen) (v : V) : Screen :=
+  { render v with lines := (render v).lines.dropLast }
+
+/-- A wrong part: a screen as `render` renders it, its cursor's column and row counted from 1. -/
+@[expose]
+def Screen.oneBased {V : Type} (render : V → Screen) (v : V) : Screen :=
+  { render v with
+    cursor :=
+      { (render v).cursor with
+        x := (render v).cursor.x + 1, y := (render v).cursor.y + 1 } }
+
+/-- A wrong part: a screen as `render` renders it, with no window title. -/
+@[expose]
+def Screen.untitled {V : Type} (render : V → Screen) (v : V) : Screen :=
+  { render v with title := "" }
+
+/-- A wrong part: a row's line as `line` gives it, its text ended with a line feed. -/
+@[expose]
+def Line.newlined (line : Terminal.Vt.Row → Line) (row : Terminal.Vt.Row) : Line :=
+  { line row with text := (line row).text ++ [0x0A] }
+
+/-- A wrong part: a row's line as `line` gives it, its runs carried on over the blanks drawn with
+the default pen that end the row, in one more run of the default pen. -/
+@[expose]
+def Line.trailingPens (line : Terminal.Vt.Row → Line) (row : Terminal.Vt.Row) : Line :=
+  { line row with
+    spans :=
+      (line row).spans ++
+        if (row.toList.flatMap cellPens).length ≤ (Span.expand (line row).spans).length then []
+        else [⟨(row.toList.flatMap cellPens).length - (Span.expand (line row).spans).length, {}⟩] }
+
+/-- A wrong part: a row's line as `line` gives it, its runs led by one of no characters. -/
+@[expose]
+def Line.emptyRun (line : Terminal.Vt.Row → Line) (row : Terminal.Vt.Row) : Line :=
+  { line row with spans := ⟨0, {}⟩ :: (line row).spans }
+
+/-- A wrong part: a row's line as `line` gives it, with a run of each character, never one run of
+neighbours drawn with one pen. -/
+@[expose]
+def Line.unmerged (line : Terminal.Vt.Row → Line) (row : Terminal.Vt.Row) : Line :=
+  { line row with spans := (line row).spans.flatMap fun s => List.replicate s.length ⟨1, s.pen⟩ }
+
+/-- A wrong part: an update as `changes` gives it, which carries each line that changed twice. -/
+@[expose]
+def Screen.addedTwice (changes : Screen → Screen → Screen.Update) (told latest : Screen) :
+    Screen.Update :=
+  { changes told latest with lines := (changes told latest).lines ++ (changes told latest).lines }
+
+/-- A wrong part: an update as `changes` gives it, which never names a line that went. -/
+@[expose]
+def Screen.neverRemoves (changes : Screen → Screen → Screen.Update) (told latest : Screen) :
+    Screen.Update := { changes told latest with removed := [] }
+
+/-- A wrong part: an update as `changes` gives it, which names each line that went twice. -/
+@[expose]
+def Screen.removedTwice (changes : Screen → Screen → Screen.Update) (told latest : Screen) :
+    Screen.Update :=
+  { changes told latest with
+    removed := (changes told latest).removed ++ (changes told latest).removed }
+
+/-- A wrong part: an update as `changes` gives it, which carries the cursor whether or not it
+moved. -/
+@[expose]
+def Screen.alwaysCursor (changes : Screen → Screen → Screen.Update) (told latest : Screen) :
+    Screen.Update := { changes told latest with cursor := some latest.cursor }
+
+/-- A wrong part: an update as `changes` gives it, which carries the title whether or not it
+changed. -/
+@[expose]
+def Screen.alwaysTitle (changes : Screen → Screen → Screen.Update) (told latest : Screen) :
+    Screen.Update := { changes told latest with title := some latest.title }
 
 namespace Table
 
@@ -402,6 +481,94 @@ def spelledShadow (row : Terminal.Vt.Row) : List Span :=
   row.toList.map fun c =>
     { pen := Pen.of c.pen,
       cells := [{ width := c.width, scalars := scalar c.base :: c.marks.map scalar }] }
+
+/-- A wrong part: a terminal's grid as `grid` gives it, its rows and its columns swapped. -/
+@[expose]
+def transposed {V : Type} (grid : V → Grid) (v : V) : Grid :=
+  { grid v with
+    rows := (grid v).cols, cols := (grid v).rows }
+
+/-- A wrong part: runs of a row that draw all its cells in one run, with the default pen. -/
+@[expose]
+def penless (row : Terminal.Vt.Row) : List Span :=
+  [{ pen := Pen.of {}, cells := row.toList.map Cell.of }]
+
+/-- A wrong part: runs of a row as `runs` draws them, led by one of no cells. -/
+@[expose]
+def emptySpan (runs : Terminal.Vt.Row → List Span) (row : Terminal.Vt.Row) : List Span :=
+  { pen := Pen.of {}, cells := [] } :: runs row
+
+/-- A wrong part: runs of a row, one of each cell, never one run of neighbours drawn with one
+pen. -/
+@[expose]
+def cellRuns (row : Terminal.Vt.Row) : List Span :=
+  row.toList.map fun c => { pen := Pen.of c.pen, cells := [Cell.of c] }
+
+/-- The frame `f`, with each run of each row it carries as `g` makes it. -/
+@[expose]
+def Frame.mapSpans (g : Span → Span) (f : Frame) : Frame :=
+  { f with changed := f.changed.map fun r => (r.1, r.2.map g) }
+
+/-- A wrong part: a frame as `frames` gives it, of the size of the grid a pane holds, when it holds
+one. -/
+@[expose]
+def heldSize (frames : Nat → Option Grid → Grid → Frame) (version : Nat) (told : Option Grid)
+    (latest : Grid) : Frame :=
+  { frames version told latest with
+    rows := (told.map (·.rows)).getD (frames version told latest).rows,
+    cols := (told.map (·.cols)).getD (frames version told latest).cols }
+
+/-- A wrong part: a frame as `frames` gives it, with one more column, for a cursor past the last. -/
+@[expose]
+def cursorRoom (frames : Nat → Option Grid → Grid → Frame) (version : Nat) (told : Option Grid)
+    (latest : Grid) : Frame :=
+  { frames version told latest with cols := (frames version told latest).cols + 1 }
+
+/-- A wrong part: a frame as `frames` gives it, which also blanks each row of the grid a pane holds
+below the frame's last. -/
+@[expose]
+def clearsBelow (frames : Nat → Option Grid → Grid → Frame) (version : Nat) (told : Option Grid)
+    (latest : Grid) : Frame :=
+  { frames version told latest with
+    changed :=
+      (frames version told latest).changed ++
+        ((List.range ((told.map (·.rows)).getD 0)).drop (frames version told latest).rows).map
+          fun i => (i, []) }
+
+/-- A wrong part: a frame as `frames` gives it, each pen's attributes a bit up, bold as 2 and
+strike as 64. -/
+@[expose]
+def shiftedBits (frames : Nat → Option Grid → Grid → Frame) (version : Nat) (told : Option Grid)
+    (latest : Grid) : Frame :=
+  Frame.mapSpans (fun s => { s with pen := { s.pen with attrs := s.pen.attrs * 2 } })
+    (frames version told latest)
+
+/-- A wrong part: a frame as `frames` gives it, which writes a blank cell with no scalar. -/
+@[expose]
+def bareBlanks (frames : Nat → Option Grid → Grid → Frame) (version : Nat) (told : Option Grid)
+    (latest : Grid) : Frame :=
+  Frame.mapSpans
+    (fun s =>
+      { s with
+        cells := s.cells.map fun c => if c.scalars = [' '] then { c with scalars := [] } else c })
+    (frames version told latest)
+
+/-- A wrong part: a frame as `frames` gives it, numbered one less than asked. -/
+@[expose]
+def zeroBased (frames : Nat → Option Grid → Grid → Frame) (version : Nat) (told : Option Grid)
+    (latest : Grid) : Frame := { frames version told latest with version := version - 1 }
+
+/-- A wrong part: a frame as `frames` gives it, with no window title. -/
+@[expose]
+def untitled (frames : Nat → Option Grid → Grid → Frame) (version : Nat) (told : Option Grid)
+    (latest : Grid) : Frame := { frames version told latest with title := "" }
+
+/-- A wrong part: a frame as `frames` gives it, which carries each row it replaces twice. -/
+@[expose]
+def rowsTwice (frames : Nat → Option Grid → Grid → Frame) (version : Nat) (told : Option Grid)
+    (latest : Grid) : Frame :=
+  { frames version told latest with
+    changed := (frames version told latest).changed ++ (frames version told latest).changed }
 
 end Table
 
@@ -1052,6 +1219,55 @@ rather than `name@host`, a name no target takes among them. -/
 def RemoteClient.unqualified (R : RemoteClient) : RemoteClient :=
   { R with rows := fun _ records => records }
 
+/-- A wrong part: a relay that relays of a line what `relay` does, but writes the bytes an attach
+client shows of it in one output, however many, then the messages of it that end the attach. -/
+@[expose]
+def Remote.unsplit (relay : Id → Value → List Session.Wire.Msg) (id : Id) (message : Value) :
+    List Session.Wire.Msg :=
+  if Session.Wire.shown (relay id message) = [] then relay id message
+  else .output (Session.Wire.shown (relay id message)) :: (relay id message).filter (·.ends)
+
+/-- A wrong remote client: one that relays the bytes of each update of a host's attach in one
+output, however many (`Remote.unsplit`). -/
+@[expose]
+def RemoteClient.unsplit (R : RemoteClient) : RemoteClient :=
+  { R with relay := Remote.unsplit R.relay }
+
+/-- A wrong part: a relay that relays of a line what `relay` does but the messages that end the
+attach. -/
+@[expose]
+def Remote.endless (relay : Id → Value → List Session.Wire.Msg) (id : Id) (message : Value) :
+    List Session.Wire.Msg :=
+  (relay id message).filter fun m => !m.ends
+
+/-- A wrong remote client: one that relays no message that ends the attach (`Remote.endless`). -/
+@[expose]
+def RemoteClient.endless (R : RemoteClient) : RemoteClient :=
+  { R with relay := Remote.endless R.relay }
+
+/-- A wrong part: the params `keys` writes of keys, for a null subscription, whichever attach they
+were typed into. -/
+@[expose]
+def Remote.unnamed (keys : Id → List UInt8 → Value) (_ : Id) (bytes : List UInt8) : Value :=
+  keys .null bytes
+
+/-- A wrong remote client: one that writes the keys typed into an attach for a null subscription
+(`Remote.unnamed`). -/
+@[expose]
+def RemoteClient.unnamed (R : RemoteClient) : RemoteClient :=
+  { R with keys := Remote.unnamed R.keys }
+
+/-- A wrong part: the params of keys typed into an attach that carry them as text, a character of
+each byte, not in base64. -/
+@[expose]
+def Remote.textKeys (id : Id) (bytes : List UInt8) : Value :=
+  Keys.json { data := String.ofList (bytes.map fun b => Char.ofNat b.toNat), subscription := id }
+
+/-- A wrong remote client: one that writes the keys typed into an attach as text, not in base64
+(`Remote.textKeys`). -/
+@[expose]
+def RemoteClient.textKeys (R : RemoteClient) : RemoteClient := { R with keys := Remote.textKeys }
+
 namespace Table
 
 /-- A wrong part: a start that writes a frame, of an empty grid, before the hello, and otherwise
@@ -1182,6 +1398,140 @@ frame of another size kept the grid's rows (`Table.keepsRows`). -/
 @[expose]
 def Screener.keepsRows {V : Type} (Sc : Screener V) : Screener V :=
   { Sc with frames := Table.keepsRows }
+
+/-- A wrong screener: one that renders a screen without its last line (`Screen.bottomless`). -/
+@[expose]
+def Screener.bottomless {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with render := Screen.bottomless Sc.render }
+
+/-- A wrong screener: one whose lines end their text with a line feed (`Line.newlined`). -/
+@[expose]
+def Screener.newlined {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with line := Line.newlined Sc.line }
+
+/-- A wrong screener: one whose lines' runs carry on over the default blanks that end a row
+(`Line.trailingPens`). -/
+@[expose]
+def Screener.trailingPens {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with line := Line.trailingPens Sc.line }
+
+/-- A wrong screener: one whose lines' runs are led by one of no characters (`Line.emptyRun`). -/
+@[expose]
+def Screener.emptyRun {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with line := Line.emptyRun Sc.line }
+
+/-- A wrong screener: one whose lines have a run of each character (`Line.unmerged`). -/
+@[expose]
+def Screener.unmerged {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with line := Line.unmerged Sc.line }
+
+/-- A wrong screener: one that counts the cursor's column and row from 1 (`Screen.oneBased`). -/
+@[expose]
+def Screener.oneBased {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with render := Screen.oneBased Sc.render }
+
+/-- A wrong screener: one that renders a screen with no window title (`Screen.untitled`). -/
+@[expose]
+def Screener.untitled {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with render := Screen.untitled Sc.render }
+
+/-- A wrong screener: one whose tables' grids swap their rows and their columns
+(`Table.transposed`). -/
+@[expose]
+def Screener.transposed {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with grid := Table.transposed Sc.grid }
+
+/-- A wrong screener: one whose runs of a row draw all its cells with the default pen
+(`Table.penless`). -/
+@[expose]
+def Screener.penless {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with runs := Table.penless }
+
+/-- A wrong screener: one whose runs of a row are led by one of no cells (`Table.emptySpan`). -/
+@[expose]
+def Screener.emptySpan {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with runs := Table.emptySpan Sc.runs }
+
+/-- A wrong screener: one whose runs of a row are one of each cell (`Table.cellRuns`). -/
+@[expose]
+def Screener.cellRuns {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with runs := Table.cellRuns }
+
+/-- A wrong screener: one whose frames keep the size of the grid a pane holds
+(`Table.heldSize`). -/
+@[expose]
+def Screener.heldSize {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with frames := Table.heldSize Sc.frames }
+
+/-- A wrong screener: one whose frames have one more column (`Table.cursorRoom`). -/
+@[expose]
+def Screener.cursorRoom {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with frames := Table.cursorRoom Sc.frames }
+
+/-- A wrong screener: one whose frames also blank the rows a pane holds below their last
+(`Table.clearsBelow`). -/
+@[expose]
+def Screener.clearsBelow {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with frames := Table.clearsBelow Sc.frames }
+
+/-- A wrong screener: one whose frames write each pen's attributes a bit up
+(`Table.shiftedBits`). -/
+@[expose]
+def Screener.shiftedBits {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with frames := Table.shiftedBits Sc.frames }
+
+/-- A wrong screener: one whose frames write a blank cell with no scalar (`Table.bareBlanks`). -/
+@[expose]
+def Screener.bareBlanks {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with frames := Table.bareBlanks Sc.frames }
+
+/-- A wrong screener: one whose updates carry each line that changed twice
+(`Screen.addedTwice`). -/
+@[expose]
+def Screener.addedTwice {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with changes := Screen.addedTwice Sc.changes }
+
+/-- A wrong screener: one whose updates never name a line that went (`Screen.neverRemoves`). -/
+@[expose]
+def Screener.neverRemoves {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with changes := Screen.neverRemoves Sc.changes }
+
+/-- A wrong screener: one whose updates name each line that went twice (`Screen.removedTwice`). -/
+@[expose]
+def Screener.removedTwice {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with changes := Screen.removedTwice Sc.changes }
+
+/-- A wrong screener: one whose updates carry the cursor whether or not it moved
+(`Screen.alwaysCursor`). -/
+@[expose]
+def Screener.alwaysCursor {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with changes := Screen.alwaysCursor Sc.changes }
+
+/-- A wrong screener: one whose updates carry the title whether or not it changed
+(`Screen.alwaysTitle`). -/
+@[expose]
+def Screener.alwaysTitle {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with changes := Screen.alwaysTitle Sc.changes }
+
+/-- A wrong screener: one whose frames are numbered one less than asked (`Table.zeroBased`). -/
+@[expose]
+def Screener.zeroBased {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with frames := Table.zeroBased Sc.frames }
+
+/-- A wrong screener: one whose frames have no window title (`Table.untitled`). -/
+@[expose]
+def Screener.untitledFrames {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with frames := Table.untitled Sc.frames }
+
+/-- A wrong screener: one whose frames carry each row they replace twice (`Table.rowsTwice`). -/
+@[expose]
+def Screener.rowsTwice {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with frames := Table.rowsTwice Sc.frames }
+
+/-- A wrong screener: one whose logs count none of the entries they drop (`Log.uncounted`). -/
+@[expose]
+def Screener.uncountedLog {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with push := Log.uncounted }
 
 end Linger.App.Serve
 

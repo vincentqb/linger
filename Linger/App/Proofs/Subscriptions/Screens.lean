@@ -1,0 +1,399 @@
+module
+
+public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.Wrong
+import all Linger.App.CoreSpec
+import all Linger.App.CoreSpec.Screen
+import all Linger.App.CoreCode.Serve
+import all Linger.App.CoreCode.Screener
+import all Linger.App.CoreCode.RemoteClient
+import all Linger.App.CoreCode.Codec
+import all Linger.App.Proofs.Screener
+import all Linger.App.Proofs.RemoteClient
+import all Linger.App.Proofs.Screen
+import all Linger.App.Proofs.Table
+import all Linger.App.Proofs.Hosts
+import all Linger.App.Proofs.Stream
+import all Linger.App.Proofs.Codec
+import all Linger.App.Proofs.Request
+import all Linger.App.Proofs.Subscriptions
+import all Terminal.CoreCode.Vt
+import all Terminal.CoreCode.Render
+import all Linger.Display.CoreCode.Listing
+
+/-! # Subscriptions are exact: what a screener and a remote client get wrong
+
+The refutations behind the kills of `subscriptions_exact` whose wrong part is what `serve` shows of
+a terminal (`Screener`) or what linger relays of a host's attach and writes of the keys typed into
+it (`RemoteClient`), each of the wrong part wrapped around linger's own and at the input its kill
+gives: a line of a screen and a run or a frame of a table, at a fresh terminal of a cell or two, or
+one fed a sequence; an update of a screen's table and a table's frame, at the state a clean handshake
+reaches, of any screener (`SubscriptionsExact.changes_exact`, `SubscriptionsExact.follows_ready`);
+a log, of one entry and a cap of none; and a remote attach, of a stream of one update or of none. -/
+
+namespace Linger.App.Serve
+
+open ExactJSON (Value)
+open Terminal
+
+/-- linger's connection is ready, in the protocol version it speaks, once a clean handshake
+ends. -/
+theorem ready_cleanHandshake :
+    impl.phase (reach impl.init impl.step cleanHandshake) = .ready protocolVersion := by
+  show State.phase (reach State.init step cleanHandshake) = _
+  rw [reach_cleanHandshake]
+  rfl
+
+section
+
+variable {V : Type} {live : V → Prop} {screenText : V → List UInt8} {rowCount : V → Nat}
+  {getRow : V → Nat → Vt.Row} {cursorPos : V → Nat × Nat} {getModes : V → Vt.Modes}
+  {windowTitle : V → String} {textChar : Char → Char} {rowText : Vt.Row → List UInt8} {J : Json}
+  {C : Cli} {Sc : Screener V} {R : RemoteClient} {colCount : V → Nat}
+  {utf8s : List Char → List UInt8} {trim : List Char → List Char} {P : Table.Peer.Machine}
+
+/-- Of any parts whose subscriptions are exact with linger's connection, every update a screen's
+table sends is exact, from any screen to any other, as it is at the state a clean handshake
+reaches. -/
+theorem SubscriptionsExact.changes_exact
+    (h :
+      SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText impl J C Sc R colCount utf8s trim P)
+    (told latest : Screen) : Screen.Exact told latest (Sc.changes told latest) :=
+  (h.screen_table_exact cleanHandshake protocolVersion (.integer 1) told latest latest {}
+      ready_cleanHandshake).2.2
+
+/-- Of any parts whose subscriptions are exact with linger's connection, a table follows its screen
+at the state a clean handshake reaches. -/
+theorem SubscriptionsExact.follows_ready
+    (h :
+      SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText impl J C Sc R colCount utf8s trim P) :
+    TableFollows State.watching step J.result C.answer C.code Sc.frames Session.Wire.Decoder.feed {}
+      Session.Wire.Decoder.errored (reach State.init step cleanHandshake) :=
+  h.table_follows cleanHandshake protocolVersion ready_cleanHandshake
+
+end
+
+/-! ## A screen's lines -/
+
+/-- A screen rendered without its last line holds none of a fresh terminal's one row. -/
+theorem Screen.rejects_bottomless :
+    (Screen.bottomless Screen.render (Vt.Vt.init 1 1)).lines ≠
+      (List.range (Vt.Vt.init 1 1).rowCount).map fun y => Line.of ((Vt.Vt.init 1 1).getRow y) := by
+  decide +kernel
+
+/-- A line whose text ends with a line feed is not an empty row as `capture` prints it. -/
+theorem Line.rejects_newlined : (Line.newlined Line.of #[]).text ≠ Render.rowText #[] := by
+  decide +kernel
+
+/-- A line whose runs carry on over the blanks that end its row covers a blank cell drawn with the
+default pen, which `Line.pens` leaves out. -/
+theorem Line.rejects_trailingPens :
+    Span.expand (Line.trailingPens Line.of #[{}]).spans ≠ Line.pens #[{}] := by decide +kernel
+
+/-- A line whose runs are led by one of no characters holds a run that covers none. -/
+theorem Line.rejects_emptyRun : ¬∀ s ∈ (Line.emptyRun Line.of #[]).spans, 0 < s.length :=
+  fun long => Nat.lt_irrefl 0 (long _ List.mem_cons_self)
+
+/-- A line with a run of each character holds two runs in turn of one pen, of a row of two
+characters drawn with the default pen. -/
+theorem Line.rejects_unmerged :
+    ¬∀
+        pair ∈
+          (Line.unmerged Line.of #[{ base := 'a' }, { base := 'a' }]).spans.zip
+            (Line.unmerged Line.of #[{ base := 'a' }, { base := 'a' }]).spans.tail,
+        pair.1.pen ≠ pair.2.pen := by
+  decide +kernel
+
+/-- A screen whose cursor counts from 1 places it past where the terminal has it, of any
+terminal. -/
+theorem Screen.rejects_oneBased (v : Vt.Vt) :
+    (Screen.oneBased Screen.render v).cursor ≠
+      { x := v.cursorPos.1, y := v.cursorPos.2, visible := v.getModes.cursorVisible } := by
+  simp [Screen.oneBased, Screen.render_cursor]
+
+/-- A screen with no window title is not one of a terminal whose program titled it `x`. -/
+theorem Screen.rejects_untitled :
+    (Screen.untitled Screen.render
+          ((Vt.Vt.init 1 1).feed [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x07])).title ≠
+      ((Vt.Vt.init 1 1).feed [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x07]).windowTitle.map
+        Render.textChar := by
+  intro same
+  have titled : ((Vt.Vt.init 1 1).feed [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x07]).windowTitle = "x" := by
+    decide +kernel
+  rw [titled] at same
+  exact absurd (String.map_eq_empty.mp same.symm) (by decide)
+
+/-! ## A table's runs and frames -/
+
+/-- A grid whose rows and columns are swapped has two rows, of a fresh terminal of two columns and
+one row. -/
+theorem Table.rejects_transposed :
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
+        Render.dropTrailingBlanks Render.rowText Screen.render Table.row
+        (Table.transposed Table.render) Table.changes := by
+  intro h
+  exact
+    absurd (congrArg Table.Grid.rows (h (Vt.Vt.init 2 1) #[] 0 none (.init 2 1)).1)
+      (by decide +kernel)
+
+/-- Runs that draw every cell with the default pen give a bold cell the default pen. -/
+theorem Table.rejects_penless :
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
+        Render.dropTrailingBlanks Render.rowText Screen.render Table.penless Table.render
+        Table.changes := by
+  intro h
+  exact
+    absurd (h (Vt.Vt.init 1 1) #[{ pen := { bold := true } }] 0 none (.init 1 1)).2.2.1
+      (by decide +kernel)
+
+/-- Runs led by one of no cells hold a run of no cells. -/
+theorem Table.rejects_emptySpan :
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
+        Render.dropTrailingBlanks Render.rowText Screen.render (Table.emptySpan Table.row)
+        Table.render Table.changes := by
+  intro h
+  exact (h (Vt.Vt.init 1 1) #[] 0 none (.init 1 1)).2.2.2.1.1 _ List.mem_cons_self rfl
+
+/-- Runs of one cell each hold two runs in turn of one pen, of a row of two characters drawn with
+the default pen. -/
+theorem Table.rejects_cellRuns :
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
+        Render.dropTrailingBlanks Render.rowText Screen.render Table.cellRuns Table.render
+        Table.changes := by
+  intro h
+  exact
+    absurd (h (Vt.Vt.init 1 1) #[{ base := 'a' }, { base := 'a' }] 0 none (.init 1 1)).2.2.2.1.2
+      (by decide +kernel)
+
+/-- Frames that keep the size of the grid a pane holds have 1001 rows, from a grid that has
+them. -/
+theorem Table.rejects_heldSize :
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
+        Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
+        (Table.heldSize Table.changes) := by
+  intro h
+  have :=
+    (h (Vt.Vt.init 1 1) #[] 0
+        (some { rows := 1001, cols := 1, lines := [], cursor := ⟨0, 0, true⟩, title := "" })
+        (.init 1 1)).2.2.2.2.2.1
+  simp [Table.heldSize] at this
+
+/-- Frames with one more column have 1001, of a fresh terminal of 1000. -/
+theorem Table.rejects_cursorRoom :
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
+        Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
+        (Table.cursorRoom Table.changes) := by
+  intro h
+  exact absurd (h (Vt.Vt.init 1000 1) #[] 0 none (.init 1000 1)).2.2.2.2.2.2.1 (by decide +kernel)
+
+/-- Frames that blank the rows a pane holds below their last carry a row past theirs, from a grid of
+two rows to a fresh terminal of one. -/
+theorem Table.rejects_clearsBelow :
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
+        Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
+        (Table.clearsBelow Table.changes) := by
+  intro h
+  have below :=
+    (h (Vt.Vt.init 1 1) #[] 0
+          (some { rows := 2, cols := 1, lines := [[], []], cursor := ⟨0, 0, true⟩, title := "" })
+          (.init 1 1)).2.2.2.2.2.2.2
+      (1, []) (by decide +kernel)
+  exact absurd below.1 (by decide +kernel)
+
+/-- Frames that write each pen's attributes a bit up write a struck cell's with a bit serve-table 1
+has no attribute for, of a fresh terminal of one cell fed `ESC [ 9 m A`. -/
+theorem Table.rejects_shiftedBits :
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
+        Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
+        (Table.shiftedBits Table.changes) := by
+  intro h
+  have struck :=
+    (h ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x39, 0x6D, 0x41]) #[] 0 none
+          (.feed (.init 1 1) _)).2.2.2.2.2.2.2
+      (0, [{ pen := ⟨.own, .own, 64⟩, cells := [⟨1, ['A']⟩] }]) (by decide +kernel)
+  exact absurd (struck.2 _ (List.mem_singleton_self _)).1 (by decide)
+
+/-- Frames that write a blank cell with no scalar write a fresh terminal's blank so, a cell
+serve-table 1 does not admit. -/
+theorem Table.rejects_bareBlanks :
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
+        Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
+        (Table.bareBlanks Table.changes) := by
+  intro h
+  have blank :=
+    (h (Vt.Vt.init 1 1) #[] 0 none (.init 1 1)).2.2.2.2.2.2.2
+      (0, [{ pen := ⟨.own, .own, 0⟩, cells := [⟨1, []⟩] }]) (by decide +kernel)
+  have := (blank.2 _ (List.mem_singleton_self _)).2 _ (List.mem_singleton_self _)
+  simp [Table.Cell.Admitted] at this
+
+/-- Frames numbered one less than asked are not numbered as asked, at any state. -/
+theorem table_follows_rejects_zeroBased (s : State) :
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code
+        (Table.zeroBased Table.changes) Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored
+        s := by
+  intro h
+  have :=
+    (h (.integer 1) false 0 none
+        { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "" }
+        { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "" } .done {} none {}
+        (.near {}) [] ⟨"", none⟩).2.2.2.1
+  simp [Table.zeroBased] at this
+
+/-- Frames with no window title bring a pane from no grid to one with none, where the latest is
+titled `x`, at any state. -/
+theorem table_follows_rejects_untitled (s : State) :
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code
+        (Table.untitled Table.changes) Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored
+        s := by
+  intro h
+  have exact :=
+    (h (.integer 1) false 0 none
+          { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "x" }
+          { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "x" } .done {} none
+          {} (.near {}) [] ⟨"", none⟩).2.2.2.2
+      rfl (fun _ none_eq => by cases none_eq)
+  have := congrArg Table.Grid.title exact.1
+  simp [Table.untitled, Table.Grid.apply] at this
+
+/-- Frames that carry each row they replace twice name a row twice, from no grid to one of one row,
+at any state. -/
+theorem table_follows_rejects_rowsTwice (s : State) :
+    ¬TableFollows State.watching step result Api.answer Os.Answer.code
+        (Table.rowsTwice Table.changes) Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored
+        s := by
+  intro h
+  have exact :=
+    (h (.integer 1) false 0 none
+          { rows := 1, cols := 1, lines := [[{ pen := ⟨.own, .own, 0⟩, cells := [⟨1, ['a']⟩] }]],
+            cursor := ⟨0, 0, true⟩, title := "" }
+          { rows := 1, cols := 1, lines := [[{ pen := ⟨.own, .own, 0⟩, cells := [⟨1, ['a']⟩] }]],
+            cursor := ⟨0, 0, true⟩, title := "" }
+          .done {} none {} (.near {}) [] ⟨"", none⟩).2.2.2.2
+      rfl (fun _ none_eq => by cases none_eq)
+  exact absurd exact.2.2 (by decide +kernel)
+
+/-! ## A screen's updates -/
+
+/-- Updates that carry each changed line twice name a line twice, from a screen of no line to one
+of one. -/
+theorem Screen.rejects_addedTwice :
+    ¬∀ told latest : Screen,
+        Screen.Exact told latest (Screen.addedTwice Screen.changes told latest) :=
+  fun h =>
+  absurd (h ⟨[], ⟨0, 0, true⟩, ""⟩ ⟨[⟨[0x41], []⟩], ⟨0, 0, true⟩, ""⟩).2.2.2.2.1 (by decide +kernel)
+
+/-- Updates that never name a line that went keep the line a screen lost, from a screen of one line
+to one of none. -/
+theorem Screen.rejects_neverRemoves :
+    ¬∀ told latest : Screen,
+        Screen.Exact told latest (Screen.neverRemoves Screen.changes told latest) := by
+  intro h
+  have :=
+    ((h ⟨[⟨[0x41], []⟩], ⟨0, 0, true⟩, ""⟩ ⟨[], ⟨0, 0, true⟩, ""⟩).2.2.2.2.2.1 0).mpr (by decide)
+  simp [Screen.neverRemoves] at this
+
+/-- Updates that name each line that went twice name a line twice, from a screen of one line to one
+of none. -/
+theorem Screen.rejects_removedTwice :
+    ¬∀ told latest : Screen,
+        Screen.Exact told latest (Screen.removedTwice Screen.changes told latest) :=
+  fun h =>
+  absurd (h ⟨[⟨[0x41], []⟩], ⟨0, 0, true⟩, ""⟩ ⟨[], ⟨0, 0, true⟩, ""⟩).2.2.2.2.2.2.1
+    (by decide +kernel)
+
+/-- Updates that carry the cursor whether or not it moved carry it when it did not. -/
+theorem Screen.rejects_alwaysCursor :
+    ¬∀ told latest : Screen,
+        Screen.Exact told latest (Screen.alwaysCursor Screen.changes told latest) := by
+  intro h
+  have := (h ⟨[], ⟨0, 0, true⟩, ""⟩ ⟨[], ⟨0, 0, true⟩, ""⟩).2.2.2.2.2.2.2.1
+  simp [Screen.alwaysCursor] at this
+
+/-- Updates that carry the title whether or not it changed carry it when it did not. -/
+theorem Screen.rejects_alwaysTitle :
+    ¬∀ told latest : Screen,
+        Screen.Exact told latest (Screen.alwaysTitle Screen.changes told latest) := by
+  intro h
+  have := (h ⟨[], ⟨0, 0, true⟩, ""⟩ ⟨[], ⟨0, 0, true⟩, ""⟩).2.2.2.2.2.2.2.2
+  simp [Screen.alwaysTitle] at this
+
+/-! ## A remote attach -/
+
+/-- A relay that writes the bytes of an update in one output writes one too long for a frame, of an
+update that carries more bytes than a frame holds. -/
+theorem Remote.unsplit_overfull {id : Id} {bytes : List UInt8} {update : Value}
+    (carried : Carries id bytes update) (long : Session.Wire.maxPayload < bytes.length) :
+    ∃ m ∈ Remote.unsplit Remote.relay id (Remote.output update), ¬m.Fits := by
+  have shown : Session.Wire.shown (Remote.relay id (Remote.output update)) ≠ [] := by
+    rw [relay_output carried, shown_outputFrames]
+    intro empty
+    rw [List.append_eq_nil_iff] at empty
+    rw [empty.1] at long
+    simp at long
+  refine ⟨.output (Session.Wire.shown (Remote.relay id (Remote.output update))), ?_, ?_⟩
+  · simp [Remote.unsplit, shown]
+  · rw [relay_output carried, shown_outputFrames]
+    simp only [Session.Wire.Msg.Fits, List.length_append]
+    omega
+
+/-- A relay that writes the bytes of an update in one output relays one that does not fit a frame,
+of a stream of one update of a byte more than a frame holds. -/
+theorem Remote.relays_rejects_unsplit :
+    ¬∀ (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8),
+        Remote.Relays (Remote.unsplit Remote.relay) Remote.keys id stream typed := by
+  intro h
+  obtain ⟨bytes, long⟩ : ∃ bytes : List UInt8, Session.Wire.maxPayload < bytes.length :=
+    ⟨List.replicate (Session.Wire.maxPayload + 1) 0, by simp⟩
+  have carried := (Remote.relays (.integer 2) [] bytes).2.2
+  have fits :=
+    ((h (.integer 2) [(Remote.keys (.integer 2) bytes, bytes)] []).1
+        (fun update member => by
+          rw [List.mem_singleton] at member
+          subst member
+          exact carried)
+        (by simp)).1
+  obtain ⟨m, member, unfit⟩ := Remote.unsplit_overfull carried long
+  exact unfit (fits m (by simpa using member))
+
+/-- A relay that relays no message that ends an attach does not end one whose update carries
+`closed`. -/
+theorem Remote.relays_rejects_endless :
+    ¬∀ (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8),
+        Remote.Relays (Remote.endless Remote.relay) Remote.keys id stream typed := by
+  intro h
+  obtain ⟨m, member, ends⟩ :=
+    (h (.integer 2) [] []).2.1 (.table #[("closed", .null), ("subscription", .integer 2)])
+      (by simp [member?, List.lookup, ExactJSON.RPC.RequestId.value])
+      (by simp [member?, List.lookup])
+  simp [Remote.endless, List.mem_filter, ends] at member
+
+/-- Keys written for a null subscription do not name the attach they were typed into. -/
+theorem Remote.relays_rejects_unnamed :
+    ¬∀ (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8),
+        Remote.Relays Remote.relay (Remote.unnamed Remote.keys) id stream typed := by
+  intro h
+  have := (h (.integer 2) [] []).2.2.1
+  simp [Remote.unnamed, Remote.keys, toValue_keys, Keys.json, member?, List.lookup,
+    ExactJSON.RPC.RequestId.value] at this
+
+/-- Keys written as text, a character of each byte, carry no base64 of the key `a`. -/
+theorem Remote.relays_rejects_textKeys :
+    ¬∀ (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8),
+        Remote.Relays Remote.relay Remote.textKeys id stream typed := by
+  intro h
+  obtain ⟨text, data, decoded⟩ := (h (.integer 2) [] [0x61]).2.2.2
+  simp [Remote.textKeys, Keys.json, member?, List.lookup] at data
+  subst data
+  revert decoded
+  decide
+
+/-! ## A log -/
+
+/-- A log that counts none of the entries it drops counts none of the one it drops with a cap of
+none. -/
+theorem Log.rejects_uncounted :
+    (([()] : List Unit).foldl (Log.uncounted 0) {}).dropped ≠ [()].length - 0 := by decide
+
+end Linger.App.Serve
