@@ -75,7 +75,11 @@ code_grep '^[[:space:]]+rt ← drainConns rt$' 'Linger/Session/WorldCode/Daemon.
 # A client read failure is local to that peer. The close frame cannot prove an
 # IO catch exists: tie errors and EOF to the same fd retirement and pure event.
 # Every retirement goes through Rt.closeConn, so its body is tied too: it closes
-# the fd, then forgets that transport alone.
+# the fd, once, while the runtime's record of its open transports holds it, then
+# forgets that transport alone. Every admission joins the record (`Rt.admit`), and
+# the loop's cleanup closes what the record holds, never what the copy of the
+# runtime an earlier step left lists: Linger.Session.Suites.Delivery fails a round
+# after a close, and after an admission, and hears each connection closed once.
 # Linger.Session.Suites.Robust closes an unread reply and requires the original shell to run again.
 # A read reaches the session only through its connection's framer (`Framer`), which the daemon
 # keeps through linger's framing, `Linger.Session.framer`, the framing `framing_exact` states, and
@@ -117,8 +121,14 @@ flat_has "$daemon_code" 'let mut rt := [{] rt with upgrades := [[][(]asker, exe[
   || fail "an upgrade must wait, without refusing, while a connection's framer holds a message, which the handoff does not carry"
 [ "$(code_count '[.](bytes|msg|malformed)([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/*.lean')" -eq 1 ] \
   || fail "the daemon makes a read, message or malformed event outside its connections' framer"
-flat_has "$daemon_code" 'def Rt[.]closeConn [(]rt : Rt M[)] [(]fd : UInt32[)] : IO [(]Rt M[)] := do close fd return [{] rt with conns := rt[.]conns[.]filter [(]·[.]fd != fd[)] [}]' \
-  || fail "Rt.closeConn must close the fd before it forgets only that connection"
+flat_has "$daemon_code" 'def Rt[.]closeConn [(]rt : Rt M[)] [(]fd : UInt32[)] : IO [(]Rt M[)] := do if ← rt[.]owned[.]modifyGet fun fds => [(]fds[.]contains fd, fds[.]erase fd[)] then close fd return [{] rt with conns := rt[.]conns[.]filter [(]·[.]fd != fd[)] [}]' \
+  || fail "Rt.closeConn must close the fd, once, while the record of open transports holds it, before it forgets only that connection"
+flat_has "$daemon_code" 'def Rt[.]admit [(]rt : Rt M[)] [(]c : Conn[)] : IO [(]Rt M[)] := do rt[.]owned[.]modify [(]· [+][+] [[]c[.]fd[]][)] return [{] rt with conns := rt[.]conns [+][+] [[]c[]] [}]' \
+  || fail "an admitted transport must join the record of open transports"
+[ "$(code_count 'conns := rt[.]conns [+][+]' 'Linger/Session/WorldCode/Daemon.lean')" -eq 1 ] \
+  || fail "the daemon admits a transport outside Rt.admit"
+! flat_has "$daemon_code" 'for c in [(]?(← )?(rt|latest[.]get)[)]?[.]conns do close c[.]fd' \
+  || fail "the daemon closes a transport a copy of the runtime lists"
 # A round reads at most `Notify.perRound` of the program's notifications, each one datagram of at
 # most `Notify.cap` bytes, and steps each as one `notified` event, which the daemon makes nowhere
 # else: a program that floods its socket holds up a round by that many reads at most. No headline
@@ -240,7 +250,7 @@ code_grep '^[[:space:]]+rt := [{] rt with acceptAfter := some [(][(]← monotoni
   || fail "admission failures must renew their retry deadline"
 flat_has "$daemon_code" 'try setNonblock fd catch err => close fd throw err' \
   || fail "failed client setup must release its accepted descriptor"
-flat_has "$daemon_code" 'rt := [{] rt with conns := rt[.]conns [+][+] [[][{] fd [}][]], acceptAfter := none [}]' \
+flat_has "$daemon_code" 'rt ← rt[.]admit [{] fd [}] rt := [{] rt with acceptAfter := none [}]' \
   || fail "successful admission must clear the failure latch"
 
 # Recovery diagnostics must not throw a second IO error. The robust suite

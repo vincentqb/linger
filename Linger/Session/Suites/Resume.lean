@@ -38,7 +38,7 @@ def checkpointRetry : IO Unit := do
   let labels := [("description", "kept")]
   let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
     { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 20 5) labels [], listenFd := 0,
-      ptyFd := 0, childPid := 0,
+      ptyFd := 0, childPid := 0, owned := ← IO.mkRef [],
       saveCkpt := fun st => do
         attempts.modify (· + 1)
         if (← attempts.get) == 1 then

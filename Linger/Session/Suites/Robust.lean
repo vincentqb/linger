@@ -528,7 +528,8 @@ when checkpoints and logs share a full filesystem. Exercise each recovery path. 
 def failedDiagnostics : IO Unit := do
   let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
     { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] [], listenFd := 0, ptyFd := 0,
-      childPid := 0, saveCkpt := fun _ => throw (IO.userError "injected checkpoint save failure"),
+      childPid := 0, owned := ← IO.mkRef [],
+      saveCkpt := fun _ => throw (IO.userError "injected checkpoint save failure"),
       dropCkpt := throw (IO.userError "injected checkpoint delete failure") }
   let full :=
     (Linger.Session.Buf.bufOffer ptyInCap .empty (ByteArray.mk (Array.replicate ptyInCap 0))).1
@@ -1150,7 +1151,8 @@ private def mainChecks (e : Env) : IO Unit := do
       peers := peers.push fd.toUInt64.toUInt32
   let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
     { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] [], listenFd := lfd, ptyFd,
-      childPid := sleepPid, saveCkpt := fun _ => pure (), dropCkpt := pure () }
+      childPid := sleepPid, owned := ← IO.mkRef [], saveCkpt := fun _ => pure (),
+      dropCkpt := pure () }
   let (bounded, connected) ← Linger.Session.Shell.Daemon.pollRound rt
   expect
       (peers.size == 2 * maxClients && bounded.conns.length ≤ maxClients &&
@@ -1185,7 +1187,8 @@ private def mainChecks (e : Env) : IO Unit := do
   let q := (Linger.Session.Buf.bufEnqueue outbufCap .empty full).1
   let cutRt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
     { st, listenFd := cutListen, ptyFd := cutFd, childPid := 1,
-      conns := [{ fd := cutFd, out := q }], saveCkpt := fun _ => pure (), dropCkpt := pure () }
+      conns := [{ fd := cutFd, out := q }], owned := ← IO.mkRef [cutFd],
+      saveCkpt := fun _ => pure (), dropCkpt := pure () }
   let (cutRt', follow) ← Linger.Session.Shell.Daemon.runEffect cutRt (.send id .done)
   let peerEof ← Os.Shell.read cutPeer 1
   let pumped ← Linger.Session.Shell.Daemon.pump cutRt' follow

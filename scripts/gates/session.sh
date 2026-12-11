@@ -306,7 +306,7 @@ for tie in \
   'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd try IO[.]FS[.]removeFile sockPath catch _ => pure [(][)][[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
   'finally if let some fd := [(]← latest[.]get[)][.]daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd' \
   'locks := [(]rt[.]locks [+][+] rt[.]daemonLock[.]toList[)][.]map [(]·[.]toNat[)], conns,' \
-  'finally let rt ← latest[.]get for c in rt[.]conns do close c[.]fd let outcome ← stopProgram rt let rt ← settleRecord rt try record[.]save [(]rt[.]final[.]getD [(][.]ended outcome[)][)]' \
+  'finally let rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd let outcome ← stopProgram rt let rt ← settleRecord rt try record[.]save [(]rt[.]final[.]getD [(][.]ended outcome[)][)]' \
   'let previous ← record[.]load let previousFinal ← try record[.]loadFinal catch err => report' \
   'let putFinalBack : IO Unit := do try record[.]restoreFinal previousFinal catch err => report' \
   'let putBack : IO Unit := do try record[.]restore previous finally putFinalBack record[.]restoreFinal none try record[.]save [(][.]running none[)] catch err => putFinalBack throw err let spawned ← try trySpawnPty' \

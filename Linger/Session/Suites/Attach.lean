@@ -69,7 +69,7 @@ def closeFeedback (e : Env) : IO Unit := do
       -- program runs here, so the stop the end asks for reports that pid 0 leads no session
       let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
         { st, listenFd := listener, ptyFd := 0, childPid := 0, conns := [{ fd }],
-          ending := if exiting then some (.exited 0) else none,
+          owned := ← IO.mkRef [fd], ending := if exiting then some (.exited 0) else none,
           saveCkpt := fun _ => saved.modify (· + 1), dropCkpt := dropped.modify (· + 1) }
       try
         let after ←

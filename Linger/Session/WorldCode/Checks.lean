@@ -483,6 +483,7 @@ public def checkDriverResponds : IO Unit := do
         let rt : Shell.Daemon.Rt Session.impl :=
           { st, listenFd := listen, ptyFd := 0xFFFFFF, childPid := pid,
             conns := [sent, replayed, closed],
+            owned := ← IO.mkRef [sent.fd, replayed.fd, closed.fd],
             saveCkpt := fun _ => refute "the check's checkpoint fails",
             dropCkpt := refute "the check's delete fails" }
         let expect (eff : Effect Terminal.Replay.Plan) (rt : Shell.Daemon.Rt Session.impl)

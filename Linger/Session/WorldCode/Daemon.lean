@@ -199,6 +199,13 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   /-- Owned transports, open or draining after a close, in admission order; never more
   than `maxClients`. -/
   conns : List Conn := []
+  /-- The sockets of the transports that are open, one record that every copy of the runtime
+  shares: the daemon closes a transport's socket only while the record holds it (`Rt.closeConn`).
+  A copy an earlier step left, which `run`'s cleanup reads when a later step throws, may still list
+  a transport another copy closed since, whose number the kernel may have given another descriptor
+  of the process meanwhile, and may lack one admitted since (`Rt.admit`); the record says what is
+  open. -/
+  owned : IO.Ref (List UInt32)
   /-- Admission is suspended until this deadline. Keep the failure latched
   until an accept succeeds so continuing pressure produces one diagnostic. -/
   acceptAfter : Option Nat := none
@@ -291,10 +298,20 @@ def Rt.conn? (rt : Rt M) (fd : UInt32) : Option Conn := rt.conns.find? (·.fd ==
 def Rt.setConn (rt : Rt M) (c : Conn) : Rt M :=
   { rt with conns := rt.conns.map (fun c' => if c'.fd == c.fd then c else c') }
 
-/-- Close `fd` and forget its transport. -/
+/-- Close `fd` and forget its transport, closing it only while the runtime's record of its open
+transports holds it (`owned`), so that a copy of the runtime that still lists a transport another
+copy closed closes nothing: the number may be another descriptor's by now. -/
 def Rt.closeConn (rt : Rt M) (fd : UInt32) : IO (Rt M) := do
-  close fd
+  if ← rt.owned.modifyGet fun fds => (fds.contains fd, fds.erase fd) then
+    close fd
   return { rt with conns := rt.conns.filter (·.fd != fd) }
+
+/-- Own the transport `c`, as an accept does: its socket joins the runtime's record of its open
+transports (`owned`), which every copy of the runtime shares, so that whichever copy a cleanup
+reads, the socket closes once. -/
+def Rt.admit (rt : Rt M) (c : Conn) : IO (Rt M) := do
+  rt.owned.modify (· ++ [c.fd])
+  return { rt with conns := rt.conns ++ [c] }
 
 /-- Wait for the running write and the one waiting for it, and give how each ended: no other can
 start meanwhile. A write the disk holds up longer than a second says so once, naming `what`, and
@@ -855,9 +872,8 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
         catch err =>
           close fd
           throw err
-        rt :=
-          { rt with
-            conns := rt.conns ++ [{ fd }], acceptAfter := none }
+        rt ← rt.admit { fd }
+        rt := { rt with acceptAfter := none }
         events := events ++ [.connected fd.toNat]
       catch err =>
         if rt.acceptAfter.isNone then
@@ -1024,8 +1040,8 @@ def drainConns (rt : Rt M) : IO (Rt M) := do
         | none =>
           rt ← rt.closeConn c.fd
   for c in rt.conns do
-    close c.fd
-  return { rt with conns := [] }
+    rt ← rt.closeConn c.fd
+  return rt
 
 /-- The line a starting daemon logs the first time it finds a lock held: it waits for its locks
 up to the process's `claimWaitMs`, the hang bound (`patient`), since an offline reader holds both
@@ -1307,12 +1323,13 @@ private def upgradeAsked (id : String) (login : Bool) (rt : Rt M) : IO (Rt M) :=
 runs, and what an upgraded image does once it has taken the handoff. Each round polls, feeds the
 round's events and a tick through the session, carries out an upgrade the round asked for, writes
 to the program, and asks the name's end record to say what the daemon sees. Once the session
-exits it drains the connections; however the loop ends, it closes every connection, stops the
-program if it still runs, ends what of the program's process group and terminal session outlives
-it, writes the end record, waits for the saves, reaps the program, and closes the pty and the
-signal pipe. First it logs what the host keeps from it (`Os.Shell.lacks`), once an image. -/
-private def run (id : String) (login : Bool) (record : RecordFile M) (latest : IO.Ref (Rt M)) :
-    IO Unit := do
+exits it drains the connections; however the loop ends, it closes every connection still open,
+as the runtime's record of them says (`owned`), stops the program if it still runs, ends what of
+the program's process group and terminal session outlives it, writes the end record, waits for the
+saves, reaps the program, and closes the pty and the signal pipe. First it logs what the host keeps
+from it (`Os.Shell.lacks`), once an image. -/
+def run (id : String) (login : Bool) (record : RecordFile M) (latest : IO.Ref (Rt M)) : IO Unit :=
+  do
   try
     for lack in ← Os.Shell.lacks do
       report s!"linger: {lack.line}"
@@ -1335,10 +1352,12 @@ private def run (id : String) (login : Bool) (record : RecordFile M) (latest : I
       latest.set rt
     rt ← drainConns rt
     latest.set rt
+  -- the copy of the runtime a round that threw left may still list a connection the round closed,
+  -- and lack one it admitted: the cleanup closes those the record holds
   finally
     let rt ← latest.get
-    for c in rt.conns do
-      close c.fd
+    for fd in ← rt.owned.modifyGet fun fds => (fds, []) do
+      close fd
     let outcome ← stopProgram rt
     let rt ← settleRecord rt
     try
@@ -1521,8 +1540,9 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
   let rt : Rt M :=
     { st, listenFd, ptyFd := UInt32.ofNat w.ptyFd, childPid := UInt32.ofNat w.childPid, conns,
       ptyIn := (Session.queue.offer ptyInCap Session.queue.empty (ByteArray.mk w.ptyIn.toArray)).1,
-      signals, signalWrite := signals.map fun _ => sigWrite, locks, daemonLock, notifyFd, saveCkpt,
-      dropCkpt, saveRecord := record.save, saveFinal := record.saveFinal }
+      owned := ← IO.mkRef (conns.map (·.fd)), signals, signalWrite := signals.map fun _ => sigWrite,
+      locks, daemonLock, notifyFd, saveCkpt, dropCkpt, saveRecord := record.save,
+      saveFinal := record.saveFinal }
   let (rt, answered) ← runEffect rt (.send w.asker .done)
   let latest ← IO.mkRef (← pump rt (cut ++ answered))
   try
@@ -1764,9 +1784,10 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
         -- whatever fails after that round.
         let latest ←
           IO.mkRef
-              ({ st, listenFd, ptyFd, childPid := pid, signals := signals.map (·.1),
-                 signalWrite := signals.map (·.2), locks, daemonLock, notifyFd, saveCkpt, dropCkpt,
-                 saveRecord := record.save, saveFinal := record.saveFinal } :
+              ({ st, listenFd, ptyFd, childPid := pid, owned := ← IO.mkRef [],
+                 signals := signals.map (·.1), signalWrite := signals.map (·.2), locks, daemonLock,
+                 notifyFd, saveCkpt, dropCkpt, saveRecord := record.save,
+                 saveFinal := record.saveFinal } :
                 Rt M)
         run id argv.isEmpty record latest
       finally
