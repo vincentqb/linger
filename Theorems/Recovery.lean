@@ -102,6 +102,147 @@ theorem upgrade_continues_rejects_rebuilt :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet (Session.Machine.rebuilt Session.impl) Session.process App.client exec :=
   upgrade_continues_rejects_rebuilt_parts
 
+/-- What a fresh 1 by 1 session saves after `pre`, when it saves anything: a handoff that loads
+back as the state the trace reached and the world it was given. -/
+private theorem saved_loads {pre : List Event} {w : Handoff.World}
+    (saves :
+      (Session.saveAt State.boot Handoff.load Session.step Handoff.save
+          (.boot (Vt.Vt.init 1 1) [] []) pre w).isSome = true) :
+    ∃ b,
+      Session.saveAt State.boot Handoff.load Session.step Handoff.save
+          (.boot (Vt.Vt.init 1 1) [] []) pre w = some b ∧
+        Handoff.load b =
+          some ((trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) pre).1, w) := by
+  obtain ⟨b, saved⟩ := Option.isSome_iff_exists.mp saves
+  obtain ⟨s, reached, loaded⟩ :=
+    Handoff.saveAt_load (fun _ _ _ booted => by cases booted; exact .init 1 1) saved
+  simp only [reach_boot, Option.some.injEq] at reached
+  subst reached
+  exact ⟨b, saved, loaded⟩
+
+private theorem upgrade_continues_rejects_lossy_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step
+            (fun (s : State) (w : Handoff.World) =>
+              Handoff.save s { w with conns := w.conns.map fun c => { c with owed := [] } })
+            State.terminal State.fieldList Session.infoFields State.seen State.peers State.nextTick
+            State.scanner Session.process App.client exec := by
+  intro h
+  -- the byte the old image owed connection 8 is not in the world the handoff loads back
+  have kept :=
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.1
+        (.boot (Vt.Vt.init 1 1) [] []) (.init 1 1) [] []
+        { Handoff.someWorld with conns := [{ fd := 8, owed := [0x41], closeBy := none }] }).1
+  obtain ⟨b, saved, loaded⟩ :=
+    saved_loads (pre := [])
+      (w := { Handoff.someWorld with conns := [{ fd := 8, owed := [], closeBy := none }] })
+      (by decide)
+  have same :
+      Session.saveAt State.boot Handoff.load Session.step
+          (fun (s : State) (w : Handoff.World) =>
+            Handoff.save s { w with conns := w.conns.map fun c => { c with owed := [] } })
+          (.boot (Vt.Vt.init 1 1) [] []) []
+          { Handoff.someWorld with conns := [{ fd := 8, owed := [0x41], closeBy := none }] } =
+        Session.saveAt State.boot Handoff.load Session.step Handoff.save
+          (.boot (Vt.Vt.init 1 1) [] []) []
+          { Handoff.someWorld with conns := [{ fd := 8, owed := [], closeBy := none }] } := by
+    unfold Session.saveAt
+    congr 1
+  rw [same, saved] at kept
+  simp [loaded] at kept
+
+theorem upgrade_continues_rejects_lossy :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet (Session.Machine.dropsOwed Session.impl) Session.process App.client exec :=
+  upgrade_continues_rejects_lossy_parts
+
+private theorem upgrade_continues_rejects_closing_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot
+            (fun bytes =>
+              (Handoff.load bytes).map fun r => ((Session.step r.1 (.closed r.2.asker)).1, r.2))
+            Session.step Handoff.save State.terminal State.fieldList Session.infoFields State.seen
+            State.peers State.nextTick State.scanner Session.process App.client exec := by
+  intro h
+  -- the input connection 3 sends after asking for the upgrade reaches the program from the old
+  -- image, and from the new one, which closed connection 3, nothing does
+  have asked :=
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.1
+        (.boot (Vt.Vt.init 1 1) [] []) (.init 1 1) [.connected 3] [.msg 3 (.input [0x41])]
+        { Handoff.someWorld with asker := 3 }).2.1
+  obtain ⟨b, saved, loaded⟩ :=
+    saved_loads (pre := [.connected 3]) (w := { Handoff.someWorld with asker := 3 }) (by decide)
+  have same :
+      Session.saveAt State.boot
+          (fun bytes =>
+            (Handoff.load bytes).map fun r => ((Session.step r.1 (.closed r.2.asker)).1, r.2))
+          Session.step Handoff.save (.boot (Vt.Vt.init 1 1) [] []) [.connected 3]
+          { Handoff.someWorld with asker := 3 } =
+        Session.saveAt State.boot Handoff.load Session.step Handoff.save
+          (.boot (Vt.Vt.init 1 1) [] []) [.connected 3] { Handoff.someWorld with asker := 3 } :=
+    rfl
+  rw [same, saved] at asked
+  simp only [Option.map_some, Option.some.injEq, Session.traceAfter, Session.reach,
+    Session.Origin.start, loaded] at asked
+  have counted := congrArg List.length asked
+  revert counted
+  decide +kernel
+
+theorem upgrade_continues_rejects_closing :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet (Session.Machine.closesAsker Session.impl) Session.process App.client exec :=
+  upgrade_continues_rejects_closing_parts
+
+private theorem upgrade_continues_rejects_resumed_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot
+            (fun bytes =>
+              (Handoff.load bytes).map fun r =>
+                (State.boot r.1.terminal r.1.fieldList r.1.metadata, r.2))
+            Session.step Handoff.save State.terminal State.fieldList Session.infoFields State.seen
+            State.peers State.nextTick State.scanner Session.process App.client exec := by
+  intro h
+  -- the new image of a session that holds connection 3 holds no connection
+  have shown :=
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.1
+        (.boot (Vt.Vt.init 1 1) [] []) (.init 1 1) [.connected 3] [] Handoff.someWorld).2.2
+  obtain ⟨b, saved, loaded⟩ :=
+    saved_loads (pre := [.connected 3]) (w := Handoff.someWorld) (by decide)
+  have same :
+      Session.saveAt State.boot
+          (fun bytes =>
+            (Handoff.load bytes).map fun r =>
+              (State.boot r.1.terminal r.1.fieldList r.1.metadata, r.2))
+          Session.step Handoff.save (.boot (Vt.Vt.init 1 1) [] []) [.connected 3]
+          Handoff.someWorld =
+        Session.saveAt State.boot Handoff.load Session.step Handoff.save
+          (.boot (Vt.Vt.init 1 1) [] []) [.connected 3] Handoff.someWorld :=
+    rfl
+  rw [same, saved] at shown
+  simp only [Option.map_some, Option.some.injEq, Session.reach, Session.Origin.start, loaded,
+    Prod.mk.injEq] at shown
+  obtain ⟨-, -, -, -, peers, -⟩ := shown
+  have counted := congrArg List.length peers
+  revert counted
+  decide +kernel
+
+theorem upgrade_continues_rejects_resumed :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet (Session.Machine.resumesHanded Session.impl) Session.process App.client exec :=
+  upgrade_continues_rejects_resumed_parts
+
 private theorem upgrade_continues_rejects_unconnected_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
@@ -285,6 +426,21 @@ theorem resume_restores_rejects_fresh :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.bootsBlank (Vt.Vt.init 1 1) Session.impl) Import.impl :=
   resume_restores_rejects_fresh_parts
 
+private theorem resume_restores_rejects_forgetful_parts :
+    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable (fun vt _ metaKv => State.boot vt [] metaKv) Session.bootVt State.terminal
+        State.fieldList Import.impl := by
+  intro h
+  -- a resume of a checkpoint whose starter is `a` that boots with no record field
+  have kept := (h.1 ⟨Vt.Vt.init 1 1, "", [("started_by", "a")]⟩ (.init 1 1) []).2
+  rw [(Session.boot_observed _ _ _).2.2.2.2.1] at kept
+  exact absurd kept (by decide)
+
+theorem resume_restores_rejects_forgetful :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable (Session.Machine.forgetsFields Session.impl) Import.impl :=
+  resume_restores_rejects_forgetful_parts
+
 private theorem resume_restores_rejects_missing_parts :
     ¬App.ResumeRestores (App.Client.damagedAsMissing App.client Session.store) Session.store
         Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
@@ -310,6 +466,55 @@ private theorem resume_restores_rejects_blank_parts :
 theorem resume_restores_rejects_blank :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) :=
   resume_restores_rejects_blank_parts
+
+private theorem resume_restores_rejects_saved_as_command_parts :
+    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+        (Import.Importer.savedAsCommand Import.impl) := by
+  intro h
+  -- a pane running `vim` whose saved command line is `vim notes` names `vim notes` its command
+  have named :=
+    (h.2.2.1
+        { name := "a", dir := "x", line := 0,
+          details := { command := "vim", savedCommand := "vim notes" } }
+        none).2.1
+  exact absurd named (by decide)
+
+theorem resume_restores_rejects_saved_as_command :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable Session.impl (Import.Importer.savedAsCommand Import.impl) :=
+  resume_restores_rejects_saved_as_command_parts
+
+private theorem resume_restores_rejects_command_as_saved_parts :
+    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+        (Import.Importer.commandAsSaved Import.impl) := by
+  intro h
+  -- the same pane's saved command line loses its argument
+  have saved :=
+    (h.2.2.1
+        { name := "a", dir := "x", line := 0,
+          details := { command := "vim", savedCommand := "vim notes" } }
+        none).2.2.1
+  exact absurd saved (by decide)
+
+theorem resume_restores_rejects_command_as_saved :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable Session.impl (Import.Importer.commandAsSaved Import.impl) :=
+  resume_restores_rejects_command_as_saved_parts
+
+private theorem resume_restores_rejects_always_captured_parts :
+    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+        (Import.Importer.alwaysCaptured Import.impl) := by
+  intro h
+  -- a pane with no capture says that its screen was saved
+  exact absurd (h.2.2.1 { name := "a", dir := "x", line := 0 } none).2.2.2 (by decide)
+
+theorem resume_restores_rejects_always_captured :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable Session.impl (Import.Importer.alwaysCaptured Import.impl) :=
+  resume_restores_rejects_always_captured_parts
 
 private theorem resume_restores_rejects_final_first_parts :
     ¬App.ResumeRestores (App.Client.finalFirst App.client) Session.store Vt.Vt.init Vt.Vt.feed

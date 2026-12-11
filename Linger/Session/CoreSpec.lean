@@ -3719,6 +3719,32 @@ record fields alone. The headline that an upgrade carries the session over rejec
 def rebuilt {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with save := fun s w => M.save (M.boot (M.screen s) (M.own s) []) w }
 
+/-- A wrong machine: `M`, whose handoff keeps each connection's descriptor and deadline but none of
+the bytes the old image still owed it, so that output queued at the upgrade is lost. The headline
+that an upgrade carries the session over rejects it. -/
+@[expose]
+def dropsOwed {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    save := fun s w => M.save s { w with conns := w.conns.map fun c => { c with owed := [] } } }
+
+/-- A wrong machine: `M`, whose new image closes the connection that asked for the upgrade as it
+loads the handoff, as though the old image's answer had ended it. The headline that an upgrade
+carries the session over rejects it. -/
+@[expose]
+def closesAsker {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    load := fun bytes => (M.load bytes).map fun r => ((M.step r.1 (.closed r.2.asker)).1, r.2) }
+
+/-- A wrong machine: `M`, whose new image resumes a handoff as a resume does a checkpoint: it boots
+from the handoff's screen, record fields and metadata, and drops its connections, its counters,
+its mark of unsaved changes, its scanner and what its owners told it. The headline that an upgrade
+carries the session over rejects it. -/
+@[expose]
+def resumesHanded {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    load := fun bytes =>
+      (M.load bytes).map fun r => (M.boot (M.screen r.1) (M.own r.1) (M.metadata r.1), r.2) }
+
 /-- A wrong machine: `M`, which decodes a handoff of any format as one of this version's. The
 headline that every format linger writes reads back rejects it. -/
 @[expose]
@@ -3733,6 +3759,13 @@ The headline that a resume restores the session rejects it. -/
 @[expose]
 def bootsBlank {V Plan : Type} (vt : V) (M : Machine V Plan) : Machine V Plan :=
   { M with bootVt := fun _ => vt }
+
+/-- A wrong machine: `M`, whose every boot takes the terminal and the metadata it is given but none
+of the record fields, so that a resumed session loses its starter, its description and a tmux
+import's provenance. The headline that a resume restores the session rejects it. -/
+@[expose]
+def forgetsFields {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with boot := fun vt _ metadata => M.boot vt [] metadata }
 
 /-- A wrong machine: `M`, whose every boot starts from the terminal a boot with nothing restored
 starts from (`bootVt none`), whatever terminal it is given, as a resume that lost the screen it

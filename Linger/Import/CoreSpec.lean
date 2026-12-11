@@ -105,4 +105,30 @@ no field. -/
 def Importer.blank (I : Importer V) (screen : V) : Importer V :=
   { I with checkpoint := fun _ _ => ⟨screen, "", []⟩ }
 
+/-- A wrong import: one that records a pane's saved command line where the name of its foreground
+command belongs. -/
+@[expose]
+def Importer.savedAsCommand (I : Importer V) : Importer V :=
+  { I with
+    checkpoint := fun pane contents =>
+      I.checkpoint
+        { pane with details := { pane.details with command := pane.details.savedCommand } }
+        contents }
+
+/-- A wrong import: one that records the name of a pane's foreground command as its saved command
+line, which loses the line's arguments. -/
+@[expose]
+def Importer.commandAsSaved (I : Importer V) : Importer V :=
+  { I with
+    checkpoint := fun pane contents =>
+      I.checkpoint
+        { pane with details := { pane.details with savedCommand := pane.details.command } }
+        contents }
+
+/-- A wrong import: one that reads a pane with no capture as one whose capture is empty, so that
+its record says its screen was saved. -/
+@[expose]
+def Importer.alwaysCaptured (I : Importer V) : Importer V :=
+  { I with checkpoint := fun pane contents => I.checkpoint pane (some (contents.getD "")) }
+
 end Linger.Import

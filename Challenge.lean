@@ -2192,6 +2192,33 @@ theorem upgrade_continues_rejects_rebuilt :
   sorry
 
 @[kills upgrade_continues]
+theorem upgrade_continues_rejects_lossy :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet (Session.Machine.dropsOwed Session.impl) Session.process App.client
+            exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_closing :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet (Session.Machine.closesAsker Session.impl) Session.process App.client
+            exec := by
+  sorry
+
+@[kills upgrade_continues]
+theorem upgrade_continues_rejects_resumed :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet (Session.Machine.resumesHanded Session.impl) Session.process App.client
+            exec := by
+  sorry
+
+@[kills upgrade_continues]
 theorem upgrade_continues_rejects_unconnected :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
@@ -2259,6 +2286,12 @@ theorem resume_restores_rejects_fresh :
   sorry
 
 @[kills resume_restores]
+theorem resume_restores_rejects_forgetful :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable (Session.Machine.forgetsFields Session.impl) Import.impl := by
+  sorry
+
+@[kills resume_restores]
 theorem resume_restores_rejects_missing :
     ¬App.ResumeRestores.of (App.Client.damagedAsMissing App.client Session.store) Session.store
         Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl
@@ -2269,6 +2302,24 @@ theorem resume_restores_rejects_missing :
 theorem resume_restores_rejects_blank :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
         Vt.Vt.Decodable Session.impl (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) := by
+  sorry
+
+@[kills resume_restores]
+theorem resume_restores_rejects_saved_as_command :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable Session.impl (Import.Importer.savedAsCommand Import.impl) := by
+  sorry
+
+@[kills resume_restores]
+theorem resume_restores_rejects_command_as_saved :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable Session.impl (Import.Importer.commandAsSaved Import.impl) := by
+  sorry
+
+@[kills resume_restores]
+theorem resume_restores_rejects_always_captured :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable Session.impl (Import.Importer.alwaysCaptured Import.impl) := by
   sorry
 
 @[kills resume_restores]
