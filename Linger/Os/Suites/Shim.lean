@@ -1076,6 +1076,32 @@ def testCStringInputs : IO Unit :=
         Os.Shell.close held
     else
       check "a fresh lock file is granted" false
+    let probed := (dir / "probed.lock").toString
+    check "lockHeld rejects a NUL path" (← throws (lockHeld (probed ++ suffix)))
+    check "lockHeld finds no lock at a path that names nothing, and creates nothing there"
+        (!(← lockHeld probed) && !(← System.FilePath.pathExists probed))
+    let taken ← flock 0o600 probed
+    if taken ≥ 0 then
+      let fd := taken.toUInt64.toUInt32
+      let heldThen ← lockHeld probed
+      Os.Shell.close fd
+      let freed ← lockHeld probed
+      let shared ← IO.FS.Handle.mk probed .read
+      let sharedTaken ← shared.tryLock (exclusive := false)
+      let beside ← lockHeld probed
+      let excluded ← flock 0o600 probed
+      if excluded ≥ 0 then
+        Os.Shell.close excluded.toUInt64.toUInt32
+      shared.unlock
+      let again ← flock 0o600 probed
+      check
+          "lockHeld finds flock's lock held and a free one free, a shared one beside its own, and leaves flock to take the lock"
+          (heldThen && !freed && sharedTaken && !beside && excluded < 0 && again ≥ 0)
+      if again ≥ 0 then
+        unlinkHeld again.toUInt64.toUInt32 probed
+        Os.Shell.close again.toUInt64.toUInt32
+    else
+      check "a fresh lock file is granted" false
     let file := (dir / "mode").toString
     IO.FS.writeFile file ""
     check "linkNew and renameNew reject a NUL path"

@@ -1160,6 +1160,24 @@ private def nameFree (s : Names.Ref) : IO Bool := do
   catch _ =>
     return false
 
+/-- Whether a command that found the name of the session `s` held, with no daemon answering for it
+here, looks at it again: after 20 ms while it waits for the holder (`Paths.heldMove`), until
+`deadline`, and at once when a daemon answers for the name here, as one that began to since does;
+not when a daemon holds the name that answers elsewhere, as one of another runtime directory that
+shares the state directory holds it for its life, which no wait outlasts. -/
+private def heldWaits (s : Names.Ref) (deadline : Nat) : IO Bool := do
+  match ← Paths.heldMove (← Paths.socketPath s.id) (← Paths.daemonLockPath s.id) deadline with
+  | .wait =>
+    discard <| nap deadline 20
+    return true
+  | _ =>
+    match ← Client.connect s.id with
+    | some fd =>
+      close fd
+      return true
+    | none =>
+      return false
+
 /-- A live connection is authoritative, once its daemon says it speaks this version's protocol
 (`attachSpoken`), and the client attaches in `mode`. With no daemon, an offline checkpoint is
 loaded with its end record while owning both resources and displayed after releasing them, under
@@ -1175,7 +1193,9 @@ another process holds while no daemon answers, as an offline reader holds it whi
 looked at again once a daemon answers for the name or the name is free, for at most
 `Wait.heldNameMs`, so that an attach that came as its session ended, or as another process read
 it, shows the screen the program left and tells how it ended; past that, the attach is refused,
-saying why. Live titles sample `attentionSample` in this process. -/
+saying why, and at once when a daemon that answers elsewhere holds the name (`heldWaits`), as one
+of another runtime directory does for its life. Live titles sample `attentionSample` in this
+process. -/
 private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (cmd : List String) :
     IO Found := do
   let mut heldSince : Option Nat := none
@@ -1239,7 +1259,9 @@ private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (
             close fd
             looking := false
           | none =>
-            discard <| nap (first + Linger.App.client.heldNameMs) 20
+            unless ← heldWaits s (first + Linger.App.client.heldNameMs) do
+              say env why
+              return ← attachEnded env s.name (.error .refused)
   return .refused
 
 /-- What linger says of a host whose `serve` refused with a usage answer, as a linger without it
@@ -1657,7 +1679,8 @@ one that stays silent for `Client.replySilenceMs`, longer than an ending holds a
 daemon holds it until it has gone, is looked at again, the daemon asked again, until it has been
 held for `Wait.heldNameMs` from the look that first found it so, which covers an ending daemon's
 drain and its program's stop, and then the capture could not find out, as `wait` could not,
-`unknown`, and says why. -/
+`unknown`, and says why; so it could not at once when a daemon that answers elsewhere holds the
+name (`heldWaits`), as one of another runtime directory does for its life. -/
 private def cmdRead (env : Env) (s : Names.Ref) (m : Msg) (render : Terminal.Vt.Vt → List UInt8) :
     IO Reply := do
   let out ← IO.mkRef ByteArray.empty
@@ -1701,7 +1724,9 @@ private def cmdRead (env : Env) (s : Names.Ref) (m : Msg) (render : Terminal.Vt.
           say env s!"no answer for '{s.name}': {why}"
           return { found := .unknown, shown := .bytes ByteArray.empty }
         heldSince := some first
-        discard <| nap (first + Linger.App.client.heldNameMs) 20
+        unless ← heldWaits s (first + Linger.App.client.heldNameMs) do
+          say env s!"no answer for '{s.name}': {why}"
+          return { found := .unknown, shown := .bytes ByteArray.empty }
 
 /-- What `send -` heard once its daemon's side of the conversation ended as `why` while stdin had
 not, every fence it wrote answered, as when what it sent ended the session's program, as an `exit`

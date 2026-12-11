@@ -18,20 +18,26 @@ for tie in \
   'def logPath [(]name : String[)] : IO String := do namedPath [(][(]← stateDir[)] [+][+] "/logs"[)] name "[.]log"' \
   'def acquire [(]path : String[)] [(]retry : IO Bool[)] [(]listed : Bool[)] : IO [(]Option UInt32[)] := do let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode path while fd < 0 do unless ← retry do break fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode path if fd < 0 then return none let held := fd[.]toUInt64[.]toUInt32 unless listed do try checkSpelling path catch err => Os[.]Shell[.]close held throw err return some held' \
   'def withLockRetrying [{]α : Type[}] [(]path : String[)] [(]retry : IO Bool[)] [(]action : IO α[)] [(]listed : Bool := false[)] : IO α := do let some fd ← acquire path retry listed [|] throw [(]IO[.]userError s!"session is owned by another process [(][{]path[}][)]"[)] try action finally Os[.]Shell[.]close fd' \
-  'def withOwnership [{]α : Type[}] [(]socket : String[)] [(]checkpoint : IO String[)] [(]retry : IO Bool[)] [(]listed : Bool[)] [(]release : IO Bool[)] [(]action : List UInt32 → IO α[)] : IO α := do let held ← acquire socket retry listed try let [(]state, refused[)] ← match held with [|] none => pure [(]none, socket[)] [|] some _ => do let path ← checkpoint pure [(]← acquire path retry listed, path[)] try unless Linger[.]Session[.]names[.]enters held[.]isSome state[.]isSome do throw [(]IO[.]userError s!"session is owned by another process [(][{]refused[}][)]"[)] action [(]held[.]toList [+][+] state[.]toList[)] finally if let some fd := state then try if ← release then Os[.]Shell[.]unlinkHeld fd refused finally Os[.]Shell[.]close fd finally if let some fd := held then try if ← release then Os[.]Shell[.]unlinkHeld fd socket finally Os[.]Shell[.]close fd' \
+  'def withOwnership [{]α : Type[}] [(]socket : String[)] [(]checkpoint daemon : IO String[)] [(]retry : IO Bool[)] [(]listed : Bool[)] [(]release : IO Bool[)] [(]action : List UInt32 → IO α[)] : IO α := do let held ← acquire socket retry listed try let [(]state, refused[)] ← match held with [|] none => pure [(]none, socket[)] [|] some _ => do let path ← checkpoint pure [(]← acquire path retry listed, path[)] try unless Linger[.]Session[.]names[.]enters held[.]isSome state[.]isSome do throw [(]IO[.]userError s!"session is owned by another process [(][{]refused[}][)]"[)] action [(]held[.]toList [+][+] state[.]toList[)] finally if let some fd := state then try if ← release then dropDaemonLock [(]← daemon[)] Os[.]Shell[.]unlinkHeld fd refused finally Os[.]Shell[.]close fd finally if let some fd := held then try if ← release then Os[.]Shell[.]unlinkHeld fd socket finally Os[.]Shell[.]close fd' \
+  'def dropDaemonLock [(]path : String[)] : IO Unit := do try IO[.]FS[.]removeFile path catch _ => pure [(][)]' \
+  'def daemonLockPath [(]name : String[)] : IO String := do namedPath [(][(]← stateDir[)] [+][+] "/[.]locks"[)] name "[.]daemon"' \
+  'def Listed[.]daemonLockPath [(]n : Listed[)] : IO String := do pathIn [(][(]← stateDir[)] [+][+] "/[.]locks"[)] n[.]name "[.]daemon" true' \
+  'def holderAt [(]sockPath daemonPath : String[)] : IO Linger[.]Session[.]Claim[.]Holder := do if ← Os[.]Shell[.]lockHeld daemonPath then return [.]daemon let live ← Os[.]Shell[.]unixConnect sockPath if live ≥ 0 then Os[.]Shell[.]close live[.]toUInt64[.]toUInt32 return [.]daemon return [.]transient' \
+  'def heldMove [(]sockPath daemonPath : String[)] [(]deadline : Nat[)] : IO Linger[.]Session[.]Claim[.]Move := do let holder ← holderAt sockPath daemonPath return Linger[.]Session[.]names[.]onLock [(]some holder[)] [(][(]← Os[.]Shell[.]monotonicMs[)] ≥ deadline[)]' \
+  'def takeDaemonLock [(]name : String[)] : IO [(]Option UInt32[)] := do let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] Os[.]hangMs acquire [(]← daemonLockPath name[)] [(]Os[.]Shell[.]nap deadline 10[)] false' \
   'def Listed[.]withLock [{]α : Type[}] [(]n : Listed[)] [(]action : IO α[)] : IO α := do withLockRetrying [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]pure false[)] action [(]listed := true[)]' \
-  'def Listed[.]withSessionLockRetrying [{]α : Type[}] [(]n : Listed[)] [(]retry : IO Bool[)] [(]action : IO α[)] : IO α := do withOwnership [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]do let locks := [(]← stateDir[)] [+][+] "/[.]locks" ensureDir locks pathIn locks n[.]name "[.]lock" true[)] retry true [(]do lockFilesGo n[.]name [(]← n[.]socketPath[)] [(]← n[.]notifyPath[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]ckpt" true[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]end" true[)][)] fun _ => action' \
+  'def Listed[.]withSessionLockRetrying [{]α : Type[}] [(]n : Listed[)] [(]retry : IO Bool[)] [(]action : IO α[)] : IO α := do withOwnership [(]← pathIn [(]← socketDir[)] n[.]name "[.]lock" true[)] [(]do let locks := [(]← stateDir[)] [+][+] "/[.]locks" ensureDir locks pathIn locks n[.]name "[.]lock" true[)] n[.]daemonLockPath retry true [(]do lockFilesGo n[.]name [(]← n[.]socketPath[)] [(]← n[.]notifyPath[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]ckpt" true[)] [(]← pathIn [(]← stateDir[)] n[.]name "[.]end" true[)][)] fun _ => action' \
   'def Listed[.]withSessionLock [{]α : Type[}] [(]n : Listed[)] [(]action : IO α[)] : IO α := n[.]withSessionLockRetrying [(]pure false[)] action' \
-  'def Listed[.]withSessionLockBy [{]α : Type[}] [(]n : Listed[)] [(]deadline : Nat[)] [(]action : IO α[)] : IO α := do n[.]withSessionLockRetrying [(]heldRetry [(]← n[.]socketPath[)] deadline[)] action' \
-  'private def heldRetry [(]sockPath : String[)] [(]deadline : Nat[)] : IO Bool := do if [(]← Os[.]Shell[.]monotonicMs[)] ≥ deadline then return false let live ← Os[.]Shell[.]unixConnect sockPath if live ≥ 0 then Os[.]Shell[.]close live[.]toUInt64[.]toUInt32 return false Os[.]Shell[.]nap deadline 10' \
-  'def withSessionLockBy [{]α : Type[}] [(]name : String[)] [(]deadline : Nat[)] [(]action : IO α[)] : IO α := do withSessionLockRetrying name [(]heldRetry [(]← socketPath name[)] deadline[)] action' \
-  'def Listed[.]withLockBy [{]α : Type[}] [(]n : Listed[)] [(]deadline : Nat[)] [(]action : IO α[)] : IO α := do let path ← pathIn [(]← socketDir[)] n[.]name "[.]lock" true withLockRetrying path [(]heldRetry [(]← n[.]socketPath[)] deadline[)] action [(]listed := true[)]' \
+  'def Listed[.]withSessionLockBy [{]α : Type[}] [(]n : Listed[)] [(]deadline : Nat[)] [(]action : IO α[)] : IO α := do n[.]withSessionLockRetrying [(]heldRetry [(]← n[.]socketPath[)] [(]← n[.]daemonLockPath[)] deadline[)] action' \
+  'private def heldRetry [(]sockPath daemonPath : String[)] [(]deadline : Nat[)] : IO Bool := do match ← heldMove sockPath daemonPath deadline with [|] [.]wait => Os[.]Shell[.]nap deadline 10 [|] _ => return false' \
+  'def withSessionLockBy [{]α : Type[}] [(]name : String[)] [(]deadline : Nat[)] [(]action : IO α[)] : IO α := do withSessionLockRetrying name [(]heldRetry [(]← socketPath name[)] [(]← daemonLockPath name[)] deadline[)] action' \
+  'def Listed[.]withLockBy [{]α : Type[}] [(]n : Listed[)] [(]deadline : Nat[)] [(]action : IO α[)] : IO α := do let path ← pathIn [(]← socketDir[)] n[.]name "[.]lock" true withLockRetrying path [(]heldRetry [(]← n[.]socketPath[)] [(]← n[.]daemonLockPath[)] deadline[)] action [(]listed := true[)]' \
   'def notifyPath [(]name : String[)] : IO String := socketIn name false false' \
   'def Listed[.]notifyPath [(]n : Listed[)] : IO String := socketIn n[.]name false true' \
   'def lockFilesGo [(]name socket notify checkpoint ending : String[)] : IO Bool := do let only := fun [(]present : Bool[)] => if present then [[]name[]] else [[][]] let records : Linger[.]Session[.]Records := [{] sockets := only [(]← System[.]FilePath[.]pathExists socket[)], notifies := only [(]← System[.]FilePath[.]pathExists notify[)], checkpoints := only [(]← System[.]FilePath[.]pathExists checkpoint[)], endings := only [(]← System[.]FilePath[.]pathExists ending[)], entries := only [(]← entryLeadsTo name[)], locks := [[]name[]] [}] return ![(]Linger[.]Session[.]names[.]release records name[)][.]locks[.]contains name' \
   'def withLock [{]α : Type[}] [(]path : String[)] [(]action : IO α[)] : IO α := withLockRetrying path [(]pure false[)] action' \
-  'def withSessionLockRetrying [{]α : Type[}] [(]name : String[)] [(]retry : IO Bool[)] [(]action : IO α[)] : IO α := do withOwnership [(]← lockPath name[)] [(]stateLockPath name[)] retry false [(]release name[)] fun _ => action' \
-  'def withSessionLockHeld [{]α : Type[}] [(]name : String[)] [(]retry : IO Bool[)] [(]action : List UInt32 → IO α[)] : IO α := do withOwnership [(]← lockPath name[)] [(]stateLockPath name[)] retry false [(]release name[)] action' \
+  'def withSessionLockRetrying [{]α : Type[}] [(]name : String[)] [(]retry : IO Bool[)] [(]action : IO α[)] : IO α := do withOwnership [(]← lockPath name[)] [(]stateLockPath name[)] [(]daemonLockPath name[)] retry false [(]release name[)] fun _ => action' \
+  'def withSessionLockHeld [{]α : Type[}] [(]name : String[)] [(]retry : IO Bool[)] [(]action : List UInt32 → IO α[)] : IO α := do withOwnership [(]← lockPath name[)] [(]stateLockPath name[)] [(]daemonLockPath name[)] retry false [(]release name[)] action' \
   'def withSessionLock [{]α : Type[}] [(]name : String[)] [(]action : IO α[)] : IO α := withSessionLockRetrying name [(]pure false[)] action'; do
   flat_has "$paths_code" "$tie" \
     || fail "session paths or lifetime locking bypassed their contract: $tie"
@@ -46,16 +52,22 @@ for tie in \
     || fail "session listing must check every directory entry with Names.validKey: $tie"
 done
 # A lock file is deleted only by its holder, through `Os.Shell.unlinkHeld`, which deletes it only
-# while the path names the held file, as `withOwnership` lets the locks go (`locks_named`).
-! code_grep 'removeFile|rename' Linger/Session/WorldCode/Paths.lean \
-  || fail "lock path construction and acquisition must delete a lock file only through Os.Shell.unlinkHeld"
+# while the path names the held file, as `withOwnership` lets the locks go (`locks_named`), and a
+# daemon lock's only by a holder of its checkpoint lock, just before that lock's own
+# (`dropDaemonLock`), as no process holds it then: a daemon takes it only while it holds the
+# checkpoint lock and lets it go first (`takeDaemonLock`), and a probe never holds it but for its
+# one shared attempt (`Os.Shell.lockHeld`), whose descriptor the deletion leaves on a file no path
+# names, free, as a probe that came after it finds none.
+[ "$(code_count 'removeFile|rename' Linger/Session/WorldCode/Paths.lean)" -eq 1 ] \
+  && [ "$(code_count 'dropDaemonLock' Linger/Session/WorldCode/Paths.lean)" -eq 2 ] \
+  || fail "lock path construction and acquisition must delete a lock file only through Os.Shell.unlinkHeld, and a daemon lock's only through dropDaemonLock"
 [ "$(code_count 'Os[.]Shell[.]unlinkHeld' Linger/Session/WorldCode/Paths.lean)" -eq 2 ] \
   || fail "a lock file is deleted other than by its holder as withOwnership lets each lock go"
 flat_has "$client_code" 'try Paths[.]checkSpelling path return some fd catch err => close fd throw err' \
   || fail "successful connects must reject case-folded aliases and close on failure"
 # A daemon started fresh first closes what the command that started it left open across exec
 # (`Os.Shell.closeInherited`), and then runs its recovery and lifetime inside both ownership locks.
-flat_has "$daemon_code" 'IO Unit := do closeInherited let own := [(]← environment[)][.]toList let command := handed[.]getD own let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
+flat_has "$daemon_code" 'IO Unit := do closeInherited let own := [(]← environment[)][.]toList let command := handed[.]getD own let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry name [(]← Paths[.]socketPath id[)] [(]← Paths[.]daemonLockPath id[)] deadline reported Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup unless [(]← Names[.]resolve name[)] == some id do' \
   || fail "daemon recovery and lifetime must execute inside both ownership locks, once the name still leads to the ID"
 # What linger keeps and listens on is its user's alone (`user_alone`): the directories it keeps
 # its sessions in are `Linger.Os.Env.dirMode` and every file it writes there
@@ -104,7 +116,7 @@ access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|floc
   || fail "a session's daemon binds its notifications' socket other than at the path Paths.notifyPath gives (user_alone)"
 for tie in \
   'let sockPath ← Paths[.]socketPath id let r ← unixConnect sockPath' \
-  'let listenFd ← unixListen sockPath let notifyPath ← Paths[.]notifyPath id let notifyFd ← bindNotify notifyPath' \
+  'let listenFd ← unixListen sockPath let daemonLock ← Paths[.]takeDaemonLock id if daemonLock[.]isNone then report [(]daemonLockLine name[)] let notifyPath ← Paths[.]notifyPath id let notifyFd ← bindNotify notifyPath' \
   'let listenFd := UInt32[.]ofNat w[.]listenFd let notifyPath ← Paths[.]notifyPath id let notifyFd ← bindNotify notifyPath' \
   'try return some [(]← dgramBind path[)]'; do
   flat_has "$daemon_code" "$tie" \
@@ -263,30 +275,37 @@ done
   || fail "a runtime shell calls a part of the session machine by its name: call it through Linger.Session.impl, the machine the headlines state"
 # An offline reader holds both locks briefly, while it loads and renders, so the daemon's
 # startup claim retries a held lock for the process's `claimWaitMs`, which `patient` holds to the
-# hang bound, as the tie above pins, and stops at once when a live daemon answers on the socket.
-# An offline read whose answer rests on the name's files waits for such a reader in the same way
-# (`withSessionLockBy`, and `Listed.withLockBy` for a listing's stale socket, whose `heldRetry`
-# the ties above pin), until the deadline its caller gives: `Wait.heldNameMs` from its start,
-# which `patient` holds to the hang bound, or the deadline its listing shares with the daemons it
-# asks. A retry is asked only after a failed attempt. Every other acquisition is withLock or
-# withSessionLock, one attempt each, a look that its caller repeats, one whose failure leaves the
-# name as it is, or a summary's look at whether a daemon holds the name, which takes a held lock
-# for the daemon that wrote what the name's record says it saw, and only the claim names a
-# retrying acquisition, so no reader can pass a retry by position. The Claim model reads each
+# hang bound, as the tie above pins, and stops at once when a live daemon holds the name, as one
+# does for its life: one answers on the socket, or holds its daemon lock, which a daemon of any
+# runtime directory that shares the state directory holds while it listens (`Paths.heldMove`,
+# whose `onLock` `patient` holds to `Claim.moveOf`). An offline read whose answer rests on the
+# name's files waits for such a reader in the same way (`withSessionLockBy`, and
+# `Listed.withLockBy` for a listing's stale socket and a summary's look at whether a daemon holds
+# the name, whose `heldRetry` the ties above pin), until the deadline its caller gives:
+# `Wait.heldNameMs` from its start, which `patient` holds to the hang bound, or the deadline its
+# listing shares with the daemons it asks; and so do an attach's and a capture's looks at a held
+# name (`heldWaits`). A retry is asked only after a failed attempt. Every other acquisition is
+# withLock or withSessionLock, one attempt each, a look that its caller repeats or one whose
+# failure leaves the name as it is, and only the claim names a retrying acquisition, so no reader
+# can pass a retry by position. The Claim model reads each
 # failed attempt as an unchanged step. Linger.Session.Suites.Robust holds both of a name's locks
 # while resume starts the session, as an offline reader does, and checks that a claim finding
 # both free logs no wait; it, the rename suite and the interop suite hold them while a listing,
-# an attach, a kill, a rename, an export, a pane's resume and a pane's kill read the name.
+# an attach, a kill, a rename, an export, a pane's resume and a pane's kill read the name, and
+# Linger.Session.Suites.Identity checks that another runtime directory's commands tell a daemon of
+# the first at once and wait out the first's offline reader.
 flat_has "$daemon_code" 'is busy; waiting up to [{]Linger[.]Session[.]process[.]claimWaitMs[}] ms for' \
   || fail "the startup claim must say that it waits the process's claimWaitMs, the time it waits"
-flat_has "$daemon_code" 'if [(]← monotonicMs[)] ≥ deadline then return false let live ← unixConnect sockPath if live ≥ 0 then close live[.]toUInt64[.]toUInt32 return false' \
-  || fail "the startup claim must stop at its deadline and when a live daemon answers"
+flat_has "$daemon_code" 'match ← Paths[.]heldMove sockPath daemonPath deadline with [|] [.]wait => unless ← reported[.]get do reported[.]set true report [(]claimWaitLine name[)] nap deadline 10 [|] _ => return false' \
+  || fail "the startup claim must stop at its deadline and when a live daemon holds the name"
 retrying="$(code_grep '(^|[^[:alnum:]_])with(Session)?Lock(Retrying|Held)([^[:alnum:]_]|$)' 'Linger/*' \
   | awk -F: '$1 != "Linger/Session/WorldCode/Paths.lean" { print $1 }')"
 [ "$retrying" = 'Linger/Session/WorldCode/Daemon.lean' ] \
   || fail "only the daemon's startup claim may pass its own retry to a held lock: ${retrying:-no retrying claim}"
 for tie in \
-  'finally close listenFd unbindNotify notifyPath notifyFd try IO[.]FS[.]removeFile sockPath catch _ => pure [(][)][[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
+  'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd try IO[.]FS[.]removeFile sockPath catch _ => pure [(][)][[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
+  'finally if let some fd := [(]← latest[.]get[)][.]daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd' \
+  'locks := [(]rt[.]locks [+][+] rt[.]daemonLock[.]toList[)][.]map [(]·[.]toNat[)], conns,' \
   'finally let rt ← latest[.]get for c in rt[.]conns do close c[.]fd let outcome ← stopProgram rt let rt ← settleRecord rt try record[.]save [(]rt[.]final[.]getD [(][.]ended outcome[)][)]' \
   'let previous ← record[.]load let previousFinal ← try record[.]loadFinal catch err => report' \
   'let putFinalBack : IO Unit := do try record[.]restoreFinal previousFinal catch err => report' \
@@ -396,7 +415,8 @@ for tie in \
   'cut := true offline := false [|] some [.]silent => silent := true [|] some [(][.]exited _[)] =>' \
   '[|] some result => let found ← requestStatus env s[.]name result return [{] found, shown := [.]bytes [(]← out[.]get[)] [}] [|] none => pure [(][)] if offline then out[.]set ByteArray[.]empty match ← readOffline env s render sink with [|] [.]read found => return [{] found, shown := [.]bytes [(]← out[.]get[)] [}] [|] [.]held why => if silent then say env' \
   'let now ← monotonicMs let first := heldSince[.]getD now if first [+] Linger[.]App[.]client[.]heldNameMs ≤ now then say env' \
-  'return [{] found := [.]unknown, shown := [.]bytes ByteArray[.]empty [}] heldSince := some first discard <[|] nap [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] 20' \
+  'heldSince := some first unless ← heldWaits s [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] do say env s!"no answer for .[{]s[.]name[}].: [{]why[}]" return [{] found := [.]unknown, shown := [.]bytes ByteArray[.]empty [}]' \
+  'private def heldWaits [(]s : Names[.]Ref[)] [(]deadline : Nat[)] : IO Bool := do match ← Paths[.]heldMove [(]← Paths[.]socketPath s[.]id[)] [(]← Paths[.]daemonLockPath s[.]id[)] deadline with [|] [.]wait => discard <[|] nap deadline 20 return true [|] _ => match ← Client[.]connect s[.]id with [|] some fd => close fd return true [|] none => return false' \
   'if mode == [.]readOnly then match ← Client[.]connect s[.]id with [|] some fd => attachSpoken env s fd mode [|] none => match ← visitOffline env s true with' \
   'Option ByteArray[)] ← try Paths[.]withSessionLock s[.]id do entered[.]set true let record ← [(]Record[.]load s[.]id[)][.]toBaseIO let steps := Linger[.]App[.]client[.]visit readOnly record[.]toOption[.]join if steps == [[][.]resume[]] then return [.]ok [(]steps, record, none[)] return [.]ok [(]steps, record, ← Resume[.]readCkpt s[.]id[)] catch err => if ← entered[.]get then throw err pure [(][.]error err[.]toString[)]' \
   '[|] none => match ← visitOffline env s true with [|] [.]error why => pure [(][.]error why[)]' \

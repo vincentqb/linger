@@ -6,11 +6,12 @@
 # that closes the attach before it lets it in (`Client.Outcome.unanswered`), having sent it
 # nothing, as an ending one does, is no refusal: the attach looks at the name again until a daemon
 # answers for it or it is free, for at most `Wait.heldNameMs`, so that one that came as its session
-# ended tells how it ended, and past that it is refused, saying why.
+# ended tells how it ended, and past that it is refused, saying why, as it is at once when a daemon
+# that answers elsewhere holds the name, as one of another runtime directory does (`heldWaits`).
 for tie in \
   'private def hearInfo [(]fd : UInt32[)] : IO [(]Except IO[.]Error [(]List [(]String × String[)][)] × Bool[)] := do let stopAt := [(]← monotonicMs[)] [+] Client[.]replySilenceMs[.]toNatClampNeg let heard ← [(]Inventory[.]readInfo fd [(]some stopAt[)][)][.]toBaseIO return [(]heard, stopAt ≤ [(]← monotonicMs[)][)]' \
   'let level := [(]heard[.]toOption[.]bind [(]·[.]lookup "wire"[)][)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then let outcome ← match env[.]tty with [|] some tty => tty[.]attach name fd mode [(]some mirror[)] [|] none => Client[.]attach name fd [(]attentionSample name[)] [(]mode == [.]readOnly[)] if let [.]unanswered := outcome then return [.]error s!"session .[{]name[}]. closed the attach before it let it in" return [.]ok [(][.]ok outcome[)] close fd match heard, level with [|] [.]error why, _ => let unsaid := s!"session .[{]name[}]. did not say which wire level it speaks [(][{]why[}][)]" if !silent then return [.]error unsaid say env unsaid' \
-  'match attached with [|] [.]ok result => return ← attachEnded env s[.]name result [|] [.]error why => let now ← monotonicMs let first := heldSince[.]getD now heldSince := some first let mut looking := true while looking do if first [+] Linger[.]App[.]client[.]heldNameMs ≤ [(]← monotonicMs[)] then say env why return ← attachEnded env s[.]name [(][.]error [.]refused[)] if ← nameFree s then looking := false else match ← Client[.]connect s[.]id with [|] some fd => close fd looking := false [|] none => discard <[|] nap [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] 20'; do
+  'match attached with [|] [.]ok result => return ← attachEnded env s[.]name result [|] [.]error why => let now ← monotonicMs let first := heldSince[.]getD now heldSince := some first let mut looking := true while looking do if first [+] Linger[.]App[.]client[.]heldNameMs ≤ [(]← monotonicMs[)] then say env why return ← attachEnded env s[.]name [(][.]error [.]refused[)] if ← nameFree s then looking := false else match ← Client[.]connect s[.]id with [|] some fd => close fd looking := false [|] none => unless ← heldWaits s [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] do say env why return ← attachEnded env s[.]name [(][.]error [.]refused[)]'; do
   flat_has "$cli_code" "$tie" \
     || fail "an attach bypasses its daemon's protocol level (wire.admits): $tie"
 done
@@ -46,7 +47,8 @@ for tie in \
   'queryWith [(]Client[.]connect name ·[)] stopAt retainUnavailable' \
   'IO[.]asTask [(]queryWith [(]connectListed listed ·[)] [(]some deadline[)] retainUnavailable[)]' \
   'let infos ← queryInfos [(]asked[.]map [(]·[.]1[)][)] deadline stopAt[.]isSome' \
-  'let free ← try listed[.]withLock [(]pure true[)] catch _ => pure false return if free then none else some seen' \
+  'let free ← try listed[.]withLockBy deadline [(]pure true[)] catch _ => pure false return if free then none else some seen' \
+  'match ← publishedSeen listed deadline with' \
   'for [(][(]listed, name[)], result[)] in asked[.]zip infos do match result with [|] some info => confirmedLive := confirmedLive [+][+] [[]listed[.]name[]] rows := rows [+][+] [[]liveRow listed name [(]info[.]toOption[.]getD [[][]][)][]] [|] none => if ![(]← removeStaleSocket listed deadline[)] then'; do
   flat_has "$inventory_code" "$tie" \
     || fail "listing or prompt bypassed its shared policy: $tie"

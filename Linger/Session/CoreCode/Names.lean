@@ -133,7 +133,7 @@ namespace Linger.Session
 
 /-- **linger's names directory**, the bundle `names_one_to_one`, `one_owner` and `patient` state:
 each field is the function of its name in `Linger.Session.Names`, `renamePlan` its `Rename.plan`,
-and `enters` and `release` `Claim.enters` and `Locks.release`
+and `enters`, `release` and `onLock` `Claim.enters`, `Locks.release` and `Claim.move`
 (`Linger/Session/CoreCode/Claim.lean`), which the pure code calls by those names and the runtime
 through the bundle. -/
 @[expose]
@@ -148,6 +148,7 @@ def names : Names.Directory where
   entryName := Names.entryName
   enters := Claim.enters
   release := Locks.release
+  onLock := Claim.move
   lockWaitMs := Names.lockWaitMs
 
 end Linger.Session

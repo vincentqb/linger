@@ -698,6 +698,14 @@ verdict rests on a wait shorter than the hang bound rejects it. -/
 @[expose]
 def locksBriefly (N : Directory) : Directory := { N with lockWaitMs := 1000 }
 
+/-- A wrong directory: `N`, but a process takes a lock a daemon holds for one an offline reader
+holds, and so waits for it until its deadline, as a wait that cannot tell a holder that lets the
+lock go from one that holds it for its life does. The headline that no wait waits for a daemon
+rejects it. -/
+@[expose]
+def waitsOutOwner (N : Directory) : Directory :=
+  { N with onLock := fun holder expired => N.onLock (holder.map fun _ => .transient) expired }
+
 /-- A wrong directory: `N`, but a name leads to the ID that is the name even when a rename gave
 that ID's session another name (`Names.resolveStale`). The headline that names lead to sessions
 one to one is shown to reject it. -/

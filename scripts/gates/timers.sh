@@ -36,7 +36,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     hung up before it said what it is, or that another process holds with no daemon
 #     answering, every 20 ms for at most heldNameMs (10 s) from the first such look, and
 #     `capture` at a held name, or one whose daemon went before it answered, as
-#     often and as long from the look that first found it held; `send -` wakes only for input,
+#     often and as long from the look that first found it held, each only while no daemon
+#     holds the name (`heldWaits`); `send -` wakes only for input,
 #     replies and closes, and, once its daemon went having answered every fence, for input alone,
 #     with no timeout, and waits for its daemon as `send` does; `wait`
 #     looks at a held name every 20 ms for at most heldNameMs (10 s) from the look that first
@@ -81,7 +82,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #   Session/WorldCode/Daemon: a write waiting on the disk says so after a second, looking every
 #     10 ms; the loop, until an event or a deadline; the final drain, at most drainTimeoutMs
 #     (3 s); stopping a program, in 10 ms steps for at most 2 s, and the rest of its session, in
-#     50 ms steps for at most 2 s; a held startup claim, every 10 ms for at most claimWaitMs (10 s);
+#     50 ms steps for at most 2 s; a held startup claim, while no daemon holds the name, every
+#     10 ms for at most claimWaitMs (10 s);
 #     each probe of the binary an upgrade names, whether it reads the handoff's format and whether
 #     it takes the handoff, every 10 ms for at most probeMs (10 s) for its end and its output's,
 #     and the reap of one that has not answered, killed with its process group, as often and as
@@ -93,10 +95,12 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     exportMs (10 s) and an attached title's sample titleSampleMs (1 s).
 #   Session/WorldCode/Names: the names lock another rename holds, every 10 ms for at most
 #     lockWaitMs (10 s).
-#   Session/WorldCode/Paths: the locks of a name another process holds while no daemon answers
-#     for it, as an offline reader holds them while it reads, every 10 ms until the deadline of
-#     the read that waits for them: heldNameMs (10 s) from its start for a command's, and the
-#     deadline a listing shares with the daemons it asks for a listing's.
+#   Session/WorldCode/Paths: a daemon's daemon lock, which a probe holds only for its one
+#     attempt, every 10 ms for at most the hang bound (`Os.hangMs`, 10 s); the locks of a name
+#     another process holds while no daemon holds it, as an offline reader holds them while it
+#     reads, every 10 ms until the deadline of the read that waits for them: heldNameMs (10 s)
+#     from its start for a command's, and the deadline a listing shares with the daemons it asks
+#     for a listing's and a summary's.
 timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:]])pause [0-9])' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
@@ -106,8 +110,7 @@ expected_timers='Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: pause 10
 Linger/App/WorldCode/Api.lean: unless ← nap (start + socketWaitCapMs) 30 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 5 do
-Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
-Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
+Linger/App/WorldCode/Api.lean: discard <| nap deadline 20
 Linger/App/WorldCode/Api.lean: let _ ← poll #[stdinFd] #[POLLIN] (-1)
 Linger/App/WorldCode/Api.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] (-1)
 Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
@@ -135,6 +138,7 @@ Linger/Session/WorldCode/Daemon.lean: nap deadline 10
 Linger/Session/WorldCode/Daemon.lean: unless ← nap deadline 10 do
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
 Linger/Session/WorldCode/Names.lean: unless ← Os.Shell.nap deadline 10 do
+Linger/Session/WorldCode/Paths.lean: acquire (← daemonLockPath name) (Os.Shell.nap deadline 10) false
 Linger/Session/WorldCode/Paths.lean: Os.Shell.nap deadline 10
 packages/os/Os/WorldCode.lean: let _ ← poll #[fd] #[POLLOUT] (-1)
 packages/os/Os/WorldCode.lean: let _ ← poll #[3] #[POLLIN] (-1)

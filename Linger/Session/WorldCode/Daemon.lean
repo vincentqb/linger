@@ -225,6 +225,13 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   /-- The descriptors that hold the session's locks, which a daemon that upgrades keeps open for
   the image that replaces it, so the name stays this session's across the exec. -/
   locks : List UInt32 := []
+  /-- The descriptor that holds the session's daemon lock (`Paths.daemonLockPath`), or `none` when
+  the daemon could not take it. The daemon takes it once it listens and lets it go before it stops,
+  so that it holds it only while it listens, and a process of any runtime directory that shares
+  the state directory that finds it held finds a listener, which tells the daemon from a process
+  that holds the name's locks only for a while (`Paths.holderAt`). A daemon that upgrades keeps it
+  open for the image that replaces it, among its locks. -/
+  daemonLock : Option UInt32 := none
   /-- The datagram socket at the path the program's `NOTIFY_SOCKET` names, which the daemon reads
   the program's notifications from, or `none` when it could not be made. An upgrade does not
   hand it over: the new image binds its own at the same path. -/
@@ -1028,20 +1035,28 @@ def claimWaitLine (name : String) : String :=
   s!"linger: session '{name}' is busy; waiting up to {Linger.Session.process.claimWaitMs} ms for \
     its locks"
 
-/-- Retry a held startup claim until `deadline`, unless a live daemon answers on the
-session's socket and so owns the name for its lifetime. Report the first wait. -/
-private def claimRetry (name sockPath : String) (deadline : Nat) (reported : IO.Ref Bool) :
-    IO Bool := do
-  if (← monotonicMs) ≥ deadline then
+/-- The line a daemon logs when it could not take its daemon lock (`Paths.takeDaemonLock`): it
+serves without it, and a process of another runtime directory that shares the state directory
+then waits for the name's locks as for a reader's, up to its deadline, before it tells that the
+session is live. -/
+def daemonLockLine (name : String) : String :=
+  s!"linger: session '{name}' could not take its daemon lock; another runtime directory's \
+    commands wait for its locks before they tell it is live"
+
+/-- Retry a held startup claim while the daemon waits for its holder (`Paths.heldMove`): never while
+a live daemon, which owns the name for its lifetime, answers on the session's socket at `sockPath`
+or holds its daemon lock at `daemonPath`, in whichever runtime directory, and for any other holder
+until `deadline`. Report the first wait. -/
+private def claimRetry (name sockPath daemonPath : String) (deadline : Nat)
+    (reported : IO.Ref Bool) : IO Bool := do
+  match ← Paths.heldMove sockPath daemonPath deadline with
+  | .wait =>
+    unless ← reported.get do
+      reported.set true
+      report (claimWaitLine name)
+    nap deadline 10
+  | _ =>
     return false
-  let live ← unixConnect sockPath
-  if live ≥ 0 then
-    close live.toUInt64.toUInt32
-    return false
-  unless ← reported.get do
-    reported.set true
-    report (claimWaitLine name)
-  nap deadline 10
 
 /-- How a daemon keeps its name's end record: `Linger.Session.Shell.Record`, or nothing in a suite
 that serves without one. -/
@@ -1233,7 +1248,8 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt M) (asker : Nat) (ex
     conns := conns ++ [{ fd := c.fd.toNat, owed := ← owedOf c, closeBy := c.closeBy }]
   let world : Linger.Session.Handoff.World :=
     { listenFd := rt.listenFd.toNat, ptyFd := rt.ptyFd.toNat, childPid := rt.childPid.toNat,
-      signals := (sigRead.toNat, sigWrite.toNat), locks := rt.locks.map (·.toNat), conns,
+      signals := (sigRead.toNat, sigWrite.toNat),
+      locks := (rt.locks ++ rt.daemonLock.toList).map (·.toNat), conns,
       ptyIn := (Session.queue.pending rt.ptyIn).toList, login, asker }
   let path ← Paths.handoffPath id
   -- the handoff of a session it loses nothing of, which the new image loads as the very state
@@ -1398,6 +1414,31 @@ private def unbindNotify (path : String) (fd : Option UInt32) : IO Unit := do
   catch _ =>
     pure ()
 
+/-- The locks an image this one replaced handed over, split into the name's two locks and its daemon
+lock, the one whose descriptor holds the file `Paths.daemonLockPath` names (`Os.Shell.namesHeld`),
+which an older image did not hold, and this one then takes (`Paths.takeDaemonLock`), as it holds
+the name's locks. -/
+private def handedLocks (id : String) (handed : List UInt32) : IO (List UInt32 × Option UInt32) :=
+  do
+  let path ← Paths.daemonLockPath id
+  let mut locks := []
+  let mut daemonLock := none
+  for fd in handed do
+    let held ←
+      try
+        namesHeld fd path
+      catch _ =>
+        pure false
+    if held && daemonLock.isNone then
+      daemonLock := some fd
+    else
+      locks := locks ++ [fd]
+  if daemonLock.isNone then
+    daemonLock ← Paths.takeDaemonLock id
+    if daemonLock.isNone then
+      report (daemonLockLine (← Names.said id))
+  return (locks, daemonLock)
+
 /-- Take over the session of the machine `M` the image this one replaced handed over at `path`, as
 `__upgraded` asks, and serve it as `serve` does: the session's whole state, and the listener, the pty, the
 signal pipe, the locks and every connection, open at the numbers the handoff names
@@ -1474,16 +1515,21 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
         cut := cut ++ [.closed c.fd]
     else
       conns := conns ++ [{ fd := UInt32.ofNat c.fd, out, closeBy := c.closeBy }]
+  -- the handed locks hold the name, so its daemon lock is this image's to keep, or, from an image
+  -- that held none, to take
+  let (locks, daemonLock) ← handedLocks id (w.locks.map UInt32.ofNat)
   let rt : Rt M :=
     { st, listenFd, ptyFd := UInt32.ofNat w.ptyFd, childPid := UInt32.ofNat w.childPid, conns,
       ptyIn := (Session.queue.offer ptyInCap Session.queue.empty (ByteArray.mk w.ptyIn.toArray)).1,
-      signals, signalWrite := signals.map fun _ => sigWrite, locks := w.locks.map UInt32.ofNat,
-      notifyFd, saveCkpt, dropCkpt, saveRecord := record.save, saveFinal := record.saveFinal }
+      signals, signalWrite := signals.map fun _ => sigWrite, locks, daemonLock, notifyFd, saveCkpt,
+      dropCkpt, saveRecord := record.save, saveFinal := record.saveFinal }
   let (rt, answered) ← runEffect rt (.send w.asker .done)
   let latest ← IO.mkRef (← pump rt (cut ++ answered))
   try
     run id w.login record latest
   finally
+    if let some fd := (← latest.get).daemonLock then
+      close fd
     close listenFd
     unbindNotify notifyPath notifyFd
     try
@@ -1539,7 +1585,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
   let command := handed.getD own
   let deadline := (← monotonicMs) + Linger.Session.process.claimWaitMs
   let reported ← IO.mkRef false
-  let retry := claimRetry name (← Paths.socketPath id) deadline reported
+  let retry := claimRetry name (← Paths.socketPath id) (← Paths.daemonLockPath id) deadline reported
   Paths.withSessionLockHeld id retry fun locks => do
       ignoreSighup
       unless (← Names.resolve name) == some id do
@@ -1621,6 +1667,9 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
         unless Linger.Session.process.runs (← req.take) do
           return
       let listenFd ← unixListen sockPath
+      let daemonLock ← Paths.takeDaemonLock id
+      if daemonLock.isNone then
+        report (daemonLockLine name)
       let notifyPath ← Paths.notifyPath id
       let notifyFd ← bindNotify notifyPath
       try
@@ -1716,11 +1765,13 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
         let latest ←
           IO.mkRef
               ({ st, listenFd, ptyFd, childPid := pid, signals := signals.map (·.1),
-                 signalWrite := signals.map (·.2), locks, notifyFd, saveCkpt, dropCkpt,
+                 signalWrite := signals.map (·.2), locks, daemonLock, notifyFd, saveCkpt, dropCkpt,
                  saveRecord := record.save, saveFinal := record.saveFinal } :
                 Rt M)
         run id argv.isEmpty record latest
       finally
+        if let some fd := daemonLock then
+          close fd
         close listenFd
         unbindNotify notifyPath notifyFd
         try

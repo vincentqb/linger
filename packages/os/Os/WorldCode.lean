@@ -19,13 +19,14 @@ Every binding of `Os.WorldSpec`, in namespace `Os.Boundary`, is private, and eac
 under its own name, so this module is the program's only route to `packages/os/c/shim.c`. The
 wrappers check what the C side cannot represent and state the binding's contract. A few operations
 are thin wrappers over Lean core's own primitives rather than our shim — `getpid`, `chmod`,
-`monotonicMs`, `realtimeS`, `stdinIsTty`, `gethostname`, `linkNew`, `environment` and `getuid` —
-so the shim is smaller for them. A process's words and directory are read from Linux's `/proc` in
-Lean (`cmdlineOf`, and `dirOf` through `readLink`); on a host without it, the command line asks a
-tool for a process's directory (`Tool.run`, `getcwdOf`), and a daemon, which runs no tool, tells
-neither (`Os.Lack`). A detached start runs `/bin/sh` through Lean's spawn (`spawnDetached`), and a
-fresh daemon closes what it was left open reading `/proc` (`closeInherited`). A terminal's raw mode
-is `/bin/stty`'s, which runs once the process is in the terminal's foreground (`termRaw`).
+`monotonicMs`, `realtimeS`, `stdinIsTty`, `gethostname`, `linkNew`, `environment`, `getuid` and
+`lockHeld` — so the shim is smaller for them. A process's words and directory are read from
+Linux's `/proc` in Lean (`cmdlineOf`, and `dirOf` through `readLink`); on a host without it, the
+command line asks a tool for a process's directory (`Tool.run`, `getcwdOf`), and a daemon, which
+runs no tool, tells neither (`Os.Lack`). A detached start runs `/bin/sh` through Lean's spawn
+(`spawnDetached`), and a fresh daemon closes what it was left open reading `/proc`
+(`closeInherited`). A terminal's raw mode is `/bin/stty`'s, which runs once the process is in the
+terminal's foreground (`termRaw`).
 
 Strings passed to the shim are checked for NUL before conversion to C strings.
 Rejecting an unrepresentable value prevents a path or argument from silently
@@ -312,6 +313,27 @@ the held file is left as it is. The caller then closes `fd`, which lets the lock
 def unlinkHeld (fd : UInt32) (path : String) : IO Unit := do
   if ← namesHeld fd path then
     IO.FS.removeFile path
+
+/-- Whether a process holds the lock `flock` takes of the file at `path`: a shared attempt of its
+own, through Lean's runtime, on a descriptor it opens to read (`IO.FS.Handle.tryLock`, flock(2)
+with `LOCK_SH | LOCK_NB` on a close-on-exec descriptor), which never waits, fails while one does.
+The attempt's shared lock goes at once, as the descriptor closes, so it keeps `flock` from taking
+the lock only that long, and no two probes keep each other out; a path that names nothing holds no
+lock, and the probe creates nothing. Other failures throw. -/
+def lockHeld (path : String) : IO Bool := do
+  checkCString "lockHeld path" path
+  let handle ←
+    try
+      IO.FS.Handle.mk path .read
+    catch
+    | .noFileOrDirectory .. =>
+      return false
+    | error =>
+      throw error
+  let shared ← handle.tryLock (exclusive := false)
+  if shared then
+    handle.unlock
+  return !shared
 
 /-- Make the name `dst` name the file `src` names, as link(2) does, through Lean's runtime
 (`IO.FS.hardLink`), only while `dst` names nothing: `true` once it does, `false` when `dst` names

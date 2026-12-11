@@ -3,6 +3,7 @@ module
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Names
 import Linger.Session.CoreCode.Sockets
+public import Linger.Session.CoreSpec
 import Os.WorldCode
 import Linger.Target.CoreCode.Name
 import Linger.Target.CoreSpec
@@ -210,6 +211,16 @@ holding it, once no record names the name, as `lockPath`'s. -/
 private def stateLockPath (name : String) : IO String := do
   namedPath ((← stateDir) ++ "/.locks") name ".lock"
 
+/-- The session's daemon lock, `.locks/<name>.daemon` in `stateDir`, beside its checkpoint lock:
+its daemon holds it exactly while it listens on its socket (`takeDaemonLock`), so that a process
+of any runtime directory that shares the state directory tells a daemon, which holds the name's
+locks for its life, from a process that holds them only for a while (`holderAt`). No reader takes
+it: each only probes it (`Os.Shell.lockHeld`). A daemon takes it only while it holds the
+checkpoint lock and lets it go first, so a holder of the checkpoint lock deletes its file
+(`dropDaemonLock`), as no process holds it meanwhile. -/
+def daemonLockPath (name : String) : IO String := do
+  namedPath ((← stateDir) ++ "/.locks") name ".daemon"
+
 /-- The daemon's output log, `logs/<name>.log` in `stateDir`. -/
 def logPath (name : String) : IO String := do
   namedPath ((← stateDir) ++ "/logs") name ".log"
@@ -230,6 +241,10 @@ def Listed.socketPath (n : Listed) : IO String := socketIn n.name true true
 /-- The end record of a session a listing named. -/
 def Listed.recordPath (n : Listed) : IO String := do
   pathIn (← stateDir) n.name ".end" true
+
+/-- The daemon lock of a session a listing named (`daemonLockPath`). -/
+def Listed.daemonLockPath (n : Listed) : IO String := do
+  pathIn ((← stateDir) ++ "/.locks") n.name ".daemon" true
 
 /-- The lock at `path`: its descriptor, or `none` when another process holds it. A held lock
 is tried again while `retry`, asked only after a failed attempt, holds. Recheck spelling after
@@ -290,15 +305,27 @@ private def lockFilesGo (name socket notify checkpoint ending : String) : IO Boo
       locks := [name] }
   return !(Linger.Session.names.release records name).locks.contains name
 
+/-- Delete the daemon lock file at `path`, if there is one, as a holder of the session's checkpoint
+lock does once no record names the name: no process holds the daemon lock meanwhile, since a
+daemon takes it only while it holds the checkpoint lock and lets it go first
+(`takeDaemonLock`), and a probe only reads it (`Os.Shell.lockHeld`), so nobody is left holding a
+lock its path no longer names. -/
+private def dropDaemonLock (path : String) : IO Unit := do
+  try
+    IO.FS.removeFile path
+  catch _ =>
+    pure ()
+
 /-- Act as the session's owner: take the socket lock at `socket`, then the checkpoint lock at
 the path `checkpoint` gives, and run `action` only when `Claim.enters` says a process holding
 them may, which `Claim.Reachable` models, with the descriptors that hold them. Both locks are let
 go after the action, in reverse order, whatever it does; the checkpoint lock is tried only once
 the socket lock is taken. Holding each, a process first deletes its file when `release` says no
-record names the name (`Os.Shell.unlinkHeld`), so every lock file names a session or an ending
-(`locks_named`). -/
-private def withOwnership {α : Type} (socket : String) (checkpoint : IO String) (retry : IO Bool)
-    (listed : Bool) (release : IO Bool) (action : List UInt32 → IO α) : IO α := do
+record names the name (`Os.Shell.unlinkHeld`), and holding the checkpoint lock, the daemon lock's
+at the path `daemon` gives before its own (`dropDaemonLock`), so every lock file names a session
+or an ending (`locks_named`). -/
+private def withOwnership {α : Type} (socket : String) (checkpoint daemon : IO String)
+    (retry : IO Bool) (listed : Bool) (release : IO Bool) (action : List UInt32 → IO α) : IO α := do
   let held ← acquire socket retry listed
   try
     let (state, refused) ←
@@ -317,6 +344,7 @@ private def withOwnership {α : Type} (socket : String) (checkpoint : IO String)
       if let some fd := state then
         try
           if ← release then
+            dropDaemonLock (← daemon)
             Os.Shell.unlinkHeld fd refused
         finally
           Os.Shell.close fd
@@ -342,50 +370,90 @@ Either shared socket storage or shared checkpoint storage excludes another owner
 `retry` applies to both acquisitions. -/
 def withSessionLockRetrying {α : Type} (name : String) (retry : IO Bool) (action : IO α) : IO α :=
   do
-  withOwnership (← lockPath name) (stateLockPath name) retry false (release name) fun _ => action
+  withOwnership (← lockPath name) (stateLockPath name) (daemonLockPath name) retry false
+      (release name) fun _ => action
 
 /-- `withSessionLockRetrying`, giving the action the descriptors that hold the two locks, as a
 daemon that upgrades keeps them open for the image that replaces it. -/
 def withSessionLockHeld {α : Type} (name : String) (retry : IO Bool) (action : List UInt32 → IO α) :
     IO α := do
-  withOwnership (← lockPath name) (stateLockPath name) retry false (release name) action
+  withOwnership (← lockPath name) (stateLockPath name) (daemonLockPath name) retry false
+      (release name) action
 
 /-- Both locks, one attempt each: an offline look that its caller repeats, or one whose failure
 leaves the name as it is. -/
 def withSessionLock {α : Type} (name : String) (action : IO α) : IO α :=
   withSessionLockRetrying name (pure false) action
 
-/-- Whether to try a lock of a session another process holds again: not once `deadline`, on the
-monotonic clock, has passed, nor once a daemon answers on the session's socket at `sockPath`,
-since a daemon holds its name for its lifetime; otherwise after 10 ms. Any other holder, an
-offline reader, holds the name only while it reads, which a loaded host slows and never
-changes. -/
-private def heldRetry (sockPath : String) (deadline : Nat) : IO Bool := do
-  if (← Os.Shell.monotonicMs) ≥ deadline then
-    return false
+/-- Who holds a lock of a session, which an attempt found held: a daemon, which holds its name for
+its life, when one holds its daemon lock at `daemonPath`, as a daemon does exactly while it
+listens, in whichever runtime directory shares the state directory (`Os.Shell.lockHeld`), or, the
+daemon lock free, answers on the session's socket at `sockPath`, in this runtime directory, as one
+does before it takes that lock and as an older linger's does, which takes none; otherwise a
+process that holds it only for a while: an offline reader while it reads, or a daemon before it
+listens and once it has stopped. The probe comes first, and wakes no daemon, so a summary that
+finds a daemon there reads what it published without waking it. -/
+def holderAt (sockPath daemonPath : String) : IO Linger.Session.Claim.Holder := do
+  if ← Os.Shell.lockHeld daemonPath then
+    return .daemon
   let live ← Os.Shell.unixConnect sockPath
   if live ≥ 0 then
     Os.Shell.close live.toUInt64.toUInt32
+    return .daemon
+  return .transient
+
+/-- Who holds a lock of the session `name`, its ID (`holderAt`). -/
+def holderOf (name : String) : IO Linger.Session.Claim.Holder := do
+  holderAt (← socketPath name) (← daemonLockPath name)
+
+/-- Take the daemon lock of the session `name` (`daemonLockPath`), as its daemon does once it
+listens on the session's socket, holding the name's locks: the descriptor that holds it, which the
+daemon lets go just before it stops listening, so it holds it only while it listens. A probe holds
+it, shared, only for its one attempt (`Os.Shell.lockHeld`), so a held lock is tried again every
+10 ms until `Os.hangMs` has passed; `none` when it is held still, and the daemon then serves
+without it, as an older linger's does. -/
+def takeDaemonLock (name : String) : IO (Option UInt32) := do
+  let deadline := (← Os.Shell.monotonicMs) + Os.hangMs
+  acquire (← daemonLockPath name) (Os.Shell.nap deadline 10) false
+
+/-- What a process does about a lock of a session another process holds, as the names directory's
+`onLock` decides (`Claim.moveOf`) from who holds it (`holderAt`) and whether `deadline`, on the
+monotonic clock, has passed: it tells at once that a daemon holds the name, as one does for its
+life, in whichever runtime directory, and waits for any other holder until the deadline, as an
+offline reader holds the name only while it reads, which a loaded host slows and never changes. -/
+def heldMove (sockPath daemonPath : String) (deadline : Nat) : IO Linger.Session.Claim.Move := do
+  let holder ← holderAt sockPath daemonPath
+  return Linger.Session.names.onLock (some holder) ((← Os.Shell.monotonicMs) ≥ deadline)
+
+/-- Whether to try a lock of a session another process holds again: after 10 ms while the process
+waits for its holder (`heldMove`), and never once it tells. -/
+private def heldRetry (sockPath daemonPath : String) (deadline : Nat) : IO Bool := do
+  match ← heldMove sockPath daemonPath deadline with
+  | .wait =>
+    Os.Shell.nap deadline 10
+  | _ =>
     return false
-  Os.Shell.nap deadline 10
 
 /-- Both locks, each tried again while another process holds it, until `deadline`, on the
-monotonic clock, unless a daemon answers for the name (`heldRetry`): every offline read whose
-answer rests on the name's files, which waits for another reader as long as its caller is
-patient. -/
+monotonic clock, unless a daemon holds the name (`heldRetry`): every offline read whose answer
+rests on the name's files, which waits for another reader as long as its caller is patient, and
+for no daemon. -/
 def withSessionLockBy {α : Type} (name : String) (deadline : Nat) (action : IO α) : IO α := do
-  withSessionLockRetrying name (heldRetry (← socketPath name) deadline) action
+  withSessionLockRetrying name (heldRetry (← socketPath name) (← daemonLockPath name) deadline)
+      action
 
 /-- The name lock of a session a listing named, without retrying. -/
 def Listed.withLock {α : Type} (n : Listed) (action : IO α) : IO α := do
   withLockRetrying (← pathIn (← socketDir) n.name ".lock" true) (pure false) action (listed := true)
 
 /-- `Listed.withLock`, tried again while another process holds the lock, until `deadline`, on the
-monotonic clock, unless a daemon answers for the name (`heldRetry`): a listing's look at a socket
-no daemon answers on, which waits for an offline reader as long as the listing waits. -/
+monotonic clock, unless a daemon holds the name (`heldRetry`): a listing's look at a socket no
+daemon answers on, and a summary's at whether a daemon holds the name, which wait for an offline
+reader as long as the listing waits. -/
 def Listed.withLockBy {α : Type} (n : Listed) (deadline : Nat) (action : IO α) : IO α := do
   let path ← pathIn (← socketDir) n.name ".lock" true
-  withLockRetrying path (heldRetry (← n.socketPath) deadline) action (listed := true)
+  withLockRetrying path (heldRetry (← n.socketPath) (← n.daemonLockPath) deadline) action (listed :=
+      true)
 
 /-- Both locks of a session a listing named, each tried again while `retry` says so. A listing
 makes sure of the directories it reads, not of the persistent lock directory, so this does. -/
@@ -396,7 +464,7 @@ private def Listed.withSessionLockRetrying {α : Type} (n : Listed) (retry : IO 
         let locks := (← stateDir) ++ "/.locks"
         ensureDir locks
         pathIn locks n.name ".lock" true)
-      retry true
+      n.daemonLockPath retry true
       (do
         lockFilesGo n.name (← n.socketPath) (← n.notifyPath)
             (← pathIn (← stateDir) n.name ".ckpt" true) (← pathIn (← stateDir) n.name ".end" true))
@@ -408,7 +476,7 @@ def Listed.withSessionLock {α : Type} (n : Listed) (action : IO α) : IO α :=
 
 /-- `withSessionLockBy` for a session a listing named. -/
 def Listed.withSessionLockBy {α : Type} (n : Listed) (deadline : Nat) (action : IO α) : IO α := do
-  n.withSessionLockRetrying (heldRetry (← n.socketPath) deadline) action
+  n.withSessionLockRetrying (heldRetry (← n.socketPath) (← n.daemonLockPath) deadline) action
 
 /-- Valid session IDs among `dir`'s entries ending in `suffix`, as the directory spells them. -/
 private def listNames (dir suffix : String) : IO (List Listed) := do
@@ -430,16 +498,19 @@ kill hid. -/
 def listRecordNames : IO (List Listed) := do
   listNames (← stateDir) ".end"
 
-/-- The names of lock files, in the runtime directory and in the state directory's `.locks`, once
-each; a directory that is not there holds none, and is not made. -/
+/-- The names of lock files, in the runtime directory and in the state directory's `.locks`, the
+daemon locks' among them, once each; a directory that is not there holds none, and is not made. -/
 def listLockNames : IO (List Listed) := do
-  let inDir := fun (dir : String) => do
+  let inDir := fun (dir suffix : String) => do
     if ← System.FilePath.isDir dir then
-      listNames dir ".lock"
+      listNames dir suffix
     else
       pure []
-  let runtime ← inDir (← socketDir)
-  let state ← inDir ((← stateDir) ++ "/.locks")
-  return runtime ++ state.filter fun n => !runtime.any (·.name == n.name)
+  let locks := (← stateDir) ++ "/.locks"
+  let mut found ← inDir (← socketDir) ".lock"
+  for n in (← inDir locks ".lock") ++ (← inDir locks ".daemon") do
+    unless found.any (·.name == n.name) do
+      found := found ++ [n]
+  return found
 
 end Linger.Session.Shell.Paths

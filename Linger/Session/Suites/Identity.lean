@@ -7,6 +7,10 @@ import Linger.Session.WorldCode.Client
 import Linger.Session.WorldCode.Daemon
 import Linger.Target.CoreCode.Name
 import Linger.Os.CoreCode.Answer
+import Linger.App.CoreCode.Client
+import Linger.Import.CoreCode.Resurrect
+import Linger.Session.CoreCode.Process
+import Linger.Session.WorldCode.Inventory
 
 public section
 
@@ -32,10 +36,47 @@ def isolatedEnv (e : Env) : Array (String × Option String) :=
   (splitEnv e 3).push ("XDG_STATE_HOME", some s!"{e.dir}/state-other")
 
 /-- Whether the name's lock files, in the runtime directory and in the state directory's
-`.locks`, are absent from the suite's directory, which is both. -/
+`.locks`, its daemon lock's among them, are absent from the suite's directory, which is both. -/
 private def locksGone (e : Env) (name : String) : IO Bool := do
   return !(← System.FilePath.pathExists s!"{e.dir}/{name}.lock") &&
-      !(← System.FilePath.pathExists s!"{e.dir}/.locks/{name}.lock")
+      !(← System.FilePath.pathExists s!"{e.dir}/.locks/{name}.lock") &&
+      !(← System.FilePath.pathExists s!"{e.dir}/.locks/{name}.daemon")
+
+/-- A hold, for `whileHeld`, of the lock files at `paths`, in order, as an offline reader holds a
+name's two locks while it reads (`nameHold`, whose two are in one directory): the first action
+takes them and says whether it took all, and the second lets go of what it took, in reverse, and
+says whether it held all. -/
+private def pathsHold (paths : List String) : IO (IO Bool × IO Bool) := do
+  let held ← IO.mkRef ([] : List Int64)
+  let hold : IO Bool := do
+    for path in paths do
+      if let some dir := (System.FilePath.mk path).parent then
+        IO.FS.createDirAll dir
+    let fds ← paths.mapM (flock 0o600)
+    held.set fds
+    return fds.all (· ≥ 0)
+  let release : IO Bool := do
+    let fds ← held.get
+    held.set []
+    for fd in fds.reverse do
+      if fd ≥ 0 then
+        close fd.toUInt64.toUInt32
+    return !fds.isEmpty && fds.all (· ≥ 0)
+  return (hold, release)
+
+/-- Run `args` under the environment `extra` until a run takes less than `boundMs`, at most three
+times: the last run's exit code and outputs, and whether one took less. A command that waits for a
+lock until a deadline `boundMs` after it starts takes at least that long on every run, which load
+only lengthens, so one run under the bound shows that it did not wait. -/
+private def quickly (e : Env) (extra : Array (String × Option String)) (args : Array String)
+    (boundMs : Nat) : IO ((UInt32 × String × String) × Bool) := do
+  let mut last := (0, "", "")
+  for _ in [0:3] do
+    let start ← monotonicMs
+    last ← e.cliEnv extra args
+    if (← monotonicMs) < start + boundMs then
+      return (last, true)
+  return (last, false)
 
 /-- Take the name's two locks, the socket's and then the checkpoint's, as every owner takes them,
 and give back how to let them go: in reverse, deleting their files as a holder that no record
@@ -341,8 +382,9 @@ private def lockChecks (e : Env) : IO Unit := do
   expect
       (endRc == 0 && ended && (← System.FilePath.pathExists s!"{e.dir}/ended.end") &&
         (← System.FilePath.pathExists s!"{e.dir}/ended.lock") &&
-        (← System.FilePath.pathExists s!"{e.dir}/.locks/ended.lock"))
-      "a name whose session ended keeps its lock files, which name its ending"
+        (← System.FilePath.pathExists s!"{e.dir}/.locks/ended.lock") &&
+        (← System.FilePath.pathExists s!"{e.dir}/.locks/ended.daemon"))
+      "a name whose session ended keeps its lock files, its daemon lock's among them, which name its ending"
   IO.FS.createDirAll s!"{e.dir}/.locks"
   for name in ["stale", "held"] do
     IO.FS.writeFile s!"{e.dir}/{name}.lock" ""
@@ -457,23 +499,60 @@ def run : IO UInt32 :=
       let (badRc, badOut, _) ← e.cli #["capture", "bad"]
       expect (badRc != 0 && badOut.isEmpty) "corrupt offline data fails without output"
       let host := Linger.Target.Name.sanitize (← gethostname)
-      let checkpoint := s!"{e.dir}/state/linger/{host}/work.ckpt"
+      let stateDir := s!"{e.dir}/state/linger/{host}"
+      let checkpoint := s!"{stateDir}/work.ckpt"
+      let daemonLock := s!"{stateDir}/.locks/work.daemon"
       let (firstRc, _, _) ← e.typeInEnv (splitEnv e 1) "work" #["true"]
       let saved ← awaitPath checkpoint
       let first ← workRecord e (splitEnv e 1)
       let firstPid := first.find? (·.1 == "pid")
       expect (firstRc == 0 && saved && firstPid.isSome)
           "first runtime owns a live session and its checkpoint"
-      let (secondRc, _, _) ← e.cliEnv (splitEnv e 2) #["resume", "work"]
-      expect (secondRc != 0) "another runtime directory cannot claim the same saved session"
-      let (offlineRc, offlineOut, _) ← e.cliEnv (splitEnv e 2) #["capture", "--history", "work"]
-      expect (offlineRc != 0 && offlineOut.isEmpty)
-          "a session live in another runtime directory cannot masquerade as offline"
-      let (_, otherListing, _) ← e.cliEnv (splitEnv e 2) #["ls", "--porcelain"]
+      expect (← lockHeld daemonLock)
+          "a daemon that answers holds its daemon lock, in the state directory runtime directories share"
+      -- a daemon holds its name for its life, in whichever runtime directory, so a command of the
+      -- other one that finds the name's locks held tells at once that a daemon holds it: one that
+      -- waited for the locks would take its whole bound on every try, which load only lengthens
+      let other := splitEnv e 2
+      let ((secondRc, _, _), claimedAtOnce) ←
+        quickly e other #["resume", "work"] Linger.Session.process.claimWaitMs
+      expect (secondRc != 0 && claimedAtOnce)
+          "another runtime directory cannot claim the same saved session, as its daemon finds at once"
+      let ((offlineRc, offlineOut, _), capturedAtOnce) ←
+        quickly e other #["capture", "--history", "work"] Linger.App.client.heldNameMs
+      expect (offlineRc != 0 && offlineOut.isEmpty && capturedAtOnce)
+          "a session live in another runtime directory cannot masquerade as offline, as a capture finds at once"
+      let ((_, otherListing, _), listedAtOnce) ←
+        quickly e other #["ls", "--porcelain"] Linger.Session.Shell.Inventory.listingMs
       expect
           ((records otherListing).contains ("state", "live") &&
-            (records otherListing).contains ("status", Linger.Display.Status.name .unknown))
-          "listing does not offer another runtime's owned checkpoint as resumable"
+            (records otherListing).contains ("status", Linger.Display.Status.name .unknown) &&
+            listedAtOnce)
+          "listing does not offer another runtime's owned checkpoint as resumable, and lists it live at once"
+      let ((summaryRc, summary, _), summedAtOnce) ←
+        quickly e other #["ls", "--summary"] Linger.App.client.summaryMs
+      expect (summaryRc == 0 && summary.trimAscii.isEmpty && summedAtOnce)
+          "a summary in another runtime directory counts its live session at once, with no attention to show"
+      let ((exportRc, _, exportErr), exportedAtOnce) ←
+        quickly e other #["ls", "--resurrect"] Linger.Import.impl.exportMs
+      expect (exportRc != 0 && has exportErr "could not read live session: work" && exportedAtOnce)
+          s!"an export in another runtime directory refuses its live session at once: {exportErr.trimAscii}"
+      -- an offline reader of the first runtime directory holds a name only while it reads, so a
+      -- command of the other one waits for it, as for a reader of its own, and then reads the name
+      let readName := "held-other"
+      let readVt := (Terminal.Vt.Vt.init 20 2).feedBytes "other\r\nreader".toUTF8
+      IO.FS.writeBinFile s!"{stateDir}/{readName}.ckpt"
+          (Linger.Session.Checkpoint.saveBytes ⟨readVt, e.dir, []⟩)
+      let (hold, release) ←
+        pathsHold [s!"{e.dir}/r1/linger/{readName}.lock", s!"{stateDir}/.locks/{readName}.lock"]
+      let read ← whileHeld hold release stopMs (e.cliEnv other #["capture", "--history", readName])
+      let (readRc, readOut, readErr) := read.result
+      expect
+          (read.taken && read.released && read.outlasted && readRc == 0 &&
+            readOut.toUTF8.toList == Terminal.Render.history readVt)
+          s!"a command of another runtime directory waits for an offline reader of the first, which \
+            holds the name only while it reads, and then reads it ({read.taken} {read.released} \
+            {read.outlasted} {readRc}: {readErr.trimAscii})"
       let (otherKillRc, _, _) ← e.cliEnv (splitEnv e 2) #["kill", "work"]
       -- a negative window: a deletion the refused kill set off would show within it, and load
       -- can only hide one
@@ -497,14 +576,18 @@ def run : IO UInt32 :=
       let released ←
         await "the first runtime's work socket to go" do
             return !(← System.FilePath.pathExists s!"{e.dir}/r1/linger/work.sock")
+      expect (released && !(← lockHeld daemonLock))
+          "a daemon lets its daemon lock go before it stops listening"
       let (handoffRc, _, _) ← e.typeInEnv (splitEnv e 2) "work" #["true"]
       let successor ← workRecord e (splitEnv e 2)
       expect
           (released && handoffRc == 0 && (successor.find? (·.1 == "pid")).isSome &&
-            successor.find? (·.1 == "pid") != firstPid)
+            successor.find? (·.1 == "pid") != firstPid &&
+            (← lockHeld daemonLock))
           "ownership can transfer after cleanup, the lock files kept while a record names the name"
     finally
       e.killAll #["a_b", "saved", "ended", "race0", "race1", "race2", "race3"]
+      let _ ← e.cliEnv (splitEnv e 2) #["kill", "held-other"]
       for runtime in [1, 2] do
         let _ ← e.cliEnv (splitEnv e runtime) #["kill", "work"]
         pure ()

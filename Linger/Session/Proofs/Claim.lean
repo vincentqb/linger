@@ -21,6 +21,12 @@ theorem initial_idle (actor : Nat) : initial.active actor = none := rfl
 theorem enters_iff (socket checkpoint : Bool) :
     enters socket checkpoint = true ↔ socket = true ∧ checkpoint = true := by simp [enters]
 
+/-- What linger does about a session's lock is what `moveOf` says: it acts on a lock it took, gives
+one a daemon holds up at once and tries one another process holds again until its deadline. -/
+theorem move_eq_moveOf (holder : Option Holder) (expired : Bool) :
+    move holder expired = moveOf holder expired := by
+  rcases holder with _ | _ | _ <;> cases expired <;> rfl
+
 /-- Every active process still holds both resources it claimed. -/
 def Protected (s : State) : Prop :=
   ∀ actor lease,

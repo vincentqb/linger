@@ -3196,20 +3196,25 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
 
 /-! ## What linger waits for -/
 
-/-- **No verdict linger gives rests on a wait shorter than the hang bound** (`patient`), given the
-session's process (`P`), which tells how long a starting daemon waits for its name's locks, a
-daemon for each probe of the binary an upgrade names and a command for a daemon's reply, the names
-directory (`N`), which tells how long a rename waits for the names lock another rename holds,
-linger's client (`K`), which tells how long `ls --summary` waits for the daemons it asks, `start`
-for its daemon's report and for the socket of a daemon it spawned, `upgrade` for its daemon's
-answer, and a command for a name another process holds, as an offline reader holds it while it
-reads, linger's import (`I`), which tells how long `ls --resurrect` waits for each live daemon
-and how long each command an import runs may take, and listings (`L`), which tell what an
+/-- **No verdict linger gives rests on a wait shorter than the hang bound, and no wait waits for a
+daemon** (`patient`), given the session's process (`P`), which tells how long a starting daemon
+waits for its name's locks, a daemon for each probe of the binary an upgrade names and a command
+for a daemon's reply, the names directory (`N`), which tells how long a rename waits for the names
+lock another rename holds and what a process does about a session's lock it tried, from who holds
+it, linger's client (`K`), which tells how long `ls --summary` waits for the daemons it asks,
+`start` for its daemon's report and for the socket of a daemon it spawned, `upgrade` for its
+daemon's answer, and a command for a name another process holds, as an offline reader holds it
+while it reads, linger's import (`I`), which tells how long `ls --resurrect` waits for each live
+daemon and how long each command an import runs may take, and listings (`L`), which tell what an
 attached client's sample counts: each of those waits is at least the hang bound, `Os.hangMs`, past
-which a silent peer is taken as hung, since a loaded host slows an answer and never changes it;
-and a sample, whose window is shorter, is a provisional view: a live row whose daemon gave no
-answer within it, whose status is unknown, counts what the sample before counted for its name, so
-that a late daemon changes no count and is told no second time. -/
+which a silent peer is taken as hung, since a loaded host slows an answer and never changes it; a
+process that finds a session's lock held tries it again only while a process that lets it go
+holds it, as an offline reader does once it has read, until the deadline of the read that waits,
+and gives up at once on a lock a daemon holds, in whichever runtime directory, since a daemon
+holds its name for its life and no wait would end (`Claim.moveOf`); and a sample, whose window is
+shorter, is a provisional view: a live row whose daemon gave no answer within it, whose status is
+unknown, counts what the sample before counted for its name, so that a late daemon changes no
+count and is told no second time. -/
 @[expose, reducible]
 def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : Client.Policy V)
     (I : Import.Importer V) (L : Display.Listings) : Prop :=
@@ -3224,6 +3229,7 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
     Os.hangMs ≤ K.heldNameMs ∧
     Os.hangMs ≤ I.exportMs ∧
     Os.hangMs ≤ I.commandMs ∧
+    (∀ holder expired, N.onLock holder expired = Session.Claim.moveOf holder expired) ∧
     ∀ (status : List (String × String) → Display.Status.Status)
       (previous : Option (List (String × Display.Status.Attention)))
       (rows : List (List (String × String))),

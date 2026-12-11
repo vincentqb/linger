@@ -2605,6 +2605,41 @@ inductive Reachable (grant : State → Nat → Nat → Bool) (enters : Bool → 
   next {before after} (reached : Reachable grant enters before)
     (step : Step grant enters before after) : Reachable grant enters after
 
+/-- Who holds a session's lock that an attempt found held: a daemon that answers for the name, on
+its socket in its runtime directory and to every runtime directory that shares its state
+directory, which holds the name's locks for its life; or any other process, which holds them only
+for a while: an offline reader while it reads, or a daemon before it answers and once it has
+stopped answering. -/
+inductive Holder where
+  /-- A daemon that answers for the name. -/
+  | daemon
+  /-- A process that holds the lock only for a while. -/
+  | transient
+  deriving DecidableEq, Repr
+
+/-- What a process does about a session's lock it tried to take. -/
+inductive Move where
+  /-- It took the lock: act on the name. -/
+  | proceed
+  /-- Try the lock again. -/
+  | wait
+  /-- Give the lock up and answer as for a name a live session holds: a listing lists it live,
+  with its status unknown, and a command says that another process owns it. -/
+  | live
+  deriving DecidableEq, Repr
+
+/-- What a process does about a session's lock, from who holds it, `none` when its attempt took
+it, and whether the deadline of the read that waits for it has passed: it acts on a lock it took;
+it gives a lock a daemon holds up at once, since the daemon holds it for its life and no wait
+would end; and it tries a lock another process holds again until the deadline, since that holder
+lets it go once it has read, and gives it up then. -/
+@[expose]
+def moveOf : Option Holder → Bool → Move
+  | none, _ => .proceed
+  | some .daemon, _ => .live
+  | some .transient, false => .wait
+  | some .transient, true => .live
+
 end Linger.Session.Claim
 
 namespace Linger.Session.Names
@@ -2714,8 +2749,9 @@ namespace Linger.Session.Names
 /-- **What a names directory is made of**: which ID a name leads to and which name an ID shows as,
 what a start's claim of a name and a rename leave of the table, what a rename does, how each
 operation places a name on disk, the file a name's entry is in and the name a file holds, whether a
-process that holds a session's locks may act as its owner, and what a process leaves of the lock
-files as it lets a name's locks go. -/
+process that holds a session's locks may act as its owner, what a process leaves of the lock
+files as it lets a name's locks go, and what a process does about a session's lock it tried, from
+who holds it. -/
 structure Directory where
   /-- The ID a name leads to in a table, if any. -/
   resolve : Table → String → Option String
@@ -2740,6 +2776,9 @@ structure Directory where
   enters : Bool → Bool → Bool
   /-- What a process that held a name's locks leaves of the lock files as it lets them go. -/
   release : Records → String → Records
+  /-- What a process does about a session's lock it tried, from who holds it, `none` when its
+  attempt took it, and whether the deadline of the read that waits for it has passed. -/
+  onLock : Option Claim.Holder → Bool → Claim.Move
   /-- How long, in milliseconds, a rename waits for the names lock another rename holds before
   it refuses. -/
   lockWaitMs : Nat

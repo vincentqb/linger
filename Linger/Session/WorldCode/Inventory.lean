@@ -244,15 +244,18 @@ def savedRow (record : Except IO.Error (Option (List UInt8))) :
     | _ => (.stale, [])
 
 /-- What a session's end record says its daemon saw, while that daemon holds the name, so a
-summary need not wake it; `none` leaves the summary to ask. A held name lock is a daemon that
-holds the name, which wrote the record: one that ended said so in it before giving the name up. -/
-private def publishedSeen (listed : Paths.Listed) : IO (Option Linger.Session.Seen) := do
+summary need not wake it; `none` leaves the summary to ask. A name lock held by a daemon is one that
+holds the name, which wrote the record: one that ended said so in it before giving the name up.
+Another process may hold the lock while it reads, so it is tried again until `deadline`, the
+summary's (`Paths.Listed.withLockBy`), and one still held then is taken for the daemon's. -/
+private def publishedSeen (listed : Paths.Listed) (deadline : Nat) :
+    IO (Option Linger.Session.Seen) := do
   let some seen :=
     (← (Record.loadListed listed).toBaseIO).toOption.bind
       (·.bind Linger.Session.Record.published) | return none
   let free ←
     try
-      listed.withLock (pure true)
+      listed.withLockBy deadline (pure true)
     catch _ =>
       pure false
   return if free then none else some seen
@@ -300,7 +303,7 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
   if statusOnly then
     asked := #[]
     for (listed, name) in sockets do
-      match ← publishedSeen listed with
+      match ← publishedSeen listed deadline with
       | some seen =>
         confirmedLive := confirmedLive ++ [listed.name]
         let row :=

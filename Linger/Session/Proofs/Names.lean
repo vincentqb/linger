@@ -555,4 +555,8 @@ theorem names_release : names.release = Locks.release := rfl
 @[simp]
 theorem names_lockWaitMs : names.lockWaitMs = Names.lockWaitMs := rfl
 
+/-- linger's names directory does about a session's lock what `Claim.move` does. -/
+@[simp]
+theorem names_onLock : names.onLock = Claim.move := rfl
+
 end Linger.Session
