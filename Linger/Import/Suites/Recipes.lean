@@ -5,6 +5,7 @@ import Linger.Import.CoreCode.Resurrect
 import Linger.Os.CoreCode.Answer
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Target.CoreCode.Name
+import Terminal.CoreCode.Render
 
 public section
 
@@ -377,6 +378,31 @@ def sourceNames (listing : String) : List String :=
     if fields.lookup "source" == some Linger.Import.Resurrect.sourceName then fields.lookup "name"
     else none
 
+/-- Whether the checkpoint of session `name` in state directory `dir` decodes to a screen that
+shows `text`: `false` without a readable checkpoint. -/
+private def savedShows (dir name text : String) : IO Bool := do
+  match ← (IO.FS.readBinFile s!"{dir}/{name}.ckpt").toBaseIO with
+  | .ok bytes =>
+    return (Linger.Session.Checkpoint.loadBytes bytes).any fun ck =>
+        has ((String.fromUTF8? (ByteArray.mk (Terminal.Render.screenText ck.vt).toArray)).getD "")
+          text
+  | .error _ =>
+    return false
+
+/-- Whether session `name`'s shell ran a line typed to it now: `send` types `printf ready` into it,
+and the check waits, under the hang guard, for the file the line writes. A shell runs what it reads
+in order, so whatever its session's start had it run, as a saved command typed into it would be,
+has run by then: the completion barrier of a check that a resume never runs a saved command, which
+then ends on it and not after a time. -/
+private def ranTyped (e : Env) (home data : String) (root : System.FilePath) (name : String) :
+    IO Bool := do
+  let mark := root / s!"{name}.ready"
+  let (rc, _, _) ← runLinger e home data #["send", name, s!"printf ready > '{mark}'\n"]
+  let ready ←
+    await s!"{mark} to hold ready" do
+        return (← (IO.FS.readFile mark).toBaseIO).toOption == some "ready"
+  return rc == 0 && ready
+
 /-- The recipes suite: native launch settings, the fish and zsh prompts and the saved tmux panes `ls`
 lists. -/
 def run : IO UInt32 :=
@@ -414,8 +440,8 @@ def run : IO UInt32 :=
           rrc == 0 &&
           (← savedIn' e.dir "ignored" defaultDir))
         "ls lists the default XDG save's pane with its escaped cwd, and resume runs a shell there"
-    IO.sleep 700 -- negative assertion: give a wrongly-started command time to run
-    expect (!(← System.FilePath.pathExists defaultSink))
+    let barrier ← ranTyped e home.toString data.toString root "ignored"
+    expect (barrier && !(← System.FilePath.pathExists defaultSink))
         "a resumed tmux pane never executes the default save's command"
     -- An explicitly empty XDG value has the documented shell `:-` semantics.
     let emptyXdgDir := root / "empty-xdg"
@@ -457,10 +483,11 @@ def run : IO UInt32 :=
     let (_, after, _) ← ls data.toString
     expect (prc == 0 && sourceNames pout == names && resumed && sourceNames after == [])
         "every pane of the save is listed under its projected name, and resumes as its own session"
-    IO.sleep 700 -- negative assertion after the shells have started
-    expect (!(← System.FilePath.pathExists processSink))
+    let piped ← ranTyped e home.toString data.toString root "dev-w1-p1"
+    expect (piped && !(← System.FilePath.pathExists processSink))
         "a resumed tmux pane ignores a saved pipeline"
-    expect (!(← System.FilePath.pathExists blockedSink))
+    let blocked ← ranTyped e home.toString data.toString root "dev-w1-p2"
+    expect (blocked && !(← System.FilePath.pathExists blockedSink))
         "a resumed tmux pane ignores arbitrary saved shell syntax"
     -- A checkpoint-only identity is a record of its name: the pane is not listed, and a resume
     -- revives the checkpoint, never the pane or its command.
@@ -468,19 +495,22 @@ def run : IO UInt32 :=
     let resumableSink := root / "resumable-sink"
     IO.FS.writeFile resumableSource "MUST-NOT-RUN\n"
     let owner ← e.spawn #["attach", "resumable-w1-p0"]
-    owner.type "echo CHECKPOINTED\n"
+    -- what the line prints, not the line, which the terminal echoes as it is typed
+    let shown := "CHECKPOINTED-42"
+    owner.type "echo CHECKPOINTED-$((40+2))\n"
     -- Capture only once the socket exists: an offline capture holds the session
     -- lock, and a daemon starting at that moment cannot claim the name.
     let echoed ←
-      await "a capture of resumable-w1-p0 to show CHECKPOINTED" do
+      await s!"a capture of resumable-w1-p0 to show {shown}" do
           if !(← System.FilePath.pathExists s!"{e.dir}/resumable-w1-p0.sock") then
             return false
-          return has (← e.out #["capture", "resumable-w1-p0"]) "CHECKPOINTED"
+          return has (← e.out #["capture", "resumable-w1-p0"]) shown
     owner.bye
+    -- the session's first output saved a checkpoint already, before the line: the one the crash
+    -- leaves is the last detach's, which the daemon saves off its loop, once it shows the line
     let checkpointed ←
-      await "the last detach of resumable-w1-p0 to checkpoint it"
-          (do
-            return (← e.dirNames ".ckpt").contains "resumable-w1-p0.ckpt")
+      await s!"the last detach of resumable-w1-p0 to checkpoint it showing {shown}"
+          (savedShows e.dir "resumable-w1-p0" shown)
     let crashed ←
       if checkpointed then
         e.crashDaemon "resumable-w1-p0"
@@ -492,12 +522,13 @@ def run : IO UInt32 :=
     let (src, sout, _) ← ls data.toString
     let resumableState ← e.status "resumable-w1-p0"
     let (rsrc, _, _) ← resume data.toString "resumable-w1-p0"
-    IO.sleep 700 -- negative assertion: give a wrongly-started pane command time to run
+    let revived ← ranTyped e home.toString data.toString root "resumable-w1-p0"
     expect
         (echoed && checkpointed && crashed && src == 0 && sourceNames sout == [] &&
           resumableState.state == .resumable &&
           rsrc == 0 &&
-          has (← e.out #["capture", "resumable-w1-p0"]) "CHECKPOINTED" &&
+          has (← e.out #["capture", "resumable-w1-p0"]) shown &&
+          revived &&
           !(← System.FilePath.pathExists resumableSink))
         "a resumable checkpoint hides the pane of its name, and resume revives it, not the pane"
     -- A save linger cannot read lists no pane and says why, and the listing still answers.

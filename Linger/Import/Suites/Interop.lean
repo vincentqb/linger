@@ -244,18 +244,28 @@ writing a file of the same name and `.tmp` and renaming it over the one it repla
 private def daemonTemporary (name : String) : Bool :=
   name.endsWith ".ckpt.tmp" || name.endsWith ".end.tmp"
 
-/-- `ls --resurrect`, which writes no file. A live session's daemon writes on its own schedule: its
-end record whenever what it sees of the output changes, and its checkpoint on the first output and
-then every minute while output comes, or as the last client leaves, each through a temporary
-(`daemonTemporary`) over a file the state directory holds, a new session's first checkpoint once
-`Fixture.start` has returned. So the listing after the export is the first that holds no daemon's
-temporary the listing before did not: every write that began while the export ran has ended, and
-the names the export left read apart from the daemons'. -/
+/-- Whether an export, what `ls --resurrect` gave, refused because the daemon of a live session it
+lists had not answered by the listing's deadline (`Inventory.localRows`): `snapshot` reads no
+working directory for such a session and refuses the export, which a loaded host can make of any
+live session's. -/
+private def exportLate : UInt32 × String × String → Bool
+  | (code, _, err) => code == 1 && has err "could not read live session"
+
+/-- `ls --resurrect`, which writes no file, from an export in which the daemon of each live session
+answered (`readThrough`, `exportLate`), or the first export with `through` false, for an export
+that must refuse. A live session's daemon writes on its own schedule: its end record whenever what
+it sees of the output changes, and its checkpoint on the first output and then every minute while
+output comes, or as the last client leaves, each through a temporary (`daemonTemporary`) over a
+file the state directory holds, a new session's first checkpoint once `Fixture.start` has returned.
+So the listing after the export is the first that holds no daemon's temporary the listing before
+did not: every write that began while the export ran has ended, and the names the export left read
+apart from the daemons'. -/
 private def Fixture.export (f : Fixture) (extra : Array (String × Option String) := #[])
-    (cwd : Option System.FilePath := none) : IO Export := do
+    (cwd : Option System.FilePath := none) (through : Bool := true) : IO Export := do
   let state ← namesIn (System.FilePath.mk f.env.dir)
   let outs ← namesIn (f.root / "out")
-  let (code, out, err) ← f.cli #["ls", "--resurrect"] extra cwd
+  let ((code, out, err), _) ←
+    readThrough [] (f.cli #["ls", "--resurrect"] extra cwd) (through && exportLate ·)
   let after ← IO.mkRef state
   let _ ←
     await "the writes the daemons began during the export to end" do
@@ -295,9 +305,10 @@ private def Fixture.exportFields (f : Fixture) (file : String) (expected : List 
   return (← f.ran what e) && (← f.kept what e) &&
       (← f.wrote what (f.root / "home").toString e expected)
 
-/-- `ls --resurrect` refuses, writing nothing to standard output and saying why. -/
+/-- `ls --resurrect` refuses, writing nothing to standard output and saying why: the first export,
+since a refusal may be of a daemon that never answers (`incompleteSnapshot`). -/
 private def Fixture.refused (f : Fixture) : IO Bool := do
-  let e ← f.export
+  let e ← f.export (through := false)
   return (← f.holds (e.code == 1) s!"the export exited {e.code}, not 1") &&
       (← f.holds e.out.isEmpty s!"the export printed {e.out.utf8ByteSize} bytes") &&
       (← f.holds (e.err.startsWith "linger: ") s!"the export said {e.err.quote}") &&
@@ -449,8 +460,11 @@ private def sourceReadOnly (f : Fixture) : IO Bool := do
       "state\tforeign\tignored\nfuture-record\tignored\x00metadata\n"
   f.writeSave text
   let (rc, out, err) ← f.cli #["ls", "--porcelain"]
+  -- the window of the check that no listing ran the saved command ends with the listings, not
+  -- after a time: `Fixture.cli` reads each one's output to its end, so a command a listing ran,
+  -- waited for or holding its output, has ended, and a session a listing started answered
+  -- before the listing returned, so its socket is among the entries compared below
   let (humanRc, human, humanErr) ← f.cli #["ls"]
-  IO.sleep 200 -- negative assertion: allow an accidentally started saved command to run
   let after ← f.cli #["ls", "native.only", "--porcelain"]
   return rc == 0 && err.isEmpty && f.rowsMatch text out ["Original_title"] && humanRc == 0 &&
       humanErr.isEmpty &&
@@ -519,11 +533,20 @@ private def attachPane (f : Fixture) : IO Bool := do
           return (← f.info "Pty_window" "clients") == some "1"
     let here ← f.cwdIs "Pty_window" dir
     let description ← f.info "Pty_window" "description"
+    -- the completion barrier: the shell runs a line typed now after anything the attach had it
+    -- run, as a saved command typed into it would be
+    let barrier := f.root / "attached-ready"
+    let (sent, _, _) ← f.cli #["send", "Pty_window", s!"printf ready > '{barrier}'\n"]
+    let ready ←
+      await s!"{barrier} to hold ready" do
+          return (← readBytes barrier) == some "ready".toUTF8
     client.detach
     let _ ← client.reap
     let (_, out, _) ← f.cli #["ls", "--porcelain"]
     return shown && attached && here && description == some "Pty window" && sourceNames out == [] &&
         has out "\"name\":\"Pty_window\"" &&
+        sent == 0 &&
+        ready &&
         !(← marker.pathExists)
   finally
     client.bye (sendDetach := false)
@@ -1287,10 +1310,12 @@ private def boundedCommand (f : Fixture) (stderr : Bool) : IO Bool := do
   finally
     Os.Shell.Command.stop pending
 
-/-- An exited leader must still own and retire a descendant holding its pipes open. -/
+/-- An exited leader must still own and retire a descendant holding its pipes open. The descendant
+sleeps past the hang guard (`outlastMs`), so the check finds it running however long the wait for
+its pid took, and only the stop the check makes retires it. -/
 private def heldPipeCommand (f : Fixture) : IO Bool := do
   let reached := f.root / "descendant-pid"
-  let script := s!"sleep 30 & printf '%s' \"$!\" > '{reached}'"
+  let script := s!"sleep {outlastMs / 1000} & printf '%s' \"$!\" > '{reached}'"
   let job ← Os.Shell.Command.startLimited "/bin/sh" #["-c", script] 100
   let pending ← IO.mkRef (some job)
   try
@@ -1343,10 +1368,18 @@ private def nativeFallback (f : Fixture) (home : Option String) (mixed : Bool) :
         let selected := if observedDir == native then original else alternate
         Std.Async.System.setEnvVar "XDG_STATE_HOME" selected.toString
         Linger.Import.Shell.snapshot
-      let outcome ←
-        (do
-              let text ← IO.ofExcept (Linger.Import.Resurrect.renderSave (← capture))
-              IO.FS.writeFile target text).toBaseIO
+      -- an export a loaded host refused, the live daemon late to answer (`exportLate`), is taken
+      -- again, each in the namespace it observes, which the one before redirected
+      let (outcome, _) ←
+        readThrough []
+            (withVariables #[("XDG_STATE_HOME", none)]
+              (do
+                  let text ← IO.ofExcept (Linger.Import.Resurrect.renderSave (← capture))
+                  IO.FS.writeFile target text).toBaseIO)
+            fun outcome =>
+            match outcome with
+            | .error error => exportLate (1, "", toString error)
+            | .ok _ => false
       let actual :=
         (← readBytes target).bind fun bytes =>
           (String.fromUTF8? bytes).bind (commonFields (f.root / "home").toString)
