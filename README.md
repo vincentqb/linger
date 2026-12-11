@@ -53,8 +53,11 @@ did.
 ## Waiting
 
 `linger wait NAME...` waits for each session's program to end and exits with its status, as a
-shell's `wait` does. It takes no time limit: `timeout 5 linger wait NAME` exits 124 when the
-time runs out first, as `timeout` does, and leaves the session running.
+shell's `wait` does. When a session's daemon listens in another socket directory over the same
+state directory, where `wait` cannot reach it, `wait` looks at the name once a second until the
+session ends, and reads how from its end record. It takes no time limit:
+`timeout 5 linger wait NAME` exits 124 when the time runs out first, as `timeout` does, and
+leaves the session running.
 
 Nobody hears that a session ended before its processes have. However it ends, by its program's
 own exit, a kill or a signal to its daemon, the session first ends every process of its program's

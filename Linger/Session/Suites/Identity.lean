@@ -11,6 +11,7 @@ import Linger.App.CoreCode.Client
 import Linger.Import.CoreCode.Resurrect
 import Linger.Session.CoreCode.Process
 import Linger.Session.WorldCode.Inventory
+import Linger.App.WorldCode.Api
 
 public section
 
@@ -602,6 +603,68 @@ private def runtimeChecks (e : Env) : IO Unit := do
         (← lockHeld daemonLock))
       "ownership can transfer after cleanup, the lock files kept while a record names the name"
 
+/-- The wait of a Lean caller in another runtime directory, for `elsewhereChecks`: the API's `wait`
+of `name` in the namespace of the socket directory `sockets` and the state directory `state`,
+with a deadline `ms` after it is called, and what it found, which it writes to `report`. -/
+def waitProbe (args : List String) : IO UInt32 := do
+  let [sockets, state, bin, name, ms, report] := args | return 98
+  let some ms := ms.toNat? | return 98
+  let env : Linger.App.Api.Env :=
+    { dirs := { sockets, state }, client := "identity-probe", exe := bin, say := fun _ => pure () }
+  let due := (← monotonicMs) + ms
+  IO.FS.writeFile report (reprStr (← Linger.App.Api.wait env [name] (some due)))
+  return 0
+
+/-- A wait in one runtime directory on a session a daemon of another runs, in the state directory
+they share, waits for as long as that daemon holds the name, past the patience for a name held
+with no daemon answering (`Linger.App.Wait.heldNameMs`), and then tells how the session ended: a
+Lean caller's wait whose deadline comes a second after that patience finds it late, and a
+command's wait, begun before it, tells the ending of the kill that ends the session. Its runtime
+and state directories are its own (`Env.apart`), so that it runs beside the rest. -/
+private def elsewhereChecks (e : Env) : IO Unit := do
+  let d ← e.apart "elsewhere"
+  let host := Linger.Target.Name.sanitize (← gethostname)
+  let (startRc, _, _) ← d.typeInEnv (splitEnv d 1) "far" #["true"]
+  let waiter ←
+    launch <|
+        IO.Process.spawn
+          { cmd := d.bin, args := #["wait", "far"], env := d.procEnv ++ splitEnv d 2,
+            stdin := .null, stdout := .null, stderr := .piped }
+  try
+    let report := s!"{d.dir}/far.report"
+    let ms := Linger.App.client.heldNameMs + 1000
+    let probe ←
+      launch <|
+          IO.Process.spawn
+            { cmd := (← IO.appPath).toString,
+              args :=
+                #["--wait-probe", s!"{d.dir}/r2/linger", s!"{d.dir}/state/linger/{host}", d.bin,
+                  "far", toString ms, report],
+              stdin := .null, stdout := .null, stderr := .null }
+    let probed ← awaitProcess probe "the Lean caller's wait to reach its deadline" (ms + hangMs)
+    let found := (← (IO.FS.readFile report).toBaseIO).toOption
+    -- a command's wait that gave up on the name has ended by now, and is reaped here
+    let early ← waitProcess waiter 0
+    let (killRc, _, _) ← d.cliEnv (splitEnv d 1) #["kill", "far"]
+    let code ←
+      match early with
+      | some code =>
+        pure (some code)
+      | none =>
+        awaitProcess waiter "the command's wait in the other runtime directory to end"
+    let said := (← waiter.stderr.readToEnd).trimAscii
+    expect
+        (startRc == 0 && probed == some 0 && found == some (reprStr Linger.App.Api.Found.late) &&
+          early.isNone &&
+          killRc == 0 &&
+          code == some 129)
+        s!"a wait in another runtime directory waits past its patience while a daemon there holds \
+          the name, and then tells how its session ended ({found}, ended early {early}, \
+          rc={code}: {said})"
+  finally
+    reapOrKill waiter 0
+    let _ ← d.cliEnv (splitEnv d 1) #["kill", "far"]
+
 /-- The identity suite: exact command targets and exclusive ownership of sockets and saved
 state. The checks that wait out a patience for an ending or for a held name run beside the rest,
 each on names of its own (`together`), once the lock checks, which listings of every name bear
@@ -613,7 +676,7 @@ def run : IO UInt32 :=
       let _ ← saveTerminal e "owned"
       together
           [killChecks e, targetChecks e, ownedChecks e "owned" s!"{e.dir}/.locks/owned.lock",
-            runtimeChecks e]
+            runtimeChecks e, elsewhereChecks e]
     finally
       e.killAll #["a_b", "saved", "owned", "ended", "race0", "race1", "race2", "race3"]
       let _ ← e.cliEnv (splitEnv e 2) #["kill", "held-other"]

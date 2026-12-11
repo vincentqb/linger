@@ -129,6 +129,19 @@ def Client.restartsHold {V : Type} (K : Client.Policy V) : Client.Policy V :=
       | .again (some _) => .again (some now)
       | next => next }
 
+/-- A wrong client: one whose `wait` takes a name a daemon of another runtime directory holds
+(`Wait.Heard.elsewhere`) for one held while a daemon starts or ends (`Wait.Heard.held`), so that
+it gives up on a session that runs there once `K.heldNameMs` has passed, where linger's looks again
+until that session ends; it otherwise decides as `K`'s does. The headline that what linger says of
+an ending is what happened rejects it. -/
+@[expose]
+def Client.daemonAsHeld {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    wait := fun deadline heldSince now heard =>
+      match heard with
+      | .elsewhere => K.wait deadline heldSince now .held
+      | heard => K.wait deadline heldSince now heard }
+
 /-- A wrong client: one whose `kill` follows the rule before linger's (`Kill.byLock`), with its own
 patience. -/
 @[expose]

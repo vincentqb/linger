@@ -53,24 +53,26 @@ for dl_listed in $dl_windows $dl_cadences; do
     | grep -Eq "(def|abbrev) ([[:alnum:]_]+[.])*$dl_listed : |^[^:]+:[0-9]+:[[:space:]]+$dl_listed : " \
     || fail "scripts/gates/deadlines.sh lists $dl_listed, which the program no longer defines"
 done
-# Each wait the program's code spells as a number, with its reason: the picker's poll, every
-# 50 ms, a cadence; its wait for the rest of a key's sequence, 150 ms, as readline and fzf wait,
-# which `Input.Seq.waits` says only whether a sequence takes; its listing each second, a cadence;
-# the stop of a listing command it no longer wants, a second after SIGTERM, cleanup after a
-# verdict; an attach's and a saved view's polls for a resize, every 200 ms, and an attach's
-# title sample once a second, cadences; the daemon's notice that a write waits on the disk,
-# after a second, a cadence, since it is a notice and decides nothing; its look for the end of a
-# program whose terminal is open, once a second, and the doubling of reapWaitMs up to a second,
-# cadences; the daemon's final drain and an info reply's read, each a poll of at most 100 ms
-# toward the deadline it waits for, cadences; and the reap of a tool killed once its patience ran
-# out, for at most a second, cleanup after the verdict.
+# Each wait the program's code spells as a number, with its reason: `wait`'s next look at a name a
+# daemon of another runtime directory holds, which holds it while its session runs there, once a
+# second, a cadence; the picker's poll, every 50 ms, a cadence; its wait for the rest of a key's
+# sequence, 150 ms, as readline and fzf wait, which `Input.Seq.waits` says only whether a sequence
+# takes; its listing each second, a cadence; the stop of a listing command it no longer wants, a
+# second after SIGTERM, cleanup after a verdict; an attach's and a saved view's polls for a resize,
+# every 200 ms, and an attach's title sample once a second, cadences; the daemon's notice that a
+# write waits on the disk, after a second, a cadence, since it is a notice and decides nothing; its
+# look for the end of a program whose terminal is open, once a second, and the doubling of
+# reapWaitMs up to a second, cadences; the daemon's final drain and an info reply's read, each a
+# poll of at most 100 ms toward the deadline it waits for, cadences; and the reap of a tool killed
+# once its patience ran out, for at most a second, cleanup after the verdict.
 dl_sites="$(code_grep '(monotonicMs[)]|[^[:alnum:]_.]now) [+] (if [^[:space:]]+ then )?[0-9]|[[:alnum:]]Ms := min [0-9]|- [[:alnum:]_.]+ ≥ [0-9]|[.]stop [[:alnum:]_]+ [0-9]|(^|[^[:alnum:]_.])within [0-9]|← poll .* [1-9][0-9]*$|min [0-9]+ [(]deadline - now[)]|let [[:alnum:]_]*Ms( : [[:alnum:]]+)? := [0-9]' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
     ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' ':!packages/*/Challenge.lean' \
     ':!packages/*/Solution.lean' \
   | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
-expected_sites='Linger/Selector/WorldCode.lean: let ready ← poll fds events 50
+expected_sites='Linger/App/WorldCode/Api.lean: let next := (← monotonicMs) + 1000
+Linger/Selector/WorldCode.lean: let ready ← poll fds events 50
 Linger/Selector/WorldCode.lean: else if Input.pending decoder && (← monotonicMs) - lastInput ≥ 150 then
 Linger/Selector/WorldCode.lean: nextListing := (← monotonicMs) + 1000
 Linger/Selector/WorldCode.lean: Os.Shell.Command.stop pending 1000

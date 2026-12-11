@@ -2999,23 +2999,24 @@ name's end record and reads the file at its path (`store`), linger's import (`I`
 of a saved pane leaves its name an end record (`I.dismissal`), linger's client (`K`): how `wait`
 decides after a look and how long it lets a name stay held with no daemon answering
 (`K.heldNameMs`), how `kill` decides after a look, what `send` answers of what it heard and what a
-visit does with the bytes at a name's record path; the session's
-process (`P`), which tells how long a daemon drains its connections as its session ends and the
-signals its ending sends; and the fields `info` and `ls` show of a program's outcome
-(`outcomeFields`) and of an ending (`endingFields`), where `afterSave` is what a reader finds once linger saved a record, as
-`Session.Record.Kept` speaks of it: a dismissal's record reads back as one, and a wait that reads it
-answers that no session has the name; a wait answers an ending it hears or reads as that ending,
-fails exactly on an ending linger did not see or on a name held with no daemon answering for
-`K.heldNameMs`, looks again on a held name while it may, and never fails while the whole stop
-sequence could still be ending; a kill answers done exactly when the session it asked gave the name
-up, not done or failed only once `K.heldNameMs` passed since its request was taken, looks again until then, and
-answers nothing else while the stop sequence could still be ending; a send answers done exactly
-when its daemon confirmed what it wrote, answering with `done` the `info` request it wrote after its
-frames, which a daemon does only once it stepped them all (`Send.Heard`), and not done otherwise,
-as when nothing came within its reply budget; a visit shows, tells and
-discards an ended session's record, and resumes, or shows when read-only, a saved or running
-session, or a name with no record; and the fields of a program's ending are its outcome's, distinct
-endings showing distinct fields. -/
+visit does with the bytes at a name's record path; the session's process (`P`), which tells how long
+a daemon drains its connections as its session ends and the signals its ending sends; and the fields
+`info` and `ls` show of a program's outcome (`outcomeFields`) and of an ending (`endingFields`),
+where `afterSave` is what a reader finds once linger saved a record, as `Session.Record.Kept` speaks
+of it: a dismissal's record reads back as one, and a wait that reads it answers that no session has
+the name; a wait answers an ending it hears or reads as that ending, fails exactly on an ending
+linger did not see or on a name held with no daemon answering for `K.heldNameMs`, looks again on a
+held name while it may, never fails while the whole stop sequence could still be ending, and, until
+its deadline, looks again with no held time to keep at a name a daemon of another runtime directory
+holds, which it holds for as long as its session runs there (`Wait.Heard.elsewhere`); a kill answers
+done exactly when the session it asked gave the name up, not done or failed only once `K.heldNameMs`
+passed since its request was taken, looks again until then, and answers nothing else while the stop
+sequence could still be ending; a send answers done exactly when its daemon confirmed what it wrote,
+answering with `done` the `info` request it wrote after its frames, which a daemon does only once it
+stepped them all (`Send.Heard`), and not done otherwise, as when nothing came within its reply
+budget; a visit shows, tells and discards an ended session's record, and resumes, or shows when
+read-only, a saved or running session, or a name with no record; and the fields of a program's
+ending are its outcome's, distinct endings showing distinct fields. -/
 @[expose, reducible]
 def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Importer W)
     (K : Client.Policy V) (P : Session.Process)
@@ -3051,7 +3052,10 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
           ∀ since,
             heldSince = some since →
               now < since + (P.drainTimeoutMs + (P.ending.map (·.wait)).sum) →
-              Wait.Next.told (K.wait deadline heldSince now heard) ≠ some .failed)) ∧
+              Wait.Next.told (K.wait deadline heldSince now heard) ≠ some .failed) ∧
+        (heard = .elsewhere →
+          (∀ due, deadline = some due → now < due) →
+          K.wait deadline heldSince now heard = .again none)) ∧
     (∀ (taken now : Nat) (heard : Kill.Heard),
       (Kill.Next.told (K.kill taken now heard) = some .done ↔ heard = .free ∨ heard = .newer) ∧
         (Kill.Next.told (K.kill taken now heard) = some .notDone ↔
@@ -3200,22 +3204,22 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
 daemon** (`patient`), given the session's process (`P`), which tells how long a starting daemon
 waits for its name's locks, a daemon for each probe of the binary an upgrade names, a command for
 a daemon's reply, a daemon for a connection it closes to take what it is owed, and an ending for
-the session's processes after each of its signals, the names directory (`N`), which tells how long a rename waits for the names
-lock another rename holds and what a process does about a session's lock it tried, from who holds
-it, linger's client (`K`), which tells how long `ls --summary` waits for the daemons it asks,
-`start` for its daemon's report and for the socket of a daemon it spawned, `upgrade` for its
-daemon's answer, and a command for a name another process holds, as an offline reader holds it
-while it reads, linger's import (`I`), which tells how long `ls --resurrect` waits for each live
-daemon and how long each command an import runs may take, and listings (`L`), which tell what an
-attached client's sample counts: each of those waits is at least the hang bound, `Os.hangMs`, past
-which a silent peer is taken as hung, since a loaded host slows an answer and never changes it; a
-process that finds a session's lock held tries it again only while a process that lets it go
-holds it, as an offline reader does once it has read, until the deadline of the read that waits,
-and gives up at once on a lock a daemon holds, in whichever runtime directory, since a daemon
-holds its name for its life and no wait would end (`Claim.moveOf`); and a sample, whose window is
-shorter, is a provisional view: a live row whose daemon gave no answer within it, whose status is
-unknown, counts what the sample before counted for its name, so that a late daemon changes no
-count and is told no second time. -/
+the session's processes after each of its signals, the names directory (`N`), which tells how
+long a rename waits for the names lock another rename holds and what a process does about a
+session's lock it tried, from who holds it, linger's client (`K`), which tells how long
+`ls --summary` waits for the daemons it asks, `start` for its daemon's report and for the socket
+of a daemon it spawned, `upgrade` for its daemon's answer, and a command for a name another
+process holds, as an offline reader holds it while it reads, linger's import (`I`), which tells
+how long `ls --resurrect` waits for each live daemon and how long each command an import runs may
+take, and listings (`L`), which tell what an attached client's sample counts: each of those waits
+is at least the hang bound, `Os.hangMs`, past which a silent peer is taken as hung, since a
+loaded host slows an answer and never changes it; a process that finds a session's lock held
+tries it again only while a process that lets it go holds it, as an offline reader does once it
+has read, until the deadline of the read that waits, and gives up at once on a lock a daemon
+holds, in whichever runtime directory, since a daemon holds its name for its life and no wait
+would end (`Claim.moveOf`); and a sample, whose window is shorter, is a provisional view: a live
+row whose daemon gave no answer within it, whose status is unknown, counts what the sample before
+counted for its name, so that a late daemon changes no count and is told no second time. -/
 @[expose, reducible]
 def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : Client.Policy V)
     (I : Import.Importer V) (L : Display.Listings) : Prop :=

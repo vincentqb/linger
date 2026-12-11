@@ -72,8 +72,9 @@ theorem AnswersTrue.wait_ending (h : AnswersTrue store I K P outcomeFields endin
 
 /-- **`wait_held`, which `answers_true` replaced**: of any parts whose answers are true, a wait
 fails exactly on an ending linger did not see or on a name held with no daemon answering for
-`K.heldNameMs`, looks again on a held name while it may, and never fails while the whole stop sequence
-could still be ending. -/
+`K.heldNameMs`, looks again on a held name while it may, never fails while the whole stop sequence
+could still be ending, and looks again, until its deadline, at a name a daemon of another runtime
+directory holds. -/
 theorem AnswersTrue.wait_held (h : AnswersTrue store I K P outcomeFields endingFields afterSave)
     (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard) :
     (Wait.Next.told (K.wait deadline heldSince now heard) = some .failed ↔
@@ -88,8 +89,10 @@ theorem AnswersTrue.wait_held (h : AnswersTrue store I K P outcomeFields endingF
         ∀ since,
           heldSince = some since →
             now < since + (P.drainTimeoutMs + (P.ending.map (·.wait)).sum) →
-            Wait.Next.told (K.wait deadline heldSince now heard) ≠ some .failed) :=
-  h.2.2.2.1 deadline heldSince now heard
+            Wait.Next.told (K.wait deadline heldSince now heard) ≠ some .failed) ∧
+      (heard = .elsewhere →
+        (∀ due, deadline = some due → now < due) →
+        K.wait deadline heldSince now heard = .again none) := h.2.2.2.1 deadline heldSince now heard
 
 /-- **`kill_answers`, which `answers_true` replaced**: of any parts whose answers are true, a kill
 answers done exactly when the session it asked gave the name up, not done or failed only once
@@ -146,7 +149,8 @@ theorem dismissal_answer (afterSave : List UInt8 → Option (List UInt8))
 
 /-- **A wait never fails while the whole stop sequence could still be ending**, and it fails
 exactly on an ending linger did not see or on a name held with no daemon answering for
-`heldNameMs`, looking again on a held name while it may. -/
+`heldNameMs`, looking again on a held name while it may and, until its deadline, on a name a
+daemon of another runtime directory holds. -/
 theorem wait_patient (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard) :
     (Wait.Next.told (Wait.decide deadline heldSince now heard) = some .failed ↔
         heard = .ended (.program .unknown) ∨
@@ -160,10 +164,15 @@ theorem wait_patient (deadline heldSince : Option Nat) (now : Nat) (heard : Wait
         ∀ since,
           heldSince = some since →
             now < since + (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) →
-            Wait.Next.told (Wait.decide deadline heldSince now heard) ≠ some .failed) := by
+            Wait.Next.told (Wait.decide deadline heldSince now heard) ≠ some .failed) ∧
+      (heard = .elsewhere →
+        (∀ due, deadline = some due → now < due) →
+        Wait.decide deadline heldSince now heard = .again none) := by
   refine
     ⟨(Wait.wait_held deadline heldSince now heard).1,
-      (Wait.wait_held deadline heldSince now heard).2, ?_⟩
+      (Wait.wait_held deadline heldSince now heard).2, ?_, fun elsewhere early => by
+      subst elsewhere
+      exact Wait.wait_elsewhere deadline heldSince now early⟩
   intro held since named ending failed
   have := (Wait.wait_held deadline heldSince now heard).1.mp failed
   subst held

@@ -1870,8 +1870,10 @@ private def unanswered (name : String) (deadline : Option Nat) : IO Unanswered :
   return .recorded (Linger.Session.store.readRecord (← IO.ofExcept loaded))
 
 /-- One look at `name` for `wait` (`Wait.Heard`): its daemon's reply to `m`, given up after
-`silenceMs` of silence, or, with no daemon to answer, its end record or that another process holds
-it; with why, for a refusal or a held name. -/
+`silenceMs` of silence, or, with no daemon to answer, its end record, that a daemon holds it, as
+one of another runtime directory that shares the state directory does while it listens there,
+which its daemon lock tells (`Paths.daemonLockPath`), or that another process holds it; with why,
+for a refusal or a held name. -/
 private def hear (s : Names.Ref) (m : Msg) (silenceMs : Int32) : IO (Wait.Heard × String) := do
   match ← Client.oneShot s.id m unshown (untilDone := false) (silenceMs := silenceMs) with
   | some (.exited (.outcome outcome)) =>
@@ -1891,6 +1893,8 @@ private def hear (s : Names.Ref) (m : Msg) (silenceMs : Int32) : IO (Wait.Heard 
     | .recorded answer =>
       return (.recorded answer, "")
     | .held why =>
+      if ← lockHeld (← Paths.daemonLockPath s.id) then
+        return (.elsewhere, why)
       return (.held, why)
 
 /-- `wait`: block until the session ends and find what `Wait.decide` does with what each look
@@ -1903,7 +1907,10 @@ has taken the name. A daemon lost during the wait leaves its own record, never a
 a `deadline` on the monotonic clock, which only a Lean caller gives, `late` once it has passed and
 the session is still running, leaving the session as it is. A refusal is `refused`; linger could
 not find out only for an unknown ending or a name held with no daemon answering for
-`Wait.heldNameMs`, from the look that first found it so. -/
+`Wait.heldNameMs`, from the look that first found it so. A daemon of another runtime directory
+holds the name for as long as its session runs there, and nothing here hears it end, so a name
+it holds is looked at again once a second, never past the deadline, until its end record says
+how the session ended. -/
 private def cmdWait (env : Env) (m : Msg) (deadline : Option Nat) (s : Names.Ref) : IO Found := do
   let mut heldSince : Option Nat := none
   repeat
@@ -1934,6 +1941,10 @@ private def cmdWait (env : Env) (m : Msg) (deadline : Option Nat) (s : Names.Ref
       heldSince := since
       if let some first := since then
         discard <| nap (first + Linger.App.client.heldNameMs) 20
+      else if heard == .elsewhere then
+        -- a cadence: the next look at a name a daemon of another runtime directory holds
+        let next := (← monotonicMs) + 1000
+        discard <| nap (deadline.elim next (min next)) 1000
 
 /-- `cmdWait` of the session `name` leads to now (`Names.find`), which it waits for whatever
 renames follow; a name that leads to none is no session. -/

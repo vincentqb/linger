@@ -2016,6 +2016,14 @@ theorem answers_true_rejects_looks_once :
             Session.process Session.impl afterSave := by
   sorry
 
+@[kills answers_true]
+theorem answers_true_rejects_daemon_as_held :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.daemonAsHeld App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
 theorem daemon_performs_model : Driver.PerformsModel Session.drive := by sorry
 
 @[kills daemon_performs_model]

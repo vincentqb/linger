@@ -121,6 +121,8 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Delivery.serveProbe dir
   | "--api-probe" :: rest =>
     Linger.App.Suites.Api.probe rest
+  | "--wait-probe" :: rest =>
+    Linger.Session.Suites.Identity.waitProbe rest
   | "--manager-probe" :: rest =>
     Linger.App.Suites.Manager.probe rest
   | ["--runner-probe", dir, name] =>

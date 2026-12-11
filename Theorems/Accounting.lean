@@ -675,7 +675,7 @@ private theorem answers_true_rejects_drain_parts :
   -- a wait that gives up on a held name once a drain has passed, while the ending's signals may
   -- still run
   have k := (h some (fun _ => rfl)).2.2.2.1 none (some 0) Session.process.drainTimeoutMs .held
-  exact k.2.2 rfl 0 rfl (by decide) (by decide)
+  exact k.2.2.1 rfl 0 rfl (by decide) (by decide)
 
 theorem answers_true_rejects_drain :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.drainOnly App.client Session.process.drainTimeoutMs) Session.process Session.impl afterSave :=
@@ -854,6 +854,17 @@ theorem answers_true_rejects_looks_once :
   -- a kill that answers at its first look, as the daemon it asked takes its request
   have k := ((h some (fun _ => rfl)).2.2.2.2.1 0 0 .asked).2.2.2.1
   exact absurd (k.mpr ⟨.inl rfl, by decide +kernel⟩) (by decide +kernel)
+
+theorem answers_true_rejects_daemon_as_held :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.daemonAsHeld App.client)
+            Session.process Session.impl afterSave := by
+  intro h
+  -- a wait that gives up on a name a daemon of another runtime directory holds, once it has
+  -- found it so for `heldNameMs`, as on a name a daemon holds while it starts or ends
+  have k := ((h some (fun _ => rfl)).2.2.2.1 none (some 0) App.client.heldNameMs .elsewhere).1
+  rcases k.mp (by decide +kernel) with held | held | ⟨held, -⟩ <;> cases held
 
 theorem daemon_performs_model : Driver.PerformsModel Session.drive := by
   intro _ _ step _ _ _ _ execute r events

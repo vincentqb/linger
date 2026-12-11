@@ -439,7 +439,8 @@ end Linger.App
 namespace Linger.App.Wait
 
 /-- What one look at a name tells `wait`: its daemon's reply, or, with no daemon to answer, the
-name's end record or that another process holds the name. -/
+name's end record, that a daemon of another runtime directory holds the name or that another
+process does. -/
 inductive Heard where
   /-- The daemon said how the session ended: how its program ended, or that a signal stopped the
   daemon, which saved the session. -/
@@ -454,17 +455,21 @@ inductive Heard where
   `none` when no session has taken the name. -/
   | recorded (answer : Option Linger.Session.Ending)
   /-- No daemon answered, and another process holds the name, as a daemon does while it starts
-  or ends. -/
+  or ends, while none holds it as a daemon does while it listens. -/
   | held
+  /-- No daemon answered, and a daemon holds the name as one does exactly while it listens, as
+  one of another runtime directory that shares this state directory does while its session runs
+  there. -/
+  | elsewhere
   deriving Repr, DecidableEq
 
 /-- What `wait` does after a look: answer, or look again, keeping when it first found the name
-held with no daemon answering, while it still finds it so. -/
+held with no daemon answering or listening (`Heard.held`), while it still finds it so. -/
 inductive Next where
   /-- The wait is over, having found this. -/
   | answer (found : Api.Found)
-  /-- Look again; `heldSince` is when the name was first found held, or `none` when it was not
-  on this look. -/
+  /-- Look again; `heldSince` is when the name was first found so held, or `none` when it was
+  not on this look. -/
   | again (heldSince : Option Nat)
   deriving Repr, DecidableEq
 

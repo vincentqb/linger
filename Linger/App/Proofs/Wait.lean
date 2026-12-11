@@ -10,8 +10,8 @@ import all Linger.Session.CoreCode
 An ending the daemon or the end record tells is the answer, `saved` with its signal for a session
 a signal to its daemon saved; `wait` could not find out only when the program's ending is unknown
 or the name stays held, with no daemon answering, for `heldNameMs` from the look that first found
-it so; until then it looks again, keeping when that was; and its patience covers a daemon's
-ending. -/
+it so; until then it looks again, keeping when that was; it looks again, until its deadline, at a
+name a daemon of another runtime directory holds; and its patience covers a daemon's ending. -/
 
 namespace Linger.App.Wait
 
@@ -58,6 +58,8 @@ theorem wait_held (deadline heldSince : Option Nat) (now : Nat) (heard : Heard) 
     | status s => simp [decide, Next.told, Api.Found.answer]
     | silent =>
       simp only [decide]; split <;> simp [Next.told, Api.Found.answer]
+    | elsewhere =>
+      simp only [decide]; split <;> simp [Next.told, Api.Found.answer]
     | refused => simp [decide, Next.told, Api.Found.answer]
     | recorded r =>
       cases r with
@@ -86,6 +88,18 @@ theorem wait_held (deadline heldSince : Option Nat) (now : Nat) (heard : Heard) 
       | none => simp
       | some due => simpa using early due rfl
     simp [notLate, notDue]
+
+/-- **`wait` looks again at a name a daemon of another runtime directory holds**, until its
+deadline, keeping no time the name was held: that daemon holds the name for as long as its session
+runs there, so the wait ends only when that session does, or at the deadline. -/
+theorem wait_elsewhere (deadline heldSince : Option Nat) (now : Nat)
+    (early : ∀ due, deadline = some due → now < due) :
+    decide deadline heldSince now .elsewhere = .again none := by
+  have notDue : ¬deadline.any (· ≤ now) = true := by
+    cases deadline with
+    | none => simp
+    | some due => simpa using early due rfl
+  simp [decide, notDue]
 
 /-- **`wait`'s patience covers a daemon's ending**: its drain, and a second for each signal that
 stops its program. -/

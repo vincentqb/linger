@@ -41,9 +41,11 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     replies and closes, and, once its daemon went having answered every fence, for input alone,
 #     with no timeout, and waits for its daemon as `send` does; `wait`
 #     looks at a held name every 20 ms for at most heldNameMs (30 s) from the look that first
-#     found it so, as `Wait.decide` says, and `kill` at the name it asked to end as long from when
-#     its daemon took the request, as `Kill.decide` says, each look asking the daemon that answers
-#     for it no longer than replySilenceMs (10 s).
+#     found it so, as `Wait.decide` says, and at a name a daemon of another runtime directory
+#     holds once a second, never past its deadline, while that daemon holds it, which it does
+#     until its session ends, and `kill` at the name it asked to end as long from when its daemon
+#     took the request, as `Kill.decide` says, each look asking the daemon that answers for it no
+#     longer than replySilenceMs (10 s).
 #   App/WorldCode/Remote: a remote attach's or table's bridge, the client's connection, with no
 #     timeout: it wakes only for what the client sends and its leaving; and, once the client let
 #     it go, the host's end, every 20 ms for at most endMs (10 s), after which its transport is
@@ -114,6 +116,7 @@ Linger/App/WorldCode/Api.lean: discard <| nap deadline 20
 Linger/App/WorldCode/Api.lean: let _ ← poll #[stdinFd] #[POLLIN] (-1)
 Linger/App/WorldCode/Api.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] (-1)
 Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
+Linger/App/WorldCode/Api.lean: discard <| nap (deadline.elim next (min next)) 1000
 Linger/App/WorldCode/Api.lean: discard <| nap (taken + Linger.App.client.heldNameMs) 20
 Linger/App/WorldCode/Remote.lean: let _ ← poll #[ours] #[POLLIN] (-1)
 Linger/App/WorldCode/Remote.lean: unless ← nap deadline 20 do
