@@ -782,7 +782,13 @@ def run : IO UInt32 :=
     -- Keep stdin open and idle, then crash the daemon once it showed what the sender wrote,
     -- which it confirmed. What stdin gives next decides: a byte more can no longer reach the
     -- session, which the sender says whether it heard its daemon go first or found it gone.
-    let _ ← e.typeIn "send-lost" #["sleep", "600"]
+    -- The sender writes once the program runs, which the typed line says first, `""` keeping
+    -- its echo apart: until the line runs, the shell's line editor may hold the terminal, which
+    -- then echoes only what the editor reads, and the editor reads no further than the line.
+    let _ ← e.typeIn "send-lost" #["echo", "SLEEP\"\"ING-NOW;", "sleep", "600"]
+    let running ←
+      await "a capture of send-lost to show SLEEPING-NOW"
+          (return has (← e.out #["capture", "send-lost"]) "SLEEPING-NOW")
     let sender0 ←
       IO.Process.spawn
           { cmd := e.bin, args := #["send", "send-lost", "-"], env := e.procEnv, stdin := .piped,
@@ -808,7 +814,7 @@ def run : IO UInt32 :=
     catch _ =>
       pure ()
     let senderErr ← sender.stderr.readToEnd
-    expect (connected && senderCode == some 1 && has senderErr "connection lost")
+    expect (running && connected && senderCode == some 1 && has senderErr "connection lost")
         "send - exits 1 when the daemon died and stdin gives a byte more"
     -- What ends the session's program, as `exit` ends its shell, its daemon confirms before the
     -- session ends: a send of it is done once stdin ends, though the session's daemon was gone

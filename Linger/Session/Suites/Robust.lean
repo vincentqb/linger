@@ -114,6 +114,8 @@ def streamInfoServer (socketPath readyPath : String) : IO UInt32 := do
     try
       while (← Os.Shell.monotonicMs) < deadline do
         Os.Shell.writeAll fd frame
+        -- pacing only: a loaded host can stretch a gap past a silence timeout, and a request
+        -- that waited for silence then ends under the hang guard, a miss, never a failure
         IO.sleep 5
     catch _ =>
       pure ()

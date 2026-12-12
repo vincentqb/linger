@@ -543,6 +543,10 @@ private def upgradeChecks (e : Env) (next : String) : IO Unit := do
   let pastCap :=
     ["", " when asked whether it takes the session's handoff"].map fun question =>
       s!"printed more than {cap} bytes{question}, so the session keeps running"
+  -- a claim about time: a refusal that waited out the probe's time comes `probeMs` after the
+  -- probe began, after the request that `tookMs` runs from, so the bound catches it under any
+  -- load, and fails only a host that takes as long over the whole request as the daemon waits
+  -- for one probe
   expect
       ((flooded.zip pastCap).all
           (fun ((why, tookMs, _, ended), refusal) =>
