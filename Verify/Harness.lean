@@ -698,8 +698,8 @@ def Client.awaitText (c : Client) (acc : IO.Ref ByteArray) (ready : ByteArray �
 /-- Read the client's output until a frame of the attach has ended (`Terminal.Render.syncEnd`), or
 EOF arrives, under the hang guard: whether one had. An attach draws only once its terminal is raw,
 where the detach key and `ctrl-C` are bytes it reads rather than SIGQUIT and SIGINT, and the picker
-draws no such frame; the daemon lists a client from its attach message, which comes before, so a
-listed client may not take keys yet. -/
+draws no such frame. The daemon lists a client from its attach message, which the client sends
+only once its terminal is raw, so a listed client takes keys too. -/
 def Client.awaitFrame (c : Client) (what : String) : IO Bool := do
   c.awaitText (← IO.mkRef ByteArray.empty) (hasBytes · Terminal.Render.syncEnd) (what := what)
 

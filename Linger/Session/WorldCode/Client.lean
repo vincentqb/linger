@@ -341,7 +341,10 @@ structure Sample where
 own, which a notification must not interrupt: one sample's worth of sessions is rarely more. -/
 def alertCap : Nat := 16
 
-/-- One attach conversation; it owns the socket. `sample` computes the title's
+/-- One attach conversation; it owns the socket. It asks to attach only once its terminal is raw,
+where ctrl-C and the detach key are bytes it reads, so that the daemon lists no client whose keys a
+cooked terminal would turn into signals, and a request that fails still hands the terminal back.
+`sample` computes the title's
 attention summary on its own task, one second after the previous sample completed, from the
 statuses of the previous successful sample, `none` for the first; a failed sample shows the
 unknown icon. The notifications a sample brings are written whole, once the terminal is between
@@ -359,7 +362,6 @@ private def converse (name : String) (fd : UInt32)
         -- itself: a writable client types whatever its size
         let mode : Linger.Session.Mode := if readOnly then .readOnly else .writable
         let (cols, rows) ← winsizeGet stdinFd
-        sendMsg fd (.attach mode cols rows)
         let saved ← termRaw stdinFd
         let mut lastSize := (cols, rows)
         let mut dec : Decoder := Linger.Session.wire.start
@@ -375,6 +377,9 @@ private def converse (name : String) (fd : UInt32)
         let mut previous : Option (List (String × Linger.Display.Status.Attention)) := none
         let mut alerts : List (List UInt8) := []
         try
+          -- only once the terminal is raw: a key typed once the daemon lists this client, ctrl-C
+          -- or the detach key among them, is a byte it reads, never the signal of a cooked terminal
+          sendMsg fd (.attach mode cols rows)
           while !leaving do
             if let some task← pending.get then
               if ← IO.hasFinished task then

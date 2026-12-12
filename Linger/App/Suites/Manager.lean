@@ -160,7 +160,9 @@ private def recordCommand (root : System.FilePath) (args : List String) : IO UIn
     let serial := (← numberFile (root / "list-count")) + 1
     let pid ← getpid
     let started ← monotonicMs
-    let text ← readText (root / "listing")
+    -- the rows a check gave this listing alone, which it reads as it starts, whenever that is
+    let own := root / s!"listing-{serial}"
+    let text ← readText (if ← own.pathExists then own else root / "listing")
     let rc ← numberFile (root / "listing-rc")
     IO.FS.writeFile (root / "list-count") (toString serial)
     appendText (root / "list-starts") s!"{serial}\t{pid}\t{started}\n"
@@ -381,6 +383,12 @@ private def Fixture.visits (f : Fixture) : IO String := do
 
 private def Fixture.listing (f : Fixture) (text : String) (rc : Nat := 0) : IO Unit := do
   writeListing f.root text rc
+
+/-- Give the listing numbered `serial` these rows alone: a listing reads its rows as it starts,
+which a busy host may make sooner than a check's next write. -/
+private def Fixture.listingFor (f : Fixture) (serial : Nat) (text : String) : IO Unit := do
+  IO.FS.writeFile (f.root / s!"listing-{serial}-next") text
+  IO.FS.rename (f.root / s!"listing-{serial}-next") (f.root / s!"listing-{serial}")
 
 /-- Give the launched command NO_COLOR and TERM as these say, each a value or unset. -/
 private def Fixture.colorEnv (f : Fixture) (noColor term : Option String) : IO Unit := do
@@ -2335,10 +2343,12 @@ private def refreshFailureChecks (e : Env) : IO Unit := do
       "incomplete listing output cannot replace displayed rows and keyboard editing stays responsive"
       fun f => do
       f.listing (namesListing ["alpha.x", "beta.x", "gamma.x"])
+      -- the second listing's rows and what it prints before it waits, whenever it starts, which
+      -- may be before the chooser shows the first
+      f.listingFor 2 (namesListing ["beta.x", "new.x"])
+      IO.FS.writeFile (f.root / "listing-prefix") (namesListing ["ready.x"])
       IO.FS.writeFile (f.root / "hold-listing-from") "2"
       withPrompt f.picker #[] fun s => do
-          IO.FS.writeFile (f.root / "listing-prefix") (namesListing ["ready.x"])
-          f.listing (namesListing ["beta.x", "new.x"])
           unless ← f.waitListing 2 do
             return false
           unless ← s.typeQuery "." "." do
@@ -2367,6 +2377,9 @@ private def refreshFailureChecks (e : Env) : IO Unit := do
       "completed refresh follows displayed navigation and paints before the next accepted key"
       fun f => do
       f.listing (namesListing ["alpha.x", "beta.x", "gamma.x"])
+      -- the second listing's rows, whenever it starts, which may be before the query shows; the
+      -- listings after it start once the check releases it, after the rows they list
+      f.listingFor 2 (namesListing ["beta.x", "delta.x", "gamma.x", "alpha.x"])
       IO.FS.writeFile (f.root / "hold-listing-from") "2"
       withPrompt f.picker #[] fun s => do
           unless ← s.typeQuery "." "." do
@@ -2770,17 +2783,11 @@ private def savedChecks (e : Env) : IO Unit := do
       withSession f #["attach"] fun s => do
           unless ← s.selected "-saved-chosen" do
             return false
-          let accepted ← s.mark
           s.text "\r"
+          -- the client asks to attach only once its terminal is raw, where the detach key is a
+          -- byte and not SIGQUIT
           let attached ← clientsReach owned "-saved-chosen" "1"
           unless attached do
-            return false
-          -- the daemon lists a client before its terminal is raw, where the detach key is a byte
-          -- and not SIGQUIT; it draws its first frame after
-          unless
-            ←
-              s.untilOutput (hasBytes · Terminal.Render.syncEnd) accepted
-                  "the attach to -saved-chosen to draw its first frame" do
             return false
           let start ← s.mark
           s.client.detach
@@ -3020,6 +3027,8 @@ private def programChecks (e : Env) : IO Unit := do
             unless ← s.selected name do
               return false
             s.text "\r"
+            -- the client asks to attach only once its terminal is raw: once the daemon lists it,
+            -- Ctrl-C is a byte it forwards to the program's terminal, and not SIGINT for linger
             let attached ← clientsReach owned name "1"
             let live := pid > 0 && (← alive (UInt32.ofNat pid))
             observe
