@@ -88,7 +88,10 @@ def probe (args : List String) : IO UInt32 := do
   | _ =>
     tell report "list" "no rows"
   tell report "wait" (reprStr (← Linger.App.Api.wait env ["api"]))
-  tell report "start2" (reprStr (← Linger.App.Api.start env "api2" "/bin/sleep" ["30"]))
+  -- a claim about time: a wait given a deadline that the program outlasts finds that it is late;
+  -- the program outlasts every hang guard (`outlastMs`), which a host too slow for it trips first
+  tell report "start2"
+      (reprStr (← Linger.App.Api.start env "api2" "/bin/sleep" [toString (outlastMs / 1000)]))
   let due := (← monotonicMs) + 300
   tell report "late" (reprStr (← Linger.App.Api.wait env ["api2"] (some due)))
   tell report "kill" (reprStr (← Linger.App.Api.kill env "api2"))

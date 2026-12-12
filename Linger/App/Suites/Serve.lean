@@ -306,10 +306,20 @@ def recordsOf (message : Json) : List String :=
   | some (.arr listed) => listed.filterMap (textAt? · ["name"])
   | _ => []
 
+/-- The records of a notification whose field `key` reads `value`, by name. -/
+def recordsWith (message : Json) (key value : String) : List String :=
+  match at? message ["params", "records"] with
+  | some (.arr listed) =>
+    listed.filterMap fun record =>
+      if textAt? record [key] == some value then textAt? record ["name"] else none
+  | _ => []
+
 /-- The sessions table: a subscription's result lists the sessions; starting one sends a
 `sessions/changed` that names the subscription and carries its record; once its program has
 printed and gone quiet, the session sends none for three listings, though its record's `idle`
-ticks each second and its `lastout` may read a second apart; and once `sessions/unsubscribe`
+ticks each second and its `lastout` may read a second apart, three listings that another
+session's titles mark, each set once the subscription told the last, so that each comes in a
+listing of its own however long a loaded host takes over each; and once `sessions/unsubscribe`
 closes the subscription, a session's ending sends none. -/
 private def table (p : Peer) : IO Unit := do
   p.say (notification "initialized")
@@ -337,24 +347,58 @@ private def table (p : Peer) : IO Unit := do
     (← p.changes).all fun message => textAt? message ["params", "subscription"] == some "20"
   expect (answerOf started == some ("done", "0") && told && allNamed)
       s!"a started session's record comes in a sessions/changed that names subscription 20 ({answerOf started}, {told}, {allNamed})"
+  -- the ticker sets its title to each line it reads, which its record carries
+  p.say
+      (request 24 "session/start"
+        (.obj
+          [("name", .str "ticker"), ("program", .str "/bin/sh"),
+            ("args",
+              .arr [.str "-c", .str "while read t; do printf '\\033]2;%s\\007' \"$t\"; done"])]))
+  let ticking ← p.answer 24
+  let tickerTold ←
+    await "a sessions/changed to carry the record of ticker" do
+        return (← p.changes).any fun message => (recordsOf message).contains "ticker"
   let before := (← p.changes).length
-  -- negative window: the record has its output, and only `idle` and `lastout`, which an update
-  -- does not read, read the clock, so a change would be an idle tick's; load can only make the
-  -- window miss it
-  let restless ←
-    waitFor 3500 do
-        return (← p.changes).length != before
-  expect (!restless)
-      s!"a quiet session sends no sessions/changed in 3.5 s, three listings, though its idle ticks ({(← p.changes).length - before} more)"
+  -- the record of watched has its output, and only `idle` and `lastout`, which an update does not
+  -- read, read the clock, so a change would be an idle tick's: the window ends once three
+  -- listings since it began told the ticker's titles, each set once the last was told
+  let mut marked := answerOf ticking == some ("done", "0") && tickerTold
+  let began ← Os.Shell.monotonicMs
+  for (id, title) in [(25, "tick-1"), (26, "tick-2"), (27, "tick-3")] do
+    p.say
+        (request id "session/send"
+          (named "ticker" [("data", .str (Base64.encode s!"{title}\r".toUTF8.toList))]))
+    let sent ← p.answer id
+    let shown ←
+      await s!"a sessions/changed to carry the ticker's title {title}" do
+          return ((← p.changes).drop before).any fun message =>
+              (recordsWith message "title" title).contains "ticker"
+    marked := marked && answerOf sent == some ("done", "0") && shown
+  let listingsMs := (← Os.Shell.monotonicMs) - began
+  let since := (← p.changes).drop before
+  let restless := since.filter fun message => (recordsOf message).contains "watched"
+  -- the ticker goes before the checks that follow list the sessions
+  p.say (request 28 "session/kill" (named "ticker"))
+  let stopped ← p.answer 28
+  let gone ←
+    await "a sessions/changed to remove ticker" do
+        return (← p.changes).any fun message =>
+            match at? message ["params", "removed"] with
+            | some (.arr keys) => keys.any (fieldText · == some "ticker")
+            | _ => false
+  expect (marked && restless.isEmpty && answerOf stopped == some ("done", "0") && gone)
+      s!"a quiet session sends no sessions/changed over three listings, which another session's titles mark, though its idle ticks ({marked}, {restless.length} of {since.length}, {gone})"
   p.say (request 22 "sessions/unsubscribe" (.obj [("subscription", .int 20)]))
   let closed ← p.answer 22
   let after := (← p.changes).length
   p.say (request 23 "session/kill" (named "watched"))
   let killed ← p.answer 23
-  -- negative window: a subscription still open would have told the ending by now; load can only
-  -- make the window miss it
+  -- kept as a window: a closed subscription makes no listing, so nothing it does marks the one a
+  -- subscription still open would make and tell the ending in; the window lasts as long as the
+  -- three listings that marked the last took, at least three and a half sampler periods, so a
+  -- host that slows the listings lengthens it, and load can only make it miss one
   let heard ←
-    waitFor 3500 do
+    waitFor (max 3500 listingsMs) do
         return (← p.changes).length != after
   expect (answerOf closed == some ("done", "0") && answerOf killed == some ("done", "0") && !heard)
       s!"once sessions/unsubscribe closes it, a session's ending sends no sessions/changed ({answerOf closed}, {answerOf killed}, {heard})"

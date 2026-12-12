@@ -350,6 +350,8 @@ stays, which `capture` prints after, as only a kill or the name's next session d
 private def briefChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   let mut seen : List (Option UInt32 × Bool × Bool × String) := []
   let mut all := true
+  -- the delays spread the ending around the table's opening; what each case checks holds wherever
+  -- the ending falls, so load only moves which of the cases a delay makes
   for (i, delay) in [(0, "0"), (1, "0.01"), (2, "0.02"), (3, "0.05"), (4, "0.1"), (5, "0.2")] do
     let name := s!"brief{i}"
     let (rc, _, _) ←
@@ -549,10 +551,12 @@ private def endChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
         s!"when the session ends, the last line is the frame of its last screen, and serve-table exits as attach does, 3 ({code})"
   finally
     reapOrKill p.child 1000
-  -- the program writes its last output and ends while its daemon is stopped, so the daemon reads
-  -- them in one round and sends the output with the ending: only the mirror's last look shows it
+  -- the program writes its last output and ends only once its daemon is stopped, which the check
+  -- tells it by a file, so the daemon reads them in one round and sends the output with the
+  -- ending: only the mirror's last look shows it
+  let go := s!"{e.dir}/parting.go"
   let script :=
-    "printf 'part-ready'; read a; printf 'napping'; sleep 2; printf 'last-words'; exit 5"
+    s!"printf 'part-ready'; read a; printf 'napping'; while [ ! -e '{go}' ]; do sleep 0.05; done; printf 'last-words'; exit 5"
   let parted ← started e "parting" script "part-ready"
   let program := ((← e.info "parting" "pid").bind (·.toNat?)).map UInt32.ofNat
   let daemon ← e.daemonPid "parting"
@@ -566,10 +570,14 @@ private def endChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
       | some daemon, some program =>
         signalByName daemon "STOP"
         let paused ← await "the daemon of parting to stop" (stopped daemon)
+        -- the path: the program still runs once its daemon has stopped
+        let running := !(← hasEnded program)
+        IO.FS.writeFile go ""
         let gone ← await "the program of parting to end" (hasEnded program)
         signalByName daemon "CONT"
-        pure (paused, gone)
+        pure (paused && running, gone)
       | _, _ =>
+        IO.FS.writeFile go ""
         pure (false, false)
     let code ← awaitProcess q.child "serve-table of parting to end"
     let over ← awaitEnded q
