@@ -989,9 +989,9 @@ def misasked {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (e
 
 /-! ## Wrong watches
 
-The wrong parts of a watch's request, looks, flushes, reads, partings and end, and of the sessions
-table's listings and writes. A family of them picks the watches it steps wrong by kind
-(`Watch.Kind`) and the events by occasion (`Watch.Occasion`). -/
+The wrong parts of a watch's request, looks, flushes, reads, controls, partings, host's answers
+and end, and of the sessions table's listings and writes. A family of them picks the watches it
+steps wrong by kind (`Watch.Kind`) and the events by occasion (`Watch.Occasion`). -/
 
 /-- A kind of watch, by which a wrong connection picks the watches it steps wrong. -/
 inductive Watch.Kind where
@@ -1036,9 +1036,27 @@ inductive Watch.Occasion where
   | parting
   /-- Its host's answer (`Event.replied`). -/
   | reply
+  /-- Its keys: `session/input` naming it by its subscription (`typing`). -/
+  | input
+  /-- Its terminal's size: `session/resize` naming it by its subscription (`sizing`). -/
+  | resize
   deriving DecidableEq
 
-/-- The occasion of a watch an event is, with the watch's id; none for an event of no watch. -/
+/-- The control of a watch a line's request object is, with the id of the watch it names by its
+subscription: `session/input` its keys and `session/resize` its size; none for any other line. -/
+@[expose]
+def Watch.Occasion.control? (v : Value) : Option (Watch.Occasion × Id) :=
+  match ExactJSON.RPC.request? v with
+  | some (_, method, params) =>
+    match (member? "subscription" params).bind ExactJSON.RPC.RequestId.of? with
+    | some key =>
+      if method = "session/input" then some (.input, key)
+      else if method = "session/resize" then some (.resize, key) else none
+    | none => none
+  | none => none
+
+/-- The occasion of a watch an event is, with the watch's id; none for an event of no watch. A line
+is one only as a control (`Watch.Occasion.control?`). -/
 @[expose]
 def Event.occasion? : Event → Option (Watch.Occasion × Id)
   | .watched id _ _ | .tabled id _ => some (.look, id)
@@ -1047,6 +1065,7 @@ def Event.occasion? : Event → Option (Watch.Occasion × Id)
   | .unwatched id _ _ => some (.ending, id)
   | .parted id _ => some (.parting, id)
   | .replied id _ => some (.reply, id)
+  | .received (.ok v) => Watch.Occasion.control? v
   | _ => none
 
 /-- A wrong part: a connection, of states read as `watching`, that on the occasion `o` of a watch of
@@ -1316,6 +1335,59 @@ def partedToTold {σ D : Type} (watching : σ → Id → Option (Watch D))
     match watching s id with
     | some (.table _ _ (some told) _ _ _) => step s (.parted id (some told))
     | _ => step s (.parted id none)
+  | ev => step s ev
+
+/-- A wrong part: a connection that takes the parting of a watch's connection that carries no grid
+for the watch's end, as if its session had ended having done what was asked, and otherwise steps as
+`step` does. -/
+@[expose]
+def partedEnds {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .parted id none => step s (.unwatched id .done {})
+  | ev => step s ev
+
+/-- A request that asks for a watch of a session its target names, of this host or of a host's
+(`targetHost`), by which a wrong connection picks the requests it steps wrong. -/
+inductive Watch.Opener where
+  /-- `session/attach`. -/
+  | attach
+  /-- `session/table`. -/
+  | table
+  deriving DecidableEq
+
+/-- The method of a request that asks for a watch. -/
+@[expose]
+def Watch.Opener.method : Watch.Opener → String
+  | .attach => "session/attach"
+  | .table => "session/table"
+
+/-- The session a target names, what precedes its first `@`: all of it when it names no host. -/
+@[expose]
+def targetSession (target : String) : String := (target.splitOn "@").headD target
+
+/-- A request's params with the target its `name` holds taken for the session it names
+(`targetSession`), and its other members as they are. -/
+@[expose]
+def hostlessParams : Value → Value
+  | .table members =>
+    .table
+      (members.map fun (key, value) =>
+        match key, value with
+        | "name", .string target => (key, .string (targetSession target))
+        | _, _ => (key, value))
+  | params => params
+
+/-- A wrong part: a connection that takes the target of a request the opener `a` picks, a request
+object with an id, for the session of this host it names before any `@` (`hostlessParams`), so that
+it asks for a watch of that session, and otherwise steps as `step` does. -/
+@[expose]
+def hostless {σ : Type} (a : Watch.Opener) (step : σ → Event → σ × List Effect) (s : σ) :
+    Event → σ × List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some n, method, params) =>
+      if method = a.method then step s (.received (.ok (request n method (hostlessParams params))))
+      else step s (.received (.ok v))
+    | _ => step s (.received (.ok v))
   | ev => step s ev
 
 /-- The line of `sessions/unsubscribe` of the subscription `key`, as the request `key`. -/
@@ -1682,6 +1754,17 @@ table's subscriber holds (`partedToTold`). -/
 @[expose]
 def Machine.partedToTold (M : Machine W) : Machine W :=
   { M with step := Serve.partedToTold M.watching M.step }
+
+/-- A wrong connection: one that takes a parting that carries no grid for its watch's end
+(`partedEnds`). -/
+@[expose]
+def Machine.partedEnds (M : Machine W) : Machine W := { M with step := Serve.partedEnds M.step }
+
+/-- A wrong connection: one that takes the target of a request the opener `a` picks for a session
+of this host (`hostless`). -/
+@[expose]
+def Machine.hostless (a : Watch.Opener) (M : Machine W) : Machine W :=
+  { M with step := Serve.hostless a M.step }
 
 /-- A wrong connection: one that closes its subscription once it told its subscriber
 (`tellsOnce`). -/

@@ -64,6 +64,27 @@ theorem mutesOn_state {σ D : Type} (o : Watch.Occasion) (k : Watch.Kind)
   repeat' split
   all_goals rfl
 
+/-- `answersOn` steps every state as the step it wraps does. -/
+theorem answersOn_state {σ D : Type} (o : Watch.Occasion) (k : Watch.Kind)
+    (watching : σ → Id → Option (Watch D)) (result : Api.Found → Shows → Value)
+    (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
+    (answersOn o k watching result step s ev).1 = (step s ev).1 := by
+  unfold answersOn
+  repeat' split
+  all_goals rfl
+
+/-- `lookFlushes` steps every event but a look as the step it wraps does. -/
+theorem lookFlushes_off {σ D : Type} (k : Watch.Kind) (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) (off : ev.isOn .look = false) :
+    lookFlushes k watching step s ev = step s ev := by
+  unfold lookFlushes
+  unfold Event.isOn at off
+  split
+  · next id occasion =>
+      rw [occasion] at off
+      simp at off
+  · rfl
+
 /-- `breakUnsettled` steps every state as the step it wraps does. -/
 theorem breakUnsettled_state {σ D : Type} (watching : σ → Id → Option (Watch D))
     (feed : D → List UInt8 → D × List Session.Wire.Msg) (failed : D → Bool)
@@ -245,8 +266,8 @@ theorem SubscriptionsExact.rejects_lookFlushes_tabling :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.lookFlushes, impl] at held
-  rw [reach_heard (f := lookFlushes (D := Session.wire.D) .tabling State.watching step) (g := step)
-      _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+  rw [reach_avoiding (f := lookFlushes (D := Session.wire.D) .tabling State.watching step) (g :=
+      step) _ (Event.isOn .look) (lookFlushes_off .tabling State.watching step) _ rfl,
     reach_tabling] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
@@ -264,9 +285,9 @@ theorem SubscriptionsExact.rejects_answersOn_read_tabling :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.answersOn, impl] at held
-  rw [reach_heard (f :=
+  rw [reach_states (f :=
       answersOn (D := Session.wire.D) .read .tabling State.watching json.result step) (g := step) _
-      (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+      (answersOn_state .read .tabling State.watching json.result step) _,
     reach_tabling] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
@@ -282,8 +303,8 @@ theorem SubscriptionsExact.rejects_keepsOn_read_tabling :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_heard (f := keepsOn (D := Session.wire.D) .read .tabling State.watching step) (g :=
-      step) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .read .tabling State.watching step) (g :=
+      step) _ (Event.isOn .read) (keepsOn_off .read .tabling State.watching step) _ rfl,
     reach_tabling] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
@@ -316,9 +337,9 @@ theorem SubscriptionsExact.rejects_answersOn_parting_tabling :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.answersOn, impl] at held
-  rw [reach_heard (f :=
+  rw [reach_states (f :=
       answersOn (D := Session.wire.D) .parting .tabling State.watching json.result step) (g := step)
-      _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+      _ (answersOn_state .parting .tabling State.watching json.result step) _,
     reach_tabling] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
@@ -334,8 +355,8 @@ theorem SubscriptionsExact.rejects_keepsOn_parting_tabling :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_heard (f := keepsOn (D := Session.wire.D) .parting .tabling State.watching step) (g :=
-      step) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .parting .tabling State.watching step)
+      (g := step) _ (Event.isOn .parting) (keepsOn_off .parting .tabling State.watching step) _ rfl,
     reach_tabling] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
@@ -351,8 +372,8 @@ theorem SubscriptionsExact.rejects_mutesOn_ending_tabling :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.mutesOn, impl] at held
-  rw [reach_heard (f := mutesOn (D := Session.wire.D) .ending .tabling State.watching step) (g :=
-      step) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+  rw [reach_states (f := mutesOn (D := Session.wire.D) .ending .tabling State.watching step) (g :=
+      step) _ (mutesOn_state .ending .tabling State.watching step) _,
     reach_tabling] at held
   obtain ⟨shows, sent⟩ :=
     (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
@@ -367,8 +388,8 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_tabling :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [tableLine])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_heard (f := keepsOn (D := Session.wire.D) .ending .tabling State.watching step) (g :=
-      step) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .ending .tabling State.watching step) (g :=
+      step) _ (Event.isOn .ending) (keepsOn_off .ending .tabling State.watching step) _ rfl,
     reach_tabling] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none

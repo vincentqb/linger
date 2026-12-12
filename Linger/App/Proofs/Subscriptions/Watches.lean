@@ -504,8 +504,8 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_attaching :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [attachLine])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_heard (f := keepsOn (D := Session.wire.D) .ending .attaching State.watching step) (g :=
-      step) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .ending .attaching State.watching step)
+      (g := step) _ (Event.isOn .ending) (keepsOn_off .ending .attaching State.watching step) _ rfl,
     reach_attach] at held
   have leaf :=
     (((held protocolVersion rfl).2.1 (.integer 2) {} [] [] [] .done {} false none (.near {})).1
@@ -736,8 +736,8 @@ theorem SubscriptionsExact.rejects_keepsOn_look_asked :
   intro h
   have held := h.2.2.1 (cleanHandshake ++ [screenLine])
   simp only [Machine.keepsOn, impl] at held
-  rw [reach_heard (f := keepsOn (D := Session.wire.D) .look .asked State.watching step) (g := step)
-      _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+  rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .look .asked State.watching step) (g :=
+      step) _ (Event.isOn .look) (keepsOn_off .look .asked State.watching step) _ rfl,
     reach_screen] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.1 (.integer 2) blankScreen blankScreen blankScreen {}).1 rfl).2
