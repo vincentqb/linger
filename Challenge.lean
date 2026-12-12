@@ -3737,6 +3737,14 @@ theorem crash_costs_last_save_rejects_never :
             Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.neverWakes Session.impl) afterCrash := by
   sorry
 
+@[kills crash_costs_last_save]
+theorem crash_costs_last_save_rejects_clean_boot :
+    ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
+        Disk.Durable afterCrash →
+          App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.cleanBoot Session.impl) afterCrash := by
+  sorry
+
 theorem status_declared : App.StatusDeclared Display.status Display.listing := by sorry
 
 @[kills status_declared]

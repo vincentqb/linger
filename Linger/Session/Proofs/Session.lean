@@ -3508,6 +3508,29 @@ theorem unsaved_due (s : State) (ev : Event) (post : List Event) {t : Nat}
           simp [marked]; omega)).1]
   exact List.mem_singleton.mpr rfl
 
+/-- **A boot no save holds falls due within the interval.** A boot counts as unsaved work: while
+no step since it asked for a save, the session's save falls due no later than `ckptIntervalMs`,
+its save clock reading 0, the session wakes no later than that, and a tick then asks for the
+save. -/
+theorem boot_due (vt : Vt.Vt) (labels metaKv : List (String × String)) (evs : List Event)
+    (unsaved : Effect.checkpoint ∉ (trace step (State.boot vt labels metaKv) evs).2) :
+    ∃ due,
+      due ≤ ckptIntervalMs ∧
+        (∃ wake,
+          (trace step (State.boot vt labels metaKv) evs).1.nextTick = some wake ∧ wake ≤ due) ∧
+        ∀ now,
+          due ≤ now →
+            Effect.checkpoint ∈
+              (step (trace step (State.boot vt labels metaKv) evs).1 (.tick now)).2 := by
+  obtain ⟨kept, mark⟩ := trace_unsaved_kept (State.boot vt labels metaKv) evs unsaved
+  have marked := mark rfl
+  have clock : (trace step (State.boot vt labels metaKv) evs).1.lastCkptMs = 0 := kept
+  refine ⟨ckptIntervalMs, Nat.le_refl _, ⟨_, nextTick_save _ marked, by omega⟩, fun now due => ?_⟩
+  rw [(step_tick_checkpoint _ now
+        (by
+          simp [marked]; omega)).1]
+  exact List.mem_singleton.mpr rfl
+
 /-! ## Asking for someone
 
 `asking` is "the program rang the bell or posted a notification since the session was last

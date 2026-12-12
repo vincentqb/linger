@@ -131,6 +131,21 @@ theorem unsaved_due (vt : Vt.Vt) (fields metaKv : List (String × String)) (pre 
   exact
     Session.unsaved_due _ ev post (Session.boot_lastCkptMs_le vt fields metaKv pre) changed unsaved
 
+theorem boot_due (vt : Vt.Vt) (fields metaKv : List (String × String)) (post : List Event) :
+    Effect.checkpoint ∉ (Session.trace Session.step (State.boot vt fields metaKv) post).2 →
+      ∃ due,
+        due ≤ Session.clock [] + ckptIntervalMs ∧
+          (∃ wake,
+            (Session.trace Session.step (State.boot vt fields metaKv) post).1.nextTick = some wake ∧
+              wake ≤ due) ∧
+          ∀ now,
+            due ≤ now →
+              Effect.checkpoint ∈
+                (Session.step (Session.trace Session.step (State.boot vt fields metaKv) post).1
+                    (.tick now)).2 := by
+  intro unsaved
+  simpa [Session.clock] using Session.boot_due vt fields metaKv post unsaved
+
 /-- A disk that keeps every save whole, which `Disk.Durable` allows: a fault's kill needs one. -/
 private theorem keeps_new :
     Disk.Durable (fun (_ : Option ByteArray) (new : ByteArray) (_ : Bool) => some new) := fun _ _ =>
@@ -143,7 +158,7 @@ private theorem crash_costs_last_save_parts
       Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList State.nextTick
       afterCrash := by
   rw [App.CrashCostsLastSave, App.client_recover]
-  exact ⟨crash_resumes afterCrash durable, unsaved_due⟩
+  exact ⟨crash_resumes afterCrash durable, boot_due, unsaved_due⟩
 
 theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :
@@ -198,7 +213,7 @@ private theorem crash_costs_last_save_rejects_unsaved_parts :
   intro h
   -- a daemon that saves no checkpoint, so a printed screen is never saved
   obtain ⟨due, -, -, saved⟩ :=
-    (h _ keeps_new).2 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) (.inl printed_moves)
+    (h _ keeps_new).2.2 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) (.inl printed_moves)
       (by simp [Session.trace, Session.without, Effect.saves])
   have kept := saved due (Nat.le_refl _)
   simp [Session.without, Effect.saves] at kept
@@ -220,12 +235,24 @@ private theorem crash_costs_last_save_rejects_never_parts :
     rw [Session.step_ptyOut_effects]
     simp [Session.broadcast, Session.State.boot]
   obtain ⟨_, -, ⟨_, asleep, -⟩, -⟩ :=
-    (h _ keeps_new).2 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) (.inl printed_moves)
+    (h _ keeps_new).2.2 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) (.inl printed_moves)
       (by simpa [Session.trace] using quiet)
   cases asleep
 
 theorem crash_costs_last_save_rejects_never :
     ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray), Disk.Durable afterCrash → App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.neverWakes Session.impl) afterCrash :=
   crash_costs_last_save_rejects_never_parts
+
+theorem crash_costs_last_save_rejects_clean_boot :
+    ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
+        Disk.Durable afterCrash →
+          App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.cleanBoot Session.impl) afterCrash := by
+  intro h
+  -- a boot that asks for no tick, so the tick that saves a session whose program never writes
+  -- never comes
+  obtain ⟨_, -, ⟨_, asleep, -⟩, -⟩ :=
+    (h _ keeps_new).2.1 (Vt.Vt.init 1 1) [] [] [] (by simp [Session.trace])
+  cases asleep
 
 end Linger

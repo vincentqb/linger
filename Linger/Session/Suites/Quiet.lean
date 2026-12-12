@@ -9,14 +9,13 @@ public section
 /-! # Linger.Session.Suites.Quiet — an idle session costs no wakeup
 
 Work follows events: a daemon sleeps until something happens or its session's next tick
-(`Session.State.nextTick`), so a session whose program is quiet and whose state is saved wakes
-its daemon for nothing at all, and a summary reads what each daemon published to its name's end
-record instead of asking it. That sleep rests on poll(2) waiting out its timeout
-(`Poll.Sleeps`), which the suite times first on polls of its own. Wakeups are the context
-switches `/proc` counts for every thread
-of the daemon; where there is no `/proc` (macOS) the counts are absent and those checks say SKIP
-(`Verify.Harness.expectMeasured`), as the resident-set check in `Linger.Session.Suites.Resume`
-does. -/
+(`Session.State.nextTick`), so a session whose program is quiet and whose state is saved, its
+boot's among it, wakes its daemon for nothing at all, and a summary reads what each daemon
+published to its name's end record instead of asking it. That sleep rests on poll(2) waiting out
+its timeout (`Poll.Sleeps`), which the suite times first on polls of its own. Wakeups are the
+context switches `/proc` counts for every thread of the daemon; where there is no `/proc` (macOS)
+the counts are absent and those checks say SKIP (`Verify.Harness.expectMeasured`), as the
+resident-set check in `Linger.Session.Suites.Resume` does. -/
 
 namespace Linger.Session.Suites.Quiet
 
@@ -208,11 +207,13 @@ def run : IO UInt32 :=
         return (Linger.Session.Record.published bytes.toList).any seen
       | .error _ =>
         return false
-    -- once each record says what its daemon has seen and every thread of each process sleeps,
-    -- nothing is left for any of them to do, however late a loaded host ran it
+    -- once each record says what its daemon has seen, q-idle's boot is saved, as its first tick
+    -- asks, and every thread of each process sleeps, nothing is left for any of them to do,
+    -- however late a loaded host ran it
     let settled ←
-      await "each end record to say what its daemon saw, and both daemons and the send to sleep" do
+      await "each record to say what its daemon saw, q-idle's boot to be saved, all to sleep" do
           return (← says "q-idle" (!·.unseen)) &&
+              (← System.FilePath.pathExists s!"{e.dir}/q-idle.ckpt") &&
               (← says "q-burst" fun s => s.unseen && s.running) &&
               (← sleeping idlePid) &&
               (← sleeping burstPid) &&
@@ -261,7 +262,8 @@ def run : IO UInt32 :=
     let savedInSummaries ← saveWithin beforeSummaries
     let history ← e.out #["capture", "--history", "q-burst"]
     expectMeasured idle.isSome (settled && idleRc == 0 && idlePid.isSome && idle.all (· == 0))
-        s!"a session whose program prints nothing never wakes its daemon ({idle} in 3 s)"
+        s!"a session whose program prints nothing never wakes its daemon once its boot is saved \
+          ({idle} in 3 s)"
     expectMeasured sending.isSome (settled && sending.all (· == 0))
         s!"a send - waiting for input sleeps ({sending} wakeups in 3 s)"
     -- only a host that ran the suite late lets that save fall due within a window, which the

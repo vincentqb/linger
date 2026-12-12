@@ -267,7 +267,7 @@ all continuation bytes, which runs off the end. -/
 private def damagedChecks (e : Env) : IO Unit := do
   let name := "damaged"
   let path := s!"{e.dir}/{name}.ckpt"
-  -- a saved session: its daemon saves its first change at its first tick, and then crashes
+  -- a saved session: its daemon saves its boot at its first tick, and then crashes
   let _ ← e.typeIn name #["true"]
   let saved ←
     await s!"the checkpoint of {name} to load" do
@@ -480,8 +480,9 @@ private def durableChecks (e : Env) : IO Unit := do
 /-- A terminating signal to a daemon is the environment stopping linger, not the program ending.
 The daemon stops the program, saves the screen as of the signal and keeps it, records that the
 signal stopped it, and gives the name up: the session then lists as resumable, `info` and `wait`
-say it was saved, and `resume` restores that screen. A session's first save follows its first
-output, so only the daemon's last save can hold the marker printed after that one. -/
+say it was saved, and `resume` restores that screen. A session's first save is of its boot, at
+its daemon's first tick, so only the daemon's last save can hold the marker printed after that
+one. -/
 private def signalChecks (e : Env) : IO Unit := do
   let name := "stopped"
   let _ ← e.typeIn name #["true"]
@@ -771,9 +772,9 @@ private def mainChecks (e : Env) : IO Unit := do
         catch _ =>
           return false
   -- Produce output *after* the bad tmp path exists. The last-detach save fires
-  -- only when there is something new to save, and the daemon's first tick is
-  -- eligible immediately (`lastCkptMs` starts at 0), so it can checkpoint the
-  -- shell's prompt — clearing `dirty` — before this point in the test. Asserted
+  -- only when there is something new to save, and the daemon's first tick saves at
+  -- once (the boot is unsaved work and `lastCkptMs` starts at 0), so it can checkpoint
+  -- the shell's prompt — clearing `dirty` — before this point in the test. Asserted
   -- rather than slept on: a silent miss here used to look like a save-report bug.
   saveFail.type "echo save-fail-dirty\n"
   let seen ← IO.mkRef ByteArray.empty
@@ -851,8 +852,40 @@ private def mainChecks (e : Env) : IO Unit := do
   IO.FS.removeDirAll dropPath
   e.killAll #["drop-fail"]
 
+/-- A session's boot counts as unsaved work (`crash_costs_last_save`): one whose program never
+writes, which nothing attaches to, resizes or asks to save, is saved at its daemon's first tick, so
+that a crash leaves it resumable and `resume` runs it again. It runs in a directory of its own,
+beside the rest (`together`), whose checks count the checkpoints of theirs. -/
+private def silentChecks (e : Env) : IO Unit := do
+  let s ← e.apart "silent"
+  let name := "silent"
+  let path := s!"{s.dir}/{name}.ckpt"
+  let (startRc, _, _) ← s.cli #["start", name, "/bin/sh", "-c", "exec sleep 1000"]
+  let saved ←
+    await s!"the boot of {name} to be saved" do
+        match ← (IO.FS.readBinFile path).toBaseIO with
+        | .ok bytes =>
+          return (Linger.Session.Checkpoint.loadBytes bytes).isSome
+        | .error _ =>
+          return false
+  let crashed ←
+    if saved then
+      s.crashDaemon name
+    else
+      pure false
+  let state ← s.state name
+  let (resumedRc, _, _) ← s.cli #["resume", name]
+  let running ← await s!"{name} to run again" (return (← s.info name "pid").isSome)
+  expect (startRc == 0 && saved && crashed && state == .resumable && resumedRc == 0 && running)
+      s!"a session whose program never writes is saved at its daemon's first tick, so a crash \
+        leaves it resumable and resume runs it again (rc={startRc}, saved={saved}, \
+        {Linger.Display.Status.name state}, rc={resumedRc})"
+  s.endSessions
+
 /-- The resume suite: checkpoint, crash and restore, and where a resume runs. The late resume,
-which waits out the command's 30 s, runs beside the rest (`together`). -/
-def run : IO UInt32 := Env.suite "resume" fun e => together [lateChecks e, mainChecks e]
+which waits out the command's 30 s, and the silent session's save run beside the rest
+(`together`). -/
+def run : IO UInt32 :=
+  Env.suite "resume" fun e => together [lateChecks e, silentChecks e, mainChecks e]
 
 end Linger.Session.Suites.Resume

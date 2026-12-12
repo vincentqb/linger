@@ -506,8 +506,8 @@ def run : IO UInt32 :=
             return false
           return has (← e.out #["capture", "resumable-w1-p0"]) shown
     owner.bye
-    -- the session's first output saved a checkpoint already, before the line: the one the crash
-    -- leaves is the last detach's, which the daemon saves off its loop, once it shows the line
+    -- the session's boot saved a checkpoint already, before the line: the one the crash leaves
+    -- is the last detach's, which the daemon saves off its loop, once it shows the line
     let checkpointed ←
       await s!"the last detach of resumable-w1-p0 to checkpoint it showing {shown}"
           (savedShows e.dir "resumable-w1-p0" shown)

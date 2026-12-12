@@ -64,7 +64,8 @@ how the session ended or the end record says so: a kill stops the program so, an
 ends as it does when its program ends by itself, whose ending ends so what of the group and the
 session outlives it; a stop signal stops the program the same way, and the session then ends
 saved, with an end record that says which signal stopped it (`Effect.record`). Between events it
-sleeps until the session's next tick (the machine's `wake`), so an idle session costs no wakeup.
+sleeps until the session's next tick (the machine's `wake`), so an idle session costs no wakeup
+once its boot, which counts as unsaved work, is saved, at its first tick.
 
 `Linger/Session/Proofs/Buf.lean` proves the byte-buffer caps, shared allowance and removal of
 written prefixes. `packages/terminal/Terminal/Proofs/Replay.lean` proves the cursor's exact stream,

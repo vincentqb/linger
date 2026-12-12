@@ -569,26 +569,43 @@ def failedDiagnostics : IO Unit := do
         s!"{label} recovery survives a failed diagnostic write"
 
 /-- A checkpoint save the disk holds up delays no answer (theorem 10: required work never waits
-on optional work). The save's temporary file is a FIFO with no reader, so writing it blocks
-until this check opens it; meanwhile the daemon must still answer `info`, which a save on its
-loop would hold up for as long as the save is stuck: past any ceiling, since only this check
-ends it. -/
+on optional work). The save is the one of the session's boot, which counts as unsaved work, so
+that its daemon's first tick asks for it at once, of a program that never writes, which nothing
+else asks to save. Its temporary file is a FIFO with no reader, made before the session starts,
+so writing it blocks until this check opens it; meanwhile the daemon must still answer `info`,
+which a save on its loop would hold up for as long as the save is stuck: past any ceiling, since
+only this check ends it. The answer timed is one of a round after the first, which asked for the
+save, and what the check then reads from the FIFO is the session's checkpoint: the save was
+there, stuck, all along. -/
 def slowSave (e : Env) : IO Unit := do
   let name := "slow-save"
   let tmp := s!"{e.dir}/{name}.ckpt.tmp"
+  let sink := s!"{e.dir}/{name}.read"
   try
-    let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", "exec sleep 1000"]
     let made ← IO.Process.output { cmd := "mkfifo", args := #[tmp] }
-    -- a resize makes the session dirty, and its first tick saves at once, in the same round
-    let (setRc, _, _) ← e.cli #["resize", name, "90", "30"]
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", "exec sleep 1000"]
+    let up ← await s!"{name}'s daemon to answer info" (return (← e.info name "pid").isSome)
     let began ← Os.Shell.monotonicMs
     let answered ←
       await s!"{name}'s stuck daemon to answer info" (return (← e.info name "pid").isSome)
     let answerMs := (← Os.Shell.monotonicMs) - began
-    expect (startRc == 0 && made.exitCode == 0 && setRc == 0 && answered)
-        s!"a daemon whose checkpoint save is stuck on the disk still answers ({answerMs} ms)"
+    let reader ←
+      launch <|
+          IO.Process.spawn
+            { cmd := "/bin/sh", args := #["-c", "exec cat \"$1\" > \"$2\"", "sh", tmp, sink],
+              stdin := .null, stdout := .null, stderr := .null }
+    let read ← awaitProcess reader s!"the save of {name}'s boot to give the FIFO its bytes"
+    let saved ←
+      match ← (IO.FS.readBinFile sink).toBaseIO with
+      | .ok bytes =>
+        pure (Linger.Session.Checkpoint.loadBytes bytes).isSome
+      | .error _ =>
+        pure false
+    expect (made.exitCode == 0 && startRc == 0 && up && answered && read == some 0 && saved)
+        s!"a daemon whose first save, of its boot, is stuck on the disk still answers \
+          ({answerMs} ms, read={read}, saved={saved})"
   finally
-    -- a reader lets the stuck save finish, so the session can end
+    -- a reader lets a save still stuck finish, so the session can end
     let reader ←
       launch <|
           IO.Process.spawn
@@ -663,18 +680,22 @@ def heldClaim (e : Env) : IO Unit := do
 offline reader holds it while it reads, looks again for up to the hang bound (`patient`), and then
 answers as it would have, had nothing held the name: this check holds the name's locks itself, as
 such a reader does, for longer than one attempt takes (`whileHeld`), while `ls` lists a name whose
-daemon crashed, a read-only and a writable attach visit a session whose program ended, a viewer
-leaves one and discards it, and `kill` discards a saved session. -/
+daemon crashed before any save held its session, a read-only and a writable attach visit a session
+whose program ended, a viewer leaves one and discards it, and `kill` discards a saved session. -/
 def heldReads (e : Env) : IO Unit := do
   let crash := "held-crash"
   let viewed := [("held-view", #["--read-only"]), ("held-attach", #[])]
   let saved := "held-saved"
   let seen := "held-seen"
   try
-    -- a crashed daemon's name, whose record says it runs: once a listing removed its dead
-    -- socket, no daemon answers for it
+    -- a crashed daemon's name, whose record says it runs and whose session no save holds, as a
+    -- daemon that crashed before its boot's save landed leaves it: once a listing removed its
+    -- dead socket, no daemon answers for it
     let (startRc, _, _) ← e.cli #["start", crash, "/bin/cat"]
     let crashed ← e.crashDaemon crash
+    let ckpt := s!"{e.dir}/{crash}.ckpt"
+    if ← System.FilePath.pathExists ckpt then
+      IO.FS.removeFile ckpt
     let _ ← e.cli #["ls"]
     let unlistened := !(← System.FilePath.pathExists s!"{e.dir}/{crash}.sock")
     let (hold, release) ← nameHold e.dir crash

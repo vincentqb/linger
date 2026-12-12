@@ -145,10 +145,10 @@ private def Fixture.savedLabel (f : Fixture) (name key : String) : IO (Option St
 private def Fixture.resume (f : Fixture) (name : String) : IO Bool := do
   return (← f.cli #["resume", name]).1 == 0
 
-/-- Start `name`'s shell in `dir` and wait for its daemon's first checkpoint, which it saves on the
-shell's first output, as `lastCkptMs` starts at 0: a name the state directory did not hold. It
-saves again only a minute on, or as its last client leaves, over that file
-(`Os.Shell.replaceFile`), so every name the session keeps in the directory is there once this
+/-- Start `name`'s shell in `dir` and wait for its daemon's first checkpoint, which it saves at its
+first tick, its boot counting as unsaved work and `lastCkptMs` starting at 0: a name the state
+directory did not hold. It saves again only a minute on, or as its last client leaves, over that
+file (`Os.Shell.replaceFile`), so every name the session keeps in the directory is there once this
 returns. -/
 private def Fixture.start (f : Fixture) (name : String) (dir : System.FilePath) : IO Unit := do
   f.own name
@@ -248,7 +248,7 @@ private def daemonTemporary (name : String) : Bool :=
 /-- `ls --resurrect`, which writes no file: its one run is the verdict, which no retry replaces,
 since it waits for each live session's daemon up to the hang bound (`patient`), which no load
 outlasts. A live session's daemon writes on its own schedule: its end record whenever what
-it sees of the output changes, and its checkpoint on the first output and then every minute while
+it sees of the output changes, and its checkpoint at its first tick and then every minute while
 output comes, or as the last client leaves, each through a temporary (`daemonTemporary`) over a
 file the state directory holds, a new session's first checkpoint once `Fixture.start` has returned.
 So the listing after the export is the first that holds no daemon's temporary the listing before

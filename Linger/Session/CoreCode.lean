@@ -129,7 +129,8 @@ structure StateRec where
   /-- name/pid/created/cwd…, set once by the runtime at boot. -/
   metaKv : List (String × String) := []
   private ended : Option Ending := none
-  /-- Persistent screen or record changes since the last checkpoint? -/
+  /-- Persistent screen or record changes since the last checkpoint? A boot is one
+  (`State.boot`): no save of its daemon holds the session yet. -/
   private dirty : Bool := false
   private lastCkptMs : Nat := 0
   /-- monotone attach counter, for size ownership. -/
@@ -232,9 +233,14 @@ deliberately total on arbitrary bytes, so a corrupt
 or forged checkpoint could carry any list, and a checkpoint an older linger saved holds the
 labels it had, any key. Only `recordField`s are restored, and over the cap, the first
 `maxFields` of them. `boot_wf` is the claim; composed with `run_wf`
-(`run_boot_wf`), every state the daemon can hold is well-formed. -/
+(`run_boot_wf`), every state the daemon can hold is well-formed.
+
+The boot counts as unsaved work, as a change does (`dirty`), so that the first tick saves the
+session, whose save clock reads 0 (`boot_due`): a session saved only once it changed would leave
+one whose program never writes unsaved, which a crash then loses. -/
 def State.boot (vt : Vt.Vt) (fields : List (String × String)) (metaKv : List (String × String)) :
-    State := { vt, fields := (fields.filter (recordField ·.1)).take maxFields, metaKv }
+    State :=
+  { vt, fields := (fields.filter (recordField ·.1)).take maxFields, metaKv, dirty := true }
 
 /-- The emulator a daemon boots with: a restored checkpoint's, else a fresh 80×24 screen. -/
 def bootVt (restored : Option Vt.Vt) : Vt.Vt := restored.getD (Vt.Vt.init 80 24)

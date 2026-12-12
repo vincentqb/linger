@@ -2499,9 +2499,9 @@ params. -/
 def Remote.output (params : Value) : Value :=
   .table #[("jsonrpc", .string "2.0"), ("method", .string "session/output"), ("params", params)]
 
-/-- **A remote attach shows exactly the bytes the host's `session/attach` sends, and sends it exactly
-the keys typed**, of what linger relays to its attach client of each line a host's `serve` writes
-for the attach `id`, `relay`, and the params of the `session/input` linger writes for keys,
+/-- **A remote attach shows exactly the bytes the host's `session/attach` sends, and sends it
+exactly the keys typed**, of what linger relays to its attach client of each line a host's `serve`
+writes for the attach `id`, `relay`, and the params of the `session/input` linger writes for keys,
 `keys`: of a stream of updates, each with the bytes it carries (`Carries`), none but the last
 `closed`, the messages linger relays each fit a frame, and an attach client writes of them exactly
 those bytes, in order (`Wire.shown`); an update that carries `closed` is relayed with a message that
@@ -2949,9 +2949,12 @@ and boots, the terminal and the record fields it holds and when it asks to be wo
 `Session.Disk.Durable` speaks of it: resuming after a crash while linger replaced a checkpoint of a
 terminal a session can hold with another gives back the new one, or, when the crash came before
 its flushes returned, the old one, each with its parser state forgotten, never a fresh session;
-and a booted session's change to its terminal or its record that no save after it holds is saved
-by every tick from a due time on, at most `ckptIntervalMs` after the time the events before the
-change tell (`Session.clock`), and the session asks to be woken by then. -/
+a booted session that no save holds yet, its boot counting as unsaved work, is saved by every tick
+from a due time on, at most `ckptIntervalMs` after the time no event tells, 0 (`Session.clock`),
+and asks to be woken by then, so that one whose program never writes is saved too; and a booted
+session's change to its terminal or its record that no save after it holds is saved by every tick
+from a due time on, at most `ckptIntervalMs` after the time the events before the change tell,
+and the session asks to be woken by then. -/
 @[expose, reducible]
 def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
     (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
@@ -2968,6 +2971,17 @@ def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Che
               .resume c ∧
             (c = { new with vt := quiesce new.vt } ∨
               synced = false ∧ c = { old with vt := quiesce old.vt })) ∧
+    (∀ (vt : V) (fields metaKv : List (String × String)) (post : List Session.Event),
+      Session.Effect.checkpoint ∉ (Session.trace step (boot vt fields metaKv) post).2 →
+        ∃ due,
+          due ≤ Session.clock [] + Session.ckptIntervalMs ∧
+            (∃ wake,
+              nextTick (Session.trace step (boot vt fields metaKv) post).1 = some wake ∧
+                wake ≤ due) ∧
+            ∀ now,
+              due ≤ now →
+                Session.Effect.checkpoint ∈
+                  (step (Session.trace step (boot vt fields metaKv) post).1 (.tick now)).2) ∧
     ∀ (vt : V) (fields metaKv : List (String × String)) (pre post : List Session.Event)
       (ev : Session.Event),
       terminal (step (Session.trace step (boot vt fields metaKv) pre).1 ev).1 ≠
@@ -3356,10 +3370,10 @@ def startStatus : Session.Spawn.Failure → UInt8
 
 /-- Every exit status and every environment variable linger reads means what its standard says:
 each answer's code on the command line `C` (`Os.Answer.standard`), the status of a program that
-could not start in the session's process `P` (`startStatus`), and in the environment policy `E`, NO_COLOR and TERM
-(`Os.Env.colorOf`), SHELL (`Os.Env.shellPolicy`), LINGER_NO_DETACH_KEY (`Os.Env.detachPolicy`),
-and HOME, for the remote hosts file (`Os.Env.remotesOf`) and for where a resume runs
-(`Os.Env.resumeOf`). -/
+could not start in the session's process `P` (`startStatus`), and in the environment policy `E`,
+NO_COLOR and TERM (`Os.Env.colorOf`), SHELL (`Os.Env.shellPolicy`), LINGER_NO_DETACH_KEY
+(`Os.Env.detachPolicy`), and HOME, for the remote hosts file (`Os.Env.remotesOf`) and for where a
+resume runs (`Os.Env.resumeOf`). -/
 @[expose, reducible]
 def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
   C.code = Os.Answer.standard ∧
@@ -3455,14 +3469,14 @@ saves a handoff, what a session shows (its terminal, its record fields, its `inf
 status it has seen, its connections, when it asks to be woken and its scanner), the session's
 process (`P`), which tells whether a binary takes a handoff, whether an upgrade proceeds and the
 descriptors an upgrade's exec keeps, linger's client (`K`), whose `handover` plans what an attach
-does with a daemon, and how an exec treats the descriptors it keeps (`exec`): a daemon saves a handoff exactly when the handoff loses nothing,
-the session unended, its terminal quiet and no input owed
-to its program; from a boot whose terminal a live session can hold, or from a handoff, the bytes
-it saves load back to the world it saved, and the new image then asks for the effects the old one
-would ask for on every later trace of events and shows after it what the old one would show; a
-binary takes a handoff exactly when its own load resumes a session from it; an upgrade proceeds
-exactly when the binary names the format this version writes and answers that it takes the
-handoff; the exec keeps every descriptor the handoff names; and an attach hands a daemon over
+does with a daemon, and how an exec treats the descriptors it keeps (`exec`): a daemon saves a
+handoff exactly when the handoff loses nothing, the session unended, its terminal quiet and no
+input owed to its program; from a boot whose terminal a live session can hold, or from a handoff,
+the bytes it saves load back to the world it saved, and the new image then asks for the effects
+the old one would ask for on every later trace of events and shows after it what the old one would
+show; a binary takes a handoff exactly when its own load resumes a session from it; an upgrade
+proceeds exactly when the binary names the format this version writes and answers that it takes
+the handoff; the exec keeps every descriptor the handoff names; and an attach hands a daemon over
 exactly when it may (`Handover.Exact`). -/
 @[expose, reducible]
 def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → List UInt8 → V)

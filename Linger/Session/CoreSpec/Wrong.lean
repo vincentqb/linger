@@ -1434,6 +1434,35 @@ what came after the last save rejects it. -/
 def neverWakes {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with wake := fun _ => none }
 
+/-- A wrong machine: `M`, whose boot leaves nothing unsaved: until an event other than a tick
+comes, it asks for no tick, and every tick leaves it as it was and asks for nothing; from that
+event on it runs as `M`, which booted it. Nothing saves a session it boots until something other
+than time reaches it. The headline that a crash costs only what came after the last save rejects
+it. -/
+@[expose]
+def cleanBoot {V Plan : Type} (M : Machine V Plan) : Machine V Plan where
+  State := M.State × Bool
+  boot vt fields metaKv := (M.boot vt fields metaKv, false)
+  load bytes := (M.load bytes).map fun loaded => ((loaded.1, true), loaded.2)
+  step s ev :=
+    match ev, s.2 with
+    | .tick _, false => (s, [])
+    | ev, _ => (((M.step s.1 ev).1, true), (M.step s.1 ev).2)
+  peers s := M.peers s.1
+  snapshot s := M.snapshot s.1
+  scan s := M.scan s.1
+  status s := M.status s.1
+  owned s := M.owned s.1
+  wake s := if s.2 then M.wake s.1 else none
+  record s := M.record s.1
+  metadata s := M.metadata s.1
+  infoText s := M.infoText s.1
+  outcomeFields := M.outcomeFields
+  endingFields := M.endingFields
+  bootVt := M.bootVt
+  decode bytes := (M.decode bytes).map fun decoded => ((decoded.1, true), decoded.2)
+  save s w := M.save s.1 w
+
 /-- A wrong machine: `M`, whose handoff of a state is that of a boot from its screen and its own
 record fields alone. The headline that an upgrade carries the session over rejects it. -/
 @[expose]
