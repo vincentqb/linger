@@ -119,6 +119,8 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Delivery.childProbe trigger
   | ["--delivery-server", dir] =>
     Linger.Session.Suites.Delivery.serveProbe dir
+  | ["--delivery-signals", dir] =>
+    Linger.Session.Suites.Delivery.signalProbe dir
   | "--api-probe" :: rest =>
     Linger.App.Suites.Api.probe rest
   | "--wait-probe" :: rest =>

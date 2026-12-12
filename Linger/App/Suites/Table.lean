@@ -8,6 +8,7 @@ import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Peer
 import Linger.App.CoreCode.Serve
 import Linger.App.WorldCode.Remote
+import Linger.App.WorldCode.Serve
 import Linger.Display.CoreSpec
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Target.Suites.Remote
@@ -857,6 +858,49 @@ private def serveChecks (e : Env) : IO Unit := do
   finally
     reapOrKill p.child 1000
 
+/-- serve-table's loop wakes on its waker's pair while the pair is open, and a wake once the pair
+has closed, as one from a writer the table started that outlives it, writes to no descriptor
+(`Waker`): once the pair has closed, lock files take the lowest free numbers until one takes the
+number of the end a wake writes to, as a descriptor the process opens next may, and a wake then
+leaves that lock file as it was. Another attempt, at most 8, follows one whose lock files found
+that number taken by another descriptor. -/
+private def wakeChecks (e : Env) : IO Unit := do
+  let mut verdict : Option (Bool × Bool × Bool) := none
+  for attempt in [:8] do
+    let w ← Linger.App.Serve.Shell.Waker.new
+    w.wake
+    let woke ← Os.Shell.read w.woken 64
+    w.close
+    let mut locks : List UInt32 := []
+    let mut landed : Option String := none
+    for i in [:64] do
+      let path := s!"{e.dir}/wake-{attempt}-{i}.lock"
+      let got ← Os.Shell.flock 0o600 path
+      if got < 0 then
+        break
+      let fd := got.toUInt64.toUInt32
+      locks := fd :: locks
+      if fd == w.waking then
+        landed := some path
+      if fd ≥ w.waking then
+        break
+    w.wake
+    let wrote ←
+      match landed with
+      | some path =>
+        pure ((← System.FilePath.metadata path).byteSize != 0)
+      | none =>
+        pure false
+    for fd in locks do
+      Os.Shell.close fd
+    verdict := some (landed.isSome, woke.map (·.toList) == some [1], wrote)
+    if landed.isSome then
+      break
+  let (landed, woke, wrote) := verdict.getD (false, false, false)
+  expect woke "the waker wakes serve-table's loop while its pair is open"
+  expect landed "once the waker's pair has closed, a lock file takes its waking end's number"
+  expect (landed && !wrote) "a wake once the waker's pair has closed writes to no descriptor"
+
 /-- In every pane, the k-th frame carries k, a control's answer the number of the last frame written
 before it, and each control is answered once; every frame is one serve-table 1 admits; and every
 line is one JSON-RPC 2.0 object, in canonical text. -/
@@ -897,6 +941,7 @@ def run : IO UInt32 :=
   Env.suite "table" fun e => do
     let panes ← IO.mkRef []
     try
+      wakeChecks e
       helloChecks panes e
       penChecks panes e
       controlChecks panes e

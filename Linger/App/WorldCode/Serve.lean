@@ -7,7 +7,7 @@ import Linger.App.CoreCode.Base64
 public import Linger.App.CoreCode.Peer -- shake: keep (the compiler unfolds `peer.State` publicly)
 import Terminal.CoreCode.Vt
 import Os.WorldCode
-import Std.Sync.Mutex
+public import Std.Sync.Mutex
 import Linger.App.CoreCode.Screener
 
 public section
@@ -1109,6 +1109,48 @@ def run (env : Api.Env) : IO Api.Found := do
   discard <| readLines none m.broken (m.hear env)
   m.finish
 
+/-- A wake of a loop that polls: a pair of sockets, `woken`, which the loop polls and reads, and
+`waking`, which any thread writes a byte to without waiting, and whether the pair is open, which
+every wake and the close read under one lock: a thread that wakes the loop once the pair has
+closed, as one the loop started may when the loop ends by an error, writes to no descriptor, though
+the pair's numbers may be other descriptors' by then. -/
+structure Waker where
+  /-- The end the loop polls and reads. -/
+  woken : UInt32
+  /-- The end a wake writes a byte to, nonblocking. -/
+  waking : UInt32
+  /-- Whether the pair is open, under the lock every wake and the close take. -/
+  opened : Std.Mutex Bool
+
+/-- A waker whose pair is open. -/
+def Waker.new : IO Waker := do
+  let (woken, waking) ← socketPair
+  try
+    setNonblock waking
+  catch err =>
+    Os.Shell.close woken
+    Os.Shell.close waking
+    throw err
+  return { woken, waking, opened := ← Std.Mutex.new true }
+
+/-- Wake the loop, while the pair is open: one attempt to write a byte, since a pair too full to
+take one already holds a wake; once the pair has closed, nothing. -/
+def Waker.wake (w : Waker) : IO Unit :=
+  w.opened.atomically do
+    if ← get then
+      try
+        discard <| write w.waking (ByteArray.mk #[1]) 0
+      catch _ =>
+        pure ()
+
+/-- Close the pair, once: a wake that comes later writes nothing. -/
+def Waker.close (w : Waker) : IO Unit :=
+  w.opened.atomically do
+    if ← get then
+      set false
+      Os.Shell.close w.woken
+      Os.Shell.close w.waking
+
 /-- **serve-table 1's peer**, `serve-table`, for the session `target`, read-only on request: write
 the hello, then run a connection's machine of its own, as `serve` does, and speak between the pane,
 on standard input and output, and the machine through the peer's state machine
@@ -1126,14 +1168,12 @@ def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := 
   let (state, started) := Linger.App.Serve.peer.start target readOnly
   let peer ← Std.Mutex.new state
   let lost ← IO.mkRef false
-  -- the table's opening and its end, and a lost output, wake the pane's loop
-  let (woken, waking) ← socketPair
+  -- the table's opening and its end, and a lost output, wake the pane's loop; a writer the table
+  -- started that wakes it once the table has ended writes nothing (`Waker`)
+  let waker ← Waker.new
+  let woken := waker.woken
   try
-    let wakeLoop : IO Unit := do
-      try
-        writeAll waking (ByteArray.mk #[1])
-      catch _ =>
-        pure ()
+    let wakeLoop : IO Unit := waker.wake
     let tell (effects : List Table.Peer.Effect) : Std.AtomicT Table.Peer.State IO Unit := do
       for line in Table.Peer.writes effects do
         if !(← lost.get) then
@@ -1204,7 +1244,6 @@ def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := 
     | none =>
       return found
   finally
-    close woken
-    close waking
+    waker.close
 
 end Linger.App.Serve.Shell

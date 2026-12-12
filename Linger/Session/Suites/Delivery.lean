@@ -958,6 +958,77 @@ def failedRound (dir : String) : IO Unit := do
     if let some w← waiter.get then
       close w
 
+/-- The probe of `signal-after`, in a process of its own, since a process makes its signal pipe
+once (`Os.Shell.signalPipe`): a daemon's loop that has ended, then a signal. It makes its signal
+pipe, lets a program of its own end, unreaped, and runs the loop (`Daemon.run`) over a session
+whose program has ended and which has no connection, so that the loop ends at once and its cleanup
+runs; then lock files under `dir` take the lowest free numbers, as descriptors the process opens
+next would, up to the number of the pipe's write end, and it sends itself SIGTERM, whose handler
+writes the signal's number to the pipe. Its status: 0 when the pipe carried the number and no lock
+file changed, 3 when a lock file took a byte, 4 when neither heard the signal within the hang
+bound. -/
+def signalProbe (dir : String) : IO UInt32 := do
+  let (sigRead, sigWrite) ← signalPipe
+  let child ←
+    IO.Process.spawn
+        { cmd := "true", setsid := true, stdin := .null, stdout := .null, stderr := .null }
+  unless ← waitFor hangMs (return (← peekNohang child.pid) != .running) do
+    return 4
+  let path := s!"{dir}/signal.sock"
+  let listener ← unixListen path
+  let term ← unixListen s!"{path}.term"
+  let rt : Rt Session.impl :=
+    { st := Session.State.boot (Vt.Vt.init 20 5) [] [], listenFd := listener, ptyFd := term,
+      childPid := child.pid, ptyOpen := false, ending := some (.exited 0), exiting := true,
+      owned := ← IO.mkRef [], signals := some sigRead, signalWrite := some sigWrite,
+      saveCkpt := fun _ => pure (), dropCkpt := pure () }
+  Linger.Session.Shell.Daemon.run "signal" false noRecord (← IO.mkRef rt)
+  close listener
+  let mut locks : List (UInt32 × String) := []
+  for i in [:64] do
+    let lockPath := s!"{dir}/signal-{i}.lock"
+    let got ← flock 0o600 lockPath
+    if got < 0 then
+      break
+    let fd := got.toUInt64.toUInt32
+    locks := locks ++ [(fd, lockPath)]
+    if fd ≥ sigWrite then
+      break
+  -- the read end is the pipe's, unless a lock file took its number
+  let piped := !locks.any (·.1 == sigRead)
+  let changed : IO Bool :=
+    locks.anyM fun (_, lockPath) => do
+      return (← System.FilePath.metadata lockPath).byteSize != 0
+  let heard ← IO.mkRef ([] : List UInt8)
+  kill (← getpid) 15
+  let came ←
+    waitFor hangMs do
+        if ← changed then
+          return true
+        if piped && (← poll #[sigRead] #[POLLIN] 0)[0]! &&& POLLIN != 0 then
+          if let some bytes← read sigRead 64 then
+            heard.modify (· ++ bytes.toList)
+        return (← heard.get).contains 15
+  if ← changed then
+    return 3
+  return if came then 0 else 4
+
+/-- A signal that comes once the daemon's loop has ended reaches its signal pipe and no other
+descriptor: the loop's cleanup leaves the pipe open until the process exits, since its handlers
+stay and the number of a pipe it closed may be another descriptor's by then (`signalProbe`, in a
+process of its own, which reports that the pipe heard the signal, or that a lock file that took the
+pipe's number got its byte). -/
+def signalAfter (dir : String) : IO Unit := do
+  let dir := s!"{dir}/signal-after"
+  IO.FS.createDirAll dir
+  let probe ←
+    IO.Process.spawn
+        { cmd := (← IO.appPath).toString, args := #["--delivery-signals", dir], stdin := .null,
+          stdout := .null, stderr := .inherit }
+  let status ← awaitProcess probe "the signal probe to end"
+  expect (status == some 0 || status == some 3) "delivery/signal-after/heard"
+  expect (status == some 0) "delivery/signal-after/pipe-only"
+
 /-- The checks of the delivery suite that wait out a grace, a slow reader or an ending, which run
 beside the rest (`together`): each runs its own daemon at a socket of its own. -/
 private def waiting : List String :=
@@ -975,7 +1046,8 @@ def run (only : Option String := none) : IO UInt32 := do
       ("closing-bound", closingBound), ("close-order", closeOrder), ("large-batch", largeBatch),
       ("failure-feedback", failureFeedback), ("unwritable", unwritable),
       ("ending-held", endingHeld), ("ending-socket", endingSocket), ("ending-input", endingInput),
-      ("ending-bound", endingBound), ("failed-round", failedRound), ("serve", serveTail)]
+      ("ending-bound", endingBound), ("failed-round", failedRound), ("signal-after", signalAfter),
+      ("serve", serveTail)]
   if let some name := only then
     if !(checks.any (·.1 == name)) then
       throw (IO.userError s!"unknown delivery check '{name}'")

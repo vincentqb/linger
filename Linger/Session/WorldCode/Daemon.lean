@@ -227,7 +227,8 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   default action. -/
   signals : Option UInt32 := none
   /-- The write end of the signal pipe, which a daemon that upgrades keeps open for the image
-  that replaces it, with the read end. -/
+  that replaces it, with the read end, and which a daemon keeps open, with the read end, until its
+  process exits: the handlers write to it whenever a signal comes (`run`). -/
   signalWrite : Option UInt32 := none
   /-- The descriptors that hold the session's locks, which a daemon that upgrades keeps open for
   the image that replaces it, so the name stays this session's across the exec. -/
@@ -1326,8 +1327,10 @@ to the program, and asks the name's end record to say what the daemon sees. Once
 exits it drains the connections; however the loop ends, it closes every connection still open,
 as the runtime's record of them says (`owned`), stops the program if it still runs, ends what of
 the program's process group and terminal session outlives it, writes the end record, waits for the
-saves, reaps the program, and closes the pty and the signal pipe. First it logs what the host keeps
-from it (`Os.Shell.lacks`), once an image. -/
+saves, reaps the program, and closes the pty. The signal pipe stays open until the process exits:
+its handlers write to it whenever a signal comes, as the system's stop may once the session has
+ended, and the number of a pipe it closed may be another descriptor's by then. First it logs what
+the host keeps from it (`Os.Shell.lacks`), once an image. -/
 def run (id : String) (login : Bool) (record : RecordFile M) (latest : IO.Ref (Rt M)) : IO Unit :=
   do
   try
@@ -1371,10 +1374,6 @@ def run (id : String) (login : Bool) (record : RecordFile M) (latest : IO.Ref (R
     discard <| finishSaves rt
     discard <| reapNohang rt.childPid
     close rt.ptyFd
-    if let some fd := rt.signals then
-      close fd
-    if let some fd := rt.signalWrite then
-      close fd
 
 /-- The request of the command that began this daemon, as `start` and `resume` do: the command
 waits a bounded time for the answer, and when that wait runs out it races this daemon for the

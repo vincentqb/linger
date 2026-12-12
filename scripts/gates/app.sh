@@ -135,6 +135,21 @@ done
   && [ "$(code_count '[(]fun vt _ =>' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   && [ "$(code_count 'Table[.]look ' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   || fail "a table's look reaches the step other than through tableLook, or serve-table writes outside its peer's step"
+# serve-table's loop wakes on a pair of its own, which a writer the table started may still wake
+# once the table has ended by an error, its machine's writer running on: every wake and the close
+# take the waker's lock, a wake writes only while the pair is open, and the table closes the pair
+# once, last (the table suite's waker checks).
+for tie in \
+  'def Waker[.]wake [(]w : Waker[)] : IO Unit := w[.]opened[.]atomically do if ← get then try discard <[|] write w[.]waking [(]ByteArray[.]mk #[[]1[]][)] 0 catch _ => pure [(][)]' \
+  'def Waker[.]close [(]w : Waker[)] : IO Unit := w[.]opened[.]atomically do if ← get then set false Os[.]Shell[.]close w[.]woken Os[.]Shell[.]close w[.]waking' \
+  'let waker ← Waker[.]new let woken := waker[.]woken try let wakeLoop : IO Unit := waker[.]wake' \
+  'finally waker[.]close[[:space:]]+end Linger[.]App[.]Serve[.]Shell'; do
+  flat_has "$serve_code" "$tie" \
+    || fail "serve-table's loop is woken, or its pair closed, other than under the waker's lock: $tie"
+done
+[ "$(code_count '(write|writeAll) [(]?[[:alnum:]_.]*waking' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  && [ "$(code_count 'socketPair' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  || fail "serve-table wakes its loop on a pair other than through the waker"
 # A subscription's id names one watch, attach or table at a time (`subscriptions_exact` states the
 # step, which closes one before it opens another under the id): the step that opens one numbers
 # its follow, and the one that closes it unregisters the follow and the connections it registered,
@@ -212,7 +227,8 @@ done
 # that takes what waited wakes a reader that waits, though the daemon sends nothing back and no
 # request answers. The room is written in `reroom` alone, each change one of its transitions
 # (`Room`), and nothing writes the shared state whole: each `modify` changes the fields it names, and
-# each `set` sets another mutex's state, a table's gate's or serve-table's peer's, as ties above pin.
+# each `set` sets another mutex's state, a table's gate's, serve-table's peer's or its waker's, as
+# ties above pin.
 tie='private def reroom [(]wake : Std[.]Condvar[)] [(]change : Room → Room[)] : Std[.]AtomicT Shared IO Unit := do modify fun s => [{] s with room := change s[.]room [}] wake[.]notifyAll[[:space:]]+/--'
 flat_has "$serve_code" "$tie" \
   || fail "the room of serve's connection changes without waking what waits for some: $tie"
@@ -227,7 +243,7 @@ serve_with="$(printf '%s\n' "$serve_code" \
 [ "$(code_count '(^|[^[:alnum:]_.])room([.][[:alnum:]_]+)?[[:space:]]*:=' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   && ! code_grep '(with|,)[[:space:]]+room[[:space:]]*([,}]|$)' Linger/App/WorldCode/Serve.lean >/dev/null \
   && ! code_grep '(^|[^[:alnum:]_.])(modifyGet|getModify|modifyThe|MonadState|MonadStateOf|StateT|Shared[.]mk|Room[.]mk)([^[:alnum:]_]|$)' Linger/App/WorldCode/Serve.lean >/dev/null \
-  && [ "$(code_count '(^|[^[:alnum:]_.])set ' Linger/App/WorldCode/Serve.lean)" -eq 4 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_.])set ' Linger/App/WorldCode/Serve.lean)" -eq 5 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])modify ' Linger/App/WorldCode/Serve.lean)" -eq "$serve_with" ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])reroom ' Linger/App/WorldCode/Serve.lean)" -eq "$(($(code_count '(^|[^[:alnum:]_.])reroom (m[.])?wake [(]·[.][[:alnum:]_]+' Linger/App/WorldCode/Serve.lean) + 1))" ] \
   || fail "serve's executor writes its connection's room, or its shared state whole, other than through reroom, which wakes what waits for room"

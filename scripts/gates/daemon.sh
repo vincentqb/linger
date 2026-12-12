@@ -129,6 +129,14 @@ flat_has "$daemon_code" 'def Rt[.]admit [(]rt : Rt M[)] [(]c : Conn[)] : IO [(]R
   || fail "the daemon admits a transport outside Rt.admit"
 ! flat_has "$daemon_code" 'for c in [(]?(← )?(rt|latest[.]get)[)]?[.]conns do close c[.]fd' \
   || fail "the daemon closes a transport a copy of the runtime lists"
+# The signal pipe's handlers stay until the process exits and write to its write end whenever a
+# signal comes, as the system's stop may once the session has ended, so no daemon closes either
+# end: the number of an end it closed may be another descriptor's by then, an off-loop write's
+# (the delivery suite's signal-after).
+! flat_has "$daemon_code" 'if let some fd := [(]?(rt|[(]← latest[.]get[)])[.]signal(s|Write) then close fd' \
+  && ! code_grep '(^|[^[:alnum:]_])close [(]?(rt[.])?(signals|signalWrite|sigRead|sigWrite)([^[:alnum:]_]|$)' \
+    'Linger/Session/WorldCode/*.lean' \
+  || fail "the daemon closes its signal pipe, whose handlers write to the number whenever a signal comes"
 # A round reads at most `Notify.perRound` of the program's notifications, each one datagram of at
 # most `Notify.cap` bytes, and steps each as one `notified` event, which the daemon makes nowhere
 # else: a program that floods its socket holds up a round by that many reads at most. No headline
