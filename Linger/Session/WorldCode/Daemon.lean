@@ -1818,7 +1818,8 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
             | some req =>
               req.tell (.failed (Linger.Session.process.failureStatus failure) why.toUTF8.toList)
             | none =>
-              throw (IO.userError s!"linger: session '{name}' did not start: {why}")
+              -- the daemon's `main` writes it to the log after `linger: `, as it does every error
+              throw (IO.userError s!"session '{name}' did not start: {why}")
             return
           let .ok (pid, ptyFd) := spawned | return
           started.set true
