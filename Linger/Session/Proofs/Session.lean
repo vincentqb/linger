@@ -3580,6 +3580,30 @@ theorem unsaved_due (s : State) (ev : Event) (post : List Event) {t : Nat}
           simp [marked]; omega)).1]
   exact List.mem_singleton.mpr rfl
 
+/-- **A failed save falls due again within the interval.** A save that failed leaves the session
+unsaved: while no step since asked for a save, its save falls due no later than `ckptIntervalMs`
+after any time no earlier than the save clock before the failure, the session wakes no later than
+that, and a tick then asks for the save. -/
+theorem failed_due (s : State) (post : List Event) {t : Nat} (clocked : s.lastCkptMs ≤ t)
+    (unsaved : Effect.checkpoint ∉ (trace step s (.checkpointFailed :: post)).2) :
+    ∃ due,
+      due ≤ t + ckptIntervalMs ∧
+        (∃ wake, (trace step s (.checkpointFailed :: post)).1.nextTick = some wake ∧ wake ≤ due) ∧
+        ∀ now,
+          due ≤ now →
+            Effect.checkpoint ∈
+              (step (trace step s (.checkpointFailed :: post)).1 (.tick now)).2 := by
+  obtain ⟨kept, -⟩ := trace_unsaved_kept s (.checkpointFailed :: post) unsaved
+  simp only [trace, List.mem_append, not_or] at unsaved kept ⊢
+  have marked := (trace_unsaved_kept (step s .checkpointFailed).1 post unsaved.2).2 rfl
+  refine
+    ⟨(trace step (step s .checkpointFailed).1 post).1.lastCkptMs + ckptIntervalMs, by omega,
+      ⟨_, nextTick_save _ marked, Nat.le_refl _⟩, fun now due => ?_⟩
+  rw [(step_tick_checkpoint _ now
+        (by
+          simp [marked]; omega)).1]
+  exact List.mem_singleton.mpr rfl
+
 /-- **A boot no save holds falls due within the interval.** A boot counts as unsaved work: while
 no step since it asked for a save, the session's save falls due no later than `ckptIntervalMs`,
 its save clock reading 0, the session wakes no later than that, and a tick then asks for the

@@ -76,44 +76,49 @@ open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem clients_see_screen :
     ClientsSeeScreen.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-      Mediation.finish Replay.start Render.screenText :=
+      Mediation.finish Replay.start Render.screenText Render.history :=
   Session.clients_see_screen_holds Handoff.load fun _ _ _ loaded =>
     (Handoff.load_valid loaded).2.2.1
 
 theorem clients_see_screen_rejects_blank :
     ¬ClientsSeeScreen.of (Session.Machine.without Effect.replays Session.impl) Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText :=
-  Session.clients_see_screen_rejects_blank_holds Handoff.load
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := Session.clients_see_screen_rejects_blank_holds Handoff.load
 
 theorem clients_see_screen_rejects_drop :
     ¬ClientsSeeScreen.of (Session.Machine.without Effect.rendered Session.impl) Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText :=
-  Session.clients_see_screen_rejects_drop_holds Handoff.load
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := Session.clients_see_screen_rejects_drop_holds Handoff.load
 
 theorem clients_see_screen_rejects_told :
     ¬ClientsSeeScreen.of (Session.Machine.tellsAlways Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText :=
-  Session.clients_see_screen_rejects_told_holds Handoff.load
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := Session.clients_see_screen_rejects_told_holds Handoff.load
 
 theorem clients_see_screen_rejects_writes_first :
     ¬ClientsSeeScreen.of (Session.Machine.writesFirst Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText :=
-  Session.clients_see_screen_rejects_writes_first_holds Handoff.load
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := Session.clients_see_screen_rejects_writes_first_holds Handoff.load
 
 theorem clients_see_screen_rejects_broadcast :
     ¬ClientsSeeScreen.of (Session.Machine.broadcastsReplies Session.impl) Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText :=
-  Session.clients_see_screen_rejects_broadcast_holds Handoff.load
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := Session.clients_see_screen_rejects_broadcast_holds Handoff.load
 
 theorem clients_see_screen_rejects_notice :
     ¬ClientsSeeScreen.of (Session.Machine.noticesDrops Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText :=
-  Session.clients_see_screen_rejects_notice_holds Handoff.load
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := Session.clients_see_screen_rejects_notice_holds Handoff.load
 
 theorem clients_see_screen_rejects_bare :
     ¬ClientsSeeScreen.of (Session.Machine.screenBare Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText :=
-  Session.clients_see_screen_rejects_bare_holds Handoff.load
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := Session.clients_see_screen_rejects_bare_holds Handoff.load
+
+theorem clients_see_screen_rejects_bare_history :
+    ¬ClientsSeeScreen.of (Session.Machine.historyBare Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := Session.clients_see_screen_rejects_bare_history_holds Handoff.load
 
 theorem screen_is_output : ScreenIsOutput.of Session.impl Vt.Vt.feed Vt.Vt.resize Mediation.feed :=
   Session.screen_is_output_holds Handoff.load

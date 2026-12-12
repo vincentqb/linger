@@ -1031,8 +1031,30 @@ theorem writers_only_rejects_noted_close :
   intro h
   have shown :=
     congrArg (Option.map Vt.Vt.cursorPos)
-      (h (.boot (Vt.Vt.init 20 1) [] []) [.connected 1] (.connected 2) 1 .info).2.2
+      (h (.boot (Vt.Vt.init 20 1) [] []) [.connected 1] (.connected 2) 1 .info).2.2.1
   revert shown
+  decide +kernel
+
+theorem writers_only_rejects_deaf_detach :
+    ¬WritersOnly.of (Session.Machine.detachDeaf Session.impl) Vt.Vt.colCount Vt.Vt.rowCount := by
+  -- a fresh session's first connection, a writer, asks to disconnect every client: the wrong
+  -- step answers nothing
+  intro h
+  have answered :=
+    ((h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] (.connected 2) 1 .info).2.2.2 _ rfl
+        { id := 1 } rfl rfl).1
+  revert answered
+  decide +kernel
+
+theorem writers_only_rejects_deaf_upgrade :
+    ¬WritersOnly.of (Session.Machine.upgradeDeaf Session.impl) Vt.Vt.colCount Vt.Vt.rowCount := by
+  -- a fresh session's first connection, a writer not attached, asks its daemon to replace its
+  -- image: the wrong step asks for no upgrade
+  intro h
+  have asked :=
+    ((h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] (.connected 2) 1 .info).2.2.2 _ rfl
+        { id := 1 } rfl rfl).2 rfl []
+  revert asked
   decide +kernel
 
 theorem input_unrecorded : InputUnrecorded.of Session.impl :=

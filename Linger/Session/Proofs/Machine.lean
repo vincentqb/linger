@@ -150,7 +150,7 @@ theorem ending (h : EndingProtocol boot load step peers terminal) {o : Origin V}
     (ends : (ev.ends true).isSome = true) :
     (step s ev).2 = Ending.effects ev (peers s) ((step s ev).2.filter Effect.isOutput) ∧
       terminal (step s ev).1 = terminal s := by
-  obtain ⟨effects, kept⟩ := (h o pre ev).1 ends
+  obtain ⟨effects, kept⟩ := (h.1 o pre ev).1 ends
   rw [reached] at effects
   rw [reach_snoc, reached] at kept
   exact ⟨Option.some.inj effects, Option.some.inj kept⟩
@@ -160,7 +160,7 @@ record, final screen or exit. -/
 theorem unending (h : EndingProtocol boot load step peers terminal) {o : Origin V}
     {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) (ev : Event)
     (quiet : (ev.ends true).isNone = true) : (step s ev).2.all (!·.final) = true := by
-  have untouched := ((h o pre ev).2 quiet).1
+  have untouched := ((h.1 o pre ev).2 quiet).1
   rwa [reached] at untouched
 
 /-- At the state a boot's trace reaches before any ending, an event that does not end the session
@@ -169,7 +169,7 @@ theorem untold (h : EndingProtocol boot load step peers terminal) (vt : V)
     (fields metadata : List (String × String)) {pre : List Event}
     (before : ∀ e ∈ pre, (e.ends true).isNone) (ev : Event) (quiet : (ev.ends true).isNone = true) :
     (step (trace step (boot vt fields metadata) pre).1 ev).2.all (!·.tells) = true :=
-  ((h (.boot vt fields metadata) pre ev).2 quiet).2 before
+  ((h.1 (.boot vt fields metadata) pre ev).2 quiet).2 before
 
 /-- At a state the machine reaches, an event that does not end the session asks for none of an
 ending's effects, through any audience: no end record, no final screen and no exit. -/
@@ -343,7 +343,7 @@ theorem told_iff_recorded (h : EndingProtocol boot load step peers terminal) (vt
     have silent :=
       List.all_eq_true.mp
         (by
-          have := ((h (.boot vt fields metadata) evs ev).2 none').2 quiet
+          have := ((h.1 (.boot vt fields metadata) evs ev).2 none').2 quiet
           rwa [reached] at this)
     have gone : ev.ends true = none := by
       rw [← Option.not_isSome_iff_eq_none, ending?]
@@ -1203,7 +1203,7 @@ theorem at_state (h : WritersOnly boot load step client? roster terminal size) {
       ((Rights.inert (client? s id) || Unknown.is m) = true →
         terminal (step s (.msg id m)).1 = terminal s) ∧
       terminal (step s (.malformed id)).1 = terminal s := by
-  obtain ⟨all, kept, dropped⟩ := h o pre ev id m
+  obtain ⟨all, kept, dropped, -⟩ := h o pre ev id m
   simp only [reached, Option.all_some, Bool.and_eq_true] at all
   obtain ⟨⟨⟨⟨only, refused⟩, rights⟩, owed⟩, sized⟩ := all
   simp only [reach_snoc, reached, Option.map_some] at kept dropped
@@ -1669,7 +1669,7 @@ variable {V S W Plan : Type} {boot : V → List (String × String) → List (Str
   {scanner : S → Terminal.Mediation.Scan} {cols rows : V → Nat} {resize : V → Nat → Nat → V}
   {mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V}
   {finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan} {start : V → Plan}
-  {screenText : V → List UInt8}
+  {screenText historyText : V → List UInt8}
 
 /-- **An attach repaints, as `clients_see_screen` gives**: at every state the machine reaches, an
 attach from a connection not yet attached streams it the repaint of the screen as the attach leaves
@@ -1678,7 +1678,7 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
     (screened : ScreenIsOutput boot load step screen scanner vfeed resize mediate)
     (h :
       ClientsSeeScreen boot load step client? roster screen scanner cols rows resize mediate finish
-        start screenText)
+        start screenText historyText)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     {id : Nat} {c : Peer} {mode : Mode} {w h' : UInt32} (hc : client? s id = some c)
     (fresh : c.attached = false) :
@@ -1760,7 +1760,7 @@ theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Termina
     (hears : HearsExactly boot load step client? roster screen scanner modes mediate)
     (h :
       ClientsSeeScreen boot load step client? roster screen scanner cols rows resize mediate finish
-        start screenText)
+        start screenText historyText)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (chunk : List UInt8) :
     screen (step s (.ptyOut chunk)).1 = vfeed (screen s) chunk ∧

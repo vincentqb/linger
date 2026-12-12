@@ -1350,28 +1350,44 @@ handoff of an unended state loses nothing of the trace that reached it. -/
 @[expose]
 def Trace.unended (pre : List Event) : Bool := pre.all fun ev => (ev.ends true).isNone
 
+/-- **What a writer's `detachAll` asks**, from the connection `id`, at a state whose connections
+are `roster`: the close of every attached connection, in roster order, its own among them when it
+is attached, and then `done` to it. -/
+@[expose]
+def DetachAll.effects {Plan : Type} (roster : List Peer) (id : Nat) : List (Effect Plan) :=
+  (roster.filter (·.attached)).map (fun p => Effect.close p.id) ++ [.send id .done]
+
 /-- **The ending protocol** (`ending_protocol`), of a machine, how it boots, how it loads a
 handoff and its transition, observed through its connections `peers` and its terminal `terminal`:
 at every state the machine reaches, an event that ends the session asks for exactly what
 `Ending.effects` lists, given the output it flushes, and leaves the terminal as it was; any other
 event asks for no end record, final screen or exit, and, before any ending, tells no connection how
-the session ended. -/
+the session ended; and, before any ending, a `wait` from a connection the protocol shows leaves
+that connection waiting, so that the ending, which tells each connection attached or waiting, tells
+it. -/
 @[expose, reducible]
 def EndingProtocol {V S W T Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
     (peers : S → List Peer) (terminal : S → T) : Prop :=
-  ∀ (o : Origin V) (pre : List Event) (ev : Event),
-    ((ev.ends true).isSome = true →
-        (reach boot load step o pre).map (fun s => (step s ev).2) =
-            (reach boot load step o pre).map
-              (fun s => Ending.effects ev (peers s) ((step s ev).2.filter Effect.isOutput)) ∧
-          (reach boot load step o (pre ++ [ev])).map terminal =
-            (reach boot load step o pre).map terminal) ∧
-      ((ev.ends true).isNone = true →
-        (reach boot load step o pre).all (fun s => (step s ev).2.all (!·.final)) = true ∧
-          ((∀ e ∈ pre, (e.ends true).isNone) →
-            (reach boot load step o pre).all (fun s => (step s ev).2.all (!·.tells)) = true))
+  (∀ (o : Origin V) (pre : List Event) (ev : Event),
+      ((ev.ends true).isSome = true →
+          (reach boot load step o pre).map (fun s => (step s ev).2) =
+              (reach boot load step o pre).map
+                (fun s => Ending.effects ev (peers s) ((step s ev).2.filter Effect.isOutput)) ∧
+            (reach boot load step o (pre ++ [ev])).map terminal =
+              (reach boot load step o pre).map terminal) ∧
+        ((ev.ends true).isNone = true →
+          (reach boot load step o pre).all (fun s => (step s ev).2.all (!·.final)) = true ∧
+            ((∀ e ∈ pre, (e.ends true).isNone) →
+              (reach boot load step o pre).all (fun s => (step s ev).2.all (!·.tells)) = true))) ∧
+    ∀ (o : Origin V) (pre : List Event) (id : Nat),
+      (∀ e ∈ pre, (e.ends true).isNone) →
+        (reach boot load step o pre).all
+            (fun s =>
+              !(peers s).any (·.id == id) ||
+                (peers (step s (.msg id .wait)).1).any fun p => p.id == id && p.waiting) =
+          true
 
 /-- **What a connection may do** (`writers_only`), of a machine, how it boots, how it loads a
 handoff and its transition, observed through the record an identifier finds (`client?`), its
@@ -1383,7 +1399,9 @@ its refusal; every event leaves a connection the rights `Rights.after` gives it,
 exactly the sizes the size rule owes it (`Size.owed`), read from the messages and never from the
 effects; a message leaves the terminal the size the rule gives it (`Size.after`); a message of
 either kind leaves the terminal as it was; and so do bytes a framer cannot read, whoever sent
-them. -/
+them; and a writer's `detachAll` asks exactly the close of every attached connection and then
+`done` (`DetachAll.effects`), and its `upgrade`, from a connection not attached, asks exactly the
+upgrade it names. -/
 @[expose, reducible]
 def WritersOnly {V S W T Plan : Type} [DecidableEq Plan]
     (boot : V → List (String × String) → List (String × String) → S)
@@ -1411,7 +1429,15 @@ def WritersOnly {V S W T Plan : Type} [DecidableEq Plan]
             bif Rights.inert (client? s id) || Unknown.is m then terminal s
             else terminal (step s (.msg id m)).1) ∧
       (reach boot load step o (pre ++ [.malformed id])).map terminal =
-        (reach boot load step o pre).map terminal
+        (reach boot load step o pre).map terminal ∧
+      ∀ s,
+        reach boot load step o pre = some s →
+          ∀ c,
+            client? s id = some c →
+              c.mode = .writable →
+              (step s (.msg id .detachAll)).2 = DetachAll.effects (roster s) id ∧
+                (c.attached = false →
+                  ∀ exe, (step s (.msg id (.upgrade exe))).2 = [.upgrade id exe])
 
 /-- **Typed input is never recorded** (`input_unrecorded`), of a machine, how it boots, how it
 loads a handoff and its transition: from every origin, two traces that differ only in the input
@@ -1730,8 +1756,8 @@ def Output.Sent {Plan : Type} (roster : List Peer) (bytes : List UInt8)
 handoff and its transition, whose records `client?` finds and whose connections are `roster`,
 whose screen and scanner `screen` and `scanner` observe, with a terminal of `cols` columns and
 `rows` rows that `resize` resizes, the mediation `mediate`, which `finish` ends, the repaint
-`start` of a screen and the text `screenText` a capture of a screen shows: at every state the
-machine reaches, each event
+`start` of a screen, the text `screenText` a capture of a screen shows and the text `historyText` a
+capture of its history shows: at every state the machine reaches, each event
 asks the pty's resizes and the repaints `Repaint.owed` gives, in order, so that an attach is
 answered by a repaint of the screen as its size leaves it, to its connection alone; an attach of
 a connection not yet attached (`Repaint.first`) asks nothing before its repaint but the pty's
@@ -1740,9 +1766,9 @@ but writes to the program's terminal and output frames; at every event but a con
 or bytes its framer cannot read, the output frames are the bytes the event releases
 (`Output.released`), the same frames to each attached connection, in roster order, in frames that
 fit (`Output.Sent`); the output frames of a message, and of bytes a framer cannot read, go to its
-connection alone; and a capture of the screen, from a connection the state holds a record of,
-carries the screen's text, its output frames' payloads (`Effect.outputPayload`) joined in
-order. -/
+connection alone; a capture of the screen, from a connection the state holds a record of,
+carries the screen's text, its output frames' payloads (`Effect.outputPayload`) joined in order;
+and a capture of the history, from such a connection, carries the history's text likewise. -/
 @[expose, reducible]
 def ClientsSeeScreen {V S W Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
@@ -1751,7 +1777,7 @@ def ClientsSeeScreen {V S W Plan : Type}
     (scanner : S → Terminal.Mediation.Scan) (cols rows : V → Nat) (resize : V → Nat → Nat → V)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
     (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan)
-    (screenText : V → List UInt8) : Prop :=
+    (screenText historyText : V → List UInt8) : Prop :=
   ∀ (o : Origin V) (pre : List Event) (s : S),
     reach boot load step o pre = some s →
       ∀ (ev : Event) (id : Nat) (m : Wire.Msg) (chunk : List UInt8),
@@ -1767,7 +1793,10 @@ def ClientsSeeScreen {V S W Plan : Type}
           ((step s (.malformed id)).2.filter Effect.isOutput).all (Effect.only id) = true ∧
           ((client? s id).isSome = true →
             ((step s (.msg id .screen)).2.filterMap Effect.outputPayload).flatten =
-              screenText (screen s))
+              screenText (screen s)) ∧
+          ((client? s id).isSome = true →
+            ((step s (.msg id .history)).2.filterMap Effect.outputPayload).flatten =
+              historyText (screen s))
 
 /-- **The session's bounds**, at every state a daemon runs, given how it boots, how it loads a
 handoff and its transition, read through its connections as the protocol shows them, its fields and
@@ -3149,9 +3178,9 @@ def ClientsSeeScreen.of {V Plan : Type} (M : Machine V Plan) (cols rows : V → 
     (resize : V → Nat → Nat → V)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
     (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan)
-    (screenText : V → List UInt8) : Prop :=
+    (screenText historyText : V → List UInt8) : Prop :=
   ClientsSeeScreen M.boot M.load M.step M.client? M.peers M.screen M.scan cols rows resize mediate
-    finish start screenText
+    finish start screenText historyText
 
 /-- **Every format linger writes reads back to what it wrote, and names its version**
 (`FormatsRoundTrip`), of a session machine `M`: its record, which its `info` answer lists, how it

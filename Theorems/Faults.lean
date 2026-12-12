@@ -131,6 +131,29 @@ theorem unsaved_due (vt : Vt.Vt) (fields metaKv : List (String × String)) (pre 
   exact
     Session.unsaved_due _ ev post (Session.boot_lastCkptMs_le vt fields metaKv pre) changed unsaved
 
+theorem failed_due (vt : Vt.Vt) (fields metaKv : List (String × String)) (pre post : List Event) :
+    Effect.checkpoint ∉
+        (Session.trace Session.step (Session.trace Session.step (State.boot vt fields metaKv) pre).1
+            (.checkpointFailed :: post)).2 →
+      ∃ due,
+        due ≤ Session.clock pre + ckptIntervalMs ∧
+          (∃ wake,
+            (Session.trace Session.step
+                    (Session.trace Session.step (State.boot vt fields metaKv) pre).1
+                    (.checkpointFailed :: post)).1.nextTick =
+                some wake ∧
+              wake ≤ due) ∧
+          ∀ now,
+            due ≤ now →
+              Effect.checkpoint ∈
+                (Session.step
+                    (Session.trace Session.step
+                        (Session.trace Session.step (State.boot vt fields metaKv) pre).1
+                        (.checkpointFailed :: post)).1
+                    (.tick now)).2 := by
+  intro unsaved
+  exact Session.failed_due _ post (Session.boot_lastCkptMs_le vt fields metaKv pre) unsaved
+
 theorem boot_due (vt : Vt.Vt) (fields metaKv : List (String × String)) (post : List Event) :
     Effect.checkpoint ∉ (Session.trace Session.step (State.boot vt fields metaKv) post).2 →
       ∃ due,
@@ -158,7 +181,7 @@ private theorem crash_costs_last_save_parts
       Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList State.nextTick
       afterCrash := by
   rw [App.CrashCostsLastSave, App.client_recover]
-  exact ⟨crash_resumes afterCrash durable, boot_due, unsaved_due⟩
+  exact ⟨crash_resumes afterCrash durable, boot_due, unsaved_due, failed_due⟩
 
 theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :
@@ -213,7 +236,7 @@ private theorem crash_costs_last_save_rejects_unsaved_parts :
   intro h
   -- a daemon that saves no checkpoint, so a printed screen is never saved
   obtain ⟨due, -, -, saved⟩ :=
-    (h _ keeps_new).2.2 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) (.inl printed_moves)
+    (h _ keeps_new).2.2.1 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) (.inl printed_moves)
       (by simp [Session.trace, Session.without, Effect.saves])
   have kept := saved due (Nat.le_refl _)
   simp [Session.without, Effect.saves] at kept
@@ -235,7 +258,7 @@ private theorem crash_costs_last_save_rejects_never_parts :
     rw [Session.step_ptyOut_effects]
     simp [Session.broadcast, Session.State.boot]
   obtain ⟨_, -, ⟨_, asleep, -⟩, -⟩ :=
-    (h _ keeps_new).2.2 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) (.inl printed_moves)
+    (h _ keeps_new).2.2.1 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) (.inl printed_moves)
       (by simpa [Session.trace] using quiet)
   cases asleep
 
@@ -254,5 +277,26 @@ theorem crash_costs_last_save_rejects_clean_boot :
   obtain ⟨_, -, ⟨_, asleep, -⟩, -⟩ :=
     (h _ keeps_new).2.1 (Vt.Vt.init 1 1) [] [] [] (by simp [Session.trace])
   cases asleep
+
+private theorem crash_costs_last_save_rejects_unretried_parts :
+    ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
+        Disk.Durable afterCrash →
+          App.CrashCostsLastSave App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable (Session.failDeaf Session.step) State.boot
+            State.terminal State.fieldList State.nextTick afterCrash := by
+  intro h
+  -- the save a fresh session's tick a minute in asks fails: the wrong daemon takes no note, and
+  -- its session, clean since that save, never asks to be woken for the save it lost
+  obtain ⟨_, -, ⟨_, asleep, -⟩, -⟩ :=
+    (h _ keeps_new).2.2.2 (Vt.Vt.init 1 1) [] [] [.tick ckptIntervalMs] []
+      (by simp [Session.trace, Session.failDeaf])
+  cases asleep
+
+theorem crash_costs_last_save_rejects_unretried :
+    ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
+        Disk.Durable afterCrash →
+          App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.failDeaf Session.impl) afterCrash :=
+  crash_costs_last_save_rejects_unretried_parts
 
 end Linger

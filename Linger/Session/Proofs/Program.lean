@@ -1676,26 +1676,43 @@ theorem step_screen_text (s : State) (id : Nat) (found : (State.client? s id).is
   rw [done]
   simp [Function.comp_def, Effect.outputPayload, chunksOf_flatten, State.terminal]
 
+/-- **A capture of the history carries the history's text**: from a connection the session holds
+a record of, its output frames' payloads, joined in order, are the history's text, the scrollback
+and then the screen. -/
+theorem step_history_text (s : State) (id : Nat) (found : (State.client? s id).isSome = true) :
+    ((step s (.msg id .history)).2.filterMap Effect.outputPayload).flatten =
+      Render.history (State.terminal s) := by
+  obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp found
+  have answer :
+    onMsg s c .history = (s, outputMsgs c.id (Render.history s.vt) ++ [.send c.id .done]) := rfl
+  rw [step_msg_some hc .history, answer]
+  unfold outputMsgs
+  rw [List.filterMap_append, List.filterMap_map]
+  have done : List.filterMap Effect.outputPayload [Effect.send (Plan := Plan) c.id Msg.done] = [] :=
+    rfl
+  rw [done]
+  simp [Function.comp_def, Effect.outputPayload, chunksOf_flatten, State.terminal]
+
 /-- **Clients see the screen** (`ClientsSeeScreen`), booted or loaded from a handoff that holds its
 connections as a boot's trace holds them (`Held`), as `Handoff.load` asks. -/
 theorem clients_see_screen_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Held s) :
     ClientsSeeScreen State.boot load step State.client? State.peers State.terminal State.scanner
       Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
-      Render.screenText := by
+      Render.screenText Render.history := by
   intro o pre s reached ev id m chunk
   have held := reach_held loaded reached
   exact
     ⟨step_repaints s held ev, step_first_leads s held id m, ptyOut_writes_frames s chunk,
       step_sent s ev, (step_msg_outputs_own s id m).1, (step_msg_outputs_own s id m).2,
-      step_screen_text s id⟩
+      step_screen_text s id, step_history_text s id⟩
 
 /-- A transition that drops its repaints (`without Effect.replays`) answers a fresh session's
 first attach with none. -/
 theorem clients_see_screen_rejects_blank_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (without Effect.replays step) State.client? State.peers
         State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start Render.screenText := by
+        Mediation.finish Replay.start Render.screenText Render.history := by
   intro h
   obtain ⟨joined, -⟩ := connected_client_witness
   have reached :
@@ -1728,7 +1745,7 @@ frame. -/
 theorem clients_see_screen_rejects_told_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (tellsAlways step) State.client? State.peers State.terminal
         State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
-        Replay.start Render.screenText := by
+        Replay.start Render.screenText Render.history := by
   intro h
   have only :=
     (h (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl (.tick 0) 0 .info
@@ -1740,7 +1757,7 @@ connection nothing of a chunk of output that releases a byte. -/
 theorem clients_see_screen_rejects_drop_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (without Effect.rendered step) State.client? State.peers
         State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start Render.screenText := by
+        Mediation.finish Replay.start Render.screenText Render.history := by
   intro h
   obtain ⟨⟨c, joined, attached⟩, plain⟩ := attached_output_witness
   have reached :
@@ -1770,7 +1787,7 @@ theorem clients_see_screen_rejects_writes_first_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (writesFirst step) State.client? State.peers State.terminal
         State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
-        Replay.start Render.screenText := by
+        Replay.start Render.screenText Render.history := by
   intro h
   have reached :
     reach State.boot load (writesFirst step) (.boot (Vt.Vt.init 1 1) [] [])
@@ -1790,7 +1807,7 @@ theorem clients_see_screen_rejects_broadcast_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (broadcastsReplies State.peers step) State.client? State.peers
         State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start Render.screenText := by
+        Mediation.finish Replay.start Render.screenText Render.history := by
   intro h
   have reached :
     reach State.boot load (broadcastsReplies State.peers step) (.boot (Vt.Vt.init 1 1) [] [])
@@ -1811,7 +1828,7 @@ theorem clients_see_screen_rejects_notice_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (noticesDrops State.peers step) State.client? State.peers
         State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start Render.screenText := by
+        Mediation.finish Replay.start Render.screenText Render.history := by
   intro h
   have reached :
     reach State.boot load (noticesDrops State.peers step) (.boot (Vt.Vt.init 1 1) [] [])
@@ -1831,7 +1848,7 @@ row. -/
 theorem clients_see_screen_rejects_bare_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (screenBare step) State.client? State.peers State.terminal
         State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
-        Replay.start Render.screenText := by
+        Replay.start Render.screenText Render.history := by
   intro h
   have reached :
     reach State.boot load (screenBare step) (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] =
@@ -1841,7 +1858,7 @@ theorem clients_see_screen_rejects_bare_holds {W : Type} (load : List UInt8 → 
         cases ev with
         | msg _ m => cases m <;> rfl
         | _ => rfl]
-  have shown := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2 rfl
+  have shown := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2.1 rfl
   have bare :
     ((screenBare step (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
               (.msg 1 .screen)).2.filterMap
@@ -1854,6 +1871,40 @@ theorem clients_see_screen_rejects_bare_holds {W : Type} (load : List UInt8 → 
     rfl
   rw [bare, screen] at shown
   have lines := Render.screenText_lines (Vt.Vt.init 1 1)
+  rw [← shown, List.count_nil] at lines
+  revert lines
+  decide +kernel
+
+/-- A transition that answers a capture of the history with nothing (`historyBare`) sends a fresh
+session's first connection none of the history's text, which has a line for the screen's one
+row. -/
+theorem clients_see_screen_rejects_bare_history_holds {W : Type}
+    (load : List UInt8 → Option (State × W)) :
+    ¬ClientsSeeScreen State.boot load (historyBare step) State.client? State.peers State.terminal
+        State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
+        Replay.start Render.screenText Render.history := by
+  intro h
+  have reached :
+    reach State.boot load (historyBare step) (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] =
+      some (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 := by
+    rw [reach_boot,
+      trace_states step (historyBare step) fun _ ev => by
+        cases ev with
+        | msg _ m => cases m <;> rfl
+        | _ => rfl]
+  have shown := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2.2 rfl
+  have bare :
+    ((historyBare step (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
+              (.msg 1 .history)).2.filterMap
+          Effect.outputPayload).flatten =
+      [] :=
+    rfl
+  have screen :
+    State.terminal (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 =
+      Vt.Vt.init 1 1 :=
+    rfl
+  rw [bare, screen] at shown
+  have lines := Render.history_lines (Vt.Vt.init 1 1)
   rw [← shown, List.count_nil] at lines
   revert lines
   decide +kernel

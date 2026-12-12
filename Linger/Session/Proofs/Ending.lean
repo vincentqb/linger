@@ -1006,30 +1006,71 @@ theorem attached_peer_witness :
           [.connected 1, .msg 1 (.attach .writable 80 24)]).1.peers :=
   client?_mem attached_client_witness
 
+/-- **A wait marks its connection waiting**: before the session ends, a `wait` from a connection
+the protocol shows leaves that connection's record waiting, so that the ending tells it. -/
+theorem step_wait_waiting (s : State) (unended : s.ended = none) (id : Nat) :
+    (!s.peers.any (·.id == id) ||
+        (step s (.msg id .wait)).1.peers.any fun p => p.id == id && p.waiting) =
+      true := by
+  cases hc : s.client? id with
+  | none =>
+    have absent : s.peers.any (·.id == id) = false := by
+      have shown := client?_isSome s id
+      rw [hc] at shown
+      exact shown.symm
+    simp [absent]
+  | some c =>
+    have own := client?_id hc
+    have answer : step s (.msg id .wait) = (s.setClient { c with waiting := true }, []) := by
+      rw [step_msg_some hc .wait]
+      simp [onMsg, unended]
+    have found :
+        (s.setClient { c with waiting := true }).client? id = some { c with waiting := true } := by
+      have set := client?_setClient (s := s) (c := { c with waiting := true }) (c0 := c)
+        (by simpa [own] using hc)
+      simpa [own] using set
+    rw [answer]
+    simp only [State.peers, Bool.or_eq_true]
+    exact .inr (List.any_eq_true.mpr ⟨_, client?_mem found, by simp [own]⟩)
+
 /-- **The session's machine keeps the ending protocol** (`EndingProtocol`), whatever a handoff
 loads, so long as it loads no ended session, as `Handoff.load` does not (`load_unended`): at every
 state it reaches, an event that ends the session asks for exactly what `Ending.effects` lists and
 leaves the terminal as it was; any other event asks for no end record, final screen or exit, and
-before any ending tells nobody how the session ended. -/
+before any ending tells nobody how the session ended; and before any ending a `wait` leaves its
+connection waiting. -/
 theorem ending_protocol_holds {W : Type} (load : List UInt8 → Option (State × W))
     (unended : ∀ l s w, load l = some (s, w) → s.ended = none) :
     EndingProtocol State.boot load step State.peers State.terminal := by
-  intro o pre ev
-  refine ⟨fun ends => ⟨?_, ?_⟩, fun quiet => ⟨?_, fun before => ?_⟩⟩
-  · cases reach State.boot load step o pre with
-    | none => rfl
-    | some s => exact congrArg some (step_ending_effects s ev ends)
-  · rw [reach_snoc, Option.map_map]
-    cases reach State.boot load step o pre with
-    | none => rfl
-    | some s => exact congrArg some (step_ending_terminal s ev ends)
-  · cases reach State.boot load step o pre with
-    | none => rfl
-    | some s => exact step_unending_final s ev quiet
+  refine ⟨fun o pre ev => ?_, fun o pre id before => ?_⟩
+  · refine ⟨fun ends => ⟨?_, ?_⟩, fun quiet => ⟨?_, fun before => ?_⟩⟩
+    · cases reach State.boot load step o pre with
+      | none => rfl
+      | some s => exact congrArg some (step_ending_effects s ev ends)
+    · rw [reach_snoc, Option.map_map]
+      cases reach State.boot load step o pre with
+      | none => rfl
+      | some s => exact congrArg some (step_ending_terminal s ev ends)
+    · cases reach State.boot load step o pre with
+      | none => rfl
+      | some s => exact step_unending_final s ev quiet
+    · cases o with
+      | boot vt fields metadata =>
+        rw [reach_boot]
+        exact step_unending_untold _ (trace_unended vt fields metadata pre before) ev quiet
+      | handed bytes =>
+        unfold reach
+        cases loaded : load bytes with
+        | none => simp [Origin.start, loaded]
+        | some r =>
+          simp only [Origin.start, loaded, Option.map_some, Option.all_some]
+          exact
+            step_unending_untold _
+              (trace_unended_from r.1 (unended bytes r.1 r.2 loaded) pre before) ev quiet
   · cases o with
     | boot vt fields metadata =>
       rw [reach_boot]
-      exact step_unending_untold _ (trace_unended vt fields metadata pre before) ev quiet
+      exact step_wait_waiting _ (trace_unended vt fields metadata pre before) id
     | handed bytes =>
       unfold reach
       cases loaded : load bytes with
@@ -1037,8 +1078,7 @@ theorem ending_protocol_holds {W : Type} (load : List UInt8 → Option (State ×
       | some r =>
         simp only [Origin.start, loaded, Option.map_some, Option.all_some]
         exact
-          step_unending_untold _ (trace_unended_from r.1 (unended bytes r.1 r.2 loaded) pre before)
-            ev quiet
+          step_wait_waiting _ (trace_unended_from r.1 (unended bytes r.1 r.2 loaded) pre before) id
 
 /-! ## Only an ending or a writer's kill stops the program
 

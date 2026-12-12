@@ -78,52 +78,63 @@ namespace Linger
 
 theorem clients_see_screen :
     ClientsSeeScreen.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-      Mediation.finish Replay.start Render.screenText := by
+      Mediation.finish Replay.start Render.screenText Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_blank :
     ¬ClientsSeeScreen.of (Session.Machine.without Effect.replays Session.impl) Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
-        Render.screenText := by
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_drop :
     ¬ClientsSeeScreen.of (Session.Machine.without Effect.rendered Session.impl) Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
-        Render.screenText := by
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_told :
     ¬ClientsSeeScreen.of (Session.Machine.tellsAlways Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText := by
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_writes_first :
     ¬ClientsSeeScreen.of (Session.Machine.writesFirst Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText := by
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_broadcast :
     ¬ClientsSeeScreen.of (Session.Machine.broadcastsReplies Session.impl) Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
-        Render.screenText := by
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_notice :
     ¬ClientsSeeScreen.of (Session.Machine.noticesDrops Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText := by
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_bare :
     ¬ClientsSeeScreen.of (Session.Machine.screenBare Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText := by
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := by
+  sorry
+
+@[kills clients_see_screen]
+theorem clients_see_screen_rejects_bare_history :
+    ¬ClientsSeeScreen.of (Session.Machine.historyBare Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := by
   sorry
 
 theorem screen_is_output :
@@ -759,6 +770,16 @@ theorem writers_only_rejects_noted_unknown :
 @[kills writers_only]
 theorem writers_only_rejects_noted_close :
     ¬WritersOnly.of (Session.Machine.notesClose Session.impl) Vt.Vt.colCount Vt.Vt.rowCount := by
+  sorry
+
+@[kills writers_only]
+theorem writers_only_rejects_deaf_detach :
+    ¬WritersOnly.of (Session.Machine.detachDeaf Session.impl) Vt.Vt.colCount Vt.Vt.rowCount := by
+  sorry
+
+@[kills writers_only]
+theorem writers_only_rejects_deaf_upgrade :
+    ¬WritersOnly.of (Session.Machine.upgradeDeaf Session.impl) Vt.Vt.colCount Vt.Vt.rowCount := by
   sorry
 
 theorem input_unrecorded : InputUnrecorded.of Session.impl := by sorry
@@ -3092,6 +3113,10 @@ theorem ending_protocol_rejects_unvalidated :
 theorem ending_protocol_rejects_noted :
     ¬EndingProtocol.of (Session.Machine.notesEnd Session.impl) := by sorry
 
+@[kills ending_protocol]
+theorem ending_protocol_rejects_deaf_wait :
+    ¬EndingProtocol.of (Session.Machine.waitDeaf Session.impl) := by sorry
+
 theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
     (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone) (member reaches : Nat → Nat → Bool)
     (group : Os.Signal.Group member reaches) :
@@ -3899,6 +3924,14 @@ theorem crash_costs_last_save_rejects_clean_boot :
         Disk.Durable afterCrash →
           App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.cleanBoot Session.impl) afterCrash := by
+  sorry
+
+@[kills crash_costs_last_save]
+theorem crash_costs_last_save_rejects_unretried :
+    ¬∀ (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray),
+        Disk.Durable afterCrash →
+          App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.failDeaf Session.impl) afterCrash := by
   sorry
 
 theorem status_declared : App.StatusDeclared Display.status Display.listing := by sorry

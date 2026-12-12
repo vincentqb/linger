@@ -1211,14 +1211,15 @@ at every state it reaches, a message from a connection that cannot write, and by
 framer cannot read, ask only effects addressed to it and saves, a message this version does not
 know asks exactly its refusal, and both messages leave the screen as it was; every event leaves a
 connection the rights its messages give it, and asks the pty exactly the sizes the size rule owes
-it; a message leaves the terminal the size the rule gives it; and bytes a framer cannot read leave
-the screen as it was. -/
+it; a message leaves the terminal the size the rule gives it; bytes a framer cannot read leave the
+screen as it was; and a writer's `detachAll` closes every attached connection and answers `done`,
+and its `upgrade`, from a connection not attached, asks that upgrade alone. -/
 theorem writers_only_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Held s) :
     WritersOnly State.boot load step State.client? State.peers State.terminal
       (fun s => (s.terminal.colCount, s.terminal.rowCount)) := by
   intro o pre ev id m
-  refine ⟨?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_⟩
   · cases reached : reach State.boot load step o pre with
     | none => rfl
     | some s =>
@@ -1264,6 +1265,14 @@ theorem writers_only_holds {W : Type} (load : List UInt8 → Option (State × W)
       | some c =>
         rw [step_malformed s id c hc]
         exact congrArg some (closeClient_vt s id)
+  · intro s _ c hc writer
+    have own := client?_id hc
+    subst own
+    refine ⟨?_, fun unattached exe => ?_⟩
+    · rw [step_msg_some hc .detachAll]
+      simp [onMsg, writer, DetachAll.effects, State.peers]
+    · rw [step_msg_some hc (.upgrade exe)]
+      simp [onMsg, writer, unattached]
 
 /-- **The session never records typed input** (`InputUnrecorded`), booted or loaded from a
 handoff: from every origin, two traces that differ only in the input their messages carry reach

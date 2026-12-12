@@ -3092,7 +3092,10 @@ from a due time on, at most `ckptIntervalMs` after the time no event tells, 0 (`
 and asks to be woken by then, so that one whose program never writes is saved too; and a booted
 session's change to its terminal or its record that no save after it holds is saved by every tick
 from a due time on, at most `ckptIntervalMs` after the time the events before the change tell,
-and the session asks to be woken by then. -/
+and the session asks to be woken by then; and a booted session's save that failed, which no save
+after it holds, is retried by every tick from a due time on, at most `ckptIntervalMs` after the time
+the events before the failure tell, and the session asks to be woken by then, so that a session
+whose save failed is saved again within the interval though nothing in it changes again. -/
 @[expose, reducible]
 def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
     (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
@@ -3120,7 +3123,7 @@ def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Che
               due ≤ now →
                 Session.Effect.checkpoint ∈
                   (step (Session.trace step (boot vt fields metaKv) post).1 (.tick now)).2) ∧
-    ∀ (vt : V) (fields metaKv : List (String × String)) (pre post : List Session.Event)
+    (∀ (vt : V) (fields metaKv : List (String × String)) (pre post : List Session.Event)
       (ev : Session.Event),
       terminal (step (Session.trace step (boot vt fields metaKv) pre).1 ev).1 ≠
             terminal (Session.trace step (boot vt fields metaKv) pre).1 ∨
@@ -3142,6 +3145,25 @@ def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Che
                   (step
                       (Session.trace step (Session.trace step (boot vt fields metaKv) pre).1
                           (ev :: post)).1
+                      (.tick now)).2) ∧
+    ∀ (vt : V) (fields metaKv : List (String × String)) (pre post : List Session.Event),
+      Session.Effect.checkpoint ∉
+          (Session.trace step (Session.trace step (boot vt fields metaKv) pre).1
+              (.checkpointFailed :: post)).2 →
+        ∃ due,
+          due ≤ Session.clock pre + Session.ckptIntervalMs ∧
+            (∃ wake,
+              nextTick
+                    (Session.trace step (Session.trace step (boot vt fields metaKv) pre).1
+                        (.checkpointFailed :: post)).1 =
+                  some wake ∧
+                wake ≤ due) ∧
+            ∀ now,
+              due ≤ now →
+                Session.Effect.checkpoint ∈
+                  (step
+                      (Session.trace step (Session.trace step (boot vt fields metaKv) pre).1
+                          (.checkpointFailed :: post)).1
                       (.tick now)).2
 
 /-! ## What linger says of an ending, and of a send -/

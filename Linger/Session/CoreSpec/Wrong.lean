@@ -431,6 +431,53 @@ def infoBare {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s
   | .msg id .info => ((step s (.msg id .info)).1, (step s (.msg id .info)).2.filter (!·.rendered))
   | ev => step s ev
 
+/-- A wrong transition: `step`, which answers a capture of the history with nothing, as a daemon
+whose `capture --history` printed nothing would. The headline that clients see the screen is
+shown to reject it. -/
+@[expose]
+def historyBare {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .msg id .history => ((step s (.msg id .history)).1, [])
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which answers a `detachAll` with nothing, closing no connection,
+as a daemon that `linger detach` could not empty would. The headline about what a connection may
+do is shown to reject it. -/
+@[expose]
+def detachDeaf {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .msg id .detachAll => ((step s (.msg id .detachAll)).1, [])
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which answers an `upgrade` with nothing, asking for no upgrade, as
+a daemon that `linger upgrade` could never replace would. The headline about what a connection may
+do is shown to reject it. -/
+@[expose]
+def upgradeDeaf {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .msg id (.upgrade exe) => ((step s (.msg id (.upgrade exe))).1, [])
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which takes no note of a `wait`, leaving the state as it was and
+asking nothing, so that the ending tells a connection that only waits nothing, as a daemon whose
+`linger wait` heard its ending only from the end record would. The ending protocol is shown to
+reject it. -/
+@[expose]
+def waitDeaf {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .msg _ .wait => (s, [])
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which takes no note of a save that failed, leaving the state as
+clean as the save left it, so that no later tick retries the save, as a daemon whose quiet session
+was not saved again after a failed save until it changed would. The headline that a crash costs a
+session back to its last save is shown to reject it. -/
+@[expose]
+def failDeaf {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .checkpointFailed => (s, [])
+  | ev => step s ev
+
 /-- A wrong transition: `step`, which drops what it writes the program at each chunk of output,
 as a daemon that never answered its program's queries would. The headline that the program hears
 exactly its input, its focus reports and its answers is shown to reject it. -/
@@ -1162,6 +1209,36 @@ it. -/
 @[expose]
 def infoBare {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.infoBare M.step }
+
+/-- A wrong machine: `M`, which answers a capture of the history with nothing
+(`Session.historyBare`). The headline that clients see the screen rejects it. -/
+@[expose]
+def historyBare {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.historyBare M.step }
+
+/-- A wrong machine: `M`, which answers a `detachAll` with nothing (`Session.detachDeaf`). The
+headline about what a connection may do rejects it. -/
+@[expose]
+def detachDeaf {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.detachDeaf M.step }
+
+/-- A wrong machine: `M`, which answers an `upgrade` with nothing (`Session.upgradeDeaf`). The
+headline about what a connection may do rejects it. -/
+@[expose]
+def upgradeDeaf {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.upgradeDeaf M.step }
+
+/-- A wrong machine: `M`, which takes no note of a `wait` (`Session.waitDeaf`). The ending
+protocol rejects it. -/
+@[expose]
+def waitDeaf {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.waitDeaf M.step }
+
+/-- A wrong machine: `M`, which takes no note of a save that failed (`Session.failDeaf`). The
+headline that a crash costs a session back to its last save rejects it. -/
+@[expose]
+def failDeaf {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.failDeaf M.step }
 
 /-- A wrong machine: `M`, which also reads a program's notifications from its output
 (`Session.outputNotifies`). The headline that a session's fields come from their owners rejects

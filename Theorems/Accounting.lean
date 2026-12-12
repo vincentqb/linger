@@ -116,8 +116,8 @@ private theorem ending_protocol_rejects_recorded_parts :
   simp [Session.reach_boot, Session.trace, Session.recordsAlways, Effect.final] at untouched
 
 theorem ending_protocol_rejects_recorded :
-    ¬EndingProtocol.of (Session.Machine.recordsAlways Session.impl) :=
-  ending_protocol_rejects_recorded_parts
+    ¬EndingProtocol.of (Session.Machine.recordsAlways Session.impl) := fun h =>
+  ending_protocol_rejects_recorded_parts h.1
 
 private theorem ending_protocol_rejects_told_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
@@ -147,8 +147,8 @@ private theorem ending_protocol_rejects_told_parts :
   simp [Session.reach_boot, Session.trace, Session.tellsAlways, Effect.tells] at silent
 
 theorem ending_protocol_rejects_told :
-    ¬EndingProtocol.of (Session.Machine.tellsAlways Session.impl) :=
-  ending_protocol_rejects_told_parts
+    ¬EndingProtocol.of (Session.Machine.tellsAlways Session.impl) := fun h =>
+  ending_protocol_rejects_told_parts h.1
 
 private theorem ending_protocol_rejects_dropped_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
@@ -188,8 +188,8 @@ private theorem ending_protocol_rejects_dropped_parts :
   simp [Session.without, Effect.isFinalScreen, Ending.effects, Event.ends, Event.stopsAt] at kept
 
 theorem ending_protocol_rejects_dropped :
-    ¬EndingProtocol.of (Session.Machine.without Effect.isFinalScreen Session.impl) :=
-  ending_protocol_rejects_dropped_parts
+    ¬EndingProtocol.of (Session.Machine.without Effect.isFinalScreen Session.impl) := fun h =>
+  ending_protocol_rejects_dropped_parts h.1
 
 private theorem ending_protocol_rejects_unstopped_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
@@ -226,8 +226,8 @@ private theorem ending_protocol_rejects_unstopped_parts :
   simp [Session.without, Effect.stops, Ending.effects, Event.ends, Event.stopsAt] at stopped
 
 theorem ending_protocol_rejects_unstopped :
-    ¬EndingProtocol.of (Session.Machine.without Effect.stops Session.impl) :=
-  ending_protocol_rejects_unstopped_parts
+    ¬EndingProtocol.of (Session.Machine.without Effect.stops Session.impl) := fun h =>
+  ending_protocol_rejects_unstopped_parts h.1
 
 private theorem ending_protocol_rejects_unsaved_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
@@ -263,8 +263,8 @@ private theorem ending_protocol_rejects_unsaved_parts :
   simp [Session.without, Effect.saves, Ending.effects, Event.ends, Event.stopsAt] at saved
 
 theorem ending_protocol_rejects_unsaved :
-    ¬EndingProtocol.of (Session.Machine.without Effect.saves Session.impl) :=
-  ending_protocol_rejects_unsaved_parts
+    ¬EndingProtocol.of (Session.Machine.without Effect.saves Session.impl) := fun h =>
+  ending_protocol_rejects_unsaved_parts h.1
 
 private theorem ending_protocol_rejects_silent_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
@@ -322,8 +322,8 @@ private theorem ending_protocol_rejects_silent_parts :
   simp [Session.without, Effect.tells] at told
 
 theorem ending_protocol_rejects_silent :
-    ¬EndingProtocol.of (Session.Machine.without Effect.tells Session.impl) :=
-  ending_protocol_rejects_silent_parts
+    ¬EndingProtocol.of (Session.Machine.without Effect.tells Session.impl) := fun h =>
+  ending_protocol_rejects_silent_parts h.1
 
 private theorem ending_protocol_rejects_hung_up_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
@@ -386,8 +386,8 @@ private theorem ending_protocol_rejects_hung_up_parts :
     simp [Effect.closes] at closes
 
 theorem ending_protocol_rejects_hung_up :
-    ¬EndingProtocol.of (Session.Machine.closesFirst Session.impl) :=
-  ending_protocol_rejects_hung_up_parts
+    ¬EndingProtocol.of (Session.Machine.closesFirst Session.impl) := fun h =>
+  ending_protocol_rejects_hung_up_parts h.1
 
 private theorem ending_protocol_rejects_unvalidated_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
@@ -420,8 +420,8 @@ private theorem ending_protocol_rejects_unvalidated_parts :
   simp [yes] at no
 
 theorem ending_protocol_rejects_unvalidated :
-    ¬EndingProtocol.of (Session.Machine.unvalidated Session.impl) :=
-  ending_protocol_rejects_unvalidated_parts
+    ¬EndingProtocol.of (Session.Machine.unvalidated Session.impl) := fun h =>
+  ending_protocol_rejects_unvalidated_parts h.1
 
 theorem ending_protocol_rejects_noted :
     ¬EndingProtocol.of (Session.Machine.notesEnd Session.impl) := by
@@ -430,8 +430,17 @@ theorem ending_protocol_rejects_noted :
   -- the cursor
   have kept :=
     congrArg (Option.map Vt.Vt.cursorPos)
-      ((h (.boot (Vt.Vt.init 20 1) [] []) [] (.childExited .unknown)).1 rfl).2
+      ((h.1 (.boot (Vt.Vt.init 20 1) [] []) [] (.childExited .unknown)).1 rfl).2
   revert kept
+  decide +kernel
+
+theorem ending_protocol_rejects_deaf_wait :
+    ¬EndingProtocol.of (Session.Machine.waitDeaf Session.impl) := by
+  intro h
+  -- a fresh session's first connection waits for its end: the wrong daemon takes no note, so the
+  -- ending would tell it nothing
+  have marked := h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] 1 (by simp [Event.ends])
+  revert marked
   decide +kernel
 
 theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
