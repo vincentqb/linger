@@ -228,20 +228,20 @@ theorem one_request_rejects_unshaken :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.unshaken App.Serve.remote) Target.impl := by
   intro h
-  -- a reading that takes request 2's answer whatever request 1 got lists a host that never
-  -- shook hands
-  have listed :=
-    (h.2.2.2.2.2.1 "far"
+  -- a reading that takes request 2's answer whatever request 1 got hears a host that never
+  -- shook hands answer
+  have answered :=
+    (h.2.2.2.2.1 (.detach "x") "x" []
         [.table
             #[("id", .integer 2),
               ("result", .table #[("answer", .string "done"), ("code", .integer 0)])]]
-        0 []).1
+        0 .done { records? := some [] } "far").2.1
   have shook :=
-    (listed.mp
-        ⟨{ records? := some [] }, by
+    (answered.mp
+        (by
           simp [App.Serve.RemoteClient.unshaken, App.Serve.Remote.unshaken,
-            App.Serve.Remote.answerOf, App.Serve.member?, ExactJSON.RPC.RequestId.of?, List.lookup],
-          rfl⟩).1
+            App.Serve.Remote.answerOf, App.Serve.member?, ExactJSON.RPC.RequestId.of?,
+            List.lookup])).1
   obtain ⟨welcome, found, -⟩ := shook
   simp [App.Serve.Remote.answerOf, App.Serve.member?, ExactJSON.RPC.RequestId.of?,
     List.lookup] at found

@@ -1505,6 +1505,14 @@ restored would. The headline that the screen is the program's output rejects it.
 def bootsFresh {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with boot := fun _ fields metadata => M.boot (M.bootVt none) fields metadata }
 
+/-- A wrong machine: `M`, whose every boot starts from the state `M`'s boot steps to once its
+program writes `out`, as a boot that took in output before it started would. The headline that the
+screen is the program's output rejects it at an escape (`[0x1B]`), which leaves the scanner inside
+an escape sequence. -/
+@[expose]
+def bootsAfter {V Plan : Type} (out : List UInt8) (M : Machine V Plan) : Machine V Plan :=
+  { M with boot := fun vt fields metadata => (M.step (M.boot vt fields metadata) (.ptyOut out)).1 }
+
 /-- A wrong machine: `M`, whose `info` answer carries an escape. The headline that what linger
 writes to a terminal is clean text rejects it. -/
 @[expose]

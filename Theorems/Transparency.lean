@@ -120,6 +120,11 @@ theorem screen_is_output_rejects_fresh :
     ¬ScreenIsOutput.of (Session.Machine.bootsFresh Session.impl) Vt.Vt.feed Vt.Vt.resize Mediation.feed :=
   Session.screen_is_output_rejects_fresh_holds Handoff.load
 
+theorem screen_is_output_rejects_escaped :
+    ¬ScreenIsOutput.of (Session.Machine.bootsAfter [0x1B] Session.impl) Vt.Vt.feed Vt.Vt.resize
+        Mediation.feed :=
+  Session.screen_is_output_rejects_escaped_holds Handoff.load
+
 theorem program_hears_exactly :
     HearsExactly.of Session.impl Vt.Vt.getModes Mediation.feed :=
   Session.program_hears_exactly_holds Handoff.load fun _ _ _ loaded =>

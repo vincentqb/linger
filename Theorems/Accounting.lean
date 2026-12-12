@@ -861,10 +861,13 @@ theorem answers_true_rejects_daemon_as_held :
           App.AnswersTrue.of Session.store Import.impl (App.Client.daemonAsHeld App.client)
             Session.process Session.impl afterSave := by
   intro h
-  -- a wait that gives up on a name a daemon of another runtime directory holds, once it has
-  -- found it so for `heldNameMs`, as on a name a daemon holds while it starts or ends
-  have k := ((h some (fun _ => rfl)).2.2.2.1 none (some 0) App.client.heldNameMs .elsewhere).1
-  rcases k.mp (by decide +kernel) with held | held | ⟨held, -⟩ <;> cases held
+  -- a wait before its deadline on a name a daemon of another runtime directory holds looks
+  -- again keeping no held time, where the wrong one keeps the time of its first look, as on a
+  -- name a daemon holds while it starts or ends
+  have k := ((h some (fun _ => rfl)).2.2.2.1 none none 0 .elsewhere).2.2.2 rfl
+    (fun _ d => nomatch d)
+  revert k
+  decide +kernel
 
 theorem daemon_performs_model : Driver.PerformsModel Session.drive := by
   intro _ _ step _ _ _ _ execute r events

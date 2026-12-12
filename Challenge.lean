@@ -132,6 +132,12 @@ theorem screen_is_output_rejects_fresh :
         Mediation.feed := by
   sorry
 
+@[kills screen_is_output]
+theorem screen_is_output_rejects_escaped :
+    ¬ScreenIsOutput.of (Session.Machine.bootsAfter [0x1B] Session.impl) Vt.Vt.feed Vt.Vt.resize
+        Mediation.feed := by
+  sorry
+
 theorem program_hears_exactly : HearsExactly.of Session.impl Vt.Vt.getModes Mediation.feed := by
   sorry
 

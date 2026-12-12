@@ -283,6 +283,23 @@ theorem screen_is_output_rejects_fresh_holds {W : Type} (load : List UInt8 → O
   revert k
   decide +kernel
 
+/-- A boot that starts from the state a boot steps to once its program writes an escape
+(`Machine.bootsAfter [0x1B]`) starts with the scanner inside an escape sequence, not at ground. -/
+theorem screen_is_output_rejects_escaped_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬ScreenIsOutput
+        (fun vt fields metadata => (step (State.boot vt fields metadata) (.ptyOut [0x1B])).1) load
+        step State.terminal State.scanner Vt.Vt.feed Vt.Vt.resize Mediation.feed := by
+  intro h
+  have k := (h.2 (Vt.Vt.init 1 1) [] []).2
+  have m := congrArg Prod.snd (step_mediated (State.boot (Vt.Vt.init 1 1) [] []) (.ptyOut [0x1B]))
+  change
+    (step (State.boot (Vt.Vt.init 1 1) [] []) (.ptyOut [0x1B])).1.scanner =
+      (Mediation.feed (Vt.Vt.init 1 1) .ground [0x1B]).scan at m
+  change (step (State.boot (Vt.Vt.init 1 1) [] []) (.ptyOut [0x1B])).1.scanner = .ground at k
+  rw [m] at k
+  revert k
+  decide +kernel
+
 /-! ## What the program hears -/
 
 /-- Effects without a write to the program's terminal write it nothing. -/
