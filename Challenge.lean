@@ -883,6 +883,10 @@ theorem cli_one_meaning_rejects_argless :
 theorem cli_one_meaning_rejects_indented :
     ¬App.CliOneMeaning (App.Cli.indented App.cli) Terminal.Mediation.versionNumber := by sorry
 
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_one_word :
+    ¬App.CliOneMeaning (App.Cli.refusesOneWord App.cli) Terminal.Mediation.versionNumber := by sorry
+
 theorem one_request :
     App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl := by
   sorry

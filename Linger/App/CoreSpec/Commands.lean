@@ -287,6 +287,72 @@ def Request.op : Request → Commands.Op
   | .serve => .serve
   | .serveTable .. => .serveTable
 
+/-- **A target as a command reads it after its options** (`Target.Remote.targetArgs`): as it is,
+or after `--` when it starts with `-`, so that it stays a name. -/
+@[expose]
+def targetWords (target : String) : List String :=
+  if target.startsWith "-" then ["--", target] else [target]
+
+/-- **The command line that makes a request**, after `linger`, as help spells its command
+(`Commands.Command.args`): its word, then each option the request takes, then its operands, a
+target that the command reads after its options as `targetWords` writes it; `ls` with `-r` and its
+hosts joined by commas, or with the names, then `--porcelain`, in help's order, or, when a name
+starts with `-`, with `--porcelain` and the names after `--`; `send`'s standard input as `-`; and a
+size in decimal. -/
+@[expose]
+def Request.argv : Request → List String
+  | .attach readOnly target command =>
+    "attach" :: ((if readOnly then ["--read-only"] else []) ++ targetWords target ++ command)
+  | .list .summary => ["ls", "--summary"]
+  | .list .resurrect => ["ls", "--resurrect"]
+  | .list (.every porcelain hosts) =>
+    "ls" ::
+      ((match hosts with
+        | none => []
+        | some [] => ["-r"]
+        | some hosts => ["-r", String.intercalate "," hosts]) ++
+        (if porcelain then ["--porcelain"] else []))
+  | .list (.named porcelain names) =>
+    "ls" ::
+      if names.any (·.startsWith "-") then
+        (if porcelain then ["--porcelain"] else []) ++ "--" :: names
+      else names ++ (if porcelain then ["--porcelain"] else [])
+  | .start target program args => "start" :: target :: program :: args
+  | .resume target => ["resume", target]
+  | .send target .stdin => ["send", target, "-"]
+  | .send target (.text words) => "send" :: target :: words
+  | .detach target => ["detach", target]
+  | .kill target => ["kill", target]
+  | .rename target new => ["rename", target, new]
+  | .capture history target =>
+    "capture" :: ((if history then ["--history"] else []) ++ targetWords target)
+  | .resize target cols rows => ["resize", target, toString cols, toString rows]
+  | .wait targets => "wait" :: targets
+  | .upgrade targets => "upgrade" :: targets
+  | .serve => ["serve"]
+  | .serveTable readOnly target =>
+    "serve-table" :: ((if readOnly then ["--read-only"] else []) ++ targetWords target)
+
+/-- **The requests `Request.argv` writes as they are**: every request but a read-only attach given
+a command, which `attach --read-only` does not take; a listing of remote hosts whose names, joined
+by commas, do not split back into them, as a name with a comma does not, or start with `-`, as an
+option does; a listing of named sessions that names none, which `ls --` reads as every session's;
+text of no words, or of the one word `-`, which `send` reads as standard input; a size the
+emulator would clamp (`Terminal.Vt.clampDim`); and a wait for no session, or for a name that
+starts with `-`. -/
+@[expose]
+def Request.Spelled : Request → Prop
+  | .attach readOnly _ command => readOnly = true → command = []
+  | .list (.every _ (some hosts)) =>
+    hosts = [] ∨
+      (String.intercalate "," hosts).splitOn "," = hosts ∧
+        (String.intercalate "," hosts).startsWith "-" = false
+  | .list (.named _ names) => names ≠ []
+  | .send _ (.text words) => words ≠ [] ∧ words ≠ ["-"]
+  | .resize _ cols rows => Terminal.Vt.clampDim cols = cols ∧ Terminal.Vt.clampDim rows = rows
+  | .wait targets => targets ≠ [] ∧ ∀ target ∈ targets, target.startsWith "-" = false
+  | _ => True
+
 /-- What a request does to the sessions it names, as the session model reads it: the message it
 sends each one's daemon, or the transition it takes. -/
 inductive Act where

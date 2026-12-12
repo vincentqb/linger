@@ -2737,6 +2737,13 @@ def Cli.indented (C : Cli) : Cli :=
     helpLine := fun command => "  " ++ C.helpLine command
     helpLines := C.helpLines.map ("  " ++ ·) }
 
+/-- A wrong command line: one that refuses every command line of one word, as no call of `serve`'s
+is, so that `linger ls`, `linger serve` and `linger upgrade` are usage errors, while every line a
+call is parses as it would. -/
+@[expose]
+def Cli.refusesOneWord (C : Cli) : Cli :=
+  { C with parse := fun argv => if argv.length ≤ 1 then none else C.parse argv }
+
 /-- A wrong command line: one whose build is the one after this binary's. -/
 @[expose]
 def Cli.offBuild (C : Cli) : Cli := { C with build := C.build + 1 }

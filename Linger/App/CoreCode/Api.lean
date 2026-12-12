@@ -107,7 +107,8 @@ def parseOp : Commands.Op → List String → Option Request
     | _ => none
 
 /-- The request a session command line makes: its first word's command (`Commands.lookup`), and
-the rest as that command's operation reads it (`parseOp`). -/
+the rest as that command's operation reads it (`parseOp`), so that the line help spells for a
+request makes it (`cli_one_meaning`). -/
 def parse : List String → Option Request
   | word :: args => (Commands.lookup word).bind fun command => parseOp command.op args
   | [] => none

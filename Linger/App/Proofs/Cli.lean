@@ -16,10 +16,10 @@ import all Linger.App.Proofs.Entry
 /-! # The command line's one meaning
 
 `cli_one_meaning` states where a command line goes, what its request means and does, what a
-command answers and says, the command table and its help, and the version line, once, as
-`Linger.App.CliOneMeaning`. The headlines it took the place of are derived here of any command
-line that meets it, and it is proved of linger's own, `Linger.App.cli`, whose fields simp reads as
-the functions of their names. -/
+command answers and says, the command table and its help, the version line, and the request the
+command line help spells makes, once, as `Linger.App.CliOneMeaning`. The headlines it took the
+place of are derived here of any command line that meets it, and it is proved of linger's own,
+`Linger.App.cli`, whose fields simp reads as the functions of their names. -/
 
 public section
 
@@ -75,7 +75,7 @@ version line names linger's version, this build and the protocol version `serve`
 theorem CliOneMeaning.versionLine_eq (h : CliOneMeaning C versionNumber) :
     C.versionLine =
       "linger " ++ versionNumber ++ " build " ++ toString C.build ++ " serve " ++
-        Serve.protocolVersion := h.2.2.2.2.2.2.2.2.2
+        Serve.protocolVersion := h.2.2.2.2.2.2.2.2.2.1
 
 end Linger.App
 
@@ -145,6 +145,7 @@ theorem cli_one_meaning_holds : CliOneMeaning cli Terminal.Mediation.versionNumb
   ⟨funext Entry.route_eq, fun _ _ _ _ parsed => Api.parse_op parsed, funext Api.plan_act,
     funext Api.answer_eq, fun _ => rfl, Commands.one_spelling, Commands.table_ops,
     Commands.helpLines_eq, fun command member =>
-    ⟨Commands.lookup_word command member, Commands.helpLine_word command⟩, Commands.versionLine_eq⟩
+    ⟨Commands.lookup_word command member, Commands.helpLine_word command⟩, Commands.versionLine_eq,
+    Api.parse_argv⟩
 
 end Linger.App

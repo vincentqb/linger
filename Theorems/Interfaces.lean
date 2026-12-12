@@ -140,7 +140,7 @@ theorem cli_one_meaning_rejects_hardcoded :
         Terminal.Mediation.versionNumber := by
   intro h
   -- a line that writes its build by hand names build 241, which this binary is not
-  exact App.Commands.hardcoded_ne h.2.2.2.2.2.2.2.2.2
+  exact App.Commands.hardcoded_ne h.2.2.2.2.2.2.2.2.2.1
 
 theorem cli_one_meaning_rejects_attach_by_name :
     ¬App.CliOneMeaning (App.Cli.attachByName App.cli) Terminal.Mediation.versionNumber := by
@@ -181,6 +181,14 @@ theorem cli_one_meaning_rejects_indented :
   obtain ⟨rest, line⟩ := (h.2.2.2.2.2.2.2.2.1 _ (List.mem_cons_self ..)).2
   have := congrArg (fun s => s.toList.head?) line
   simp [App.Cli.indented, String.toList_append] at this
+
+theorem cli_one_meaning_rejects_one_word :
+    ¬App.CliOneMeaning (App.Cli.refusesOneWord App.cli) Terminal.Mediation.versionNumber := by
+  intro h
+  -- `linger ls`, which lists every session, would be a usage error
+  have := h.2.2.2.2.2.2.2.2.2.2 (.list (.every false none)) trivial
+  revert this
+  decide
 
 theorem one_request :
     App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl :=
