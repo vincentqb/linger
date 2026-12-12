@@ -12,7 +12,8 @@ import all Linger.Session.Proofs.Start
 /-! # A session has at most one owner
 
 `one_owner` states who a session's leases, a start, a request's answer, an import of a saved
-pane and a release of a name's locks leave holding the name, as `Linger.App.OneOwner`. The
+pane and a release of a name's locks leave holding the name, and that a process acts as a
+session's owner exactly when it holds both its locks, as `Linger.App.OneOwner`. The
 headlines it took the place of are derived here of any parts that meet it, and it is proved of
 linger's own, where the operating system grants each lock to one process at a time
 (`Session.Claim.Exclusive`). -/
@@ -175,7 +176,7 @@ theorem OneOwner.locks_named (h : OneOwner grant N P I) (records : Session.Recor
       (N.release records name).endings = records.endings ∧
       (∀ held ∈ records.locks, records.holds held = true → held ∈ (N.release records name).locks) ∧
       ∀ held ∈ (N.release records name).locks, (N.release records name).holds held = true := by
-  rw [h.2.2.2.2.2.2]
+  rw [h.2.2.2.2.2.2.1]
   refine ⟨rfl, rfl, rfl, rfl, fun held member holds => ?_, fun held member => ?_⟩
   · simp [Session.Locks.releaseOf, member, holds]
   · simp only [Session.Locks.releaseOf, List.mem_filter, Bool.or_eq_true, bne_iff_ne,
@@ -212,7 +213,7 @@ theorem one_owner_holds (grant : Session.Claim.State → Nat → Nat → Bool)
     result_expected, fun _ reached =>
       have ⟨runs, saved, idle⟩ := Session.Start.answer_true reached
       ⟨runs, saved, idle, Session.Start.daemon_runs⟩,
-    fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
+    fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
 
 /-! ## For the kills -/
 

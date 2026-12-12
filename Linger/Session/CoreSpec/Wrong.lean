@@ -858,6 +858,12 @@ share a resource is shown to reject it. -/
 @[expose]
 def socketOnly (N : Directory) : Directory := { N with enters := fun socket _ => socket }
 
+/-- A wrong directory: `N`, but a process that holds both of a session's locks never acts as its
+owner, so that every start and every offline read fails. The headline that a process acts as a
+session's owner exactly when it holds both its locks is shown to reject it. -/
+@[expose]
+def neverEnters (N : Directory) : Directory := { N with enters := fun _ _ => false }
+
 /-- A wrong directory: `N`, but a process that lets a name's locks go leaves every lock file. The
 headline that a release keeps only the locks a record still holds is shown to reject it. -/
 @[expose]

@@ -2649,6 +2649,11 @@ def initial : State := ⟨fun _ => none, fun _ => none⟩
 def put {α : Type} (map : Nat → α) (key : Nat) (value : α) : Nat → α := fun index =>
   if index = key then value else map index
 
+/-- Whether a process that holds a session's socket lock (`socket`) and its checkpoint lock
+(`checkpoint`) acts as its owner: exactly when it holds both. -/
+@[expose]
+def entersOf (socket checkpoint : Bool) : Bool := socket && checkpoint
+
 /-- One step of any process, given which lock attempts the operating system grants (`grant`) and
 linger's decision to enter a lease from whether the process holds its socket and its checkpoint
 lock (`enters`). `enter` covers both daemon ownership and an offline reader's critical section.

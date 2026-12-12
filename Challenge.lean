@@ -2977,6 +2977,14 @@ theorem one_owner_rejects_kept :
             Import.impl := by
   sorry
 
+@[kills one_owner]
+theorem one_owner_rejects_never_enters :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant (Names.Directory.neverEnters Session.names) Session.process
+            Import.impl := by
+  sorry
+
 theorem runs_what_was_asked : Start.RunsWhatWasAsked Mediation.versionNumber Session.process := by
   sorry
 

@@ -462,9 +462,19 @@ theorem one_owner_rejects_kept :
   -- the lock of a name no record holds, which a release that keeps everything keeps
   have kept :=
     congrArg Session.Records.locks
-      ((h _ App.freeGrant_exclusive).2.2.2.2.2.2
+      ((h _ App.freeGrant_exclusive).2.2.2.2.2.2.1
         { sockets := [], checkpoints := [], endings := [], locks := ["a"] } "a")
   simp [Names.Directory.keepsLocks, Session.Locks.releaseOf, Session.Records.holds] at kept
+
+theorem one_owner_rejects_never_enters :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant (Names.Directory.neverEnters Session.names) Session.process
+            Import.impl := by
+  -- a process that holds both of a session's locks, which a directory that never enters keeps out
+  intro h
+  have entered := (h _ App.freeGrant_exclusive).2.2.2.2.2.2.2 true true
+  simp [Names.Directory.neverEnters, Session.Claim.entersOf] at entered
 
 theorem runs_what_was_asked : Start.RunsWhatWasAsked Mediation.versionNumber Session.process :=
   Start.runs_what_was_asked_holds

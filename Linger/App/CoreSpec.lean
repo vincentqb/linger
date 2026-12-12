@@ -3317,8 +3317,10 @@ it runs, and only once a save on disk holds its session, at every state a reques
 every state where the daemon holds the request's ticket undecided, its decision with a save on disk
 and a program that could start runs the program, so that linger starts what it is asked for; an
 import offers exactly the panes no record holds, in their order, and writes a pane's checkpoint
-only when no record holds its name; and a release keeps every other name's locks and each of the
-name's that a record still holds (`Session.Locks.releaseOf`). -/
+only when no record holds its name; a release keeps every other name's locks and each of the
+name's that a record still holds (`Session.Locks.releaseOf`); and a process acts as a session's
+owner exactly when it holds both its locks (`Session.Claim.entersOf`), so that a start and an
+offline read go on once they hold them. -/
 @[expose, reducible]
 def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
     (N : Session.Names.Directory) (P : Session.Process) (I : Import.Importer V) : Prop :=
@@ -3342,7 +3344,8 @@ def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
     (∀ records pane contents,
       I.adopt records pane contents =
         if records.holds pane.name then none else some (I.checkpoint pane contents)) ∧
-    ∀ records name, N.release records name = Session.Locks.releaseOf records name
+    (∀ records name, N.release records name = Session.Locks.releaseOf records name) ∧
+    ∀ socket checkpoint, N.enters socket checkpoint = Session.Claim.entersOf socket checkpoint
 
 /-! ## What linger bounds -/
 
