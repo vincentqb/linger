@@ -1,12 +1,15 @@
 module
 
 import all Linger.Session.CoreCode
+import all Linger.Session.CoreCode.Build
 import all Linger.Session.Proofs.Authority
 import all Linger.Session.Proofs.Ending
 import all Linger.Session.Proofs.Session
 import Linger.Session.Proofs.Machine
 import all Terminal.CoreCode.Vt
 import Terminal.Proofs.Vt.State
+import all Terminal.Proofs.Render.History
+import Terminal.Proofs.Render.Ends
 public import Linger.Session.CoreSpec
 public import Linger.Session.CoreSpec.Wrong
 
@@ -913,12 +916,13 @@ theorem trace_kept {id : Nat} :
     rw [sum]
     exact kept
 
-/-- **A connection's `info` tells how much of its input the daemon dropped** (`CountsDrops`),
-booted or loaded from a handoff: a connection's record comes with no count, adds the bytes of
-every drop of its input, up to `Peer.droppedCap`, and keeps them through every other event, and
-its `info` answer tells them first. -/
+/-- **A connection's `info` tells how much of its input the daemon dropped, and carries the
+session's record** (`CountsDrops`), booted or loaded from a handoff: a connection's record comes
+with no count, adds the bytes of every drop of its input, up to `Peer.droppedCap`, and keeps them
+through every other event, and its `info` answer tells them first, and then, when the text fits
+the cap, the whole text in frames (`infoMsgs`). -/
 theorem drops_counted_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    CountsDrops State.boot load step State.client? := by
+    CountsDrops State.boot load step State.client? infoText := by
   intro o pre post id s before fresh reached found
   rw [reach_append] at reached
   cases r0 : reach State.boot load step o pre with
@@ -956,18 +960,23 @@ theorem drops_counted_holds {W : Type} (load : List UInt8 → Option (State × W
       simp only [step, hc, onMsg_info]
     rw [answer, client?_id hc, ← count]
     unfold infoMsgs
-    refine ⟨_, rfl, ?_⟩
-    intro bytes mem
-    split at mem
-    · simp at mem
-    · simp at mem
+    refine ⟨_, rfl, ?_, ?_⟩
+    · intro bytes mem
+      split at mem
+      · simp at mem
+      · simp at mem
+    · intro fits
+      have accepted : ¬(infoText s).length > infoReplyCap := Nat.not_lt.mpr fits
+      simp only [accepted, ↓reduceIte]
+      rw [List.filterMap_append, List.filterMap_map]
+      simp [Function.comp_def, Effect.infoPayload, chunksOf_flatten]
 
 /-- A transition that takes no note of a drop (`dropBlind`) answers the `info` of a connection
 one byte of whose input the daemon dropped without telling it. -/
 theorem drops_counted_rejects_blind_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    ¬CountsDrops State.boot load (dropBlind step) State.client? := by
+    ¬CountsDrops State.boot load (dropBlind step) State.client? infoText := by
   intro h
-  obtain ⟨rest, told, -⟩ :=
+  obtain ⟨rest, told, -, -⟩ :=
     h (.boot (Vt.Vt.init 1 1) [] []) [] [.dropped 1 1] 1
       (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 rfl (by simp) rfl rfl
   have found :
@@ -989,6 +998,128 @@ theorem drops_counted_rejects_blind_holds {W : Type} (load : List UInt8 → Opti
   · cases hch : chunksOf outputChunk bs with
     | nil => simp [Effect.dropsTold, hch] at told
     | cons ch chs => simp [Effect.dropsTold, hch] at told
+
+/-- A session's record text is at most four bytes for each character of its fields' keys and
+values, and two for each field, its tab and its newline. -/
+theorem infoText_length_le (s : State) :
+    (infoText s).length ≤
+      ((infoFields s).map fun kv => 4 * kv.1.length + 4 * kv.2.length + 2).sum := by
+  show
+    (List.flatMap
+          (fun kv : String × String =>
+            Terminal.Render.utf8s (kv.1.toList.map Terminal.Render.textChar) ++ [0x09] ++
+              Terminal.Render.utf8s (kv.2.toList.map Terminal.Render.textChar) ++
+              [0x0A])
+          (infoFields s)).length ≤
+      _
+  generalize infoFields s = fields
+  induction fields with
+  | nil => simp
+  | cons kv rest
+    ih =>
+    simp only [List.flatMap_cons, List.length_append, List.map_cons, List.sum_cons,
+      List.length_cons, List.length_nil]
+    have hk := Terminal.Render.utf8s_length_le (kv.1.toList.map Terminal.Render.textChar)
+    have hv := Terminal.Render.utf8s_length_le (kv.2.toList.map Terminal.Render.textChar)
+    simp only [List.length_map, String.length_toList] at hk hv
+    omega
+
+/-- A sum of a list's values, each at most `m`, is at most `m` for each element. -/
+theorem sum_map_le {α : Type} (l : List α) (f : α → Nat) (m : Nat) (h : ∀ x ∈ l, f x ≤ m) :
+    (l.map f).sum ≤ l.length * m := by
+  induction l with
+  | nil => simp
+  | cons x xs ih =>
+    simp only [List.map_cons, List.sum_cons, List.length_cons]
+    have hx := h x (by simp)
+    have hr := ih fun y hy => h y (by simp [hy])
+    rw [Nat.succ_mul]
+    omega
+
+/-- The state a fresh boot of a one-cell terminal reaches once it admits the connection 1. -/
+abbrev admitted : State := (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
+
+/-- Every key and value of that state's record is at most 16 characters. -/
+theorem admitted_fields_short :
+    ∀ kv ∈ infoFields admitted, kv.1.length ≤ 16 ∧ kv.2.length ≤ 16 := by
+  have numeral : ∀ n : Nat, n < 10 ^ 16 → (toString n).length ≤ 16 := fun _ h =>
+    (Nat.length_repr_le_iff (by decide)).mpr h
+  have start : admitted.metaKv = [] := rfl
+  have ended : StateRec.ended admitted = none := rfl
+  have title : titleFields admitted.owned.title = [] := rfl
+  have notice : noticeFields admitted.owned.notice = [] := rfl
+  have finished : finishedFields admitted.owned.commands.finished = [] := rfl
+  have present : presentFields admitted.owned.observed (StateRec.lastOutMs admitted) = [] := rfl
+  have notified :
+    notifiedFields admitted.owned.ready admitted.owned.status =
+      [("ready", toString admitted.owned.ready)] :=
+    rfl
+  have own : admitted.fields = [] := rfl
+  intro kv mem
+  simp only [infoFields, start, ended, title, notice, finished, present, notified, own,
+    List.filter_nil, List.mem_append, List.mem_cons, List.mem_nil_iff, or_false, List.nil_append,
+    List.append_nil, or_assoc] at mem
+  rcases mem with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
+  all_goals
+    subst h
+    refine ⟨by decide +kernel, ?_⟩
+    first
+    | decide +kernel
+    | exact numeral _ (by decide +kernel)
+
+/-- That state's record text fits an `info` answer. -/
+theorem admitted_fits : (infoText admitted).length ≤ Wire.infoCap := by
+  have count : (infoFields admitted).length ≤ 64 := by decide +kernel
+  have each :=
+    sum_map_le (infoFields admitted) (fun kv => 4 * kv.1.length + 4 * kv.2.length + 2) 130
+      fun kv mem => by
+      have := admitted_fields_short kv mem; omega
+  have whole := infoText_length_le admitted
+  have : (infoFields admitted).length * 130 ≤ 64 * 130 := Nat.mul_le_mul_right _ count
+  show _ ≤ 1048576
+  omega
+
+/-- That state's record text is not empty: it has a line for each of its fields. -/
+theorem admitted_text : infoText admitted ≠ [] := by
+  have fields : (infoFields admitted).length ≠ 0 := by decide +kernel
+  intro empty
+  have lines := (infoText_records admitted).1
+  rw [empty, List.count_nil] at lines
+  exact fields lines.symm
+
+/-- A transition that keeps no frame of the record from its answer to an `info` (`infoBare`)
+answers the `info` of a fresh session's first connection with none of its record's text, which
+fits an answer and is not empty. -/
+theorem drops_counted_rejects_bare_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬CountsDrops State.boot load (infoBare step) State.client? infoText := by
+  intro h
+  obtain ⟨rest, told, -, carried⟩ :=
+    h (.boot (Vt.Vt.init 1 1) [] []) [] [] 1 admitted rfl (by simp) rfl rfl
+  have found : State.client? admitted 1 = some { id := 1 } := rfl
+  have whole := carried admitted_fits
+  have answer :
+    (infoBare step admitted (.msg 1 .info)).2 =
+      (infoMsgs 1 (infoText admitted) 0).filter (!·.rendered) := by
+    show (step admitted (.msg 1 .info)).2.filter _ = _
+    simp only [step, found, onMsg_info]
+  rw [answer] at told
+  have none :
+    Effect.dropsTold (Plan := Plan) 1
+        (min (([] : List Event).map (Event.droppedOf 1)).sum Peer.droppedCap) =
+      [] :=
+    rfl
+  rw [none, List.nil_append] at told
+  subst told
+  have accepted : ¬(infoText admitted).length > infoReplyCap := Nat.not_lt.mpr admitted_fits
+  unfold infoMsgs at whole
+  simp only [accepted, ↓reduceIte] at whole
+  simp [Effect.dropsTold, Effect.rendered, List.filter_append, List.filter_map, Function.comp_def,
+    Effect.infoPayload] at whole
+  have done : List.filterMap Effect.infoPayload [Effect.send (Plan := Plan) 1 Msg.done] = [] := rfl
+  have gone : ∀ l : List (List UInt8), l.filter (fun _ => false) = [] := fun l => by
+    induction l <;> simp_all
+  rw [gone, done] at whole
+  exact admitted_text (by simpa using whole.symm)
 
 /-! ## What clients see of the screen -/
 
@@ -1531,24 +1662,40 @@ theorem step_msg_outputs_own (s : State) (id : Nat) (m : Msg) :
       · simp [Effect.isOutput] at out
       · simp [closeClient_no_output s id e mem] at out
 
+/-- **A capture of the screen carries the screen's text**: from a connection the session holds a
+record of, its output frames' payloads, joined in order, are the screen's text. -/
+theorem step_screen_text (s : State) (id : Nat) (found : (State.client? s id).isSome = true) :
+    ((step s (.msg id .screen)).2.filterMap Effect.outputPayload).flatten =
+      Render.screenText (State.terminal s) := by
+  obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp found
+  rw [step_msg_some hc .screen, onMsg_screen s c]
+  unfold outputMsgs
+  rw [List.filterMap_append, List.filterMap_map]
+  have done : List.filterMap Effect.outputPayload [Effect.send (Plan := Plan) c.id Msg.done] = [] :=
+    rfl
+  rw [done]
+  simp [Function.comp_def, Effect.outputPayload, chunksOf_flatten, State.terminal]
+
 /-- **Clients see the screen** (`ClientsSeeScreen`), booted or loaded from a handoff that holds its
 connections as a boot's trace holds them (`Held`), as `Handoff.load` asks. -/
 theorem clients_see_screen_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Held s) :
     ClientsSeeScreen State.boot load step State.client? State.peers State.terminal State.scanner
-      Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
+      Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
+      Render.screenText := by
   intro o pre s reached ev id m chunk
   have held := reach_held loaded reached
   exact
     ⟨step_repaints s held ev, step_first_leads s held id m, ptyOut_writes_frames s chunk,
-      step_sent s ev, (step_msg_outputs_own s id m).1, (step_msg_outputs_own s id m).2⟩
+      step_sent s ev, (step_msg_outputs_own s id m).1, (step_msg_outputs_own s id m).2,
+      step_screen_text s id⟩
 
 /-- A transition that drops its repaints (`without Effect.replays`) answers a fresh session's
 first attach with none. -/
 theorem clients_see_screen_rejects_blank_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (without Effect.replays step) State.client? State.peers
         State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start := by
+        Mediation.finish Replay.start Render.screenText := by
   intro h
   obtain ⟨joined, -⟩ := connected_client_witness
   have reached :
@@ -1581,7 +1728,7 @@ frame. -/
 theorem clients_see_screen_rejects_told_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (tellsAlways step) State.client? State.peers State.terminal
         State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
-        Replay.start := by
+        Replay.start Render.screenText := by
   intro h
   have only :=
     (h (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl (.tick 0) 0 .info
@@ -1593,7 +1740,7 @@ connection nothing of a chunk of output that releases a byte. -/
 theorem clients_see_screen_rejects_drop_holds {W : Type} (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (without Effect.rendered step) State.client? State.peers
         State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start := by
+        Mediation.finish Replay.start Render.screenText := by
   intro h
   obtain ⟨⟨c, joined, attached⟩, plain⟩ := attached_output_witness
   have reached :
@@ -1623,7 +1770,7 @@ theorem clients_see_screen_rejects_writes_first_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (writesFirst step) State.client? State.peers State.terminal
         State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
-        Replay.start := by
+        Replay.start Render.screenText := by
   intro h
   have reached :
     reach State.boot load (writesFirst step) (.boot (Vt.Vt.init 1 1) [] [])
@@ -1643,7 +1790,7 @@ theorem clients_see_screen_rejects_broadcast_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (broadcastsReplies State.peers step) State.client? State.peers
         State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start := by
+        Mediation.finish Replay.start Render.screenText := by
   intro h
   have reached :
     reach State.boot load (broadcastsReplies State.peers step) (.boot (Vt.Vt.init 1 1) [] [])
@@ -1664,7 +1811,7 @@ theorem clients_see_screen_rejects_notice_holds {W : Type}
     (load : List UInt8 → Option (State × W)) :
     ¬ClientsSeeScreen State.boot load (noticesDrops State.peers step) State.client? State.peers
         State.terminal State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-        Mediation.finish Replay.start := by
+        Mediation.finish Replay.start Render.screenText := by
   intro h
   have reached :
     reach State.boot load (noticesDrops State.peers step) (.boot (Vt.Vt.init 1 1) [] [])
@@ -1674,8 +1821,41 @@ theorem clients_see_screen_rejects_notice_holds {W : Type}
             [.connected 1, .msg 1 (.attach .writable 1 1), .connected 2]).1 := by
     rw [reach_boot,
       trace_states step (noticesDrops State.peers step) fun _ ev => by cases ev <;> rfl]
-  have own := (h _ _ _ reached (.tick 0) 2 .info []).2.2.2.2.2
+  have own := (h _ _ _ reached (.tick 0) 2 .info []).2.2.2.2.2.1
   revert own
+  decide +kernel
+
+/-- A transition that answers a capture of the screen with nothing (`screenBare`) sends a fresh
+session's first connection none of the screen's text, which has a line for the screen's one
+row. -/
+theorem clients_see_screen_rejects_bare_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬ClientsSeeScreen State.boot load (screenBare step) State.client? State.peers State.terminal
+        State.scanner Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
+        Replay.start Render.screenText := by
+  intro h
+  have reached :
+    reach State.boot load (screenBare step) (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] =
+      some (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 := by
+    rw [reach_boot,
+      trace_states step (screenBare step) fun _ ev => by
+        cases ev with
+        | msg _ m => cases m <;> rfl
+        | _ => rfl]
+  have shown := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2 rfl
+  have bare :
+    ((screenBare step (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
+              (.msg 1 .screen)).2.filterMap
+          Effect.outputPayload).flatten =
+      [] :=
+    rfl
+  have screen :
+    State.terminal (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 =
+      Vt.Vt.init 1 1 :=
+    rfl
+  rw [bare, screen] at shown
+  have lines := Render.screenText_lines (Vt.Vt.init 1 1)
+  rw [← shown, List.count_nil] at lines
+  revert lines
   decide +kernel
 
 end Linger.Session

@@ -122,6 +122,11 @@ theorem Offloop.latest_started {W : Type} (earlier : List (Offloop.Op W)) (w : W
     rw [asked, foldl_ends ends _ idle]
     simp
 
+/-- A daemon decides a write it asks for off its loop as `Offloop.askOf` says: it starts at once
+while none runs, and otherwise waits in place of any that waited. -/
+theorem Offloop.ask_askOf {R W : Type} (o : Offloop R W) (w : W) :
+    Offloop.ask o w = Offloop.askOf o w := rfl
+
 /-- **A daemon's off-loop writes coalesce** (`Offloop.Coalesces`): the latest write asked for is
 the last to start, and the writes started outnumber the ends heard by one at most. -/
 theorem Offloop.coalesces_holds : Offloop.Coalesces Offloop.ask Offloop.done :=

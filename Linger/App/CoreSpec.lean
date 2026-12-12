@@ -3365,9 +3365,11 @@ def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
 the session's process (`Q`), which tells how its daemon polls and decides its off-loop writes,
 linger's client (`K`), whose `capture` and `phases` say how a capture of a saved session runs, and
 linger's import (`I`), which captures a tmux pane: every state a daemon runs keeps the session's
-bounds (`Session.Bounds`); the daemon's off-loop writes coalesce (`Session.Offloop.Coalesces`); a
-capture holds the name's locks only to read (`Capture.LocksToRead`); the daemon's poll waits until
-its earliest deadline (`Session.Poll.timeoutOf`); and a pane's capture is at most
+bounds (`Session.Bounds`); the daemon's off-loop writes coalesce (`Session.Offloop.Coalesces`),
+and a write it asks for starts at once while none runs, and otherwise waits in place of any that
+waited (`Session.Offloop.askOf`), so that a checkpoint and an end record reach the disk; a capture
+holds the name's locks only to read (`Capture.LocksToRead`); the daemon's poll waits until its
+earliest deadline (`Session.Poll.timeoutOf`); and a pane's capture is at most
 `2 * I.captureLimit` bytes, a newline becoming two. -/
 @[expose, reducible]
 def Bounded {V S H P : Type} (boot : V → List (String × String) → List (String × String) → S)
@@ -3377,6 +3379,7 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
     (I : Import.Importer V) : Prop :=
   Session.Bounds boot load step peers fields nextTick ∧
     Session.Offloop.Coalesces Q.ask Q.done ∧
+    (∀ (R W : Type) (o : Session.Offloop R W) (w : W), Q.ask o w = Session.Offloop.askOf o w) ∧
     Capture.LocksToRead K.phases K.capture ∧
     (∀ now deadlines, Q.pollTimeout now deadlines = Session.Poll.timeoutOf now deadlines) ∧
     ∀ contents, (I.captureBytes contents).length ≤ 2 * I.captureLimit

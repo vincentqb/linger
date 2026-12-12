@@ -78,43 +78,52 @@ namespace Linger
 
 theorem clients_see_screen :
     ClientsSeeScreen.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed
-      Mediation.finish Replay.start := by
+      Mediation.finish Replay.start Render.screenText := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_blank :
     ¬ClientsSeeScreen.of (Session.Machine.without Effect.replays Session.impl) Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
+        Render.screenText := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_drop :
     ¬ClientsSeeScreen.of (Session.Machine.without Effect.rendered Session.impl) Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
+        Render.screenText := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_told :
     ¬ClientsSeeScreen.of (Session.Machine.tellsAlways Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_writes_first :
     ¬ClientsSeeScreen.of (Session.Machine.writesFirst Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_broadcast :
     ¬ClientsSeeScreen.of (Session.Machine.broadcastsReplies Session.impl) Vt.Vt.colCount
-        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
+        Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish Replay.start
+        Render.screenText := by
   sorry
 
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_notice :
     ¬ClientsSeeScreen.of (Session.Machine.noticesDrops Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
-        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start := by
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText := by
+  sorry
+
+@[kills clients_see_screen]
+theorem clients_see_screen_rejects_bare :
+    ¬ClientsSeeScreen.of (Session.Machine.screenBare Session.impl) Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText := by
   sorry
 
 theorem screen_is_output :
@@ -168,6 +177,10 @@ theorem drops_counted : CountsDrops.of Session.impl := by sorry
 theorem drops_counted_rejects_blind : ¬CountsDrops.of (Session.Machine.dropBlind Session.impl) := by
   sorry
 
+@[kills drops_counted]
+theorem drops_counted_rejects_bare : ¬CountsDrops.of (Session.Machine.infoBare Session.impl) := by
+  sorry
+
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
     Buf.QueueExact Session.queue reads := by sorry
 
@@ -193,6 +206,18 @@ theorem queue_exact_rejects_uncut :
 theorem queue_exact_rejects_uncounted :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
         Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncounted Session.queue) reads := by
+  sorry
+
+@[kills queue_exact]
+theorem queue_exact_rejects_dropping :
+    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
+        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.dropsAll Session.queue) reads := by
+  sorry
+
+@[kills queue_exact]
+theorem queue_exact_rejects_cutting :
+    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
+        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.cutsAll Session.queue) reads := by
   sorry
 
 theorem framing_exact : Session.FramingExact Session.framer Session.wire := by sorry
@@ -3426,6 +3451,11 @@ theorem bounded_rejects_skipping :
 @[kills bounded]
 theorem bounded_rejects_eager :
     ¬App.Bounded.of Session.impl (Process.eager Session.process) App.client Import.impl := by sorry
+
+@[kills bounded]
+theorem bounded_rejects_waiting :
+    ¬App.Bounded.of Session.impl (Process.waitsAlways Session.process) App.client Import.impl := by
+  sorry
 
 @[kills bounded]
 theorem bounded_rejects_held :

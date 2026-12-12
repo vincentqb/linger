@@ -386,6 +386,11 @@ into a connection error rather than memory growth. -/
 @[expose]
 def maxPayload : Nat := 262144
 
+/-- The most bytes of a session's record text an `info` answer carries, 1 MiB: a daemon answers
+the `info` of a session whose text is longer with an error instead. -/
+@[expose]
+def infoCap : Nat := 1048576
+
 /-- The message vocabulary. Payload-carrying constructors keep raw
 bytes; numeric fields are encoded LE at the payload layer. `unknown`
 makes the decoder total: a tag from a newer peer is data. -/
@@ -900,6 +905,20 @@ screen capture, or a frame of an `info` reply. -/
 def Effect.rendered {Plan : Type} : Effect Plan → Bool
   | .send _ (.output _) | .send _ (.infoReply _) => true
   | _ => false
+
+/-- What an effect carries of an `info` answer's record text: the payload of an `infoReply`
+frame, and nothing of any other effect. -/
+@[expose]
+def Effect.infoPayload {Plan : Type} : Effect Plan → Option (List UInt8)
+  | .send _ (.infoReply bytes) => some bytes
+  | _ => none
+
+/-- What an effect carries of a capture or of program output: the payload of an `output` frame,
+and nothing of any other effect. -/
+@[expose]
+def Effect.outputPayload {Plan : Type} : Effect Plan → Option (List UInt8)
+  | .send _ (.output bytes) => some bytes
+  | _ => none
 
 /-- Whether an effect resizes the pty. -/
 @[expose]
@@ -1600,19 +1619,22 @@ many as `Peer.droppedCap` at most, so that the count it tells is never 0. -/
 def Effect.dropsTold {Plan : Type} (id bytes : Nat) : List (Effect Plan) :=
   if bytes = 0 then [] else [.send id (.dropped (UInt32.ofNat (min bytes Peer.droppedCap)))]
 
-/-- **A connection's `info` tells how much of its input the daemon dropped** (`drops_counted`), of
-a machine, how it boots, how it loads a handoff and its transition, whose records of connections
-`client?` finds: from every origin, once a trace admits the connection `id`, of which no record was
+/-- **A connection's `info` tells how much of its input the daemon dropped, and carries the
+session's record** (`drops_counted`), of a machine, how it boots, how it loads a handoff and its
+transition, whose records of connections `client?` finds and whose `info` answers carry the text
+`infoText`: from every origin, once a trace admits the connection `id`, of which no record was
 held before, and goes on with events none of which admits another connection under it, while the
 session holds its record, the answer to an `info` it asks for tells first, as `Effect.dropsTold`
 does, the bytes of every frame of its input the trace says the daemon dropped since its admission,
-as many as `Peer.droppedCap` at most, and tells no other count. A daemon feeds the drop of a frame
-back before it steps the connection's next message (`Driver.settle`), so the `info` after a
-connection's frames counts every byte of them it dropped. -/
+as many as `Peer.droppedCap` at most, and tells no other count; and when the state's text is at
+most `Wire.infoCap` bytes, the rest of the answer carries it whole, its record frames' payloads
+(`Effect.infoPayload`) joined in order. A daemon feeds the drop of a frame back before it steps the
+connection's next message (`Driver.settle`), so the `info` after a connection's frames counts
+every byte of them it dropped. -/
 @[expose, reducible]
 def CountsDrops {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
-    (client? : S → Nat → Option Peer) : Prop :=
+    (client? : S → Nat → Option Peer) (infoText : S → List UInt8) : Prop :=
   ∀ (o : Origin V) (pre post : List Event) (id : Nat) (s : S),
     (reach boot load step o pre).bind (client? · id) = none →
       Event.connected id ∉ post →
@@ -1621,7 +1643,9 @@ def CountsDrops {V S W Plan : Type} (boot : V → List (String × String) → Li
       ∃ rest : List (Effect Plan),
         (step s (.msg id .info)).2 =
             Effect.dropsTold id (min (post.map (Event.droppedOf id)).sum Peer.droppedCap) ++ rest ∧
-          ∀ bytes, Effect.send id (.dropped bytes) ∉ rest
+          (∀ bytes, Effect.send id (.dropped bytes) ∉ rest) ∧
+          ((infoText s).length ≤ Wire.infoCap →
+            (rest.filterMap Effect.infoPayload).flatten = infoText s)
 
 /-! ## What clients see of the screen -/
 
@@ -1705,8 +1729,9 @@ def Output.Sent {Plan : Type} (roster : List Peer) (bytes : List UInt8)
 /-- **Clients see the screen** (`clients_see_screen`), of a machine, how it boots, how it loads a
 handoff and its transition, whose records `client?` finds and whose connections are `roster`,
 whose screen and scanner `screen` and `scanner` observe, with a terminal of `cols` columns and
-`rows` rows that `resize` resizes, the mediation `mediate`, which `finish` ends, and the repaint
-`start` of a screen: at every state the machine reaches, each event
+`rows` rows that `resize` resizes, the mediation `mediate`, which `finish` ends, the repaint
+`start` of a screen and the text `screenText` a capture of a screen shows: at every state the
+machine reaches, each event
 asks the pty's resizes and the repaints `Repaint.owed` gives, in order, so that an attach is
 answered by a repaint of the screen as its size leaves it, to its connection alone; an attach of
 a connection not yet attached (`Repaint.first`) asks nothing before its repaint but the pty's
@@ -1714,8 +1739,10 @@ resize and the focus-in report, in that order (`Repaint.leads`); a chunk of outp
 but writes to the program's terminal and output frames; at every event but a connection's message
 or bytes its framer cannot read, the output frames are the bytes the event releases
 (`Output.released`), the same frames to each attached connection, in roster order, in frames that
-fit (`Output.Sent`); and the output frames of a message, and of bytes a framer cannot read, go to
-its connection alone. -/
+fit (`Output.Sent`); the output frames of a message, and of bytes a framer cannot read, go to its
+connection alone; and a capture of the screen, from a connection the state holds a record of,
+carries the screen's text, its output frames' payloads (`Effect.outputPayload`) joined in
+order. -/
 @[expose, reducible]
 def ClientsSeeScreen {V S W Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
@@ -1723,8 +1750,8 @@ def ClientsSeeScreen {V S W Plan : Type}
     (client? : S → Nat → Option Peer) (roster : S → List Peer) (screen : S → V)
     (scanner : S → Terminal.Mediation.Scan) (cols rows : V → Nat) (resize : V → Nat → Nat → V)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
-    (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan) :
-    Prop :=
+    (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan)
+    (screenText : V → List UInt8) : Prop :=
   ∀ (o : Origin V) (pre : List Event) (s : S),
     reach boot load step o pre = some s →
       ∀ (ev : Event) (id : Nat) (m : Wire.Msg) (chunk : List UInt8),
@@ -1737,7 +1764,10 @@ def ClientsSeeScreen {V S W Plan : Type}
             Output.released mediate finish (screen s, scanner s) ev = some bytes →
               Output.Sent (roster s) bytes ((step s ev).2.filter Effect.isOutput)) ∧
           ((step s (.msg id m)).2.filter Effect.isOutput).all (Effect.only id) = true ∧
-          ((step s (.malformed id)).2.filter Effect.isOutput).all (Effect.only id) = true
+          ((step s (.malformed id)).2.filter Effect.isOutput).all (Effect.only id) = true ∧
+          ((client? s id).isSome = true →
+            ((step s (.msg id .screen)).2.filterMap Effect.outputPayload).flatten =
+              screenText (screen s))
 
 /-- **The session's bounds**, at every state a daemon runs, given how it boots, how it loads a
 handoff and its transition, read through its connections as the protocol shows them, its fields and
@@ -1774,6 +1804,13 @@ structure Offloop (R W : Type) where
   running : Option R := none
   /-- The latest write asked for while one ran. -/
   waiting : Option W := none
+
+/-- What a daemon decides of a write of one kind it asks for off its loop: while one runs, the new
+write waits in place of any that waited, so that writes never queue and the latest state is the
+one that reaches the disk; otherwise it starts now, as the write this returns. -/
+@[expose]
+def Offloop.askOf {R W : Type} (o : Offloop R W) (w : W) : Offloop R W × Option W :=
+  if o.running.isSome then ({ o with waiting := some w }, none) else (o, some w)
 
 /-- What a daemon's off-loop writes become once it asks for `w`: its decision `ask` says whether
 `w` waits or which write starts now, and `start` runs a write on a thread of its own. -/
@@ -2587,7 +2624,10 @@ offers (`offer`) and appends (`enqueue`), flushes (`advance`), and owes (`owed`)
 any operations under any cap, the bytes the queue handed the kernel, as a raw program reads them,
 followed by those it holds, are the input it accepted (`run`), so it accepts or refuses each frame
 whole; it refuses a frame exactly when holding it would pass the cap; it owes what it holds, never
-more than the cap; and an output queue the daemon keeps (`kept`) owes at most the cap. -/
+more than the cap; an output queue the daemon keeps (`kept`) owes at most the cap; and an append to
+such a queue holds the frame after what the queue held, and cuts its client exactly when holding
+the frame would pass the cap, so that a client is sent every frame the daemon sends it, in order,
+until its backlog would pass the cap. -/
 @[expose, reducible]
 def QueueExact (Q : Queue) (reads : Pty.Mode → ByteArray → ByteArray) : Prop :=
   ∀ (cap : Nat) (ops : List Op) (frame : ByteArray),
@@ -2599,7 +2639,11 @@ def QueueExact (Q : Queue) (reads : Pty.Mode → ByteArray → ByteArray) : Prop
       Q.owed (run Q.empty Q.offer Q.advance Q.pending cap ops).1 =
         (Q.pending (run Q.empty Q.offer Q.advance Q.pending cap ops).1).size ∧
       Q.owed (run Q.empty Q.offer Q.advance Q.pending cap ops).1 ≤ cap ∧
-      (kept Q.empty Q.enqueue Q.advance cap ops).all (Q.owed · ≤ cap) = true
+      (kept Q.empty Q.enqueue Q.advance cap ops).all (Q.owed · ≤ cap) = true ∧
+      ∀ b,
+        kept Q.empty Q.enqueue Q.advance cap ops = some b →
+          Q.pending (Q.enqueue cap b frame).1 = Q.pending b ++ frame ∧
+            ((Q.enqueue cap b frame).2 = true ↔ cap < Q.owed b + frame.size)
 
 end Linger.Session.Buf
 
@@ -3083,11 +3127,12 @@ def HearsExactly.of {V Plan : Type} (M : Machine V Plan) (modes : V → Terminal
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V) : Prop :=
   HearsExactly M.boot M.load M.step M.client? M.peers M.screen M.scan modes mediate
 
-/-- **A connection's `info` tells how much of its input the daemon dropped** (`CountsDrops`), of a
-session machine `M`: its records of connections. -/
+/-- **A connection's `info` tells how much of its input the daemon dropped, and carries the
+session's record** (`CountsDrops`), of a session machine `M`: its records of connections and the
+text its `info` answers carry. -/
 @[expose, reducible]
 def CountsDrops.of {V Plan : Type} (M : Machine V Plan) : Prop :=
-  CountsDrops M.boot M.load M.step M.client?
+  CountsDrops M.boot M.load M.step M.client? M.infoText
 
 /-- **Clients see the screen** (`ClientsSeeScreen`), of a session machine `M`: its connections, its
 screen, the terminal its snapshot holds, and its scanner. -/
@@ -3095,10 +3140,10 @@ screen, the terminal its snapshot holds, and its scanner. -/
 def ClientsSeeScreen.of {V Plan : Type} (M : Machine V Plan) (cols rows : V → Nat)
     (resize : V → Nat → Nat → V)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V)
-    (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan) :
-    Prop :=
+    (finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan) (start : V → Plan)
+    (screenText : V → List UInt8) : Prop :=
   ClientsSeeScreen M.boot M.load M.step M.client? M.peers M.screen M.scan cols rows resize mediate
-    finish start
+    finish start screenText
 
 /-- **Every format linger writes reads back to what it wrote, and names its version**
 (`FormatsRoundTrip`), of a session machine `M`: its record, which its `info` answer lists, how it

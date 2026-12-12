@@ -1669,6 +1669,7 @@ variable {V S W Plan : Type} {boot : V → List (String × String) → List (Str
   {scanner : S → Terminal.Mediation.Scan} {cols rows : V → Nat} {resize : V → Nat → Nat → V}
   {mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V}
   {finish : Terminal.Mediation.Scan → List UInt8 × Terminal.Mediation.Scan} {start : V → Plan}
+  {screenText : V → List UInt8}
 
 /-- **An attach repaints, as `clients_see_screen` gives**: at every state the machine reaches, an
 attach from a connection not yet attached streams it the repaint of the screen as the attach leaves
@@ -1677,7 +1678,7 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
     (screened : ScreenIsOutput boot load step screen scanner vfeed resize mediate)
     (h :
       ClientsSeeScreen boot load step client? roster screen scanner cols rows resize mediate finish
-        start)
+        start screenText)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     {id : Nat} {c : Peer} {mode : Mode} {w h' : UInt32} (hc : client? s id = some c)
     (fresh : c.attached = false) :
@@ -1759,7 +1760,7 @@ theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Termina
     (hears : HearsExactly boot load step client? roster screen scanner modes mediate)
     (h :
       ClientsSeeScreen boot load step client? roster screen scanner cols rows resize mediate finish
-        start)
+        start screenText)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (chunk : List UInt8) :
     screen (step s (.ptyOut chunk)).1 = vfeed (screen s) chunk ∧

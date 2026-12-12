@@ -198,6 +198,12 @@ theorem bufOffer_refuses_iff (cap : Nat) (b : Buf) (more : ByteArray) :
   unfold bufOffer
   split <;> simp_all
 
+/-- An append cuts its client exactly when holding the frame would pass the cap. -/
+theorem bufEnqueue_cuts_iff (cap : Nat) (b : Buf) (more : ByteArray) :
+    (bufEnqueue cap b more).2 = true ↔ cap < owedLen b + more.size := by
+  rw [(buf_observed cap 0 b more).2.2.2.1]
+  simp
+
 /-- A byte array is its first `n` bytes followed by the rest. -/
 theorem extract_append_extract (a : ByteArray) (n : Nat) :
     a.extract 0 n ++ a.extract n a.size = a := by
@@ -238,7 +244,8 @@ theorem queue_exact_holds (reads : Pty.Mode → ByteArray → ByteArray)
   intro cap ops frame
   refine
     ⟨?_, bufOffer_refuses_iff cap _ frame, rfl, reachableIn_bound (run_reach ops),
-      kept_bound cap ops⟩
+      kept_bound cap ops, fun b _ =>
+      ⟨bufEnqueue_writeFrom cap b frame, bufEnqueue_cuts_iff cap b frame⟩⟩
   rw [delivers]
   exact inputLife_exact (run_life ops)
 
@@ -266,7 +273,7 @@ theorem queue_exact_rejects_uncut_holds :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
         Pty.Delivers reads → QueueExact (Queue.uncut queue) reads := by
   intro h
-  have kept := (h (fun _ written => written) (fun _ => rfl) 0 [.offer ⟨#[0x61]⟩] .empty).2.2.2.2
+  have kept := (h (fun _ written => written) (fun _ => rfl) 0 [.offer ⟨#[0x61]⟩] .empty).2.2.2.2.1
   exact absurd kept (by decide +kernel)
 
 /-- A queue that says it owes nothing (`Queue.uncounted`) owes nothing after it accepted a byte,
@@ -277,6 +284,26 @@ theorem queue_exact_rejects_uncounted_holds :
   intro h
   have owes := (h (fun _ written => written) (fun _ => rfl) 1 [.offer ⟨#[0x61]⟩] .empty).2.2.1
   exact absurd owes (by decide +kernel)
+
+/-- A queue whose appends keep nothing (`Queue.dropsAll`) holds nothing of a byte appended to the
+empty queue. -/
+theorem queue_exact_rejects_dropping_holds :
+    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
+        Pty.Delivers reads → QueueExact (Queue.dropsAll queue) reads := by
+  intro h
+  have held :=
+    congrArg ByteArray.size
+      ((h (fun _ written => written) (fun _ => rfl) 1 [] ⟨#[0x61]⟩).2.2.2.2.2 _ rfl).1
+  exact absurd held (by decide +kernel)
+
+/-- A queue whose appends all cut (`Queue.cutsAll`) cuts a client whose byte fits under the cap. -/
+theorem queue_exact_rejects_cutting_holds :
+    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
+        Pty.Delivers reads → QueueExact (Queue.cutsAll queue) reads := by
+  intro h
+  have cut :=
+    ((h (fun _ written => written) (fun _ => rfl) 1 [] ⟨#[0x61]⟩).2.2.2.2.2 _ rfl).2.mp rfl
+  exact absurd cut (by decide +kernel)
 
 end Linger.Session.Buf
 

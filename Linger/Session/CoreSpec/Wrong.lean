@@ -412,6 +412,25 @@ def dropBlind {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (
   | .dropped .. => (s, [])
   | ev => step s ev
 
+/-- A wrong transition: `step`, which answers a capture of the screen with nothing, though it still
+takes the capture as a look, as a daemon whose captures were always empty would. The headline that
+clients see the screen is shown to reject it. -/
+@[expose]
+def screenBare {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .msg id .screen => ((step s (.msg id .screen)).1, [])
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which keeps no frame of the record from its answer to an `info`,
+only the count of dropped input and `done`, as a daemon that answered every `info` with an empty
+record would. The headline that a connection's `info` carries the session's record is shown to
+reject it. -/
+@[expose]
+def infoBare {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .msg id .info => ((step s (.msg id .info)).1, (step s (.msg id .info)).2.filter (!·.rendered))
+  | ev => step s ev
+
 /-- A wrong transition: `step`, which drops what it writes the program at each chunk of output,
 as a daemon that never answered its program's queries would. The headline that the program hears
 exactly its input, its focus reports and its answers is shown to reject it. -/
@@ -475,6 +494,13 @@ headline about off-loop writes is shown to reject it. -/
 @[expose]
 def Offloop.skipsBusy {R W : Type} (o : Offloop R W) (w : W) : Offloop R W × Option W :=
   if o.running.isSome then (o, none) else (o, some w)
+
+/-- A wrong decision: every write it is asked for waits, in place of any that waited, whether or
+not one runs, so that none ever starts. The headline about off-loop writes is shown to reject
+it. -/
+@[expose]
+def Offloop.waitsAlways {R W : Type} (o : Offloop R W) (w : W) : Offloop R W × Option W :=
+  ({ o with waiting := some w }, none)
 
 end Linger.Session
 
@@ -714,6 +740,18 @@ to reject it. -/
 @[expose]
 def uncut (Q : Queue) : Queue :=
   { Q with enqueue := fun cap b frame => ((Q.enqueue cap b frame).1, false) }
+
+/-- A wrong queue: `Q`, whose appends keep nothing of a frame and never cut its client, so that an
+attached client is sent no output and no command hears its daemon's answer. The headline that the
+program reads exactly the input its queue accepted is shown to reject it. -/
+@[expose]
+def dropsAll (Q : Queue) : Queue := { Q with enqueue := fun _ b _ => (b, false) }
+
+/-- A wrong queue: `Q`, whose every append cuts its client, so that each client is cut at its
+daemon's first message. The headline that the program reads exactly the input its queue accepted
+is shown to reject it. -/
+@[expose]
+def cutsAll (Q : Queue) : Queue := { Q with enqueue := fun _ b _ => (b, true) }
 
 /-- A wrong queue: `Q`, which says it owes nothing whatever it holds, and so weighs each frame it is
 offered alone against the cap, as a queue whose count of what it owes never moved would: it holds
@@ -1033,6 +1071,12 @@ linger bounds rejects it. -/
 @[expose]
 def skipsBusy (P : Process) : Process := { P with ask := Offloop.skipsBusy }
 
+/-- A wrong process: every off-loop write its daemon asks for waits, though none runs
+(`Offloop.waitsAlways`), so that no checkpoint after the boot's and no end record is ever written.
+The headline about what linger bounds rejects it. -/
+@[expose]
+def waitsAlways (P : Process) : Process := { P with ask := Offloop.waitsAlways }
+
 /-- A wrong process: an upgrade's exec keeps the listening socket and the pty alone, and drops the
 connections, the signal pipe and the locks. The headline that an upgrade carries the session over
 rejects it. -/
@@ -1099,6 +1143,19 @@ daemon dropped is shown to reject it. -/
 @[expose]
 def dropBlind {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.dropBlind M.step }
+
+/-- A wrong machine: `M`, which answers a capture of the screen with nothing
+(`Session.screenBare`). The headline that clients see the screen rejects it. -/
+@[expose]
+def screenBare {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.screenBare M.step }
+
+/-- A wrong machine: `M`, which answers every `info` with no frame of the record
+(`Session.infoBare`). The headline that a connection's `info` carries the session's record rejects
+it. -/
+@[expose]
+def infoBare {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.infoBare M.step }
 
 /-- A wrong machine: `M`, which also reads a program's notifications from its output
 (`Session.outputNotifies`). The headline that a session's fields come from their owners rejects

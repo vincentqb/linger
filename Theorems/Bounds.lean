@@ -84,7 +84,7 @@ open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem bounded : App.Bounded.of Session.impl Session.process App.client Import.impl :=
   ⟨Session.bounds_holds Handoff.load fun _ _ _ loaded => (Handoff.load_valid loaded).1,
-    Offloop.coalesces_holds, by
+    Offloop.coalesces_holds, fun _ _ => Offloop.ask_askOf, by
     rw [App.client_phases, App.client_capture]; exact App.Capture.locks_to_read_holds,
     Session.pollTimeout_timeoutOf, Import.Resurrect.captureBytes_bounded⟩
 
@@ -195,7 +195,7 @@ private theorem bounded_rejects_polling_parts :
         State.nextTick (Process.polling Session.process) App.client Import.impl := by
   intro h
   -- a poll that wakes every 100 ms though the daemon holds no deadline
-  exact absurd (h.2.2.2.1 0 []) (by decide)
+  exact absurd (h.2.2.2.2.1 0 []) (by decide)
 
 theorem bounded_rejects_polling :
     ¬App.Bounded.of Session.impl (Process.polling Session.process) App.client Import.impl :=
@@ -226,12 +226,24 @@ theorem bounded_rejects_eager :
     ¬App.Bounded.of Session.impl (Process.eager Session.process) App.client Import.impl :=
   bounded_rejects_eager_parts
 
+private theorem bounded_rejects_waiting_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+        State.nextTick (Process.waitsAlways Session.process) App.client Import.impl := by
+  intro h
+  -- a write asked for while none runs waits, where it should start at once
+  have waited := congrArg Prod.snd (h.2.2.1 Unit Unit {} ())
+  simp [Process.waitsAlways, Offloop.waitsAlways, Offloop.askOf] at waited
+
+theorem bounded_rejects_waiting :
+    ¬App.Bounded.of Session.impl (Process.waitsAlways Session.process) App.client Import.impl :=
+  bounded_rejects_waiting_parts
+
 private theorem bounded_rejects_held_parts :
     ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
         State.nextTick Session.process (App.Client.heldThrough App.client) Import.impl := by
   intro h
   -- a shell that holds the locks through every step, the write included
-  exact absurd (h.2.2.1.1 [.write]) (by decide)
+  exact absurd (h.2.2.2.1.1 [.write]) (by decide)
 
 theorem bounded_rejects_held :
     ¬App.Bounded.of Session.impl Session.process (App.Client.heldThrough App.client) Import.impl :=
@@ -242,7 +254,7 @@ private theorem bounded_rejects_unwritten_parts :
         State.nextTick Session.process (App.Client.writesNothing App.client) Import.impl := by
   intro h
   -- a capture that loads and renders, and writes nothing
-  exact absurd h.2.2.1.2.1 (by decide)
+  exact absurd h.2.2.2.1.2.1 (by decide)
 
 theorem bounded_rejects_unwritten :
     ¬App.Bounded.of Session.impl Session.process (App.Client.writesNothing App.client)
@@ -254,7 +266,7 @@ private theorem bounded_rejects_unlocked_parts :
         State.nextTick Session.process (App.Client.readsUnlocked App.client) Import.impl := by
   intro h
   -- a capture that loads the checkpoint holding none of the locks
-  exact absurd h.2.2.1.2.2.1 (by decide)
+  exact absurd h.2.2.2.1.2.2.1 (by decide)
 
 theorem bounded_rejects_unlocked :
     ¬App.Bounded.of Session.impl Session.process (App.Client.readsUnlocked App.client)
@@ -266,7 +278,7 @@ private theorem bounded_rejects_inside_parts :
         State.nextTick Session.process (App.Client.writesInside App.client) Import.impl := by
   intro h
   -- the write runs holding the locks, and it waits on whoever reads it
-  exact absurd (h.2.2.1.2.2.2 .write (by decide)) (by decide)
+  exact absurd (h.2.2.2.1.2.2.2 .write (by decide)) (by decide)
 
 theorem bounded_rejects_inside :
     ¬App.Bounded.of Session.impl Session.process (App.Client.writesInside App.client) Import.impl :=
@@ -277,7 +289,7 @@ private theorem bounded_rejects_unbounded_parts :
         State.nextTick Session.process App.client (Import.Importer.uncapped Import.impl) := by
   intro h
   -- a capture one byte longer than twice the cap, whatever the pane holds
-  exact absurd (h.2.2.2.2 "") (by simp [Import.Importer.uncapped])
+  exact absurd (h.2.2.2.2.2 "") (by simp [Import.Importer.uncapped])
 
 theorem bounded_rejects_unbounded :
     ¬App.Bounded.of Session.impl Session.process App.client (Import.Importer.uncapped Import.impl) :=
