@@ -512,6 +512,26 @@ def lakeDrivers (root : String) : IO Unit :=
       expect (missing.exitCode != 0 && has (missing.stdout ++ missing.stderr) file)
           s!"lake {verb} rejects a missing verifier"
 
+/-- A check that changes the process's environment (`withVariables`) has it changed for its action
+alone and set back after it, and one that changes it while checks run at once (`together`) throws,
+changing nothing: run alone, since it changes the environment of every check beside it. -/
+def aloneVariables : IO Unit := do
+  let key := "LINGER_CI_ALONE"
+  let before ← IO.getEnv key
+  let during ← withVariables #[(key, some "alone")] (IO.getEnv key)
+  let after ← IO.getEnv key
+  let beside ← IO.mkRef (none : Option (Except IO.Error (Option String)))
+  together
+      [do
+        let outcome ← (withVariables #[(key, some "beside")] (IO.getEnv key)).toBaseIO
+        beside.set (some outcome)]
+  let threw :=
+    match ← beside.get with
+    | some (.error _) => true
+    | _ => false
+  expect (during == some "alone" && after == before && threw && (← IO.getEnv key) == before)
+      "an environment change holds for its action alone and throws beside other checks"
+
 def run : IO UInt32 := do
   -- No `Env`, following `Verify/Coverage.lean`: this is not a pty suite, so it has no
   -- sockets, logs or checkpoints and needs no state directory. Making one anyway
@@ -613,6 +633,8 @@ def run : IO UInt32 := do
   finally
     for dir in ← dated.get do
       IO.FS.removeDirAll (System.FilePath.mk dir)
+  -- alone, since it changes the environment every check beside it would read
+  aloneVariables
   -- the Lake probes, the runner's and the rest, each in directories of its own, run beside one
   -- another (`together`), so that the suite takes as long as the longest, not as long as all
   together

@@ -1165,19 +1165,6 @@ private def fallbackHome (f : Fixture) (home : Option String) : IO Bool := do
   return resumed && (← f.ran "the export" e) && (← f.cwdIs "fallback-w0-p0" cwd) &&
       (← f.wrote "the export" "" e [("fallback-w0-p0", cwd.toString)])
 
-private def withVariables {α : Type} (values : Array (String × Option String)) (action : IO α) :
-    IO α := do
-  let previous ← values.mapM fun (key, _) => return (key, ← IO.getEnv key)
-  let set := fun (key, value) =>
-    match value with
-    | some value => Std.Async.System.setEnvVar key value
-    | none => Std.Async.System.unsetEnvVar key
-  try
-    values.forM set
-    action
-  finally
-    previous.forM set
-
 /-- Build the same relative archive members tmux-resurrect saves, without a server, beside the
 latest save. Its directory is one no command may change. -/
 private def Fixture.archive (f : Fixture) (captures : List (String × ByteArray)) :
@@ -1425,7 +1412,8 @@ private def heldPipeCommand (f : Fixture) : IO Bool := do
 /-- Observe the real default namespace without opening it. Only after that
 observation does the capture callback redirect checkpoint IO into a fixture.
 The live socket remains visible in both namespaces, so the wrong context can
-produce a successful but incomplete save. These probes run serially. -/
+produce a successful but incomplete save. These probes change the process's environment, so they
+run alone, one after another, before the suite's other cases start (`withVariables`). -/
 private def nativeFallback (f : Fixture) (home : Option String) (mixed : Bool) : IO Bool := do
   let runtime := f.root / "runtime"
   let sockets := runtime / "linger"
@@ -1455,8 +1443,7 @@ private def nativeFallback (f : Fixture) (home : Option String) (mixed : Bool) :
         let observedDir ← Linger.Session.Shell.Paths.stateDir
         observed.set (some observedDir)
         let selected := if observedDir == native then original else alternate
-        Std.Async.System.setEnvVar "XDG_STATE_HOME" selected.toString
-        Linger.Import.Shell.snapshot
+        withVariables #[("XDG_STATE_HOME", some selected.toString)] Linger.Import.Shell.snapshot
       -- one export, in the namespace it observes, is the verdict: it waits for the live daemon
       -- up to the hang bound (`patient`)
       let outcome ←
@@ -1574,15 +1561,7 @@ def runWith (binary : String) : IO UInt32 := do
         ("resume and export share account-home fallback when HOME is unset", fun f =>
           fallbackHome f none),
         ("resume and export share account-home fallback when HOME is empty", fun f =>
-          fallbackHome f (some "")),
-        ("export preserves the native resumable namespace without HOME or state overrides", fun f =>
-          nativeFallback f none false),
-        ("export preserves the native resumable namespace with empty HOME and no state overrides",
-          fun f => nativeFallback f (some "") false),
-        ("export includes live and resumable sessions without HOME or state overrides", fun f =>
-          nativeFallback f none true),
-        ("export includes live and resumable sessions with empty HOME and no state overrides",
-          fun f => nativeFallback f (some "") true)]
+          fallbackHome f (some ""))]
   cases :=
     cases ++
       [("ls lists the latest save's panes in name order with their window, directory and provenance",
@@ -1651,6 +1630,17 @@ def runWith (binary : String) : IO UInt32 := do
       cases ++
         [(s!"ls discovers {label} using only the read-only current-server query", fun f =>
             discovery f config)]
+  -- the probes that change the process's environment, which every case running beside them would
+  -- read, run alone (`withVariables`): one after another, before the rest start
+  let alone : List (String × (Fixture → IO Bool)) :=
+    [("export preserves the native resumable namespace without HOME or state overrides", fun f =>
+        nativeFallback f none false),
+      ("export preserves the native resumable namespace with empty HOME and no state overrides",
+        fun f => nativeFallback f (some "") false),
+      ("export includes live and resumable sessions without HOME or state overrides", fun f =>
+        nativeFallback f none true),
+      ("export includes live and resumable sessions with empty HOME and no state overrides",
+        fun f => nativeFallback f (some "") true)]
   -- the cases that wait out an unresponsive or stopped daemon, a held name, a slow tool or a
   -- tool's timeout, each in a fixture of its own as every case is, run beside the rest
   -- (`together`), each on a thread of its own
@@ -1677,14 +1667,17 @@ def runWith (binary : String) : IO UInt32 := do
   -- `LINGER_TEST_DIR` says, a red run once it has printed what its daemons logged.
   let before ← failureCount
   try
-    let indexed := (cases ++ waits).zipIdx
+    let indexed := (alone ++ cases ++ waits).zipIdx
     let one := fun (((label, body), index) : (String × (Fixture → IO Bool)) × Nat) =>
       check root bin.toString index label body
+    for case in indexed.take alone.length do
+      one case
+    let rest := indexed.drop alone.length
     -- the rest in two lanes beside them, each lane every other case in turn
     together
-        ((indexed.drop cases.length).map one ++
+        ((rest.drop cases.length).map one ++
           [0, 1].map fun lane => do
-            for case in indexed.take cases.length do
+            for case in rest.take cases.length do
               if case.2 % 2 == lane then
                 one case)
   finally

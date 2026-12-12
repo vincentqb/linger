@@ -25,6 +25,23 @@
   || fail "a suite counts a skipped required check as PASS"
 ! code_grep 'expect[[:space:]]+[(]?true[)]?([[:space:]]|$)' 'Verify/*' 'Linger/*/Suites/*' \
   || fail "a suite asserts a constant true; a skipped check is not a PASS"
+# A suite's checks share its process's environment, which every process a check spawns without
+# an environment of its own inherits, and a suite runs checks beside one another (`together`,
+# `parallel`), so that a change of the environment reaches the checks beside the one that made
+# it: two of interop's probes, which changed it, read each other's checkpoints on a run whose
+# timing let them meet. The suites change it only through `Verify.Harness.withVariables`, which
+# throws while checks run at once, so that a check that changes it runs alone, and each hit is
+# compared by content with the two lines of that definition that write it.
+env_got="$(code_grep '(setEnvVar|unsetEnvVar|setenv|unsetenv|putenv)' 'Verify/*' 'Linger/*/Suites/*' \
+  | sed 's/^\([^:]*\):[0-9]*:[[:space:]]*/\1: /')"
+env_want="$(printf '%s\n' \
+  'Verify/Harness.lean: | some value => Std.Async.System.setEnvVar key value' \
+  'Verify/Harness.lean: | none => Std.Async.System.unsetEnvVar key')"
+[ "$env_got" = "$env_want" ] || {
+  printf '  environment writes:\n%s\n' "$(printf '%s\n' "$env_got" | sed 's/^/    /')" >&2
+  printf '  want exactly the two of Verify.Harness.withVariables:\n%s\n' \
+    "$(printf '%s\n' "$env_want" | sed 's/^/    /')" >&2
+  fail "a suite changes its process's environment other than through Verify.Harness.withVariables, which throws while checks run at once"; }
 # Temporary paths follow two rules, each implemented once per language. Scratch without
 # sockets goes under `${TMPDIR:-/tmp}`: that expansion in shell, `Verify.Harness.tempRoot`,
 # `IO.FS.withTempDir` or `IO.FS.createTempDir` in Lean. A directory that will hold a Unix

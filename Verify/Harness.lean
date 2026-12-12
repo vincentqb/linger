@@ -9,6 +9,7 @@ import Linger.Selector.CoreCode.Picker
 public import ExactJSON.Codec
 public import Terminal.CoreCode.Render
 import Std.Sync.Mutex
+import Std.Async.System
 
 public section
 
@@ -386,22 +387,40 @@ def acceptWithin (lfd : UInt32) (ms : Nat) : IO (Option UInt32) := do
     IO.sleep 20
   return none
 
+/-- How many runs of checks at once (`together`, `parallel`) this process is in: while it is in
+one, every check that runs reads the one environment of the process, and every process a check
+spawns without an environment of its own inherits it, so that none may change it
+(`withVariables`). `IO.Ref.modify` is atomic, as `recorded`'s is. -/
+private initialize sideBySide : IO.Ref Nat ←
+  IO.mkRef 0
+
+/-- Run `act`, which runs checks at once, as one more run of them (`sideBySide`) until it ends,
+however it ends. -/
+private def besideOneAnother {α : Type} (act : IO α) : IO α := do
+  sideBySide.modify (· + 1)
+  try
+    act
+  finally
+    sideBySide.modify (· - 1)
+
 /-- Run `jobs` on dedicated threads with at most `limit` (at least one) alive,
 passing each outcome to `done` in completion order. A failed job does not stop
-the others: every started job is waited for. -/
+the others: every started job is waited for. No job may change the process's environment
+(`withVariables`). -/
 def parallel {α : Type} (limit : Nat) (jobs : List (IO α)) (done : Except IO.Error α → IO Unit) :
-    IO Unit := do
-  let mut pending := jobs
-  let mut active : List (Task (Except IO.Error α)) := []
-  repeat
-    while active.length < max limit 1 do
-      let job :: rest := pending | break
-      pending := rest
-      active := (← job.asTask .dedicated) :: active
-    let task :: rest := active | break
-    let (result, remaining) ← IO.waitAny' (task :: rest)
-    active := remaining
-    done result
+    IO Unit :=
+  besideOneAnother do
+    let mut pending := jobs
+    let mut active : List (Task (Except IO.Error α)) := []
+    repeat
+      while active.length < max limit 1 do
+        let job :: rest := pending | break
+        pending := rest
+        active := (← job.asTask .dedicated) :: active
+      let task :: rest := active | break
+      let (result, remaining) ← IO.waitAny' (task :: rest)
+      active := remaining
+      done result
 
 /-- Serializes this process's launches of what may outlive a moment: `spawnPty` reads libc's one
 `ptsname` buffer and holds its terminal's master open across exec until it marks it close-on-exec,
@@ -422,16 +441,38 @@ so that groups that wait, each on sessions of its own, take as long as the longe
 as all. A group that throws stops none of the others; once all have ended, the first error is
 thrown again, as a suite's own would be. The groups launch as `launch` says and share the
 recorded failures (`recordFailure`), and a check's `FAIL` line says what bears on its own
-thread's checks (`expect`). -/
-def together (groups : List (IO Unit)) : IO Unit := do
-  let tasks ← groups.mapM (·.asTask .dedicated)
-  let mut failed : Option IO.Error := none
-  for task in tasks do
-    if let .error err← IO.wait task then
-      if failed.isNone then
-        failed := some err
-  if let some err := failed then
-    throw err
+thread's checks (`expect`). No group may change the process's environment (`withVariables`). -/
+def together (groups : List (IO Unit)) : IO Unit :=
+  besideOneAnother do
+    let tasks ← groups.mapM (·.asTask .dedicated)
+    let mut failed : Option IO.Error := none
+    for task in tasks do
+      if let .error err← IO.wait task then
+        if failed.isNone then
+          failed := some err
+    if let some err := failed then
+      throw err
+
+/-- Set each of `values`' variables in this process's environment, unsetting it for `none`, run
+`action`, and set each back as it was. The checks of a suite share the environment, and every
+process a check spawns without an environment of its own inherits it, so this throws, changing
+nothing, while checks run at once (`together`, `parallel`), on every run and not only on one whose
+timing lets two checks meet: a check that changes the environment runs alone. -/
+def withVariables {α : Type} (values : Array (String × Option String)) (action : IO α) : IO α := do
+  if (← sideBySide.get) != 0 then
+    throw <|
+        IO.userError
+          "a check changed the process's environment while checks ran at once; run it alone"
+  let previous ← values.mapM fun (key, _) => return (key, ← IO.getEnv key)
+  let set := fun (key, value) =>
+    match value with
+    | some value => Std.Async.System.setEnvVar key value
+    | none => Std.Async.System.unsetEnvVar key
+  try
+    values.forM set
+    action
+  finally
+    previous.forM set
 
 /-- First index of `needle` in `hay`, walking the haystack once.
 
