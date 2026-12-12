@@ -215,7 +215,16 @@ theorem live_shape (v : Vt.Vt)
       1 ≤ v.rowCount ∧
       v.rowCount ≤ 1000 ∧
       (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
-      v.cursorPos.1 < v.colCount ∧ v.cursorPos.2 < v.rowCount ∧ v.scrollback.length ≤ Vt.sbCap := by
+      v.cursorPos.1 < v.colCount ∧
+      v.cursorPos.2 < v.rowCount ∧
+      v.scrollback.length ≤ Vt.sbCap ∧
+      (∀ cols rows : Nat,
+        (v.resize cols rows).colCount = Vt.clampDim cols ∧
+          (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+      ∀ cols rows : Nat,
+        (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+          (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+          (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧ (Vt.Vt.init cols rows).scrollback = [] := by
   sorry
 
 @[kills live_shape]
@@ -229,7 +238,16 @@ theorem live_shape_rejects_empty :
             (∀ y < v.rowCount,
               ((fun (_ : Vt.Vt) (_ : Nat) => (#[] : Vt.Row)) v y).size = v.colCount) ∧
             v.cursorPos.1 < v.colCount ∧
-            v.cursorPos.2 < v.rowCount ∧ v.scrollback.length ≤ Vt.sbCap := by
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
   sorry
 
 @[kills live_shape]
@@ -242,7 +260,16 @@ theorem live_shape_rejects_extra_column :
             v.rowCount ≤ 1000 ∧
             (∀ y < v.rowCount, (v.getRow y).size = Vt.onePast Vt.Vt.colCount v) ∧
             v.cursorPos.1 < Vt.onePast Vt.Vt.colCount v ∧
-            v.cursorPos.2 < v.rowCount ∧ v.scrollback.length ≤ Vt.sbCap := by
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              Vt.onePast Vt.Vt.colCount (v.resize cols rows) = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              Vt.onePast Vt.Vt.colCount (Vt.Vt.init cols rows) = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
   sorry
 
 @[kills live_shape]
@@ -255,7 +282,16 @@ theorem live_shape_rejects_extra_row :
             Vt.onePast Vt.Vt.rowCount v ≤ 1000 ∧
             (∀ y < Vt.onePast Vt.Vt.rowCount v, (v.getRow y).size = v.colCount) ∧
             v.cursorPos.1 < v.colCount ∧
-            v.cursorPos.2 < Vt.onePast Vt.Vt.rowCount v ∧ v.scrollback.length ≤ Vt.sbCap := by
+            v.cursorPos.2 < Vt.onePast Vt.Vt.rowCount v ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                Vt.onePast Vt.Vt.rowCount (v.resize cols rows) = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                Vt.onePast Vt.Vt.rowCount (Vt.Vt.init cols rows) = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
   sorry
 
 @[kills live_shape]
@@ -269,7 +305,15 @@ theorem live_shape_rejects_column_from_one :
             (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
             (Vt.fromOne .column Vt.Vt.cursorPos v).1 < v.colCount ∧
             (Vt.fromOne .column Vt.Vt.cursorPos v).2 < v.rowCount ∧
-            v.scrollback.length ≤ Vt.sbCap := by
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                Vt.fromOne .column Vt.Vt.cursorPos (Vt.Vt.init cols rows) = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
   sorry
 
 @[kills live_shape]
@@ -283,7 +327,15 @@ theorem live_shape_rejects_row_from_one :
             (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
             (Vt.fromOne .row Vt.Vt.cursorPos v).1 < v.colCount ∧
             (Vt.fromOne .row Vt.Vt.cursorPos v).2 < v.rowCount ∧
-            v.scrollback.length ≤ Vt.sbCap := by
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                Vt.fromOne .row Vt.Vt.cursorPos (Vt.Vt.init cols rows) = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
   sorry
 
 @[kills live_shape]
@@ -296,7 +348,64 @@ theorem live_shape_rejects_historyless :
             v.rowCount ≤ 1000 ∧
             (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
             v.cursorPos.1 < v.colCount ∧
-            v.cursorPos.2 < v.rowCount ∧ v.scrollback.length ≤ Vt.historyless := by
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.historyless ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
+  sorry
+
+@[kills live_shape]
+theorem live_shape_rejects_unresized :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed (fun (w : Vt.Vt) (_ : Nat) (_ : Nat) => w) Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            v.cursorPos.1 < v.colCount ∧
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              ((fun (w : Vt.Vt) (_ : Nat) (_ : Nat) => w) v cols rows).colCount = Vt.clampDim cols ∧
+                ((fun (w : Vt.Vt) (_ : Nat) (_ : Nat) => w) v cols rows).rowCount =
+                  Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
+  sorry
+
+@[kills live_shape]
+theorem live_shape_rejects_one_cell :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live (fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            v.cursorPos.1 < v.colCount ∧
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              ((fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) cols rows).colCount = Vt.clampDim cols ∧
+                ((fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) cols rows).rowCount =
+                  Vt.clampDim rows ∧
+                ((fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) cols rows).cursorPos = (0, 0) ∧
+                ((fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) cols rows).scrollback = [] := by
   sorry
 
 @[witness live_shape]
@@ -363,6 +472,27 @@ theorem screenText_text_rejects_escape :
             ∀ c ∈ cs,
               c = '\n' ∨
                 (0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F ∧ ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)) := by
+  sorry
+
+theorem screenText_rows (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    Render.screenText v =
+      ((List.range v.rowCount).flatMap fun y => Render.rowLine (v.getRow y) ++ ['\n']).flatMap
+        String.utf8EncodeChar := by
+  sorry
+
+@[kills screenText_rows]
+theorem screenText_rows_rejects_blank :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          (fun (_ : Vt.Vt) => ([] : Render.Bytes)) v =
+            ((List.range v.rowCount).flatMap fun y => Render.rowLine (v.getRow y) ++ ['\n']).flatMap
+              String.utf8EncodeChar := by
+  sorry
+
+@[witness screenText_rows]
+theorem screenText_rows_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
   sorry
 
 theorem history_text (v : Vt.Vt) :

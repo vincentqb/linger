@@ -858,6 +858,15 @@ the replacement character. -/
 @[expose]
 def scrub (c : Char) : Char := if Printable c then c else '\uFFFD'
 
+/-- The line a capture shows of a row: each cell's character and then its combining marks, every
+one scrubbed (`scrub`), a wide character's shadow cell skipped, and the blanks at the row's end
+dropped. -/
+@[expose]
+def rowLine (row : Vt.Row) : List Char :=
+  ((row.toList.flatMap fun c =>
+          if c.width == 0 then [] else scrub c.base :: c.marks.map scrub).reverse.dropWhile
+      (· == ' ')).reverse
+
 /-- A sequence linger itself writes to the terminal it runs on, in one of ECMA-48's forms. -/
 inductive Write where
   /-- OSC 2, ended by BEL: the window title `text`. -/

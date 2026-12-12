@@ -174,6 +174,52 @@ agent to parse a capture positionally with `rows` from `info`. -/
 theorem screenText_records (v : Vt) :
     linesLF (screenText v) = v.grid.toList.map rowText := linesLF_rows _
 
+/-- A row's text is the specification's line of it (`rowLine`), in UTF-8. -/
+theorem rowText_rowLine (row : Row) :
+    rowText row = (rowLine row).flatMap String.utf8EncodeChar := by
+  have same : textChar = scrub := funext textChar_eq_scrub
+  have scrubbed : ∀ c ∈ rowLine row, safeChar c = c := by
+    intro c member
+    unfold rowLine at member
+    rw [List.mem_reverse] at member
+    have kept := List.mem_reverse.mp ((List.dropWhile_sublist _).subset member)
+    simp only [List.mem_flatMap] at kept
+    obtain ⟨cell, -, shown⟩ := kept
+    split at shown
+    · simp at shown
+    · simp only [List.mem_cons, List.mem_map] at shown
+      rcases shown with base | ⟨mark, -, marked⟩
+      · rw [base]; exact safeChar_scrub _
+      · rw [← marked]; exact safeChar_scrub _
+  unfold rowText dropTrailingBlanks rowChars
+  rw [utf8s_eq_flatMap, same]
+  have kept : (rowLine row).map safeChar = rowLine row := by
+    conv =>
+      rhs; rw [← List.map_id (rowLine row)]
+    exact List.map_congr_left scrubbed
+  change ((rowLine row).map safeChar).flatMap utf8 = _
+  rw [kept]
+  exact congrArg (List.flatMap · (rowLine row)) (funext utf8_eq_utf8EncodeChar)
+
+/-- A capture of a terminal whose grid holds a row for each of its rows is the line of each row
+(`rowLine`) and a line feed after it, in UTF-8. -/
+theorem screenText_rowLines {v : Vt} (h : v.grid.size = v.rowCount) :
+    screenText v =
+      ((List.range v.rowCount).flatMap fun y => rowLine (v.getRow y) ++ ['\n']).flatMap
+        String.utf8EncodeChar := by
+  have rows : v.grid.toList = (List.range v.rowCount).map v.getRow := by
+    apply List.ext_getElem
+    · simp [h]
+    · intro n inside _
+      have below : n < v.grid.size := by simpa using inside
+      simp [Vt.getRow, Array.getD, below]
+  unfold screenText
+  rw [rows, List.flatMap_map, List.flatMap_assoc]
+  congr 1
+  funext y
+  rw [List.flatMap_append, ← rowText_rowLine]
+  rfl
+
 /-- The same contract for `history`: the transcript parses as scrollback rows
 then screen rows, in order. -/
 theorem history_records (v : Vt) :

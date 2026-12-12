@@ -229,11 +229,21 @@ theorem live_shape (v : Vt.Vt)
       1 ≤ v.rowCount ∧
       v.rowCount ≤ 1000 ∧
       (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
-      v.cursorPos.1 < v.colCount ∧ v.cursorPos.2 < v.rowCount ∧ v.scrollback.length ≤ Vt.sbCap := by
+      v.cursorPos.1 < v.colCount ∧
+      v.cursorPos.2 < v.rowCount ∧
+      v.scrollback.length ≤ Vt.sbCap ∧
+      (∀ cols rows : Nat,
+        (v.resize cols rows).colCount = Vt.clampDim cols ∧
+          (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+      ∀ cols rows : Nat,
+        (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+          (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+          (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧ (Vt.Vt.init cols rows).scrollback = [] := by
   have good := Vt.good_of_liveReachable hv
   have shaped := Vt.renderable_of_liveReachable hv
   refine
-    ⟨good.colsPos, good.colsLe, good.rowsPos, good.rowsLe, fun y hy => ?_, good.curX, good.curY, ?_⟩
+    ⟨good.colsPos, good.colsLe, good.rowsPos, good.rowsLe, fun y hy => ?_, good.curX, good.curY, ?_,
+      fun _ _ => ⟨rfl, rfl⟩, fun _ _ => ⟨rfl, rfl, rfl, rfl⟩⟩
   · have row := (shaped.main.2 y).size
     have inside : y < v.grid.size := by
       rw [shaped.main.1]; exact hy
@@ -255,7 +265,16 @@ theorem live_shape_rejects_empty :
             (∀ y < v.rowCount,
               ((fun (_ : Vt.Vt) (_ : Nat) => (#[] : Vt.Row)) v y).size = v.colCount) ∧
             v.cursorPos.1 < v.colCount ∧
-            v.cursorPos.2 < v.rowCount ∧ v.scrollback.length ≤ Vt.sbCap := by
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
   intro h
   have empty := (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.1 0 (by decide +kernel)
   exact absurd empty (by decide +kernel)
@@ -269,7 +288,16 @@ theorem live_shape_rejects_extra_column :
             v.rowCount ≤ 1000 ∧
             (∀ y < v.rowCount, (v.getRow y).size = Vt.onePast Vt.Vt.colCount v) ∧
             v.cursorPos.1 < Vt.onePast Vt.Vt.colCount v ∧
-            v.cursorPos.2 < v.rowCount ∧ v.scrollback.length ≤ Vt.sbCap := by
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              Vt.onePast Vt.Vt.colCount (v.resize cols rows) = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              Vt.onePast Vt.Vt.colCount (Vt.Vt.init cols rows) = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
   intro h
   -- a fresh terminal of 1000 columns, the most a terminal has, which one more passes
   exact absurd (h (Vt.Vt.init 1000 1) (.init 1000 1)).2.1 (by decide +kernel)
@@ -283,7 +311,16 @@ theorem live_shape_rejects_extra_row :
             Vt.onePast Vt.Vt.rowCount v ≤ 1000 ∧
             (∀ y < Vt.onePast Vt.Vt.rowCount v, (v.getRow y).size = v.colCount) ∧
             v.cursorPos.1 < v.colCount ∧
-            v.cursorPos.2 < Vt.onePast Vt.Vt.rowCount v ∧ v.scrollback.length ≤ Vt.sbCap := by
+            v.cursorPos.2 < Vt.onePast Vt.Vt.rowCount v ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                Vt.onePast Vt.Vt.rowCount (v.resize cols rows) = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                Vt.onePast Vt.Vt.rowCount (Vt.Vt.init cols rows) = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
   intro h
   -- a fresh terminal of 1000 rows, the most a terminal has, which one more passes
   exact absurd (h (Vt.Vt.init 1 1000) (.init 1 1000)).2.2.2.1 (by decide +kernel)
@@ -298,7 +335,15 @@ theorem live_shape_rejects_column_from_one :
             (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
             (Vt.fromOne .column Vt.Vt.cursorPos v).1 < v.colCount ∧
             (Vt.fromOne .column Vt.Vt.cursorPos v).2 < v.rowCount ∧
-            v.scrollback.length ≤ Vt.sbCap := by
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                Vt.fromOne .column Vt.Vt.cursorPos (Vt.Vt.init cols rows) = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
   intro h
   -- a fresh terminal of one cell, whose cursor's column counted from 1 is past its one column
   exact absurd (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.1 (by decide +kernel)
@@ -313,7 +358,15 @@ theorem live_shape_rejects_row_from_one :
             (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
             (Vt.fromOne .row Vt.Vt.cursorPos v).1 < v.colCount ∧
             (Vt.fromOne .row Vt.Vt.cursorPos v).2 < v.rowCount ∧
-            v.scrollback.length ≤ Vt.sbCap := by
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                Vt.fromOne .row Vt.Vt.cursorPos (Vt.Vt.init cols rows) = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
   intro h
   -- a fresh terminal of one cell, whose cursor's row counted from 1 is past its one row
   exact absurd (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.2.1 (by decide +kernel)
@@ -327,12 +380,71 @@ theorem live_shape_rejects_historyless :
             v.rowCount ≤ 1000 ∧
             (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
             v.cursorPos.1 < v.colCount ∧
-            v.cursorPos.2 < v.rowCount ∧ v.scrollback.length ≤ Vt.historyless := by
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.historyless ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
   intro h
   -- a shrink from two rows to one leaves one row of history, which no history holds
   exact
-    absurd (h ((Vt.Vt.init 1 2).resize 1 1) (.resize (.init 1 2) 1 1)).2.2.2.2.2.2.2
+    absurd (h ((Vt.Vt.init 1 2).resize 1 1) (.resize (.init 1 2) 1 1)).2.2.2.2.2.2.2.1
       (by decide +kernel)
+
+theorem live_shape_rejects_unresized :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed (fun (w : Vt.Vt) (_ : Nat) (_ : Nat) => w) Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            v.cursorPos.1 < v.colCount ∧
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              ((fun (w : Vt.Vt) (_ : Nat) (_ : Nat) => w) v cols rows).colCount = Vt.clampDim cols ∧
+                ((fun (w : Vt.Vt) (_ : Nat) (_ : Nat) => w) v cols rows).rowCount =
+                  Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              (Vt.Vt.init cols rows).colCount = Vt.clampDim cols ∧
+                (Vt.Vt.init cols rows).rowCount = Vt.clampDim rows ∧
+                (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
+                (Vt.Vt.init cols rows).scrollback = [] := by
+  intro h
+  -- a fresh terminal of 80 columns, which a resize to 200 that keeps it leaves at 80
+  exact absurd ((h (Vt.Vt.init 80 24) (.init 80 24)).2.2.2.2.2.2.2.2.1 200 50).1 (by decide +kernel)
+
+theorem live_shape_rejects_one_cell :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live (fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            v.cursorPos.1 < v.colCount ∧
+            v.cursorPos.2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap ∧
+            (∀ cols rows : Nat,
+              (v.resize cols rows).colCount = Vt.clampDim cols ∧
+                (v.resize cols rows).rowCount = Vt.clampDim rows) ∧
+            ∀ cols rows : Nat,
+              ((fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) cols rows).colCount = Vt.clampDim cols ∧
+                ((fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) cols rows).rowCount =
+                  Vt.clampDim rows ∧
+                ((fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) cols rows).cursorPos = (0, 0) ∧
+                ((fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) cols rows).scrollback = [] := by
+  intro h
+  -- a fresh terminal asked for 80 columns, which one of a single cell does not have
+  exact absurd ((h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.2.2.2.2 80 24).1 (by decide +kernel)
 
 theorem feed_inert (v : Vt.Vt) (bytes : List UInt8) (between : v.atBoundary = true)
     (inert : ∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) :
@@ -431,6 +543,26 @@ theorem screenText_text_rejects_escape :
     decide
   · rw [← Render.utf8_eq_utf8EncodeChar] at byte
     exact absurd (Render.utf8_no_ctl c printable notDel _ byte).1 (by decide)
+
+theorem screenText_rows (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    Render.screenText v =
+      ((List.range v.rowCount).flatMap fun y => Render.rowLine (v.getRow y) ++ ['\n']).flatMap
+        String.utf8EncodeChar :=
+  Render.screenText_rowLines (Vt.renderable_of_liveReachable hv).main.1
+
+theorem screenText_rows_rejects_blank :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          (fun (_ : Vt.Vt) => ([] : Render.Bytes)) v =
+            ((List.range v.rowCount).flatMap fun y => Render.rowLine (v.getRow y) ++ ['\n']).flatMap
+              String.utf8EncodeChar := by
+  intro h
+  -- a fresh terminal of one row, whose capture holds that row's line feed
+  have blank := h (Vt.Vt.init 1 1) (.init 1 1)
+  have one : (Vt.Vt.init 1 1).rowCount = 1 := rfl
+  rw [one] at blank
+  simp [List.flatMap_append] at blank
 
 theorem history_text (v : Vt.Vt) :
     ∃ cs : List Char,
@@ -1075,6 +1207,10 @@ theorem history_grows_applies :
   ⟨Vt.Vt.init 1 1, .init 1 1⟩
 
 theorem live_shape_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
+  ⟨Vt.Vt.init 1 1, .init 1 1⟩
+
+theorem screenText_rows_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
   ⟨Vt.Vt.init 1 1, .init 1 1⟩
 
