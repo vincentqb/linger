@@ -126,10 +126,22 @@ def runnerProbe (dir name : String) : IO UInt32 := do
     let left := socketRoot / s!"linger-leaky-{← Os.Shell.getpid}"
     IO.FS.createDirAll left
     IO.FS.writeFile s!"{dir}/{name}.left" left.toString
+  if name == "bad-exit" then
+    IO.FS.writeFile s!"{dir}/bad-exit.pid.tmp" (toString (← Os.Shell.getpid))
+    IO.FS.rename s!"{dir}/bad-exit.pid.tmp" s!"{dir}/bad-exit.pid"
   if name == "after-error" then
-    -- pacing only: it ends after `bad-exit`, so that the runner still has a child to wait for
-    -- once one failed; load can make it end first, a vacuous pass, never a failure
-    IO.sleep 200
+    -- it ends only once the runner has reaped `bad-exit`, so that the runner still has a child
+    -- to wait for once one failed, however late a loaded host starts either
+    let reaped ←
+      waitFor hangMs do
+          match (← readText s!"{dir}/bad-exit.pid").toNat? with
+          | some pid =>
+            return !(← Os.Shell.alive pid.toUInt32)
+          | none =>
+            return false
+    unless reaped do
+      IO.println "FAILURES: 1"
+      return 1
   if name == "reported-failure" then
     IO.println "FAIL extra fixture"
   if name == "skipped" then
@@ -147,7 +159,8 @@ def suiteRunner : IO Unit :=
     let ready ←
       await "the runner to start four of its five jobs" do
           return ((← dir.readDir).filter (·.fileName.startsWith "job-")).size == 4
-    -- A negative assertion: keep the observation window before releasing them.
+    -- kept as a window: the runner tells nothing when it holds the fifth child back, so nothing
+    -- marks the moment it would have started it, and load can only make the window miss a fifth
     IO.sleep 200
     let held ← dir.readDir
     IO.FS.writeFile (dir / "release") ""

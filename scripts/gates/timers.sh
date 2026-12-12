@@ -6,7 +6,7 @@
 # lingertest's shim smoke test, which they never counted. The quiet suite's windows are a
 # daemon's own wakeups, counted once every event before them was handled and every thread
 # sleeps, and a poll with no timeout that must keep waiting, which only time passing can show.
-SUITE_SLEEP_CAP=19
+SUITE_SLEEP_CAP=17
 es_n="$(code_count 'IO[.]sleep([^[:alnum:]_]|$)' 'Verify/*' 'Linger/*/Suites/*' \
   ':!Linger/Os/Suites/Shim.lean')"
 [ "$es_n" -le "$SUITE_SLEEP_CAP" ] \

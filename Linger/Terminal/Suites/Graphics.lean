@@ -69,6 +69,14 @@ def winchCount (path : System.FilePath) : IO Nat := do
   catch _ =>
     return 0
 
+/-- How many turns of its loop the reporter has logged, a dot each. A missing file is none yet. -/
+def turnCount (path : System.FilePath) : IO Nat := do
+  try
+    let s ← IO.FS.readFile path
+    return (s.toList.filter (· == '.')).length
+  catch _ =>
+    return 0
+
 /-- The graphics suite: kitty and sixel bytes reach an attached client verbatim, and the
 emulator keeps none of their payload. -/
 def run : IO UInt32 :=
@@ -126,10 +134,14 @@ def run : IO UInt32 :=
     -- `sleep` is not interruptible, so a bare `trap; while :; do sleep; done` never
     -- runs the handler — measured, it caught zero signals. POSIX `wait` IS
     -- interrupted by a trapped signal, so the sleep goes in the background and the
-    -- shell blocks in `wait`: that catches every WINCH.
+    -- shell blocks in `wait`: that catches every WINCH. Each turn of the loop then logs a
+    -- dot, and a shell runs a trap before the command after the one the signal came in, so
+    -- once the loop has turned twice since a moment, the trap has logged any SIGWINCH sent
+    -- before it.
     let armed := s!"{wlog}.armed"
     let reporter :=
-      s!"trap 'printf W >> {wlog.toString}' WINCH; : > {armed}; while :; do sleep 1 & wait; done\r"
+      s!"trap 'printf W >> {wlog.toString}' WINCH; : > {armed}; " ++
+        s!"while :; do sleep 1 & wait; printf . >> {wlog.toString}; done\r"
     let w1 ← e.spawn #["attach", "winch"] 80 24
     let _ ← w1.awaitFrame "the attach to winch to draw its first frame"
     w1.type reporter
@@ -137,12 +149,17 @@ def run : IO UInt32 :=
     let base ← winchCount wlog
     w1.bye
     let w2 ← e.spawn #["attach", "winch"] 80 24
-    -- the attach resizes the pty, if at all, before its first frame; the window after it is
-    -- for a signal the trap would log, and load can only shorten what it sees
+    -- the attach resizes the pty, if at all, before its first frame, so the window after it
+    -- ends once the reporter's loop has turned twice since the frame, by when the trap has
+    -- logged any SIGWINCH the attach sent
     let _ ← w2.awaitFrame "the reattach to winch to draw its first frame"
-    IO.sleep 1600
+    let turn ← turnCount wlog
+    let turned ←
+      await "the reporter's loop to turn twice since the reattach drew its first frame" do
+          return (← turnCount wlog) ≥ turn + 2
     let same ← winchCount wlog
-    expect (same == base) "same-size reattach delivers no SIGWINCH (no redraw)"
+    expect (turned && same == base)
+        s!"same-size reattach delivers no SIGWINCH (no redraw) ({same - base} more)"
     w2.bye
     let w3 ← e.spawn #["attach", "winch"] 100 30
     expect (← await "the reporter to log a SIGWINCH" (return (← winchCount wlog) > same))
