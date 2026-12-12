@@ -1535,13 +1535,28 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
   let notifyFd ← bindNotify notifyPath
   let sigRead := UInt32.ofNat w.signals.1
   let sigWrite := UInt32.ofNat w.signals.2
+  -- the handed pipe, or, when its ends cannot be taken over, a pipe of this image's own, whose
+  -- handlers hear the signals the exec held, which the failed adoption left blocked, and whose
+  -- first byte, a 0, has the loop ask at once whether the program ended: a child's end that the
+  -- replaced image's handlers wrote to the handed pipe is lost with it, as is one that a program
+  -- the upgrade ran between the two images heard, as a shell does
   let signals ←
     try
       adoptSignalPipe sigRead sigWrite
-      pure (some sigRead)
+      pure (some (sigRead, sigWrite))
     catch err =>
-      report s!"linger: waiting for the program's end on a timer: {err}"
-      pure none
+      match ← signalPipe.toBaseIO with
+      | .ok (pipeRead, pipeWrite) =>
+        report
+            s!"linger: the signal pipe the image this one replaced handed over could not be taken \
+              over, so this image hears signals on a pipe of its own: {err}"
+        discard <| (write pipeWrite (ByteArray.mk #[0]) 0).toBaseIO
+        pure (some (pipeRead, pipeWrite))
+      | .error made =>
+        report
+            s!"linger: waiting for the program's end on a timer, and a stop signal ends the \
+              daemon at once: {err}; {made}"
+        pure none
   let mut conns : List Conn := []
   let mut cut : List Event := []
   for c in w.conns do
@@ -1559,9 +1574,9 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
   let rt : Rt M :=
     { st, listenFd, ptyFd := UInt32.ofNat w.ptyFd, childPid := UInt32.ofNat w.childPid, conns,
       ptyIn := (Session.queue.offer ptyInCap Session.queue.empty (ByteArray.mk w.ptyIn.toArray)).1,
-      owned := ← IO.mkRef (conns.map (·.fd)), signals, signalWrite := signals.map fun _ => sigWrite,
-      locks, daemonLock, notifyFd, saveCkpt, dropCkpt, saveRecord := record.save,
-      saveFinal := record.saveFinal }
+      owned := ← IO.mkRef (conns.map (·.fd)), signals := signals.map (·.1),
+      signalWrite := signals.map (·.2), locks, daemonLock, notifyFd, saveCkpt, dropCkpt,
+      saveRecord := record.save, saveFinal := record.saveFinal }
   let (rt, answered) ← runEffect rt (.send w.asker .done)
   let latest ← IO.mkRef (← pump rt (cut ++ answered))
   try

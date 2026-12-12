@@ -672,7 +672,9 @@ system stop it, instead of asking on a timer: its read end, then its write end. 
 byte per signal, in the order they came, while it has room: 0 for a child's end, else the signal's
 number; read it all before the next wait. Call it, or `adoptSignalPipe`, once per process, before
 starting the program: it installs the process's handlers for those five signals, so the four stop
-signals no longer end the process, and unblocks them. Both ends close on exec. -/
+signals no longer end the process, and unblocks them. Both ends close on exec. When it fails, it
+unblocks them all the same, so a process left without handlers takes their default actions, a stop
+signal ending it. -/
 def signalPipe : IO (UInt32 × UInt32) := do
   let packed ← Boundary.signalPipe 0xFFFFFFFF 0xFFFFFFFF
   return (packed.toUInt32, (packed >>> 32).toUInt32)
@@ -680,7 +682,9 @@ def signalPipe : IO (UInt32 × UInt32) := do
 /-- `signalPipe` for the pipe whose ends are `read` and `write`, as an image `execImage` started
 inherits them: the bytes the previous image's handlers wrote that nobody read are still in it,
 and a signal the exec held blocked is delivered once the handlers are installed. Both ends close
-on exec again. -/
+on exec again. When they cannot be taken over, as when either is not open, or a number is no
+descriptor, it throws and leaves the signals as the exec left them, blocked, so the caller makes a
+pipe of its own (`signalPipe`), whose handlers then hear a signal that came meanwhile. -/
 def adoptSignalPipe (read write : UInt32) : IO Unit := do
   if read == 0xFFFFFFFF || write == 0xFFFFFFFF then
     throw (IO.userError "adoptSignalPipe: not a descriptor")

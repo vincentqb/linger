@@ -787,16 +787,86 @@ private def handoverChecks (e : Env) : IO Unit := do
       "the daemon that refused the hand-over serves on as it was"
   e.killAll #["a", "w", "r"]
 
+/-- A target for an upgrade, `name` in the suite's directory, that runs `next` with the words it
+was given, and, as the image the upgrade starts, first closes every pipe it was handed past the
+standard three, the session's signal pipe among them, and then runs `before`. -/
+private def unpiping (e : Env) (name next before : String) : IO String := do
+  let script := s!"{e.dir}/{name}"
+  IO.FS.writeFile script
+      ("#!/bin/bash\ncase \" $* \" in\n" ++
+        "*' __upgraded '*) for f in /dev/fd/*; do n=${f##*/}; " ++
+        "if [ \"$n\" -gt 2 ] && [ -p \"$f\" ]; then eval \"exec $n>&-\"; fi; done; " ++
+        s!"{before} ;;\nesac\nexec '{next}' \"$@\"\n")
+  discard <| IO.Process.output { cmd := "chmod", args := #["+x", script] }
+  return script
+
+/-- An upgrade into an image that cannot take over the signal pipe it was handed, here because its
+target closed the pipe before it ran linger: the image says so and hears signals on a pipe of its
+own, so a stop signal then saves the session as it saves any daemon's, and a program that ended
+during the upgrade, before the image installed its handlers, ends the session. The upgrade's
+target runs `next`, a second copy of the built binary. -/
+def unpipedUpgrade (e : Env) (next : String) : IO Unit := do
+  try
+    let (startRc, _, _) ← e.cli #["start", "unpiped", "/bin/cat"]
+    let daemon ← e.daemonPid "unpiped"
+    let asked ← askUpgrade s!"{e.dir}/unpiped.sock" (← unpiping e "unpiping" next ":")
+    if let some pid := daemon then
+      kill pid 15
+    let gone ←
+      await "the daemon of unpiped to end" do
+          match daemon with
+          | some pid =>
+            return !(← alive pid)
+          | none =>
+            return false
+    let record := (← (IO.FS.readBinFile s!"{e.dir}/unpiped.end").toBaseIO).toOption.map (·.toList)
+    let told := has (← e.log "unpiped") "could not be taken over"
+    expect
+        (startRc == 0 && asked.isNone && told && gone &&
+          record == some (Linger.Session.Record.encode (.saved 15)))
+        s!"an image that cannot take over the signal pipe it was handed says so and hears a stop \
+          signal on a pipe of its own, which saves the session ({asked}, {told}, {gone}, \
+          {record})"
+    -- the target ends the program, the last of the words the image is given, and waits until it
+    -- has ended
+    let (endedRc, _, _) ← e.cli #["start", "unpiped-ended", "/bin/cat"]
+    let endedDaemon ← e.daemonPid "unpiped-ended"
+    let ender ←
+      unpiping e "unpiping-ended" next
+          ("for a; do pid=$a; done; kill -9 \"$pid\"; n=0; " ++
+            "while [ \"$n\" -lt 500 ] && ps -o stat= -p \"$pid\" | grep -qv Z; do " ++
+            "n=$((n + 1)); sleep 0.01; done")
+    let endedAsked ← askUpgrade s!"{e.dir}/unpiped-ended.sock" ender
+    let endedGone ←
+      await "the daemon of unpiped-ended to end" do
+          match endedDaemon with
+          | some pid =>
+            return !(← alive pid)
+          | none =>
+            return false
+    let ended :=
+      ((← (IO.FS.readBinFile s!"{e.dir}/unpiped-ended.end").toBaseIO).toOption.map (·.toList)).bind
+        Linger.Session.Record.decode
+    let endedTold := has (← e.log "unpiped-ended") "could not be taken over"
+    expect
+        (endedRc == 0 && endedAsked.isNone && endedTold && endedGone &&
+          ended matches some (.ended _))
+        s!"an image that cannot take over the signal pipe it was handed asks at once whether its \
+          program ended, so a program that ended during the upgrade ends the session \
+          ({endedAsked}, {endedTold}, {endedGone}, {repr ended})"
+  finally
+    e.killAll #["unpiped", "unpiped-ended"]
+
 /-- The upgrade suite. The hand-overs and the upgrade of a stopped daemon, which wait out a daemon
 stopped for a while, run beside the upgrades of the suite's directory (`together`), each in a
 directory of its own (`Env.apart`), since an upgrade with no name moves every session of its
-directory. -/
+directory, as do the upgrades into an image that cannot take over its signal pipe. -/
 def run : IO UInt32 :=
   Env.suite "upgrade" fun e => do
     let next := s!"{e.dir}/linger-next"
     discard <| IO.Process.output { cmd := "cp", args := #[e.bin, next] }
     together
         [upgradeChecks e next, handoverChecks (← e.apart "handover"),
-          stoppedUpgrade (← e.apart "stopped") next]
+          stoppedUpgrade (← e.apart "stopped") next, unpipedUpgrade (← e.apart "unpiped") next]
 
 end Linger.Session.Suites.Upgrade

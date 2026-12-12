@@ -1368,6 +1368,111 @@ def testSignalPipe : IO Unit := do
   check "the signal pipe carries a child's end as 0 and SIGTERM as 15, which ends nothing"
       (heard.contains 0 && heard.count 15 == 1 && heard.all (fun b => b == 0 || b == 15))
 
+/-- The first image of a probe of the signal pipe's failures: this program again, run with `args`,
+as an upgrade's image is, by `execImage`, which blocks the stop signals for the exec. -/
+def execProbe (args : List String) : IO UInt32 := do
+  execImage (← IO.appPath).toString args.toArray #[]
+  return 1
+
+/-- What a probe wrote to `out`, once it wrote anything, or nothing at the hang bound. -/
+def probeSaid (out : String) : IO String := do
+  let deadline := (← monotonicMs) + hangMs
+  let mut said := ""
+  while said.isEmpty && (← monotonicMs) < deadline do
+    said := (← (IO.FS.readFile out).toBaseIO).toOption.getD ""
+    if said.isEmpty then
+      IO.sleep 20
+  return said
+
+/-- The image `execProbe` became for `testAdoptHolds`: take over a signal pipe whose ends are not
+open, as an image whose handed pipe was closed does, write to `out` whether that failed, and, once
+`sent` names the file the check writes after its SIGTERM, make a pipe of its own, as such an image
+does next, and write to `out` the bytes that pipe carries within the hang bound. -/
+def adoptFailedProbe (out sent : String) : IO UInt32 := do
+  let failed ← throws (adoptSignalPipe 1000 1001)
+  IO.FS.writeFile out (if failed then "failed" else "adopted")
+  let deadline := (← monotonicMs) + hangMs
+  while !(← System.FilePath.pathExists sent) do
+    unless ← nap deadline 20 do
+      break
+  let (fd, _) ← signalPipe
+  let mut heard : List UInt8 := []
+  while heard.isEmpty && (← monotonicMs) < deadline do
+    let revs ← poll #[fd] #[POLLIN] 200
+    if revs[0]! &&& POLLIN != 0 then
+      if let some bytes← read fd 65536 then
+        heard := heard ++ bytes.toList
+  IO.FS.writeFile out s!"heard {heard}"
+  return 0
+
+/-- A failed adoption of a signal pipe leaves the stop signals the exec before it blocked as they
+were, so a SIGTERM that comes before the image makes a pipe of its own waits for that pipe's
+handlers, which carry it as 15, and the image, which then ends as it chooses, exits 0. -/
+def testAdoptHolds : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let out := (dir / "adopted").toString
+    let sent := (dir / "sent").toString
+    let probe ←
+      IO.Process.spawn
+          { cmd := (← IO.appPath).toString, args := #["--exec-probe", "--adopt-failed", out, sent],
+            stdin := .null, stdout := .null, stderr := .null }
+    let said ← probeSaid out
+    kill probe.pid 15
+    IO.FS.writeFile sent ""
+    let status ← reap probe.pid
+    if status == -1 then
+      kill probe.pid 9
+      discard <| reap probe.pid
+    let heard := (← (IO.FS.readFile out).toBaseIO).toOption.getD ""
+    check "a failed adoption of a signal pipe holds a SIGTERM for the image's own pipe to carry"
+        (said == "failed" && status == 0 && heard == "heard [15]")
+
+/-- Whether making a signal pipe fails once this process has opened every descriptor its limit
+lets it, up to 4096: each one it opened closes as it returns. -/
+def pipeFailsFull : IO Bool := do
+  let mut held : Array IO.FS.Handle := #[]
+  let mut full := false
+  while !full && held.size < 4096 do
+    try
+      held := held.push (← IO.FS.Handle.mk "/dev/null" .read)
+    catch _ =>
+      full := true
+  let failed ← throws signalPipe
+  return full && failed && !held.isEmpty
+
+/-- The image `execProbe` became for `testPipeFails`, under the limit of descriptors its shell
+set: write to `out` whether making a signal pipe failed with every descriptor open, and wait out
+the hang bound, which a stop signal the failure left blocked does not cut short. -/
+def pipeFailedProbe (out : String) : IO UInt32 := do
+  let failed ← pipeFailsFull
+  IO.FS.writeFile out (if failed then "failed" else "made")
+  let deadline := (← monotonicMs) + hangMs
+  while ← nap deadline 100 do
+    pure ()
+  return 0
+
+/-- A signal pipe that cannot be made, here because every descriptor the process may open is open,
+unblocks the stop signals the exec before it blocked, so a SIGTERM then ends the image at once, as
+it ends any process that installed no handler for it: 128 + 15. -/
+def testPipeFails : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let out := (dir / "made").toString
+    let probe ←
+      IO.Process.spawn
+          { cmd := "/bin/sh",
+            args :=
+              #["-c", "ulimit -n 64 && exec \"$0\" --exec-probe --pipe-failed \"$1\"",
+                (← IO.appPath).toString, out],
+            stdin := .null, stdout := .null, stderr := .null }
+    let said ← probeSaid out
+    kill probe.pid 15
+    let status ← reap probe.pid
+    if status == -1 then
+      kill probe.pid 9
+      discard <| reap probe.pid
+    check "a signal pipe that cannot be made unblocks the stop signals, so a SIGTERM ends the image"
+        (said == "failed" && status == 143)
+
 /-- An exec that fails returns: the process carries on as it was, and a descriptor it was asked to
 keep, which it unmarked for the exec, closes on exec again, so a program the process starts next
 does not inherit it. -/
@@ -1440,6 +1545,12 @@ public def main (args : List String) : IO UInt32 := do
     return ← termOrphanProbe trigger
   if let ["--handed-probe", out, cap, handed] := args then
     return ← handedProbe out (cap.toNat?.getD 0) (handed == "true")
+  if let "--exec-probe" :: rest := args then
+    return ← execProbe rest
+  if let ["--adopt-failed", out, sent] := args then
+    return ← adoptFailedProbe out sent
+  if let ["--pipe-failed", out] := args then
+    return ← pipeFailedProbe out
   if let ["--detached-path-child", logPath] := args then
     return if (← throws (spawnDetached 0o600 "detached-plain" #["two words", ""] logPath)) then 1
       else 0
@@ -1480,6 +1591,8 @@ public def main (args : List String) : IO UInt32 := do
   testRuntimeAnswers
   testWaits
   testExecFails
+  testAdoptHolds
+  testPipeFails
   testSignalPipe
   let n ← failed.get
   IO.println (if n == 0 then "ALL PASS" else s!"{n} FAILURES")

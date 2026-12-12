@@ -1035,6 +1035,16 @@ static void mask_piped(int how) {
     pthread_sigmask(how, &set, NULL);
 }
 
+/* A failure of linger_signal_pipe to make its pipe: the signals linger_exec_image blocked are
+ * unblocked, so that a process left without handlers is stopped by them as any process is, and
+ * `err` is returned. A failure to adopt a pipe does not come here: it leaves them as they are,
+ * blocked after an exec, for the pipe its caller makes next, whose handlers then hear a signal
+ * that came meanwhile. */
+static lean_obj_res signal_pipe_failed(lean_obj_res err) {
+    mask_piped(SIG_UNBLOCK);
+    return err;
+}
+
 /* linger_signal_pipe : UInt32 -> UInt32 -> IO UInt64
  * A pipe this process's handlers for SIGCHLD and for SIGHUP, SIGINT, SIGQUIT and SIGTERM write
  * one byte to per signal: 0 when a child ends, else the signal's number. Returns write<<32 | read.
@@ -1049,18 +1059,21 @@ static void mask_piped(int how) {
  * meanwhile is delivered now. SA_NOCLDSTOP: a stop is no end; SA_RESTART: read and write resume
  * after a signal (poll still returns EINTR, which linger_poll reports as no event, and the next
  * poll sees the byte). When a handler cannot be installed, the ones already installed are put
- * back as they were, a pipe it made is closed, and it fails. */
+ * back as they were, a pipe it made is closed, and it fails. When it fails to make a pipe, it
+ * unblocks the signals all the same (signal_pipe_failed), so the process takes their default
+ * actions; when it fails to adopt one, it leaves them as they were, blocked after an exec, so a
+ * signal that comes before the caller's own pipe waits for that pipe's handlers. */
 LEAN_EXPORT lean_obj_res linger_signal_pipe(uint32_t adopt_read, uint32_t adopt_write) {
     int fds[2];
     int made = adopt_read == 0xFFFFFFFFu && adopt_write == 0xFFFFFFFFu;
     if (made) {
-        if (pipe(fds) < 0) return io_err("pipe");
+        if (pipe(fds) < 0) return signal_pipe_failed(io_err("pipe"));
         for (int i = 0; i < 2; i++) {
             if (fcntl(fds[i], F_SETFD, FD_CLOEXEC) < 0 || set_nonblock(fds[i]) < 0) {
                 int e = errno;
                 close(fds[0]);
                 close(fds[1]);
-                return io_err_code("fcntl", e);
+                return signal_pipe_failed(io_err_code("fcntl", e));
             }
         }
     } else {
@@ -1089,7 +1102,8 @@ LEAN_EXPORT lean_obj_res linger_signal_pipe(uint32_t adopt_read, uint32_t adopt_
                 close(fds[0]);
                 close(fds[1]);
             }
-            return io_err_code("sigaction", e);
+            lean_obj_res err = io_err_code("sigaction", e);
+            return made ? signal_pipe_failed(err) : err;
         }
     }
     mask_piped(SIG_UNBLOCK);
