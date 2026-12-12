@@ -256,15 +256,19 @@ answered -32803, `no answer from the session's daemon`, when the attach ends: it
 or may not have reached the session. At most 64 controls await their daemon; one more gets -32803 at
 once, saying that nothing was typed. A `name@host` attach's controls go to its host's `serve`, and
 each is answered as the host answered it, or -32803, `no answer from linger serve on 'host'`, when
-the host's `serve` gives none. A read-only attach refuses both with -32001, `read-only: input
-refused`, and its session receives nothing of them; an attach is read-only from then on once its
-connection to the daemon is gone, as when the session ends, once its daemon hung up on it, which
-`serve` sees before it steps the client's next line, or once a write on it failed. When the session
-ends, the last update carries `closed` with the answer its ending gives. Every session `linger
-attach` reaches, `session/attach` reaches as it does: a saved
-session is resumed and streams; an ended one whose ending nobody saw streams the repaint of the
-screen its program left, then `closed` with how its program ended, and its checkpoint is
-discarded, its ending kept for `wait` and `ls` and its final screen for `capture`; a
+the host's `serve` gives none; but a host's `serve` of a build before 398 answers keys `done`
+whatever its session's daemon dropped, so a `session/input` it answered so is answered -32803,
+`HOST runs build N of linger, whose serve does not tell what its session's daemon drops, so these
+keys may or may not have reached the session; upgrade it`, and a `session/resize` as it answered.
+A read-only attach refuses both with -32001, `read-only: input refused`, and its session receives
+nothing of them; an attach is read-only from then on once its connection to the daemon is gone,
+as when the session ends, once its daemon hung up on it, which `serve` sees before it steps the
+client's next line, or once a write on it failed. When the session ends, the last update carries
+`closed` with the answer its ending gives. Every session `linger attach` reaches, `session/attach`
+reaches as it does: a saved session is resumed and streams; an ended one whose ending nobody saw
+streams the repaint of the screen its program left, then `closed` with how its program ended,
+and its checkpoint is discarded, its ending kept for `wait` and `ls` and its final screen for
+`capture`; a
 read-only attach of a saved one shows its screen until the client detaches, and keeps it saved;
 and a `name@host` session streams from its host's `session/attach`. A writable attach or table of a
 `name@host` session whose host's `serve` is of a build before 335, which answers a control once it
@@ -395,12 +399,16 @@ Blanks separate words, which are never quoted or expanded. A line whose first wo
 `#` is a comment. Every command on a remote session runs `linger serve` on its host through its
 command and calls the method of its request there, as any client of `serve` does, with every
 argument in JSON, so no shell reads any of them: what the command finds, shows and says is what the
-host's linger answered, each line it said prefixed with the host. An attach is linger's own attach
-client, conversing with the host's `session/attach`: the detach key, the title, the synchronized
-repaint and the handback are the same as for a local session, and the far end needs no terminal.
-It sends its keys and its size to a host of build 335 or later as notifications, which await no
-answer, so that none is refused while the session's daemon has yet to confirm those before it, and
-to an older host as requests, which its `serve` answers once it wrote them. `ls -r` calls
+host's linger answered, each line it said prefixed with the host. A host of a build before 396
+answers a send `done` whatever its session's daemon dropped, so a send there that the host
+answered 0 or 1 exits 125, saying `HOST runs build N of linger, whose send does not tell what its
+session's daemon drops, so what was sent may or may not have reached the session; upgrade it`.
+An attach is linger's own attach client, conversing with the host's `session/attach`: the detach
+key, the title, the synchronized repaint and the handback are the same as for a local session,
+and the far end needs no terminal. It sends its keys and its size to a host of build 335 or later
+as notifications, which await no answer, so that none is refused while the session's daemon has
+yet to confirm those before it, and to an older host as requests, which its `serve` answers once
+it wrote them. `ls -r` calls
 `sessions/list` of each host and lists the records it returns, each named `name@host`. A host that
 does not answer within 3 s lists as `?`; a host whose linger does not speak `serve` is refused,
 `HOST runs a linger without serve; install a current linger there`, and lists as `?` with that

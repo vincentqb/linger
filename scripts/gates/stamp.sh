@@ -44,3 +44,32 @@ for phrase in "a host of build $fenced_build or later" "a build before $fenced_b
   tr '\n' ' ' < README.md | grep -q "$phrase" \
     || fail "README.md must name the first build whose serve fences a control as \"$phrase\""
 done
+# The first build whose `send` tells what its session's daemon dropped (`Remote.sendCountBuild`) and
+# the first whose `serve` tells what a daemon dropped of keys (`Remote.keyCountBuild`), which linger
+# reads in a host's welcome, are the steps that brought them: the step of the oldest commit that
+# wrote the count (`Send.Heard`'s confirmed count, `Near.answer`), or this tree's while it writes it
+# first; README.md names each as the hosts whose answers linger takes as no confirmation. A shallow
+# clone checks only that each is no later than this build.
+counted_build() {                         # counted_build <name> <marker> <path> <what>
+  counted="$(code_grep "^def Remote[.]$1 : Nat := [0-9]+\$" 'Linger/App/*.lean' \
+    | sed -n 's/.*:= \([0-9][0-9]*\)$/\1/p')"
+  [ "$(printf '%s\n' "$counted" | grep -c .)" -eq 1 ] \
+    || fail "Linger/App must define Remote.$1 once, as a number: the first build whose $4"
+  if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+    [ "$counted" -le "$build_stamp" ] \
+      || fail "Remote.$1 says $counted, a build after this one, $build_stamp"
+  else
+    counted_first="$(git log --reverse --no-color --format=%s -S"$2" -- "$3" | head -1)"
+    counted_step="$build_stamp"
+    [ -z "$counted_first" ] \
+      || counted_step="$(printf '%s\n' "$counted_first" | sed -n 's/^step \([0-9][0-9]*\):.*/\1/p')"
+    [ "$counted" = "$counted_step" ] \
+      || fail "Remote.$1 says $counted, but the step that first wrote $2 in $3 is ${counted_step:-no step}: write that step's number there"
+  fi
+  tr '\n' ' ' < README.md | grep -q "a build before $counted" \
+    || fail "README.md must name the first build whose $4 as \"a build before $counted\""
+}
+counted_build sendCountBuild '| confirmed (dropped : Nat)' Linger/App/CoreSpec/Commands.lean \
+  "send tells what its session's daemon dropped"
+counted_build keyCountBuild 'def Near.answer' Linger/App/CoreSpec.lean \
+  "serve tells what a daemon dropped of keys"

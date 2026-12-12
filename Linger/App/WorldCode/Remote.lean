@@ -30,7 +30,12 @@ carries (`Serve.Remote.relay`), and what the client sends as the attach's conver
 its terminal's size and its leaving (`Serve.Remote.up`, `Serve.Remote.leave`). A remote table is
 a bridge to the host's `session/table` (`tableBridge`): its updates are frames, which it applies
 to the grid the table's subscriber holds and hands on as grids, and the table converses on it as
-an attach does, its keys and its size relayed as the table's (`Serve.Remote.noted`). -/
+an attach does, its keys and its size relayed as the table's (`Serve.Remote.noted`). A bridge of
+`serve`'s hands its step a host's answers of keys as no confirmation when the host's welcome names
+a build whose `serve` answers keys `done` whatever its session's daemon dropped
+(`Serve.Remote.taken`), and a command keeps what the host wrote (`Asked.wrote`), so that a send's
+answer of a host whose `send` answers so is no confirmation either (`Serve.Remote.sendUncounted`).
+-/
 
 namespace Linger.App.Remote
 
@@ -50,6 +55,9 @@ structure Asked where
   /-- The build of the host's `serve`, one before `Serve.Remote.fencedBuild`, on which linger
   refused a writable attach or table of `serve`'s (`Serve.Remote.refusing`). -/
   stale : Option Nat := none
+  /-- The messages linger read of the host's `serve`, among them its welcome, which names its
+  build (`Serve.Remote.sendUncounted`). -/
+  wrote : List ExactJSON.Value := []
 
 /-- The lines of what a transport wrote to its standard error, as clean text, empty ones left out. -/
 private def errorLines (text : String) : List String :=
@@ -104,7 +112,7 @@ private def finish (talk : Command.Talk) (before : List ExactJSON.Value) : IO As
   let status ← talk.finish
   return { heard := Linger.App.Serve.remote.heard (before ++ rest) status,
            errors := errorLines (← talk.errors),
-           unwelcomed := Serve.Remote.unwelcomed (before ++ rest) }
+           unwelcomed := Serve.Remote.unwelcomed (before ++ rest), wrote := before ++ rest }
 
 /-- **Ask a host's `serve`** of a call of the client `client`: write the handshake and the call
 (`Serve.Remote.lines`), end its input, read what it writes until it ends, and read what it told
@@ -155,7 +163,8 @@ def stream (transport : Linger.Target.Remote.Transport) (terminal : Bool) (clien
     let asked ← finish talk []
     if asked.heard matches .refused then
       return asked
-    return { asked with heard := Linger.App.Serve.remote.heard last 0 }
+    return { asked with
+        heard := Linger.App.Serve.remote.heard last 0, wrote := last }
   catch err =>
     talk.stop
     throw err
@@ -207,7 +216,8 @@ then the `closed` of its updates, `updates`, until the host's output ends; a str
 without ending the attach tells the client its connection was lost. For an attach or a table of
 `serve`, whose controls the step forwards to the host (`asks`), a response is the host's answer of
 a control's request only when its id is the oldest request's the bridge awaits (`awaited`), which
-it hands the step (`Asks.replied`): any other response, or a line that is no JSON, ends the bridge,
+it hands the step as `hear` takes it of whether the request carries keys (`Asks.replied`,
+`Serve.Remote.taken`): any other response, or a line that is no JSON, ends the bridge,
 telling the client the host answered out of turn (`astray`), as a lost connection ends it, and
 nothing more the host writes is taken, so that no answer is ever taken for a control it is not of;
 the client's attach ends, and every control the step awaits is answered that the host gave no
@@ -215,7 +225,11 @@ answer (`Link.settle`). -/
 private def relayDown (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id : Id)
     (updates : String) (down : ExactJSON.Value → IO (List Linger.Session.Wire.Msg))
     (final : IO.Ref (Option (String × ExactJSON.Value))) (asks : Option Asks)
-    (awaited : IO.Ref (List Nat)) : IO Unit := do
+    (awaited : IO.Ref (List (Nat × Bool)))
+    (hear :
+      Bool →
+        Except ExactJSON.RPC.Error ExactJSON.Value → Except ExactJSON.RPC.Error ExactJSON.Value) :
+    IO Unit := do
   let mut ended := false
   -- whether the host answered other than the bridge asked, after which nothing it writes is taken
   let mut strayed := false
@@ -237,8 +251,8 @@ private def relayDown (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt
         let taken ←
           awaited.modifyGet fun waiting =>
               match waiting, answering, Serve.Remote.answer? message with
-              | next :: rest, some (.integer n), some answer =>
-                if n = (next : Int) then (some answer, rest) else (none, waiting)
+              | (next, keys) :: rest, some (.integer n), some answer =>
+                if n = (next : Int) then (some (hear keys answer), rest) else (none, waiting)
               | _, _, _ => (none, waiting)
         match taken with
         | some answer =>
@@ -275,10 +289,10 @@ attach go (`Serve.Remote.leave`) and end the host's input. An `info` request, wh
 to be woken, as `serve` wakes an attach it closed, is answered at once, with no fields. For an
 attach or a table of `serve`, whose controls the step forwards (`asks`), each key and size is
 written as the step forwarded it, a request or a notification (`Serve.Remote.forwarded`), each
-request's id awaited (`awaited`) before it is written. -/
+request's id awaited (`awaited`) before it is written, with whether it carries keys. -/
 private def relayUp (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id : Id)
     (up : Nat → Linger.Session.Wire.Msg → List String) (asks : Option Asks)
-    (awaited : IO.Ref (List Nat)) : IO Unit := do
+    (awaited : IO.Ref (List (Nat × Bool))) : IO Unit := do
   let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
   let mut next := 3
   repeat
@@ -306,7 +320,7 @@ private def relayUp (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32
               | [] => (false, [])
         if let some line := Serve.Remote.forwarded id request next message then
           if request then
-            awaited.modify (· ++ [next])
+            awaited.modify (· ++ [(next, message matches .input _)])
           discard <| talk.say line
           next := next + 1
       | _, _ =>
@@ -316,17 +330,20 @@ private def relayUp (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32
   discard <| talk.say (Serve.Remote.leave id next)
   talk.hangUp
 
-/-- Bridge a client to a host's `serve` as the attach `id`, request 2, for the client `client`:
-once the host's `serve` has shaken hands, write it `opening`, then the end of a connection on which
-the client converses as with a daemon, whose frames `down` gives of what the host writes and whose
-messages `up` writes to the host as one of `Serve.Remote.fencedBuild` or later or as an older one,
-as its welcome names its build (`Serve.Remote.fenced`) (`relayDown`, `relayUp`), the attach's
-updates being `updates`, speaking for `serve`'s step as `asks` says; or, when the host did not
-shake hands, what it told linger, and when `serve` asks for a writable attach or table (`readOnly`
-false) on a host whose `serve` answers a control `done` once it wrote it, what it told linger and
-that host's build, nothing written past the handshake (`Serve.Remote.refusing`). -/
+/-- Bridge a client to a host's `serve`, the host `host`, as the attach `id`, request 2, for the
+client `client`: once the host's `serve` has shaken hands, write it `opening`, then the end of a
+connection on which the client converses as with a daemon, whose frames `down` gives of what the
+host writes and whose messages `up` writes to the host as one of `Serve.Remote.fencedBuild` or
+later or as an older one, as its welcome names its build (`Serve.Remote.fenced`) (`relayDown`,
+`relayUp`), the attach's updates being `updates`, speaking for `serve`'s step as `asks` says, each
+answer of the host's to a request of keys taken as no confirmation when its welcome names a build
+whose `serve` answers keys `done` whatever its session's daemon dropped (`Serve.Remote.taken`,
+`Serve.Remote.keysUncounted`); or, when the host did not shake hands, what it told linger, and
+when `serve` asks for a writable attach or table (`readOnly` false) on a host whose `serve`
+answers a control `done` once it wrote it, what it told linger and that host's build, nothing
+written past the handshake (`Serve.Remote.refusing`). -/
 private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : Bool)
-    (client : String) (opening : List String) (updates : String)
+    (client host : String) (opening : List String) (updates : String)
     (down : ExactJSON.Value → IO (List Linger.Session.Wire.Msg))
     (up : Bool → Nat → Linger.Session.Wire.Msg → List String) (readOnly : Bool)
     (asks : Option Asks) : IO (Except Asked Bridge) := do
@@ -347,9 +364,14 @@ private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : 
     let id : Id := .integer 2
     let final ← IO.mkRef (none : Option (String × ExactJSON.Value))
     let lock ← Std.Mutex.new ()
-    -- the ids of the forwarded requests whose answers the bridge awaits, the oldest first
-    let awaited ← IO.mkRef ([] : List Nat)
-    let down ← IO.asTask (relayDown talk lock ours id updates down final asks awaited) .dedicated
+    -- the ids of the forwarded requests whose answers the bridge awaits, the oldest first, each
+    -- with whether it carries keys
+    let awaited ← IO.mkRef ([] : List (Nat × Bool))
+    -- a host before `Serve.Remote.keyCountBuild` answers keys `done` whatever its daemon dropped
+    let hear (keys : Bool) :=
+      Serve.Remote.taken host (Linger.App.Serve.remote.keysUncounted keys [hello])
+    let down ←
+      IO.asTask (relayDown talk lock ours id updates down final asks awaited hear) .dedicated
     let up ←
       IO.asTask (relayUp talk lock ours id (up (Serve.Remote.fenced [hello])) asks awaited)
           .dedicated
@@ -369,27 +391,29 @@ private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : 
         | some (key, value) => [hello, .table #[("id", id.value), (key, value)]]
         | none => [hello]
       return { heard := Linger.App.Serve.remote.heard answered status,
-               errors := errorLines (← talk.errors) }
+               errors := errorLines (← talk.errors), wrote := answered }
     return .ok { fd := theirs, join }
   catch err =>
     talk.stop
     throw err
 
-/-- **Bridge an attach client to a host's `session/attach`** of the session `name`, for the client
-`client`, starting it with `command` when none holds the name, with the client as its starter:
+/-- **Bridge an attach client to a host's `session/attach`** of the session `name` of `host`, for
+the client `client`, starting it with `command` when none holds the name, with the client as its
+starter:
 once the host's `serve` has shaken hands, the client's end of a connection on which the client
 converses as with a daemon, its first message the attach in its mode and size, which the bridge
 calls `session/attach` with, and the host's stream relayed to it as frames (`Serve.Remote.relay`),
 speaking for `serve`'s step as `asks` says; or, when the host did not shake hands or `serve` opens
 no attach, writable unless `readOnly`, on it (`Serve.Remote.refusing`), what it told linger. -/
-def bridge (transport : Linger.Target.Remote.Transport) (terminal : Bool) (client name : String)
-    (readOnly : Bool) (command : List String) (asks : Option Asks) : IO (Except Asked Bridge) :=
-  bridgeWith transport terminal client [] "session/output"
+def bridge (transport : Linger.Target.Remote.Transport) (terminal : Bool)
+    (client host name : String) (readOnly : Bool) (command : List String) (asks : Option Asks) :
+    IO (Except Asked Bridge) :=
+  bridgeWith transport terminal client host [] "session/output"
     (fun message => pure (Linger.App.Serve.remote.relay (.integer 2) message))
     (Serve.Remote.up (.integer 2) name command) readOnly asks
 
-/-- **Bridge a table to a host's `session/table`** of the session `name`, for the client `client`,
-read-only on request: once the host's `serve` has shaken hands, it asks for the table
+/-- **Bridge a table to a host's `session/table`** of the session `name` of `host`, for the client
+`client`, read-only on request: once the host's `serve` has shaken hands, it asks for the table
 (`Serve.Remote.tabling`), and gives the end of a connection on which the table converses as an
 attach does with a daemon, its keys and its size relayed as the table's `session/input` and
 `session/resize` (`Serve.Remote.noted`), while each update of the host's table is applied to the
@@ -398,10 +422,11 @@ grid its subscriber holds, which `grids` takes, before what ends the attach, as 
 or, when the host did not shake hands or `serve` opens no table, writable unless `readOnly`, on it
 (`Serve.Remote.refusing`), what it told linger. -/
 def tableBridge (transport : Linger.Target.Remote.Transport) (terminal : Bool)
-    (client name : String) (readOnly : Bool) (grids : Serve.Table.Grid → IO Unit)
+    (client host name : String) (readOnly : Bool) (grids : Serve.Table.Grid → IO Unit)
     (asks : Option Asks) : IO (Except Asked Bridge) := do
   let held ← IO.mkRef (none : Option Serve.Table.Grid)
-  bridgeWith transport terminal client [Serve.Remote.tabling name readOnly] "session/table/changed"
+  bridgeWith transport terminal client host [Serve.Remote.tabling name readOnly]
+      "session/table/changed"
       (fun message => do
         let (grid, frames) := Serve.Remote.tableRelay (.integer 2) (← held.get) message
         if let some grid := grid then

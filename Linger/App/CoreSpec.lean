@@ -2399,6 +2399,28 @@ def Remote.Stale (messages : List Value) (build : Nat) : Prop :=
       welcome.protocolVersion ∈ versions ∧
       welcome.serverInfo.build = build ∧ build < Remote.fencedBuild
 
+/-- The first build whose `send` answers `done` only once the session's daemon told it that it
+dropped none of what it sent, and not done once it told it dropped some (`Send.Heard`): the step
+that brought that, which `scripts/gates.sh` reads in the commit that first wrote `Send.Heard`'s
+count. -/
+@[expose]
+def Remote.sendCountBuild : Nat := 396
+
+/-- The first build whose `serve` answers a control of keys `done` only once the session's daemon
+told it that it dropped none of the connection's keys since its last answer, and else that it
+dropped keys (`Near.answer`): the step that brought that, which `scripts/gates.sh` reads in the
+commit that first wrote `Near.answer`. -/
+@[expose]
+def Remote.keyCountBuild : Nat := 398
+
+/-- **A host's `serve` is of the build `build`, one before `threshold`**: it shook hands as that
+build. -/
+@[expose]
+def Remote.Before (messages : List Value) (build threshold : Nat) : Prop :=
+  ∃ welcome : Welcome,
+    Remote.answerOf messages 1 "result" = some welcome.json ∧
+      welcome.protocolVersion ∈ versions ∧ welcome.serverInfo.build = build ∧ build < threshold
+
 /-- **What a host answered the call**, request 2, of the answers whose codes `code` gives: its
 result, exactly a `Result` whose `answer` and `code` are the answer's name and code, and which shows
 `shows`; or, where no result answered it and an error did, as a method a `serve` does not answer or
@@ -2514,6 +2536,13 @@ structure RemoteClient where
   /-- The build of a host's `serve` on which linger refuses an attach or a table of `serve`'s, of
   whether it is read-only and what the host wrote, or none (`Remote.refusing`). -/
   refusing : Bool → List Value → Option Nat
+  /-- The build of a host's `serve` whose answer of a request linger takes as no confirmation, of
+  the request, what the host wrote and its answer, or none (`Remote.sendUncounted`). -/
+  sendUncounted : Api.Request → List Value → Os.Answer → Option Nat
+  /-- The build of a host's `serve` whose answers of the requests a control of `serve`'s became
+  linger takes as no confirmation, of whether they carry keys and what the host wrote, or none
+  (`Remote.keysUncounted`). -/
+  keysUncounted : Bool → List Value → Option Nat
 
 /-- **A call names one request and gets one answer**, of what `serve` reads and writes as JSON,
 `J`, whose `request?` reads a call's request and input, whose `result` is the result `serve` gives
@@ -2524,8 +2553,10 @@ whose `parse` reads its words, whose `answer` gives the answer of what a request
 (`RemoteClient`), whose `call` writes a remote call, whose `heard` reads what a host's `serve` wrote
 and its command's exit status, whose `found` gives what a command finds of a host's answer, whose
 `said` the lines a command says of what a host said, whose `rows` makes a host's rows of the
-records it listed and whose `refusing` names the build of a host it opens no attach or table on,
-and linger's targets, `T`, whose `scrub` makes a name or a line clean text, whose
+records it listed, whose `refusing` names the build of a host it opens no attach or table on and
+whose `sendUncounted` and `keysUncounted` name the build of a host whose answers of a send and of
+a control's keys it takes as no confirmation, and linger's targets, `T`, whose `scrub` makes a name
+or a line clean text, whose
 `accept` says which names a command takes and whose `argv` gives the words a transport runs: a call
 reads as the request its words parse as, with its input, exactly when it carries that input, and its
 method names the request's operation; a result says the answer's name and code and what the request
@@ -2535,7 +2566,13 @@ and an `initialize` with a name that is not clean is refused with invalid params
 nothing; a remote call is exact (`Remote.Exact`) and a host's rows are what its `sessions/list`
 returns (`Remote.Rows`); a writable attach or table is refused on exactly a host whose `serve` is
 of a build before `Remote.fencedBuild`, naming that build (`Remote.Stale`), and a read-only one on
-none; and a transport runs `linger serve` after its command. -/
+none; the answer `done` or not done of a send is taken as no confirmation of exactly a host whose
+`serve` is of a build before `Remote.sendCountBuild`, naming that build (`Remote.Before`), whose
+`send` answers `done` whatever its session's daemon dropped, and no other answer or request of any
+host; the answers of a control's requests of keys are taken so of exactly a host whose `serve` is
+of a build before `Remote.keyCountBuild`, naming that build, whose `serve` answers keys `done`
+whatever its session's daemon dropped, and those of a size, which a daemon never drops, of none;
+and a transport runs `linger serve` after its command. -/
 @[expose, reducible]
 def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R : RemoteClient)
     (T : Linger.Target.Targets) : Prop :=
@@ -2584,6 +2621,14 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
       Remote.Rows R.heard R.rows T.accept C.code host messages status records) ∧
     (∀ (readOnly : Bool) (messages : List Value) (build : Nat),
       R.refusing readOnly messages = some build ↔ readOnly = false ∧ Remote.Stale messages build) ∧
+    (∀ (request : Api.Request) (messages : List Value) (answer : Os.Answer) (build : Nat),
+      R.sendUncounted request messages answer = some build ↔
+        request.op = .send ∧
+          (answer = .done ∨ answer = .notDone) ∧
+          Remote.Before messages build Remote.sendCountBuild) ∧
+    (∀ (keys : Bool) (messages : List Value) (build : Nat),
+      R.keysUncounted keys messages = some build ↔
+        keys = true ∧ Remote.Before messages build Remote.keyCountBuild) ∧
     ∀ t : Linger.Target.Remote.Transport, T.argv t = t.command ++ ["linger", "serve"]
 
 /-- The notification that carries an update of an attach's stream, `session/output`, with these

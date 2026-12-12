@@ -11,8 +11,9 @@ What linger does as the client of a remote host's `serve`, as the headlines stat
 a remote call (`Remote.call`), reads what the host wrote and its command's exit status
 (`Remote.heard`), finds and says what the host answered (`Remote.found`, `Remote.said`) and makes
 the host's rows of the records it listed (`Remote.rows`), how it relays the host's attach
-(`Remote.relay`) and writes the keys typed into it (`Remote.keys`), and on which hosts it opens no
-writable attach or table (`Remote.refusing`). -/
+(`Remote.relay`) and writes the keys typed into it (`Remote.keys`), on which hosts it opens no
+writable attach or table (`Remote.refusing`), and of which hosts it takes the answers of a send
+and of a control's keys as no confirmation (`Remote.sendUncounted`, `Remote.keysUncounted`). -/
 
 namespace Linger.App.Serve
 
@@ -28,5 +29,7 @@ def remote : RemoteClient where
   relay := Remote.relay
   keys := Remote.keys
   refusing := Remote.refusing
+  sendUncounted := Remote.sendUncounted
+  keysUncounted := Remote.keysUncounted
 
 end Linger.App.Serve

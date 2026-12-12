@@ -1221,10 +1221,13 @@ A command on a remote session calls its host's `serve` with the method and param
 there (`Remote.call`), after the handshake (`Remote.lines`), and reads the host's answer of what
 the host wrote (`Remote.heard`): the answer of the call, by name and code (`answerNamed`), with the
 members of its result; a host that refused `serve` with a usage answer, as a linger from before it
-does, is refused. A remote attach relays the host's stream to an attach client as frames
-(`Remote.relay`) and the client's keys and size as the attach's conversation, notifications, which
-await no answer, to a host of `Remote.fencedBuild` or later (`Remote.fenced`) and requests to an
-older one (`Remote.up`), and its leaving as a request. -/
+does, is refused. A send's answer of a host whose `send` answers `done` whatever its session's
+daemon dropped is no confirmation (`Remote.sendUncounted`), nor are the answers of a control's keys
+of a host whose `serve` answers them so (`Remote.keysUncounted`, `Remote.taken`). A remote attach
+relays the host's stream to an attach client as frames (`Remote.relay`) and the client's keys and
+size as the attach's conversation, notifications, which await no answer, to a host of
+`Remote.fencedBuild` or later (`Remote.fenced`) and requests to an older one (`Remote.up`), and its
+leaving as a request. -/
 
 /-- A request, with this id, as the line linger writes a host's `serve`, its members by increasing
 key. -/
@@ -1348,6 +1351,67 @@ refusal, which tells what to do. -/
 def Remote.staleRefusal (host : String) (build : Nat) : String :=
   s!"{Linger.Target.Remote.scrub host} runs build {build} of linger, whose serve answers a key \
     before its session's daemon takes it; upgrade it, or attach read-only"
+
+/-- The build a host's `serve` shook hands as (`Remote.shook`), as its welcome names it, when it is
+one before `threshold`; none for a host that did not shake hands, or one of `threshold` or later
+(`Remote.Before`). -/
+def Remote.builtBefore (threshold : Nat) (messages : List ExactJSON.Value) : Option Nat :=
+  match (Remote.answerOf messages 1 "result").bind (Remote.exactly (α := Welcome)) with
+  | some welcome =>
+    if versions.contains welcome.protocolVersion ∧ welcome.serverInfo.build < threshold then
+      some welcome.serverInfo.build
+    else none
+  | none => none
+
+/-- **The build of a host's `serve` whose answer of a request linger takes as no confirmation**:
+the answer `done` or not done of a send, on a host that shook hands as a build before
+`Remote.sendCountBuild` (`Remote.builtBefore`), whose `send` answers `done` whatever its session's
+daemon dropped, and not done alike of what it knows did not reach the session and of what may or
+may not have; none for any other request or answer, or a host of a later build. -/
+def Remote.sendUncounted (request : Api.Request) (messages : List ExactJSON.Value)
+    (answer : Os.Answer) : Option Nat :=
+  if request.op = .send ∧ (answer = .done ∨ answer = .notDone) then
+    Remote.builtBefore Remote.sendCountBuild messages
+  else none
+
+/-- **The build of a host's `serve` whose answers of a control's requests linger takes as no
+confirmation**: those of keys, on a host that shook hands as a build before `Remote.keyCountBuild`
+(`Remote.builtBefore`), whose `serve` answers keys `done` whatever its session's daemon dropped;
+none for those of a size, which a daemon never drops, or a host of a later build. -/
+def Remote.keysUncounted (keys : Bool) (messages : List ExactJSON.Value) : Option Nat :=
+  if keys then Remote.builtBefore Remote.keyCountBuild messages else none
+
+/-- What linger says of a send to a host whose `serve` is of the build `build`, one before
+`Remote.sendCountBuild`, as it takes the host's answer as no confirmation
+(`Remote.sendUncounted`): the one line, which tells what to do. -/
+def Remote.sendUnconfirmed (host : String) (build : Nat) : String :=
+  s!"{Linger.Target.Remote.scrub host} runs build {build} of linger, whose send does not tell what \
+    its session's daemon drops, so what was sent may or may not have reached the session; upgrade \
+    it"
+
+/-- **The failure of keys a host's `serve` answered**, -32803, LSP's RequestFailed: of a host whose
+`serve` is of the build `build`, one before `Remote.keyCountBuild`, which answers keys `done`
+whatever its session's daemon dropped, so that they may or may not have reached the session
+(`Remote.keysUncounted`); its message names the host, as clean text, and its build, and tells what
+to do. -/
+def Remote.keysUnconfirmed (host : String) (build : Nat) : ExactJSON.RPC.Error :=
+  { code := -32803,
+    message :=
+      s!"{Linger.Target.Remote.scrub host} runs build {build} of linger, whose serve does not tell \
+        what its session's daemon drops, so these keys may or may not have reached the session; \
+        upgrade it" }
+
+/-- **What linger hands `serve`'s step of a host's answer** of a request a control became
+(`Event.replied`), `uncounted` the build of the host when it takes the host's answers of the
+request as no confirmation (`Remote.keysUncounted`): of such a host, a result is that the
+request's keys may or may not have reached the session (`Remote.keysUnconfirmed`), and any other
+answer is the host's. -/
+def Remote.taken (host : String) (uncounted : Option Nat)
+    (answer : Except ExactJSON.RPC.Error ExactJSON.Value) :
+    Except ExactJSON.RPC.Error ExactJSON.Value :=
+  match uncounted, answer with
+  | some build, .ok _ => .error (Remote.keysUnconfirmed host build)
+  | _, _ => answer
 
 /-- Whether a host's `serve` answered `initialize` with a result that is no `Welcome` of a version
 this linger speaks, as another build of linger answers: its welcome holds another `serverInfo`, as a

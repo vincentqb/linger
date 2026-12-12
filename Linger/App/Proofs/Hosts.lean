@@ -116,6 +116,72 @@ theorem Remote.refusing_iff (readOnly : Bool) (messages : List Value) (build : N
           cases only other same
           exact fits ⟨by simpa [versions] using speaks, built ▸ before⟩
 
+/-- **The build of a host before a threshold**: `Remote.builtBefore` names a build exactly when the
+host's `serve` shook hands as that build, one before the threshold (`Remote.Before`). -/
+theorem Remote.builtBefore_iff (threshold : Nat) (messages : List Value) (build : Nat) :
+    Remote.builtBefore threshold messages = some build ↔
+      Remote.Before messages build threshold := by
+  unfold Remote.builtBefore Remote.Before
+  cases answered : Remote.answerOf messages 1 "result" with
+  | none => simp
+  | some result =>
+    simp only [Option.bind_some, Option.some.injEq]
+    cases read : (exactly result : Option Welcome) with
+    | none =>
+      simp only [reduceCtorEq, false_iff, not_exists, not_and]
+      intro welcome same _ _ _
+      rw [same, (exactly_iff _ welcome).mpr (toValue_welcome welcome)] at read
+      cases read
+    | some welcome =>
+      have written := (exactly_iff result welcome).mp read
+      rw [toValue_welcome] at written
+      -- the host's one welcome is `welcome`
+      have only : ∀ other : Welcome, result = other.json → other = welcome := by
+        intro other same
+        rw [same, (exactly_iff _ other).mpr (toValue_welcome other)] at read
+        exact Option.some.inj read
+      by_cases fits :
+        versions.contains welcome.protocolVersion = true ∧ welcome.serverInfo.build < threshold
+      · simp only [fits, and_self, ↓reduceIte, Option.some.injEq]
+        constructor
+        · intro built
+          exact ⟨welcome, written.symm, by simpa [versions] using fits.1, built, built ▸ fits.2⟩
+        · rintro ⟨other, same, _, built, _⟩
+          rw [← only other same]
+          exact built
+      · simp only [fits, ↓reduceIte, reduceCtorEq, false_iff, not_exists, not_and]
+        intro other same speaks built before
+        cases only other same
+        exact fits ⟨by simpa [versions] using speaks, built ▸ before⟩
+
+/-- **The build of a host whose send's answer linger takes as no confirmation**:
+`Remote.sendUncounted` names a build exactly for the answer `done` or not done of a send, of a
+host whose `serve` shook hands as that build, one before `Remote.sendCountBuild`. -/
+theorem Remote.sendUncounted_iff (request : Api.Request) (messages : List Value)
+    (answer : Os.Answer) (build : Nat) :
+    Remote.sendUncounted request messages answer = some build ↔
+      request.op = .send ∧
+        (answer = .done ∨ answer = .notDone) ∧
+        Remote.Before messages build Remote.sendCountBuild := by
+  unfold Remote.sendUncounted
+  by_cases sends : request.op = .send ∧ (answer = .done ∨ answer = .notDone)
+  · rw [ite_eq_left sends, Remote.builtBefore_iff]
+    exact ⟨fun before => ⟨sends.1, sends.2, before⟩, fun taken => taken.2.2⟩
+  · rw [ite_eq_right sends]
+    simp only [reduceCtorEq, false_iff]
+    exact fun taken => sends ⟨taken.1, taken.2.1⟩
+
+/-- **The build of a host whose answers of a control's keys linger takes as no confirmation**:
+`Remote.keysUncounted` names a build exactly for requests of keys, of a host whose `serve` shook
+hands as that build, one before `Remote.keyCountBuild`. -/
+theorem Remote.keysUncounted_iff (keys : Bool) (messages : List Value) (build : Nat) :
+    Remote.keysUncounted keys messages = some build ↔
+      keys = true ∧ Remote.Before messages build Remote.keyCountBuild := by
+  unfold Remote.keysUncounted
+  cases keys with
+  | true => simp [Remote.builtBefore_iff]
+  | false => simp
+
 /-- **Whether a host refused `serve` with a usage answer is `Remote.Usage`.** -/
 theorem Remote.usage_iff (messages : List Value) (status : UInt32) :
     Remote.usage messages status = true ↔ Remote.Usage messages status := by

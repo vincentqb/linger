@@ -101,8 +101,9 @@ theorem OneRequest.remote_exact (h : OneRequest J C M R T) (request : Api.Reques
         name input messages status replied shows host ∧
       T.argv t = t.command ++ ["linger", "serve"] ∧
       (carry (T.argv t) bytes = none ∨ carry (T.argv t) bytes = some bytes) := by
-  refine ⟨h.2.2.2.2.1 request name input messages status replied shows host, h.2.2.2.2.2.2.2 t, ?_⟩
-  rw [h.2.2.2.2.2.2.2 t]
+  refine
+    ⟨h.2.2.2.2.1 request name input messages status replied shows host, h.2.2.2.2.2.2.2.2.2 t, ?_⟩
+  rw [h.2.2.2.2.2.2.2.2.2 t]
   exact delivers bytes
 
 end Linger.App.Serve
@@ -163,7 +164,8 @@ theorem reach_cleanHandshake :
 /-- linger's calls name one request and get one answer. -/
 theorem one_request_holds : OneRequest json cli impl remote Linger.Target.impl := by
   rw [OneRequest, cli_parse, cli_answer, cli_code, json_request?, json_result, json_reader,
-    remote_call, remote_heard, remote_found, remote_said, remote_rows, remote_refusing]
+    remote_call, remote_heard, remote_found, remote_said, remote_rows, remote_refusing,
+    remote_sendUncounted, remote_keysUncounted]
   exact
     ⟨Call.request?_iff, fun _ _ _ => Call.request?_op, result_eq, fun _ ev =>
       ⟨performs_client _ ev, client_after _ ev,
@@ -174,6 +176,7 @@ theorem one_request_holds : OneRequest json cli impl remote Linger.Target.impl :
       ⟨Remote.call_performed request name input,
         Remote.heard_answered messages status replied shows, Remote.heard_refused messages status,
         Remote.found_answer replied shows, Remote.said_eq host shows⟩,
-      Remote.rows_exact, Remote.refusing_iff, Linger.Target.Remote.argv_eq⟩
+      Remote.rows_exact, Remote.refusing_iff, Remote.sendUncounted_iff, Remote.keysUncounted_iff,
+      Linger.Target.Remote.argv_eq⟩
 
 end Linger.App.Serve

@@ -869,6 +869,30 @@ theorem one_request_rejects_modeless :
   sorry
 
 @[kills one_request]
+theorem one_request_rejects_trusting :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.trusting App.Serve.remote) Target.impl := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_doubting :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.doubting App.Serve.remote) Target.impl := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_keys_trusting :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.keysTrusting App.Serve.remote) Target.impl := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_size_doubting :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.sizeDoubting App.Serve.remote) Target.impl := by
+  sorry
+
+@[kills one_request]
 theorem one_request_rejects_reinitialized :
     ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.reinitialized App.Serve.impl)
         App.Serve.remote Target.impl := by

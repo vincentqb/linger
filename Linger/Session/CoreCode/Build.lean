@@ -12,7 +12,9 @@ of a higher build hands the session's daemon over to that binary before it attac
 `step N:` commit, or of the next one while the tree holds changes to commit. It ties the first build
 whose `serve` fences a control, `Serve.Remote.fencedBuild`, likewise: to the number of the step that
 first wrote it, or of the next one while the tree writes it first, so that a step renumbered before
-it lands carries both. -/
+it lands carries both; and the first builds whose `send` and whose `serve` tell what a session's
+daemon dropped, `Serve.Remote.sendCountBuild` and `Serve.Remote.keyCountBuild`, to the numbers of
+the steps that first wrote those counts. -/
 
 namespace Linger.Session.Build
 
@@ -20,7 +22,7 @@ namespace Linger.Session.Build
 these bytes when the program runs, so the upgrade suite makes a binary of another build by
 rewriting the digits in a copy of this one. -/
 @[noinline]
-def stamp : String := "linger-build:400"
+def stamp : String := "linger-build:401"
 
 /-- The number these ASCII decimal digits spell, most significant first: none for no bytes, or
 for bytes that are not all digits. Read a byte at a time, so the kernel reads a stamp's number as

@@ -1370,7 +1370,11 @@ private def remoteShown (request : Request) (host : String) (shows : Serve.Shows
 
 /-- **What a request at a remote session finds and shows**, of what its host's `serve` told it: the
 host's answer, as it gave it (`Serve.Remote.found`), what the host said said as its host's
-(`Serve.Remote.said`), and what the request shows of its result (`remoteShown`). A host that
+(`Serve.Remote.said`), and what the request shows of its result (`remoteShown`); but of a send
+whose host's `send` answers `done` whatever its session's daemon dropped, as one of a build before
+`Serve.Remote.sendCountBuild` does, a `done` or not done is no confirmation, so that the send could
+not find out what reached the session, saying so and that the host is to be upgraded
+(`Serve.Remote.sendUncounted`, `Serve.Remote.sendUnconfirmed`). A host that
 refused `serve` or welcomed as another build does is refused with the one refusal that says what
 to do (`remoteRefusal`, `remoteUnwelcomed`), as is a writable attach or table of `serve`'s on a
 host whose `serve` is of a build before `Serve.Remote.fencedBuild`, naming that build
@@ -1385,6 +1389,9 @@ private def remoteReply (env : Env) (request : Request) (host : String)
   | .answered answer shows =>
     for line in Linger.App.Serve.remote.said host shows do
       say env line
+    if let some build := Linger.App.Serve.remote.sendUncounted request asked.wrote answer then
+      say env (Serve.Remote.sendUnconfirmed host build)
+      return { found := .unknown }
     return { found := Linger.App.Serve.remote.found answer shows,
              shown := remoteShown request host shows }
   | .refused =>
@@ -1412,10 +1419,10 @@ private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Targe
   let bridged ←
     match env.tty.bind (·.grids) with
     | some grids =>
-      Linger.App.Remote.tableBridge transport remote.terminal env.client name readOnly grids
+      Linger.App.Remote.tableBridge transport remote.terminal env.client host name readOnly grids
           (env.tty.bind (·.asks))
     | none =>
-      Linger.App.Remote.bridge transport remote.terminal env.client name readOnly command
+      Linger.App.Remote.bridge transport remote.terminal env.client host name readOnly command
           (env.tty.bind (·.asks))
   match bridged with
   | .error asked =>

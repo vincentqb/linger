@@ -1926,6 +1926,33 @@ def RemoteClient.lenient (R : RemoteClient) : RemoteClient := { R with refusing 
 def RemoteClient.modeless (R : RemoteClient) : RemoteClient :=
   { R with refusing := fun _ messages => R.refusing false messages }
 
+/-- A wrong remote client: one that takes a send's answer as its host gave it, of a host of any
+build, as linger did before it read whether a host's `send` tells what its daemon dropped. -/
+@[expose]
+def RemoteClient.trusting (R : RemoteClient) : RemoteClient :=
+  { R with sendUncounted := fun _ _ _ => none }
+
+/-- A wrong remote client: one that takes the answer of every request, on a host whose `send`
+answers `done` whatever its session's daemon dropped, as no confirmation, as of a send. -/
+@[expose]
+def RemoteClient.doubting (R : RemoteClient) : RemoteClient :=
+  { R with
+    sendUncounted := fun _ messages answer =>
+      R.sendUncounted (.send "" (.text [])) messages answer }
+
+/-- A wrong remote client: one that takes a host's answers of a control's keys as the host gave
+them, of a host of any build, as linger did before it read whether a host's `serve` tells what its
+daemon dropped. -/
+@[expose]
+def RemoteClient.keysTrusting (R : RemoteClient) : RemoteClient :=
+  { R with keysUncounted := fun _ _ => none }
+
+/-- A wrong remote client: one that takes a host's answers of a control's size as no confirmation,
+as of its keys, though a daemon never drops a size. -/
+@[expose]
+def RemoteClient.sizeDoubting (R : RemoteClient) : RemoteClient :=
+  { R with keysUncounted := fun _ messages => R.keysUncounted true messages }
+
 /-- A wrong part: a relay that writes an update's `data` as the text it is, a byte a character,
 its base64 undecoded, and ends the attach on `closed`. -/
 @[expose]

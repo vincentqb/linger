@@ -12,6 +12,7 @@ import Linger.App.CoreCode.Base64
 import Linger.App.CoreCode.Serve
 import Linger.App.Suites.Serve
 import Linger.Session.CoreCode.Build
+import Linger.Session.Suites.Upgrade
 
 import Terminal.CoreCode.Render
 import Terminal.CoreCode.Vt
@@ -45,6 +46,10 @@ private def spelledHost : String := "spelled"
 private def unbuiltHost : String := "unbuilt"
 
 private def priorHost : String := "prior"
+
+private def uncountedHost : String := "uncounted"
+
+private def betweenHost : String := "between"
 
 private def userHost : String := s!"me@{devHost}"
 
@@ -114,10 +119,12 @@ private def transportFor (host body : String) (log : Option String := none) : St
 /-- A fake ssh: it writes its words to `log`, then hands the command line after the host to
 `/bin/sh`, as sshd hands it to the login shell of the account; the dead host answers nothing and
 exits 255, the evil host's `serve` is `evil`'s lines, the spelled host's `spelled`'s and the
-unbuilt host's `unbuilt`'s, whatever it is asked, and the prior host's `prior`'s, keeping what it
-is written in `priorInput`. A listing the suite holds, it holds for the host the hold names
-(`holdLines`). -/
-private def fakeSsh (log evil spelled unbuilt prior priorInput : String) : String :=
+unbuilt host's `unbuilt`'s, whatever it is asked, the prior host's `prior`'s, keeping what it
+is written in `priorInput`, and the uncounted host's `uncounted`'s, and the between host runs the
+command line through the transport `between`. A listing the suite holds, it holds for the host the
+hold names (`holdLines`). -/
+private def fakeSsh (log evil spelled unbuilt prior priorInput uncounted between : String) :
+    String :=
   "#!/bin/sh\n" ++ s!"printf '%s\\000' \"$@\" > {shellQuote log}\n" ++ "while [ $# -gt 0 ]; do\n" ++
     "  case \"$1\" in\n" ++
     "    -o) shift 2 ;;\n" ++
@@ -138,6 +145,10 @@ private def fakeSsh (log evil spelled unbuilt prior priorInput : String) : Strin
     s!"  if [ \"$host\" = \"{priorHost}\" ]; then\n" ++
     s!"    cat {shellQuote prior}; cat > {shellQuote priorInput}; exit 0\n" ++
     "  fi\n" ++
+    s!"  if [ \"$host\" = \"{uncountedHost}\" ]; then\n" ++
+    s!"    cat {shellQuote uncounted}; cat > /dev/null; exit 0\n" ++
+    "  fi\n" ++
+    s!"  if [ \"$host\" = \"{betweenHost}\" ]; then exec {shellQuote between} \"$@\"; fi\n" ++
     "  exec /bin/sh -c \"$*\"\n" ++
     "}\n" ++
     holdLines ++
@@ -247,6 +258,21 @@ private def priorLines : String :=
               [("data", .str (Linger.App.Serve.Base64.encode "PRIOR-SCREEN".toUTF8.toList)),
                 ("subscription", .int 2)])]) ++
     "\n"
+
+/-- What a host of a build from before `Serve.Remote.sendCountBuild` writes as its `serve`,
+whatever it is asked: its welcome, and `answer` as its answer of request 2, as such a host's
+`send` answers done or not done whatever its session's daemon dropped. -/
+private def uncountedLines (answer : Linger.Os.Answer) : String :=
+  ExactJSON.Value.render
+      (.table
+        #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+          ("result",
+            Linger.App.Serve.welcome "1" "0.1.0" (Linger.App.Serve.Remote.sendCountBuild - 1))]) ++
+    "\n" ++
+    resultLine 2
+      (.obj
+        [("answer", .str (Linger.App.Serve.answerName answer)),
+          ("code", .int answer.standard.toNat)])
 
 /-- What a host whose linger is another build, whose welcome this one does not read, is told,
 after its name. -/
@@ -896,6 +922,10 @@ private structure Hosts where
   olderLog : System.FilePath
   /-- What linger wrote the prior host's `serve`. -/
   priorInput : System.FilePath
+  /-- What the uncounted host's `serve` writes, whatever it is asked (`uncountedLines`). -/
+  uncounted : System.FilePath
+  /-- The between host's linger: its binary, which `countChecks` makes, and its namespace. -/
+  between : Env
 
 /-- Run `args` here, the far host's transport log emptied first: its status, its output, its
 error output, and whether the transport ran `linger serve` and nothing else. -/
@@ -1528,6 +1558,78 @@ private def staleChecks (e : Env) (h : Hosts) : IO Unit := do
     reapOrKill child hangMs
     discard <| IO.wait reader
 
+open Linger.App.Suites.Serve (Peer request notification named onAttach answerOf errorOf textAt?) in
+/-- A host whose `send` or whose `serve` answers `done` whatever its session's daemon dropped, as
+one of a build from before the count does, leaves what it was given unconfirmed, and linger says so
+and that the host is to be upgraded. A send on the uncounted host, of a build before
+`Serve.Remote.sendCountBuild`, that the host answered done or not done exits 125, as a send that
+cannot tell what reached its session does (`Found.unknown`). The between host's linger is this
+checkout's binary as the build before `Serve.Remote.keyCountBuild` (`copyAsBuild`): `serve`
+answers a `session/input` of an attach there that the host answered `done` -32803, though the keys
+reached the session, and a `session/resize` there as the host answered it; and a send there exits
+as the host answered it. -/
+private def countChecks (e : Env) (h : Hosts) : IO Unit := do
+  let sendBuild := Linger.App.Serve.Remote.sendCountBuild
+  let keyBuild := Linger.App.Serve.Remote.keyCountBuild
+  let unsent := Linger.App.Serve.Remote.sendUnconfirmed uncountedHost (sendBuild - 1)
+  IO.FS.writeFile h.uncounted (uncountedLines .done)
+  let (doneRc, _, doneErr) ← e.cliEnv h.procPath #["send", s!"x@{uncountedHost}", "text"]
+  IO.FS.writeFile h.uncounted (uncountedLines .notDone)
+  let (notDoneRc, _, notDoneErr) ← e.cliEnv h.procPath #["send", s!"x@{uncountedHost}", "-"]
+  expect (doneRc == 125 && has doneErr unsent && notDoneRc == 125 && has notDoneErr unsent)
+      s!"a send on a host of a build before {sendBuild}, whose send answers done or not done whatever its session's daemon dropped, exits 125, saying that what was sent may or may not have reached the session and to upgrade the host ({doneRc}, {notDoneRc}, {doneErr}{notDoneErr})"
+  let stamped ← Linger.Session.Suites.Upgrade.copyAsBuild e.bin h.between.bin (keyBuild - 1)
+  let target := s!"typed@{betweenHost}"
+  let (startRc, _, _) ← e.cliEnv h.procPath #["start", target, "/bin/sh"]
+  try
+    let p ← launch (Peer.start e #["serve"] h.procPath)
+    try
+      p.say
+          (request 1 "initialize"
+            (.obj
+              [("clientInfo", .obj [("name", .str "remote-suite")]),
+                ("protocolVersion", .str "1")]))
+      p.say (notification "initialized")
+      p.say (request 2 "session/attach" (named target))
+      let attached ← p.answer 2
+      p.say (request 3 "session/resize" (onAttach 2 [("cols", .int 80), ("rows", .int 24)]))
+      let resized ← p.answer 3
+      let prompted ←
+        await "the between host's session to prompt" (return hasText (← p.stream 2) "$ ")
+      p.say
+          (request 4 "session/input"
+            (onAttach 2
+              [("data",
+                  .str (Linger.App.Serve.Base64.encode "echo BETWEEN-$((6*7))\r".toUTF8.toList))]))
+      let typed ← p.answer 4
+      let shown ←
+        await "the keys to reach the between host's session"
+            (return hasText (← p.stream 2) "BETWEEN-42")
+      p.say (request 5 "session/detach" (onAttach 2))
+      let detached ← p.answer 5
+      let exited ← p.close
+      let unconfirmed := Linger.App.Serve.Remote.keysUnconfirmed betweenHost (keyBuild - 1)
+      expect
+          (stamped && startRc == 0 && answerOf attached == some ("done", "0") &&
+            answerOf resized == some ("done", "0") &&
+            prompted &&
+            errorOf typed == some "-32803" &&
+            typed.bind (textAt? · ["error", "message"]) == some unconfirmed.message &&
+            shown &&
+            answerOf detached == some ("done", "0") &&
+            exited == some 0)
+          s!"serve answers a session/input on a host of a build before {keyBuild}, whose serve answers keys done whatever its session's daemon dropped, -32803, saying that the keys may or may not have reached the session and to upgrade the host, and a session/resize there as the host answered it ({stamped}, {startRc}, {answerOf attached}, {resized.map Json.render}, {typed.map Json.render}, {exited})"
+    finally
+      p.input.set none
+      -- a peer the check already reaped counts as finished
+      reapOrKill p.child hangMs
+    let (sentRc, _, sentErr) ← e.cliEnv h.procPath #["send", target, "true\r"]
+    expect (stamped && sentRc == 0)
+        s!"a send on a host of build {sendBuild} or later exits as the host answered it ({sentRc}, {sentErr})"
+  finally
+    if stamped then
+      h.between.killAll #["typed"]
+
 /-- What is refused before anything runs on a host, or by the host. -/
 private def refusalChecks (e : Env) (h : Hosts) : IO Unit := do
   IO.FS.writeFile h.olderLog ""
@@ -1704,10 +1806,17 @@ private def hostChecks (e : Env) : IO Unit := do
   let prior := root / "prior.json"
   IO.FS.writeFile prior priorLines
   let priorInput := root / "prior.in"
+  let uncounted := root / "uncounted.json"
+  let between : Env :=
+    { bin := (root / "linger-between").toString, dir := (root / "between").toString }
+  IO.FS.createDirAll between.dir
+  let betweenVia ←
+    script (transport / "between")
+        (fakeTransport between.bin (transport / "between.log").toString between.dir)
   discard <|
       script (fakebin / "ssh")
         (fakeSsh sshLog.toString evil.toString spelledFile.toString unbuilt.toString prior.toString
-          priorInput.toString)
+          priorInput.toString uncounted.toString betweenVia)
   discard <| script (fakebin / "linger") (farLinger e.bin far.dir)
   let queryLog := transport / "query.log"
   let olderLog := transport / "older.log"
@@ -1727,7 +1836,8 @@ private def hostChecks (e : Env) : IO Unit := do
   let newPath := s!"{fakebin}:{(← IO.getEnv "PATH").getD "/usr/bin:/bin"}"
   let hosts : Hosts :=
     { far, procPath := #[("PATH", some newPath), ("HOME", some home.toString)],
-      ptyPath := #[s!"PATH={newPath}", s!"HOME={home}"], sshLog, queryLog, olderLog, priorInput }
+      ptyPath := #[s!"PATH={newPath}", s!"HOME={home}"], sshLog, queryLog, olderLog, priorInput,
+      uncounted, between }
   let _ ← e.typeInEnv hosts.procPath "localsess" #["echo local-content"]
   let (alphaRc, _, _) ← far.cli #["start", "alpha", "sleep", "600"]
   try
@@ -1739,6 +1849,7 @@ private def hostChecks (e : Env) : IO Unit := do
     burstChecks e hosts
     priorChecks e hosts
     staleChecks e hosts
+    countChecks e hosts
     refusalChecks e hosts
     fileChecks e hosts remotes query configured
     homeChecks e hosts

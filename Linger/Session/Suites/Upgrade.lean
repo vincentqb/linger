@@ -34,7 +34,7 @@ handoff format is reported as started by an older linger, never asked.
 
 A writable attach by a binary of a higher build hands the daemon over to that binary first
 (`upgrade_continues`). The suite makes a binary of build 0 by rewriting the digits of the built
-binary's stamp in a copy (`copyAsBuildZero`), and that copy starts the sessions: an attach by the
+binary's stamp in a copy (`copyAsBuild`), and that copy starts the sessions: an attach by the
 built binary hands its daemon over, in the same process, the program keeping its pid and a client
 attached across it every line; an attach by an equal build or a lower one, a read-only attach,
 `ls` and `capture` leave the daemon as it is; and a daemon that refuses, here because its program
@@ -222,19 +222,22 @@ def stampsIn (bytes : ByteArray) : List (Nat × Nat) :=
       pos := start + len
     return found
 
-/-- Write to `dst` a copy of the linger binary at `src` that is build 0: each run of its stamp's
-digits rewritten as zeros, as many as there were, which `Linger.Session.Build.number` reads as 0
-when the copy runs. macOS refuses to run a binary whose bytes no longer match its signature, so
-there the copy is signed again, ad hoc, as the linker signed it. Whether `src` held a stamp. -/
-def copyAsBuildZero (src dst : String) : IO Bool := do
+/-- Write to `dst` a copy of the linger binary at `src` that is build `build`: each run of its
+stamp's digits rewritten as `build`'s, zeros before them to as many as there were, which
+`Linger.Session.Build.number` reads as `build` when the copy runs. macOS refuses to run a binary
+whose bytes no longer match its signature, so there the copy is signed again, ad hoc, as the
+linker signed it. Whether `src` held a stamp with room for `build`'s digits. -/
+def copyAsBuild (src dst : String) (build : Nat) : IO Bool := do
   let bytes ← IO.FS.readBinFile src
   let places := stampsIn bytes
-  if places.isEmpty || places.any (·.2 == 0) then
+  let digits := (toString build).toUTF8
+  if places.isEmpty || places.any (·.2 < digits.size) then
     return false
   let mut out := bytes
   for (start, len) in places do
     for j in [0:len] do
-      out := out.set! (start + j) 48
+      let k := j + digits.size
+      out := out.set! (start + j) (if k < len then 48 else digits.get! (k - len))
   IO.FS.writeBinFile dst out
   discard <| IO.Process.output { cmd := "chmod", args := #["+x", dst] }
   if System.Platform.isOSX then
@@ -683,7 +686,7 @@ leave the daemon as it is, and a hand-over the daemon refuses says why on one li
 private def handoverChecks (e : Env) : IO Unit := do
   -- a copy of build 0 starts the ticker, and a client of its own build watches it
   let older := s!"{e.dir}/linger-older"
-  let stamped ← copyAsBuildZero e.bin older
+  let stamped ← copyAsBuild e.bin older 0
   let built := toString Linger.Session.Build.number
   let builtImage := (← IO.FS.realPath e.bin).toString
   let olderImage ←

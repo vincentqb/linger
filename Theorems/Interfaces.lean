@@ -293,6 +293,65 @@ theorem one_request_rejects_modeless :
         exact (App.Serve.Remote.refusing_iff false messages _).mpr ⟨rfl, stale⟩)
   exact Bool.noConfusion refused.1
 
+/-- Some host's `serve` is of a build before a threshold: one that welcomes as that build, request
+1's answer. -/
+private theorem hello_before (build threshold : Nat) (before : build < threshold) :
+    ∃ messages, App.Serve.Remote.Before messages build threshold :=
+  ⟨[.table
+        #[("id", .integer 1),
+          ("result", (App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" build).json)]],
+    App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" build, by
+    simp [App.Serve.Remote.answerOf, App.Serve.member?, ExactJSON.RPC.RequestId.of?, List.lookup],
+    List.mem_singleton.mpr rfl, rfl, before⟩
+
+theorem one_request_rejects_trusting :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.trusting App.Serve.remote) Target.impl := by
+  intro h
+  -- a client that takes every host's send as its own takes one of a host before the count so
+  obtain ⟨messages, before⟩ := hello_before 0 App.Serve.Remote.sendCountBuild (by decide)
+  have taken :=
+    (h.2.2.2.2.2.2.2.1 (.send "x" (.text [])) messages .done 0).mpr ⟨rfl, .inl rfl, before⟩
+  simp [App.Serve.RemoteClient.trusting] at taken
+
+theorem one_request_rejects_doubting :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.doubting App.Serve.remote) Target.impl := by
+  intro h
+  -- a client that doubts every request of a host before the count doubts a `kill` there
+  obtain ⟨messages, before⟩ := hello_before 0 App.Serve.Remote.sendCountBuild (by decide)
+  have doubted :=
+    (h.2.2.2.2.2.2.2.1 (.kill "x") messages .done 0).mp
+      (by
+        simp only [App.Serve.RemoteClient.doubting, App.Serve.remote_sendUncounted]
+        exact (App.Serve.Remote.sendUncounted_iff _ messages .done 0).mpr ⟨rfl, .inl rfl, before⟩)
+  simp [App.Api.Request.op] at doubted
+
+theorem one_request_rejects_keys_trusting :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.keysTrusting App.Serve.remote) Target.impl := by
+  intro h
+  -- a client that takes every host's answers of keys as its own takes one before the count so
+  obtain ⟨messages, before⟩ :=
+    hello_before (App.Serve.Remote.keyCountBuild - 1) App.Serve.Remote.keyCountBuild (by decide)
+  have taken :=
+    (h.2.2.2.2.2.2.2.2.1 true messages (App.Serve.Remote.keyCountBuild - 1)).mpr ⟨rfl, before⟩
+  simp [App.Serve.RemoteClient.keysTrusting] at taken
+
+theorem one_request_rejects_size_doubting :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.sizeDoubting App.Serve.remote) Target.impl := by
+  intro h
+  -- a client that doubts a size as keys doubts one of a host before the count
+  obtain ⟨messages, before⟩ :=
+    hello_before (App.Serve.Remote.keyCountBuild - 1) App.Serve.Remote.keyCountBuild (by decide)
+  have doubted :=
+    (h.2.2.2.2.2.2.2.2.1 false messages (App.Serve.Remote.keyCountBuild - 1)).mp
+      (by
+        simp only [App.Serve.RemoteClient.sizeDoubting, App.Serve.remote_keysUncounted]
+        exact (App.Serve.Remote.keysUncounted_iff true messages _).mpr ⟨rfl, before⟩)
+  exact Bool.noConfusion doubted.1
+
 /-- A notification, which has no id, is read as its method and params. -/
 private theorem request?_notification (method : String) (ms : Array (String × ExactJSON.Value)) :
     ExactJSON.RPC.request? (App.Serve.notification method (.table ms)) =
@@ -428,7 +487,7 @@ theorem one_request_rejects_one_word :
         (Target.oneWord Target.impl) := by
   intro h
   -- a transport that runs its words as given would look for a program named `linger serve`
-  have := h.2.2.2.2.2.2.2 ⟨["ssh", "far"]⟩
+  have := h.2.2.2.2.2.2.2.2.2 ⟨["ssh", "far"]⟩
   revert this
   decide
 
