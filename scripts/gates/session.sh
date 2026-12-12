@@ -231,12 +231,13 @@ done
 # checkpoint hook, and the process's `begins` decides from whether that save is on disk, a resumed
 # session's loaded checkpoint counting as one, before the socket listens, the daemon lock is taken
 # and the program starts; a session no save holds starts nothing, and `start` hears linger's own
-# failure. The daemon tells `start` that its program runs only once it started, and a session that
-# does not start puts back what its start changed (`putBack`), its first save among them, once its
-# daemon stops listening, as the cleanup ties below pin. Linger.Session.Suites.Agent checks a start
-# and an attach whose first save fails, Linger.Session.Suites.Resume that a started session is
-# saved when `start` answers, before its program starts, and Linger.App.Suites.Manager that a
-# session the chooser creates is saved before its shell starts.
+# failure, and one a save holds goes on to start its program (`start_runs`). The daemon tells
+# `start` that its program runs only once it started, and a session that does not start puts back
+# what its start changed (`putBack`), its first save among them, once its daemon stops listening, as
+# the cleanup ties below pin. Linger.Session.Suites.Agent checks a start and an attach whose first
+# save fails, Linger.Session.Suites.Resume that a started session is saved when `start` answers,
+# before its program starts, and Linger.App.Suites.Manager that a session the chooser creates is
+# saved before its shell starts.
 for tie in \
   'let firstSave : Except IO[.]Error Unit ← if restore[.]isSome then pure [(][.]ok [(][)][)] else [(]saveCkpt [(]M[.]boot vt0 fields [(]metadata ""[)][)][)][.]toBaseIO unless Linger[.]Session[.]process[.]begins firstSave[.]isOk do let why := match firstSave with [|] [.]error err => s!"its first checkpoint could not be saved: [{]err[}]" [|] [.]ok [(][)] => "no save holds it" match start with [|] some req => req[.]tell [(][.]failed Linger[.]Os[.]Answer[.]failed[.]code[.]toUInt8 why[.]toUTF8[.]toList[)] [|] none => report s!"linger: session .[{]name[}]. did not start: [{]why[}]" return let listenFd ← unixListen sockPath' \
   'let [.]ok [(]pid, ptyFd[)] := spawned [|] return started[.]set true if let some req := start then req[.]tell [.]started let st := M[.]boot vt0 fields [(]metadata [(]toString pid[)][)]'; do

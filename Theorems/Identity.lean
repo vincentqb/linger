@@ -373,8 +373,23 @@ theorem one_owner_rejects_proceed :
     .step .init (.commandTakes {} rfl rfl)
   have ran := Start.Reachable.step taken (.daemonDecides _ rfl rfl true true)
   exact
-    absurd (((h _ App.freeGrant_exclusive).2.2.2.1 _ ran).2.2 (by simp [Start.answer_command]))
+    absurd (((h _ App.freeGrant_exclusive).2.2.2.1 _ ran).2.2.1 (by simp [Start.answer_command]))
       (by decide)
+
+theorem one_owner_rejects_never_runs :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.neverRuns Session.process) Import.impl := by
+  intro h
+  -- the daemon takes the ticket, and none of its decisions runs the program
+  have taken : Start.Reachable (fun _ => false) Start.begins Start.answer _ :=
+    .step .init (.daemonTakes {} rfl)
+  obtain ⟨_, step, -, runs⟩ := ((h _ App.freeGrant_exclusive).2.2.2.1 _ taken).2.2.2 rfl rfl
+  cases step with
+  | daemonTakes free => simp at free
+  | daemonDecides => simp [Process.neverRuns] at runs
+  | commandTakes free => simp at free
+  | commandAnswers _ decided => simp at decided
 
 theorem one_owner_rejects_started :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
@@ -397,6 +412,22 @@ theorem one_owner_rejects_unsaved :
   have ran := Start.Reachable.step taken (.daemonDecides _ rfl rfl false true)
   have told := Start.Reachable.step ran (.commandAnswers _ rfl rfl rfl)
   exact absurd (((h _ App.freeGrant_exclusive).2.2.2.1 _ told).2.1 rfl) (by decide)
+
+theorem one_owner_rejects_never_begins :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.neverBegins Session.process) Import.impl := by
+  intro h
+  -- the daemon takes the ticket, and none of its decisions begins the program, a save on disk
+  -- holding its session or not
+  have taken : Start.Reachable Start.proceeds (fun _ => false) Start.answer _ :=
+    .step .init (.daemonTakes {} rfl)
+  obtain ⟨_, step, -, runs⟩ := ((h _ App.freeGrant_exclusive).2.2.2.1 _ taken).2.2.2 rfl rfl
+  cases step with
+  | daemonTakes free => simp at free
+  | daemonDecides => simp [Process.neverBegins] at runs
+  | commandTakes free => simp at free
+  | commandAnswers _ decided => simp at decided
 
 theorem one_owner_rejects_never :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),

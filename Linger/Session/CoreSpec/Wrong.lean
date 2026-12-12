@@ -930,11 +930,23 @@ not. The headline that a session has at most one owner rejects it. -/
 @[expose]
 def alwaysRuns (P : Process) : Process := { P with runs := fun _ => true }
 
+/-- A wrong process: its daemon never runs a request's program, whoever took the request's
+ticket, so that linger starts nothing and a command that asked for a program answers that it does
+not run. The headline that a session has at most one owner rejects it. -/
+@[expose]
+def neverRuns (P : Process) : Process := { P with runs := fun _ => false }
+
 /-- A wrong process: its daemon starts a session's program whether a save on disk holds the session
 or not, so that a session a crash ends after its command said it runs may be one no resume finds.
 The headline that a session has at most one owner rejects it. -/
 @[expose]
 def beginsUnsaved (P : Process) : Process := { P with begins := fun _ => true }
+
+/-- A wrong process: its daemon never begins a session's program, whether a save on disk holds the
+session or not, so that linger starts nothing. The headline that a session has at most one owner
+rejects it. -/
+@[expose]
+def neverBegins (P : Process) : Process := { P with begins := fun _ => false }
 
 /-- A wrong process: the command that asked for a program answers that it runs, whatever
 happened. The headline that a session has at most one owner rejects it. -/

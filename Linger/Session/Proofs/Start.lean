@@ -240,4 +240,11 @@ theorem answer_true {r : Request} (h : Reachable proceeds begins answer r) :
       | false => rfl
       | true => simp [answer, hruns] at heq
 
+/-- **A daemon that took a request's ticket starts its program.** At a request whose daemon holds
+the ticket undecided, its decision with a save on disk holding the session and a program that
+could start runs the program. -/
+theorem daemon_runs {r : Request} (held : r.taker = some .daemon) (fresh : r.settled = false) :
+    ∃ s, Step proceeds begins answer r s ∧ s.saved = true ∧ s.runs = true :=
+  ⟨_, .daemonDecides r (by simp [held]) fresh true true, rfl, by simp [held, proceeds, begins]⟩
+
 end Linger.Session.Start

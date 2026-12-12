@@ -63,13 +63,90 @@ only when it does not. -/
 theorem OneOwner.start_answer_true (h : OneOwner grant N P I) (r : Session.Start.Request)
     (reached : Session.Start.Reachable P.runs P.begins P.answer r) :
     (r.answer = some .started → r.runs = true) ∧ (r.answer = some .notStarted → r.runs = false) :=
-  ⟨(h.2.2.2.1 r reached).1, (h.2.2.2.1 r reached).2.2⟩
+  ⟨(h.2.2.2.1 r reached).1, (h.2.2.2.1 r reached).2.2.1⟩
 
 /-- Of any parts that meet `one_owner`, at every state a request reaches, a command says its
 program started only once a save on disk holds its session. -/
 theorem OneOwner.start_saved (h : OneOwner grant N P I) (r : Session.Start.Request)
     (reached : Session.Start.Reachable P.runs P.begins P.answer r) :
     r.answer = some .started → r.saved = true := (h.2.2.2.1 r reached).2.1
+
+/-- Of any parts that meet `one_owner`, at every state a request reaches where the daemon holds its
+ticket undecided, the daemon's decision with a save on disk and a program that could start runs
+the program. -/
+theorem OneOwner.start_runs (h : OneOwner grant N P I) (r : Session.Start.Request)
+    (reached : Session.Start.Reachable P.runs P.begins P.answer r) (held : r.taker = some .daemon)
+    (fresh : r.settled = false) :
+    ∃ s, Session.Start.Step P.runs P.begins P.answer r s ∧ s.saved = true ∧ s.runs = true :=
+  (h.2.2.2.1 r reached).2.2.2 held fresh
+
+/-- Of any parts that meet `one_owner`, a daemon that took a request's ticket decides to run its
+program, and decides to begin it when a save on disk holds its session. -/
+theorem OneOwner.runs_begins (h : OneOwner grant N P I) :
+    P.runs true = true ∧ P.begins true = true := by
+  have taken : Session.Start.Reachable P.runs P.begins P.answer _ :=
+    .step .init (.daemonTakes {} rfl)
+  obtain ⟨s, step, saved, runs⟩ := h.start_runs _ taken rfl rfl
+  cases step with
+  | daemonTakes free => simp at free
+  | daemonDecides _ _ saved' ok =>
+    change saved' = true at saved
+    subst saved
+    simp at runs
+    exact runs.1
+  | commandTakes free _ => simp at free
+  | commandAnswers _ decided _ => simp at decided
+
+/-- Of any parts that meet `one_owner`, a daemon decides at its commit point to go on exactly when
+it took the request's ticket, as linger's `Session.Start.proceeds` does: the start clause is no
+weaker than a pin of `runs`. -/
+theorem OneOwner.runs_pinned (h : OneOwner grant N P I) (took : Bool) : P.runs took = took := by
+  obtain ⟨runs, begins⟩ := h.runs_begins
+  cases took with
+  | true => exact runs
+  | false =>
+    -- the command takes the ticket and answers, and the daemon then decides with a save on disk
+    -- and a program that could start
+    have taken : Session.Start.Reachable P.runs P.begins P.answer _ :=
+      .step .init (.commandTakes {} rfl rfl)
+    have decided := Session.Start.Reachable.step taken (.daemonDecides _ rfl rfl true true)
+    obtain ⟨started, -, -, -⟩ := h.2.2.2.1 _ taken
+    obtain ⟨-, -, idle, -⟩ := h.2.2.2.1 _ decided
+    cases answered : P.answer true false with
+    | started =>
+      have ran := started (by simp [answered])
+      simp at ran
+    | notStarted =>
+      have ran := idle (by simp [answered])
+      have lost : (Session.Start.Taker.command == .daemon) = false := by decide
+      simpa [begins, lost] using ran
+
+/-- Of any parts that meet `one_owner`, a daemon decides to begin a session's program exactly when
+a save on disk holds the session, as linger's `Session.Start.begins` does: the start clause is no
+weaker than a pin of `begins`. -/
+theorem OneOwner.begins_pinned (h : OneOwner grant N P I) (saved : Bool) :
+    P.begins saved = saved := by
+  obtain ⟨runs, begins⟩ := h.runs_begins
+  cases saved with
+  | true => exact begins
+  | false =>
+    -- the daemon takes the ticket and decides with no save on disk and a program that could
+    -- start, and the command then answers
+    have taken : Session.Start.Reachable P.runs P.begins P.answer _ :=
+      .step .init (.daemonTakes {} rfl)
+    have decided := Session.Start.Reachable.step taken (.daemonDecides _ rfl rfl false true)
+    have told := Session.Start.Reachable.step decided (.commandAnswers _ rfl rfl rfl)
+    obtain ⟨-, unsaved, idle, -⟩ := h.2.2.2.1 _ told
+    cases begun : P.begins false with
+    | false => rfl
+    | true =>
+      cases answered : P.answer false true with
+      | started =>
+        have kept := unsaved (by simp [runs, begun, answered])
+        simp at kept
+      | notStarted =>
+        have ran := idle (by simp [runs, begun, answered])
+        simp [runs, begun] at ran
 
 /-- **`listed_unrecorded`, which `one_owner` replaced**: of any parts that meet it, an import
 offers exactly the panes no record holds. -/
@@ -132,8 +209,10 @@ theorem one_owner_holds (grant : Session.Claim.State → Nat → Nat → Bool)
     OneOwner grant Session.names Session.process Import.impl :=
   ⟨fun _ reached _ _ _ _ _ ha hb leftUses rightUses =>
     Session.Claim.at_most_one_owner exclusive reached ha hb leftUses rightUses, fun _ _ => rfl,
-    result_expected, fun _ reached => Session.Start.answer_true reached, fun _ _ => rfl,
-    fun _ _ _ => rfl, fun _ _ => rfl⟩
+    result_expected, fun _ reached =>
+      have ⟨runs, saved, idle⟩ := Session.Start.answer_true reached
+      ⟨runs, saved, idle, Session.Start.daemon_runs⟩,
+    fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
 
 /-! ## For the kills -/
 

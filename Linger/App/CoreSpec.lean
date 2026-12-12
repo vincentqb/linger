@@ -3166,7 +3166,9 @@ save it offers, what an attach or a resume of a saved pane writes and the checkp
 pane: at every state the leases reach no two processes have entered leases that share a resource;
 `start` plans as `Session.Start.planOf` says and comes to what `Session.Start.expected` says, so a
 program starts only under a name no session holds; a command says the program started exactly when
-it runs, and only once a save on disk holds its session, at every state a request reaches; an
+it runs, and only once a save on disk holds its session, at every state a request reaches, and at
+every state where the daemon holds the request's ticket undecided, its decision with a save on disk
+and a program that could start runs the program, so that linger starts what it is asked for; an
 import offers exactly the panes no record holds, in their order, and writes a pane's checkpoint
 only when no record holds its name; and a release keeps every other name's locks and each of the
 name's that a record still holds (`Session.Locks.releaseOf`). -/
@@ -3184,7 +3186,11 @@ def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
       Session.Start.Reachable P.runs P.begins P.answer r →
         (r.answer = some .started → r.runs = true) ∧
           (r.answer = some .started → r.saved = true) ∧
-          (r.answer = some .notStarted → r.runs = false)) ∧
+          (r.answer = some .notStarted → r.runs = false) ∧
+          (r.taker = some .daemon →
+            r.settled = false →
+            ∃ s,
+              Session.Start.Step P.runs P.begins P.answer r s ∧ s.saved = true ∧ s.runs = true)) ∧
     (∀ records panes, I.listed records panes = panes.filter fun pane => !records.holds pane.name) ∧
     (∀ records pane contents,
       I.adopt records pane contents =
