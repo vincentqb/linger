@@ -6,9 +6,10 @@ public section
 
 /-! # The VT toolkit's wrong parts
 
-The wrong emulators, rendering, handback, titles, repaint steps and mediators the kills put in
-place of the toolkit's, over `Terminal.CoreSpec`. `Challenge.lean` imports this module for its
-kills. Bodies are exposed: each definition here is its own specification. -/
+The wrong emulators, resizes, readings of a terminal's size and cursor, bound on its history,
+rendering, handbacks, titles, repaint steps and mediators the kills put in place of the toolkit's,
+over `Terminal.CoreSpec`. `Challenge.lean` imports this module for its kills. Bodies are exposed:
+each definition here is its own specification. -/
 
 namespace Terminal.Vt
 
@@ -56,6 +57,44 @@ def ilKeepsColumn {V : Type} (feed : V → List UInt8 → V) (cursorPos : V → 
 
 end Ref
 
+/-! ### Wrong parts of a live terminal's history and shape -/
+
+/-- A wrong resize: `resize`, then `CSI 3 J`, the request to erase the screen and its history, so
+that a resize loses the rows of history it should keep. The headline that a history only grows
+rejects it at a terminal of one row after a line feed, whose row of history it erases. -/
+@[expose]
+def resizeErases {V : Type} (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (v : V)
+    (cols rows : Nat) : V := feed (resize v cols rows) (Render.Write.csi false [3] [] 0x4A).bytes
+
+/-- A wrong count of a terminal's columns or rows: `count`, one more, as if the screen had a
+column or a row past its edge. The headline about a live terminal's shape rejects it in place of
+the columns at a fresh terminal of 1000 columns, the most a terminal has, and in place of the rows
+at one of 1000 rows. -/
+@[expose]
+def onePast {V : Type} (count : V → Nat) (v : V) : Nat := count v + 1
+
+/-- Which of the cursor's coordinates a wrong reading of the cursor counts from 1. -/
+inductive Axis where
+  /-- The cursor's column. -/
+  | column
+  /-- The cursor's row. -/
+  | row
+
+/-- A wrong reading of the cursor: `cursorPos`, with the coordinate `axis` picks counted from 1, as
+CUP's parameters count it, rather than from 0. The headline about a live terminal's shape rejects
+each pick at a fresh terminal of one cell, whose cursor it reads past the screen's edge. -/
+@[expose]
+def fromOne {V : Type} (axis : Axis) (cursorPos : V → Nat × Nat) (v : V) : Nat × Nat :=
+  match axis with
+  | .column => ((cursorPos v).1 + 1, (cursorPos v).2)
+  | .row => ((cursorPos v).1, (cursorPos v).2 + 1)
+
+/-- A wrong bound on a history: no row, as if a terminal kept none. The headline about a live
+terminal's shape rejects it at a terminal shrunk from two rows to one, which keeps the row the
+screen lost. -/
+@[expose]
+def historyless : Nat := 0
+
 end Terminal.Vt
 
 namespace Terminal.Render
@@ -69,6 +108,33 @@ def escape {V : Type} (_ : V) : Bytes := [0x1B]
 resets vary by terminal. -/
 @[expose]
 def softReset (handback : Bytes) : Bytes := handback ++ (Write.csi false [] [0x21] 0x70).bytes
+
+/-- Which of the handback's resets a wrong handback leaves out. -/
+inductive Reset where
+  /-- Bracketed paste off (`?2004l`). -/
+  | paste
+  /-- The main screen (`?1049l`). -/
+  | mainScreen
+  /-- The default pen (`SGR 0`). -/
+  | pen
+  /-- The empty title. -/
+  | title
+
+/-- The write of the handback that makes the reset `r`. -/
+@[expose]
+def Reset.write : Reset → Write
+  | .paste => .csi true [2004] [] 0x6C
+  | .mainScreen => .csi true [1049] [] 0x6C
+  | .pen => .csi false [0] [] 0x6D
+  | .title => .title []
+
+/-- A wrong handback: the handback's writes without the write of the reset `r` (`Reset.write`), so
+that what that write resets outlasts the handback. The headline that the handback leaves the
+terminal at its defaults rejects each pick at a terminal of two rows on which a program set what
+the pick leaves: bracketed paste on, the alternate screen, a bold pen and a title. -/
+@[expose]
+def leaveWithout (r : Reset) : Bytes :=
+  (handback.filter fun w => w.bytes != r.write.bytes).flatMap Write.bytes
 
 end Terminal.Render
 

@@ -182,6 +182,27 @@ theorem history_grows_rejects_lost :
                       (List.range (v.rowCount - (v.resize cols rows).rowCount)).map v.getRow) := by
   sorry
 
+@[kills history_grows]
+theorem history_grows_rejects_resize_erases :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize) Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          (∀ bytes : List UInt8,
+              v.atBoundary = true →
+                Vt.mayErase bytes = false →
+                ∃ added, (v.feed bytes).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
+            ∀ cols rows : Nat,
+              ∃ added,
+                (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize v cols rows).scrollback =
+                    Vt.newest Vt.sbCap (v.scrollback ++ added) ∧
+                  ((Vt.stick v).alt = false →
+                    added =
+                      (List.range
+                            (v.rowCount -
+                              (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize v cols rows).rowCount)).map
+                        v.getRow) := by
+  sorry
+
 @[witness history_grows]
 theorem history_grows_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
@@ -209,6 +230,73 @@ theorem live_shape_rejects_empty :
               ((fun (_ : Vt.Vt) (_ : Nat) => (#[] : Vt.Row)) v y).size = v.colCount) ∧
             v.cursorPos.1 < v.colCount ∧
             v.cursorPos.2 < v.rowCount ∧ v.scrollback.length ≤ Vt.sbCap := by
+  sorry
+
+@[kills live_shape]
+theorem live_shape_rejects_extra_column :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ Vt.onePast Vt.Vt.colCount v ∧
+            Vt.onePast Vt.Vt.colCount v ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = Vt.onePast Vt.Vt.colCount v) ∧
+            v.cursorPos.1 < Vt.onePast Vt.Vt.colCount v ∧
+            v.cursorPos.2 < v.rowCount ∧ v.scrollback.length ≤ Vt.sbCap := by
+  sorry
+
+@[kills live_shape]
+theorem live_shape_rejects_extra_row :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ Vt.onePast Vt.Vt.rowCount v ∧
+            Vt.onePast Vt.Vt.rowCount v ≤ 1000 ∧
+            (∀ y < Vt.onePast Vt.Vt.rowCount v, (v.getRow y).size = v.colCount) ∧
+            v.cursorPos.1 < v.colCount ∧
+            v.cursorPos.2 < Vt.onePast Vt.Vt.rowCount v ∧ v.scrollback.length ≤ Vt.sbCap := by
+  sorry
+
+@[kills live_shape]
+theorem live_shape_rejects_column_from_one :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            (Vt.fromOne .column Vt.Vt.cursorPos v).1 < v.colCount ∧
+            (Vt.fromOne .column Vt.Vt.cursorPos v).2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap := by
+  sorry
+
+@[kills live_shape]
+theorem live_shape_rejects_row_from_one :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            (Vt.fromOne .row Vt.Vt.cursorPos v).1 < v.colCount ∧
+            (Vt.fromOne .row Vt.Vt.cursorPos v).2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap := by
+  sorry
+
+@[kills live_shape]
+theorem live_shape_rejects_historyless :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            v.cursorPos.1 < v.colCount ∧
+            v.cursorPos.2 < v.rowCount ∧ v.scrollback.length ≤ Vt.historyless := by
   sorry
 
 @[witness live_shape]
@@ -367,6 +455,58 @@ theorem leave_canonical_all_rejects_escape :
                 so := false, alt := false } ∧
             (w.feed ([0x1B] : Render.Bytes)).getPen = ({} : Vt.Pen) ∧
             (w.feed ([0x1B] : Render.Bytes)).windowTitle = "" := by
+  sorry
+
+@[kills leave_canonical_all]
+theorem leave_canonical_all_rejects_without_paste :
+    ¬∀ (w : Vt.Vt),
+        2 ≤ w.rowCount →
+          (w.feed (Render.leaveWithout .paste)).atBoundary = true ∧
+            (w.feed (Render.leaveWithout .paste)).getModes = ({} : Vt.Modes) ∧
+            Vt.stick (w.feed (Render.leaveWithout .paste)) =
+              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                so := false, alt := false } ∧
+            (w.feed (Render.leaveWithout .paste)).getPen = ({} : Vt.Pen) ∧
+            (w.feed (Render.leaveWithout .paste)).windowTitle = "" := by
+  sorry
+
+@[kills leave_canonical_all]
+theorem leave_canonical_all_rejects_without_main_screen :
+    ¬∀ (w : Vt.Vt),
+        2 ≤ w.rowCount →
+          (w.feed (Render.leaveWithout .mainScreen)).atBoundary = true ∧
+            (w.feed (Render.leaveWithout .mainScreen)).getModes = ({} : Vt.Modes) ∧
+            Vt.stick (w.feed (Render.leaveWithout .mainScreen)) =
+              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                so := false, alt := false } ∧
+            (w.feed (Render.leaveWithout .mainScreen)).getPen = ({} : Vt.Pen) ∧
+            (w.feed (Render.leaveWithout .mainScreen)).windowTitle = "" := by
+  sorry
+
+@[kills leave_canonical_all]
+theorem leave_canonical_all_rejects_without_pen :
+    ¬∀ (w : Vt.Vt),
+        2 ≤ w.rowCount →
+          (w.feed (Render.leaveWithout .pen)).atBoundary = true ∧
+            (w.feed (Render.leaveWithout .pen)).getModes = ({} : Vt.Modes) ∧
+            Vt.stick (w.feed (Render.leaveWithout .pen)) =
+              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                so := false, alt := false } ∧
+            (w.feed (Render.leaveWithout .pen)).getPen = ({} : Vt.Pen) ∧
+            (w.feed (Render.leaveWithout .pen)).windowTitle = "" := by
+  sorry
+
+@[kills leave_canonical_all]
+theorem leave_canonical_all_rejects_without_title :
+    ¬∀ (w : Vt.Vt),
+        2 ≤ w.rowCount →
+          (w.feed (Render.leaveWithout .title)).atBoundary = true ∧
+            (w.feed (Render.leaveWithout .title)).getModes = ({} : Vt.Modes) ∧
+            Vt.stick (w.feed (Render.leaveWithout .title)) =
+              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                so := false, alt := false } ∧
+            (w.feed (Render.leaveWithout .title)).getPen = ({} : Vt.Pen) ∧
+            (w.feed (Render.leaveWithout .title)).windowTitle = "" := by
   sorry
 
 @[witness leave_canonical_all]

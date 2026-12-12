@@ -191,6 +191,37 @@ theorem history_grows_rejects_lost :
   simp only [Vt.newest, List.length_drop, List.length_append, none, one, cap] at lengths
   omega
 
+theorem history_grows_rejects_resize_erases :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize) Vt.Vt.quiesce
+            Vt.Vt.Decodable v →
+          (∀ bytes : List UInt8,
+              v.atBoundary = true →
+                Vt.mayErase bytes = false →
+                ∃ added, (v.feed bytes).scrollback = Vt.newest Vt.sbCap (v.scrollback ++ added)) ∧
+            ∀ cols rows : Nat,
+              ∃ added,
+                (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize v cols rows).scrollback =
+                    Vt.newest Vt.sbCap (v.scrollback ++ added) ∧
+                  ((Vt.stick v).alt = false →
+                    added =
+                      (List.range
+                            (v.rowCount -
+                              (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize v cols rows).rowCount)).map
+                        v.getRow) := by
+  intro h
+  -- a line feed on a terminal of one row keeps its row as history, which the erasing resize drops
+  obtain ⟨added, history, -⟩ := (h ((Vt.Vt.init 1 1).feed [0x0A]) (.feed (.init 1 1) [0x0A])).2 1 1
+  have lengths := congrArg List.length history
+  have none :
+    (Vt.resizeErases Vt.Vt.feed Vt.Vt.resize ((Vt.Vt.init 1 1).feed [0x0A]) 1 1).scrollback.length =
+      0 := by
+    decide +kernel
+  have one : ((Vt.Vt.init 1 1).feed [0x0A]).scrollback.length = 1 := by decide +kernel
+  have cap : Vt.sbCap = 10000 := rfl
+  simp only [Vt.newest, List.length_drop, List.length_append, none, one, cap] at lengths
+  omega
+
 theorem live_shape (v : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
     1 ≤ v.colCount ∧
@@ -228,6 +259,80 @@ theorem live_shape_rejects_empty :
   intro h
   have empty := (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.1 0 (by decide +kernel)
   exact absurd empty (by decide +kernel)
+
+theorem live_shape_rejects_extra_column :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ Vt.onePast Vt.Vt.colCount v ∧
+            Vt.onePast Vt.Vt.colCount v ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = Vt.onePast Vt.Vt.colCount v) ∧
+            v.cursorPos.1 < Vt.onePast Vt.Vt.colCount v ∧
+            v.cursorPos.2 < v.rowCount ∧ v.scrollback.length ≤ Vt.sbCap := by
+  intro h
+  -- a fresh terminal of 1000 columns, the most a terminal has, which one more passes
+  exact absurd (h (Vt.Vt.init 1000 1) (.init 1000 1)).2.1 (by decide +kernel)
+
+theorem live_shape_rejects_extra_row :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ Vt.onePast Vt.Vt.rowCount v ∧
+            Vt.onePast Vt.Vt.rowCount v ≤ 1000 ∧
+            (∀ y < Vt.onePast Vt.Vt.rowCount v, (v.getRow y).size = v.colCount) ∧
+            v.cursorPos.1 < v.colCount ∧
+            v.cursorPos.2 < Vt.onePast Vt.Vt.rowCount v ∧ v.scrollback.length ≤ Vt.sbCap := by
+  intro h
+  -- a fresh terminal of 1000 rows, the most a terminal has, which one more passes
+  exact absurd (h (Vt.Vt.init 1 1000) (.init 1 1000)).2.2.2.1 (by decide +kernel)
+
+theorem live_shape_rejects_column_from_one :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            (Vt.fromOne .column Vt.Vt.cursorPos v).1 < v.colCount ∧
+            (Vt.fromOne .column Vt.Vt.cursorPos v).2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap := by
+  intro h
+  -- a fresh terminal of one cell, whose cursor's column counted from 1 is past its one column
+  exact absurd (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.1 (by decide +kernel)
+
+theorem live_shape_rejects_row_from_one :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            (Vt.fromOne .row Vt.Vt.cursorPos v).1 < v.colCount ∧
+            (Vt.fromOne .row Vt.Vt.cursorPos v).2 < v.rowCount ∧
+            v.scrollback.length ≤ Vt.sbCap := by
+  intro h
+  -- a fresh terminal of one cell, whose cursor's row counted from 1 is past its one row
+  exact absurd (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.2.1 (by decide +kernel)
+
+theorem live_shape_rejects_historyless :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          1 ≤ v.colCount ∧
+            v.colCount ≤ 1000 ∧
+            1 ≤ v.rowCount ∧
+            v.rowCount ≤ 1000 ∧
+            (∀ y < v.rowCount, (v.getRow y).size = v.colCount) ∧
+            v.cursorPos.1 < v.colCount ∧
+            v.cursorPos.2 < v.rowCount ∧ v.scrollback.length ≤ Vt.historyless := by
+  intro h
+  -- a shrink from two rows to one leaves one row of history, which no history holds
+  exact
+    absurd (h ((Vt.Vt.init 1 2).resize 1 1) (.resize (.init 1 2) 1 1)).2.2.2.2.2.2.2
+      (by decide +kernel)
 
 theorem feed_inert (v : Vt.Vt) (bytes : List UInt8) (between : v.atBoundary = true)
     (inert : ∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) :
@@ -441,6 +546,74 @@ theorem leave_canonical_all_rejects_escape :
             (w.feed ([0x1B] : Render.Bytes)).windowTitle = "" := by
   intro h
   exact absurd (h (Vt.Vt.init 2 2) (by decide +kernel)).1 (by decide +kernel)
+
+theorem leave_canonical_all_rejects_without_paste :
+    ¬∀ (w : Vt.Vt),
+        2 ≤ w.rowCount →
+          (w.feed (Render.leaveWithout .paste)).atBoundary = true ∧
+            (w.feed (Render.leaveWithout .paste)).getModes = ({} : Vt.Modes) ∧
+            Vt.stick (w.feed (Render.leaveWithout .paste)) =
+              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                so := false, alt := false } ∧
+            (w.feed (Render.leaveWithout .paste)).getPen = ({} : Vt.Pen) ∧
+            (w.feed (Render.leaveWithout .paste)).windowTitle = "" := by
+  intro h
+  -- bracketed paste on (`CSI ? 2004 h`), which the handback turns off with `?2004l` alone
+  exact
+    absurd
+      (h ((Vt.Vt.init 2 2).feed [0x1B, 0x5B, 0x3F, 0x32, 0x30, 0x30, 0x34, 0x68])
+          (by decide +kernel)).2.1
+      (by decide +kernel)
+
+theorem leave_canonical_all_rejects_without_main_screen :
+    ¬∀ (w : Vt.Vt),
+        2 ≤ w.rowCount →
+          (w.feed (Render.leaveWithout .mainScreen)).atBoundary = true ∧
+            (w.feed (Render.leaveWithout .mainScreen)).getModes = ({} : Vt.Modes) ∧
+            Vt.stick (w.feed (Render.leaveWithout .mainScreen)) =
+              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                so := false, alt := false } ∧
+            (w.feed (Render.leaveWithout .mainScreen)).getPen = ({} : Vt.Pen) ∧
+            (w.feed (Render.leaveWithout .mainScreen)).windowTitle = "" := by
+  intro h
+  -- the alternate screen (`CSI ? 1049 h`), which the handback leaves with `?1049l` alone
+  have sticky :=
+    (h ((Vt.Vt.init 2 2).feed [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x34, 0x39, 0x68])
+        (by decide +kernel)).2.2.1
+  exact absurd (congrArg Vt.Sticky.alt sticky) (by decide +kernel)
+
+theorem leave_canonical_all_rejects_without_pen :
+    ¬∀ (w : Vt.Vt),
+        2 ≤ w.rowCount →
+          (w.feed (Render.leaveWithout .pen)).atBoundary = true ∧
+            (w.feed (Render.leaveWithout .pen)).getModes = ({} : Vt.Modes) ∧
+            Vt.stick (w.feed (Render.leaveWithout .pen)) =
+              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                so := false, alt := false } ∧
+            (w.feed (Render.leaveWithout .pen)).getPen = ({} : Vt.Pen) ∧
+            (w.feed (Render.leaveWithout .pen)).windowTitle = "" := by
+  intro h
+  -- a bold pen (`SGR 1`), which the handback resets with `SGR 0` alone
+  exact
+    absurd (h ((Vt.Vt.init 2 2).feed [0x1B, 0x5B, 0x31, 0x6D]) (by decide +kernel)).2.2.2.1
+      (by decide +kernel)
+
+theorem leave_canonical_all_rejects_without_title :
+    ¬∀ (w : Vt.Vt),
+        2 ≤ w.rowCount →
+          (w.feed (Render.leaveWithout .title)).atBoundary = true ∧
+            (w.feed (Render.leaveWithout .title)).getModes = ({} : Vt.Modes) ∧
+            Vt.stick (w.feed (Render.leaveWithout .title)) =
+              { rows := w.rowCount, top := 0, bot := w.rowCount - 1, g0 := false, g1 := false,
+                so := false, alt := false } ∧
+            (w.feed (Render.leaveWithout .title)).getPen = ({} : Vt.Pen) ∧
+            (w.feed (Render.leaveWithout .title)).windowTitle = "" := by
+  intro h
+  -- a title (`OSC 2 ; x BEL`), which the handback clears with the empty title alone
+  exact
+    absurd
+      (h ((Vt.Vt.init 2 2).feed [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x07]) (by decide +kernel)).2.2.2.2
+      (by decide +kernel)
 
 theorem vt_conforms :
     ∃ screen : Vt.Vt → Vt.Ref.Screen,
