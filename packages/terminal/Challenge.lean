@@ -628,6 +628,96 @@ theorem vt_keeps_rejects_unescaped :
             ((Vt.Ref.unescaped Vt.Vt.feed) v k.bytes).atBoundary = true := by
   sorry
 
+@[kills vt_keeps]
+theorem vt_keeps_rejects_sixel_moves :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Kept),
+        v.atBoundary = true →
+          k.Ok →
+          (∀ y, ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes).getRow y = v.getRow y) ∧
+            ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes).cursorPos = v.cursorPos ∧
+            ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes).getPen = v.getPen ∧
+            ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes).getModes =
+              Vt.Ref.Kept.modes v.getModes k ∧
+            Vt.stick ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes) = Vt.stick v ∧
+            ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes).atBoundary = true := by
+  sorry
+
+@[kills vt_keeps]
+theorem vt_keeps_rejects_link_underlines :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Kept),
+        v.atBoundary = true →
+          k.Ok →
+          (∀ y, ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes).getRow y = v.getRow y) ∧
+            ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes).cursorPos = v.cursorPos ∧
+            ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes).getPen = v.getPen ∧
+            ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes).getModes =
+              Vt.Ref.Kept.modes v.getModes k ∧
+            Vt.stick ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes) = Vt.stick v ∧
+            ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes).atBoundary = true := by
+  sorry
+
+@[kills vt_keeps]
+theorem vt_keeps_rejects_shape_dropped :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Kept),
+        v.atBoundary = true →
+          k.Ok →
+          (∀ y, ((Vt.Ref.unkept .shapeDropped Vt.Vt.feed) v k.bytes).getRow y = v.getRow y) ∧
+            ((Vt.Ref.unkept .shapeDropped Vt.Vt.feed) v k.bytes).cursorPos = v.cursorPos ∧
+            ((Vt.Ref.unkept .shapeDropped Vt.Vt.feed) v k.bytes).getPen = v.getPen ∧
+            ((Vt.Ref.unkept .shapeDropped Vt.Vt.feed) v k.bytes).getModes =
+              Vt.Ref.Kept.modes v.getModes k ∧
+            Vt.stick ((Vt.Ref.unkept .shapeDropped Vt.Vt.feed) v k.bytes) = Vt.stick v ∧
+            ((Vt.Ref.unkept .shapeDropped Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.unkept .shapeDropped Vt.Vt.feed) v k.bytes).atBoundary = true := by
+  sorry
+
+@[kills vt_keeps]
+theorem vt_keeps_rejects_data_runs :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Kept),
+        v.atBoundary = true →
+          k.Ok →
+          (∀ y, ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes).getRow y = v.getRow y) ∧
+            ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes).cursorPos = v.cursorPos ∧
+            ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes).getPen = v.getPen ∧
+            ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes).getModes =
+              Vt.Ref.Kept.modes v.getModes k ∧
+            Vt.stick ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes) = Vt.stick v ∧
+            ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes).atBoundary = true := by
+  sorry
+
+@[kills vt_keeps]
+theorem vt_keeps_rejects_link_titles :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Kept),
+        v.atBoundary = true →
+          k.Ok →
+          (∀ y, ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes).getRow y = v.getRow y) ∧
+            ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes).cursorPos = v.cursorPos ∧
+            ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes).getPen = v.getPen ∧
+            ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes).getModes =
+              Vt.Ref.Kept.modes v.getModes k ∧
+            Vt.stick ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes) = Vt.stick v ∧
+            ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes).atBoundary = true := by
+  sorry
+
+@[kills vt_keeps]
+theorem vt_keeps_rejects_end_unseen :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Kept),
+        v.atBoundary = true →
+          k.Ok →
+          (∀ y, ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes).getRow y = v.getRow y) ∧
+            ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes).cursorPos = v.cursorPos ∧
+            ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes).getPen = v.getPen ∧
+            ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes).getModes =
+              Vt.Ref.Kept.modes v.getModes k ∧
+            Vt.stick ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes) = Vt.stick v ∧
+            ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes).atBoundary = true := by
+  sorry
+
 @[witness vt_keeps]
 theorem vt_keeps_applies : ∃ (v : Vt.Vt) (_ : Vt.Ref.Kept), v.atBoundary = true := by sorry
 
@@ -646,6 +736,17 @@ theorem title_source_rejects_icon :
           ((Stream.iconAsTitle Vt.Vt.feed) v (ts.flatMap Stream.Token.bytes)).windowTitle =
               ts.foldl Stream.Token.retitle v.windowTitle ∧
             ((Stream.iconAsTitle Vt.Vt.feed) v (ts.flatMap Stream.Token.bytes)).atBoundary =
+              true := by
+  sorry
+
+@[kills title_source]
+theorem title_source_rejects_end_unseen :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        v.atBoundary = true →
+          (∀ t ∈ ts, t.Ok) →
+          ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v (ts.flatMap Stream.Token.bytes)).windowTitle =
+              ts.foldl Stream.Token.retitle v.windowTitle ∧
+            ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v (ts.flatMap Stream.Token.bytes)).atBoundary =
               true := by
   sorry
 
@@ -682,6 +783,30 @@ theorem asks_exact_rejects_progress :
               ts.any Stream.Token.asks ∧
             ((Stream.progressAsks Mediation.feed) v .ground
                   (ts.flatMap Stream.Token.bytes)).notice =
+              Stream.notice ts := by
+  sorry
+
+@[kills asks_exact]
+theorem asks_exact_rejects_unfed :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.unfed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).vt =
+              v.feed (ts.flatMap Stream.Token.bytes) ∧
+            ((Stream.unfed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).asks =
+              ts.any Stream.Token.asks ∧
+            ((Stream.unfed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).notice =
+              Stream.notice ts := by
+  sorry
+
+@[kills asks_exact]
+theorem asks_exact_rejects_noticeless :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.noticeless Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).vt =
+              v.feed (ts.flatMap Stream.Token.bytes) ∧
+            ((Stream.noticeless Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).asks =
+              ts.any Stream.Token.asks ∧
+            ((Stream.noticeless Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).notice =
               Stream.notice ts := by
   sorry
 

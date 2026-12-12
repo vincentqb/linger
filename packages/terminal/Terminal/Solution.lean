@@ -796,6 +796,126 @@ theorem vt_keeps_rejects_unescaped :
       0
   exact absurd (congrArg (fun r : Vt.Row => (r.getD 0 {}).base) row) (by decide +kernel)
 
+theorem vt_keeps_rejects_sixel_moves :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Kept),
+        v.atBoundary = true →
+          k.Ok →
+          (∀ y, ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes).getRow y = v.getRow y) ∧
+            ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes).cursorPos = v.cursorPos ∧
+            ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes).getPen = v.getPen ∧
+            ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes).getModes =
+              Vt.Ref.Kept.modes v.getModes k ∧
+            Vt.stick ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes) = Vt.stick v ∧
+            ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes).atBoundary = true := by
+  intro h
+  -- a sixel image, after which the wrong emulator moves the cursor to the next line
+  have kept :=
+    (h (Vt.Vt.init 4 2) (.sixel [0x41]) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Kept.Ok; decide)).2.1
+  exact absurd kept (by decide +kernel)
+
+theorem vt_keeps_rejects_link_underlines :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Kept),
+        v.atBoundary = true →
+          k.Ok →
+          (∀ y, ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes).getRow y = v.getRow y) ∧
+            ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes).cursorPos = v.cursorPos ∧
+            ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes).getPen = v.getPen ∧
+            ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes).getModes =
+              Vt.Ref.Kept.modes v.getModes k ∧
+            Vt.stick ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes) = Vt.stick v ∧
+            ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes).atBoundary = true := by
+  intro h
+  -- a hyperlink, after which the wrong emulator underlines
+  have kept :=
+    (h (Vt.Vt.init 4 2) (.hyperlink [] [0x78]) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Kept.Ok; decide)).2.2.1
+  exact absurd kept (by decide +kernel)
+
+theorem vt_keeps_rejects_shape_dropped :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Kept),
+        v.atBoundary = true →
+          k.Ok →
+          (∀ y, ((Vt.Ref.unkept .shapeDropped Vt.Vt.feed) v k.bytes).getRow y = v.getRow y) ∧
+            ((Vt.Ref.unkept .shapeDropped Vt.Vt.feed) v k.bytes).cursorPos = v.cursorPos ∧
+            ((Vt.Ref.unkept .shapeDropped Vt.Vt.feed) v k.bytes).getPen = v.getPen ∧
+            ((Vt.Ref.unkept .shapeDropped Vt.Vt.feed) v k.bytes).getModes =
+              Vt.Ref.Kept.modes v.getModes k ∧
+            Vt.stick ((Vt.Ref.unkept .shapeDropped Vt.Vt.feed) v k.bytes) = Vt.stick v ∧
+            ((Vt.Ref.unkept .shapeDropped Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.unkept .shapeDropped Vt.Vt.feed) v k.bytes).atBoundary = true := by
+  intro h
+  -- DECSCUSR with a steady block, which the wrong emulator drops
+  have kept :=
+    (h (Vt.Vt.init 4 2) (.shape 2) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Kept.Ok; decide)).2.2.2.1
+  exact absurd kept (by decide +kernel)
+
+theorem vt_keeps_rejects_data_runs :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Kept),
+        v.atBoundary = true →
+          k.Ok →
+          (∀ y, ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes).getRow y = v.getRow y) ∧
+            ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes).cursorPos = v.cursorPos ∧
+            ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes).getPen = v.getPen ∧
+            ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes).getModes =
+              Vt.Ref.Kept.modes v.getModes k ∧
+            Vt.stick ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes) = Vt.stick v ∧
+            ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes).atBoundary = true := by
+  intro h
+  -- an APC string holding SO, which the wrong emulator runs, shifting out
+  have kept :=
+    (h (Vt.Vt.init 4 2) (.apc [0x0E]) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Kept.Ok; decide)).2.2.2.2.1
+  exact absurd (congrArg Vt.Sticky.so kept) (by decide +kernel)
+
+theorem vt_keeps_rejects_link_titles :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Kept),
+        v.atBoundary = true →
+          k.Ok →
+          (∀ y, ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes).getRow y = v.getRow y) ∧
+            ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes).cursorPos = v.cursorPos ∧
+            ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes).getPen = v.getPen ∧
+            ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes).getModes =
+              Vt.Ref.Kept.modes v.getModes k ∧
+            Vt.stick ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes) = Vt.stick v ∧
+            ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes).atBoundary = true := by
+  intro h
+  -- a hyperlink, which the wrong emulator reads as a title
+  have kept :=
+    (h (Vt.Vt.init 4 2) (.hyperlink [] [0x78]) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Kept.Ok; decide)).2.2.2.2.2.1
+  exact absurd kept (by decide +kernel)
+
+theorem vt_keeps_rejects_end_unseen :
+    ¬∀ (v : Vt.Vt) (k : Vt.Ref.Kept),
+        v.atBoundary = true →
+          k.Ok →
+          (∀ y, ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes).getRow y = v.getRow y) ∧
+            ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes).cursorPos = v.cursorPos ∧
+            ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes).getPen = v.getPen ∧
+            ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes).getModes =
+              Vt.Ref.Kept.modes v.getModes k ∧
+            Vt.stick ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes) = Vt.stick v ∧
+            ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes).atBoundary = true := by
+  intro h
+  -- an empty APC string, whose ST the wrong emulator leaves without its backslash
+  have kept :=
+    (h (Vt.Vt.init 4 2) (.apc []) (by decide +kernel)
+        (by
+          unfold Vt.Ref.Kept.Ok; decide)).2.2.2.2.2.2
+  exact absurd kept (by decide +kernel)
+
 theorem title_source (v : Vt.Vt) (ts : List Stream.Token) (between : v.atBoundary = true)
     (ok : ∀ t ∈ ts, t.Ok) :
     (v.feed (ts.flatMap Stream.Token.bytes)).windowTitle =
@@ -818,6 +938,22 @@ theorem title_source_rejects_icon :
         (by
           intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).1
   exact absurd this (by decide +kernel)
+
+theorem title_source_rejects_end_unseen :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        v.atBoundary = true →
+          (∀ t ∈ ts, t.Ok) →
+          ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v (ts.flatMap Stream.Token.bytes)).windowTitle =
+              ts.foldl Stream.Token.retitle v.windowTitle ∧
+            ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v (ts.flatMap Stream.Token.bytes)).atBoundary =
+              true := by
+  intro h
+  -- an empty APC string, whose ST the wrong emulator leaves without its backslash
+  have boundary :=
+    (h (Vt.Vt.init 2 1) [.str 0x5F []] (by decide +kernel)
+        (by
+          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2
+  exact absurd boundary (by decide +kernel)
 
 theorem asks_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
     (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).vt =
@@ -860,6 +996,40 @@ theorem asks_exact_rejects_progress :
         (by
           intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2.1
   exact absurd this (by decide +kernel)
+
+theorem asks_exact_rejects_unfed :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.unfed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).vt =
+              v.feed (ts.flatMap Stream.Token.bytes) ∧
+            ((Stream.unfed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).asks =
+              ts.any Stream.Token.asks ∧
+            ((Stream.unfed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).notice =
+              Stream.notice ts := by
+  intro h
+  -- a printed character, which moves the cursor of a terminal fed it
+  have fed :=
+    (h (Vt.Vt.init 2 1) [.text 'a']
+        (by
+          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).1
+  exact absurd (congrArg Vt.Vt.cursorPos fed) (by decide +kernel)
+
+theorem asks_exact_rejects_noticeless :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.noticeless Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).vt =
+              v.feed (ts.flatMap Stream.Token.bytes) ∧
+            ((Stream.noticeless Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).asks =
+              ts.any Stream.Token.asks ∧
+            ((Stream.noticeless Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).notice =
+              Stream.notice ts := by
+  intro h
+  -- a notification, OSC 9, whose text is `x`
+  have notice :=
+    (h (Vt.Vt.init 2 1) [.osc [0x39, 0x3B, 0x78] false]
+        (by
+          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2.2
+  exact absurd notice (by decide +kernel)
 
 theorem progress_source (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok)
     (p : Option Mediation.Progress) :

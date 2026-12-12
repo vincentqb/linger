@@ -20,6 +20,47 @@ namespace Ref
 def unescaped {V : Type} (feed : V → List UInt8 → V) (v : V) (bytes : List UInt8) : V :=
   feed v (bytes.filter (· != 0x1B))
 
+/-- How a wrong emulator lets a sequence it should keep or skip change what a terminal holds, each
+against one of the things that `vt_keeps` says such a sequence leaves as it was. -/
+inductive Unkept where
+  /-- A sixel image moves the cursor to the next line, as a terminal that draws the image at the
+  cursor moves it below the image. -/
+  | sixelMoves
+  /-- A hyperlink underlines the text after it, as a terminal that marks a link may. -/
+  | linkUnderlines
+  /-- DECSCUSR is dropped, so the cursor keeps its shape. -/
+  | shapeDropped
+  /-- An APC string's C0 controls run, as if the string's data were output. -/
+  | dataRuns
+  /-- A hyperlink, OSC 8, is read as a title, OSC 2. -/
+  | linkTitles
+  /-- The backslash that ends a string's ST is unseen, so its ESC stays pending. -/
+  | endUnseen
+
+/-- A wrong emulator: `feed`, with the sequences of the pick `u` handled as `Unkept` says. The
+headline that kept and skipped sequences leave a terminal as they found it rejects each pick at a
+fresh terminal of four columns and two rows, at a sequence of the kind the pick mishandles. -/
+@[expose]
+def unkept {V : Type} (u : Unkept) (feed : V → List UInt8 → V) (v : V) (bytes : List UInt8) : V :=
+  match u with
+  | .sixelMoves =>
+    if bytes.take 3 = [0x1B, 0x50, 0x71] then feed (feed v bytes) [0x0A] else feed v bytes
+  | .linkUnderlines =>
+    if bytes.take 4 = [0x1B, 0x5D, 0x38, 0x3B] then
+      feed (feed v bytes) (Seq.bytes (.sgr [.underline]))
+    else feed v bytes
+  | .shapeDropped =>
+    if bytes.take 2 = [0x1B, 0x5B] ∧ bytes.drop (bytes.length - 2) = [0x20, 0x71] then v
+    else feed v bytes
+  | .dataRuns =>
+    if bytes.take 2 = [0x1B, 0x5F] then
+      feed (feed v bytes) ((bytes.drop 2).filter fun b => b < 0x20 && b != 0x1B)
+    else feed v bytes
+  | .linkTitles =>
+    feed v (if bytes.take 3 = [0x1B, 0x5D, 0x38] then [0x1B, 0x5D, 0x32] ++ bytes.drop 3 else bytes)
+  | .endUnseen =>
+    feed v (if bytes.drop (bytes.length - 2) = [0x1B, 0x5C] then bytes.dropLast else bytes)
+
 /-! ### Wrong emulators the reference refutes -/
 
 /-- An emulator whose EL 0 erases the whole line. -/
@@ -206,6 +247,20 @@ def progressAsks {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Me
     (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
   { feed v s bytes with
     asks := (feed v s bytes).asks || bytes.take 5 == [0x1B, 0x5D, 0x39, 0x3B, 0x34] }
+
+/-- A wrong mediator that leaves its terminal unfed: it hears output as `feed` does, but its terminal
+stays as it was. -/
+@[expose]
+def unfed {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with vt := v }
+
+/-- A wrong mediator that drops a notification's text: it hears that a notification asks for
+someone, as `feed` does, but keeps none of what it says. -/
+@[expose]
+def noticeless {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with notice := none }
 
 /-- A wrong mediator that hears a change of the window title as a declaration of work, as a
 spinner a program draws in its title would be read. -/
