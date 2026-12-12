@@ -169,8 +169,9 @@ for tie in \
   'private def resetOf [(]reset : Linger[.]Session[.]Spawn[.]Reset[)] : SpawnReset := [{] dispositions := reset[.]dispositions, mask := reset[.]mask, descriptors := reset[.]descriptors [}]' \
   'req[.]tell [(][.]failed [(]Linger[.]Session[.]process[.]failureStatus failure[)] why[.]toUTF8[.]toList[)]' \
   'private def failureOf : SpawnFailure → Linger[.]Session[.]Spawn[.]Failure [|] [.]directory why => [.]directory why [|] [.]notFound why => [.]notFound why [|] [.]notRunnable why => [.]notRunnable why' \
-  'if let [.]error reported := spawned then putBack let failure := failureOf reported' \
-  'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Linger[.]Session[.]process[.]started client let st := M[.]boot vt0 fields [(]Linger[.]Session[.]process[.]metadata name [(]toString pid[)] [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)][)]'; do
+  'if let [.]error reported := spawned then let failure := failureOf reported' \
+  'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Linger[.]Session[.]process[.]started client let metadata [(]pid : String[)] := Linger[.]Session[.]process[.]metadata name pid [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)]' \
+  'let st := M[.]boot vt0 fields [(]metadata [(]toString pid[)][)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session starts outside the process's environment, reset, failureStatus, metadata or started: $tie"
 done

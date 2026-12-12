@@ -468,12 +468,14 @@ private def startStatus (env : Env) (s : Names.Ref) (log : String) (waited : Wai
       return .unknown
 
 /-- `start`: run `argv` exactly, with no shell, in a new session named `name`, in this directory
-and with this environment, and return once the program runs. A live or saved session, an ended
-one included, that holds the name is refused, saying which, and never resumed (`Start.result`);
-the daemon decides again holding the name. A program that cannot start finds the status a shell
-or `env` reports, 125 for its directory, 127 when not found and 126 when not runnable, and leaves
-no session, checkpoint, record, socket or lock behind once it answers (`serveRequest`). A daemon
-that does not answer within `startWaitMs` starts nothing, and `start` says so, `late`. -/
+and with this environment, and return once the program runs, its session's first save on disk
+before it starts (`Process.begins`). A live or saved session, an ended one included, that holds
+the name is refused, saying which, and never resumed (`Start.result`); the daemon decides again
+holding the name. A program that cannot start finds the status a shell or `env` reports, 125 for
+its directory, 127 when not found and 126 when not runnable, and a session whose first save fails,
+as one on a full disk does, finds 125, linger's own failure, saying so; either leaves no session,
+checkpoint, record, socket or lock behind once it answers (`serveRequest`). A daemon that does
+not answer within `startWaitMs` starts nothing, and `start` says so, `late`. -/
 private def cmdStart (env : Env) (s : Names.Ref) (argv : List String) : IO Found := do
   let live ←
     match ← Client.connect s.id with

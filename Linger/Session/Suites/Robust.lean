@@ -569,21 +569,33 @@ def failedDiagnostics : IO Unit := do
         s!"{label} recovery survives a failed diagnostic write"
 
 /-- A checkpoint save the disk holds up delays no answer (theorem 10: required work never waits
-on optional work). The save is the one of the session's boot, which counts as unsaved work, so
-that its daemon's first tick asks for it at once, of a program that never writes, which nothing
-else asks to save. Its temporary file is a FIFO with no reader, made before the session starts,
-so writing it blocks until this check opens it; meanwhile the daemon must still answer `info`,
+on optional work). The session starts saved, its first save on disk before `start` answers, and
+then its temporary file becomes a FIFO with no reader, once no save holds that file, so that the
+next save blocks writing it until this check opens it: the one the session's first tick asks for,
+when it comes after the FIFO, or else the one of the detach of a client attached at a size the
+session did not have, which leaves it changed. Meanwhile the daemon must still answer `info`,
 which a save on its loop would hold up for as long as the save is stuck: past any ceiling, since
-only this check ends it. The answer timed is one of a round after the first, which asked for the
-save, and what the check then reads from the FIFO is the session's checkpoint: the save was
-there, stuck, all along. -/
+only this check ends it. The answer timed is one of a round after the detach, and what the check
+then reads from the FIFO is the session's checkpoint: the save was there, stuck, all along. -/
 def slowSave (e : Env) : IO Unit := do
   let name := "slow-save"
   let tmp := s!"{e.dir}/{name}.ckpt.tmp"
   let sink := s!"{e.dir}/{name}.read"
   try
-    let made ← IO.Process.output { cmd := "mkfifo", args := #[tmp] }
     let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", "exec sleep 1000"]
+    -- a save that holds the temporary file renames it away once it is written
+    let made ←
+      await s!"a FIFO to take the place of {name}'s temporary checkpoint" do
+          return (← IO.Process.output { cmd := "mkfifo", args := #[tmp] }).exitCode == 0
+    let client ← e.spawn #["attach", name] 100 30
+    let detached ←
+      try
+        let attached ← e.awaitClients name 1
+        client.detach
+        pure attached
+      finally
+        client.bye (sendDetach := false)
+    let left ← e.awaitClients name 0
     let up ← await s!"{name}'s daemon to answer info" (return (← e.info name "pid").isSome)
     let began ← Os.Shell.monotonicMs
     let answered ←
@@ -594,16 +606,16 @@ def slowSave (e : Env) : IO Unit := do
           IO.Process.spawn
             { cmd := "/bin/sh", args := #["-c", "exec cat \"$1\" > \"$2\"", "sh", tmp, sink],
               stdin := .null, stdout := .null, stderr := .null }
-    let read ← awaitProcess reader s!"the save of {name}'s boot to give the FIFO its bytes"
+    let read ← awaitProcess reader s!"a save of {name} to give the FIFO its bytes"
     let saved ←
       match ← (IO.FS.readBinFile sink).toBaseIO with
       | .ok bytes =>
         pure (Linger.Session.Checkpoint.loadBytes bytes).isSome
       | .error _ =>
         pure false
-    expect (made.exitCode == 0 && startRc == 0 && up && answered && read == some 0 && saved)
-        s!"a daemon whose first save, of its boot, is stuck on the disk still answers \
-          ({answerMs} ms, read={read}, saved={saved})"
+    expect (startRc == 0 && made && detached && left && up && answered && read == some 0 && saved)
+        s!"a daemon whose save is stuck on the disk still answers ({answerMs} ms, read={read}, \
+          saved={saved})"
   finally
     -- a reader lets a save still stuck finish, so the session can end
     let reader ←

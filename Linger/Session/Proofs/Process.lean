@@ -50,6 +50,10 @@ theorem process_programOf : process.programOf = Start.programOf := rfl
 @[simp]
 theorem process_runs : process.runs = Start.proceeds := rfl
 
+/-- linger's session process begins a session's program as `Start.begins` decides. -/
+@[simp]
+theorem process_begins : process.begins = Start.begins := rfl
+
 /-- linger's session process answers a request as `Start.answer` does. -/
 @[simp]
 theorem process_answer : process.answer = Start.answer := rfl

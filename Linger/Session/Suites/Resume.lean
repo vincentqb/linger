@@ -852,34 +852,61 @@ private def mainChecks (e : Env) : IO Unit := do
   IO.FS.removeDirAll dropPath
   e.killAll #["drop-fail"]
 
-/-- A session's boot counts as unsaved work (`crash_costs_last_save`): one whose program never
-writes, which nothing attaches to, resizes or asks to save, is saved at its daemon's first tick, so
-that a crash leaves it resumable and `resume` runs it again. It runs in a directory of its own,
-beside the rest (`together`), whose checks count the checkpoints of theirs. -/
+/-- A session is saved before anything tells that it runs (`one_owner`): `start` answers once the
+first save of its session, of its boot, is on disk, and its program starts only then, as it sees.
+So a session whose program never writes, which nothing attaches to, resizes or asks to save, is
+saved, and a crash leaves it resumable and `resume` runs it again. It runs in a directory of its
+own, beside the rest (`together`), whose checks count the checkpoints of theirs. -/
 private def silentChecks (e : Env) : IO Unit := do
   let s ← e.apart "silent"
   let name := "silent"
   let path := s!"{s.dir}/{name}.ckpt"
-  let (startRc, _, _) ← s.cli #["start", name, "/bin/sh", "-c", "exec sleep 1000"]
+  let seen := s!"{s.dir}/seen at its start"
+  let (startRc, _, _) ←
+    s.cli
+        #["start", name, "/bin/sh", "-c",
+          "if [ -e \"$0\" ]; then echo saved; else echo unsaved; fi > \"$1\"; exec sleep 1000",
+          path, seen]
+  -- at once, as `start` answered
   let saved ←
-    await s!"the boot of {name} to be saved" do
+    match ← (IO.FS.readBinFile path).toBaseIO with
+    | .ok bytes =>
+      pure (Linger.Session.Checkpoint.loadBytes bytes).isSome
+    | .error _ =>
+      pure false
+  let told ←
+    await s!"the program of {name} to say whether its session was saved" do
+        match ← (IO.FS.readFile seen).toBaseIO with
+        | .ok text =>
+          return text.endsWith "\n"
+        | .error _ =>
+          return false
+  let sawSaved ←
+    if told then
+      pure ((← IO.FS.readFile seen) == "saved\n")
+    else
+      pure false
+  expect (startRc == 0 && saved && sawSaved)
+      s!"start answers once the first save of its session is on disk, and the program starts \
+        only then (rc={startRc}, saved={saved}, the program saw it saved={sawSaved})"
+  let landed ←
+    await s!"the session of {name} to be saved" do
         match ← (IO.FS.readBinFile path).toBaseIO with
         | .ok bytes =>
           return (Linger.Session.Checkpoint.loadBytes bytes).isSome
         | .error _ =>
           return false
   let crashed ←
-    if saved then
+    if landed then
       s.crashDaemon name
     else
       pure false
   let state ← s.state name
   let (resumedRc, _, _) ← s.cli #["resume", name]
   let running ← await s!"{name} to run again" (return (← s.info name "pid").isSome)
-  expect (startRc == 0 && saved && crashed && state == .resumable && resumedRc == 0 && running)
-      s!"a session whose program never writes is saved at its daemon's first tick, so a crash \
-        leaves it resumable and resume runs it again (rc={startRc}, saved={saved}, \
-        {Linger.Display.Status.name state}, rc={resumedRc})"
+  expect (landed && crashed && state == .resumable && resumedRc == 0 && running)
+      s!"a session whose program never writes is saved, so a crash leaves it resumable and \
+        resume runs it again ({Linger.Display.Status.name state}, rc={resumedRc})"
   s.endSessions
 
 /-- The resume suite: checkpoint, crash and restore, and where a resume runs. The late resume,

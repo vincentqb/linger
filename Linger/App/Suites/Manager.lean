@@ -2597,8 +2597,18 @@ private def realCheck (e : Env) : IO Unit := do
         s!"linger attach {if existing then "attaches" else "creates"}, detaches and returns to selection with no linger on PATH ({slug})"
         fun f => do
         let owned : Env := { e with dir := (f.root / "state").toString }
-        let f := { f with env := f.env.push ("LINGER_DIR", some owned.dir) }
         let state := System.FilePath.mk owned.dir
+        -- a session the chooser creates runs the shell, which says, as it starts, whether a save
+        -- on disk held its session, and then runs `/bin/sh`
+        let seen := f.root / "seen"
+        let shell := f.root / "bin" / "saved-shell"
+        IO.FS.writeFile shell
+            s!"#!/bin/sh\nif [ -e {quote (state / s!"{name}.ckpt").toString} ]; then echo saved; \
+              else echo unsaved; fi > {quote seen.toString}\nexec /bin/sh \"$@\"\n"
+        chmod shell.toString 0o755
+        let f :=
+          { f with
+            env := f.env ++ #[("LINGER_DIR", some owned.dir), ("SHELL", some shell.toString)] }
         if existing then
           let create ←
             withLaunchLock <|
@@ -2640,6 +2650,15 @@ private def realCheck (e : Env) : IO Unit := do
               s.text "printf 'manager-live-%s\\n' \"$((20+22))\"\r"
               unless ← s.until "manager-live-42" shellStart do
                 return false
+              -- a session the chooser creates is saved before its program starts
+              let saved ←
+                if existing then
+                  pure true
+                else
+                  try
+                    pure ((← IO.FS.readFile seen) == "saved\n")
+                  catch _ =>
+                    pure false
               let beforeDetach ← s.mark
               s.client.detach
               unless ← s.prompt "" beforeDetach do
@@ -2650,7 +2669,7 @@ private def realCheck (e : Env) : IO Unit := do
               IO.FS.writeFile (f.root / "after-detach")
                   (← withLaunchLock (owned.out #["ls", "--porcelain", "--", name]))
               s.text "\x03"
-              return shown && untouched && names == [name] && detached &&
+              return shown && untouched && saved && names == [name] && detached &&
                   (← termiosRestored s 130) &&
                   sequenceCount (← s.output.get) (modeSet 1049 true) ≥ 2
         finally

@@ -213,18 +213,39 @@ for tie in \
     || fail "a binary answers whether it takes a handoff other than by its own load: $tie"
 done
 # A request's answer is true (`start_answer_true`). The command makes the request's ticket before
-# it begins the daemon. The daemon takes it once, before its first report and at the commit point
-# just before its socket listens, and starts nothing when the command took it (the process's
-# `runs`); it reports only holding it. The command takes it once its bounded wait has run out, and
-# then answers that nothing starts; otherwise it waits for the daemon's report, and says the
-# program runs only by the process's `answer`. Linger.Session.Suites.Resume checks both sides.
+# it begins the daemon. The daemon takes it once, before its first report and at the commit point,
+# before its session's first save and its socket's listen, and starts nothing when the command
+# took it (the process's `runs`); it reports only holding it. The command takes it once its bounded
+# wait has run out, and then answers that nothing starts; otherwise it waits for the daemon's
+# report, and says the program runs only by the process's `answer`. Linger.Session.Suites.Resume
+# checks both sides.
 for tie in \
-  'if let some req := start then unless Linger[.]Session[.]process[.]runs [(]← req[.]take[)] do return let listenFd ← unixListen sockPath'; do
+  'if let some req := start then unless Linger[.]Session[.]process[.]runs [(]← req[.]take[)] do return let [(]prog, args[)] := Linger[.]Session[.]process[.]programOf'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a daemon reached its commit point without taking its request's ticket: $tie"
 done
 [ "$(code_count 'req[.]take|process[.]runs|unixListen' Linger/Session/WorldCode/Daemon.lean)" -eq 2 ] \
   || fail "a daemon takes its request's ticket and listens only at its one commit point"
+# A session is saved before anything tells that it runs (`start_saved`). Past the commit point
+# and the record that says its program runs, the daemon saves a new session's boot through its
+# checkpoint hook, and the process's `begins` decides from whether that save is on disk, a resumed
+# session's loaded checkpoint counting as one, before the socket listens, the daemon lock is taken
+# and the program starts; a session no save holds starts nothing, and `start` hears linger's own
+# failure. The daemon tells `start` that its program runs only once it started, and a session that
+# does not start puts back what its start changed (`putBack`), its first save among them, once its
+# daemon stops listening, as the cleanup ties below pin. Linger.Session.Suites.Agent checks a start
+# and an attach whose first save fails, Linger.Session.Suites.Resume that a started session is
+# saved when `start` answers, before its program starts, and Linger.App.Suites.Manager that a
+# session the chooser creates is saved before its shell starts.
+for tie in \
+  'let firstSave : Except IO[.]Error Unit ← if restore[.]isSome then pure [(][.]ok [(][)][)] else [(]saveCkpt [(]M[.]boot vt0 fields [(]metadata ""[)][)][)][.]toBaseIO unless Linger[.]Session[.]process[.]begins firstSave[.]isOk do let why := match firstSave with [|] [.]error err => s!"its first checkpoint could not be saved: [{]err[}]" [|] [.]ok [(][)] => "no save holds it" match start with [|] some req => req[.]tell [(][.]failed Linger[.]Os[.]Answer[.]failed[.]code[.]toUInt8 why[.]toUTF8[.]toList[)] [|] none => report s!"linger: session .[{]name[}]. did not start: [{]why[}]" return let listenFd ← unixListen sockPath' \
+  'let [.]ok [(]pid, ptyFd[)] := spawned [|] return started[.]set true if let some req := start then req[.]tell [.]started let st := M[.]boot vt0 fields [(]metadata [(]toString pid[)][)]'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a session starts before a save holds it, or its daemon says it runs before it does: $tie"
+done
+[ "$(code_count 'process[.]begins' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
+  && [ "$(code_count 'tell [.]started' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
+  || fail "a session's program starts other than as the process's begins decides, or a daemon says it runs elsewhere"
 for tie in \
   'private def takeTicket [(]report : String[)] : IO Bool := do try IO[.]FS[.]removeFile [(]ticketPath report[)] return true catch _ => return false' \
   'let take : IO Bool := do if let some held← took[.]get then return held let held ← takeTicket report took[.]set [(]some held[)] return held let tell [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do if ← take then writeReport report r return [{] take, tell [}]' \
@@ -262,7 +283,7 @@ done
 # `Linger.Session.process`, as the ties above pin, and none by the name the bundle is built of: the
 # `Offloop.ask` the daemon defines is its own, which runs on a thread the write the process's `ask`
 # lets start.
-! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|claimWaitMs|probeMs|replyMs|pollTimeout|Start[.](plan|result|programOf|proceeds|answer|environment|fromCommand|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|claimWaitMs|probeMs|replyMs|pollTimeout|Start[.](plan|result|programOf|proceeds|begins|answer|environment|fromCommand|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of the session's process by its name: call it through Linger.Session.process, the process the headlines state"
 # The runtime calls each part of the session machine through the bundle the headlines state,
 # `Linger.Session.impl`, which the Lean API hands the daemon and its checkpoint hooks, as the ties
@@ -303,14 +324,14 @@ retrying="$(code_grep '(^|[^[:alnum:]_])with(Session)?Lock(Retrying|Held)([^[:al
 [ "$retrying" = 'Linger/Session/WorldCode/Daemon.lean' ] \
   || fail "only the daemon's startup claim may pass its own retry to a held lock: ${retrying:-no retrying claim}"
 for tie in \
-  'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd try IO[.]FS[.]removeFile sockPath catch _ => pure [(][)][[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
+  'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd discard <[|] [(]IO[.]FS[.]removeFile sockPath[)][.]toBaseIO finally unless ← started[.]get do putBack[[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
   'finally if let some fd := [(]← latest[.]get[)][.]daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd' \
   'locks := [(]rt[.]locks [+][+] rt[.]daemonLock[.]toList[)][.]map [(]·[.]toNat[)], conns,' \
   'finally let rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd let outcome ← stopProgram rt let rt ← settleRecord rt try record[.]save [(]rt[.]final[.]getD [(][.]ended outcome[)][)]' \
   'let previous ← record[.]load let previousFinal ← try record[.]loadFinal catch err => report' \
   'let putFinalBack : IO Unit := do try record[.]restoreFinal previousFinal catch err => report' \
-  'let putBack : IO Unit := do try record[.]restore previous finally putFinalBack record[.]restoreFinal none try record[.]save [(][.]running none[)] catch err => putFinalBack throw err let spawned ← try trySpawnPty' \
-  'catch err => putBack throw err if let [.]error reported := spawned then'; do
+  'let putBack : IO Unit := do try if restore[.]isNone then dropCkpt finally try record[.]restore previous finally putFinalBack record[.]restoreFinal none try record[.]save [(][.]running none[)] catch err => putFinalBack throw err let started ← IO[.]mkRef false' \
+  '[(]resetOf Linger[.]Session[.]process[.]reset[)] if let [.]error reported := spawned then let failure := failureOf reported'; do
   flat_has "$daemon_code" "$tie" \
     || fail "daemon resource cleanup escaped its ownership lifetime: $tie"
 done

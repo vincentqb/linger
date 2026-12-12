@@ -61,9 +61,15 @@ theorem OneOwner.start_one_owner (h : OneOwner grant N P I) (live saved : Bool)
 a request reaches, a command says its program started only when it runs, and that it did not
 only when it does not. -/
 theorem OneOwner.start_answer_true (h : OneOwner grant N P I) (r : Session.Start.Request)
-    (reached : Session.Start.Reachable P.runs P.answer r) :
+    (reached : Session.Start.Reachable P.runs P.begins P.answer r) :
     (r.answer = some .started → r.runs = true) ∧ (r.answer = some .notStarted → r.runs = false) :=
-  h.2.2.2.1 r reached
+  ⟨(h.2.2.2.1 r reached).1, (h.2.2.2.1 r reached).2.2⟩
+
+/-- Of any parts that meet `one_owner`, at every state a request reaches, a command says its
+program started only once a save on disk holds its session. -/
+theorem OneOwner.start_saved (h : OneOwner grant N P I) (r : Session.Start.Request)
+    (reached : Session.Start.Reachable P.runs P.begins P.answer r) :
+    r.answer = some .started → r.saved = true := (h.2.2.2.1 r reached).2.1
 
 /-- **`listed_unrecorded`, which `one_owner` replaced**: of any parts that meet it, an import
 offers exactly the panes no record holds. -/

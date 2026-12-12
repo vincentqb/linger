@@ -157,6 +157,9 @@ theorem metadata_dirs (name pid created cmd dir : String) (saved : Option String
 /-- The daemon runs a program only when it took the request's ticket. -/
 theorem proceeds_iff (took : Bool) : proceeds took = true ↔ took = true := Iff.rfl
 
+/-- The daemon begins a session's program only when a save on disk holds the session. -/
+theorem begins_iff (saved : Bool) : begins saved = true ↔ saved = true := Iff.rfl
+
 /-- A command answers that the program runs exactly when the daemon took the ticket and the
 program runs. -/
 theorem answer_eq_started_iff (took runs : Bool) :
@@ -169,22 +172,23 @@ theorem answer_command (runs : Bool) : answer true runs = .notStarted := rfl
 /-- What holds of every request reached: before anyone takes the ticket nothing has happened;
 when the command took it the program does not run and the command said so; when the daemon took
 it, the program does not run before the daemon decides, and the command answers only after, with
-what the program does. -/
-theorem reachable_inv {r : Request} (h : Reachable proceeds answer r) :
+what the program does; and the program runs only once a save on disk holds its session. -/
+theorem reachable_inv {r : Request} (h : Reachable proceeds begins answer r) :
     (r.taker = none → r.settled = false ∧ r.runs = false ∧ r.answer = none) ∧
       (r.taker = some .command → r.runs = false ∧ r.answer = some .notStarted) ∧
       (r.taker = some .daemon →
         (r.settled = false → r.runs = false ∧ r.answer = none) ∧
-          ∀ a, r.answer = some a → a = answer false r.runs) := by
+          ∀ a, r.answer = some a → a = answer false r.runs) ∧
+      (r.runs = true → r.saved = true) := by
   induction h with
   | init => simp
   | @step r s _ hstep ih =>
-    obtain ⟨hnone, hcmd, hdmn⟩ := ih
+    obtain ⟨hnone, hcmd, hdmn, hsaved⟩ := ih
     cases hstep with
     | daemonTakes free =>
       obtain ⟨hs, hr, ha⟩ := hnone free
       simp [hs, hr, ha]
-    | daemonDecides taken fresh ok =>
+    | daemonDecides taken fresh saved ok =>
       cases ht : r.taker with
       | none => simp [ht] at taken
       | some t =>
@@ -194,38 +198,46 @@ theorem reachable_inv {r : Request} (h : Reachable proceeds answer r) :
           simp [ha, proceeds]
         | daemon =>
           obtain ⟨_, ha⟩ := (hdmn ht).1 fresh
-          simp [ha]
+          cases saved <;> simp [ha, begins]
     | commandTakes free unanswered =>
       obtain ⟨_, hr, _⟩ := hnone free
       simp [hr, answer]
-    | commandAnswers lost decided unanswered => simp [lost, decided]
+    | commandAnswers lost decided unanswered =>
+      exact ⟨by simp [lost], by simp [lost], by simp [lost, decided], hsaved⟩
 
 /-- **A request's answer is true.** Whichever of the command and its daemon takes the ticket first
 decides, so the command answers that the program runs only when it does, and that it does not
-only when it does not; answers are final, so after `notStarted` the program never runs. -/
-theorem answer_true {r : Request} (h : Reachable proceeds answer r) :
+only when it does not; answers are final, so after `notStarted` the program never runs. The
+program runs only once a save on disk holds its session, so the command says it runs only then. -/
+theorem answer_true {r : Request} (h : Reachable proceeds begins answer r) :
     (r.answer = some .started → r.runs = true) ∧
+      (r.answer = some .started → r.saved = true) ∧
       (r.answer = some .notStarted → r.runs = false) := by
-  obtain ⟨hnone, hcmd, hdmn⟩ := reachable_inv h
+  obtain ⟨hnone, hcmd, hdmn, hsaved⟩ := reachable_inv h
+  have runs : r.answer = some .started → r.runs = true := by
+    intro hs
+    cases ht : r.taker with
+    | none =>
+      obtain ⟨_, _, ha⟩ := hnone ht
+      simp [ha] at hs
+    | some t =>
+      cases t with
+      | command =>
+        obtain ⟨_, ha⟩ := hcmd ht
+        simp [ha] at hs
+      | daemon => exact ((answer_eq_started_iff false r.runs).mp ((hdmn ht).2 _ hs).symm).2
+  refine ⟨runs, fun hs => hsaved (runs hs), fun hn => ?_⟩
   cases ht : r.taker with
   | none =>
     obtain ⟨_, _, ha⟩ := hnone ht
-    simp [ha]
+    simp [ha] at hn
   | some t =>
     cases t with
-    | command =>
-      obtain ⟨hr, ha⟩ := hcmd ht
-      simp [hr, ha]
+    | command => exact (hcmd ht).1
     | daemon =>
-      have hans := (hdmn ht).2
-      constructor
-      · intro hs
-        have := (answer_eq_started_iff false r.runs).mp (hans _ hs).symm
-        exact this.2
-      · intro hn
-        have heq := hans _ hn
-        cases hruns : r.runs with
-        | false => rfl
-        | true => simp [answer, hruns] at heq
+      have heq := (hdmn ht).2 _ hn
+      cases hruns : r.runs with
+      | false => rfl
+      | true => simp [answer, hruns] at heq
 
 end Linger.Session.Start

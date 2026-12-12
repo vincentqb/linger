@@ -66,7 +66,8 @@ ends as it does when its program ends by itself, whose ending ends so what of th
 session outlives it; a stop signal stops the program the same way, and the session then ends
 saved, with an end record that says which signal stopped it (`Effect.record`). Between events it
 sleeps until the session's next tick (the machine's `wake`), so an idle session costs no wakeup
-once its boot, which counts as unsaved work, is saved, at its first tick.
+once its boot, which counts as unsaved work, is saved, at its first tick, after the first save
+that came before its program started (`serve`).
 
 `Linger/Session/Proofs/Buf.lean` proves the byte-buffer caps, shared allowance and removal of
 written prefixes. `packages/terminal/Terminal/Proofs/Replay.lean` proves the cursor's exact stream,
@@ -77,8 +78,10 @@ Checkpoint effects are wired to checkpoint hooks from `Linger.Session.Shell.Resu
 the daemon knows *when*, that module knows *what*. A save runs on a thread of its own, one at a
 time, and a later request replaces any that waits, so a slow disk holds up no answer and no
 output (`Offloop`, `collectSave`); before the daemon gives the name up it waits for them
-(`finishSaves`). The name's end record is written the same way whenever what the daemon sees of
-the output changes (`publish`), so a summary reads the record instead of waking the daemon.
+(`finishSaves`). A new session's first save alone runs on the daemon's own thread, before the
+session listens, so that it holds up only the start it is part of. The name's end record is
+written the same way whenever what the daemon sees of the output changes (`publish`), so a summary
+reads the record instead of waking the daemon.
 -/
 
 namespace Linger.Session.Shell.Daemon
@@ -1586,8 +1589,12 @@ whatever the shell that started the daemon changed of the daemon's own environme
 Loading under the locks prevents a second runtime namespace from reading or
 overwriting a checkpoint that another daemon is still using. The claim waits
 out an offline reader (`claimRetry`) but not a live owner. The name's end record says the
-program runs before it starts and how it ended before the locks are released; a program that
-cannot start leaves the record as it was.
+program runs before it starts and how it ended before the locks are released. A session is saved
+before anything tells that it runs (`Process.begins`): a new one by its first save, of its boot,
+on disk before the daemon listens and its program starts, and a resumed one by the checkpoint it
+loaded; one whose first save fails starts nothing, which `start` hears as linger's own failure. A
+session that does not start, for that or because its program cannot, leaves no checkpoint of its
+own and the record and final screen as they were.
 
 Without `start`, as `attach` asks, the daemon resumes the saved session, or starts a new one
 when none is saved: `recover true` says which, and a checkpoint that does not decode starts
@@ -1692,66 +1699,100 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
       if let some req := start then
         unless Linger.Session.process.runs (← req.take) do
           return
-      let listenFd ← unixListen sockPath
-      let daemonLock ← Paths.takeDaemonLock id
-      if daemonLock.isNone then
-        report (daemonLockLine name)
-      let notifyPath ← Paths.notifyPath id
-      let notifyFd ← bindNotify notifyPath
-      try
-        setNonblock listenFd
-        let (prog, args) :=
-          Linger.Session.process.programOf (Linger.Os.Env.shellOf (command.lookup "SHELL")) argv
-        -- Preserve the checkpoint's terminal state and dimensions. Clamp only at
-        -- the syscall boundary; resizing the restored VT would reset its margins.
-        let vt0 := M.bootVt (restore.map (·.1))
-        let created ← realtimeS
-        -- before the program starts, so its end always reaches the pipe; without one, every poll
-        -- round asks whether the program has ended, and a stop signal has its default action
-        let signals ←
-          match ← signalPipe.toBaseIO with
-          | .ok fds =>
-            pure (some fds)
-          | .error err =>
-            report
-                s!"linger: waiting for the program's end on a timer, and a stop signal ends the \
-                  daemon at once: {err}"
-            pure none
-        -- The name is this session's from here on: should the daemon end without saying how
-        -- its program ended, a reader that holds the name hears that the ending is unknown,
-        -- never the previous session's, and no capture shows the previous session's final
-        -- screen, which goes first, so that no record names this session beside it. A final
-        -- screen that cannot be removed, or a record that cannot be written, starts nothing,
-        -- and a program that cannot start puts the previous record and final screen back. A
-        -- final screen that cannot be read, or put back, is reported and changes no start's
-        -- answer.
-        let previous ← record.load
-        let previousFinal ←
-          try
-            record.loadFinal
-          catch err =>
-            report
-                s!"linger: the final screen cannot be read, so a start that fails cannot put \
-              it back: {err}"
-            pure none
-        let putFinalBack : IO Unit := do
-          try
-            record.restoreFinal previousFinal
-          catch err =>
-            report s!"linger: putting the final screen back failed: {err}"
-        let putBack : IO Unit := do
+      let (prog, args) :=
+        Linger.Session.process.programOf (Linger.Os.Env.shellOf (command.lookup "SHELL")) argv
+      -- Preserve the checkpoint's terminal state and dimensions. Clamp only at
+      -- the syscall boundary; resizing the restored VT would reset its margins.
+      let vt0 := M.bootVt (restore.map (·.1))
+      let created ← realtimeS
+      -- a resumed session keeps the fields it saved; a new one starts with its starter's name
+      let fields :=
+        match restore with
+        | some (_, saved) => saved
+        | none => Linger.Session.process.started client
+      let metadata (pid : String) :=
+        Linger.Session.process.metadata name pid (toString created)
+          (String.intercalate " " (prog :: args.toList)) cwd (saved.map fun (_, dir, _) => dir)
+      -- The name is this session's from here on: should the daemon end without saying how
+      -- its program ended, a reader that holds the name hears that the ending is unknown,
+      -- never the previous session's, and no capture shows the previous session's final
+      -- screen, which goes first, so that no record names this session beside it. A final
+      -- screen that cannot be removed, or a record that cannot be written, starts nothing,
+      -- and a session that does not start removes its first save and puts the previous
+      -- record and final screen back. A final screen that cannot be read, or put back, is
+      -- reported and changes no start's answer.
+      let previous ← record.load
+      let previousFinal ←
+        try
+          record.loadFinal
+        catch err =>
+          report
+              s!"linger: the final screen cannot be read, so a start that fails cannot put \
+            it back: {err}"
+          pure none
+      let putFinalBack : IO Unit := do
+        try
+          record.restoreFinal previousFinal
+        catch err =>
+          report s!"linger: putting the final screen back failed: {err}"
+      let putBack : IO Unit := do
+        try
+          if restore.isNone then
+            dropCkpt
+        finally
           try
             record.restore previous
           finally
             putFinalBack
-        record.restoreFinal none
+      record.restoreFinal none
+      try
+        record.save (.running none)
+      catch err =>
+        putFinalBack
+        throw err
+      let started ← IO.mkRef false
+      -- from here until its program runs, a session that does not start leaves nothing behind
+      try
+        -- A session is saved before anything tells that it runs: a resumed one by the checkpoint
+        -- it loaded, a new one by its first save, of its boot, before its program starts, whole
+        -- and durably (`Disk.Durable`); one that no save holds starts nothing.
+        let firstSave : Except IO.Error Unit ←
+          if restore.isSome then
+            pure (.ok ())
+          else
+            (saveCkpt (M.boot vt0 fields (metadata ""))).toBaseIO
+        unless Linger.Session.process.begins firstSave.isOk do
+          let why :=
+            match firstSave with
+            | .error err => s!"its first checkpoint could not be saved: {err}"
+            | .ok () => "no save holds it"
+          match start with
+          | some req =>
+            req.tell (.failed Linger.Os.Answer.failed.code.toUInt8 why.toUTF8.toList)
+          | none =>
+            report s!"linger: session '{name}' did not start: {why}"
+          return
+        let listenFd ← unixListen sockPath
+        let daemonLock ← Paths.takeDaemonLock id
+        if daemonLock.isNone then
+          report (daemonLockLine name)
+        let notifyPath ← Paths.notifyPath id
+        let notifyFd ← bindNotify notifyPath
         try
-          record.save (.running none)
-        catch err =>
-          putFinalBack
-          throw err
-        let spawned ←
-          try
+          setNonblock listenFd
+          -- before the program starts, so its end always reaches the pipe; without one, every
+          -- poll round asks whether the program has ended, and a stop signal has its default
+          -- action
+          let signals ←
+            match ← signalPipe.toBaseIO with
+            | .ok fds =>
+              pure (some fds)
+            | .error err =>
+              report
+                  s!"linger: waiting for the program's end on a timer, and a stop signal ends the \
+                    daemon at once: {err}"
+              pure none
+          let spawned ←
             trySpawnPty (UInt32.ofNat (Terminal.Vt.clampDim vt0.colCount))
                 (UInt32.ofNat (Terminal.Vt.clampDim vt0.rowCount)) cwd prog args
                 ((Linger.Session.process.fromCommand own command ++
@@ -1761,49 +1802,38 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
                   | (key, some value) => s!"{key}={value}"
                   | (key, none) => key)
                 (resetOf Linger.Session.process.reset)
-          catch err =>
-            putBack
-            throw err
-        if let .error reported := spawned then
-          putBack
-          let failure := failureOf reported
-          let why := failureText failure prog cwd
-          match start with
-          | some req =>
-            req.tell (.failed (Linger.Session.process.failureStatus failure) why.toUTF8.toList)
-          | none =>
-            throw (IO.userError s!"linger: session '{name}' did not start: {why}")
-          return
-        let .ok (pid, ptyFd) := spawned | return
-        if let some req := start then
-          req.tell .started
-        -- a resumed session keeps the fields it saved; a new one starts with its starter's name
-        let fields :=
-          match restore with
-          | some (_, saved) => saved
-          | none => Linger.Session.process.started client
-        let st :=
-          M.boot vt0 fields
-            (Linger.Session.process.metadata name (toString pid) (toString created)
-              (String.intercalate " " (prog :: args.toList)) cwd (saved.map fun (_, dir, _) => dir))
-        -- The cleanup reads the runtime as each round left it, the program's ending included,
-        -- whatever fails after that round.
-        let latest ←
-          IO.mkRef
-              ({ st, listenFd, ptyFd, childPid := pid, owned := ← IO.mkRef [],
-                 signals := signals.map (·.1), signalWrite := signals.map (·.2), locks, daemonLock,
-                 notifyFd, saveCkpt, dropCkpt, saveRecord := record.save,
-                 saveFinal := record.saveFinal } :
-                Rt M)
-        run id argv.isEmpty record latest
+          if let .error reported := spawned then
+            let failure := failureOf reported
+            let why := failureText failure prog cwd
+            match start with
+            | some req =>
+              req.tell (.failed (Linger.Session.process.failureStatus failure) why.toUTF8.toList)
+            | none =>
+              throw (IO.userError s!"linger: session '{name}' did not start: {why}")
+            return
+          let .ok (pid, ptyFd) := spawned | return
+          started.set true
+          if let some req := start then
+            req.tell .started
+          let st := M.boot vt0 fields (metadata (toString pid))
+          -- The cleanup reads the runtime as each round left it, the program's ending included,
+          -- whatever fails after that round.
+          let latest ←
+            IO.mkRef
+                ({ st, listenFd, ptyFd, childPid := pid, owned := ← IO.mkRef [],
+                   signals := signals.map (·.1), signalWrite := signals.map (·.2), locks,
+                   daemonLock, notifyFd, saveCkpt, dropCkpt, saveRecord := record.save,
+                   saveFinal := record.saveFinal } :
+                  Rt M)
+          run id argv.isEmpty record latest
+        finally
+          if let some fd := daemonLock then
+            close fd
+          close listenFd
+          unbindNotify notifyPath notifyFd
+          discard <| (IO.FS.removeFile sockPath).toBaseIO
       finally
-        if let some fd := daemonLock then
-          close fd
-        close listenFd
-        unbindNotify notifyPath notifyFd
-        try
-          IO.FS.removeFile sockPath
-        catch _ =>
-          pure ()
+        unless ← started.get do
+          putBack
 
 end Linger.Session.Shell.Daemon

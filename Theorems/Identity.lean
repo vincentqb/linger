@@ -369,12 +369,11 @@ theorem one_owner_rejects_proceed :
         Claim.Exclusive grant →
           App.OneOwner grant Session.names (Process.alwaysRuns Session.process) Import.impl := by
   intro h
-  have taken :=
-    Start.Reachable.step (proceeds := fun (_ : Bool) => true) (answer := Start.answer) .init
-      (.commandTakes {} rfl rfl)
-  have ran := Start.Reachable.step taken (.daemonDecides _ rfl rfl true)
+  have taken : Start.Reachable (fun _ => true) Start.begins Start.answer _ :=
+    .step .init (.commandTakes {} rfl rfl)
+  have ran := Start.Reachable.step taken (.daemonDecides _ rfl rfl true true)
   exact
-    absurd (((h _ App.freeGrant_exclusive).2.2.2.1 _ ran).2 (by simp [Start.answer_command]))
+    absurd (((h _ App.freeGrant_exclusive).2.2.2.1 _ ran).2.2 (by simp [Start.answer_command]))
       (by decide)
 
 theorem one_owner_rejects_started :
@@ -382,10 +381,22 @@ theorem one_owner_rejects_started :
         Claim.Exclusive grant →
           App.OneOwner grant Session.names (Process.claimsStarted Session.process) Import.impl := by
   intro h
-  have taken :=
-    Start.Reachable.step (proceeds := Start.proceeds) (answer := fun (_ _ : Bool) =>
-      Start.Answer.started) .init (.commandTakes {} rfl rfl)
+  have taken : Start.Reachable Start.proceeds Start.begins (fun _ _ => .started) _ :=
+    .step .init (.commandTakes {} rfl rfl)
   exact absurd (((h _ App.freeGrant_exclusive).2.2.2.1 _ taken).1 rfl) (by decide)
+
+theorem one_owner_rejects_unsaved :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.beginsUnsaved Session.process) Import.impl := by
+  intro h
+  -- the daemon takes the ticket and runs the program though no save holds its session, and the
+  -- command then answers that it runs
+  have taken : Start.Reachable Start.proceeds (fun _ => true) Start.answer _ :=
+    .step .init (.daemonTakes {} rfl)
+  have ran := Start.Reachable.step taken (.daemonDecides _ rfl rfl false true)
+  have told := Start.Reachable.step ran (.commandAnswers _ rfl rfl rfl)
+  exact absurd (((h _ App.freeGrant_exclusive).2.2.2.1 _ told).2.1 rfl) (by decide)
 
 theorem one_owner_rejects_never :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),

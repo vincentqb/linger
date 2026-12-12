@@ -2889,6 +2889,13 @@ theorem one_owner_rejects_started :
   sorry
 
 @[kills one_owner]
+theorem one_owner_rejects_unsaved :
+    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
+        Claim.Exclusive grant →
+          App.OneOwner grant Session.names (Process.beginsUnsaved Session.process) Import.impl := by
+  sorry
+
+@[kills one_owner]
 theorem one_owner_rejects_never :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →

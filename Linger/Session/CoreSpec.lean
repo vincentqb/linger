@@ -224,7 +224,8 @@ A command that asks a daemon for a program, as `start` and `resume` do, waits a 
 the daemon's report. When that wait runs out, the two race for the request's ticket: the daemon
 takes it at its commit point, before the session is visible, and the command takes it when it
 stops waiting. Whoever takes it decides whether the program runs, so the command's answer cannot
-contradict what happens. -/
+contradict what happens. A daemon that took it runs the program only once a save on disk holds the
+session, so a session that a crash ends after the command heard it runs is one a resume finds. -/
 
 /-- Who took a request's ticket. -/
 inductive Taker where
@@ -248,6 +249,9 @@ structure Request where
   taker : Option Taker := none
   /-- Whether the daemon has decided: run the program, or not. -/
   settled : Bool := false
+  /-- Whether a save on disk held the session when the daemon decided: its first, for a new
+  session, or the checkpoint a resume loads. -/
+  saved : Bool := false
   /-- Whether the program runs. -/
   runs : Bool := false
   /-- What the command answered, once it has. -/
@@ -255,43 +259,47 @@ structure Request where
   deriving Repr, DecidableEq
 
 /-- How a request moves on, given the daemon's decision whether to run the program from whether
-it took the ticket (`proceeds`), and the command's answer from whether it took the ticket and
-whether the program runs (`answer`). Taking the ticket is one atomic step for either side, as
-unlinking one file name is: of two unlinks of a name, one succeeds. -/
-inductive Step (proceeds : Bool → Bool) (answer : Bool → Bool → Answer) :
+it took the ticket (`proceeds`), its decision whether to begin it from whether a save on disk holds
+the session (`begins`), and the command's answer from whether it took the ticket and whether the
+program runs (`answer`). Taking the ticket is one atomic step for either side, as unlinking one
+file name is: of two unlinks of a name, one succeeds. -/
+inductive Step (proceeds begins : Bool → Bool) (answer : Bool → Bool → Answer) :
     Request → Request → Prop where
   /-- The daemon reaches its commit point first and takes the ticket. -/
   |
   daemonTakes (r : Request) (free : r.taker = none) :
-    Step proceeds answer r { r with taker := some .daemon }
+    Step proceeds begins answer r { r with taker := some .daemon }
   /-- Once someone took the ticket, the daemon decides, once: it runs the program when it took
-  the ticket, decides to, and the program could start (`ok`). -/
+  the ticket and decides to, when a save on disk holds the session (`saved`) and it decides to
+  begin it, and when the program could start (`ok`). -/
   |
   daemonDecides (r : Request) (taken : r.taker.isSome = true) (fresh : r.settled = false)
-    (ok : Bool) :
-    Step proceeds answer r
+    (saved ok : Bool) :
+    Step proceeds begins answer r
       { r with
-        settled := true, runs := proceeds (r.taker == some .daemon) && ok }
+        settled := true, saved, runs := proceeds (r.taker == some .daemon) && begins saved && ok }
   /-- The command's wait runs out first: it takes the ticket and answers. -/
   |
   commandTakes (r : Request) (free : r.taker = none) (unanswered : r.answer = none) :
-    Step proceeds answer r
+    Step proceeds begins answer r
       { r with
         taker := some .command, answer := some (answer true r.runs) }
   /-- The daemon took the ticket: the command answers once the daemon has decided. -/
   |
   commandAnswers (r : Request) (lost : r.taker = some .daemon) (decided : r.settled = true)
     (unanswered : r.answer = none) :
-    Step proceeds answer r { r with answer := some (answer false r.runs) }
+    Step proceeds begins answer r { r with answer := some (answer false r.runs) }
 
 /-- The states a request reaches from its start, by either side's steps in any order. -/
-inductive Reachable (proceeds : Bool → Bool) (answer : Bool → Bool → Answer) : Request → Prop where
+inductive Reachable (proceeds begins : Bool → Bool) (answer : Bool → Bool → Answer) :
+    Request → Prop where
   /-- Nobody has taken the ticket. -/
-  | init : Reachable proceeds answer {}
+  | init : Reachable proceeds begins answer {}
   /-- One step further. -/
   |
   step {r s : Request} :
-    Reachable proceeds answer r → Step proceeds answer r s → Reachable proceeds answer s
+    Reachable proceeds begins answer r →
+      Step proceeds begins answer r s → Reachable proceeds begins answer s
 
 end Linger.Session.Start
 
@@ -2887,6 +2895,10 @@ structure Process where
   /-- The daemon's decision at its commit point, whether it runs a request's program, from whether
   it took the request's ticket. -/
   runs : Bool → Bool
+  /-- The daemon's decision before its session's program starts, whether it starts it, from
+  whether a save on disk holds the session: its first, for a new session, or the checkpoint a
+  resume loads. -/
+  begins : Bool → Bool
   /-- What the command that asked for a program answers once its request is decided, from whether
   the command took the ticket and whether the program runs. -/
   answer : Bool → Bool → Start.Answer

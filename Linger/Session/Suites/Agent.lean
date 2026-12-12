@@ -379,6 +379,50 @@ private def startChecks (e : Env) : IO Unit := do
         deniedLeft.isEmpty)
       s!"a program that cannot start returns 127 or 126 and leaves nothing behind once it \
         answers ({missingRc}, {deniedRc}, {before}, {after}, {missingLeft}, {deniedLeft})"
+  -- a session whose first save fails, as one on a full disk does: its checkpoint's temporary file
+  -- is a directory, which no save replaces, and its program would leave a mark had it run
+  let unsavedTmp := s!"{e.dir}/stu.ckpt.tmp"
+  IO.FS.createDirAll unsavedTmp
+  let unsavedMark := s!"{work}/stu ran"
+  let (unsavedRc, unsavedErr) ←
+    startIn e work #[] #["stu", "/bin/sh", "-c", "touch \"$0\"; exec cat", unsavedMark]
+  let unsavedLeft ← filesOf e "stu"
+  let unsavedRan ← System.FilePath.pathExists unsavedMark
+  if unsavedRc == 0 then
+    e.killAll #["stu"]
+  IO.FS.removeDirAll unsavedTmp
+  expect
+      (unsavedRc == 125 && has unsavedErr "its first checkpoint could not be saved" &&
+        unsavedLeft == [unsavedTmp] &&
+        !unsavedRan)
+      s!"a start whose first save fails returns 125, says so, never runs its program and leaves \
+        nothing behind once it answers ({unsavedRc}, {unsavedLeft}, ran={unsavedRan}: \
+        {unsavedErr.trimAscii})"
+  -- …and an attach that would create such a session creates none
+  let attachTmp := s!"{e.dir}/atu.ckpt.tmp"
+  IO.FS.createDirAll attachTmp
+  let client ← e.spawn #["attach", "atu"]
+  let (attachTold, attachEnded) ←
+    try
+      let told ← client.awaitNeedle "did not come up"
+      if told then
+        pure (told, ← client.awaitEnding s!"the attach that would create atu to end")
+      else
+        pure (told, none)
+    finally
+      client.bye (sendDetach := false)
+  let attachLeft ← filesOf e "atu"
+  let attachLog ← e.log "atu"
+  if !attachTold then
+    e.killAll #["atu"]
+  IO.FS.removeDirAll attachTmp
+  expect
+      (attachTold && attachEnded == some (.exited 1) &&
+        has attachLog "its first checkpoint could not be saved" &&
+        attachLeft == [attachTmp])
+      s!"an attach that would create a session whose first save fails says that its daemon did \
+        not come up, which says why in its log, and leaves nothing behind \
+        ({repr attachEnded}, {attachLeft})"
   -- a directory the daemon cannot enter: the command runs in it, and takes its search
   -- permission away first
   let locked := s!"{e.dir}/start locked"
