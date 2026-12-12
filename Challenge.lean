@@ -4362,6 +4362,20 @@ theorem views_stable_rejects_length_first :
         (Display.Listings.lengthFirst Display.listing) := by
   sorry
 
+@[kills views_stable]
+theorem views_stable_rejects_relist_top :
+    ¬App.ViewsStable.of (Selector.Machine.relistsTop Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
+  sorry
+
 theorem listing_exact :
     App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
       App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
@@ -4616,5 +4630,18 @@ theorem chooser_explicit_rejects_unmatched :
 @[kills chooser_explicit]
 theorem chooser_explicit_rejects_up_stops :
     ¬Selector.Picker.Explicit (Selector.Machine.upStops Selector.impl) Display.listing := by sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_inert :
+    ¬Selector.Picker.Explicit (Selector.Machine.inert Selector.impl) Display.listing := by sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_deaf :
+    ¬Selector.Picker.Explicit (Selector.Machine.deaf Selector.impl) Display.listing := by sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_keeps_screen :
+    ¬Selector.Picker.Explicit (Selector.Machine.keepsScreen Selector.impl) Display.listing := by
+  sorry
 
 end Linger

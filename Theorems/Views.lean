@@ -714,7 +714,7 @@ private theorem views_stable_rejects_stale_descriptions_parts :
         Display.listing := by
   -- a visit that lists `a` again, now described as `x`, would keep no description
   intro h
-  have taken := (h.1 false [] _ rfl false ["a"] [("a", "x")]).2.2
+  have taken := (h.1 false [] _ rfl false ["a"] [("a", "x")]).2.2.1
   exact absurd taken (by decide)
 
 theorem views_stable_rejects_stale_descriptions :
@@ -1066,6 +1066,39 @@ theorem views_stable_rejects_length_first :
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
         (Display.Listings.lengthFirst Display.listing) :=
   views_stable_rejects_length_first_parts
+
+private theorem views_stable_rejects_relist_top_parts :
+    ¬App.ViewsStable (Selector.Machine.relistsTop Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        Display.listing := by
+  -- on the second of two rows, a listing of the same rows would put the cursor on the first
+  intro h
+  have kept :=
+    (h.1 false [.enter [] none ["a", "b"] [], .key .down]
+        { candidates := ["a", "b"], cursor := 1, allowCreate := false } rfl false ["a", "b"]
+        []).2.2.2
+  exact absurd kept (by decide)
+
+theorem views_stable_rejects_relist_top :
+    ¬App.ViewsStable.of (Selector.Machine.relistsTop Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
+  views_stable_rejects_relist_top_parts
 
 theorem render_table_head (members : List (String × ExactJSON.Value)) :
     (ExactJSON.Value.render (.table members.toArray)).toList.head? = some '{' := by
@@ -1455,13 +1488,13 @@ theorem chooser_explicit_rejects_length :
     ¬Selector.Picker.Explicit (Selector.Machine.queryLength Selector.impl) Display.listing := by
   intro h
   exact
-    absurd ((h.1 true [] _ rfl).2.2.2.2.2 'a')
+    absurd ((h.1 true [] _ rfl).2.2.2.2.2.1 'a')
       (by simp [Selector.Machine.queryLength, Selector.Picker.opening])
 
 theorem chooser_explicit_rejects_short :
     ¬Selector.Picker.Explicit Selector.impl (Display.Listings.shortHidden Display.listing) := by
   intro h
-  exact absurd (h.2 []) (by simp [Display.Listings.shortHidden])
+  exact absurd (h.2.1 []) (by simp [Display.Listings.shortHidden])
 
 theorem chooser_explicit_rejects_cancel_accepts :
     ¬Selector.Picker.Explicit (Selector.Machine.cancelAccepts Selector.impl) Display.listing := by
@@ -1533,5 +1566,31 @@ theorem chooser_explicit_rejects_up_stops :
     ((h.1 false [.enter [] none ["a", "b"] []] { candidates := ["a", "b"], allowCreate := false }
           rfl).2.2.2.2.1 2 1 rows (Or.inl (by decide))).2
   simp [Selector.Machine.upStops, Selector.Picker.press] at up
+
+theorem chooser_explicit_rejects_inert :
+    ¬Selector.Picker.Explicit (Selector.Machine.inert Selector.impl) Display.listing := by
+  -- a chooser on which no key does anything keeps the visit going on the cancel key, which leaves
+  intro h
+  have cancel := (h.1 true [] _ rfl).2.2.2.2.2.2 .cancel
+  simp [Selector.Machine.inert, Selector.Picker.inert, Selector.Picker.onKey] at cancel
+
+theorem chooser_explicit_rejects_deaf :
+    ¬Selector.Picker.Explicit (Selector.Machine.deaf Selector.impl) Display.listing := by
+  -- a chooser that reads no character leaves the query empty when `a` is typed
+  intro h
+  have typed := (h.1 true [] _ rfl).2.2.2.2.2.2 (.text 'a')
+  rw [← Selector.Picker.step_onKey] at typed
+  have read :
+      Selector.Picker.step (Selector.Picker.opening true) (.text 'a') =
+        .stay { Selector.Picker.opening true with query := "a" } := by
+    cbv
+  rw [read] at typed
+  exact absurd (congrArg Selector.Picker.State.query (Selector.Picker.Outcome.stay.inj typed))
+    (by decide)
+
+theorem chooser_explicit_rejects_keeps_screen :
+    ¬Selector.Picker.Explicit (Selector.Machine.keepsScreen Selector.impl) Display.listing :=
+  -- a chooser that writes nothing as it gives the terminal back leaves it on the alternate screen
+  fun h => absurd h.2.2 (by decide +kernel)
 
 end Linger

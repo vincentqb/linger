@@ -154,6 +154,18 @@ theorem accept_eq_some_iff (s result : String) :
     have ok : (usable result || (check result).isSome) = true := by simpa using h
     simp only [ok, ↓reduceIte]
 
+/-- **A command takes a name as the spec says** (`accepting`): itself when a command takes it, and
+none otherwise. -/
+theorem accept_eq_accepting : accept = accepting := by
+  funext s
+  unfold accepting
+  split
+  next h => exact (accept_eq_some_iff s s).mpr ⟨rfl, h⟩
+  next h =>
+    cases taken : accept s with
+    | none => rfl
+    | some r => exact absurd ((accept_eq_some_iff s r).mp taken).2 h
+
 /-- No name holds `@`, which marks a host. -/
 theorem accepted_no_at (s : String) (h : Accepted s) : ∀ c ∈ s.toList, c ≠ '@' := by
   intro c hc heq

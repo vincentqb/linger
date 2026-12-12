@@ -163,6 +163,104 @@ def Reached (step : State → Key → Outcome)
     (relist : State → Bool → List String → List (String × String) → State) (p : State → Prop) :
     Prop := ∀ allowCreate ops s, visit step enter relist (opening allowCreate) ops = .stay s → p s
 
+/-! ## The rows a state shows, what each key does, and what gives the terminal back -/
+
+/-- Typing stops extending the query at this many Unicode scalars. -/
+@[expose]
+def maxQueryLength : Nat := 256
+
+/-- A selectable row: a listed target or the explicit creation choice. -/
+inductive Item where
+  /-- A target from the listing. -/
+  | existing (target : String)
+  /-- Creation of a session with exactly this target. -/
+  | create (target : String)
+  deriving BEq, Repr
+
+/-- The exact target a row attaches to or creates. -/
+@[expose]
+def Item.target : Item → String
+  | .existing target | .create target => target
+
+/-- **Whether a query finds a text**: the query's characters appear in the text in order, each
+ASCII capital of either folded to lower case (`Char.toLower`), with neither Unicode case folding
+nor normalization. -/
+@[expose]
+def finds (query text : String) : Bool :=
+  (query.toList.map Char.toLower).isSublist (text.toList.map Char.toLower)
+
+/-- The target a state's creation row creates: its query, or `Target.Name.defaultName` when the
+query is empty. -/
+@[expose]
+def created (s : State) : String :=
+  if s.query.isEmpty then Linger.Target.Name.defaultName else s.query
+
+/-- **The rows a state shows**, in order: each listed target its query finds, by name or by
+description (`finds`), as the listing orders them, then, when the state offers creation, the row
+that creates its target (`created`), when that is a target, a word of the one target grammar over
+the names a command takes (`Target.Remote.validOf`, `Target.Name.accepting`), that the listing
+does not hold. -/
+@[expose]
+def rows (s : State) : List Item :=
+  (s.candidates.filter fun target =>
+          finds s.query target || finds s.query ((s.descriptions.lookup target).getD "")).map
+      Item.existing ++
+    if
+        s.allowCreate && Linger.Target.Remote.validOf Linger.Target.Name.accepting (created s) &&
+          !s.candidates.contains (created s) then
+      [.create (created s)]
+    else []
+
+/-- **What a key does** at a state, as fzf's and readline's keys do: a character a terminal
+prints (`Display.Printable`) extends the query while it holds fewer than `maxQueryLength`
+characters, and any other character leaves the state as it is; backspace deletes the query's last
+character and clear empties it; each edit puts the cursor on the first row; up and down move the
+cursor around the rows (`rows`) as a cycle, and first and last to the first row and the last;
+Enter attaches to the listed target under the cursor, creates the target of the creation row under
+it, and with no row under it leaves the state as it is; the cancel key leaves; Ctrl-D leaves on an
+empty query and otherwise leaves the state as it is; and refresh leaves it as it is, what it
+fetches and repaints being the executor's. -/
+@[expose]
+def onKey (s : State) : Key → Outcome
+  | .text c =>
+    if Linger.Display.Printable c ∧ s.query.length < maxQueryLength then
+      .stay
+        { s with
+          query := s.query.push c, cursor := 0 }
+    else .stay s
+  | .backspace =>
+    .stay
+      { s with
+        query := String.ofList s.query.toList.dropLast, cursor := 0 }
+  | .clear =>
+    .stay
+      { s with
+        query := "", cursor := 0 }
+  | .up =>
+    .stay
+      (if (rows s).length = 0 then s
+      else { s with cursor := (s.cursor + (rows s).length - 1) % (rows s).length })
+  | .down =>
+    .stay (if (rows s).length = 0 then s else { s with cursor := (s.cursor + 1) % (rows s).length })
+  | .first => .stay { s with cursor := 0 }
+  | .last => .stay { s with cursor := (rows s).length - 1 }
+  | .accept =>
+    match (rows s)[s.cursor]? with
+    | some (.existing target) => .attach target
+    | some (.create target) => .create target
+    | none => .stay s
+  | .cancel => .cancel
+  | .deleteCharEof => if s.query = "" then .cancel else .stay s
+  | .refresh => .stay s
+
+/-- **What a chooser writes as it gives the terminal back**, in the standard sequences that say
+it: every attribute off (SGR 0), bracketed paste off (DECRST 2004), the cursor shown (DECSET 25)
+and the main screen, the cursor where it was before the chooser took the terminal (DECRST
+1049). -/
+@[expose]
+def handback : List Terminal.Vt.Ref.Seq :=
+  [.sgr [.reset], .set .paste false, .set .cursor true, .set .alt false]
+
 end Linger.Selector.Picker
 
 namespace Linger.Selector
@@ -226,8 +324,11 @@ Enter with the cursor on its create row, the row past those its query matches, a
 that is not listed, not empty, and a name a command takes (`Target.Name.Accepted`) before any `@`;
 Ctrl-D ends the visit on an empty query and otherwise leaves the state as it is; every other key but
 Enter and the cancel key keeps the visit going, as fzf's keys do; up and down move around the rows
-as a cycle; and typing a character never makes the query match more rows; and the count of the rows
-left out is the sum of the counts it names, when it names any. -/
+as a cycle; typing a character never makes the query match more rows; and each key does what fzf's
+and readline's keys do (`onKey`), over the rows the state shows (`rows`); the count of the rows
+left out is the sum of the counts it names, when it names any; and the chooser gives the terminal
+back with the standard sequences that turn every attribute and bracketed paste off, show the cursor
+and return to the main screen (`handback`). -/
 @[expose, reducible]
 def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
   Reached Sel.step Sel.enter Sel.relist
@@ -251,8 +352,10 @@ def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
                 press Sel.step s (List.replicate k .up) =
                   .stay
                     (if n = 0 then s else { s with cursor := ((s.cursor - k : Int) % n).toNat })) ∧
-          ∀ c, Sel.matchCount { s with query := s.query.push c } ≤ Sel.matchCount s) ∧
-    ∀ targets,
-      (L.hidden targets).2 = [] ∨ ((L.hidden targets).2.map (·.2)).sum = (L.hidden targets).1
+          (∀ c, Sel.matchCount { s with query := s.query.push c } ≤ Sel.matchCount s) ∧
+          ∀ key, Sel.step s key = onKey s key) ∧
+    (∀ targets,
+      (L.hidden targets).2 = [] ∨ ((L.hidden targets).2.map (·.2)).sum = (L.hidden targets).1) ∧
+    Sel.exitAnsi = handback.flatMap Terminal.Vt.Ref.Seq.bytes
 
 end Linger.Selector.Picker

@@ -16,9 +16,6 @@ identity. The two are the `check` and `accept` of linger's targets, `Linger.Targ
 
 namespace Linger.Target.Name
 
-/-- Creation name offered by an empty interactive query. -/
-def defaultName : String := "main"
-
 /-- Total sanitizer: bad characters become `_`, a leading dot becomes
 `_` (no hidden files, no `.`/`..`), overlong names truncate, the empty
 name becomes `"_"`. Valid names pass through unchanged. -/

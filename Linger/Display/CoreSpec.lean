@@ -441,6 +441,10 @@ namespace Linger.Display
 def Printable (c : Char) : Prop :=
   0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F ∧ ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)
 
+/-- Whether a terminal prints a character (`Printable`) is decided by its code point. -/
+instance Printable.decidable (c : Char) : Decidable (Printable c) :=
+  inferInstanceAs (Decidable (0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F ∧ ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)))
+
 /-- A number's decimal digits, as bytes, most significant first. -/
 @[expose]
 def digits (n : Nat) : List UInt8 :=

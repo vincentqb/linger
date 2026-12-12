@@ -51,6 +51,12 @@ theorem targetValid_iff (target : String) :
   rw [grammar]
   simp [validOf, hostClean, accepted, and_assoc]
 
+/-- **The target grammar is the spec's**: a word is a target exactly as `validOf` says, over the
+names a command takes (`Name.accepting`). -/
+theorem targetValid_eq (target : String) : targetValid target = validOf accepting target := by
+  rw [← accept_eq_accepting]
+  rfl
+
 /-- Parsing preserves the exact name and complete host suffix; no fuzzy lookup
 or name repair occurs at this boundary. -/
 theorem parseTarget_exact (target : String) (result : Target) :

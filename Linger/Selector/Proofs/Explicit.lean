@@ -5,6 +5,7 @@ public import Linger.Selector.CoreSpec.Wrong
 import all Linger.Selector.CoreCode.Picker
 import Linger.Display.CoreCode.View
 import all Linger.Selector.Proofs.Picker
+import Linger.Selector.Proofs.Frame
 import all Linger.Display.Proofs.Listing
 import all Linger.Display.Proofs.View
 import Input.Proofs
@@ -66,14 +67,26 @@ more rows. -/
 theorem Explicit.matchCount_push (h : Explicit Sel L)
     (reached : visit Sel.step Sel.enter Sel.relist (opening allowCreate) ops = .stay s)
     (typed : State) (c : Char) (push : typed = { s with query := s.query.push c }) :
-    Sel.matchCount typed ≤ Sel.matchCount s := push ▸ (h.1 allowCreate ops s reached).2.2.2.2.2 c
+    Sel.matchCount typed ≤ Sel.matchCount s := push ▸ (h.1 allowCreate ops s reached).2.2.2.2.2.1 c
+
+/-- Of any chooser that does only what one asks of it, at every state a visit reaches, each key
+does what fzf's and readline's keys do (`onKey`), over the rows the state shows (`rows`). -/
+theorem Explicit.step_onKey (h : Explicit Sel L)
+    (reached : visit Sel.step Sel.enter Sel.relist (opening allowCreate) ops = .stay s)
+    (key : Key) : Sel.step s key = onKey s key := (h.1 allowCreate ops s reached).2.2.2.2.2.2 key
 
 /-- **`hidden_adds_up`, which `chooser_explicit` replaced**: of any chooser that does only what
 one asks of it, the count of the rows it leaves out is the sum of the counts it names, when it
 names any. -/
 theorem Explicit.hidden_adds_up (h : Explicit Sel L) (targets : List String) :
     (L.hidden targets).2 = [] ∨ ((L.hidden targets).2.map (·.2)).sum = (L.hidden targets).1 :=
-  h.2 targets
+  h.2.1 targets
+
+/-- Of any chooser that does only what one asks of it, what it writes as it gives the terminal back
+is the standard sequences that turn every attribute and bracketed paste off, show the cursor and
+return to the main screen (`handback`). -/
+theorem Explicit.exitAnsi_handback (h : Explicit Sel L) :
+    Sel.exitAnsi = handback.flatMap Terminal.Vt.Ref.Seq.bytes := h.2.2
 
 end Linger.Selector.Picker
 
@@ -128,8 +141,8 @@ theorem explicit_holds : Explicit Linger.Selector.impl Linger.Display.listing :=
       obtain ⟨-, absent, nonempty, valid, -⟩ := step_create_valid s key target created
       obtain ⟨accept, row⟩ := step_create_row s key target created
       exact ⟨accept, row, absent, nonempty, valid⟩, step_deleteCharEof s, step_keeps_visit s,
-      fun n k rows row => moves_cycle s n k rows row, matchCount_push s⟩,
-    Linger.Display.View.hidden_adds_up⟩
+      fun n k rows row => moves_cycle s n k rows row, matchCount_push s, step_onKey s⟩,
+    Linger.Display.View.hidden_adds_up, exitAnsi_handback⟩
 
 /-- Of the two rows `a` and `b`, the second selected, a clamped down stays there, where the cycle
 selects the first: `clamped`'s moves do not cycle at this state. -/

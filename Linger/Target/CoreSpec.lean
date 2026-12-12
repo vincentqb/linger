@@ -59,6 +59,31 @@ may start with `-` and so follows `--`, so that every session an older linger na
 reachable by its name. A new name is clean text. -/
 @[expose] def Accepted (s : String) : Prop := Usable s ∨ Valid s
 
+/-- Whether a name is clean text (`Usable`) is decided by its characters and its size. -/
+instance Usable.decidable (s : String) : Decidable (Usable s) :=
+  inferInstanceAs
+    (Decidable
+      (s.toList.any (· != ' ') = true ∧
+        s.toUTF8.size ≤ maxBytes ∧ (∀ c ∈ s.toList, textChar c = true) ∧ s.toList.head? ≠ some '-'))
+
+/-- Whether a name is a key (`Valid`) is decided by its characters and its length. -/
+instance Valid.decidable (s : String) : Decidable (Valid s) :=
+  inferInstanceAs
+    (Decidable
+      (s.toList.length > 0 ∧
+        s.toList.length ≤ maxLen ∧ (∀ c ∈ s.toList, okChar c) ∧ s.toList.head? ≠ some '.'))
+
+/-- Whether a command takes a name (`Accepted`) is decided as clean text and as a key are. -/
+instance Accepted.decidable (s : String) : Decidable (Accepted s) :=
+  inferInstanceAs (Decidable (Usable s ∨ Valid s))
+
+/-- A name as a command takes it: itself when a command takes it (`Accepted`), and none
+otherwise. -/
+@[expose] def accepting (s : String) : Option String := if Accepted s then some s else none
+
+/-- The name an empty query offers to create in the chooser. -/
+@[expose] def defaultName : String := "main"
+
 end Linger.Target.Name
 
 namespace Linger.Target.Remote

@@ -6,6 +6,7 @@ public import Terminal.CoreSpec
 public import Terminal.CoreCode.Render
 import all Linger.Selector.Proofs.Picker
 import all Linger.Selector.CoreCode.Picker
+import all Linger.Display.CoreCode.Listing
 import Linger.Display.Proofs.Clean
 import Input.Proofs
 import all Terminal.CoreCode.Render
@@ -372,5 +373,11 @@ theorem exitAnsi_clean : Clean exitAnsi := by
       (clean_append (clean_append (clean_sgr _) (clean_modeSet _ _ (by decide)))
         (clean_modeSet _ _ (by decide)))
       (clean_modeSet _ _ (by decide))
+
+/-- **What the selector writes when it gives the terminal back is the standard sequences that say
+so** (`handback`): every attribute off, bracketed paste off, the cursor shown and the main
+screen. -/
+theorem exitAnsi_handback : exitAnsi = handback.flatMap Terminal.Vt.Ref.Seq.bytes := by
+  decide +kernel
 
 end Linger.Selector.Picker

@@ -52,7 +52,26 @@ theorem ViewsStable.relist_keeps_rows
             ordered.filter fun t => !s.candidates.contains t) ∧
       (Sel.relist s resort ordered descriptions).query = s.query ∧
       (Sel.relist s resort ordered descriptions).descriptions = descriptions :=
-  h.1 allowCreate ops s reached resort ordered descriptions
+  let kept := h.1 allowCreate ops s reached resort ordered descriptions
+  ⟨kept.1, kept.2.1, kept.2.2.1⟩
+
+/-- Of any views that change only when their meaning does, at every state a visit reaches, a
+relisting keeps the cursor on the row of the target it was on while the rows the state shows
+(`Selector.Picker.rows`) still hold it, and otherwise where it was, within those rows. -/
+theorem ViewsStable.relist_cursor
+    (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L)
+    (reached :
+      Selector.Picker.visit Sel.step Sel.enter Sel.relist (Selector.Picker.opening allowCreate)
+          ops =
+        .stay s)
+    (resort : Bool) (ordered : List String) (descriptions : List (String × String)) :
+    (Sel.relist s resort ordered descriptions).cursor =
+      ((Selector.Picker.rows (Sel.relist s resort ordered descriptions)).findIdx? fun item =>
+            some item.target ==
+              ((Selector.Picker.rows s)[s.cursor]?).map Selector.Picker.Item.target).getD
+        (min s.cursor
+          ((Selector.Picker.rows (Sel.relist s resort ordered descriptions)).length - 1)) :=
+  (h.1 allowCreate ops s reached resort ordered descriptions).2.2.2
 
 /-- **`enter_returns`, which `views_stable` replaced**: of any views that change only when their
 meaning does, at every state a visit reaches, entering keeps the order shown, adds the new rows
@@ -287,7 +306,8 @@ theorem views_stable_holds :
       Terminal.Vt.Vt.feed Terminal.Vt.Vt.getRow Terminal.Vt.Vt.colCount Terminal.Vt.Vt.rowCount
       Session.step Session.State.seen Display.listing :=
   ⟨fun _ _ s _ resort ordered descriptions =>
-    Selector.Picker.relist_rows s resort ordered descriptions,
+    let kept := Selector.Picker.relist_rows s resort ordered descriptions
+    ⟨kept.1, kept.2.1, kept.2.2, Selector.Picker.relist_cursor s resort ordered descriptions⟩,
     fun _ _ s _ shown focus ordered descriptions =>
     Selector.Picker.enter_returns s shown focus ordered descriptions,
     fun _ _ sa _ _ _ sb _ na nb fa fb la ca ta lb cb tb aa ab v

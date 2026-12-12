@@ -3,7 +3,6 @@ module
 import Input.CoreCode
 public import Linger.Selector.CoreSpec
 import Fuzzy.CoreCode
-import Linger.Target.CoreCode.Name
 import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreSpec
 import Linger.Target.CoreCode.Remote
@@ -140,18 +139,6 @@ private def visible (candidates : List String) (query : String)
     (descriptions : List (String × String) := []) : List String :=
   candidates.filter (found descriptions query)
 
-/-- A selectable row: a listed target or the explicit creation choice. -/
-inductive Item where
-  /-- A target from the listing. -/
-  | existing (target : String)
-  /-- Creation of a session with exactly this target. -/
-  | create (target : String)
-  deriving BEq, Repr
-
-/-- The exact target the row attaches to or creates. -/
-private def Item.target : Item → String
-  | .existing target | .create target => target
-
 /-- Existing rows use the listing's entire presentation. Creation keeps its
 explicit label and exact target, and has no invented session status. -/
 private def presentation (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout) :
@@ -210,9 +197,6 @@ def items (candidates : List String) (query : String) (allowCreate : Bool := tru
     if allowCreate && Linger.Target.Remote.targetValid target && !candidates.contains target then
       [.create target]
     else []
-
-/-- Typing stops extending the query at this many Unicode scalars. -/
-def maxQueryLength : Nat := 256
 
 /-- A zero cursor represents an empty result; otherwise it indexes a selectable row. -/
 def State.Valid (s : State) : Prop :=

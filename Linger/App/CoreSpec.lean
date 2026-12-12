@@ -3799,30 +3799,31 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
 
 /-! ## Views that change only when their meaning does -/
 
-/-- **Each view changes only when its meaning does**, given a chooser (`Selector.Machine`),
-which steps, enters with a first listing and lists again, paints frames, their rows and the update
-between two of them, says when its listings query remote hosts and keeps the rows a listing found
-no answer for, the terminals it draws on (`ready`), how such a terminal takes bytes and shows a
-row and its size, a session's step and the status it has seen, and listings (`Display.Listings`),
-which compose a title, give the alerts of a listing, sort its rows and order names: at every state
-a chooser holds, a relisting keeps the order of the rows still listed and adds the new ones after
-them, unless it resorts, and keeps the query, taking the descriptions it is given, and entering
-keeps the order shown, adds the new rows after it and keeps the query, with the cursor on the
-focus when the query is empty and the focus is listed, and on the first row otherwise; at every
-two states a chooser holds, the update between their frames brings a ready terminal from the
-first frame to the second, leaves each row the two frames share as it was, and costs no more than
-a cursor move and the row for each row that changed; a listing queries remote hosts exactly when
-every event before it was a key, so before the first listing, or a refresh key came since the last
-one; ticks leave the status a session has seen alone, at every state; a title keeps its end for
-the attention summary; an alert names each session, other than one's own, whose ask began after
-the client attached and after every ask of it the client knew of, once when the listing names each
-session once; a sort keeps the rows, puts those that need attention first, keeps each row's place
-when no row's attention changed and every live row stays live, puts no ended row above a live one
-of its attention, and orders the rows by attention, then lifecycle, then as they were listed; names
-compare as a strict total order that reads numbers by value; and a later listing shows each live
-target it found no answer for (`live`, `unknown`), which the snapshot shown before it listed, with
-that snapshot's row, so that a late daemon's row keeps what it last answered and its place in a
-sort, and every other row as it was listed. -/
+/-- **Each view changes only when its meaning does**, given a chooser (`Selector.Machine`), which
+steps, enters with a first listing and lists again, paints frames, their rows and the update between
+two of them, says when its listings query remote hosts and keeps the rows a listing found no answer
+for, the terminals it draws on (`ready`), how such a terminal takes bytes and shows a row and its
+size, a session's step and the status it has seen, and listings (`Display.Listings`), which compose
+a title, give the alerts of a listing, sort its rows and order names: at every state a chooser
+holds, a relisting keeps the order of the rows still listed and adds the new ones after them, unless
+it resorts, and keeps the query, taking the descriptions it is given, and the cursor on the row of
+the target it was on while the rows the state shows (`Selector.Picker.rows`) still hold it, and
+otherwise where it was, within those rows, and entering keeps the order shown, adds the new rows
+after it and keeps the query, with the cursor on the focus when the query is empty and the focus is
+listed, and on the first row otherwise; at every two states a chooser holds, the update between
+their frames brings a ready terminal from the first frame to the second, leaves each row the two
+frames share as it was, and costs no more than a cursor move and the row for each row that changed;
+a listing queries remote hosts exactly when every event before it was a key, so before the first
+listing, or a refresh key came since the last one; ticks leave the status a session has seen alone,
+at every state; a title keeps its end for the attention summary; an alert names each session, other
+than one's own, whose ask began after the client attached and after every ask of it the client knew
+of, once when the listing names each session once; a sort keeps the rows, puts those that need
+attention first, keeps each row's place when no row's attention changed and every live row stays
+live, puts no ended row above a live one of its attention, and orders the rows by attention, then
+lifecycle, then as they were listed; names compare as a strict total order that reads numbers by
+value; and a later listing shows each live target it found no answer for (`live`, `unknown`), which
+the snapshot shown before it listed, with that snapshot's row, so that a late daemon's row keeps
+what it last answered and its place in a sort, and every other row as it was listed. -/
 @[expose, reducible]
 def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
     (feed : T → List UInt8 → T) (getRow : T → Nat → Row) (colCount rowCount : T → Nat)
@@ -3837,7 +3838,14 @@ def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
                 s.candidates.filter (fun t => ordered.contains t) ++
                   ordered.filter fun t => !s.candidates.contains t) ∧
             (Sel.relist s resort ordered descriptions).query = s.query ∧
-            (Sel.relist s resort ordered descriptions).descriptions = descriptions) ∧
+            (Sel.relist s resort ordered descriptions).descriptions = descriptions ∧
+            (Sel.relist s resort ordered descriptions).cursor =
+              ((Selector.Picker.rows (Sel.relist s resort ordered descriptions)).findIdx?
+                    fun item =>
+                    some item.target ==
+                      ((Selector.Picker.rows s)[s.cursor]?).map Selector.Picker.Item.target).getD
+                (min s.cursor
+                  ((Selector.Picker.rows (Sel.relist s resort ordered descriptions)).length - 1))) ∧
     Selector.Picker.Reached Sel.step Sel.enter Sel.relist
       (fun s =>
         ∀ shown focus ordered descriptions,

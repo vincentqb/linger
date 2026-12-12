@@ -48,6 +48,21 @@ def createsAny (step : State → Key → Outcome) (matchCount : State → Nat) (
     | _ => step s .accept
   | key => step s key
 
+/-- A wrong transition: a chooser on which no key does anything but Ctrl-D, which ends the visit on
+an empty query and otherwise leaves the state as it is, as the headline asks of it. The headline
+that each key does what fzf's and readline's keys do is shown to reject it. -/
+@[expose]
+def inert (s : State) : Key → Outcome
+  | .deleteCharEof => if s.query = "" then .cancel else .stay s
+  | _ => .stay s
+
+/-- A wrong transition: `step`, but no character reaches the query, so typing filters nothing. The
+headline that each key does what fzf's and readline's keys do is shown to reject it. -/
+@[expose]
+def deaf (step : State → Key → Outcome) (s : State) : Key → Outcome
+  | .text _ => .stay s
+  | key => step s key
+
 end Linger.Selector.Picker
 
 namespace Linger.Selector
@@ -134,6 +149,17 @@ def upStops (Sel : Machine) : Machine :=
       | .up => .stay { s with cursor := s.cursor - 1 }
       | key => Sel.step s key }
 
+/-- A wrong chooser: `Sel`, but no key does anything but Ctrl-D, which ends the visit on an empty
+query (`Picker.inert`). The headline that each key does what fzf's and readline's keys do is shown
+to reject it. -/
+@[expose]
+def inert (Sel : Machine) : Machine := { Sel with step := Picker.inert }
+
+/-- A wrong chooser: `Sel`, but no character reaches the query (`Picker.deaf`). The headline that
+each key does what fzf's and readline's keys do is shown to reject it. -/
+@[expose]
+def deaf (Sel : Machine) : Machine := { Sel with step := Picker.deaf Sel.step }
+
 /-- A wrong chooser: `Sel`, but the count of the rows a query matches is the query's length. The
 headline that typing a character never makes the query match more rows is shown to reject it. -/
 @[expose]
@@ -163,6 +189,15 @@ that a relisting takes the descriptions it is given is shown to reject it. -/
 @[expose]
 def staleDescriptions (Sel : Machine) : Machine :=
   { Sel with relist := fun s resort ordered _ => Sel.relist s resort ordered s.descriptions }
+
+/-- A wrong chooser: `Sel`, but every later listing puts the cursor on the first row, wherever the
+person moved it. The headline that a relisting keeps the cursor on the row of its target is shown
+to reject it. -/
+@[expose]
+def relistsTop (Sel : Machine) : Machine :=
+  { Sel with
+    relist := fun s resort ordered descriptions =>
+      { Sel.relist s resort ordered descriptions with cursor := 0 } }
 
 /-- A wrong chooser: `Sel`, but its first listing in the order the listing gives, whatever order
 the view it returns from showed. The headline that entering keeps the order shown is shown to
@@ -265,6 +300,12 @@ erases what the terminal showed before the chooser took it. The headline that wh
 writes as it gives the terminal back is clean is shown to reject it. -/
 @[expose]
 def resetOnExit (Sel : Machine) : Machine := { Sel with exitAnsi := [0x1B, 0x63] }
+
+/-- A wrong chooser: `Sel`, but it gives the terminal back writing nothing, which leaves the
+terminal on the alternate screen, its cursor hidden and bracketed paste on. The headline that the
+chooser gives the terminal back with the standard sequences that say so is shown to reject it. -/
+@[expose]
+def keepsScreen (Sel : Machine) : Machine := { Sel with exitAnsi := [] }
 
 /-- A wrong chooser: `Sel`, but each row of a frame first erases its line (`ESC [ 2 K`), then
 paints what `Sel` paints. The headline that each row of a frame a chooser holds is clean is shown

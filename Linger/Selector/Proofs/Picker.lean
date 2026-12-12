@@ -1117,6 +1117,63 @@ theorem hold_keeps (previous incoming : Snapshot) (status : String → Linger.Di
                 previous.row target
               else record } := rfl
 
+/-- A character the key decoder delivers as text (`Input.printable`) is exactly one a terminal
+prints (`Display.Printable`). -/
+theorem printable_iff_Printable (c : Char) :
+    Input.printable c = true ↔ Linger.Display.Printable c := by
+  rw [Input.printable_iff]
+  unfold Linger.Display.Printable
+  constructor <;> intro h <;> omega
+
+/-- **The rows linger's chooser shows are the spec's** (`rows`): the listed targets its query
+finds, by name or by description, then its create row. -/
+theorem items_rows (s : State) :
+    items s.candidates s.query s.allowCreate s.descriptions = rows s := by
+  unfold items rows created
+  simp only [Linger.Target.Remote.targetValid_eq]
+  rfl
+
+/-- The row under the cursor is the spec's row there. -/
+theorem selected_rows (s : State) : selected s = (rows s)[s.cursor]? := by
+  unfold selected
+  rw [items_rows]
+
+/-- **Each key does what the spec says** (`onKey`), as fzf's and readline's keys do. -/
+theorem step_onKey (s : State) (key : Linger.Selector.Key) : step s key = onKey s key := by
+  cases key with
+  | text c =>
+    by_cases printable : Linger.Display.Printable c
+    · have decoded := (printable_iff_Printable c).mpr printable
+      simp [step, onKey, decoded, printable]
+    · have decoded : Input.printable c = false := by
+        cases taken : Input.printable c
+        · rfl
+        · exact absurd ((printable_iff_Printable c).mp taken) printable
+      simp [step, onKey, decoded, printable]
+  | up => simp only [step, onKey, items_rows]
+  | down => simp only [step, onKey, items_rows]
+  | last => simp only [step, onKey, items_rows]
+  | accept =>
+    simp only [step, onKey, selected_rows]
+    rfl
+  | deleteCharEof => exact step_deleteCharEof s
+  | backspace => rfl
+  | clear => rfl
+  | first => rfl
+  | cancel => rfl
+  | refresh => rfl
+
+/-- **A relisting keeps the cursor on its target**: on the row of the target it was on while the
+rows the state shows (`rows`) still hold it, and otherwise where it was, within those rows. -/
+theorem relist_cursor (s : State) (resort : Bool) (ordered : List String)
+    (descriptions : List (String × String)) :
+    (relist s resort ordered descriptions).cursor =
+      ((rows (relist s resort ordered descriptions)).findIdx? fun item =>
+            some item.target == ((rows s)[s.cursor]?).map Item.target).getD
+        (min s.cursor ((rows (relist s resort ordered descriptions)).length - 1)) := by
+  rw [← items_rows (relist s resort ordered descriptions), ← selected_rows]
+  rfl
+
 end Linger.Selector.Picker
 
 namespace Linger.Selector
