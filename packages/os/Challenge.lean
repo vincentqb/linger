@@ -47,6 +47,57 @@ theorem wait_ends_rejects_endless :
                       now looks := by
   sorry
 
+@[kills wait_ends]
+theorem wait_ends_rejects_floorless :
+    ¬∀ (after : Nat → Nat → Nat),
+        Os.Wait.Lasts after →
+          ∀ (deadline step : Nat),
+            (∀ now,
+                Os.Wait.naps .floorless Os.Wait.next deadline step now = none ↔ deadline ≤ now) ∧
+              (∀ now ms,
+                Os.Wait.naps .floorless Os.Wait.next deadline step now = some ms →
+                  0 < ms ∧ ms ≤ max step 1 ∧ now + ms ≤ deadline) ∧
+              ∀ now,
+                ∃ looks,
+                  looks ≤ deadline - now + 1 ∧
+                    Os.Wait.Ends (Os.Wait.naps .floorless Os.Wait.next deadline step) after now
+                      looks := by
+  sorry
+
+@[kills wait_ends]
+theorem wait_ends_rejects_to_deadline :
+    ¬∀ (after : Nat → Nat → Nat),
+        Os.Wait.Lasts after →
+          ∀ (deadline step : Nat),
+            (∀ now,
+                Os.Wait.naps .toDeadline Os.Wait.next deadline step now = none ↔ deadline ≤ now) ∧
+              (∀ now ms,
+                Os.Wait.naps .toDeadline Os.Wait.next deadline step now = some ms →
+                  0 < ms ∧ ms ≤ max step 1 ∧ now + ms ≤ deadline) ∧
+              ∀ now,
+                ∃ looks,
+                  looks ≤ deadline - now + 1 ∧
+                    Os.Wait.Ends (Os.Wait.naps .toDeadline Os.Wait.next deadline step) after now
+                      looks := by
+  sorry
+
+@[kills wait_ends]
+theorem wait_ends_rejects_past_deadline :
+    ¬∀ (after : Nat → Nat → Nat),
+        Os.Wait.Lasts after →
+          ∀ (deadline step : Nat),
+            (∀ now,
+                Os.Wait.naps .pastDeadline Os.Wait.next deadline step now = none ↔ deadline ≤ now) ∧
+              (∀ now ms,
+                Os.Wait.naps .pastDeadline Os.Wait.next deadline step now = some ms →
+                  0 < ms ∧ ms ≤ max step 1 ∧ now + ms ≤ deadline) ∧
+              ∀ now,
+                ∃ looks,
+                  looks ≤ deadline - now + 1 ∧
+                    Os.Wait.Ends (Os.Wait.naps .pastDeadline Os.Wait.next deadline step) after now
+                      looks := by
+  sorry
+
 theorem write_full_waits (size off : Nat) (r : Os.Write.Result) :
     (Os.Write.next size off r = .gone ↔ r = .gone) ∧
       (Os.Write.next size off r = .await ↔ r = .full ∨ r = .wrote 0 ∧ off < size) ∧
@@ -67,6 +118,28 @@ theorem write_full_waits_rejects_gone :
               ∃ n, r = .wrote n ∧ 0 < n ∧ to = off + n ∧ to < size := by
   sorry
 
+@[kills write_full_waits]
+theorem write_full_waits_rejects_zero_done :
+    ¬∀ (size off : Nat) (r : Os.Write.Result),
+        (Os.Write.zeroDone size off r = .gone ↔ r = .gone) ∧
+          (Os.Write.zeroDone size off r = .await ↔ r = .full ∨ r = .wrote 0 ∧ off < size) ∧
+          (Os.Write.zeroDone size off r = .done ↔ ∃ n, r = .wrote n ∧ size ≤ off + n) ∧
+          ∀ to,
+            Os.Write.zeroDone size off r = .write to ↔
+              ∃ n, r = .wrote n ∧ 0 < n ∧ to = off + n ∧ to < size := by
+  sorry
+
+@[kills write_full_waits]
+theorem write_full_waits_rejects_from_count :
+    ¬∀ (size off : Nat) (r : Os.Write.Result),
+        (Os.Write.fromCount size off r = .gone ↔ r = .gone) ∧
+          (Os.Write.fromCount size off r = .await ↔ r = .full ∨ r = .wrote 0 ∧ off < size) ∧
+          (Os.Write.fromCount size off r = .done ↔ ∃ n, r = .wrote n ∧ size ≤ off + n) ∧
+          ∀ to,
+            Os.Write.fromCount size off r = .write to ↔
+              ∃ n, r = .wrote n ∧ 0 < n ∧ to = off + n ∧ to < size := by
+  sorry
+
 theorem lock_named (reads : Bool → Bool) (tells : Os.Lock.Tells reads) (attempt : Nat)
     (named : Bool) :
     (Os.Lock.next attempt (reads named) = .hold ↔ named = true) ∧
@@ -81,6 +154,16 @@ theorem lock_named_rejects_unchecked :
             ((fun (_ : Nat) (_ : Bool) => Os.Lock.Next.hold) attempt (reads named) = .hold ↔
                 named = true) ∧
               ((fun (_ : Nat) (_ : Bool) => Os.Lock.Next.hold) attempt (reads named) = .again →
+                attempt + 1 < Os.Lock.attempts) := by
+  sorry
+
+@[kills lock_named]
+theorem lock_named_rejects_forever :
+    ¬∀ (reads : Bool → Bool),
+        Os.Lock.Tells reads →
+          ∀ (attempt : Nat) (named : Bool),
+            (Os.Lock.retriesForever attempt (reads named) = .hold ↔ named = true) ∧
+              (Os.Lock.retriesForever attempt (reads named) = .again →
                 attempt + 1 < Os.Lock.attempts) := by
   sorry
 

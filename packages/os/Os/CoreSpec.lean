@@ -12,7 +12,8 @@ on, that it keeps the process, its children and the descriptors it does not clos
 `Os.Exec.Keeps`, and the one a report of what a process listens on rests on, that it is exact, is
 `Os.Listen.Reports`, each beside the foreign declarations in `Os.WorldSpec`; the other claims
 about a session's processes and descriptors are the session's, in `Linger.Session.WorldSpec`. The
-wrong decision a kill puts in place of a full write's is in `Os.CoreSpec.Wrong`. -/
+wrong decisions the kills put in place of a wait's, a full write's and a lock's are in
+`Os.CoreSpec.Wrong`. -/
 
 namespace Os
 

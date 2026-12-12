@@ -4,7 +4,8 @@ public section
 
 /-! # What fuzzy-matching headlines are stated in
 
-A successful match of a query against a target. -/
+A successful match of a query against a target. The wrong matchers that mark an alignment wrong,
+which kills put in place of the matcher, are in `Fuzzy.CoreSpec.Wrong`. -/
 
 namespace Fuzzy
 
