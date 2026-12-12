@@ -1123,15 +1123,16 @@ private def selectionChecks (e : Env) : IO Unit := do
   check e "keystroke-rows"
       "picker probe repaints only the rows a move changes, in place, and clears nothing" fun f =>
       withPrompt f.picker #[] fun s => do
-        s.observe 150
         let (cols, _) ← winsizeGet s.client.fd
         let mut sizes : List Nat := []
         let mut cleared := false
-        for keys in ["\x1b[B", "\x1b[B", "\x1b[A"] do
+        -- the picker paints a key's change in one write before it reads the next key, and the
+        -- reader sees the write whole once the row the highlight reaches shows it
+        for (keys, target) in [("\x1b[B", "Beta"), ("\x1b[B", "Gamma"), ("\x1b[A", "Beta")] do
           let start ← s.mark
           s.text keys
-          let _ ← s.untilOutput (fun written => !written.isEmpty) start s!"the update {keys} makes"
-          s.observe 150
+          unless ← s.selected target start do
+            return false
           let out ← s.output.get
           let written := out.extract start out.size
           sizes := sizes ++ [written.size]
@@ -1200,7 +1201,7 @@ private def queryChecks (e : Env) : IO Unit := do
         withPrompt f.picker #[] fun s => do
             unless ← s.typeQuery "work" "work" do
               return false
-            s.observe 100
+            -- the frame that shows the query shows its rows
             let vt := (Vt.init 80 12).feedBytes (← s.output.get)
             let orderedRows :=
               rowText vt 4 == "  ▸   ? workshop  (busy)" &&
@@ -1211,7 +1212,18 @@ private def queryChecks (e : Env) : IO Unit := do
               s.text "\x1b[F"
               unless ← s.selected "+ Create work" next do
                 return false
-            s.observe 200
+            -- the picker reads keys in order: once a move away from the highlighted row and back
+            -- shows, it has kept the chooser open past the frame that highlighted the row, and it
+            -- attaches only once it leaves the chooser
+            let row := if create then "+ Create work" else "workshop"
+            let away ← s.mark
+            s.text (if create then "\x1b[A" else "\x1b[B")
+            unless ← s.selected "workbench" away do
+              return false
+            let back ← s.mark
+            s.text (if create then "\x1b[B" else "\x1b[A")
+            unless ← s.selected row back do
+              return false
             let noAttach := (← f.visits) == listed
             let target := if create then "work" else "workshop"
             let clean ← acceptThenCancel s
@@ -1226,7 +1238,7 @@ private def queryChecks (e : Env) : IO Unit := do
             if !query.isEmpty then
               unless ← s.typeQuery query query do
                 return false
-            s.observe 150
+            -- the frame that shows the query, or the first listing, shows its rows
             let output ← s.output.get
             let screen := ByteArray.mk (screenText ((Vt.init 80 12).feedBytes output)).toArray
             let suppressed := !hasText screen s!"Create {absent}"
@@ -1243,7 +1255,7 @@ private def creationChecks (e : Env) : IO Unit := do
       withPrompt f.picker #[] fun s => do
           unless ← s.typeQuery "alpha" "alpha" do
             return false
-          s.observe 100
+          -- the frame that shows the query shows its rows
           let vt := (Vt.init 80 12).feedBytes (← s.output.get)
           let shown :=
             rowText vt 4 == "  ▸   ? Alpha (busy)" && rowText vt 5 == "    + Create alpha"
@@ -1443,9 +1455,28 @@ private def lastColumnBlank (vt : Vt) : Bool :=
 private def underlined (vt : Vt) (row : Nat) : List Nat :=
   (List.range vt.colCount).filter fun col => (vt.getCell col row).pen.underline
 
+/-- Read what the terminal has given so far, waiting for nothing more, in at most 64 reads, which
+only a picker that wrote without end fills. -/
+private def Session.drain (s : Session) : IO Unit := do
+  let fds := #[s.client.fd]
+  for _ in [0:64] do
+    let events ← poll fds #[POLLIN] 0
+    if events[0]! &&& (POLLIN ||| POLLERR ||| POLLHUP) == 0 then
+      return
+    match ← read s.client.fd 65536 with
+    | none =>
+      return
+    | some bytes =>
+      if bytes.isEmpty then
+        return
+      s.output.modify (· ++ bytes)
+
+/-- The screen as the terminal has drawn it so far, kept with its bytes in the fixture: each
+capture follows the wait for the frame it shows, which the reader saw whole, and reads what came
+after it without waiting for more. -/
 private def Session.capture (s : Session) (name : String) (cols : Nat := 80) (rows : Nat := 12) :
     IO Vt := do
-  s.observe 100
+  s.drain
   let output ← s.output.get
   let vt := (Vt.init cols rows).feedBytes output
   IO.FS.writeBinFile (s.fixture.root / s!"{name}.bin") output
@@ -2123,13 +2154,16 @@ private def refreshKeyChecks (e : Env) : IO Unit := do
             | some ended, some (_, began) => began ≥ ended + 1000
             | _, _ => false
           let gaps := (listings.zip listings.tail).map fun ((_, a), (_, b)) => b - a
+          -- the picker paints what the fourth listing changed before it starts the fifth, a
+          -- second after (`nextListing`)
+          let settled ← s.waitListing 5
           let vt ← s.capture "ctrl-r-frame"
           let screen := String.fromUTF8! (ByteArray.mk (screenText vt).toArray)
           IO.FS.writeFile (f.root / "ctrl-r-observation")
               s!"listings={listings}\nthird-ended={ended}\nfetched={fetched}\ngaps={gaps}\n\
-                quiet={quiet}\nmoved={moved}\nback={back}\n"
+                quiet={quiet}\nmoved={moved}\nback={back}\nsettled={settled}\n"
           s.text "\x03"
-          return fetched == some false && relisted && paused && quiet && moved && back &&
+          return fetched == some false && relisted && paused && quiet && moved && back && settled &&
               gaps.all (· ≥ 850) &&
               has screen "  › B" &&
               has screen "  ▸ + Create B" &&
@@ -2182,11 +2216,12 @@ private def refreshRemoteChecks (e : Env) : IO Unit := do
           -- no event asked for remote rows, so none of them queries a remote host
           unless ← f.waitListings 2 7 do
             return false
+          -- the picker paints what the seventh listing changed before it starts the eighth
+          unless ← s.waitListing 8 do
+            return false
           let localFrame ← s.capture "local-refresh-frame"
           let localScreen := String.fromUTF8! (ByteArray.mk (screenText localFrame).toArray)
           let held := has localScreen "work@host" && !has localScreen "next@host"
-          unless ← f.waitListing 8 do
-            return false
           let before ← f.listings
           let start ← s.mark
           s.text "\x0c"
@@ -2376,7 +2411,9 @@ private def refreshSlowChecks (e : Env) : IO Unit := do
               -- Enter cannot accept an item before the first complete snapshot.
               s.text (if serial == 1 then "\rB" else "B")
               let responsive ← s.untilAny ["  › B", "linger> B"] start
-              -- This interval crosses another refresh deadline while stdout is held.
+              -- a claim about time: this interval crosses another refresh deadline while stdout
+              -- is held, where a picker that started a second listing beside the first would; a
+              -- host slower to start that listing could pass such a picker, a miss, never a failure
               s.observe 1200
               let one :=
                 (← numberFile (f.root / "list-count")) == serial &&
@@ -2406,9 +2443,9 @@ private def refreshSlowChecks (e : Env) : IO Unit := do
               return false
             let start ← s.mark
             s.client.resize 16 4
+            -- the frame a resize paints is whole, every row of it
             unless ← s.until "wide@" start do
               return false
-            s.observe 150
             let out ← s.output.get
             let frame := out.extract start out.size
             let vt := (Vt.init 16 4).feedBytes frame
@@ -2426,8 +2463,8 @@ private def refreshSlowChecks (e : Env) : IO Unit := do
         fun f =>
         withSession f.picker #[]
           (fun s => do
+            -- the frame that shows the first listing shows every row it fits
             let shown ← s.until "Alpha"
-            s.observe 150
             let vt := (Vt.init 40 rows).feedBytes (← s.output.get)
             let screen := ByteArray.mk (screenText vt).toArray
             IO.FS.writeBinFile (f.root / "screen.txt") screen
@@ -2566,7 +2603,15 @@ private def realCheck (e : Env) : IO Unit := do
                   return false
               let row := if existing then name else s!"+ Create {name}"
               let shown ← s.selected row (if query.isEmpty then 0 else start)
-              s.observe 200
+              -- the chooser reads keys in order: once a letter typed and deleted shows, it has kept
+              -- the chooser open past the frame that showed the row, and it creates a session only
+              -- once it leaves the chooser
+              unless ← s.typeQuery "x" (query ++ "x") do
+                return false
+              let back ← s.mark
+              unless ← s.typeQuery "\x7f" query do
+                return false
+              let shown := shown && (← s.selected row back)
               let untouched := existing || (← state.readDir).isEmpty
               IO.FS.writeFile (f.root / "before-accept")
                   s!"row-visible={shown}\nno-early-creation={untouched}\n"
@@ -2672,8 +2717,9 @@ private def savedChecks (e : Env) : IO Unit := do
       withSession f #["attach"] fun s => do
           unless ← s.selected "saved-chosen" do
             return false
+          -- the chooser imports a saved pane only once it is left: the natives read after it
+          -- exits show any import
           let marked ← s.untilRow "(saved by tmux)"
-          s.observe 150
           let before ← f.nativeNames
           s.text "\x03"
           let clean ← restored s 130
