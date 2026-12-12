@@ -127,38 +127,57 @@ theorem ring_toList_pushAll (r : Ring) (rows : List Row) (h : r.data.size ≤ sb
     rw [ih (r.push row) (ring_push_le row h), ring_toList_push r row h, newest_append]
     simp
 
+/-- Adding rows one by one to a ring of at most `sbCap` rows adds them while the ring has room and
+then keeps it full. -/
+theorem ring_size_pushAll (r : Ring) (rows : List Row) (h : r.data.size ≤ sbCap) :
+    (rows.foldl Ring.push r).data.size = min (r.data.size + rows.length) sbCap := by
+  induction rows generalizing r with
+  | nil =>
+    simp; omega
+  | cons row rows ih =>
+    simp only [List.foldl_cons, List.length_cons]
+    have hpush : (r.push row).data.size = min (r.data.size + 1) sbCap := by
+      unfold Ring.push
+      split
+      · split
+        · simp only [Array.size_push]; omega
+        · simp only [Array.size_push, List.size_toArray, ring_toList_length]; omega
+      · simp only [Array.size_setIfInBounds]; omega
+    rw [ih (r.push row) (ring_push_le row h), hpush]
+    omega
+
 /-! ## The relation every operation but an erase moves along -/
 
-/-- `w`'s history is `v`'s with rows added at its end, of which the newest `sbCap` stay. -/
-def Grows (v w : Vt) : Prop := ∃ added : List Row, w.sb.toList = newest sbCap (v.sb.toList ++ added)
+/-- `w`'s history is `v`'s ring with rows pushed onto it, one by one. -/
+def Grows (v w : Vt) : Prop := ∃ added : List Row, w.sb = added.foldl Ring.push v.sb
 
 /-- An operation that keeps the history moves along `Grows`. -/
-theorem Grows.of_eq {v w : Vt} (h : v.sb.data.size ≤ sbCap) (hsb : w.sb = v.sb) : Grows v w :=
-  ⟨[], by
-    rw [hsb, List.append_nil,
-      newest_of_le (l := v.sb.toList)
-        (by
-          rw [ring_toList_length]; exact h)]⟩
+theorem Grows.of_eq {v w : Vt} (hsb : w.sb = v.sb) : Grows v w := ⟨[], hsb⟩
 
 /-- `Grows` is reflexive. -/
-theorem Grows.refl {v : Vt} (h : v.sb.data.size ≤ sbCap) : Grows v v := .of_eq h rfl
+theorem Grows.refl {v : Vt} : Grows v v := .of_eq rfl
 
 /-- `Grows` composes. -/
 theorem Grows.trans {u v w : Vt} (h₁ : Grows u v) (h₂ : Grows v w) : Grows u w := by
   obtain ⟨a, ha⟩ := h₁
   obtain ⟨b, hb⟩ := h₂
-  exact ⟨a ++ b, by rw [hb, ha, newest_append, List.append_assoc]⟩
+  exact ⟨a ++ b, by rw [hb, ha, List.foldl_append]⟩
 
 /-- Adding one row moves along `Grows`. -/
-theorem Grows.push {v w : Vt} (h : v.sb.data.size ≤ sbCap) (row : Row)
-    (hsb : w.sb = v.sb.push row) : Grows v w := ⟨[row], by rw [hsb, ring_toList_push v.sb row h]⟩
+theorem Grows.push {v w : Vt} (row : Row) (hsb : w.sb = v.sb.push row) : Grows v w := ⟨[row], hsb⟩
+
+/-- What `Grows` says of the history: rows added at its end, of which the newest `sbCap` stay. -/
+theorem Grows.toList {v w : Vt} (h : v.sb.data.size ≤ sbCap) (hg : Grows v w) :
+    ∃ added : List Row, w.sb.toList = newest sbCap (v.sb.toList ++ added) := by
+  obtain ⟨added, he⟩ := hg
+  exact ⟨added, by rw [he, ring_toList_pushAll v.sb added h]⟩
 
 /-! ## Each operation moves along it -/
 
 namespace Grows
 
 /-- An operation that keeps the history, from a state the emulator can reach. -/
-theorem frame {v w : Vt} (h : Good v) (hsb : w.sb = v.sb) : Grows v w := .of_eq h.sbLe hsb
+theorem frame {v w : Vt} (_ : Good v) (hsb : w.sb = v.sb) : Grows v w := .of_eq hsb
 
 theorem clearPending {v : Vt} (h : Good v) : Grows v v.clearPending :=
   frame h (by rw [frame_clearPending])
@@ -184,7 +203,7 @@ theorem scrollUpIn {v : Vt} (h : Good v) (t b : Nat) (a : Bool) : Grows v (v.scr
   unfold Vt.scrollUpIn
   dsimp only
   split
-  · exact .push h.sbLe _ rfl
+  · exact .push _ rfl
   · exact frame h rfl
 
 theorem scrollUp {v : Vt} (h : Good v) : Grows v v.scrollUp := scrollUpIn h _ _ _
@@ -203,7 +222,7 @@ theorem lineFeed {v : Vt} (h : Good v) : Grows v v.lineFeed := by
   · exact scrollUp hc
   · split
     · exact frame hc rfl
-    · exact refl hc.sbLe
+    · exact refl
 
 theorem reverseIndex {v : Vt} (h : Good v) : Grows v v.reverseIndex :=
   frame h (by rw [frame_reverseIndex])
@@ -256,7 +275,7 @@ theorem setModes {v : Vt} (h : Good v) (priv : Bool) (ps : List (Nat × Bool)) (
     Grows v (v.setModes priv ps on) := by
   induction ps generalizing v with
   | nil =>
-    rw [setModes_nil]; exact refl h.sbLe
+    rw [setModes_nil]; exact refl
   | cons p ps ih =>
     rw [setModes_cons]
     exact (setMode h priv p.1 on).trans (ih (Good.setMode priv p.1 on h))
@@ -265,7 +284,7 @@ theorem foldl {α : Type} {f : Vt → α → Vt} (hf : ∀ w a, Good w → Grows
     (hg : ∀ w a, Good w → Good (f w a)) (l : List α) {v : Vt} (h : Good v) :
     Grows v (l.foldl f v) := by
   induction l generalizing v with
-  | nil => exact refl h.sbLe
+  | nil => exact refl
   | cons a l ih => exact (hf v a h).trans (ih (hg v a h))
 
 theorem repeatAtMost {v : Vt} (h : Good v) (cap count : Nat) {f : Vt → Vt}
@@ -284,7 +303,7 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
     Grows v (v.csiDispatch s final) := by
   unfold Vt.csiDispatch
   split
-  · exact refl h.sbLe
+  · exact refl
   · next hi =>
       have hi' : s.ignore = false := by simpa using hi
       dsimp only
@@ -331,7 +350,7 @@ theorem printWideWrap {v : Vt} (h : Good v) (w : Nat) : Grows v (v.printWideWrap
   unfold Vt.printWideWrap
   split
   · exact (carriageReturn h).trans (lineFeed (Good.carriageReturn h))
-  · exact refl h.sbLe
+  · exact refl
 
 theorem printShift {v : Vt} (h : Good v) (w : Nat) : Grows v (v.printShift w) :=
   frame h (by rw [frame_printShift])
@@ -454,12 +473,12 @@ theorem stepGround {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.stepGround b) 
   split
   · exact ctl h _
   split
-  · exact refl h.sbLe
+  · exact refl
   split
   · exact acceptChar h _
   split
   · split
-    · exact refl h.sbLe
+    · exact refl
     split
     · exact
         (frame (w :=
@@ -474,7 +493,7 @@ theorem stepGround {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.stepGround b) 
   · exact frame h rfl
   split
   · exact frame h rfl
-  · exact refl h.sbLe
+  · exact refl
 
 theorem stepEsc {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.stepEsc b) := by
   unfold Vt.stepEsc
@@ -503,7 +522,7 @@ theorem stepCsi {v : Vt} (h : Good v) (s : CsiState) (b : UInt8) (hsafe : b = 0x
       first
       | exact csiFinish h _ _ hsafe
       | exact ctl h _
-      | exact refl h.sbLe
+      | exact refl
       | exact frame h rfl
 
 theorem stepOsc {v : Vt} (h : Good v) (acc : Array UInt8) (e : Bool) (b : UInt8) :
@@ -522,7 +541,7 @@ theorem abortUtf8 {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.abortUtf8 b) :=
   unfold Vt.abortUtf8
   split
   · exact frame h rfl
-  · exact refl h.sbLe
+  · exact refl
 
 /-- **One byte moves along `Grows`** unless it is the `J` of a collector whose first parameter
 may be 3. -/
@@ -727,7 +746,7 @@ theorem tracks_step {v : Vt} {scan : EraseScan} (ht : Tracks scan v) (b : UInt8)
 theorem feed_grows {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v)
     (bytes : List UInt8) (hb : scan.finds bytes = false) : Grows v (v.feed bytes) := by
   induction bytes generalizing v scan with
-  | nil => exact Grows.refl h.sbLe
+  | nil => exact Grows.refl
   | cons b bs
     ih =>
     simp only [EraseScan.finds, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hb
@@ -747,7 +766,7 @@ sequences and characters, in which no `J` follows a `[` and bytes below `@` or D
 theorem history_feed {v : Vt} (h : Good v) (hb : v.atBoundary = true) (bytes : List UInt8)
     (he : mayErase bytes = false) :
     ∃ added : List Row, (v.feed bytes).scrollback = newest sbCap (v.scrollback ++ added) :=
-  feed_grows h (tracks_ground ((atBoundary_iff v).mp hb).1 .outside) bytes he
+  (feed_grows h (tracks_ground ((atBoundary_iff v).mp hb).1 .outside) bytes he).toList h.sbLe
 
 /-- **A shrink moves the rows that leave the top of the main screen into history.** A resize's
 history is the newest `sbCap` rows of the old history followed by the main screen's rows above

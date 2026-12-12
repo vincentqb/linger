@@ -413,6 +413,50 @@ theorem live_shape_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
   sorry
 
+theorem quiesce_forgets (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    (Vt.Vt.quiesce v).atBoundary = true ∧
+      Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+        (Vt.Vt.quiesce v) ∧
+      (Vt.Vt.quiesce v).getPen = v.getPen ∧
+      (Vt.Vt.quiesce v).getModes = v.getModes ∧
+      (Vt.Vt.quiesce v).scrollback = v.scrollback ∧
+      (Vt.Vt.quiesce v).windowTitle = v.windowTitle ∧ Vt.Vt.Decodable (Vt.Vt.quiesce v) := by
+  sorry
+
+@[kills quiesce_forgets]
+theorem quiesce_forgets_rejects_keeps :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize (fun (w : Vt.Vt) => w) Vt.Vt.Decodable v →
+          ((fun (w : Vt.Vt) => w) v).atBoundary = true ∧
+            Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              ((fun (w : Vt.Vt) => w) v) ∧
+            ((fun (w : Vt.Vt) => w) v).getPen = v.getPen ∧
+            ((fun (w : Vt.Vt) => w) v).getModes = v.getModes ∧
+            ((fun (w : Vt.Vt) => w) v).scrollback = v.scrollback ∧
+            ((fun (w : Vt.Vt) => w) v).windowTitle = v.windowTitle ∧
+            Vt.Vt.Decodable ((fun (w : Vt.Vt) => w) v) := by
+  sorry
+
+@[kills quiesce_forgets]
+theorem quiesce_forgets_rejects_undecodable :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce (fun (_ : Vt.Vt) => False) v →
+          (Vt.Vt.quiesce v).atBoundary = true ∧
+            Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              (Vt.Vt.quiesce v) ∧
+            (Vt.Vt.quiesce v).getPen = v.getPen ∧
+            (Vt.Vt.quiesce v).getModes = v.getModes ∧
+            (Vt.Vt.quiesce v).scrollback = v.scrollback ∧
+            (Vt.Vt.quiesce v).windowTitle = v.windowTitle ∧
+            (fun (_ : Vt.Vt) => False) (Vt.Vt.quiesce v) := by
+  sorry
+
+@[witness quiesce_forgets]
+theorem quiesce_forgets_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
+  sorry
+
 theorem feed_inert (v : Vt.Vt) (bytes : List UInt8) (between : v.atBoundary = true)
     (inert : ∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) :
     v.feed bytes = v := by sorry
@@ -510,6 +554,29 @@ theorem history_text_rejects_escape :
             ∀ c ∈ cs,
               c = '\n' ∨
                 (0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F ∧ ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)) := by
+  sorry
+
+theorem history_rows (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) :
+    Render.history v =
+      ((v.scrollback ++ (List.range v.rowCount).map v.getRow).flatMap fun row =>
+            Render.rowLine row ++ ['\n']).flatMap
+        String.utf8EncodeChar := by
+  sorry
+
+@[kills history_rows]
+theorem history_rows_rejects_blank :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          (fun (_ : Vt.Vt) => ([] : Render.Bytes)) v =
+            ((v.scrollback ++ (List.range v.rowCount).map v.getRow).flatMap fun row =>
+                  Render.rowLine row ++ ['\n']).flatMap
+              String.utf8EncodeChar := by
+  sorry
+
+@[witness history_rows]
+theorem history_rows_applies :
+    ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
   sorry
 
 theorem writes_stated (v : Vt.Vt) (title : String) :
@@ -955,6 +1022,97 @@ theorem progress_source_rejects_title :
                       (ts.flatMap Stream.Token.bytes)).progress).getD
                 p =
               ts.foldl Stream.Token.reprogress p := by
+  sorry
+
+theorem stream_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
+    (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
+        (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
+      (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
+        Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+          Vt.stick v ts ∧
+      (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).marks =
+        ts.filterMap Stream.Token.mark := by
+  sorry
+
+@[kills stream_exact]
+theorem stream_exact_rejects_silent :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
+              (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
+            ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick v ts ∧
+            ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  sorry
+
+@[kills stream_exact]
+theorem stream_exact_rejects_mute :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
+              (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
+            ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick v ts ∧
+            ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  sorry
+
+@[kills stream_exact]
+theorem stream_exact_rejects_unmarked :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
+              (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
+            ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick v ts ∧
+            ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  sorry
+
+theorem feed_append (v : Vt.Vt) (s : Mediation.Scan) (a b : Render.Bytes) :
+    Mediation.feed v s (a ++ b) =
+      (Mediation.feed v s a).append
+        (Mediation.feed (Mediation.feed v s a).vt (Mediation.feed v s a).scan b) := by
+  sorry
+
+@[kills feed_append]
+theorem feed_append_rejects_unscanned :
+    ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (a b : Render.Bytes),
+        (Stream.unscanned Mediation.feed) v s (a ++ b) =
+          ((Stream.unscanned Mediation.feed) v s a).append
+            ((Stream.unscanned Mediation.feed) ((Stream.unscanned Mediation.feed) v s a).vt
+              ((Stream.unscanned Mediation.feed) v s a).scan b) := by
+  sorry
+
+theorem lines_exact (v : Vt.Vt) (bytes : List UInt8)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (kept : Vt.mayErase bytes = false)
+    (fits : (v.feed bytes).scrollback.length < Vt.sbCap) :
+    (Mediation.feed v .ground bytes).lines =
+      decide (v.scrollback.length < (v.feed bytes).scrollback.length) := by
+  sorry
+
+@[kills lines_exact]
+theorem lines_exact_rejects_lineless :
+    ¬∀ (v : Vt.Vt) (bytes : List UInt8),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          Vt.mayErase bytes = false →
+          (v.feed bytes).scrollback.length < Vt.sbCap →
+          ((Stream.lineless Mediation.feed) v .ground bytes).lines =
+            decide (v.scrollback.length < (v.feed bytes).scrollback.length) := by
+  sorry
+
+@[witness lines_exact]
+theorem lines_exact_applies :
+    ∃ (v : Vt.Vt) (bytes : List UInt8) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
+      v.atBoundary = true) (_ : Vt.mayErase bytes = false),
+      (v.feed bytes).scrollback.length < Vt.sbCap := by
   sorry
 
 end Terminal

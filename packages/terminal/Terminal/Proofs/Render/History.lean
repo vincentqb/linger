@@ -220,6 +220,26 @@ theorem screenText_rowLines {v : Vt} (h : v.grid.size = v.rowCount) :
   rw [List.flatMap_append, ← rowText_rowLine]
   rfl
 
+/-- A transcript of a terminal whose grid holds a row for each of its rows is the line of each row
+of its history and then of its screen (`rowLine`), and a line feed after each, in UTF-8. -/
+theorem history_rowLines {v : Vt} (h : v.grid.size = v.rowCount) :
+    history v =
+      ((v.scrollback ++ (List.range v.rowCount).map v.getRow).flatMap fun row =>
+            rowLine row ++ ['\n']).flatMap
+        String.utf8EncodeChar := by
+  have rows : v.grid.toList = (List.range v.rowCount).map v.getRow := by
+    apply List.ext_getElem
+    · simp [h]
+    · intro n inside _
+      have below : n < v.grid.size := by simpa using inside
+      simp [Vt.getRow, Array.getD, below]
+  unfold history
+  rw [rows, List.flatMap_assoc, show v.scrollback = v.sb.toList from rfl]
+  congr 1
+  funext row
+  rw [List.flatMap_append, ← rowText_rowLine]
+  rfl
+
 /-- The same contract for `history`: the transcript parses as scrollback rows
 then screen rows, in order. -/
 theorem history_records (v : Vt) :

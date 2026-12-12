@@ -262,6 +262,37 @@ def noticeless {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Medi
     (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
   { feed v s bytes with notice := none }
 
+/-- A wrong mediator that releases nothing: its clients see no output. -/
+@[expose]
+def silent {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with visible := [] }
+
+/-- A wrong mediator that answers nothing: a program that asks its terminal hears no reply. -/
+@[expose]
+def mute {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with replies := [] }
+
+/-- A wrong mediator that drops the shell's marks. -/
+@[expose]
+def unmarked {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with marks := [] }
+
+/-- A wrong mediator that forgets, at the end of each chunk, a request the chunk leaves
+unfinished: its scanner stays where it was. -/
+@[expose]
+def unscanned {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with scan := s }
+
+/-- A wrong mediator that never tells that output added rows to the history. -/
+@[expose]
+def lineless {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with lines := false }
+
 /-- A wrong mediator that hears a change of the window title as a declaration of work, as a
 spinner a program draws in its title would be read. -/
 @[expose]

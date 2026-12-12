@@ -1020,6 +1020,184 @@ inductive Mark where
   | finished (status : Option Nat)
   deriving Repr, DecidableEq
 
+/-! ## What a mark says
+
+A mark's parameters, read as a shell writes them: a `C` mark's command line, `cmdline_url=` and
+the line as UTF-8 %-escaped text, or `cmdline=` and the line quoted as `printf %q` quotes it, and
+a `D` mark's exit status, a decimal number. A value that stops decoding gives the bytes read
+before it, not whole, so a command line tells less than the shell said, never something else. -/
+
+/-- How a parameter's value ends: at the `;` that begins the next parameter, with the payload,
+or where it stops decoding. -/
+inductive Stop where
+  /-- At the `;` that begins the next parameter: the value is whole. -/
+  | semicolon
+  /-- With the payload: the value is whole when the payload is. -/
+  | payloadEnd
+  /-- Where it stops decoding: what was read before is not the whole value. -/
+  | broken
+
+/-- A hexadecimal digit's value. -/
+@[expose]
+def hexDigit (b : UInt8) : Option Nat :=
+  if 0x30 ≤ b && b ≤ 0x39 then some (b - 0x30).toNat
+  else
+    if 0x41 ≤ b && b ≤ 0x46 then some (b - 0x37).toNat
+    else if 0x61 ≤ b && b ≤ 0x66 then some (b - 0x57).toNat else none
+
+/-- What follows `cmdline_url=` in a `C` mark, up to the `;` that ends it, with each `%` and two
+hexadecimal digits decoded to the byte they stand for. A `%` without them stops it. -/
+@[expose]
+def urlValue : Bytes → Bytes × Stop
+  | [] => ([], .payloadEnd)
+  | 0x3B :: _ => ([], .semicolon)
+  | 0x25 :: high :: low :: rest =>
+    match hexDigit high, hexDigit low with
+    | some h, some l => ((UInt8.ofNat (16 * h + l)) :: (urlValue rest).1, (urlValue rest).2)
+    | _, _ => ([], .broken)
+  | 0x25 :: _ => ([], .broken)
+  | b :: rest => (b :: (urlValue rest).1, (urlValue rest).2)
+
+/-- Where a `printf %q` word is read: outside quotes, within single quotes, or within ANSI-C
+quotes, `$'…'`. -/
+inductive Quoting where
+  /-- Outside quotes. -/
+  | bare
+  /-- Within single quotes, which quote every byte up to the next `'`. -/
+  | single
+  /-- Within `$'…'`, whose backslash escapes stand for bytes. -/
+  | ansi
+
+/-- The byte an ANSI-C escape stands for, from the letter after its backslash. -/
+@[expose]
+def ansiLetter : UInt8 → Option UInt8
+  | 0x61 => some 0x07
+  | 0x62 => some 0x08
+  | 0x65 => some 0x1B
+  | 0x45 => some 0x1B
+  | 0x66 => some 0x0C
+  | 0x6E => some 0x0A
+  | 0x72 => some 0x0D
+  | 0x74 => some 0x09
+  | 0x76 => some 0x0B
+  | 0x5C => some 0x5C
+  | 0x27 => some 0x27
+  | 0x22 => some 0x22
+  | 0x3F => some 0x3F
+  | _ => none
+
+/-- Whether a byte is an octal digit. -/
+@[expose]
+def octal (b : UInt8) : Bool := 0x30 ≤ b && b ≤ 0x37
+
+/-- Whether a byte outside quotes would end a shell word, quote or expand it, or is a control
+character: what `printf %q` never writes unquoted. -/
+@[expose]
+def unquotable (b : UInt8) : Bool :=
+  b < 0x20 || b == 0x7F || [0x20, 0x22, 0x24, 0x26, 0x28, 0x29, 0x3C, 0x3E, 0x60, 0x7C].contains b
+
+/-- What follows `cmdline=` in a `C` mark, read, from where its quoting starts, as the one shell
+word `printf %q` writes, in bash's style and in zsh's, up to the unquoted `;` that ends it: a
+backslash quotes the byte after it, single quotes quote what they hold, and `$'…'` holds escapes,
+a letter or three octal digits, each standing for one byte. A byte `%q` never writes unquoted
+(`unquotable`), another escape or a quote that does not end stops it. -/
+@[expose]
+def wordValue : Quoting → Bytes → Bytes × Stop
+  | .bare, [] => ([], .payloadEnd)
+  | .bare, 0x3B :: _ => ([], .semicolon)
+  | .bare, 0x5C :: b :: rest => (b :: (wordValue .bare rest).1, (wordValue .bare rest).2)
+  | .bare, 0x24 :: 0x27 :: rest => wordValue .ansi rest
+  | .bare, 0x27 :: rest => wordValue .single rest
+  | .bare, b :: rest =>
+    if b == 0x5C || unquotable b then ([], .broken)
+    else (b :: (wordValue .bare rest).1, (wordValue .bare rest).2)
+  | .single, [] => ([], .broken)
+  | .single, 0x27 :: rest => wordValue .bare rest
+  | .single, b :: rest => (b :: (wordValue .single rest).1, (wordValue .single rest).2)
+  | .ansi, [] => ([], .broken)
+  | .ansi, 0x27 :: rest => wordValue .bare rest
+  | .ansi, 0x5C :: e :: rest =>
+    match ansiLetter e with
+    | some b => (b :: (wordValue .ansi rest).1, (wordValue .ansi rest).2)
+    | none =>
+      match rest with
+      | d :: o :: tail =>
+        if octal e && octal d && octal o then
+          (UInt8.ofNat (64 * (e - 0x30).toNat + 8 * (d - 0x30).toNat + (o - 0x30).toNat) ::
+              (wordValue .ansi tail).1,
+            (wordValue .ansi tail).2)
+        else ([], .broken)
+      | _ => ([], .broken)
+  | .ansi, [0x5C] => ([], .broken)
+  | .ansi, b :: rest => (b :: (wordValue .ansi rest).1, (wordValue .ansi rest).2)
+
+/-- A parameter's value as a command line: its bytes, whole when the value ended at a `;`, or
+with a payload that is `whole`. -/
+@[expose]
+def cmdlineOfValue (whole : Bool) (value : Bytes × Stop) : Cmdline :=
+  { bytes := value.1,
+    whole :=
+      match value.2 with
+      | .semicolon => true
+      | .payloadEnd => whole
+      | .broken => false }
+
+/-- `cmdline_url=`, the parameter that gives a command line as UTF-8 %-escaped text. -/
+@[expose]
+def urlParam : Bytes := [0x63, 0x6D, 0x64, 0x6C, 0x69, 0x6E, 0x65, 0x5F, 0x75, 0x72, 0x6C, 0x3D]
+
+/-- `cmdline=`, the parameter that gives a command line quoted as `printf %q` quotes it. -/
+@[expose]
+def quotedParam : Bytes := [0x63, 0x6D, 0x64, 0x6C, 0x69, 0x6E, 0x65, 0x3D]
+
+/-- The command line a `C` mark's parameters give, each after a `;`: the first `cmdline_url=`
+parameter's value, %-decoded (`urlValue`), or `cmdline=` parameter's, unquoted (`wordValue`);
+empty and whole when no parameter gives one. `whole` says whether the payload ended before the
+scanner's cap. -/
+@[expose]
+def cmdlineOf (whole : Bool) : Bytes → Cmdline
+  | [] => {}
+  | 0x3B :: rest =>
+    if urlParam.isPrefixOf rest then cmdlineOfValue whole (urlValue (rest.drop urlParam.length))
+    else
+      if quotedParam.isPrefixOf rest then
+        cmdlineOfValue whole (wordValue .bare (rest.drop quotedParam.length))
+      else cmdlineOf whole rest
+  | _ :: rest => cmdlineOf whole rest
+
+/-- Whether a byte is an ASCII digit. -/
+@[expose]
+def digit (b : UInt8) : Bool := 0x30 ≤ b && b ≤ 0x39
+
+/-- A number's value from its decimal digits, most significant first. -/
+@[expose]
+def decimal (digits : Bytes) : Nat := digits.foldl (fun n d => 10 * n + (d - 0x30).toNat) 0
+
+/-- The exit status a `D` mark's parameters give: the first, when it is a decimal number. -/
+@[expose]
+def statusOf : Bytes → Option Nat
+  | 0x3B :: rest =>
+    let field := rest.takeWhile (· != 0x3B)
+    if !field.isEmpty && field.all digit then some (decimal field) else none
+  | _ => none
+
+/-- The mark an OSC payload is: `133;`, a mark's letter, `A`, `B`, `C` or `D`, then nothing or `;`
+and its parameters, which a `C` reads its command line from (`cmdlineOf`) and a `D` its exit
+status (`statusOf`). `whole` says whether the payload ended before the scanner's cap. -/
+@[expose]
+def markOf (payload : Bytes) (whole : Bool) : Option Mark :=
+  match payload with
+  | 0x31 :: 0x33 :: 0x33 :: 0x3B :: letter :: params =>
+    if params.head?.all (· == 0x3B) then
+      if letter == 0x41 then some .prompt
+      else
+        if letter == 0x42 then some .input
+        else
+          if letter == 0x43 then some (.runs (cmdlineOf whole params))
+          else if letter == 0x44 then some (.finished (statusOf params)) else none
+    else none
+  | _ => none
+
 end Terminal.Mediation
 
 namespace Terminal.Mediation
@@ -1108,6 +1286,23 @@ structure Result (V : Type) where
   /-- Whether the chunk added rows to the terminal's history. -/
   lines : Bool := false
 
+/-- What two chunks fed one after the other give, `first` then `second`, fed where `first` left
+the terminal and the scanner: where `second` leaves them, the bytes released to clients, the
+replies and the marks of both, in order, that the chunks asked for someone when either did, the
+later notification and progress report, or the earlier when the later chunk has none, and that
+they added rows to the history when either did. -/
+@[expose]
+def Result.append {V : Type} (first second : Result V) : Result V where
+  vt := second.vt
+  scan := second.scan
+  visible := first.visible ++ second.visible
+  replies := first.replies ++ second.replies
+  asks := first.asks || second.asks
+  notice := second.notice.or first.notice
+  marks := first.marks ++ second.marks
+  progress := second.progress.or first.progress
+  lines := first.lines || second.lines
+
 end Terminal.Mediation
 
 namespace Terminal.Stream
@@ -1193,5 +1388,191 @@ def Token.reprogress (p : Option Mediation.Progress) (t : Token) : Option Mediat
 /-- The last notification a stream posts. -/
 @[expose]
 def notice (ts : List Token) : Option (List UInt8) := ts.foldl (fun n t => t.notice.or n) none
+
+/-! ## The requests the terminal answers
+
+A program asks its terminal what it is and what it shows, and reads the answer as input: the
+mediator answers the requests below from linger's terminal, withholds them from every client, whose
+terminal would answer too, and lets every other token through, each as its standard says. -/
+
+/-- What a reply reads of the terminal once the request it answers has been fed: the cursor's
+column and row, from 0, whether origin mode is set, the top row of the scroll region, from 0, and
+the screen's width and height. -/
+structure Seen where
+  /-- The cursor's column and row, from 0. -/
+  cursor : Nat × Nat
+  /-- Whether origin mode (DECOM) is set. -/
+  origin : Bool
+  /-- The top row of the scroll region, from 0. -/
+  top : Nat
+  /-- The screen's width, in columns. -/
+  cols : Nat
+  /-- The screen's height, in rows. -/
+  rows : Nat
+
+/-- What a reply reads of a terminal, through the emulator's accessors. -/
+@[expose]
+def seenOf {V : Type} (colCount rowCount : V → Nat) (cursorPos : V → Nat × Nat)
+    (getModes : V → Vt.Modes) (stick : V → Vt.Sticky) (v : V) : Seen :=
+  { cursor := cursorPos v, origin := (getModes v).origin, top := (stick v).top, cols := colCount v,
+    rows := rowCount v }
+
+/-- The row a cursor position report gives, from 1: under origin mode from the scroll region's
+top, a cursor above the region on its first row, and otherwise from the screen's top. -/
+@[expose]
+def Seen.reportRow (s : Seen) : Nat :=
+  if s.origin then if s.cursor.2 < s.top then 1 else s.cursor.2 - s.top + 1 else s.cursor.2 + 1
+
+/-- The control sequences the terminal owns, by their bytes, as `Token.csi` spells them: primary
+device attributes, DA1 (`CSI c` and `CSI 0 c`); a device status report, DSR (`CSI 5 n` and
+`CSI ? 5 n`); a cursor position report, CPR (`CSI 6 n` and `CSI ? 6 n`); the text area's size in
+characters (`CSI 18 t`); and three it answers with nothing: the kitty keyboard protocol's query
+(`CSI ? u`) and the title reports (`CSI 20 t` and `CSI 21 t`), which a client's terminal would
+answer with what it shows, read by the program as typed. Secondary device attributes and the
+version query, `CSI > c` and `CSI > q`, which the terminal owns too, are no `Token`: its
+parameters are numbers. -/
+@[expose]
+def csiRequests : List (List UInt8) :=
+  [[0x1B, 0x5B, 0x63], [0x1B, 0x5B, 0x30, 0x63], [0x1B, 0x5B, 0x35, 0x6E],
+    [0x1B, 0x5B, 0x3F, 0x35, 0x6E], [0x1B, 0x5B, 0x36, 0x6E], [0x1B, 0x5B, 0x3F, 0x36, 0x6E],
+    [0x1B, 0x5B, 0x31, 0x38, 0x74], [0x1B, 0x5B, 0x3F, 0x75], [0x1B, 0x5B, 0x32, 0x30, 0x74],
+    [0x1B, 0x5B, 0x32, 0x31, 0x74]]
+
+/-- The reply to a control sequence, by its bytes, from what the terminal shows once it has been
+fed: to DA1 a VT100 with advanced video, `CSI ? 1 ; 2 c`; to DSR that the terminal is ready,
+`CSI 0 n`, or `CSI ? 0 n` to the private one; to CPR the cursor's row, as `Seen.reportRow` gives
+it, and column, from 1, `CSI row ; column R`, with `?` after `CSI` to the private one; to
+`CSI 18 t` the text area's height and width, `CSI 8 ; rows ; columns t`; and nothing to any
+other. -/
+@[expose]
+def csiReply (s : Seen) (seq : List UInt8) : List UInt8 :=
+  if seq = [0x1B, 0x5B, 0x63] ∨ seq = [0x1B, 0x5B, 0x30, 0x63] then
+    [0x1B, 0x5B, 0x3F, 0x31, 0x3B, 0x32, 0x63]
+  else
+    if seq = [0x1B, 0x5B, 0x35, 0x6E] then [0x1B, 0x5B, 0x30, 0x6E]
+    else
+      if seq = [0x1B, 0x5B, 0x3F, 0x35, 0x6E] then [0x1B, 0x5B, 0x3F, 0x30, 0x6E]
+      else
+        if seq = [0x1B, 0x5B, 0x36, 0x6E] then
+          [0x1B, 0x5B] ++ Vt.Ref.dec s.reportRow ++ [0x3B] ++ Vt.Ref.dec (s.cursor.1 + 1) ++ [0x52]
+        else
+          if seq = [0x1B, 0x5B, 0x3F, 0x36, 0x6E] then
+            [0x1B, 0x5B, 0x3F] ++ Vt.Ref.dec s.reportRow ++ [0x3B] ++ Vt.Ref.dec (s.cursor.1 + 1) ++
+              [0x52]
+          else
+            if seq = [0x1B, 0x5B, 0x31, 0x38, 0x74] then
+              [0x1B, 0x5B, 0x38, 0x3B] ++ Vt.Ref.dec s.rows ++ [0x3B] ++ Vt.Ref.dec s.cols ++ [0x74]
+            else []
+
+/-- Whether bytes are a selection, any bytes but `;`, then `; ?`. -/
+@[expose]
+def selectionAsked : List UInt8 → Bool
+  | [] => false
+  | b :: rest => if b == 0x3B then rest == [0x3F] else selectionAsked rest
+
+/-- Whether bytes are decimal digits, then `; ?`. -/
+@[expose]
+def digitsAsked : List UInt8 → Bool
+  | [] => false
+  | b :: rest => if b == 0x3B then rest == [0x3F] else 0x30 ≤ b && b ≤ 0x39 && digitsAsked rest
+
+/-- Whether bytes are a colour's index, one decimal digit or more, then `; ?`. -/
+@[expose]
+def indexAsked : List UInt8 → Bool
+  | [] => false
+  | b :: rest => 0x30 ≤ b && b ≤ 0x39 && digitsAsked rest
+
+/-- Whether an OSC payload is a query the terminal owns, one query per request, as xterm documents
+them: a dynamic colour's, `1d ; ?` for `d` from 0 to 9, from the default foreground (OSC 10) to
+the highlight's foreground (OSC 19), of which it answers the first three (`oscReply`); or one no
+terminal answers to the program, which a client's terminal would answer from what it keeps for
+its user, and linger's keeps none of it: a clipboard's, `52 ; <selection> ; ?`, the selection
+holding no `;`, or a palette or special colour's, `4 ; <index> ; ?` or `5 ; <index> ; ?`. -/
+@[expose]
+def oscQuery : List UInt8 → Bool
+  | 0x35 :: 0x32 :: 0x3B :: rest => selectionAsked rest
+  | 0x34 :: 0x3B :: rest => indexAsked rest
+  | 0x35 :: 0x3B :: rest => indexAsked rest
+  | [0x31, d, 0x3B, 0x3F] => 0x30 ≤ d && d ≤ 0x39
+  | _ => false
+
+/-- `OSC 1 <selector> ; rgb:hhhh/hhhh/hhhh ST`, each `h` the digit `hex`. -/
+@[expose]
+def colourReply (selector hex : UInt8) : List UInt8 :=
+  [0x1B, 0x5D, 0x31, selector, 0x3B, 0x72, 0x67, 0x62, 0x3A] ++ List.replicate 4 hex ++ [0x2F] ++
+    List.replicate 4 hex ++
+    [0x2F] ++
+    List.replicate 4 hex ++
+    [0x1B, 0x5C]
+
+/-- The reply to an OSC query, by its payload: to the default foreground, background and cursor
+colours' queries, `10 ; ?`, `11 ; ?` and `12 ; ?`, white text on black with a white cursor,
+`rgb:ffff/ffff/ffff`, `rgb:0000/0000/0000` and `rgb:ffff/ffff/ffff`, each ended by ST whatever
+ended the query; and nothing to any other. -/
+@[expose]
+def oscReply (payload : List UInt8) : List UInt8 :=
+  if payload = [0x31, 0x30, 0x3B, 0x3F] then colourReply 0x30 0x66
+  else
+    if payload = [0x31, 0x31, 0x3B, 0x3F] then colourReply 0x31 0x30
+    else if payload = [0x31, 0x32, 0x3B, 0x3F] then colourReply 0x32 0x66 else []
+
+/-- Whether a byte may stand in an XTGETTCAP reply's echo of the names asked for: a hexadecimal
+digit, of a name's hexadecimal spelling, or the `;` between two names. -/
+@[expose]
+def capByte (b : UInt8) : Bool :=
+  (0x30 ≤ b && b ≤ 0x39) || (0x41 ≤ b && b ≤ 0x46) || (0x61 ≤ b && b ≤ 0x66) || b == 0x3B
+
+/-- The reply to a DCS request, by its kind and payload: to XTGETTCAP (`DCS + q`) that no
+capability it names is known, `DCS 0 + r`, then the names it asked for, of their hexadecimal
+digits and `;` only (`capByte`), so that a reply never holds a byte that ends a line, and ST; and
+to DECRQSS (`DCS $ q`) that the setting asked for is not valid, `DCS 0 $ r ST`. -/
+@[expose]
+def dcsReply (kind : UInt8) (payload : List UInt8) : List UInt8 :=
+  if kind = 0x2B then [0x1B, 0x50, 0x30, 0x2B, 0x72] ++ payload.filter capByte ++ [0x1B, 0x5C]
+  else [0x1B, 0x50, 0x30, 0x24, 0x72, 0x1B, 0x5C]
+
+/-- Whether the terminal owns a token, answering it itself and withholding it from every client: a
+control sequence of `csiRequests`, an OSC query (`oscQuery`), or an XTGETTCAP or DECRQSS
+request, `DCS + q` or `DCS $ q` and a payload, that fits what the terminal holds of one,
+`Mediation.dcsCap` bytes with its `ESC P`, kind, `q` and the ESC that begins its ST. A longer
+request reaches the clients unanswered. -/
+@[expose]
+def Token.owned : Token → Bool
+  | .csi priv ps f => csiRequests.contains (Token.csi priv ps f).bytes
+  | .osc p _ => oscQuery p
+  | .str 0x50 (k :: 0x71 :: payload) =>
+    (k == 0x2B || k == 0x24) && decide (payload.length + 5 ≤ Mediation.dcsCap)
+  | _ => false
+
+/-- The reply the terminal writes to the program for a token, from what the terminal shows once
+the token has been fed: a control sequence's (`csiReply`), an OSC query's (`oscReply`) and a DCS
+request's the terminal owns (`dcsReply`), and nothing for any other token. -/
+@[expose]
+def Token.reply (s : Seen) : Token → List UInt8
+  | .csi priv ps f => csiReply s (Token.csi priv ps f).bytes
+  | .osc p _ => oscReply p
+  | .str 0x50 (k :: 0x71 :: payload) =>
+    if (k == 0x2B || k == 0x24) && decide (payload.length + 5 ≤ Mediation.dcsCap) then
+      dcsReply k payload
+    else []
+  | _ => []
+
+/-- The replies the terminal writes for a stream fed from `v`, in order: each token's, from what
+the terminal shows once that token has been fed (`Token.reply`). -/
+@[expose]
+def replies {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat)
+    (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes) (stick : V → Vt.Sticky) :
+    V → List Token → List UInt8
+  | _, [] => []
+  | v, t :: ts =>
+    t.reply (seenOf colCount rowCount cursorPos getModes stick (feed v t.bytes)) ++
+      replies feed colCount rowCount cursorPos getModes stick (feed v t.bytes) ts
+
+/-- The shell's mark a token completes: an OSC whose payload is one (`Mediation.markOf`), read
+whole. -/
+@[expose]
+def Token.mark : Token → Option Mediation.Mark
+  | .osc p _ => Mediation.markOf p true
+  | _ => none
 
 end Terminal.Stream
