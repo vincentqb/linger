@@ -116,6 +116,10 @@ theorem Base64.decode_encode (bytes : List UInt8) :
   rw [Base64.encode, Base64.encodeTo_toList]
   simpa using Base64.decode_chars bytes
 
+/-- **One byte's input frames**: one frame, of that byte. -/
+theorem inputFrames_single (b : UInt8) : Session.Wire.inputFrames [b] = [.input [b]] := by
+  simp [Session.Wire.inputFrames, Session.Wire.inputChunks, Session.Wire.inputChunk]
+
 /-! ## The stream -/
 
 /-- An update of an attach's stream is the spec's object of it. -/
@@ -333,5 +337,57 @@ theorem attach_stream_rejects_early (r : Api.Found → Shows → ExactJSON.Value
   have sent := ((h false none (.near near)).2 held).1
   simp [Streamed, quiet, Link.heard] at sent
   simp [early, held, Watch.near?, fenced] at sent
+
+/-- A read of its daemon's telling that it dropped a byte of a connection's keys, then of the
+`done` that ends its answer to an `info`, as a decoder that has read nothing takes it. -/
+theorem feed_dropped_done :
+    Session.Wire.Decoder.feed {} (Session.Wire.encode (.dropped 1) ++ Session.Wire.encode .done) =
+      ({ buf := [], errored := false }, [.dropped 1, .done]) := by
+  simpa [Session.Wire.decode] using
+    Session.Wire.decode_encode_stream [.dropped 1, .done]
+      (by simp [Session.Wire.Msg.WF, Session.Wire.Msg.payload, Session.Wire.maxPayload])
+
+/-- A step that answers `done` every control an `info` in flight covers that a read answers,
+whatever its daemon told it dropped, as `dropsConfirmed` does, at any state that holds a writable
+attach of this host's session with one of keys in flight, the request `n`'s, whose decoder and
+subscriber have read and wait for nothing: a read of its daemon's telling that it dropped a byte of
+the connection's keys, then of the `done` that ends its answer to that `info`, answers `n` `done`,
+where its link answers that its daemon dropped keys (`droppedKeys`). -/
+theorem attach_stream_rejects_drops_confirmed (s : State) (version : String) (key n : Id)
+    (ready : s.phase = .ready version)
+    (held :
+      s.watching key =
+        some (.stream false {} [] (.near { fenced := [{ asker := n, keys := true }] }))) :
+    ¬AttachStream State.watching (dropsConfirmed State.watching (result .done {}) step) result
+        Api.answer Os.Answer.code paint Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s
+        key {} [] (Session.Wire.encode (.dropped 1) ++ Session.Wire.encode .done) [] .done {} := by
+  intro h
+  have sent := ((h false none (.near { fenced := [{ asker := n, keys := true }] })).2 held).1
+  simp only [dropsConfirmed, held, Option.bind, Watch.near?] at sent
+  rw [read_stream s version key false {} [] _ _ ready held] at sent
+  simp [Streamed, streamed, feed_dropped_done, Link.heard, Near.tells, Near.answer,
+    Session.Peer.droppedCap, Session.Wire.Msg.ends] at sent
+
+/-- A step that answers each control of no keys an `info` in flight covers that a read answers
+that its daemon dropped keys once it told more dropped, as `keylessDropped` does, at any state that
+holds a writable attach of this host's session with a size in flight, the request `n`'s, whose
+decoder and subscriber have read and wait for nothing: a read of its daemon's telling that it
+dropped a byte of the connection's keys, then of the `done` that ends its answer to that `info`,
+answers `n` that its daemon dropped keys, where its link answers it `done`, a size carrying no
+keys. -/
+theorem attach_stream_rejects_keyless_dropped (s : State) (version : String) (key n : Id)
+    (ready : s.phase = .ready version)
+    (held :
+      s.watching key =
+        some (.stream false {} [] (.near { fenced := [{ asker := n, keys := false }] }))) :
+    ¬AttachStream State.watching (keylessDropped State.watching step) result Api.answer
+        Os.Answer.code paint Session.Wire.Decoder.feed {} Session.Wire.Decoder.errored s key {} []
+        (Session.Wire.encode (.dropped 1) ++ Session.Wire.encode .done) [] .done {} := by
+  intro h
+  have sent := ((h false none (.near { fenced := [{ asker := n, keys := false }] })).2 held).1
+  simp only [keylessDropped] at sent
+  rw [read_stream s version key false {} [] _ _ ready held] at sent
+  simp [Streamed, streamed, feed_dropped_done, Link.heard, Near.tells, Near.answer,
+    Session.Peer.droppedCap, Session.Wire.Msg.ends, setWatch_watching, held, Watch.near?] at sent
 
 end Linger.App.Serve

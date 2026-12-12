@@ -17,10 +17,14 @@ what a connection answers each line, however it is spelled, the parse error's da
 reason and where it stopped, the ids it echoes, a batch's one array, the handshake and a
 subscription each a message of its own, a method's params as its codec reads them, and the lines it
 writes, which hold no control character but their newline, nor a line or paragraph separator, and
-are canonical; `ls --porcelain`'s records, whose flags are JSON booleans and counts JSON integers;
-the writer's finding a table due by its looks, without reading its grids; a table's look, which
-draws anew only the rows its terminal changed and whose grid is the one `Table.render` draws whole;
-a table's colours, pens, cells, rows and grids compared with direct calls, each one exactly when its
+are canonical; `ls --porcelain`'s records, whose flags are JSON booleans and counts JSON integers; a
+control's keys, which go on as input frames and await their daemon's confirmation as keys; an
+`info`'s answer to the controls it confirms, `done` to those of keys only when their daemon told no
+more of their keys dropped than at its last answer, and else how many it dropped since, a count
+split from its `done` kept for it, and `done` to those of no keys, sizes, whatever it told; the
+writer's finding a table due by its looks, without reading its grids; a table's look, which draws
+anew only the rows its terminal changed and whose grid is the one `Table.render` draws whole; a
+table's colours, pens, cells, rows and grids compared with direct calls, each one exactly when its
 derived equality finds them one; and the compiled code of those calls, which makes and applies no
 closure, allocates no cell and changes no reference count, and through which a frame and its flush
 compare rows and grids, calling no derived equality. -/
@@ -308,10 +312,19 @@ def handed (s : State) (text : String) : List (Bool × List Session.Wire.Msg) :=
     | .relay _ asker messages => some (asker.isSome, messages)
     | _ => none
 
-/-- The controls the attach 1 at `s` awaits its daemon's confirmation of: those the `info` in
-flight covers, then those after it. -/
-def awaited (s : State) : Option (List Id × List Id) :=
-  ((s.watching (.integer 1)).bind Watch.near?).map fun near => (near.fenced, near.waiting)
+/-- `session/input` of the attach 1 of the key `x`, as the request `n`. -/
+def keying (n : Nat) : String :=
+  "{\"id\":" ++ toString n ++ ",\"jsonrpc\":\"2.0\",\"method\":\"session/input\",\"params\":" ++
+    "{\"data\":\"eA==\",\"subscription\":1}}"
+
+/-- The controls the attach 1 at `s` awaits its daemon's confirmation of, each with whether it
+carries keys: those the `info` in flight covers, then those after it. -/
+def awaited (s : State) : Option (List (Id × Bool) × List (Id × Bool)) :=
+  ((s.watching (.integer 1)).bind Watch.near?).map fun near =>
+    (near.fenced.map fun c => (c.asker, c.keys), near.waiting.map fun c => (c.asker, c.keys))
+
+/-- The control of the request `n`, a size, which carries no keys. -/
+def resized (n : Nat) : Confirming := { asker := .integer n, keys := false }
 
 /-- What a connection at `s` does when the attach 1's connection reads `msgs`. -/
 def reading (s : State) (msgs : List Session.Wire.Msg) : State × List Effect :=
@@ -343,52 +356,57 @@ def errorLine (n : Int) (e : ExactJSON.RPC.Error) : String :=
 
 #guard
   awaited (step (attachAt {}) (.received (readLine (resizing 3).toUTF8))).1 ==
-    some ([.integer 3], [])
+    some ([(.integer 3, false)], [])
+
+-- keys go on as input frames, and the control awaits its daemon's confirmation as one of keys
+#guard handed (attachAt {}) (keying 3) == [(true, [.input [120], .info])]
+
+#guard
+  awaited (step (attachAt {}) (.received (readLine (keying 3).toUTF8))).1 ==
+    some ([(.integer 3, true)], [])
 
 -- while an `info` is in flight, the next control goes on alone and waits for the next one
-#guard handed (attachAt { fenced := [.integer 3] }) (resizing 4) == [(true, [.resize 80 24])]
+#guard handed (attachAt { fenced := [resized 3] }) (resizing 4) == [(true, [.resize 80 24])]
 
 #guard
   awaited
-      (step (attachAt { fenced := [.integer 3] }) (.received (readLine (resizing 4).toUTF8))).1 ==
-    some ([.integer 3], [.integer 4])
+      (step (attachAt { fenced := [resized 3] }) (.received (readLine (resizing 4).toUTF8))).1 ==
+    some ([(.integer 3, false)], [(.integer 4, false)])
 
 -- the daemon's `done`, its answer to the `info`, answers the controls before it `done`, and an
 -- `info` goes on to cover those after it
 #guard
-  heard (attachAt { fenced := [.integer 3], waiting := [.integer 4] }) [.infoReply [], .done] ==
+  heard (attachAt { fenced := [resized 3], waiting := [resized 4] }) [.infoReply [], .done] ==
     [doneLine 3]
 
 #guard
-  refenced (attachAt { fenced := [.integer 3], waiting := [.integer 4] }) [.infoReply [], .done] ==
+  refenced (attachAt { fenced := [resized 3], waiting := [resized 4] }) [.infoReply [], .done] ==
     [[.info]]
 
 #guard
   awaited
-      (reading (attachAt { fenced := [.integer 3], waiting := [.integer 4] })
+      (reading (attachAt { fenced := [resized 3], waiting := [resized 4] })
           [.infoReply [], .done]).1 ==
-    some ([.integer 4], [])
+    some ([(.integer 4, false)], [])
 
 -- a read without the `done` answers nothing, and an ending before it answers the controls that their
 -- daemon did not confirm them
-#guard heard (attachAt { fenced := [.integer 3] }) [.output [65]] == []
+#guard heard (attachAt { fenced := [resized 3] }) [.output [65]] == []
 
 #guard
-  (heard (attachAt { fenced := [.integer 3] }) [.exited 0, .done]).head? ==
+  (heard (attachAt { fenced := [resized 3] }) [.exited 0, .done]).head? ==
     some (errorLine 3 unconfirmed)
 
 -- at the cap, a control is refused and nothing goes on the connection
 #guard
   answers
-      (attachAt
-        { fenced := [.integer 0], waiting := (List.range 63).map fun n => .integer (n + 1 : Nat) })
+      (attachAt { fenced := [resized 0], waiting := (List.range 63).map fun n => resized (n + 1) })
       (resizing 99) ==
     [errorLine 99 nearFull]
 
 #guard
   handed
-      (attachAt
-        { fenced := [.integer 0], waiting := (List.range 63).map fun n => .integer (n + 1 : Nat) })
+      (attachAt { fenced := [resized 0], waiting := (List.range 63).map fun n => resized (n + 1) })
       (resizing 99) ==
     []
 
@@ -577,6 +595,78 @@ meta def flaws (body : IR.FnBody) : Array String :=
         unless b.isTerminal do
           todo := todo.push b.body
     return found
+
+/-- The lines a read of the messages `ms` writes of what `link` awaits, for the attach `9`. -/
+def heardLines (link : Link) (ms : List Linger.Session.Wire.Msg) : List String :=
+  ((link.heard (result .done {}) (.integer 9) ms).2.filterMap Effect.line?).map
+    ExactJSON.Value.render
+
+/-- The line that answers the control `n` with `answer`. -/
+def replyLine (n : Int) (answer : Except ExactJSON.RPC.Error ExactJSON.Value) : String :=
+  ExactJSON.Value.render (ExactJSON.RPC.response (.integer n) answer)
+
+/-- A link that awaits its daemon's answer to the `info` after the control `1`, of keys, its daemon
+having told it of `answered` bytes of its keys dropped as of its last answer. -/
+def awaiting (answered : Nat) : Link :=
+  .near { fenced := [{ asker := .integer 1, keys := true }], answered, told := answered }
+
+/-- The line that answers the control `1` `done`. -/
+def confirmed : String := replyLine 1 (.ok (result .done {}))
+
+-- an `info`'s answer confirms its controls `done` when their daemon told no more of the
+-- connection's keys dropped than at its last answer, telling none or the same count
+#guard heardLines (awaiting 0) [.done] == [confirmed]
+
+#guard heardLines (awaiting 5) [.dropped 5, .infoReply [], .done] == [confirmed]
+
+-- and answers them that it dropped keys, how many since its last answer, when it told more
+#guard heardLines (awaiting 0) [.dropped 3, .done] == [replyLine 1 (.error (droppedKeys 0 3))]
+
+#guard
+  heardLines (awaiting 5) [.dropped 7, .infoReply [], .done] ==
+    [replyLine 1 (.error (droppedKeys 5 7))]
+
+#guard (droppedKeys 5 7).message.startsWith "the session's daemon dropped 2 bytes of the keys"
+
+-- a control of no keys, a size, is answered `done` whatever its daemon told dropped, alone or
+-- answered with keys, which are answered that it dropped them
+#guard
+  heardLines (.near { fenced := [resized 2] }) [.dropped 3, .done] ==
+    [replyLine 2 (.ok (result .done {}))]
+
+#guard
+  heardLines (.near { fenced := [{ asker := .integer 1, keys := true }, resized 2] })
+      [.dropped 3, .done] ==
+    [replyLine 1 (.error (droppedKeys 0 3)), replyLine 2 (.ok (result .done {}))]
+
+-- a count a read ends before the `done` that follows it is kept for that `done`, which another
+-- read brings
+#guard heardLines (awaiting 0) [.dropped 3] == []
+
+#guard
+  heardLines ((awaiting 0).heard (result .done {}) (.integer 9) [.dropped 3]).1 [.done] ==
+    [replyLine 1 (.error (droppedKeys 0 3))]
+
+-- once its daemon told the most it counts, no answer confirms a control: the first says that it
+-- dropped at least as many since, and every later one that it cannot tell
+#guard
+  heardLines (awaiting 0) [.dropped Linger.Session.Peer.droppedCap.toUInt32, .done] ==
+    [replyLine 1 (.error (droppedKeys 0 Linger.Session.Peer.droppedCap))]
+
+#guard
+  (droppedKeys 0 Linger.Session.Peer.droppedCap).message.startsWith
+    "the session's daemon dropped at least 4294967295 bytes of the keys"
+
+#guard
+  heardLines (awaiting Linger.Session.Peer.droppedCap)
+      [.dropped Linger.Session.Peer.droppedCap.toUInt32, .done] ==
+    [replyLine 1
+        (.error (droppedKeys Linger.Session.Peer.droppedCap Linger.Session.Peer.droppedCap))]
+
+#guard
+  ((droppedKeys Linger.Session.Peer.droppedCap Linger.Session.Peer.droppedCap).message.splitOn
+        "cannot tell").length ==
+    2
 
 -- compiled, a table's rows and grids are compared with calls only: each comparison, and each
 -- function it calls in turn, makes and applies no closure, allocates, reuses and frees no cell

@@ -122,12 +122,12 @@ def tableAwaiting (near : Near) : StateRec :=
 its confirmation (`Near.took`). -/
 theorem step_tableAwaiting (near : Near) (room : (near.fenced ++ near.waiting).length < awaitCap) :
     (step (tableAwaiting near) (sizing (.integer 3) (.integer 2) 1 1)).1 =
-      tableAwaiting (near.took (.integer 3)) := by
+      tableAwaiting (near.took (.integer 3) false) := by
   have frames : sizeFrames 1 1 = .ok [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32] :=
     sizeFrames_sizable sizable_one
   have conversed :
     converse (tableAwaiting near) (some (some (.integer 3))) (.integer 2) false (sizeFrames 1 1) =
-      (tableAwaiting (near.took (.integer 3)),
+      (tableAwaiting (near.took (.integer 3) false),
         [.relay (.integer 2) (some (.integer 3))
             ([.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32] ++ near.fence)],
         .stream) := by
@@ -144,9 +144,14 @@ theorem step_tableAwaiting (near : Near) (room : (near.fenced ++ near.waiting).l
 /-- **Sizes of the table `2` that its link has room for each go to its daemon**: once one is in
 flight, each later one waits behind it. -/
 theorem reach_tableAwaiting (j k : Nat) (room : j + k < awaitCap) :
-    reach (tableAwaiting { fenced := [.integer 3], waiting := List.replicate j (.integer 3) }) step
-        (List.replicate k (sizing (.integer 3) (.integer 2) 1 1)) =
-      tableAwaiting { fenced := [.integer 3], waiting := List.replicate (j + k) (.integer 3) } := by
+    reach
+        (tableAwaiting
+          { fenced := [{ asker := .integer 3, keys := false }],
+            waiting := List.replicate j { asker := .integer 3, keys := false } })
+        step (List.replicate k (sizing (.integer 3) (.integer 2) 1 1)) =
+      tableAwaiting
+        { fenced := [{ asker := .integer 3, keys := false }],
+          waiting := List.replicate (j + k) { asker := .integer 3, keys := false } } := by
   induction k generalizing j with
   | zero => rfl
   | succ k ih =>
@@ -157,15 +162,20 @@ theorem reach_tableAwaiting (j k : Nat) (room : j + k < awaitCap) :
           simp only [List.length_append, List.length_singleton, List.length_replicate]
           omega)]
     have took :
-      ({ fenced := [.integer 3], waiting := List.replicate j (.integer 3) } : Near).took
-          (.integer 3) =
-        { fenced := [.integer 3], waiting := List.replicate (j + 1) (.integer 3) } := by
+      ({ fenced := [{ asker := .integer 3, keys := false }],
+         waiting := List.replicate j { asker := .integer 3, keys := false } } :
+              Near).took
+          (.integer 3) false =
+        { fenced := [{ asker := .integer 3, keys := false }],
+          waiting := List.replicate (j + 1) { asker := .integer 3, keys := false } } := by
       simp [Near.took, List.replicate_succ']
     rw [took, ih (j + 1) (by omega), show j + 1 + k = j + (k + 1) by omega]
 
 /-- The controls the table `2`'s link awaits once it took as many as it takes, `awaitCap`, each the
 request `3`'s: the first fenced and the rest waiting. -/
-def fullNear : Near := { fenced := [.integer 3], waiting := List.replicate 63 (.integer 3) }
+def fullNear : Near :=
+  { fenced := [{ asker := .integer 3, keys := false }],
+    waiting := List.replicate 63 { asker := .integer 3, keys := false } }
 
 /-- **A table's link that awaits as many controls as it takes**: after `awaitCap` sizes of the
 table `2`, its daemon has yet to confirm every one (`fullNear`). -/
@@ -468,8 +478,8 @@ theorem SubscriptionsExact.rejects_mutesOn_parting_stream :
   have settled :=
     (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
             ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.1
-        (.stream false {} [] (.near { fenced := [.integer 3] })) (.near { fenced := [.integer 3] })
-        rfl rfl).1
+        (.stream false {} [] (.near { fenced := [{ asker := .integer 3, keys := false }] }))
+        (.near { fenced := [{ asker := .integer 3, keys := false }] }) rfl rfl).1
   simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Link.settle, Session.wire] at settled
 
 /-- **A parting taken for its watch's end** drops the attach, which should stay, read-only. -/
@@ -505,8 +515,8 @@ theorem SubscriptionsExact.rejects_keepsOn_parting_stream :
   have drained :=
     (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
             ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.1
-        (.stream false {} [] (.near { fenced := [.integer 3] })) (.near { fenced := [.integer 3] })
-        rfl rfl).2.2
+        (.stream false {} [] (.near { fenced := [{ asker := .integer 3, keys := false }] }))
+        (.near { fenced := [{ asker := .integer 3, keys := false }] }) rfl rfl).2.2
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Watch.link?, Link.drained,
     Session.wire] at drained
 

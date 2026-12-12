@@ -1383,7 +1383,9 @@ theorem Link.heard_within (done : Value) (key : Id) (ms : List Session.Wire.Msg)
         simp only [Link.Within, List.length_append] at within
         simp only [List.nil_append]
         omega
-    · exact within
+    · split
+      · exact within
+      · exact within
   | .far _, within => within
 
 /-- A read leaves a link that awaits nothing awaiting nothing. -/
@@ -1688,8 +1690,8 @@ theorem told_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : 
   unready := fun h => (ready_unready ready h).elim
 
 /-- What a control takes of a near link's room: one more control awaits. -/
-theorem Near.took_length (near : Near) (n : Id) :
-    ((near.took n).fenced ++ (near.took n).waiting).length =
+theorem Near.took_length (near : Near) (n : Id) (keys : Bool) :
+    ((near.took n keys).fenced ++ (near.took n keys).waiting).length =
       (near.fenced ++ near.waiting).length + 1 := by
   unfold Near.took
   split
@@ -2741,8 +2743,11 @@ theorem heard_effects (done : Value) (key : Id) (ms : List Session.Wire.Msg) (li
       · intro e held
         obtain ⟨_, -, rfl⟩ := List.mem_map.mp held
         exact .inl ⟨_, _, rfl⟩
-    · intro e held
-      cases held
+    · split
+      · intro e held
+        cases held
+      · intro e held
+        cases held
   | far far =>
     intro e held
     cases held

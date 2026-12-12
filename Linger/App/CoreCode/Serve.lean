@@ -599,9 +599,10 @@ notification of its own, or in a batch, as `ctx` says, its messages `messages`: 
 message is answered `done` at once; any other, while fewer than `awaitCap` controls await, goes on
 the connection, followed by an `info` when none is in flight there (`Near.fence`), and is answered
 once its daemon answered an `info` that went after it (`Link.heard`), which the daemon does only
-once it stepped it; at the cap it is refused (`nearFull`) and nothing is written; a notification
-goes on the connection and awaits nothing; and a control in a batch is refused (`controlAlone`),
-since the batch's response would wait on its daemon. -/
+once it stepped it, one of keys (`Near.keyed`) as what the daemon told it dropped says; at the cap
+it is refused (`nearFull`) and nothing is written; a notification goes on the connection and awaits
+nothing; and a control in a batch is refused (`controlAlone`), since the batch's response would wait
+on its daemon. -/
 def fence (s : State) (ctx : Option (Option Id)) (key : Id) (w : Watch Session.Wire.Decoder)
     (near : Near) (messages : List Session.Wire.Msg) : State × List Effect × Slot :=
   match ctx with
@@ -609,7 +610,7 @@ def fence (s : State) (ctx : Option (Option Id)) (key : Id) (w : Watch Session.W
     if messages = [] then (s, [], .now (.ok (.done, {})))
     else
       if (near.fenced ++ near.waiting).length < awaitCap then
-        (s.setWatch key (w.withLink (.near (near.took n))),
+        (s.setWatch key (w.withLink (.near (near.took n (Near.keyed messages)))),
           [.relay key (some n) (messages ++ near.fence)], .stream)
       else (s, [], .now (.error nearFull))
   | some none => (s, [.relay key none messages], .now (.ok (.done, {})))

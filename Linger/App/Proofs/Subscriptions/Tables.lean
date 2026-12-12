@@ -147,7 +147,9 @@ theorem reach_fenced :
           [tableLine, .tabled (.integer 2) blankGrid, sizing (.integer 3) (.integer 2) 1 1]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
          watches :=
-           [(.integer 2, .table false 0 none blankGrid {} (.near { fenced := [.integer 3] }))],
+           [(.integer 2,
+               .table false 0 none blankGrid {}
+                 (.near { fenced := [{ asker := .integer 3, keys := false }] }))],
          looked := [.integer 2] } :
         StateRec) := by
   rw [show
@@ -458,7 +460,8 @@ theorem SubscriptionsExact.rejects_breakUnsettled :
     reach_fenced] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near { fenced := [.integer 3] }) brokenFrame ⟨"a", none⟩).2.2.1
+            {} (.near { fenced := [{ asker := .integer 3, keys := false }] }) brokenFrame
+            ⟨"a", none⟩).2.2.1
         rfl).2.2.1
   simp [Session.wire, feed_broken, breakUnsettled, State.watching, Link.settle] at leaf
 
@@ -498,7 +501,8 @@ theorem SubscriptionsExact.rejects_mutesOn_read_table :
     reach_fenced] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near { fenced := [.integer 3] }) (Session.Wire.encode .done) ⟨"a", none⟩).2.2.1
+            {} (.near { fenced := [{ asker := .integer 3, keys := false }] })
+            (Session.Wire.encode .done) ⟨"a", none⟩).2.2.1
         rfl).2.2.1
   simp [Session.wire, feed_frame .done (by simp [Session.Wire.Msg.Fits]), mutesOn, Event.occasion?,
     State.watching, Watch.kind, Link.heard, Session.Wire.Msg.ends] at leaf
@@ -519,7 +523,8 @@ theorem SubscriptionsExact.rejects_keepsOn_read_table :
     reach_fenced] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near { fenced := [.integer 3] }) (Session.Wire.encode .done) ⟨"a", none⟩).2.2.1
+            {} (.near { fenced := [{ asker := .integer 3, keys := false }] })
+            (Session.Wire.encode .done) ⟨"a", none⟩).2.2.1
         rfl).2.2.1
   simp [Session.wire, feed_frame .done (by simp [Session.Wire.Msg.Fits]), keepsOn, Event.occasion?,
     State.watching, Watch.kind, Link.heard, Session.Wire.Msg.ends] at leaf
@@ -539,7 +544,7 @@ theorem SubscriptionsExact.rejects_mutesOn_parting_table :
     reach_fenced] at held
   have leaf :=
     (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near { fenced := [.integer 3] }) [] ⟨"a", none⟩).2.2.1
+            {} (.near { fenced := [{ asker := .integer 3, keys := false }] }) [] ⟨"a", none⟩).2.2.1
         rfl).2.2.2.1
   simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Session.wire, Link.settle] at leaf
 

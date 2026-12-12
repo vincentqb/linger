@@ -1448,9 +1448,62 @@ theorem subscriptions_exact_rejects_early :
       (g := App.Serve.step) _ (App.Serve.early_state _ _ App.Serve.step) _,
     App.Serve.reach_nearSized] at held
   exact
-    App.Serve.attach_stream_rejects_early _ _ (.integer 2) { fenced := [.integer 3] }
-      (by simp [App.Serve.State.watching]) (by simp)
-      ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] [] [] .done {})
+    App.Serve.attach_stream_rejects_early _ _ (.integer 2)
+      { fenced := [{ asker := .integer 3, keys := false }] } (by simp [App.Serve.State.watching])
+      (by simp) ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} [] [] [] .done {})
+
+theorem subscriptions_exact_rejects_drops_confirmed :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.dropsConfirmed App.Serve.impl App.Serve.json.result)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote Vt.Vt.colCount Render.utf8s
+        Render.dropTrailingBlanks App.Serve.peer := by
+  intro h
+  -- keys whose daemon told a byte of keys dropped before the `done` that confirms them are answered
+  -- `done`
+  have held :=
+    h.2.2.1
+      (App.Serve.cleanHandshake ++
+        [App.Serve.attachLine, .read (.integer 2) [],
+          App.Serve.typing (.integer 3) (.integer 2) (App.Serve.Base64.encode [97])])
+  simp only [App.Serve.Machine.dropsConfirmed, App.Serve.impl] at held
+  rw [App.Serve.reach_states (f :=
+      App.Serve.dropsConfirmed (D := wire.D) App.Serve.State.watching
+        (App.Serve.json.result .done {}) App.Serve.step)
+      (g := App.Serve.step) _ (App.Serve.dropsConfirmed_state _ _ App.Serve.step) _,
+    App.Serve.reach_nearTyped] at held
+  exact
+    App.Serve.attach_stream_rejects_drops_confirmed _ App.Serve.protocolVersion (.integer 2)
+      (.integer 3) rfl (by simp [App.Serve.State.watching])
+      ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} []
+        (Wire.encode (.dropped 1) ++ Wire.encode .done) [] .done {})
+
+theorem subscriptions_exact_rejects_keyless_dropped :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.keylessDropped App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        App.Serve.peer := by
+  intro h
+  -- a size whose daemon told a byte of keys dropped before the `done` that confirms it is answered
+  -- that its daemon dropped keys
+  have held :=
+    h.2.2.1
+      (App.Serve.cleanHandshake ++
+        [App.Serve.attachLine, .read (.integer 2) [],
+          App.Serve.sizing (.integer 3) (.integer 2) 1 1])
+  simp only [App.Serve.Machine.keylessDropped, App.Serve.impl] at held
+  rw [App.Serve.reach_states (f :=
+      App.Serve.keylessDropped (D := wire.D) App.Serve.State.watching App.Serve.step) (g :=
+      App.Serve.step) _ (App.Serve.keylessDropped_state _ App.Serve.step) _,
+    App.Serve.reach_nearSized] at held
+  exact
+    App.Serve.attach_stream_rejects_keyless_dropped _ App.Serve.protocolVersion (.integer 2)
+      (.integer 3) rfl (by simp [App.Serve.State.watching])
+      ((held App.Serve.protocolVersion rfl).2.1 (.integer 2) {} []
+        (Wire.encode (.dropped 1) ++ Wire.encode .done) [] .done {})
 
 theorem subscriptions_exact_rejects_agreeable :
     ¬App.Serve.SubscriptionsExact

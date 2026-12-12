@@ -44,7 +44,10 @@ drains, reading nothing, never reaches its program and is never answered `done`;
 size of an attach or a table is answered `done` only once its daemon answered the `info` after its
 frames: through a daemon that reads nothing until the suite lets it, keys go unanswered while it
 reads nothing, then are answered once each, in order, past 64 awaiting one is refused at once, and
-those it never reads are answered -32803 when it hangs up; and an attach under the id of one
+those it never reads are answered -32803 when it hangs up; a key that a session's daemon drops,
+its program reading none of its input, is answered -32803, saying how many bytes of keys it
+dropped, never `done`, one it takes after is answered `done`, and so is a size the answer that
+tells keys dropped confirms; and an attach under the id of one
 detached while its daemon read nothing takes none of that daemon's late answers for its own, its
 key unanswered until its own daemon reads it; and a burst of more keys than may wait, sent as
 notifications while an attach's daemon reads nothing, so that `serve` reads no more input, reaches
@@ -1914,6 +1917,81 @@ private def roomChecks (e : Env) : IO Unit := do
       catch _ =>
         pure ()
 
+/-- The bytes of each key `dropChecks` types that its daemon drops: two frames, each past the room
+a daemon whose program reads none of its input has left once a flood filled what it holds. -/
+private def dropBytes : Nat := 100000
+
+/-- `count` bytes of lines of `y`, each 64 bytes long with its newline, the last cut short with
+none. -/
+private def yLines (count : Nat) : String :=
+  String.join (List.replicate (count / 64) (String.ofList (List.replicate 63 'y') ++ "\n")) ++
+    String.ofList (List.replicate (count % 64) 'y')
+
+/-- The keys of an attach that its daemon drops are answered so, never `done`, and a size never
+so: the session `dropping`, whose program reads none of its input, `exec sleep`, holds as much of it
+as its daemon holds for it once a flood of frames over a connection of their own filled that, and
+its daemon drops, whole, each later frame of keys its program has no room for. A key of `dropBytes`
+bytes, whose two frames pass the room the flood left, is answered -32803, saying that its daemon
+dropped that many bytes of its keys (`droppedKeys`); a key of one byte after it, which that room
+holds, is answered `done`, its daemon having told no more dropped since its last answer; a size
+after keys of `dropBytes` bytes that await nothing, a notification, is answered `done`, though the
+answer that confirms it tells those keys dropped, since a daemon drops no size; and a later key of
+`dropBytes` bytes is answered that its daemon dropped that many, what its daemon tells of the
+attach's connection having risen by as many since its last answer. -/
+private def dropChecks (e : Env) (p : Peer) : IO Unit := do
+  let name := "dropping"
+  let done := some ("done", "0")
+  let input (id : Nat) (text : String) : String :=
+    request id "session/input" (onAttach 4001 [("data", .str (Base64.encode text.toUTF8.toList))])
+  let _ ← e.typeIn name #["echo DROPS-$((40+2)); exec sleep 600"]
+  let started ←
+    await s!"capture of {name} to show DROPS-42"
+        (return has (← e.out #["capture", name]) "DROPS-42")
+  let r ← unixConnect s!"{e.dir}/{name}.sock"
+  if r < 0 then
+    expect false s!"a connection to the daemon of {name} ({r})"
+    e.killAll #[name]
+    return
+  let sock := UInt32.ofNat r.toNatClampNeg
+  -- lines, as the robust suite's flood, so that a pty of macOS pushes back as Linux's does; 64
+  -- frames of `Wire.maxPayload` bytes, 4 times what a daemon holds for its program
+  let payload := (List.replicate 4096 (List.replicate 63 (0x78 : UInt8) ++ [0x0A])).flatten
+  let frame := ByteArray.mk (Linger.Session.Wire.encode (.input payload)).toArray
+  for _ in List.range 64 do
+    writeAll sock frame
+  close sock
+  let full ←
+    await s!"the daemon of {name} to report its full input buffer"
+        (return has (← e.log name) "pty input buffer full")
+  p.say (request 4001 "session/attach" (named name))
+  let opened ← p.answer 4001
+  p.say (input 4002 (yLines dropBytes))
+  let dropped ← p.answer 4002
+  p.say (input 4003 "y")
+  let taken ← p.answer 4003
+  -- keys that await nothing, which its daemon drops, then a size the next `info` covers
+  p.say
+      (Json.render
+        (.obj
+          [("jsonrpc", .str "2.0"), ("method", .str "session/input"),
+            ("params",
+              onAttach 4001 [("data", .str (Base64.encode (yLines dropBytes).toUTF8.toList))])]))
+  p.say (request 4004 "session/resize" (onAttach 4001 [("cols", .int 100), ("rows", .int 30)]))
+  let sized ← p.answer 4004
+  p.say (input 4005 (yLines dropBytes))
+  let again ← p.answer 4005
+  expect
+      (started && full && answerOf opened == done &&
+        errorText dropped == rendered (droppedKeys 0 dropBytes) &&
+        answerOf taken == done &&
+        errorText again == rendered (droppedKeys (2 * dropBytes) (3 * dropBytes)))
+      s!"a key of an attach that its daemon drops, its program reading none of its input, is answered -32803, saying how many bytes of keys it dropped, never done, and one it takes after is answered done ({started}, {full}, {answerOf opened}, {errorText dropped}, {answerOf taken}, {errorText again})"
+  expect (answerOf sized == done)
+      s!"a size is answered done though the answer that confirms it tells keys dropped since, its daemon dropping no size ({answerOf sized}, {errorText sized})"
+  p.say (request 4006 "session/detach" (onAttach 4001))
+  let _ ← p.answer 4006
+  e.killAll #[name]
+
 /-- The checks one `serve`, the peer, answers, in order, and its exit once its input ends. -/
 private def peerChecks (e : Env) : IO Unit := do
   let p ← Peer.start e
@@ -1936,6 +2014,7 @@ private def peerChecks (e : Env) : IO Unit := do
     fenceChecks e p
     reuseChecks e p
     roomChecks e
+    dropChecks e p
     let rc ← p.close
     expect (rc == some 0) s!"once its standard input ends, serve exits 0 ({rc})"
   finally

@@ -52,7 +52,9 @@ what the client would write for the writer to send (`Event.read`), and reads no 
 `attachHold` bytes wait, so that a subscriber that does not read holds back the daemon, which cuts
 the connection off past its own cap, as it cuts off any client that does not read. The keys and the
 size the subscriber sends, the step relays (`Effect.relay`), followed by an `info` whose answer,
-which the daemon sends once it stepped them, confirms them (`Link.heard`), and the attach's relayer
+which the daemon sends once it stepped them, confirms them, or, when the daemon tells more of the
+connection's keys dropped than at the answer before, answers those of keys that it dropped them
+(`Link.heard`), and the attach's relayer
 writes what the steps relay on its connection, in the order they relayed it (`relayer`); the attach
 lets its connection go once its relayer wrote what waits for it. A remote session's attach or table
 converses over a bridge to its host's `serve` (`Remote.bridge`, `Remote.tableBridge`), and the step

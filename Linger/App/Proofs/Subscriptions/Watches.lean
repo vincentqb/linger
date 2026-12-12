@@ -595,7 +595,7 @@ theorem SubscriptionsExact.rejects_notifiesFirst :
   have leaf :=
     (((held protocolVersion rfl).2.1 (.integer 2) {} []
             (Session.Wire.encode .done ++ Session.Wire.encode (.exited 0)) [] .done {} false none
-            (.near { fenced := [.integer 3] })).2
+            (.near { fenced := [{ asker := .integer 3, keys := false }] })).2
         rfl).1
   simp [Streamed, notifiesFirst, State.watching, feed_ended, step, readAttach, State.phase,
     streamed, Link.heard, Link.settle, Session.Wire.Msg.ends, State.dropWatch] at leaf

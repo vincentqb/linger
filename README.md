@@ -240,12 +240,17 @@ sends an attach client: the synchronized repaint, then the output as it comes. `
 (`subscription`, `data` in base64) types into the session, `session/resize` (`subscription`,
 `cols`, `rows`) gives it the client's size, and `session/detach` (`subscription`) ends the attach;
 the session runs on. `session/input` and `session/resize` are answered `done` once the session's
-daemon stepped their keys or size: `serve` writes them on the attach's connection to the daemon,
-followed by an `info` request when none is in flight, and the daemon answers that only once it
-stepped every frame before it, so one answer confirms every control written before it. The daemon
+daemon stepped their keys or size and dropped none of their keys: `serve` writes them on the
+attach's connection to the daemon, followed by an `info` request when none is in flight, and the
+daemon answers that only once it stepped every frame before it, telling first how many bytes of the
+connection's keys it dropped, so one answer confirms every control written before it. The daemon
 holds at most 4 MiB of keys for a program that does not read its terminal, and drops, whole, each
-frame of keys that would pass that: those keys are answered `done` as well, since `done` says the
-daemon stepped them, not that the program read them. A control the daemon never confirms, as when it
+frame of keys that would pass that: when an answer tells more bytes dropped than the one before it,
+each `session/input` it covers is answered -32803, `the session's daemon dropped N bytes of the
+keys of this request and of those answered with it: its program left unread all the input its
+daemon holds for it`, since the count does not say whose keys it dropped, and each
+`session/resize` `done`, since the daemon drops no size. So `done` says the daemon took all of a
+request's keys, not that the program read them. A control the daemon never confirms, as when it
 lets the client go at a detach, a kill, a cut-off or the session's end and reads nothing more, is
 answered -32803, `no answer from the session's daemon`, when the attach ends: its keys or size may
 or may not have reached the session. At most 64 controls await their daemon; one more gets -32803 at

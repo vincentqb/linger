@@ -823,8 +823,50 @@ def early {σ D : Type} (watching : σ → Id → Option (Watch D)) (done : Valu
     match (watching s id).bind Watch.near? with
     | some near =>
       ((step s (.read id bytes)).1,
-        near.fenced.map (fun n => .reply n (.ok done)) ++ (step s (.read id bytes)).2)
+        near.fenced.map (fun control => .reply control.asker (.ok done)) ++
+          (step s (.read id bytes)).2)
     | none => step s (.read id bytes)
+  | ev => step s ev
+
+/-- A wrong part: a step, of states read as `watching`, that answers `done` each control an `info`
+in flight covers that a read of its connection answers, whatever its daemon told it dropped, as
+`serve` did before it heard what its daemon drops, and otherwise steps as `step` does. -/
+@[expose]
+def dropsConfirmed {σ D : Type} (watching : σ → Id → Option (Watch D)) (done : Value)
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .read id bytes =>
+    match (watching s id).bind Watch.near? with
+    | some near =>
+      ((step s (.read id bytes)).1,
+        (step s (.read id bytes)).2.map fun
+          | .reply n answer => .reply n (if n ∈ near.fenced.map (·.asker) then .ok done else answer)
+          | e => e)
+    | none => step s (.read id bytes)
+  | ev => step s ev
+
+/-- A wrong part: a step, of states read as `watching`, that answers each control of no keys an
+`info` in flight covers that a read of its connection answers, as a size, that its daemon dropped
+keys (`droppedKeys`) when the read takes the count its daemon told it dropped past the one of its
+last answer, as `serve` would that answered a drop to every control its answer covers, and
+otherwise steps as `step` does. -/
+@[expose]
+def keylessDropped {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .read id bytes =>
+    match (watching s id).bind Watch.near?,
+      (watching (step s (.read id bytes)).1 id).bind Watch.near? with
+    | some near, some after =>
+      ((step s (.read id bytes)).1,
+        (step s (.read id bytes)).2.map fun
+          | .reply n answer =>
+            .reply n
+              (if
+                  near.answered < after.answered ∧
+                    n ∈ (near.fenced.filter (!·.keys)).map (·.asker) then
+                .error (droppedKeys near.answered after.answered)
+              else answer)
+          | e => e)
+    | _, _ => step s (.read id bytes)
   | ev => step s ev
 
 /-- A wrong part: a step that takes each answer of a host as `done`, its results `result`, whatever
@@ -1586,6 +1628,18 @@ read, its results `result` (`early`). -/
 @[expose]
 def Machine.early (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
   { M with step := Serve.early M.watching (result .done {}) M.step }
+
+/-- A wrong connection: one that answers `done` the controls an `info` in flight covers that a read
+answers, whatever its daemon told it dropped, its results `result` (`dropsConfirmed`). -/
+@[expose]
+def Machine.dropsConfirmed (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
+  { M with step := Serve.dropsConfirmed M.watching (result .done {}) M.step }
+
+/-- A wrong connection: one that answers each control of no keys a read answers that its daemon
+dropped keys when its daemon told it dropped more since its last answer (`keylessDropped`). -/
+@[expose]
+def Machine.keylessDropped (M : Machine W) : Machine W :=
+  { M with step := Serve.keylessDropped M.watching M.step }
 
 /-- A wrong connection: one that takes an `initialize` once its handshake has begun as a fresh
 connection's (`reinitialized`). -/

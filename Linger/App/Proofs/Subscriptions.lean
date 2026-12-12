@@ -385,7 +385,10 @@ theorem reach_nearSized :
     reach State.init step
         (cleanHandshake ++ [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .stream false {} [] (.near { fenced := [.integer 3] }))] } :
+         watches :=
+           [(.integer 2,
+             .stream false {} []
+               (.near { fenced := [{ asker := .integer 3, keys := false }] }))] } :
         StateRec) := by
   rw [show
       cleanHandshake ++ [attachLine, .read (.integer 2) [], sizing (.integer 3) (.integer 2) 1 1] =
@@ -395,6 +398,42 @@ theorem reach_nearSized :
   show (step _ (sizing (.integer 3) (.integer 2) 1 1)).1 = _
   rw [step_sizing_streams _ protocolVersion rfl (.integer 3) (.integer 2) 1 1 _ _ rfl]
   rfl
+
+/-- **Keys a writable attach of this host's session hands its daemon await its daemon's
+confirmation**, as keys: an `info` follows them, which confirms them once answered. -/
+theorem reach_nearTyped :
+    reach State.init step
+        (cleanHandshake ++
+          [attachLine, .read (.integer 2) [],
+            typing (.integer 3) (.integer 2) (Base64.encode [97])]) =
+      ({ stage := .ready protocolVersion, clientName := "leanvim",
+         watches :=
+           [(.integer 2,
+             .stream false {} [] (.near { fenced := [{ asker := .integer 3, keys := true }] }))] } :
+        StateRec) := by
+  rw [show
+      cleanHandshake ++
+          [attachLine, .read (.integer 2) [],
+            typing (.integer 3) (.integer 2) (Base64.encode [97])] =
+        (cleanHandshake ++ [attachLine, .read (.integer 2) []]) ++
+          [typing (.integer 3) (.integer 2) (Base64.encode [97])] from rfl,
+    reach_append, reach_stream]
+  show (step _ (typing (.integer 3) (.integer 2) (Base64.encode [97]))).1 = _
+  have conversed :
+      converse
+          ({ stage := .ready protocolVersion, clientName := "leanvim",
+             watches := [(.integer 2, .stream false {} [] (.near {}))] } : StateRec)
+          (some (some (.integer 3))) (.integer 2) false (keyFrames (Base64.encode [97])) =
+        (({ stage := .ready protocolVersion, clientName := "leanvim",
+            watches :=
+              [(.integer 2,
+                .stream false {} []
+                  (.near { fenced := [{ asker := .integer 3, keys := true }] }))] } :
+            StateRec),
+          [.relay (.integer 2) (some (.integer 3)) [.input [97], .info]], .stream) := by
+    rw [keyFrames_decoded (Base64.decode_encode [97]), inputFrames_single]
+    rfl
+  rw [step_typing_streams _ protocolVersion rfl _ _ _ _ _ conversed]
 
 /-- `session/attach` read-only, as the request 2. -/
 def readOnlyAttachLine : Event :=
@@ -599,6 +638,22 @@ theorem early_state {σ D : Type} (watching : σ → Id → Option (Watch D)) (d
     (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
     (early watching done step s ev).1 = (step s ev).1 := by
   unfold early
+  repeat' split
+  all_goals rfl
+
+/-- `dropsConfirmed` steps every state as the step it wraps does. -/
+theorem dropsConfirmed_state {σ D : Type} (watching : σ → Id → Option (Watch D)) (done : Value)
+    (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
+    (dropsConfirmed watching done step s ev).1 = (step s ev).1 := by
+  unfold dropsConfirmed
+  repeat' split
+  all_goals rfl
+
+/-- `keylessDropped` steps every state as the step it wraps does. -/
+theorem keylessDropped_state {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
+    (keylessDropped watching step s ev).1 = (step s ev).1 := by
+  unfold keylessDropped
   repeat' split
   all_goals rfl
 

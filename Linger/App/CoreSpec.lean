@@ -684,14 +684,31 @@ structure Far where
 @[expose]
 def Far.fresh (host : String) : Far := { host }
 
+/-- A control of a writable attach or table of this host's session that its daemon has yet to
+confirm: the id of its request, and whether it carries keys (`Wire.Msg.input`), which its daemon
+drops once the session's program left unread all the input it holds for it, where it drops no
+other message, a size included. -/
+structure Confirming where
+  /-- The id of the control's request. -/
+  asker : Id
+  /-- Whether the control carries keys. -/
+  keys : Bool
+
 /-- The controls of a writable attach or table of this host's session its daemon has yet to
-confirm, by their ids, oldest first: those whose frames went before the `info` in flight on its
-connection, and those whose frames went after it. -/
+confirm, oldest first: those whose frames went before the `info` in flight on its connection, and
+those whose frames went after it; and how many bytes of the connection's keys its daemon told it
+dropped (`Wire.Msg.dropped`), as of its last answer to an `info` and since. -/
 structure Near where
   /-- Those whose frames went before the `info` in flight; none when none is. -/
-  fenced : List Id := []
+  fenced : List Confirming := []
   /-- Those whose frames went after it. -/
-  waiting : List Id := []
+  waiting : List Confirming := []
+  /-- How many bytes of the connection's keys its daemon told it dropped as of its last answer to
+  an `info`. -/
+  answered : Nat := 0
+  /-- The most bytes of the connection's keys its daemon told it dropped, as of that answer or
+  since, while an `info` was in flight. -/
+  told : Nat := 0
 
 /-- Who answers an open attach's or table's controls: its daemon, on this host (`Near`), or its
 host's `serve`, over a bridge (`Far`). -/
@@ -1171,6 +1188,29 @@ answered the `info` after them, so it may or may not have reached the session. -
 def unconfirmed : ExactJSON.RPC.Error :=
   { code := -32803, message := "no answer from the session's daemon" }
 
+/-- **The failure of controls whose keys their daemon dropped**, -32803, LSP's RequestFailed: the
+controls with keys an `info`'s answer answers, before which their daemon told that it had dropped
+`told` bytes of the connection's keys in all, more than the `answered` it had told as of its last
+answer, or as many as it counts (`Peer.droppedCap`), the session's program having left unread all
+the input its daemon holds for it; its message says how many it dropped since, as at least that many
+once it told the most it counts, and, when it had told that already, that it cannot tell; it speaks
+of the keys of every control of keys the answer answers, this request's and those answered with it,
+since the count does not say whose keys it dropped. -/
+@[expose]
+def droppedKeys (answered told : Nat) : ExactJSON.RPC.Error :=
+  { code := -32803,
+    message :=
+      if Session.Peer.droppedCap ≤ answered then
+        "the session's daemon dropped " ++ toString Session.Peer.droppedCap ++
+          " bytes of keys, as many as it counts, and cannot tell whether it dropped any of this \
+            request's or of those answered with it"
+      else
+        "the session's daemon dropped " ++
+          (if told < Session.Peer.droppedCap then "" else "at least ") ++
+          toString (told - answered) ++
+          " bytes of the keys of this request and of those answered with it: its program left \
+            unread all the input its daemon holds for it" }
+
 /-- The most answers an attach or a table awaits: its daemon's of as many controls, or its host's
 to as many requests (`nearFull`, `farFull`). -/
 @[expose]
@@ -1381,7 +1421,8 @@ link awaits**: each is answered that its daemon did not confirm it (`unconfirmed
 gave no answer (`Far.lost`), oldest first. -/
 @[expose]
 def Link.settle : Link → List Effect
-  | .near pending => (pending.fenced ++ pending.waiting).map fun n => .reply n (.error unconfirmed)
+  | .near pending =>
+    (pending.fenced ++ pending.waiting).map fun control => .reply control.asker (.error unconfirmed)
   | .far bridge => Far.lost bridge
 
 /-- A link that awaits nothing more. -/
@@ -1390,21 +1431,61 @@ def Link.drained : Link → Link
   | .near _ => .near {}
   | .far bridge => .far { bridge with awaiting := [] }
 
+/-- The most bytes of a connection's keys its daemon told it dropped, from `told`, by the messages
+`ms` up to the first `done`: what an `info`'s answer tells first (`Wire.Msg.dropped`). -/
+@[expose]
+def Near.tells (told : Nat) : List Session.Wire.Msg → Nat
+  | [] => told
+  | .done :: _ => told
+  | .dropped bytes :: ms => Near.tells (max told bytes.toNat) ms
+  | _ :: ms => Near.tells told ms
+
+/-- **What an `info`'s answer answers each control it confirms**, `done` the result of `done`, of
+how many bytes of the connection's keys its daemon had told it dropped as of its last answer,
+`answered`, and as of this one, `told`, and of whether the control carries `keys`: `done` to one of
+no keys, as a size, which its daemon never drops, and to one of keys when it told no more and still
+counts them, below `Peer.droppedCap`, and else that it dropped keys (`droppedKeys`). A `done` with
+no drop told before it means that none was dropped only from a daemon of this linger's wire level,
+which tells every drop of a connection's keys before an `info`'s answer, and an attach or a table
+converses only with such a daemon, as an attach client does (`Wire.admits`). -/
+@[expose]
+def Near.answer (done : Value) (answered told : Nat) (keys : Bool) :
+    Except ExactJSON.RPC.Error Value :=
+  if keys = false ∨ (told ≤ answered ∧ told < Session.Peer.droppedCap) then .ok done
+  else .error (droppedKeys answered told)
+
 /-- **What a read of an attach's or a table's connection does to its link**, for `key`, of the
 messages `ms` it decoded, `done` the result of `done`: when an `info` is in flight to its daemon and
 a `done` comes before any message that ends the conversation, the daemon's answer to that `info`,
-which it sends only once it stepped every frame before it, the controls whose frames went before it
-are answered `done`, and those whose frames went after it, unless the conversation ends, are covered
-by a new `info`; any other read or link does nothing. -/
+which it sends only once it stepped every frame before it, having told first how many bytes of the
+connection's keys it dropped (`Near.tells`), the controls whose frames went before it are
+answered, `done` each of no keys and each of keys when it told no more dropped than at its last
+answer, and else that it dropped keys (`Near.answer`), and those whose frames went after it, unless
+the conversation ends, are covered by a new `info`; any other read of a link with an `info` in
+flight keeps the most dropped it told, and any other read or link does nothing. -/
 @[expose]
 def Link.heard (done : Value) (key : Id) (ms : List Session.Wire.Msg) : Link → Link × List Effect
   | .near pending =>
     if pending.fenced ≠ [] ∧ Session.Wire.Msg.done ∈ ms.takeWhile (!·.ends) then
       if pending.waiting ≠ [] ∧ ms.any Session.Wire.Msg.ends = false then
-        (.near { fenced := pending.waiting },
-          pending.fenced.map (fun n => .reply n (.ok done)) ++ [.relay key none [.info]])
-      else (.near { waiting := pending.waiting }, pending.fenced.map fun n => .reply n (.ok done))
-    else (.near pending, [])
+        (.near
+            { fenced := pending.waiting, answered := Near.tells pending.told ms,
+              told := Near.tells pending.told ms },
+          pending.fenced.map
+              (fun control =>
+                .reply control.asker
+                  (Near.answer done pending.answered (Near.tells pending.told ms) control.keys)) ++
+            [.relay key none [.info]])
+      else
+        (.near
+            { waiting := pending.waiting, answered := Near.tells pending.told ms,
+              told := Near.tells pending.told ms },
+          pending.fenced.map fun control =>
+            .reply control.asker
+              (Near.answer done pending.answered (Near.tells pending.told ms) control.keys))
+    else
+      if pending.fenced ≠ [] then (.near { pending with told := Near.tells pending.told ms }, [])
+      else (.near pending, [])
   | link => (link, [])
 
 /-- The tickets of the requests effects perform for the calls of a line, in order. -/
@@ -1953,28 +2034,39 @@ none is in flight, and else nothing, the next covering them (`Link.heard`). -/
 @[expose]
 def Near.fence (near : Near) : List Session.Wire.Msg := if near.fenced = [] then [.info] else []
 
-/-- The controls to confirm once the control `n` went on its connection: `n` the one the `info`
-after it confirms, when none was in flight, and else waiting for the next. -/
+/-- Whether a control's messages carry keys: an input frame among them (`Wire.Msg.input`). -/
 @[expose]
-def Near.took (near : Near) (n : Id) : Near :=
-  if near.fenced = [] then { near with fenced := [n] }
-  else { near with waiting := near.waiting ++ [n] }
+def Near.keyed (messages : List Session.Wire.Msg) : Bool :=
+  messages.any fun
+    | .input _ => true
+    | _ => false
+
+/-- The controls to confirm once the control of the request `n`, which carries `keys` or not, went
+on its connection: the one the `info` after it confirms, when none was in flight, and else waiting
+for the next. -/
+@[expose]
+def Near.took (near : Near) (n : Id) (keys : Bool) : Near :=
+  if near.fenced = [] then { near with fenced := [{ asker := n, keys }] }
+  else { near with waiting := near.waiting ++ [{ asker := n, keys }] }
 
 /-- **What a control of a writable attach or table of this host's session does once it carries a
 message**, of the connection whose states read as `watching`, for the request `n` of the attach or
 the table `key`, the watch `w`, the controls `near` its daemon has yet to confirm, the control's
 messages and the step that took it, `after`: one of a message, while fewer than `awaitCap` controls
 await, goes on its connection, followed by an `info` when none is in flight (`Near.fence`), and
-awaits its daemon's answer (`Near.took`, `Link.heard`), so that `done` means its daemon stepped it,
-keys past what its program's terminal holds stepped by dropping them (`queue_exact`); at the cap it
-is refused (`nearFull`), handing its connection nothing. -/
+awaits its daemon's answer, as one of keys exactly when an input frame is among its messages
+(`Near.took`, `Near.keyed`, `Link.heard`): one of no keys, a size, is answered `done` once its
+daemon stepped it, and one of keys once its daemon stepped it and told no key dropped since its last
+answer, and else that it dropped keys past what its program's terminal holds (`queue_exact`), its
+own or those of the other controls of keys the answer answers (`Near.answer`); at the cap it is
+refused (`nearFull`), handing its connection nothing. -/
 @[expose]
 def Fenced.Sent {σ D : Type} (watching : σ → Id → Option (Watch D)) (key n : Id) (w : Watch D)
     (near : Near) (messages : List Session.Wire.Msg) (after : σ × List Effect) : Prop :=
   (messages ≠ [] →
       (near.fenced ++ near.waiting).length < awaitCap →
       after.2 = [.relay key (some n) (messages ++ near.fence)] ∧
-        watching after.1 key = some (w.withLink (.near (near.took n)))) ∧
+        watching after.1 key = some (w.withLink (.near (near.took n (Near.keyed messages))))) ∧
     (messages ≠ [] →
       awaitCap ≤ (near.fenced ++ near.waiting).length →
       after.2 = [.respond (ExactJSON.RPC.response n (.error nearFull))])
@@ -2032,10 +2124,11 @@ names and every request `n` alone on its line: `session/input` of base64 that de
 and `session/resize` of a size from 1 to 1000 each way, of an attach or a table that converses
 writable (`Watch.converses`) with this host's session, are handed to the connection it converses
 over, the keys exactly, in input frames, and the size, and answered `done` once its daemon confirmed
-them (`Fenced`, of a size, always a message, `Fenced.Sent`); of one with a bridge to a host, they
-are forwarded, the keys exactly, in input frames, or the size, and answered once the host answered
-every request they became (`Forwards`, of a size `Forwards.Sent`), with their host's answers
-(`Far.hear`): `done` only when it answered `done` to every one, and else the first error it
+them, the size whatever it told of keys and the keys when it told none dropped, and else that it
+dropped keys (`Fenced`, of a size, always a message, `Fenced.Sent`); of one with a bridge to a host,
+they are forwarded, the keys exactly, in input frames, or the size, and answered once the host
+answered every request they became (`Forwards`, of a size `Forwards.Sent`), with their host's
+answers (`Far.hear`): `done` only when it answered `done` to every one, and else the first error it
 answered; a read-only one refuses them (`readOnlyRefused`), and one that does not converse, not
 answered yet or none, refuses them as naming no subscription (`noSuchSubscription`), each handing
 its connection nothing; a size past 1 to 1000 is refused as no size `serve` takes (`sizeRange`);

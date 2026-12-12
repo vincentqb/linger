@@ -1485,7 +1485,7 @@ theorem fence_fences (s : State) (n key : Id) (w : Watch Session.Wire.Decoder) (
   refine ⟨fun empty => ?_, fun nonempty room => ?_, fun nonempty full => ?_⟩
   · rw [answered s [] (.ok (.done, {})) (by simp [fence, empty])]
     rfl
-  · rw [streamed (s.setWatch key (w.withLink (.near (near.took n))))
+  · rw [streamed (s.setWatch key (w.withLink (.near (near.took n (Near.keyed messages)))))
         [.relay key (some n) (messages ++ near.fence)]
         (by simp only [fence, nonempty, room, ↓reduceIte])]
     refine ⟨rfl, ?_⟩
