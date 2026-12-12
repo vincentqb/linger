@@ -285,6 +285,7 @@ theorem feedback_step_no_exit (st : State) (ev : Event) (h : eventDepth ev < 2) 
     intro hexit
     rcases Session.closed_effects st id .exit hexit with h | h <;> cases h
   | checkpointFailed => simp [Session.checkpointFailed_effects]
+  | dropped id bytes => simp [Session.dropped_effects]
   | _ => simp [eventDepth] at h
 
 /-- Transport and persistence failure feedback cannot request daemon exit,

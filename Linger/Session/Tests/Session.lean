@@ -53,7 +53,7 @@ example :
         run
           [.connected 1, .bytes 1 (encode (.attach .writable 80 24)),
             .bytes 1 (encode (.input [104, 105]))]
-     effs.contains (.writePty [104, 105])) =
+     effs.contains (.typePty 1 [104, 105])) =
       true := by
   native_decide
 
@@ -232,10 +232,31 @@ example :
       true := by
   native_decide
 
+/-- An `info` answer tells first how many bytes of the connection's input the daemon dropped, when
+it dropped any: every byte of the drops of that connection's input, and of no other's, and nothing
+to a connection none of whose input it dropped. -/
+example :
+    (let s :=
+        (run
+            [.connected 1, .connected 2, .event (.dropped 1 3), .event (.dropped 1 4),
+              .event (.dropped 9 5)]).1
+     let told := fun (effs : List (Effect Plan)) =>
+        effs.filter fun e =>
+          match e with
+          | .send _ (.dropped _) => true
+          | _ => false
+      let one := (run [.msg 1 .info] s).2
+      let two := (run [.msg 2 .info] s).2
+      one.head? == some (.send 1 (.dropped 7)) && told one == [.send 1 (.dropped 7)] &&
+        told two == [] &&
+        two.getLast? == some (.send 2 .done)) =
+      true := by
+  native_decide
+
 /-- Exactly the byte cap completes; one byte beyond it is refused. -/
 example :
-    (let atCap := infoMsgs 1 (List.replicate infoReplyCap 0x78)
-     let over := infoMsgs 1 (List.replicate (infoReplyCap + 1) 0x78)
+    (let atCap := infoMsgs 1 (List.replicate infoReplyCap 0x78) 0
+     let over := infoMsgs 1 (List.replicate (infoReplyCap + 1) 0x78) 0
      atCap.getLast? == some (.send 1 .done) &&
        (match over with
        | [.send 1 (.err _)] => true
@@ -364,7 +385,7 @@ example :
 example :
     (let s := (run [.connected 1, .bytes 1 (encode (.attach .writable 20 5)), .connected 2]).1
      let r := run [.bytes 2 (encode .detachAll ++ encode (.input [0x78]))] s
-     r.2 == [.close 1, .send 2 .done, .writePty [0x78]]) = true := by
+     r.2 == [.close 1, .send 2 .done, .typePty 2 [0x78]]) = true := by
   native_decide
 
 /-- A kill stops the decoded packet too: it closes its sender, so later input must not follow
@@ -387,7 +408,7 @@ example :
           encode (.input [0x62])
       let r := run [.bytes 1 packet] s
       packet.length ≤ 65536 &&
-        r.2 == List.replicate n (.writePty [0x61]) ++ [.stopProgram, .close 1]) =
+        r.2 == List.replicate n (.typePty 1 [0x61]) ++ [.stopProgram, .close 1]) =
       true := by
   native_decide
 
@@ -636,7 +657,7 @@ example :
      (!effs.any
             (fun e =>
               match e with
-              | .writePty _ => true
+              | .writePty _ | .typePty .. => true
               | _ => false)) &&
         effs.any
           (fun e =>
@@ -695,7 +716,7 @@ example :
         run
           [.connected 1, .bytes 1 (encode (.attach .writable 0 0)),
             .bytes 1 (encode (.input [120]))]
-     effs.contains (.writePty [120]) && ptyResizes effs == []) =
+     effs.contains (.typePty 1 [120]) && ptyResizes effs == []) =
       true := by
   native_decide
 
@@ -707,7 +728,7 @@ example :
           [.connected 1, .bytes 1 (encode (.attach .writable 0 0)),
             .bytes 1 (encode (.resize 100 30)), .bytes 1 (encode (.resize 0 0)),
             .bytes 1 (encode (.resize 0 24)), .bytes 1 (encode (.input [121]))]
-     ptyResizes effs == [(100, 30)] && s.vt.cols == 100 && effs.contains (.writePty [121])) =
+     ptyResizes effs == [(100, 30)] && s.vt.cols == 100 && effs.contains (.typePty 1 [121])) =
       true := by
   native_decide
 

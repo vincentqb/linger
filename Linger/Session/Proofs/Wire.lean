@@ -467,18 +467,27 @@ theorem fits_wf (m : Msg) (h : m.Fits) : m.WF := by
   | unknown t p =>
     obtain ⟨short, unassigned⟩ := h
     refine ⟨short, ?_⟩
-    rcases unassigned with rfl | ⟨low, high⟩ | above
+    rcases unassigned with rfl | ⟨low, high⟩ | retired | above
     · exact (by decide : knownTag 3 = false)
     · have inside : ¬(t < 11 ∨ 13 < t) := by
         simp only [UInt8.lt_iff_toNat_lt, UInt8.reduceToNat, not_or, Nat.not_lt]
         omega
-      simp only [knownTag, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+      simp only [knownTag, Bool.and_eq_false_iff]
       right
       simpa using inside
+    · have twentyOne : t.toNat = (21 : UInt8).toNat := by
+        rw [retired]
+        rfl
+      obtain rfl : t = 21 := UInt8.toNat_inj.mp twentyOne
+      exact (by decide : knownTag 21 = false)
     · have high : ¬t ≤ 20 := by
         simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat]
         omega
-      simp [knownTag, high]
+      have other : t ≠ 22 := by
+        intro same
+        subst same
+        simp at above
+      simp [knownTag, high, other]
   | input
   | output
   | infoReply
@@ -486,7 +495,8 @@ theorem fits_wf (m : Msg) (h : m.Fits) : m.WF := by
   | upgrade => exact ⟨h, trivial⟩
   | resize
   | attach
-  | exited => exact ⟨by simp [Msg.payload, writeU32, maxPayload], trivial⟩
+  | exited
+  | dropped => exact ⟨by simp [Msg.payload, writeU32, maxPayload], trivial⟩
   | ended o => exact ⟨by cases o <;> simp [Msg.payload, outcomeBytes, maxPayload], trivial⟩
   | _ => exact ⟨by simp [Msg.payload, maxPayload], trivial⟩
 

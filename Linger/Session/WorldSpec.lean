@@ -142,8 +142,8 @@ end Linger.Session
 namespace Linger.Session.Driver
 
 /-- The effect executor answers every effect: `execute st world eff` gives the world it leaves and
-the effect's reply, which may say that the effect failed, its client gone, its checkpoint unsaved
-or its stopped program's ending unknown. This is a premise about executing effects, not an
+the effect's reply, which may say that the effect failed, its client gone, its checkpoint unsaved,
+its input dropped or its stopped program's ending unknown. This is a premise about executing effects, not an
 assumption that the event driver succeeds. An effect that raises instead of answering, as a
 write a client's transport refuses could, falsifies it. -/
 @[expose, reducible]

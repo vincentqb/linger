@@ -146,6 +146,12 @@ theorem program_hears_exactly_rejects_told :
     ¬HearsExactly.of (Session.Machine.tellsAlways Session.impl) Vt.Vt.getModes Mediation.feed :=
   Session.program_hears_exactly_rejects_told_holds Handoff.load
 
+theorem drops_counted : CountsDrops.of Session.impl := Session.drops_counted_holds Handoff.load
+
+theorem drops_counted_rejects_blind :
+    ¬CountsDrops.of (Session.Machine.dropBlind Session.impl) :=
+  Session.drops_counted_rejects_blind_holds Handoff.load
+
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
     Buf.QueueExact Session.queue reads := Buf.queue_exact_holds reads delivers
 

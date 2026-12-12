@@ -59,11 +59,11 @@ theorem rt_decoder : RT wDecoder rDecoder := by
   simp only [wDecoder, rDecoder, List.append_assoc, rt_bytes, rt_bool, Option.bind_eq_bind,
     Option.bind_some]
 
-theorem rt_client : RT wClient rClient := by
+theorem rt_client : RT wClient (rClient version) := by
   intro c rest
   simp only [wClient, rClient, List.append_assoc, rt_nat, rt_u32, rt_bool, rt_mode, rt_decoder,
-    Option.bind_eq_bind, Option.bind_some, List.isEmpty_nil, Bool.not_false, Bool.and_self,
-    ↓reduceIte]
+    version, Nat.reduceLT, Option.bind_eq_bind, Option.bind_some, List.isEmpty_nil, Bool.not_false,
+    Bool.and_self, ↓reduceIte]
 
 theorem rt_scan : RT wScan rScan := by
   intro s rest
@@ -115,11 +115,11 @@ field. -/
 theorem rState_wState (s : State) (live : Vt.LiveReachableVt s.vt) (quiet : s.vt.quiesce = s.vt)
     (rest : List UInt8) : rState version (wState s ++ rest) = some (s, rest) := by
   unfold rState wState
-  simp only [List.append_assoc, rTerminal_wTerminal s.vt live quiet, rt_scan, rt_list rt_client,
-    rt_fields, rt_opt rt_ending, rt_bool, rt_nat, rt_opt rt_bytes, rt_opt rt_cmdline,
-    rt_opt rt_finished, rt_opt rt_nat, rt_opt rt_progress,
-    rt_opt (show RT wObservation (rObservation 4) from rt_observation), version, Nat.reduceLT,
-    ↓reduceIte, Option.bind_eq_bind, Option.bind_some]
+  simp only [List.append_assoc, rTerminal_wTerminal s.vt live quiet, rt_scan,
+    rt_list (show RT wClient (rClient 5) from rt_client), rt_fields, rt_opt rt_ending, rt_bool,
+    rt_nat, rt_opt rt_bytes, rt_opt rt_cmdline, rt_opt rt_finished, rt_opt rt_nat,
+    rt_opt rt_progress, rt_opt (show RT wObservation (rObservation 5) from rt_observation), version,
+    Nat.reduceLT, ↓reduceIte, Option.bind_eq_bind, Option.bind_some]
 
 theorem rt_conn : RT wConn rConn := by
   intro c rest

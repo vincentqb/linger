@@ -400,7 +400,16 @@ exactly its input, its focus reports and its answers is shown to reject it. -/
 @[expose]
 def forwardsRaw {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
     Event → S × List (Effect Plan)
-  | .msg id (.input bytes) => ((step s (.msg id (.input bytes))).1, [.writePty bytes])
+  | .msg id (.input bytes) => ((step s (.msg id (.input bytes))).1, [.typePty id bytes])
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which takes no note of a frame of input the daemon dropped, as a
+daemon that never counted what it dropped would. The headline that a connection's `info` tells how
+much of its input the daemon dropped is shown to reject it. -/
+@[expose]
+def dropBlind {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .dropped .. => (s, [])
   | ev => step s ev
 
 /-- A wrong transition: `step`, which drops what it writes the program at each chunk of output,
@@ -471,12 +480,12 @@ end Linger.Session
 
 namespace Linger.Session.Driver
 
-/-- What a reply says to a driver that never hears that a connection went away or that a save
-failed: every transport effect delivered and every checkpoint saved; a stop's reply, how the
-program ended, as it came. -/
+/-- What a reply says to a driver that never hears that a connection went away, that a save
+failed or that input was dropped: every transport effect delivered, every checkpoint saved and
+every input kept; a stop's reply, how the program ended, as it came. -/
 @[expose]
 def unheard {Plan : Type} : (eff : Effect Plan) → Reply eff → Reply eff
-  | .send .., _ | .replay .., _ | .close .., _ | .checkpoint, _ => false
+  | .send .., _ | .replay .., _ | .close .., _ | .checkpoint, _ | .typePty .., _ => false
   | .stopProgram, outcome => outcome
   | .writePty .., same | .resizePty .., same | .dropCheckpoint, same | .finalScreen, same |
     .record _, same | .exit, same | .upgrade .., same => same
@@ -1059,6 +1068,13 @@ and its answers rejects it. -/
 @[expose]
 def unanswering {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.unanswering M.step }
+
+/-- A wrong machine: `M`, which takes no note of a frame of input the daemon dropped
+(`Session.dropBlind`). The headline that a connection's `info` tells how much of its input the
+daemon dropped is shown to reject it. -/
+@[expose]
+def dropBlind {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.dropBlind M.step }
 
 /-- A wrong machine: `M`, which also reads a program's notifications from its output
 (`Session.outputNotifies`). The headline that a session's fields come from their owners rejects

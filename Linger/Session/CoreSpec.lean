@@ -358,10 +358,13 @@ mode the client asks for (`Msg.attach`, tag 18) and reads the attach of levels 1
 which carried only a size, as a message it does not know, so across a mismatch either side
 refuses the other's attach; level 4 also says when a signal stopped the daemon, which saved the
 session (`Msg.saved`, tag 19), where an older client would hear only that its connection was
-lost. A daemon that reports no level predates the field and drops an unknown message
-silently. An attach refuses a daemon of any earlier level, as one that reports none. -/
+lost; level 5 also says, first in an `info` answer, how many bytes of the connection's input the
+daemon dropped, when it dropped any (`Msg.dropped`, tag 22), which an older client that sent input
+reads as a message it does not know, and a connection that never typed never hears. A
+daemon that reports no level predates the field and drops an unknown message silently. An attach
+refuses a daemon of any earlier level, as one that reports none. -/
 @[expose]
-def protocol : Nat := 4
+def protocol : Nat := 5
 
 /-- Largest payload a frame may carry. Reads from the OS are ≤ 64 KiB, so honest senders stay
 far below; a frame claiming more is either corruption or an attack, and the decoder turns it
@@ -414,6 +417,11 @@ inductive Msg where
   /-- client → daemon: replace your image with the program at this path, which carries the
   session over without ending it (`linger upgrade`). -/
   | upgrade (exe : List UInt8)
+  /-- daemon → client: how many bytes of this connection's input the daemon dropped since the
+  connection came, as many as `Peer.droppedCap` at most, the session's program having left them
+  no room (`Buf.Queue.offer`); first in an `info` answer, when it dropped any
+  (`Effect.dropsTold`). -/
+  | dropped (bytes : UInt32)
   /-- any tag this version does not know: skipped, never fatal. -/
   | unknown (tag : UInt8) (payload : List UInt8)
   deriving Repr, DecidableEq, Inhabited
@@ -421,14 +429,15 @@ inductive Msg where
 /-- A message the encoder may send: its bytes fit one frame's payload, and an `unknown` message
 carries a tag this version leaves unassigned, 3, the attach of levels 1 and 2, 11 to 13, the
 label requests of versions before the session record had fields of its own, 21, the description
-request of versions before a session's name said what it is, or one above, so that it cannot read
-back as a known one. -/
+request of versions before a session's name said what it is, or one above 22, so that it cannot
+read back as a known one. -/
 @[expose]
 def Msg.Fits : Msg → Prop
   | .input bytes | .output bytes | .infoReply bytes | .err bytes | .upgrade bytes =>
     bytes.length ≤ maxPayload
   | .unknown tag payload =>
-    payload.length ≤ maxPayload ∧ (tag = 3 ∨ (11 ≤ tag.toNat ∧ tag.toNat ≤ 13) ∨ 21 ≤ tag.toNat)
+    payload.length ≤ maxPayload ∧
+      (tag = 3 ∨ (11 ≤ tag.toNat ∧ tag.toNat ≤ 13) ∨ tag.toNat = 21 ∨ 23 ≤ tag.toNat)
   | _ => True
 
 /-- A request that looks at the session: an attach, which shows its screen, or a capture of
@@ -547,10 +556,15 @@ def Ending.told : Ending → List Msg
   | .saved signal => [.saved signal]
   | .dismissed => []
 
+/-- The most bytes of a connection's input a session counts as dropped: as many as a `UInt32`
+holds, so that its `info` answer tells the count exactly (`Wire.Msg.dropped`). -/
+@[expose]
+def Peer.droppedCap : Nat := 4294967295
+
 /-- A connection as the protocol shows it: its identifier, its terminal's size from its latest
 attach or resize message, whether it attached, and so receives the session's output, the mode it
-attached with, its place in the attach order, and whether it waits for the session's end, as
-`linger wait` does. -/
+attached with, its place in the attach order, whether it waits for the session's end, as
+`linger wait` does, and how many bytes of its input the daemon dropped. -/
 structure Peer where
   /-- The connection's identifier, as in `Event.connected`. -/
   id : Nat
@@ -568,6 +582,9 @@ structure Peer where
   seq : Nat := 0
   /-- `linger wait` parked it until the session's end. -/
   waiting : Bool := false
+  /-- How many bytes of the connection's input the daemon dropped since it came, the session's
+  program having left them no room, as many as `Peer.droppedCap` at most. -/
+  dropped : Nat := 0
   deriving Repr, DecidableEq, Inhabited
 
 /-- What the operating system reports of the foreground of a session's terminal: the leader of
@@ -635,6 +652,9 @@ inductive Event where
   /-- The program sent the session this notification, one datagram to the socket its
   `NOTIFY_SOCKET` names, as `sd_notify` sends one, of at most `Notify.cap` bytes. -/
   | notified (datagram : List UInt8)
+  /-- The daemon dropped a frame of this many bytes of the connection `id`'s input, the session's
+  program having left it no room: the runtime's answer to `Effect.typePty`. -/
+  | dropped (id : Nat) (bytes : Nat)
   deriving Repr
 
 /-- The most bytes of one notification a daemon reads: a read takes one datagram, and the kernel
@@ -788,6 +808,10 @@ inductive Effect (Plan : Type) where
   | close (id : Nat)
   /-- Write bytes to the child through the pty. -/
   | writePty (bytes : List UInt8)
+  /-- Write the bytes of the connection `id`'s input to the child through the pty, as `writePty`
+  writes the session's own. The runtime answers whether it dropped them, the program having left
+  them no room. -/
+  | typePty (id : Nat) (bytes : List UInt8)
   /-- Set the pty's window size. -/
   | resizePty (cols rows : UInt32)
   /-- End the session's processes: each signal of the session's ending in turn, SIGHUP first, to
@@ -825,6 +849,7 @@ typed reads the same whatever they typed. -/
 @[expose]
 def Effect.blind {Plan : Type} : Effect Plan → Effect Plan
   | .writePty _ => .writePty []
+  | .typePty id _ => .typePty id []
   | e => e
 
 /-- Two traces of events that differ at most in the input clients type: event by event, the same
@@ -1424,7 +1449,7 @@ def StopsExactly {V S W T Plan : Type}
 /-- The bytes an effect writes the program's terminal, if it writes it. -/
 @[expose]
 def Effect.pty? {Plan : Type} : Effect Plan → Option (List UInt8)
-  | .writePty bytes => some bytes
+  | .writePty bytes | .typePty _ bytes => some bytes
   | _ => none
 
 /-- Whether the writes to the program's terminal among effects lead them: none follows an effect
@@ -1546,6 +1571,43 @@ def HearsExactly {V S W Plan : Type}
             Effect.ptyLeads (step s (.ptyOut chunk)).2 &&
               (step s (.msg id (.input chunk))).2.all (·.pty?.isSome)) =
         true
+
+/-- The bytes of the connection `id`'s input an event says the daemon dropped: a drop's frame, of
+that connection, and none at any other event. -/
+@[expose]
+def Event.droppedOf (id : Nat) : Event → Nat
+  | .dropped i bytes => if i = id then bytes else 0
+  | _ => 0
+
+/-- What an `info` answer to the connection `id` tells first of the bytes of its input the daemon
+dropped, `bytes`: nothing when it dropped none, and else a `dropped` message that counts them, as
+many as `Peer.droppedCap` at most, so that the count it tells is never 0. -/
+@[expose]
+def Effect.dropsTold {Plan : Type} (id bytes : Nat) : List (Effect Plan) :=
+  if bytes = 0 then [] else [.send id (.dropped (UInt32.ofNat (min bytes Peer.droppedCap)))]
+
+/-- **A connection's `info` tells how much of its input the daemon dropped** (`drops_counted`), of
+a machine, how it boots, how it loads a handoff and its transition, whose records of connections
+`client?` finds: from every origin, once a trace admits the connection `id`, of which no record was
+held before, and goes on with events none of which admits another connection under it, while the
+session holds its record, the answer to an `info` it asks for tells first, as `Effect.dropsTold`
+does, the bytes of every frame of its input the trace says the daemon dropped since its admission,
+as many as `Peer.droppedCap` at most, and tells no other count. A daemon feeds the drop of a frame
+back before it steps the connection's next message (`Driver.settle`), so the `info` after a
+connection's frames counts every byte of them it dropped. -/
+@[expose, reducible]
+def CountsDrops {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
+    (client? : S → Nat → Option Peer) : Prop :=
+  ∀ (o : Origin V) (pre post : List Event) (id : Nat) (s : S),
+    (reach boot load step o pre).bind (client? · id) = none →
+      Event.connected id ∉ post →
+      reach boot load step o (pre ++ Event.connected id :: post) = some s →
+      (client? s id).isSome = true →
+      ∃ rest : List (Effect Plan),
+        (step s (.msg id .info)).2 =
+            Effect.dropsTold id (min (post.map (Event.droppedOf id)).sum Peer.droppedCap) ++ rest ∧
+          ∀ bytes, Effect.send id (.dropped bytes) ∉ rest
 
 /-! ## What clients see of the screen -/
 
@@ -1897,18 +1959,19 @@ end Linger.Session.Start
 namespace Linger.Session.Driver
 
 /-- A transport operation reports whether its target disconnected; a checkpoint
-reports whether saving failed; stopping the program reports how it ended. Other effects cannot
-enqueue feedback. -/
+reports whether saving failed; a write of a connection's input whether it was dropped; stopping
+the program reports how it ended. Other effects cannot enqueue feedback. -/
 abbrev Reply {Plan : Type} : Effect Plan → Type
-  | .send .. | .replay .. | .close .. | .checkpoint => Bool
+  | .send .. | .replay .. | .close .. | .checkpoint | .typePty .. => Bool
   | .stopProgram => Outcome
   | _ => Unit
 
 /-- The reply of an effect that succeeded, when a stopped program ended as `ending` says: its
-target stayed connected, its checkpoint was saved, or its program ended that way. -/
+target stayed connected, its checkpoint was saved, its input was kept, or its program ended that
+way. -/
 @[expose]
 def success {Plan : Type} (ending : Outcome) : (eff : Effect Plan) → Reply eff
-  | .send .. | .replay .. | .close .. | .checkpoint => false
+  | .send .. | .replay .. | .close .. | .checkpoint | .typePty .. => false
   | .stopProgram => ending
   | .writePty .. | .resizePty .. | .dropCheckpoint | .finalScreen | .record _ | .exit |
     .upgrade .. => ()
@@ -1960,23 +2023,25 @@ structure Result (S World : Type) where
   exiting : Bool := false
 
 /-- The events an effect's reply feeds back to the session: a transport effect whose connection
-went away feeds back its close, a save that failed the failure, and the stop how the program
-ended. -/
+went away feeds back its close, a save that failed the failure, a write of a connection's input
+that was dropped the drop, and the stop how the program ended. -/
 @[expose]
 def feedback {Plan : Type} : (eff : Effect Plan) → Reply eff → List Event
   | .send id _, gone => if gone then [.closed id] else []
   | .replay id _, gone => if gone then [.closed id] else []
   | .close id, gone => if gone then [.closed id] else []
   | .checkpoint, failed => if failed then [.checkpointFailed] else []
+  | .typePty id bytes, dropped => if dropped then [.dropped id bytes.length] else []
   | .stopProgram, outcome => [.stopped outcome]
   | .writePty _, _ | .resizePty .., _ | .dropCheckpoint, _ | .finalScreen, _ | .record _, _ | .exit,
     _ | .upgrade .., _ => []
 
 /-- How deep an event is in the chain of feedback: an event from outside, which may stop the
-program; the program's end once the daemon stopped it; a connection's close; a failed save. -/
+program; the program's end once the daemon stopped it; a connection's close; a failed save or a
+dropped input. -/
 @[expose]
 def eventDepth : Event → Nat
-  | .checkpointFailed => 0
+  | .checkpointFailed | .dropped .. => 0
   | .closed _ => 1
   | .stopped _ => 2
   | _ => 3
@@ -1986,7 +2051,7 @@ def eventDepth : Event → Nat
 def effectDepth {Plan : Type} : Effect Plan → Nat
   | .stopProgram => 3
   | .send .. | .replay .. | .close .. => 2
-  | .checkpoint => 1
+  | .checkpoint | .typePty .. => 1
   | _ => 0
 
 /-- How the driver performs one event's effects: it asks `execute` for each in turn, with the
@@ -2165,13 +2230,13 @@ def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x48]
 
 /-- The format of the handoffs this version writes. -/
 @[expose]
-def version : Nat := 4
+def version : Nat := 5
 
 /-- The formats of the handoffs this version reads, the one it writes among them: a newer
 version reads every older format it lists here, and a daemon hands its session only to a
 binary that lists the format it writes. -/
 @[expose]
-def formats : List Nat := [1, 2, 3, 4]
+def formats : List Nat := [1, 2, 3, 4, 5]
 
 /-- The first bytes of a handoff of format `v`. -/
 @[expose]
@@ -2994,6 +3059,12 @@ scanner. -/
 def HearsExactly.of {V Plan : Type} (M : Machine V Plan) (modes : V → Terminal.Vt.Modes)
     (mediate : V → Terminal.Mediation.Scan → List UInt8 → Terminal.Mediation.Result V) : Prop :=
   HearsExactly M.boot M.load M.step M.client? M.peers M.screen M.scan modes mediate
+
+/-- **A connection's `info` tells how much of its input the daemon dropped** (`CountsDrops`), of a
+session machine `M`: its records of connections. -/
+@[expose, reducible]
+def CountsDrops.of {V Plan : Type} (M : Machine V Plan) : Prop :=
+  CountsDrops M.boot M.load M.step M.client?
 
 /-- **Clients see the screen** (`ClientsSeeScreen`), of a session machine `M`: its connections, its
 screen, the terminal its snapshot holds, and its scanner. -/

@@ -465,9 +465,10 @@ def hungUp (listen : UInt32) (path : String) : IO Shell.Daemon.Conn := do
 /-- The daemon's effect executor answers every effect, the world it acts on failing: each kind of
 effect, run through `Daemon.runEffect` against clients that hung up, a terminal descriptor that is
 no terminal, checkpoint hooks that raise and a program in a terminal session of its own, returns its
-reply and the events the driver feeds back for it: a client gone, nothing, or how the stopped
-program ended. It covers each kind of effect once, in one failing world; the claim is of every
-state, world and effect. -/
+reply and the events the driver feeds back for it: a client gone, nothing, the drop of a frame of
+input the program left no room for, or how the stopped program ended. It covers each kind of effect
+once, in one failing world, and a connection's input both with room for it in the queue of the
+program's input and with none; the claim is of every state, world and effect. -/
 @[tests Driver.Responds]
 public def checkDriverResponds : IO Unit := do
   IO.FS.withTempDir fun dir => do
@@ -503,6 +504,18 @@ public def checkDriverResponds : IO Unit := do
         let rt ← expect (.close closed.fd.toNat) rt (gone closed)
         let rt ← expect (.send 0xFFFFFF (.output [66])) rt (·.isEmpty)
         let rt ← expect (.writePty [1, 2, 3]) rt (·.isEmpty)
+        let rt ← expect (.typePty 7 [1, 2, 3]) rt (·.isEmpty)
+        -- the queue of the program's input holds the six bytes above, which nothing here writes
+        -- out: it keeps as many frames of the largest size as fit beside them, as of a paste, and
+        -- drops the next whole, which is fed back as the drop of its bytes
+        let frame := List.replicate Wire.maxPayload (0 : UInt8)
+        let mut kept := rt
+        for _ in List.range ((Shell.Daemon.ptyInCap - 6) / Wire.maxPayload) do
+          kept ← expect (.typePty 7 frame) kept (·.isEmpty)
+        let rt ←
+          expect (.typePty 7 frame) kept fun
+              | [.dropped 7 bytes] => bytes == Wire.maxPayload
+              | _ => false
         let rt ← expect (.resizePty 100 30) rt (·.isEmpty)
         let rt ← expect .checkpoint rt (·.isEmpty)
         let rt ← expect .dropCheckpoint rt (·.isEmpty)

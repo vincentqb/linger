@@ -56,7 +56,7 @@ theorem onMsg_no_record (s : State) (c : Peer) (m : Msg) (r : Record) :
     Effect.record r ∉ (onMsg s c m).2 := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs outputMsgs
+    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp
@@ -125,6 +125,7 @@ public theorem step_record_iff (s : State) (ev : Event) (r : Record) :
   | checkpointFailed => simp [checkpointFailed_effects, Event.ends]
   | observed o => simp [step, Event.ends]
   | notified d => simp [step, Event.ends]
+  | dropped i n => simp [step, Event.ends]
 
 /-- Messages to clients and closes save no final screen. -/
 theorem front_no_final {front : List (Effect Plan)}
@@ -145,7 +146,7 @@ theorem conclude_no_final (s : State) (ending : Ending) (keep : Bool) :
 theorem onMsg_no_final (s : State) (c : Peer) (m : Msg) : Effect.finalScreen ∉ (onMsg s c m).2 := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs outputMsgs
+    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp
@@ -221,6 +222,7 @@ theorem step_final_screen (s : State) (ev : Event) :
   | checkpointFailed => simp [checkpointFailed_effects]
   | observed o => simp [step]
   | notified d => simp [step]
+  | dropped i n => simp [step]
 
 /-- Along a trace, the end records are those its endings leave, one for each event that ends the
 session, whatever the state before it. -/
@@ -327,7 +329,7 @@ theorem setClient_ended (s : State) (c : Peer) : (s.setClient c).ended = s.ended
 theorem onMsg_ended (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.ended = s.ended := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs outputMsgs
+    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals rfl
@@ -340,7 +342,8 @@ theorem onMsg_untold (s : State) (c : Peer) (m : Msg) (unended : s.ended = none)
   all_goals
     cases m
     all_goals
-      unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs outputMsgs
+      unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
+        outputMsgs
       dsimp only
       repeat' split
     all_goals simp_all [setClient_ended]
@@ -379,6 +382,7 @@ theorem step_unended (s : State) (ev : Event) (unended : s.ended = none)
   | checkpointFailed => exact unended
   | observed o => exact unended
   | notified d => exact unended
+  | dropped i n => exact unended
 
 /-- Before the session ends, an event that does not end it tells nobody how it ended. -/
 theorem step_untold (s : State) (ev : Event) (unended : s.ended = none)
@@ -433,6 +437,7 @@ theorem step_untold (s : State) (ev : Event) (unended : s.ended = none)
   | checkpointFailed => simp [checkpointFailed_effects]
   | observed o => simp [step]
   | notified d => simp [step]
+  | dropped i n => simp [step]
 
 /-- An ending tells each client attached or waiting how the session ended, and nobody else
 anything of it. -/
@@ -497,6 +502,7 @@ theorem step_told_iff (s : State) (unended : s.ended = none) (ev : Event) (id : 
     simpa [Event.ends] using step_untold s .checkpointFailed unended rfl id m tells
   | observed o => simpa [Event.ends] using step_untold s (.observed o) unended rfl id m tells
   | notified d => simpa [Event.ends] using step_untold s (.notified d) unended rfl id m tells
+  | dropped i n => simpa [Event.ends] using step_untold s (.dropped i n) unended rfl id m tells
 
 /-- Events that end nothing leave a session that has not ended unended. -/
 theorem trace_unended_from (s : State) (unended : s.ended = none) (evs : List Event)
@@ -540,6 +546,7 @@ theorem step_ended_eq (s : State) (ev : Event) (quiet : (ev.ends true).isNone) :
   | checkpointFailed => rfl
   | observed o => rfl
   | notified d => rfl
+  | dropped i n => rfl
 
 /-- An event that ends the session leaves it ended. -/
 theorem step_ends_ended (s : State) (ev : Event) (ends : (ev.ends true).isSome) :
@@ -776,6 +783,16 @@ theorem step_heard (s : State) (ev : Event) (id : Nat)
   | checkpointFailed => exact fun _ => heard
   | observed o => exact fun _ => heard
   | notified d => exact fun _ => heard
+  | dropped i n =>
+    intro _
+    show ((s.countDrop i n).client? id).any (fun c => c.attached || c.waiting) = true
+    rw [client?_countDrop]
+    cases hc : s.client? id with
+    | none => simp [hc] at heard
+    | some c =>
+      simp only [hc, Option.any_some] at heard
+      simp only [Option.map_some, Option.any_some]
+      split <;> exact heard
 
 /-- …and so do events none of which hangs it up or asks to close it. -/
 theorem trace_heard (s : State) (post : List Event) (id : Nat)
@@ -1036,7 +1053,7 @@ theorem onMsg_stops (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).2.any Effect.stops = true → m = .kill ∧ (c.mode == .readOnly) = false := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs outputMsgs
+    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp_all [Effect.stops]
@@ -1046,7 +1063,7 @@ theorem onMsg_unsaved (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).2.all (fun e => !e.saves && !e.drops) = true := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs outputMsgs
+    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp_all [Effect.saves, Effect.drops]
@@ -1060,7 +1077,8 @@ theorem onMsg_closes (s : State) (c : Peer) (m : Msg) (id : Nat)
         (c.mode == .readOnly) = false ∧ ∃ c' ∈ s.clients, c'.attached = true ∧ c'.id = id) := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs outputMsgs at closes
+    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
+      outputMsgs at closes
     dsimp only at closes
     repeat' split at closes
   all_goals simp_all
@@ -1299,7 +1317,8 @@ theorem step_stops_only (s : State) (ev : Event) (stops : (step s ev).2.any Effe
     split at stops <;> simp [Effect.stops] at stops
   | observed _
   | checkpointFailed
-  | notified _ => simp [step] at stops
+  | notified _
+  | dropped _ _ => simp [step] at stops
 
 /-- **Only a tick, a connection's leaving and an ending save, and only an ending drops the
 checkpoint**: a connection's messages ask neither, and the rest of the events neither. -/
@@ -1381,7 +1400,8 @@ theorem step_saves_only (s : State) (ev : Event) :
     exact ⟨nofun, nofun⟩
   | observed _
   | checkpointFailed
-  | notified _ => simp [step]
+  | notified _
+  | dropped _ _ => simp [step]
 
 /-- A connection's close asks at most a save and the report that the program lost focus. -/
 theorem step_closed_closeOnly (s : State) (id : Nat) :

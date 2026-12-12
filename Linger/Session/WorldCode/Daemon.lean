@@ -24,7 +24,8 @@ owns one immutable replay cursor and two `Buf` byte buffers sharing `outbufCap` 
 byte length: the front buffer precedes the cursor, and the following buffer holds later output and
 exit notifications. Replay advances by at most one new frame per flush. A client is cut if
 subsequent output exceeds the shared allowance. The child's separate input buffer drops new input at
-`ptyInCap`.
+`ptyInCap`, and the session counts each frame it drops for the connection that typed it, whose next
+`info` answer tells the count (`drops_counted`).
 
 Each connection's reads pass through its framer (`Framer`), linger's codec's decoder, which holds
 the messages a read completes until the session steps them, and which the daemon keeps through
@@ -496,15 +497,15 @@ private def flushPty (rt : Rt M) : IO (Rt M) := do
   return { rt with
       ptyIn := q, ptyInFull := rt.ptyInFull && Session.queue.owed q != 0 }
 
-/-- Queue bytes for the child, bounded (`Buf.reachableIn_bound`). Past
-`ptyInCap` unwritten bytes the newest frame is dropped and the transition is
-logged once — the daemon cannot make the child read faster, and holding the
-input unboundedly only trades a wedged child for a wedged daemon. Not the
-client-disconnect reaction `outbufCap` uses, because a `.writePty` carries no
-client id (it is produced by `.input` from any client AND by the terminal
-mediator's own query replies — see `Linger/Session/Proofs/Session.lean`), and because the
-flooder is usually the human's own paste into a program that stopped reading. -/
-def queuePty (rt : Rt M) (bytes : List UInt8) : IO (Rt M) := do
+/-- Queue bytes for the child, bounded (`Buf.reachableIn_bound`), and whether they were dropped,
+as the queue refused them (`Buf.Queue.offer`). Past `ptyInCap` unwritten bytes the newest frame is
+dropped and the transition is logged once — the daemon cannot make the child read faster, and
+holding the input unboundedly only trades a wedged child for a wedged daemon. Not the
+client-disconnect reaction `outbufCap` uses, because the flooder is usually the human's own paste
+into a program that stopped reading: a `.typePty`'s drop is fed back to the session, which counts
+it for the connection that typed it, whose next `info` answer tells it, and the terminal
+mediator's own query replies, a `.writePty`, are dropped the same way. -/
+def queuePty (rt : Rt M) (bytes : List UInt8) : IO (Rt M × Bool) := do
   let pending := Session.queue.owed rt.ptyIn
   let (q, dropped) := Session.queue.offer ptyInCap rt.ptyIn (ByteArray.mk bytes.toArray)
   if dropped then
@@ -512,8 +513,8 @@ def queuePty (rt : Rt M) (bytes : List UInt8) : IO (Rt M) := do
       report
           s!"linger: pty input buffer full ({pending} B, cap {ptyInCap}); \
         the child is not reading — dropping input until it does"
-    return { rt with ptyInFull := true }
-  return { rt with ptyIn := q }
+    return ({ rt with ptyInFull := true }, true)
+  return ({ rt with ptyIn := q }, false)
 
 /-- How the program ended, if it has: its exit code or signal, or `unknown` when it is no longer
 ours to wait for. It stays unreaped, so its zombie keeps its pid, which is its session's id,
@@ -676,7 +677,9 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
             true)
       return (← rt.closeConn fd, true)
   | .writePty bytes => do
-    return (← queuePty rt bytes, ())
+    return ((← queuePty rt bytes).1, ())
+  | .typePty _ bytes => do
+    queuePty rt bytes
   | .resizePty cols rows => do
     try
       winsizeSet rt.ptyFd cols rows
@@ -728,6 +731,9 @@ private def failed (rt : Rt M) : (eff : Effect Plan) → BaseIO (Rt M × Driver.
     | .error _ =>
       return ({ rt with conns := rt.conns.filter (·.fd != fd) }, true)
   | .checkpoint => do
+    return (rt, true)
+  -- input whose write raised may not have reached the queue: it counts as dropped
+  | .typePty .. => do
     return (rt, true)
   | .stopProgram => do
     return ({ rt with ending := some .unknown }, .unknown)

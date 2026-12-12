@@ -18,7 +18,10 @@ of the program's output feeds both, an ending returns the scanner to ground, and
 resizes the screen at each size it asks the pty, in order (`screen_is_output_holds`). At every
 state a daemon runs, each event writes the program's terminal exactly what `Hears.owed` gives:
 a writer's input, the focus reports the program asked for and the answers to its queries
-(`program_hears_exactly_holds`). At every state a daemon runs, each event asks the pty's resizes
+(`program_hears_exactly_holds`). A connection's record comes with no count of its dropped input,
+adds the bytes of every drop of its input the runtime feeds back, up to `Peer.droppedCap`, keeps
+them through every other event, and its `info` answer tells them first (`drops_counted_holds`).
+At every state a daemon runs, each event asks the pty's resizes
 and the repaints `Repaint.owed` gives, in order; a read that begins with an attach asks nothing
 before its repaint but the pty's resize and the focus-in report; a chunk of output asks only writes
 to the program's terminal and output frames; every event but a read sends the attached
@@ -247,6 +250,7 @@ theorem step_mediated (s : State) (ev : Event) :
   | observed observation => rfl
   | checkpointFailed => rfl
   | notified datagram => rfl
+  | dropped i n => rfl
 
 /-- **The screen is the session's output** (`ScreenIsOutput`), booted or loaded however a
 handoff loads: at every state it reaches, each event leaves the screen and the scanner as
@@ -302,24 +306,28 @@ theorem screen_is_output_rejects_escaped_holds {W : Type} (load : List UInt8 →
 
 /-! ## What the program hears -/
 
-/-- Effects without a write to the program's terminal write it nothing. -/
-theorem pty_nil {effs : List (Effect Plan)} (h : ∀ bytes, Effect.writePty bytes ∉ effs) :
-    effs.filterMap Effect.pty? = [] := by
+/-- Effects without a write to the program's terminal, of its own or of what a connection typed,
+write it nothing. -/
+theorem pty_nil {effs : List (Effect Plan)} (h : ∀ bytes, Effect.writePty bytes ∉ effs)
+    (ht : ∀ id bytes, Effect.typePty id bytes ∉ effs) : effs.filterMap Effect.pty? = [] := by
   rw [List.filterMap_eq_nil_iff]
   intro e mem
   cases e with
   | writePty bytes => exact absurd mem (h bytes)
+  | typePty id bytes => exact absurd mem (ht id bytes)
   | _ => rfl
 
 /-- Effects that write the program nothing, before others, leave what the others write. -/
-theorem pty_quiet_left {pre l : List (Effect Plan)} (h : ∀ bytes, Effect.writePty bytes ∉ pre) :
+theorem pty_quiet_left {pre l : List (Effect Plan)} (h : ∀ bytes, Effect.writePty bytes ∉ pre)
+    (ht : ∀ id bytes, Effect.typePty id bytes ∉ pre) :
     (pre ++ l).filterMap Effect.pty? = l.filterMap Effect.pty? := by
-  rw [List.filterMap_append, pty_nil h, List.nil_append]
+  rw [List.filterMap_append, pty_nil h ht, List.nil_append]
 
 /-- …and after others. -/
-theorem pty_quiet_right {l rest : List (Effect Plan)} (h : ∀ bytes, Effect.writePty bytes ∉ rest) :
+theorem pty_quiet_right {l rest : List (Effect Plan)} (h : ∀ bytes, Effect.writePty bytes ∉ rest)
+    (ht : ∀ id bytes, Effect.typePty id bytes ∉ rest) :
     (l ++ rest).filterMap Effect.pty? = l.filterMap Effect.pty? := by
-  rw [List.filterMap_append, pty_nil h, List.append_nil]
+  rw [List.filterMap_append, pty_nil h ht, List.append_nil]
 
 /-- A message other than an input or an attach writes the program nothing. -/
 theorem onMsg_no_write (s : State) (c : Peer) (m : Msg)
@@ -329,8 +337,29 @@ theorem onMsg_no_write (s : State) (c : Peer) (m : Msg)
   case attach mode cols rows => exact absurd rfl (attach mode cols rows)
   case input b => exact absurd rfl (input b)
   all_goals
-    unfold onMsg controlResize resizeOwned resize infoMsgs outputMsgs
+    unfold onMsg controlResize resizeOwned resize infoMsgs Effect.dropsTold outputMsgs
     dsimp only
+    repeat' split
+  all_goals simp
+
+/-- A message other than an input writes the program nothing a connection typed. -/
+theorem onMsg_no_type (s : State) (c : Peer) (m : Msg) (input : ∀ bytes, m ≠ .input bytes)
+    (id : Nat) (bytes : List UInt8) : Effect.typePty id bytes ∉ (onMsg s c m).2 := by
+  cases m
+  case input b => exact absurd rfl (input b)
+  all_goals
+    unfold onMsg controlResize resizeOwned resize infoMsgs Effect.dropsTold outputMsgs focusEffects
+    dsimp only
+    repeat' split
+  all_goals simp
+
+/-- An event other than a message writes the program nothing a connection typed. -/
+theorem step_no_type (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg id m) (id : Nat)
+    (bytes : List UInt8) : Effect.typePty id bytes ∉ (step s ev).2 := by
+  cases ev
+  case msg i m => exact absurd rfl (message i m)
+  all_goals
+    simp only [step, conclude, broadcast, outputMsgs, closeClient, focusEffects]
     repeat' split
   all_goals simp
 
@@ -414,6 +443,8 @@ theorem onMsg_attach_pty (r : State) (c : Peer) (mode : Mode) (cols rows : UInt3
       finished := none, unseenLines := false }
   have resized : ∀ bytes, Effect.writePty bytes ∉ (resizeOwned s1 c').2 := fun bytes mem => by
     simpa [Effect.resizes] using resizeOwned_effects s1 c' _ mem
+  have untyped : ∀ id bytes, Effect.typePty id bytes ∉ (resizeOwned s1 c').2 := fun id bytes mem =>
+    by simpa [Effect.resizes] using resizeOwned_effects s1 c' _ mem
   rw [(onMsg_attach_fresh r c mode cols rows h).1]
   unfold onMsg
   dsimp only
@@ -424,9 +455,12 @@ theorem onMsg_attach_pty (r : State) (c : Peer) (mode : Mode) (cols rows : UInt3
             _).filterMap
         Effect.pty? =
       (focusEffects (mode == .writable) r.focused (resizeOwned s1 c').1).filterMap Effect.pty?
-  rw [pty_quiet_right, pty_quiet_right, pty_quiet_left resized]
+  rw [pty_quiet_right, pty_quiet_right, pty_quiet_left resized untyped]
+  · simp
   · simp
   · intro bytes
+    split <;> simp
+  · intro id bytes
     split <;> simp
 
 section Messages
@@ -467,7 +501,7 @@ theorem onMsg_hears (t : ReadTracks roster id v fresh r real) (m : Msg) :
     · rw [onMsg_attach_already r real mode cols rows (t.attached.trans ha)]
       simp [Hears.one, Rights.of, ha, Effect.pty?]
   | _ =>
-    rw [pty_nil (onMsg_no_write r real _ (by simp) (by simp))]
+    rw [pty_nil (onMsg_no_write r real _ (by simp) (by simp)) (onMsg_no_type r real _ (by simp))]
     rfl
 
 end Messages
@@ -605,11 +639,18 @@ theorem step_hears (s : State) (held : Held s) (ev : Event) :
       fun bytes mem => by
       obtain ⟨_, _, he⟩ := broadcast_sends s _ _ mem
       cases he
-    rw [pty_quiet_right quiet]
+    have untyped :
+      ∀ id bytes,
+        Effect.typePty id bytes ∉ broadcast s (Mediation.feed s.vt s.scan chunk).visible :=
+      fun id bytes mem => by
+      obtain ⟨_, _, he⟩ := broadcast_sends s _ _ mem
+      cases he
+    rw [pty_quiet_right quiet untyped]
     simp only [Hears.owed]
     split <;> rfl
   | _ =>
-    rw [pty_nil (step_no_write s _ (by simp) (by simp) (by simp) (by simp))]
+    rw [pty_nil (step_no_write s _ (by simp) (by simp) (by simp) (by simp))
+        (step_no_type s _ (by simp))]
     rfl
 
 /-- Writes to the program's terminal followed by other effects lead them. -/
@@ -748,6 +789,207 @@ theorem program_hears_exactly_rejects_unanswered_holds {W : Type}
   rw [quiet, replied] at k
   simp at k
 
+/-! ## What a connection's `info` tells of its dropped input -/
+
+/-- Every record of the connection `id` that `s` holds counts `n` bytes of its input dropped, as
+many as `Peer.droppedCap` at most. -/
+def CountKept (id n : Nat) (s : State) : Prop :=
+  ∀ c ∈ s.clients, c.id = id → c.dropped = min n Peer.droppedCap
+
+/-- Replacing the records of `c`'s identifier with `c`, which counts as they do, keeps the
+counts. -/
+theorem setClient_kept {s : State} {c : Peer} {id n : Nat} (h : CountKept id n s)
+    (hc : c.id = id → c.dropped = min n Peer.droppedCap) : CountKept id n (s.setClient c) := by
+  intro c' mem hid
+  simp only [State.setClient, List.mem_map] at mem
+  obtain ⟨c'', mem, rfl⟩ := mem
+  by_cases e : (c''.id == c.id) = true
+  · rw [ite_eq_left e] at hid ⊢
+    exact hc hid
+  · rw [ite_eq_right e] at hid ⊢
+    exact h c'' mem hid
+
+/-- A disconnect keeps the counts of the records it leaves. -/
+theorem closeClient_kept {s : State} {id n : Nat} (h : CountKept id n s) (id' : Nat) :
+    CountKept id n (closeClient s id').1 := by
+  intro c mem hid
+  rw [closeClient_clients, List.mem_filter] at mem
+  exact h c mem.1 hid
+
+/-- No message changes how many bytes of a connection's input the session counts dropped. -/
+theorem onMsg_kept {s : State} {c : Peer} {id n : Nat} (h : CountKept id n s)
+    (hc : c.id = id → c.dropped = min n Peer.droppedCap) (m : Msg) :
+    CountKept id n (onMsg s c m).1 := by
+  unfold onMsg controlResize resizeOwned resize
+  dsimp only
+  repeat' split
+  all_goals
+    first
+    | exact h
+    | exact setClient_kept h hc
+
+/-- A drop adds its bytes to the count of its connection's records, up to `Peer.droppedCap`, and
+leaves every other connection's. -/
+theorem countDrop_kept {s : State} {id n : Nat} (h : CountKept id n s) (id' bytes : Nat) :
+    CountKept id (n + Event.droppedOf id (.dropped id' bytes)) (s.countDrop id' bytes) := by
+  intro c mem hid
+  simp only [State.countDrop, List.mem_map] at mem
+  obtain ⟨c', mem, rfl⟩ := mem
+  by_cases e : (c'.id == id') = true
+  · rw [ite_eq_left e] at hid ⊢
+    have same : id' = id := (beq_iff_eq.mp e).symm.trans hid
+    have d : Event.droppedOf id (.dropped id' bytes) = bytes := ite_eq_left same
+    rw [d]
+    show min (c'.dropped + bytes) Peer.droppedCap = min (n + bytes) Peer.droppedCap
+    rw [h c' mem hid]
+    omega
+  · rw [ite_eq_right e] at hid ⊢
+    have other : ¬id' = id := fun same => e (beq_iff_eq.mpr (hid.trans same.symm))
+    have d : Event.droppedOf id (.dropped id' bytes) = 0 := ite_eq_right other
+    rw [d, Nat.add_zero]
+    exact h c' mem hid
+
+/-- An event other than a connection under `id` adds to the count of `id`'s records the bytes of
+`id`'s input it says the daemon dropped. -/
+theorem step_kept {s : State} {id n : Nat} (h : CountKept id n s) (ev : Event)
+    (fresh : ev ≠ .connected id) : CountKept id (n + Event.droppedOf id ev) (step s ev).1 := by
+  cases ev with
+  | dropped id' bytes => exact countDrop_kept h id' bytes
+  | connected
+    id' =>
+    have other : id' ≠ id := fun same => fresh (congrArg Event.connected same)
+    show CountKept id n (step s (.connected id')).1
+    unfold step
+    dsimp only
+    split
+    · exact h
+    · split
+      · exact h
+      · intro c mem hid
+        rcases List.mem_append.mp mem with mem | mem
+        · exact h c mem hid
+        · rw [List.mem_singleton] at mem
+          subst mem
+          exact (other hid).elim
+  | msg id' m =>
+    show CountKept id n (step s (.msg id' m)).1
+    unfold step
+    dsimp only
+    split
+    · exact h
+    · rename_i c hc
+      exact onMsg_kept h (h c (client?_mem hc)) m
+  | malformed id' =>
+    show CountKept id n (step s (.malformed id')).1
+    unfold step
+    dsimp only
+    split
+    · exact h
+    · exact closeClient_kept h id'
+  | closed id' => exact closeClient_kept h id'
+  | tick now =>
+    show CountKept id n (step s (.tick now)).1
+    unfold step
+    dsimp only
+    split <;> exact h
+  | _ => exact h
+
+/-- Over events none of which is a connection under `id`, the count of `id`'s records adds the
+bytes of `id`'s input they say the daemon dropped. -/
+theorem trace_kept {id : Nat} :
+    ∀ (evs : List Event) {s : State} {n : Nat},
+      CountKept id n s →
+        Event.connected id ∉ evs →
+        CountKept id (n + (evs.map (Event.droppedOf id)).sum) (trace step s evs).1
+  | [], _, _, h, _ => by simpa [trace] using h
+  | ev :: evs, s, n, h, fresh => by
+    have hev : ev ≠ .connected id := fun e => fresh (by simp [e])
+    have rest : Event.connected id ∉ evs := fun mem => fresh (by simp [mem])
+    have kept := trace_kept evs (step_kept h ev hev) rest
+    have sum :
+      n + ((ev :: evs).map (Event.droppedOf id)).sum =
+        n + Event.droppedOf id ev + (evs.map (Event.droppedOf id)).sum := by
+      simp [Nat.add_assoc]
+    rw [sum]
+    exact kept
+
+/-- **A connection's `info` tells how much of its input the daemon dropped** (`CountsDrops`),
+booted or loaded from a handoff: a connection's record comes with no count, adds the bytes of
+every drop of its input, up to `Peer.droppedCap`, and keeps them through every other event, and
+its `info` answer tells them first. -/
+theorem drops_counted_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    CountsDrops State.boot load step State.client? := by
+  intro o pre post id s before fresh reached found
+  rw [reach_append] at reached
+  cases r0 : reach State.boot load step o pre with
+  | none =>
+    rw [r0] at reached
+    cases reached
+  | some s0 =>
+    rw [r0] at reached before
+    have none0 : s0.client? id = none := before
+    have reached : (trace step s0 (.connected id :: post)).1 = s := Option.some.inj reached
+    have start : CountKept id 0 (step s0 (.connected id)).1 := by
+      have absent : ∀ c ∈ s0.clients, c.id ≠ id := by
+        intro c mem e
+        have := List.find?_eq_none.mp none0 c mem
+        simp [e] at this
+      intro c mem hid
+      unfold step at mem
+      dsimp only at mem
+      split at mem
+      · exact (absent c mem hid).elim
+      · split at mem
+        · exact (absent c mem hid).elim
+        · rcases List.mem_append.mp mem with mem | mem
+          · exact (absent c mem hid).elim
+          · rw [List.mem_singleton] at mem
+            subst mem
+            simp
+    have kept := trace_kept post start fresh
+    obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp found
+    have hc' := hc
+    rw [← reached] at hc'
+    have count := kept c (client?_mem hc') (client?_id hc)
+    rw [Nat.zero_add] at count
+    have answer : (step s (.msg id .info)).2 = infoMsgs c.id (infoText s) c.dropped := by
+      simp only [step, hc, onMsg_info]
+    rw [answer, client?_id hc, ← count]
+    unfold infoMsgs
+    refine ⟨_, rfl, ?_⟩
+    intro bytes mem
+    split at mem
+    · simp at mem
+    · simp at mem
+
+/-- A transition that takes no note of a drop (`dropBlind`) answers the `info` of a connection
+one byte of whose input the daemon dropped without telling it. -/
+theorem drops_counted_rejects_blind_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬CountsDrops State.boot load (dropBlind step) State.client? := by
+  intro h
+  obtain ⟨rest, told, -⟩ :=
+    h (.boot (Vt.Vt.init 1 1) [] []) [] [.dropped 1 1] 1
+      (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 rfl (by simp) rfl rfl
+  have found :
+    State.client? (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 1 =
+      some { id := 1 } :=
+    rfl
+  have one :
+    min (([Event.dropped 1 1] : List Event).map (Event.droppedOf 1)).sum Peer.droppedCap = 1 := by
+    decide
+  generalize (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 = s at told found
+  have answer : (dropBlind step s (.msg 1 .info)).2 = infoMsgs 1 (infoText s) 0 := by
+    show (step s (.msg 1 .info)).2 = _
+    simp only [step, found, onMsg_info]
+  rw [answer, one] at told
+  generalize infoText s = bs at told
+  unfold infoMsgs at told
+  split at told
+  · simp [Effect.dropsTold] at told
+  · cases hch : chunksOf outputChunk bs with
+    | nil => simp [Effect.dropsTold, hch] at told
+    | cons ch chs => simp [Effect.dropsTold, hch] at told
+
 /-! ## What clients see of the screen -/
 
 /-- Whether a message attaches the connection whose record is `c`: an attach, from a connection
@@ -848,7 +1090,7 @@ theorem onMsg_no_replay (s : State) (c : Peer) (m : Msg)
   cases m
   case attach mode cols rows => exact absurd rfl (attach mode cols rows)
   all_goals
-    unfold onMsg controlResize resizeOwned resize infoMsgs outputMsgs
+    unfold onMsg controlResize resizeOwned resize infoMsgs Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp
@@ -1237,7 +1479,7 @@ theorem onMsg_frames_own (s : State) (c : Peer) (m : Msg) (to : Nat) (bytes : Li
     Effect.send to (.output bytes) ∈ (onMsg s c m).2 → to = c.id := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize infoMsgs outputMsgs focusEffects
+    unfold onMsg controlResize resizeOwned resize infoMsgs Effect.dropsTold outputMsgs focusEffects
     dsimp only
     repeat' split
   all_goals simp +contextual

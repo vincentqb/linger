@@ -1155,6 +1155,15 @@ theorem step_rights (s : State) (held : Held s) (ev : Event) (id : Nat) :
   | observed observation => rfl
   | checkpointFailed => rfl
   | notified datagram => rfl
+  | dropped i
+    n =>
+    show ((s.countDrop i n).client? id).map Rights.of = (s.client? id).map Rights.of
+    rw [client?_countDrop]
+    cases s.client? id with
+    | none => rfl
+    | some c =>
+      simp only [Option.map_some]
+      split <;> rfl
 
 /-- **Every event asks the pty exactly the sizes the size rule owes it** (`Size.owed`). -/
 theorem step_owed (s : State) (held : Held s) (ev : Event) :

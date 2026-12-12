@@ -108,21 +108,23 @@ def rDecoder : R Wire.Decoder := fun l => do
   let (errored, l) ← rBool l
   some ({ buf, errored }, l)
 
-/-- A connection's record, field by field, then a byte that once said whether the connection's
+/-- A connection's record, field by field, with a byte that once said whether the connection's
 last read had a request answered, written false, since a session answers every request, and the
 empty decoder, since a state holds no part of a frame, which the connection's framer holds in front
-of the session: the format keeps both, so that a daemon of an earlier build reads what this one
-writes. -/
+of the session, before how many bytes of its input the daemon dropped: the format keeps both, so
+that a daemon of an earlier build reads what this one writes. -/
 def wClient (c : Peer) : List UInt8 :=
   wNat c.id ++ wU32 c.cols ++ wU32 c.rows ++ wBool c.attached ++ wMode c.mode ++ wNat c.seq ++
     wBool c.waiting ++
     wBool false ++
-    wDecoder {}
+    wDecoder {} ++
+    wNat c.dropped
 
-/-- Inverse of `wClient`: the byte before the decoder is read as a flag and dropped, whatever it
-says, as a daemon of an earlier build wrote it, and a decoder that holds part of a frame or failed
-is refused, as no daemon hands one over. -/
-def rClient : R Peer := fun l => do
+/-- Inverse of `wClient` in a handoff of format `v`: the byte before the decoder is read as a flag
+and dropped, whatever it says, as a daemon of an earlier build wrote it, a decoder that holds part
+of a frame or failed is refused, as no daemon hands one over, and a record of a format before 5
+holds no count of dropped input: nothing then counted, so the connection starts with none. -/
+def rClient (v : Nat) : R Peer := fun l => do
   let (id, l) ← rNat l
   let (cols, l) ← rU32 l
   let (rows, l) ← rU32 l
@@ -132,8 +134,13 @@ def rClient : R Peer := fun l => do
   let (waiting, l) ← rBool l
   let (_, l) ← rBool l
   let (decoder, l) ← rDecoder l
+  let (dropped, l) ←
+    if v < 5 then
+      some (0, l)
+    else
+      rNat l
   if decoder.buf.isEmpty && !decoder.errored then
-    some ({ id, cols, rows, attached, mode, seq, waiting }, l)
+    some ({ id, cols, rows, attached, mode, seq, waiting, dropped }, l)
   else
     none
 
@@ -279,7 +286,7 @@ recorded either, so the session starts with none. -/
 def rState (v : Nat) : R State := fun l => do
   let (vt, l) ← rTerminal l
   let (scan, l) ← rScan l
-  let (clients, l) ← rList rClient l
+  let (clients, l) ← rList (rClient v) l
   let (fields, l) ← rFields l
   let (metaKv, l) ← rFields l
   let (ended, l) ← rOpt rEnding l
@@ -448,7 +455,7 @@ def readTakes (text : String) : Option Bool :=
   if text = takesLine true then some true else if text = takesLine false then some false else none
 
 /-- The most bytes a probe's answer holds. Every answer a build has given fits: the longest, the
-formats `1 2 3 4` and a newline, takes eight bytes, and a list of formats fits until it names a
+formats `1 2 3 4 5` and a newline, takes ten bytes, and a list of formats fits until it names a
 thousand of three digits. A daemon refuses a binary whose probe prints more, and kills it and its
 process group as soon as its output passes the cap. -/
 def answerCap : Nat := 4096

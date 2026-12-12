@@ -18,9 +18,11 @@ an attached connection ranked at or above the next attach or an unattached one r
 past a bound every state keeps. `decode` takes each of them, and refuses a handoff whose record of a
 connection holds part of a frame or a failed decoder, which `load` refused before a state held no
 decoder. A handoff build 257's daemon wrote as it handed its session over to this build loads, and
-is written back byte for byte but the flag that said a connection's last read had a request
-answered, which this build writes 0, since every request is answered; one build 321's daemon wrote
-for a daemon of its own build loads, and is written back byte for byte.
+is written back in format 5, byte for byte but its header, a count of dropped input, none, after
+each connection's record, and the flag that said a connection's last read had a request answered,
+which this build writes 0, since every request is answered; one build 321's daemon wrote for a
+daemon of its own build loads, and is written back in format 5, byte for byte but its header and
+those counts.
 
 **Friend module**: the fixtures rig connections, fields and scanners directly, and decoders in the
 bytes of a handoff. -/
@@ -60,11 +62,12 @@ example :
 example : refused (Linger.Session.run attached [.childExited .unknown]).1 = true := by native_decide
 
 /-- The handoff of `s` with the decoder `d` in place of the empty one its last connection's record
-ends with. -/
+holds before its count of dropped input, none. -/
 def withDecoder (s : State) (d : Wire.Decoder) : List UInt8 :=
   let n :=
     (Handoff.header Handoff.version ++ Handoff.wTerminal s.vt ++ Handoff.wScan s.scan ++
-        Checkpoint.wList Handoff.wClient s.clients).length
+          Checkpoint.wList Handoff.wClient s.clients).length -
+      (Checkpoint.wNat 0).length
   let e := Handoff.encode s world
   e.take (n - (Handoff.wDecoder {}).length) ++ Handoff.wDecoder d ++ e.drop n
 
@@ -119,6 +122,18 @@ def hexBytes : List Char → List UInt8
   | hi :: lo :: rest => UInt8.ofNat (hexDigit hi * 16 + hexDigit lo) :: hexBytes rest
   | _ => []
 
+/-- The bytes of `l` from `start`, with a zero byte inserted at each offset of `ends`, in order,
+each an offset of `l`. -/
+def withZeros (l : List UInt8) (start : Nat) : List Nat → List UInt8
+  | [] => l.drop start
+  | e :: es => (l.drop start).take (e - start) ++ [0] ++ withZeros l e es
+
+/-- A handoff of format 4, `old`, as this build writes its session back: format 5's header, and a
+count of dropped input, none, after each connection's record, each ending at an offset of `ends`,
+in order. -/
+def asFormat5 (old : List UInt8) (ends : List Nat) : List UInt8 :=
+  Handoff.header 5 ++ withZeros old 5 ends
+
 /-- Where `b` differs from `a`, byte by byte: each offset with the byte `a` holds there and the one
 `b` holds. -/
 def diffs (a b : List UInt8) : List (Nat × UInt8 × UInt8) :=
@@ -160,23 +175,26 @@ def build257 : List UInt8 :=
           "6e2f73680973746172745f646972012f0001baa1efc507010909000000000901dba1efc50701dda1efc507a68a",
           "e9d806000193ca0501072f62696e2f7368012f0100000000000d1193ca050f10020b0c02120000130000000013"]).toList
 
-/-- This build takes the handoff build 257 wrote and writes it back, at its length, byte for byte
-but the flag that said connection 18's last read had a request answered, at offset 1048, which it
-writes 0: this build answers every request, and reads the flag as nothing. -/
+/-- This build takes the handoff build 257 wrote and writes it back in format 5, its connections'
+records ending at offsets 1051 and 1061, byte for byte but the flag that said connection 18's last
+read had a request answered, at offset 1048, which it writes 0: this build answers every request,
+and reads the flag as nothing. -/
 example :
     ((Handoff.load build257).map fun r =>
-        (build257.length, (Handoff.encode r.1 r.2).length,
-          diffs build257 (Handoff.encode r.1 r.2))) =
-      some (1215, 1215, [(1048, 1, 0)]) := by
+        ((asFormat5 build257 [1051, 1061]).length, (Handoff.encode r.1 r.2).length,
+          diffs (asFormat5 build257 [1051, 1061]) (Handoff.encode r.1 r.2))) =
+      some (1217, 1217, [(1048, 1, 0)]) := by
   native_decide
 
 /-- It takes the connections build 257 handed over: connection 18 attached and writable at 80 by
-24, and connection 19, which asked for the upgrade and which the new image answers. -/
+24, and connection 19, which asked for the upgrade and which the new image answers, each with a
+count of dropped input of 0, which a handoff of format 4 holds none of. -/
 example :
     (((Handoff.load build257).map fun r =>
-          (r.1.clients.map fun c => (c.id, c.attached, c.mode == .writable, c.cols, c.rows),
+          (r.1.clients.map fun c =>
+              (c.id, c.attached, c.mode == .writable, c.cols, c.rows, c.dropped),
             r.2.asker)) ==
-        some ([(18, true, true, 80, 24), (19, false, true, 80, 24)], 19)) =
+        some ([(18, true, true, 80, 24, 0), (19, false, true, 80, 24, 0)], 19)) =
       true := by
   native_decide
 
@@ -224,22 +242,24 @@ def build321 : List UInt8 :=
           "72745f646972012f0001b8baa2c607020f0f000000000f01a1bba2c60701a2bba2c607ed90e9d8060001c7b303",
           "01072f62696e2f7368012f0100000000000d11c7b3030f10020b0c02120000140000000014"]).toList
 
-/-- This build takes the handoff build 321 wrote for its own build and writes it back, at its
-length, byte for byte. -/
+/-- This build takes the handoff build 321 wrote for its own build and writes it back in format 5,
+its connections' records ending at offsets 1493 and 1503, byte for byte. -/
 example :
     ((Handoff.load build321).map fun r =>
-        (build321.length, (Handoff.encode r.1 r.2).length,
-          diffs build321 (Handoff.encode r.1 r.2))) =
-      some (1657, 1657, []) := by
+        ((asFormat5 build321 [1493, 1503]).length, (Handoff.encode r.1 r.2).length,
+          diffs (asFormat5 build321 [1493, 1503]) (Handoff.encode r.1 r.2))) =
+      some (1659, 1659, []) := by
   native_decide
 
 /-- It takes the connections build 321 handed over: connection 18 attached and writable at 80 by
-24, and connection 20, which asked for the upgrade and which the new image answers. -/
+24, and connection 20, which asked for the upgrade and which the new image answers, each with a
+count of dropped input of 0. -/
 example :
     (((Handoff.load build321).map fun r =>
-          (r.1.clients.map fun c => (c.id, c.attached, c.mode == .writable, c.cols, c.rows),
+          (r.1.clients.map fun c =>
+              (c.id, c.attached, c.mode == .writable, c.cols, c.rows, c.dropped),
             r.2.asker)) ==
-        some ([(18, true, true, 80, 24), (20, false, true, 80, 24)], 20)) =
+        some ([(18, true, true, 80, 24, 0), (20, false, true, 80, 24, 0)], 20)) =
       true := by
   native_decide
 

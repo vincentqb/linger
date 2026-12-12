@@ -20,6 +20,7 @@ theorem step_depth (s : State) (ev : Event) :
     intro eff h
     rcases Session.closed_effects s id eff h with rfl | rfl <;> simp [effectDepth, eventDepth]
   | checkpointFailed => simp [Session.checkpointFailed_effects]
+  | dropped id bytes => simp [Session.dropped_effects]
   | stopped outcome =>
     intro eff h
     have := Session.stopped_effects s outcome eff h

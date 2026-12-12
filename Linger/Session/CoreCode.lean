@@ -266,6 +266,14 @@ def State.client? (s : State) (id : Nat) : Option Peer := s.clients.find? (·.id
 private def State.setClient (s : State) (c : Peer) : State :=
   { s with clients := s.clients.map (fun c' => if c'.id == c.id then c else c') }
 
+/-- Count, in the record of the connection `id`, `bytes` more of its input the daemon dropped, as
+many as `Peer.droppedCap` at most; every other record stays as it is. -/
+private def State.countDrop (s : State) (id bytes : Nat) : State :=
+  { s with
+    clients :=
+      s.clients.map fun c =>
+        if c.id == id then { c with dropped := min (c.dropped + bytes) Peer.droppedCap } else c }
+
 /-- Remove the record of the connection with this identifier. -/
 private def State.dropClient (s : State) (id : Nat) : State :=
   { s with clients := s.clients.filter (·.id != id) }
@@ -562,14 +570,17 @@ private def controlResize (s : State) (c : Peer) (cols rows : UInt32) :
 private def outputMsgs (id : Nat) (bytes : List UInt8) : List (Effect Plan) :=
   (chunksOf outputChunk bytes).map (fun c => .send id (.output c))
 
-/-- Preflight the whole info answer before emitting any bytes. Accepted answers
-are a stream of bounded byte chunks followed by `done`; records and UTF-8 may
-cross frames, so consumers decode text only after joining the payloads.
-Refusals carry no prefix or `done`, and the diagnostic is bounded too. -/
-private def infoMsgs (id : Nat) (bytes : List UInt8) : List (Effect Plan) :=
-  if bytes.length > infoReplyCap then
-    [.send id (.err ("info reply exceeds the byte limit".toUTF8.toList.take outputChunk))]
-  else (chunksOf outputChunk bytes).map (fun c => .send id (.infoReply c)) ++ [.send id .done]
+/-- Preflight the whole info answer before emitting any bytes. An answer tells first how many
+bytes of the connection's input the daemon dropped, `dropped`, when it dropped any
+(`Effect.dropsTold`), so that a connection that never typed, as an older listing's, hears no
+message it does not know. Accepted answers then stream bounded byte chunks, then `done`; records
+and UTF-8 may cross frames, so consumers decode text only after joining the payloads. Refusals
+carry no prefix or `done`, and the diagnostic is bounded too. -/
+private def infoMsgs (id : Nat) (bytes : List UInt8) (dropped : Nat) : List (Effect Plan) :=
+  Effect.dropsTold id dropped ++
+    if bytes.length > infoReplyCap then
+      [.send id (.err ("info reply exceeds the byte limit".toUTF8.toList.take outputChunk))]
+    else (chunksOf outputChunk bytes).map (fun c => .send id (.infoReply c)) ++ [.send id .done]
 
 /-- Broadcast presentation bytes to the attached clients.
 
@@ -615,7 +626,7 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
   | .input bytes =>
     -- a watcher's keystrokes are dropped; a control connection (not attached, as `linger send`
     -- opens) is writable
-    if c.mode == .readOnly then (s, []) else (s, [.writePty bytes])
+    if c.mode == .readOnly then (s, []) else (s, [.typePty c.id bytes])
   | .resize cols rows =>
     let c :=
       { c with
@@ -636,7 +647,7 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
     -- connection closes, so nothing it sent after the kill takes effect
     if c.mode == .readOnly then (s, [.send c.id (.err "read-only".toUTF8.toList)])
     else (s, [.stopProgram, .close c.id])
-  | .info => (s, infoMsgs c.id (infoText s))
+  | .info => (s, infoMsgs c.id (infoText s) c.dropped)
   | .history => (s, outputMsgs c.id (Render.history s.vt) ++ [.send c.id .done])
   | .screen =>
     -- `linger capture`: the grid only, plain text. Delivering the current
@@ -663,7 +674,8 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
       else (s, [.upgrade c.id exe])
   -- daemon-to-client vocabulary arriving at the daemon is no request and is dropped;
   -- a tag this version does not know is a request it cannot serve, and is refused
-  | .output _ | .exited _ | .ended _ | .saved _ | .infoReply _ | .done | .err _ => (s, [])
+  | .output _ | .exited _ | .ended _ | .saved _ | .infoReply _ | .done | .err _ | .dropped _ =>
+    (s, [])
   | .unknown _ _ => (s, [.send c.id (.err "unknown message".toUTF8.toList)])
 
 /-- How a session ends, whatever ended it: the scanner's pending bytes reach the attached clients,
@@ -763,6 +775,10 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
         ready := s.ready || Notify.ready [datagram],
         status := (Notify.status [datagram]).or s.status },
       [])
+  | .dropped id bytes =>
+    -- the connection's record counts what the daemon dropped of its input, which its `info`
+    -- answers tell; a drop of a connection the session holds no record of changes nothing
+    (s.countDrop id bytes, [])
 
 /-- Removing a client can only take focus away. -/
 private theorem focused_dropClient (s : State) (id : Nat) (h : (s.dropClient id).focused = true) :
@@ -799,6 +815,10 @@ theorem closed_effects (s : State) (id : Nat) :
 
 /-- A failed checkpoint marks the state dirty without immediately retrying. -/
 theorem checkpointFailed_effects (s : State) : (step s .checkpointFailed).2 = [] := by rfl
+
+/-- A drop of a connection's input is counted and asks for nothing. Used by the driver's
+termination argument. -/
+theorem dropped_effects (s : State) (id bytes : Nat) : (step s (.dropped id bytes)).2 = [] := by rfl
 
 /-- The end of a session the daemon stopped asks for no other stop. Used by the driver's
 termination argument. -/

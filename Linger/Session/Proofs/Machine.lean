@@ -1415,35 +1415,17 @@ theorem terminal_sources (h : ScreenIsOutput boot load step screen scanner feed 
   | observed obs => exact .inr ⟨(step s (.observed obs)).2.filterMap Effect.ptySize, e⟩
   | checkpointFailed => exact .inr ⟨(step s .checkpointFailed).2.filterMap Effect.ptySize, e⟩
   | notified d => exact .inr ⟨(step s (.notified d)).2.filterMap Effect.ptySize, e⟩
+  | dropped id bytes => exact .inr ⟨(step s (.dropped id bytes)).2.filterMap Effect.ptySize, e⟩
 
 end ScreenIsOutput
 
-/-- A write to the program's terminal is among effects exactly when its bytes are among what they
-write it. -/
-theorem Effect.writePty_mem {Plan : Type} {bytes : List UInt8} {effs : List (Effect Plan)} :
-    Effect.writePty bytes ∈ effs ↔ bytes ∈ effs.filterMap Effect.pty? := by
-  rw [List.mem_filterMap]
-  constructor
-  · intro mem
-    exact ⟨_, mem, rfl⟩
-  · rintro ⟨e, mem, he⟩
-    cases e with
-    | writePty b =>
-      cases he
-      exact mem
-    | _ => cases he
-
-/-- Effects that all write the program's terminal are the writes of what they write it. -/
-theorem Effect.of_pty {Plan : Type} :
-    ∀ {effs : List (Effect Plan)},
-      effs.all (·.pty?.isSome) = true → effs = (effs.filterMap Effect.pty?).map Effect.writePty
-  | [], _ => rfl
-  | e :: rest, h => by
-    simp only [List.all_cons, Bool.and_eq_true] at h
-    have ih := Effect.of_pty h.2
-    cases e with
-    | writePty bytes => exact congrArg (Effect.writePty bytes :: ·) ih
-    | _ => simp [Effect.pty?] at h
+/-- What the writes to the program's terminal among effects write it is what the effects write
+it. -/
+theorem Effect.filterMap_pty_filter {Plan : Type} (effs : List (Effect Plan)) :
+    (effs.filter (·.pty?.isSome)).filterMap Effect.pty? = effs.filterMap Effect.pty? := by
+  induction effs with
+  | nil => rfl
+  | cons e rest ih => cases h : e.pty? <;> simp [h, ih]
 
 /-- No connection but `id` can type exactly when each other one is detached or watches. -/
 theorem Hears.others_eq_false {roster : List Peer} {id : Nat} :
@@ -1492,8 +1474,11 @@ and asks nothing else. -/
 theorem input_exact (h : HearsExactly boot load step client? roster screen scanner modes mediate)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     {id : Nat} {bytes : List UInt8} {c : Peer} (hc : client? s id = some c)
-    (typist : c.mode = .writable) : (step s (.msg id (.input bytes))).2 = [.writePty bytes] := by
-  rw [Effect.of_pty (typed_only h reached id bytes), at_state h reached]
+    (typist : c.mode = .writable) :
+    (step s (.msg id (.input bytes))).2.filterMap Effect.pty? = [bytes] ∧
+      (step s (.msg id (.input bytes))).2.all (·.pty?.isSome) = true := by
+  refine ⟨?_, typed_only h reached id bytes⟩
+  rw [at_state h reached]
   simp [Hears.owed, hc, Hears.msgs, Rights.of, typist]
 
 /-- **An attach reports focus exactly, as `program_hears_exactly` gives**: at every state the
@@ -1504,14 +1489,14 @@ theorem attach_focus (h : HearsExactly boot load step client? roster screen scan
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     {id : Nat} {c : Peer} {mode : Mode} {cols rows : UInt32} (hc : client? s id = some c)
     (bytes : List UInt8) :
-    Effect.writePty bytes ∈ (step s (.msg id (.attach mode cols rows))).2 ↔
+    bytes ∈ (step s (.msg id (.attach mode cols rows))).2.filterMap Effect.pty? ↔
       bytes = [0x1B, 0x5B, 0x49] ∧
         (modes (screen s)).focusEvents = true ∧
         c.attached = false ∧
         mode = .writable ∧
         ∀ other ∈ roster s,
           other.id ≠ id → (other.attached && other.mode == .writable) = false := by
-  rw [Effect.writePty_mem, at_state h reached, ← Hears.others_eq_false]
+  rw [at_state h reached, ← Hears.others_eq_false]
   simp only [Hears.owed, hc, Option.elim_some, Hears.msgs, Rights.of]
   rcases Bool.eq_false_or_eq_true c.attached with attached | attached <;> cases mode <;>
     cases (modes (screen s)).focusEvents <;>
@@ -1642,20 +1627,21 @@ theorem Effect.leads_split {Plan : Type} :
     ∀ {effs : List (Effect Plan)},
       Effect.ptyLeads effs = true →
         effs.all (fun e => e.pty?.isSome || e.isOutput) = true →
-        effs = (effs.filterMap Effect.pty?).map Effect.writePty ++ effs.filter Effect.isOutput
+        effs = effs.filter (·.pty?.isSome) ++ effs.filter Effect.isOutput
   | [], _, _ => rfl
   | e :: rest, leads, only => by
     cases hw : e.pty? with
-    | some bytes =>
-      have he : e = .writePty bytes := by cases e <;> simp_all [Effect.pty?]
-      subst he
-      have leads' : Effect.ptyLeads rest = true := leads
+    | some
+      bytes =>
+      have out : e.isOutput = false := by cases e <;> simp_all [Effect.pty?, Effect.isOutput]
+      have leads' : Effect.ptyLeads rest = true := by
+        simpa [Effect.ptyLeads, List.dropWhile_cons, hw] using leads
       have only' : rest.all (fun e => e.pty?.isSome || e.isOutput) = true := by
         simp only [List.all_cons, Bool.and_eq_true] at only
         exact only.2
       conv =>
         lhs; rw [Effect.leads_split leads' only']
-      simp [Effect.pty?, Effect.isOutput]
+      simp [hw, out]
     | none =>
       have quiet : (e :: rest).all (·.pty?.isNone) = true := by
         have : Effect.ptyLeads (e :: rest) = ((e :: rest).all (·.pty?.isNone)) := by
@@ -1667,8 +1653,8 @@ theorem Effect.leads_split {Plan : Type} :
         have a := List.all_eq_true.mp only x mem
         have b := List.all_eq_true.mp quiet x mem
         cases hx : x.pty? <;> simp_all
-      have none' : (e :: rest).filterMap Effect.pty? = [] := by
-        rw [List.filterMap_eq_nil_iff]
+      have none' : (e :: rest).filter (·.pty?.isSome) = [] := by
+        rw [List.filter_eq_nil_iff]
         intro x mem
         have b := List.all_eq_true.mp quiet x mem
         simpa using b
@@ -1699,8 +1685,7 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
       (step s (.msg id (.attach mode w h'))).2 =
           pty ++
             Effect.replay id (start (screen (step s (.msg id (.attach mode w h'))).1)) :: after ∧
-        ∀ eff ∈ pty,
-          (∃ bytes, eff = .writePty bytes) ∨ ∃ cols rows, eff = .resizePty cols rows := by
+        ∀ eff ∈ pty, eff.pty?.isSome = true ∨ ∃ cols rows, eff = .resizePty cols rows := by
   obtain ⟨owed, leads, -, -, -, -⟩ :=
     h o pre s reached (.msg id (.attach mode w h')) id (.attach mode w h') []
   have first : Repaint.first (client? s id) (.attach mode w h') = true := by
@@ -1778,12 +1763,13 @@ theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Termina
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (chunk : List UInt8) :
     screen (step s (.ptyOut chunk)).1 = vfeed (screen s) chunk ∧
-      ∃ answers frames : List (List UInt8),
+      ∃ (answers : List (Effect Plan)) (frames : List (List UInt8)),
         (step s (.ptyOut chunk)).2 =
-            answers.map Effect.writePty ++
+            answers ++
               ((roster s).filter (·.attached)).flatMap
                 (fun c => frames.map fun frame => Effect.send c.id (.output frame)) ∧
-          answers.flatten = (mediate (screen s) (scanner s) chunk).replies ∧
+          answers.all (·.pty?.isSome) = true ∧
+          (answers.filterMap Effect.pty?).flatten = (mediate (screen s) (scanner s) chunk).replies ∧
           frames.flatten = (mediate (screen s) (scanner s) chunk).visible ∧
           ∀ frame ∈ frames, frame ≠ [] ∧ frame.length ≤ 65536 := by
   refine ⟨congrArg Prod.fst (ScreenIsOutput.at_state screened reached (.ptyOut chunk)), ?_⟩
@@ -1795,11 +1781,12 @@ theorem output_delivered {vfeed : V → List UInt8 → V} {modes : V → Termina
     rw [reached] at k
     simp only [Option.all_some, Bool.and_eq_true] at k
     exact k.1
-  refine ⟨(step s (.ptyOut chunk)).2.filterMap Effect.pty?, frames, ?_, ?_, whole, fit⟩
+  refine ⟨(step s (.ptyOut chunk)).2.filter (·.pty?.isSome), frames, ?_, ?_, ?_, whole, fit⟩
   · conv =>
       lhs; rw [Effect.leads_split leads only]
     rw [delivered]
-  · rw [writes]
+  · exact List.all_eq_true.mpr fun x hx => (List.mem_filter.mp hx).2
+  · rw [Effect.filterMap_pty_filter, writes]
     simp only [Hears.owed]
     split
     · rename_i none

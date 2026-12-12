@@ -76,6 +76,7 @@ theorem step_progress_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
   | observed o => rfl
   | checkpointFailed => rfl
   | notified d => rfl
+  | dropped i n => rfl
 
 /-- A tick changes nothing a session's status reads. -/
 theorem step_tick_seen (s : State) (now : Nat) : (step s (.tick now)).1.seen = s.seen := by
@@ -99,7 +100,7 @@ theorem onMsg_unseen (s : State) (c : Peer) (m : Msg) (h : (onMsg s c m).1.unsee
   revert h
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs outputMsgs
+    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp_all [State.setClient]
@@ -139,6 +140,7 @@ theorem step_unseen_raised (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
   | observed o => exact h
   | checkpointFailed => exact h
   | notified d => exact h
+  | dropped i n => exact h
 
 /-- Output's unseen lines are what the mediator read: lines that entered the history with
 nobody attached, kept until a look. -/

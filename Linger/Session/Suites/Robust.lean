@@ -549,8 +549,8 @@ def failedDiagnostics : IO Unit := do
         let (_, feedback) ← Linger.Session.Shell.Daemon.runEffect rt .dropCheckpoint
         pure feedback.isEmpty),
       ("input backpressure", do
-        let next ← Linger.Session.Shell.Daemon.queuePty { rt with ptyIn := full } [0]
-        pure (next.ptyInFull && Linger.Session.Buf.owedLen next.ptyIn == ptyInCap))]
+        let (next, dropped) ← Linger.Session.Shell.Daemon.queuePty { rt with ptyIn := full } [0]
+        pure (dropped && next.ptyInFull && Linger.Session.Buf.owedLen next.ptyIn == ptyInCap))]
   let stderr ← IO.getStderr
   for (label, check) in cases do
     let attempts ← IO.mkRef (0 : Nat)
@@ -1039,7 +1039,8 @@ private def mainChecks (e : Env) : IO Unit := do
   -- `sleep` never reads its stdin, so the pty master's input buffer fills and
   -- `flushPty` stops draining; every `.input` frame after that would append
   -- forever without the `ptyInCap` cap. Input goes in over a raw control
-  -- connection (no `.attach`), which `Session.onMsg .input` routes to `.writePty`.
+  -- connection (no `.attach`), which `Session.onMsg .input` routes to `.typePty`,
+  -- whose drop the session counts for the connection.
   --
   -- The payload is newline-terminated lines, not one long run of 'x', and that is
   -- load-bearing on macOS: there a nonblocking write of an unterminated blob to a
