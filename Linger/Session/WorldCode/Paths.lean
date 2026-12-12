@@ -2,6 +2,7 @@ module
 
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Names
+import Linger.Session.CoreCode.Process
 import Linger.Session.CoreCode.Sockets
 public import Linger.Session.CoreSpec
 import Os.WorldCode
@@ -163,17 +164,18 @@ private def pathIn (dir name suffix : String) (listed : Bool) : IO String := do
 private def namedPath (dir name suffix : String) : IO String := pathIn dir name suffix false
 
 /-- The socket of the session `name` that takes connections when `stream`, and the datagram one
-otherwise, as `Session.listens` lists them in `socketDir` (`Session.listenPath`), so that the
-daemon listens on what it lists and nothing else. A name a listing read is taken as spelled, as
-`pathIn` takes one; any other must pass `checkName`, and then `checkSpelling` after `ensureDir`
-creates the directory. -/
+otherwise, as the process bundle's `listens` lists them in `socketDir`
+(`Linger.Session.process`, `Session.listenPath`), so that the daemon listens on what the bundle
+lists (`user_alone`) and nothing else. A name a listing read is taken as spelled, as `pathIn`
+takes one; any other must pass `checkName`, and then `checkSpelling` after `ensureDir` creates
+the directory. -/
 private def socketIn (name : String) (stream listed : Bool) : IO String := do
   let dir ← socketDir
   if listed then
-    return Linger.Session.listenPath dir name stream
+    return Linger.Session.listenPath (Linger.Session.process.listens dir name) stream
   let name ← checkName name
   ensureDir dir
-  let path := Linger.Session.listenPath dir name stream
+  let path := Linger.Session.listenPath (Linger.Session.process.listens dir name) stream
   checkSpelling path
   return path
 

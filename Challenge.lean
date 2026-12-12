@@ -774,29 +774,44 @@ theorem input_unrecorded_rejects_echoed :
 theorem user_alone :
     Os.env.dirMode = 0o700 ∧
       Os.env.fileMode = 0o600 ∧
-      ∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true := by
+      (∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) ∧
+      ∀ (dir id : String), Session.process.listens dir id = Session.listensOf dir id := by
   sorry
 
 @[kills user_alone]
 theorem user_alone_rejects_shared_dirs :
     ¬((Os.Env.sharedDirs Os.env).dirMode = 0o700 ∧
         (Os.Env.sharedDirs Os.env).fileMode = 0o600 ∧
-        ∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) := by
+        (∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) ∧
+        ∀ (dir id : String), Session.process.listens dir id = Session.listensOf dir id) := by
   sorry
 
 @[kills user_alone]
 theorem user_alone_rejects_shared_files :
     ¬((Os.Env.sharedFiles Os.env).dirMode = 0o700 ∧
         (Os.Env.sharedFiles Os.env).fileMode = 0o600 ∧
-        ∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) := by
+        (∀ (dir id : String), (Session.process.listens dir id).all (·.port.isNone) = true) ∧
+        ∀ (dir id : String), Session.process.listens dir id = Session.listensOf dir id) := by
   sorry
 
 @[kills user_alone]
 theorem user_alone_rejects_tcp :
     ¬(Os.env.dirMode = 0o700 ∧
         Os.env.fileMode = 0o600 ∧
+        (∀ (dir id : String),
+          ((Process.listensTcp Session.process).listens dir id).all (·.port.isNone) = true) ∧
         ∀ (dir id : String),
-          ((Process.listensTcp Session.process).listens dir id).all (·.port.isNone) = true) := by
+          (Process.listensTcp Session.process).listens dir id = Session.listensOf dir id) := by
+  sorry
+
+@[kills user_alone]
+theorem user_alone_rejects_nothing :
+    ¬(Os.env.dirMode = 0o700 ∧
+        Os.env.fileMode = 0o600 ∧
+        (∀ (dir id : String),
+          ((Process.listensNothing Session.process).listens dir id).all (·.port.isNone) = true) ∧
+        ∀ (dir id : String),
+          (Process.listensNothing Session.process).listens dir id = Session.listensOf dir id) := by
   sorry
 
 theorem cli_one_meaning : App.CliOneMeaning App.cli Terminal.Mediation.versionNumber := by sorry

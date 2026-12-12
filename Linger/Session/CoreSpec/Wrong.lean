@@ -957,6 +957,12 @@ def stopsBriefly (P : Process) : Process :=
 @[expose]
 def listensTcp (P : Process) : Process := { P with listens := Session.listensTcp P.listens }
 
+/-- A wrong process: its daemon listens on nothing and is bound to nothing, so that no client
+connects to a session and nothing can be attached, listed, killed or sent to. The headline that a
+session's daemon listens on its two sockets rejects it. -/
+@[expose]
+def listensNothing (P : Process) : Process := { P with listens := fun _ _ => [] }
+
 /-- A wrong process: `start` takes every name, one a live or a saved session holds included. The
 headline that a session has at most one owner rejects it. -/
 @[expose]

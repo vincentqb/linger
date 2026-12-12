@@ -2917,6 +2917,14 @@ end Linger.Session.Names
 
 namespace Linger.Session
 
+/-- What the daemon of the session with ID `id` listens on or is bound to in the directory `dir`:
+its socket, `<id>.sock`, a stream socket that takes its clients' connections, and the socket its
+program's notifications come to, `<id>.notify`, a datagram socket: two Unix sockets in `dir`, and
+nothing else. -/
+@[expose]
+def listensOf (dir id : String) : List Os.Listen.Endpoint :=
+  [.unix (dir ++ "/" ++ id ++ ".sock") true, .unix (dir ++ "/" ++ id ++ ".notify") false]
+
 /-- How a session's daemon runs its program and itself, apart from its state machine: the signals
 its ending sends and how long it drains its connections, how long its poll waits and how it
 decides its off-loop writes; how `start` plans a name and what a start comes to, how a request's

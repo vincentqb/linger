@@ -9,7 +9,7 @@ paths_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Paths
 for tie in \
   'if Linger[.]Session[.]Names[.]validKey key then return key throw' \
   'if listed then return s!"[{]dir[}]/[{]name[}][{]suffix[}]" let name ← checkName name ensureDir dir let path := s!"[{]dir[}]/[{]name[}][{]suffix[}]" checkSpelling path return path' \  'def namedPath [(]dir name suffix : String[)] : IO String := pathIn dir name suffix false' \
-  'private def socketIn [(]name : String[)] [(]stream listed : Bool[)] : IO String := do let dir ← socketDir if listed then return Linger[.]Session[.]listenPath dir name stream let name ← checkName name ensureDir dir let path := Linger[.]Session[.]listenPath dir name stream checkSpelling path return path' \
+  'private def socketIn [(]name : String[)] [(]stream listed : Bool[)] : IO String := do let dir ← socketDir if listed then return Linger[.]Session[.]listenPath [(]Linger[.]Session[.]process[.]listens dir name[)] stream let name ← checkName name ensureDir dir let path := Linger[.]Session[.]listenPath [(]Linger[.]Session[.]process[.]listens dir name[)] stream checkSpelling path return path' \
   'def socketPath [(]name : String[)] : IO String := socketIn name true false' \
   'def Listed[.]socketPath [(]n : Listed[)] : IO String := socketIn n[.]name true true' \
   'def ckptPath [(]name : String[)] : IO String := do namedPath [(]← stateDir[)] name "[.]ckpt"' \
@@ -79,8 +79,9 @@ flat_has "$daemon_code" 'IO Unit := do closeInherited let own := [(]← environm
 # the one of directories, in `Paths.ensureDir` alone, makes no file or directory and sets no mode
 # another way, and spells no mode outside `Linger.Os.Env`, the policy's code and the wrong policies
 # `Linger.Os.CoreSpec.Wrong` gives `user_alone`'s kills; and its daemon binds only the two
-# sockets `Paths` names by `Session.listenPath`, which reads `listens`, whose names no other
-# program module spells.
+# sockets `Paths` names by `Session.listenPath` of the process bundle's `listens`, which
+# `user_alone` states is `Session.listensOf`, whose names no other program module spells but the
+# reference itself.
 access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|flock|spawnDetached|makeDirs?)([^[:alnum:]_]|$)' \
     'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
     ':!Linger/*/WorldCode/Checks.lean' \
@@ -122,9 +123,10 @@ for tie in \
   flat_has "$daemon_code" "$tie" \
     || fail "a session's daemon listens on a socket other than the two Session.listens lists (user_alone): $tie"
 done
-! code_grep '"[^"]*[.](sock|notify)"' 'Linger/*.lean' ':!Linger/Session/CoreCode/Sockets.lean' ':!Linger/*/Suites/*' \
+! code_grep '"[^"]*[.](sock|notify)"' 'Linger/*.lean' ':!Linger/Session/CoreCode/Sockets.lean' \
+    ':!Linger/Session/CoreSpec.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
-  || fail "a program module spells a session's socket itself: Paths names each by Session.listenPath, which reads Session.listens (user_alone)"
+  || fail "a program module spells a session's socket itself: Paths names each by Session.listenPath of the process bundle's listens (user_alone)"
 # A session's name is placed only where none is (`one_name`, `Os.Place.NoReplace`): every entry and
 # every fresh ID's lock is placed through the names directory's `call` (`Linger.Session.names`),
 # which never replaces a name, and nothing else in the session library links or renames without

@@ -9,8 +9,9 @@ public section
 A session's daemon listens on its socket, `<id>.sock` in the sockets directory, which its clients
 connect to, and is bound to the socket its program's notifications come to, `<id>.notify` there:
 two Unix sockets in the directory, and no IP port (`listens`, `user_alone`). `Paths` names each
-session's sockets by `listenPath`, so the daemon opens what `listens` lists, and a listing finds
-a session by its socket's suffix (`socketSuffix`). -/
+session's sockets by `listenPath` of what the process bundle's `listens` lists
+(`Linger.Session.process`), so the daemon opens what the bundle lists, and a listing finds a
+session by its socket's suffix (`socketSuffix`). -/
 
 namespace Linger.Session
 
@@ -26,11 +27,12 @@ notifications come to, two Unix sockets in `dir` (`user_alone`). -/
 def listens (dir id : String) : List Os.Listen.Endpoint :=
   [.unix (dir ++ "/" ++ id ++ socketSuffix) true, .unix (dir ++ "/" ++ id ++ notifySuffix) false]
 
-/-- The path of the socket of `listens dir id` that takes connections when `stream`, and of the
-datagram one otherwise: the paths `Paths` gives a session's socket and its notifications'
-socket, so that its daemon opens exactly what `listens` lists. -/
-def listenPath (dir id : String) (stream : Bool) : String :=
-  ((listens dir id).findSome? fun
+/-- The path of the Unix socket of `endpoints` that takes connections when `stream`, and of the
+datagram one otherwise, or `""` when it lists none: of what a session's daemon listens on, the
+paths `Paths` gives a session's socket and its notifications' socket, so that its daemon opens
+exactly what it lists. -/
+def listenPath (endpoints : List Os.Listen.Endpoint) (stream : Bool) : String :=
+  (endpoints.findSome? fun
         | .unix path kind => if kind == stream then some path else none
         | .tcp _ | .udp _ => none).getD
     ""
