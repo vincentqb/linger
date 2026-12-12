@@ -490,6 +490,18 @@ private def Session.await (s : Session) (what : String) (p : IO Bool) : IO Bool 
     s.observe 20
     p
 
+/-- End a window on the second listing the picker starts after its fence, the frame that showed
+what the check's last key did: the first may start as the fence comes, the second only a second or
+more after the first gave its rows, so by then the picker has gone a second with no key to read,
+and a picker that acts on its own once no key comes for a while, as one that accepts after an
+idle, has acted, which what the check reads next shows. Whether that listing started, or the
+chooser ended, under the hang guard. -/
+private def Session.idle (s : Session) : IO Bool := do
+  let serial := (← numberFile (s.fixture.root / "list-count")) + 2
+  s.await s!"listing {serial} to start, or the chooser to end" do
+      return (← (s.fixture.root / s!"list-started-{serial}").pathExists) ||
+          (← (s.fixture.root / "result").pathExists)
+
 private def Session.send (s : Session) (bytes : ByteArray) : IO Unit :=
   discard <| s.client.put bytes "the chooser's terminal to take keys"
 
@@ -1222,7 +1234,8 @@ private def queryChecks (e : Env) : IO Unit := do
                 return false
             -- the picker reads keys in order: once a move away from the highlighted row and back
             -- shows, it has kept the chooser open past the frame that highlighted the row, and it
-            -- attaches only once it leaves the chooser
+            -- attaches only once it leaves the chooser, which it has not by the second listing
+            -- after (`Session.idle`)
             let row := if create then "+ Create work" else "workshop"
             let away ← s.mark
             s.text (if create then "\x1b[A" else "\x1b[B")
@@ -1231,6 +1244,8 @@ private def queryChecks (e : Env) : IO Unit := do
             let back ← s.mark
             s.text (if create then "\x1b[B" else "\x1b[A")
             unless ← s.selected row back do
+              return false
+            unless ← s.idle do
               return false
             let noAttach := (← f.visits) == listed
             let target := if create then "work" else "workshop"
@@ -1282,6 +1297,9 @@ private def creationChecks (e : Env) : IO Unit := do
         unless ← s.typeQuery "\x7f" "A" do
           return false
         let reset ← s.selected "Alpha" next
+        -- the chooser stays open past the edit to the second listing after it (`Session.idle`)
+        unless ← s.idle do
+          return false
         let noAttach := (← f.visits) == listed
         let clean ← acceptThenCancel s
         return reset && noAttach && clean && (← f.visits) == attachVisit ["Alpha"]
@@ -1301,11 +1319,14 @@ private def creationChecks (e : Env) : IO Unit := do
               return false
             s.text "\r"
             -- the picker reads keys in order: once the next keys' edits show, it has read Enter
-            -- and kept the chooser open, which it leaves to attach, and the frame that shows the
-            -- query again shows its rows
+            -- and kept the chooser open, which it leaves to attach, and has not left by the second
+            -- listing after (`Session.idle`), and the frame that shows the query again shows its
+            -- rows
             unless ← s.typeQuery "x" (query ++ "x") do
               return false
             unless ← s.typeQuery "\x7f" query do
+              return false
+            unless ← s.idle do
               return false
             let vt := (Vt.init 80 12).feedBytes (← s.output.get)
             let noChoice := !hasText (ByteArray.mk (screenText vt).toArray) "Create "
@@ -1340,9 +1361,12 @@ private def inputChecks (e : Env) : IO Unit := do
           let start ← s.mark
           s.text "\x04"
           -- the picker reads keys in order: once Ctrl-P has moved the highlight up from Bravo, it
-          -- has read Ctrl-D and painted what Ctrl-D changed (`paintedOnly`)
+          -- has read Ctrl-D and painted what Ctrl-D changed (`paintedOnly`), and by the second
+          -- listing after, painted nothing else and kept the chooser open (`Session.idle`)
           s.text "\x10"
           let moved ← s.selected "Beta" start
+          unless ← s.idle do
+            return false
           let quiet ← s.paintedOnly start
           let waiting := !(← (f.root / "result").pathExists)
           let vt := (Vt.init 80 12).feedBytes (← s.output.get)
@@ -1410,8 +1434,11 @@ private def inputChecks (e : Env) : IO Unit := do
           -- deadline, which a busy host only lengthens
           s.observe 350
           -- the picker reads keys in order: once the text after the newlines shows, it has read
-          -- them and kept the chooser open, which it leaves to attach
+          -- them and kept the chooser open, which it leaves to attach, and has not left by the
+          -- second listing after (`Session.idle`)
           unless ← s.typeQuery "\r\nbeta" "alphabeta" do
+            return false
+          unless ← s.idle do
             return false
           let waiting := !(← (f.root / "result").pathExists)
           let noAttach := (← f.visits) == listed
@@ -1434,8 +1461,11 @@ private def inputChecks (e : Env) : IO Unit := do
         s.text "\r"
         -- the picker reads keys in order: once the next key's edit shows after the query typed
         -- before the paste, it has read the paste and Enter, inserted none of the pasted
-        -- controls, and kept the chooser open, which it leaves to attach or cancel
+        -- controls, and kept the chooser open, which it leaves to attach or cancel, and has not
+        -- left by the second listing after (`Session.idle`)
         unless ← s.typeQuery "x" "-bad x" do
+          return false
+        unless ← s.idle do
           return false
         let output ← s.output.get
         let frame := output.extract start output.size
@@ -1849,9 +1879,12 @@ private def displayChecks (e : Env) : IO Unit := do
         let start ← s.mark
         s.text "\x1b[A\x10\x1b[H\x7f\x08\x15\x00\x07"
         -- the picker reads keys in order: once the arrow down has moved the highlight, it has
-        -- read the keys before it and painted what they changed (`paintedOnly`)
+        -- read the keys before it and painted what they changed (`paintedOnly`), and by the
+        -- second listing after, painted nothing else and kept the chooser open (`Session.idle`)
         s.text "\x1b[B"
         let moved ← s.selected "Beta" start
+        unless ← s.idle do
+          return false
         let quiet ← s.paintedOnly start
         s.text "\x03"
         return moved && quiet && (← restored s 130)
