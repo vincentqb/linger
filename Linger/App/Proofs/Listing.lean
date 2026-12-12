@@ -9,6 +9,7 @@ import Linger.Selector.CoreCode.Picker
 import Linger.Target.CoreCode.Remote
 import Terminal.CoreCode.Render
 import Terminal.CoreCode.Vt
+import Linger.Display.Proofs.Clean
 import all Linger.Display.Proofs.Listing
 import all Linger.Display.Proofs.Status
 import all Linger.Import.Proofs.Resurrect
@@ -33,7 +34,9 @@ variable {V : Type} {L : Display.Listings} {S : Display.Statuses} {textChar : Ch
 row's fields name its socket. -/
 theorem ListingExact.rowFields_name (h : ListingExact L S textChar charWidth J encodeLines Sel T I)
     (socketName : String) (info : List (String × String)) :
-    (L.rowFields socketName info).lookup "name" = some socketName := h.1 socketName info
+    (L.rowFields socketName info).lookup "name" = some socketName := by
+  rw [h.1 socketName info]
+  simp
 
 /-- **`rowText_sources`, which `listing_exact` replaced**: of any parts whose listings are exact, a
 row's text reads only the keys a listing shows. -/
@@ -147,7 +150,30 @@ theorem ListingExact.row_pair (h : ListingExact L S textChar charWidth J encodeL
       (L.columns layout info).take 2 =
         [[S.mark (S.ofAttentionName ((info.lookup "attention").getD "")), ' '],
           [S.icon (S.ofName ((info.lookup "status").getD "")), ' ']] :=
-  ⟨h.2.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2 layout info⟩
+  ⟨h.2.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.2.1 layout info⟩
+
+/-- Of any parts whose listings are exact, a row's status is the one its statuses give it, by where
+it came from. -/
+theorem ListingExact.rowStatus_ofRow (h : ListingExact L S textChar charWidth J encodeLines Sel T I)
+    (row : Display.Listing.Row) : L.rowStatus row = S.ofRow row := h.2.2.2.2.2.2.2.2.2.2.2.1 row
+
+/-- Of any parts whose listings are exact, a terminal listing without color prints each row's text
+in the view's layout, on a line of its own, or `no sessions` when there is no row. -/
+theorem ListingExact.terminalListing_printed
+    (h : ListingExact L S textChar charWidth J encodeLines Sel T I) (width : Option Nat)
+    (rows : List (List (String × String))) :
+    L.terminalListing false width rows =
+      Display.Listing.printed
+        (L.rowText width (Display.Listing.Layout.of charWidth L.cells rows width.isSome)) rows :=
+  (h.2.2.2.2.2.2.2.2.2.2.2.2 width rows).1
+
+/-- Of any parts whose listings are exact, a terminal listing in color, without its styles, is the
+listing without color. -/
+theorem ListingExact.terminalListing_unstyled
+    (h : ListingExact L S textChar charWidth J encodeLines Sel T I) (width : Option Nat)
+    (rows : List (List (String × String))) :
+    Display.unstyled (L.terminalListing true width rows) = L.terminalListing false width rows :=
+  (h.2.2.2.2.2.2.2.2.2.2.2.2 width rows).2
 
 end Linger.App
 
@@ -162,7 +188,7 @@ theorem listing_exact_holds :
       Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   rw [ListingExact, Serve.json_records]
   exact
-    ⟨Display.Listing.rowFields_name, Display.Listing.rowText_sources,
+    ⟨Display.Listing.rowFields_eq, Display.Listing.rowText_sources,
       Display.Listing.caption_precedence, fun width layout info =>
       ⟨Display.Listing.rowText_head width layout info, fun w chosen =>
         chosen ▸ Display.Listing.rowText_width w layout info⟩,
@@ -171,6 +197,7 @@ theorem listing_exact_holds :
       obtain ⟨sockets, checkpoints, endings, unlisted⟩ :=
         Import.Resurrect.dismiss_hides saved later pane panes kept
       exact ⟨sockets, checkpoints, rfl, rfl, endings, unlisted⟩, Display.Status.reachable,
-      fun _ _ => rfl⟩
+      fun _ _ => rfl, Display.Listing.rowStatus_ofRow, fun width rows =>
+      ⟨Display.terminalListing_printed width rows, Display.terminalListing_unstyled width rows⟩⟩
 
 end Linger.App

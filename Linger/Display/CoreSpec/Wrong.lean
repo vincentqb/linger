@@ -315,6 +315,38 @@ row's fields name its socket is shown to reject them. -/
 @[expose]
 def Listings.asReplied (L : Listings) : Listings := { L with rowFields := fun _ info => info }
 
+/-- Wrong listings: `L`, but a row's fields its socket's name alone, whatever its session answered,
+so that a row loses its title, its program and every other field. The headline that a row's fields
+are its name and then its answer's other fields is shown to reject them. -/
+@[expose]
+def Listings.nameOnly (L : Listings) : Listings :=
+  { L with rowFields := fun socketName _ => [("name", socketName)] }
+
+/-- Wrong listings: `L`, but every row a daemon, a checkpoint or an end record speaks for shown
+unknown with no attention, as a listing that reads no answer shows it, and only an ended or a
+remote row as `L` shows it. The headline that a row's status is the one its statuses give it is
+shown to reject them. -/
+@[expose]
+def Listings.unknownLive (L : Listings) : Listings :=
+  { L with
+    rowStatus := fun row =>
+      match row with
+      | .ended status => L.rowStatus (.ended status)
+      | .remote live attention status => L.rowStatus (.remote live attention status)
+      | _ => { attention := .none, state := .unknown } }
+
+/-- Wrong listings: `L`, but a remote row its peer lists live shown unknown, whatever state its
+peer reports. The headline that a row's status is the one its statuses give it is shown to reject
+them. -/
+@[expose]
+def Listings.peerUnknown (L : Listings) : Listings :=
+  { L with
+    rowStatus := fun row =>
+      match row with
+      | .remote true attention status =>
+        { L.rowStatus (.remote true attention status) with state := .unknown }
+      | row => L.rowStatus row }
+
 /-- Wrong listings: `L`, but a row's text every value of its fields. The headline that a row's
 text reads only the keys a listing shows is shown to reject them. -/
 @[expose]
@@ -429,6 +461,21 @@ listing is clean is shown to reject them. -/
 @[expose]
 def Listings.resetting (L : Listings) : Listings :=
   { L with terminalListing := fun _ _ _ => [0x1B, 0x63] }
+
+/-- Wrong listings: `L`, but a terminal listing that prints nothing, so that `ls` shows no session
+while sessions run. The headline that a terminal listing prints each row's text, or `no sessions`,
+is shown to reject them. -/
+@[expose]
+def Listings.silent (L : Listings) : Listings := { L with terminalListing := fun _ _ _ => [] }
+
+/-- Wrong listings: `L`, but a terminal listing that prints nothing when it colors, so that `ls`
+on a terminal shows no session. The headline that a colored listing is the plain one with styles
+is shown to reject them. -/
+@[expose]
+def Listings.silentInColor (L : Listings) : Listings :=
+  { L with
+    terminalListing := fun withColor width rows =>
+      if withColor then [] else L.terminalListing false width rows }
 
 /-- Wrong listings: `L`, but a notification that writes its notice as it came, with no OSC 9
 around it and nothing taken out of it, so that a notice can reset the terminal. The headline that

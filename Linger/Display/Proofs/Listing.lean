@@ -35,6 +35,11 @@ theorem rowFields_reply_excluded (socketName v : String) (info : List (String ×
     (⟨"name", v⟩ : String × String) ∉ (rowFields socketName info).tail := by
   simp [rowFields, List.mem_filter]
 
+/-- **A row's fields are its name and its answer's**: its socket's name, under `name`, and then
+every field of its session's answer but a `name`, in order. -/
+theorem rowFields_eq (socketName : String) (info : List (String × String)) :
+    rowFields socketName info = ("name", socketName) :: info.filter (·.1 != "name") := rfl
+
 /-! ## Row identity extends to the status column
 
 Row identity says a reply cannot rename a row. These say it
@@ -117,6 +122,20 @@ theorem rowStatus_remote_saved (st : Status) :
         if st.state = .exitedOk ∨ st.state = .exitedBad then st.state else .resumable⟩ := by
   obtain ⟨a, s⟩ := st
   cases a <;> cases s <;> rfl
+
+/-- **A row's status is the one linger's statuses give it**, by where the row came from, as
+`Display.Statuses.ofRow` reads it of `Display.status`. -/
+theorem rowStatus_ofRow (row : Row) : rowStatus row = Display.status.ofRow row := by
+  cases row with
+  | live info => rfl
+  | stale => rfl
+  | ended status => rfl
+  | broken => rfl
+  | published progress running unseen asks => rfl
+  | remote live attention
+    peerStatus =>
+    simp only [rowStatus, Statuses.ofRow, Display.status]
+    split <;> simp_all [or_assoc]
 
 /-- An ended row says how its program ended in the words a client prints when a session ends:
 the status of an exit, -/
@@ -438,6 +457,75 @@ theorem cells_sources (i : Nat) (info info' : List (String × String))
   | 4, h =>
     unfold cells; rw [only_congr h]; rfl
   | n + 5, _ => simp [cells]
+
+/-- The fields of `keys` hold no field of a key outside them. -/
+theorem lookup_only_not_mem {key : String} (info : List (String × String)) :
+    ∀ {keys : List String}, key ∉ keys → (only keys info).lookup key = none
+  | [], _ => rfl
+  | k :: ks, h => by
+    have hk : (key == k) = false := by
+      simp only [beq_eq_false_iff_ne]
+      exact fun e => h (e ▸ List.mem_cons_self)
+    have rest := lookup_only_not_mem info (keys := ks) fun m => h (List.mem_cons_of_mem k m)
+    unfold only at rest ⊢
+    rw [List.filterMap_cons]
+    cases info.lookup k with
+    | none => exact rest
+    | some v => simp only [Option.map_some, List.lookup_cons, hk, rest]
+
+/-- The fields of `keys` hold a record's field of each of them. -/
+theorem lookup_only_mem {key : String} (info : List (String × String)) :
+    ∀ {keys : List String}, key ∈ keys → (only keys info).lookup key = info.lookup key
+  | [], h => absurd h List.not_mem_nil
+  | k :: ks, h => by
+    by_cases e : key = k
+    · subst e
+      by_cases m : key ∈ ks
+      · have rest := lookup_only_mem info m
+        unfold only at rest ⊢
+        rw [List.filterMap_cons]
+        cases hl : info.lookup key with
+        | none =>
+          simp only [Option.map_none]; rw [rest, hl]
+        | some v => simp
+      · have rest := lookup_only_not_mem info m
+        unfold only at rest ⊢
+        rw [List.filterMap_cons]
+        cases hl : info.lookup key with
+        | none =>
+          simp only [Option.map_none]; exact rest
+        | some v => simp
+    · have m : key ∈ ks := (List.mem_cons.mp h).resolve_left e
+      have hk : (key == k) = false := by simpa using e
+      have rest := lookup_only_mem info m
+      unfold only at rest ⊢
+      rw [List.filterMap_cons]
+      cases info.lookup k with
+      | none =>
+        simp only [Option.map_none]; exact rest
+      | some v => simp only [Option.map_some, List.lookup_cons, hk, rest]
+
+/-- A record's projection keeps the fields of any keys among its sources. -/
+theorem only_project {keys : List String} (h : ∀ key ∈ keys, key ∈ sources)
+    (info : List (String × String)) : only keys (project info) = only keys info :=
+  only_congr fun key hk => lookup_only_mem info (h key hk)
+
+/-- A record's projection shows the cells the record does. -/
+theorem cells_project (info : List (String × String)) : cells (project info) = cells info := by
+  have s0 : ∀ key ∈ cellSources.getD 0 [], key ∈ sources := by decide
+  have s1 : ∀ key ∈ cellSources.getD 1 [], key ∈ sources := by decide
+  have s2 : ∀ key ∈ cellSources.getD 2 [], key ∈ sources := by decide
+  have s3 : ∀ key ∈ cellSources.getD 3 [], key ∈ sources := by decide
+  have s4 : ∀ key ∈ cellSources.getD 4 [], key ∈ sources := by decide
+  unfold cells
+  rw [only_project s0, only_project s1, only_project s2, only_project s3, only_project s4]
+
+/-- **The layout is the view's**: `layoutOf` lays out rows as `Layout.of` does, by the terminal's
+character widths and the rows' cells. -/
+theorem layoutOf_eq (rows : List (List (String × String))) (capped : Bool) :
+    layoutOf rows capped = Layout.of Terminal.Vt.charWidth cells rows capped := by
+  simp only [layoutOf, Layout.of, cells_project]
+  rfl
 
 /-- **Each displayed field comes from its one source**: a row reads only the `sources` fields,
 so no other field of a reply, and no label but the description, changes what it shows. -/

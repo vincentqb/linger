@@ -169,6 +169,163 @@ theorem terminalListing_clean (withColor : Bool) (width : Option Nat)
       · exact text
     · exact clean_utf8s fun c hc => Listing.rowText_printable _ _ row c hc
 
+/-! ## What `ls` prints, in color and without
+
+Without color `ls` prints each row's text on a line of its own, or `no sessions`; in color it
+prints those bytes with styles among them, so leaving out the styles (`unstyled`) gives back the
+plain listing. -/
+
+/-- No bytes have no styles. -/
+theorem unstyled_nil : unstyled [] = [] := by rw [unstyled.eq_def]
+
+/-- A byte other than `ESC` begins no style, so it stays. -/
+theorem unstyled_cons {b : UInt8} (h : b ≠ 0x1B) (rest : List UInt8) :
+    unstyled (b :: rest) = b :: unstyled rest := by
+  cases rest with
+  | nil => rw [unstyled.eq_def, unstyled_nil]
+  | cons c rest =>
+    rw [unstyled.eq_def]
+    simp [h]
+
+/-- Bytes without `ESC` stay. -/
+theorem unstyled_prefix {bs : List UInt8} (h : ∀ b ∈ bs, b ≠ 0x1B) (rest : List UInt8) :
+    unstyled (bs ++ rest) = bs ++ unstyled rest := by
+  induction bs with
+  | nil => rfl
+  | cons b bs
+    ih =>
+    rw [List.cons_append, unstyled_cons (h b (by simp)), ih fun x hx => h x (by simp [hx])]
+    rfl
+
+/-- A style's parameters end at its final byte. -/
+theorem dropWhile_parameters {ps : List UInt8} (h : ∀ b ∈ ps, sgrParameter b = true)
+    (rest : List UInt8) : (ps ++ 0x6D :: rest).dropWhile sgrParameter = 0x6D :: rest := by
+  induction ps with
+  | nil => simp [sgrParameter]
+  | cons p ps ih =>
+    rw [List.cons_append, List.dropWhile_cons_of_pos (h p (by simp))]
+    exact ih fun x hx => h x (by simp [hx])
+
+/-- A style, `ESC [`, parameters and `m`, goes. -/
+theorem unstyled_sgr_cons {ps : List UInt8} (h : ∀ b ∈ ps, sgrParameter b = true)
+    (rest : List UInt8) : unstyled (0x1B :: 0x5B :: (ps ++ 0x6D :: rest)) = unstyled rest := by
+  rw [unstyled.eq_def]
+  dsimp only
+  rw [dropWhile_parameters h]
+  simp
+
+/-- A number's decimal digits are a style's parameters. -/
+theorem digits_parameters (n : Nat) : ∀ b ∈ Terminal.Render.digits n, sgrParameter b = true := by
+  intro b hb
+  have := Terminal.Render.digits_range n b hb
+  simp only [sgrParameter, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  exact .inl this
+
+/-- Numbers' digits, `;` between them, are a style's parameters. -/
+theorem intersperse_parameters (params : List Nat) :
+    ∀ b ∈ ((params.map Terminal.Render.digits).intersperse [0x3B]).flatten,
+      sgrParameter b = true := by
+  induction params with
+  | nil => simp
+  | cons p ps ih =>
+    cases ps with
+    | nil => simpa using digits_parameters p
+    | cons q qs =>
+      intro b hb
+      simp only [List.map_cons, List.intersperse_cons_cons, List.flatten_cons,
+        List.mem_append] at hb
+      rcases hb with hb | hb | hb
+      · exact digits_parameters p b hb
+      · simp only [List.mem_singleton] at hb
+        subst hb
+        decide
+      · exact ih b (by simpa using hb)
+
+/-- A style linger writes goes. -/
+theorem unstyled_sgr (params : List Nat) (rest : List UInt8) :
+    unstyled (Listing.sgr params ++ rest) = unstyled rest := by
+  simp only [Listing.sgr, Terminal.Render.csiB, List.append_assoc, List.cons_append,
+    List.nil_append]
+  exact unstyled_sgr_cons (intersperse_parameters params) rest
+
+/-- Text stays. -/
+theorem unstyled_utf8s (cs : List Char) (rest : List UInt8) :
+    unstyled (Terminal.Render.utf8s cs ++ rest) = Terminal.Render.utf8s cs ++ unstyled rest :=
+  unstyled_prefix
+    (fun b hb e => by
+      have := (Terminal.Render.utf8s_no_ctl cs b hb).1
+      rw [e] at this
+      exact absurd this (by decide))
+    rest
+
+/-- A row's pieces in color, without their styles, are its pieces without color. -/
+private theorem unstyled_renderPieces (pieces : List Listing.RowPiece) (rest : List UInt8) :
+    unstyled (Listing.renderPieces true pieces ++ rest) =
+      Listing.renderPieces false pieces ++ unstyled rest := by
+  induction pieces with
+  | nil => rfl
+  | cons piece pieces ih =>
+    cases hs : piece.style with
+    | none =>
+      simp only [Listing.renderPieces, List.flatMap_cons, hs, List.append_assoc] at ih ⊢
+      rw [unstyled_utf8s, ih]
+    | some
+      style =>
+      simp only [Listing.renderPieces, List.flatMap_cons, hs, List.append_assoc, Bool.false_eq_true,
+        ↓reduceIte] at ih ⊢
+      rw [unstyled_sgr, unstyled_utf8s, unstyled_sgr, ih]
+
+/-- Rows in color, each on a line of its own, without their styles, are the rows without color. -/
+private theorem unstyled_rows (pieces : List (String × String) → List Listing.RowPiece)
+    (rows : List (List (String × String))) (rest : List UInt8) :
+    unstyled ((rows.flatMap fun r => Listing.renderPieces true (pieces r) ++ [0x0A]) ++ rest) =
+      (rows.flatMap fun r => Listing.renderPieces false (pieces r) ++ [0x0A]) ++ unstyled rest := by
+  induction rows with
+  | nil => rfl
+  | cons r rs
+    ih =>
+    simp only [List.flatMap_cons, List.append_assoc, List.cons_append, List.nil_append]
+    rw [unstyled_renderPieces, unstyled_cons (b := 0x0A) (by decide), ih]
+
+/-- **A listing in color is the listing with styles among it**: leaving out its styles gives the
+listing without color. -/
+theorem terminalListing_unstyled (width : Option Nat) (rows : List (List (String × String))) :
+    unstyled (Listing.terminalListing true width rows) =
+      Listing.terminalListing false width rows := by
+  unfold Listing.terminalListing
+  split
+  · rw [← List.append_nil (Terminal.Render.utf8s _ ++ [0x0A]), List.append_assoc, unstyled_utf8s,
+      List.singleton_append, unstyled_cons (b := 0x0A) (by decide), unstyled_nil]
+  · have := unstyled_rows (Listing.rowPiecesIn width (Listing.layoutOf rows width.isSome)) rows []
+    simp only [List.append_nil, unstyled_nil] at this
+    simp only [↓reduceIte, Bool.false_eq_true]
+    rw [this]
+    congr 1
+    funext r
+    rw [Listing.renderPieces_plain]
+    rfl
+
+/-- **`ls` prints its rows**: a listing without color prints each row's text in the view's layout,
+within the terminal's width when it is known, on a line of its own, or `no sessions` when there is
+no row. -/
+theorem terminalListing_printed (width : Option Nat) (rows : List (List (String × String))) :
+    Listing.terminalListing false width rows =
+      Listing.printed
+        (Listing.rowText width
+          (Listing.Layout.of Terminal.Vt.charWidth Listing.cells rows width.isSome))
+        rows := by
+  rw [Listing.terminalListing_plain, ← Listing.layoutOf_eq]
+  unfold Listing.printed
+  split
+  · rw [utf8s_printable
+        (by
+          simp only [Printable]; decide)]
+    decide
+  · congr 1
+    funext r
+    rw [List.flatMap_append, utf8s_printable (Listing.rowText_printable _ _ r)]
+    rfl
+
 /-- A window title linger sets is clean: one OSC 2 whose payload is printable. -/
 theorem title_ansi_clean (title : String) : Clean (Terminal.Title.ansi title) := by
   have printable : ∀ c ∈ Terminal.Title.payload title, Printable c := fun c hc =>

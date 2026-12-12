@@ -1356,13 +1356,60 @@ theorem listing_exact_rejects_overflow_joined :
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   -- `main`, wider than a name column two wide, lays its row out as one column
   intro h
-  have one := congrArg List.length (h.2.2.2.2.2.2.2.2.2.2 { nameCol := 2 } [("name", "main")])
+  have one :=
+    congrArg List.length (h.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 2 } [("name", "main")])
   have joined :
       ((Display.Listings.overflowJoined Terminal.Vt.charWidth Display.listing).columns
             { nameCol := 2 } [("name", "main")]).length = 1 := by
     decide
   simp only [List.length_take, joined, List.length_cons, List.length_nil] at one
   omega
+
+theorem listing_exact_rejects_name_only :
+    ¬App.ListingExact (Display.Listings.nameOnly Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- a row whose session answers a title holds it
+  intro h
+  have := h.1 "s" [("title", "t")]
+  simp [Display.Listings.nameOnly] at this
+
+theorem listing_exact_rejects_unknown_live :
+    ¬App.ListingExact (Display.Listings.unknownLive Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- a live session whose daemon answered is not unknown
+  intro h
+  exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.1 (.live [("pid", "1")])) (by decide +kernel)
+
+theorem listing_exact_rejects_peer_unknown :
+    ¬App.ListingExact (Display.Listings.peerUnknown Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- a live remote session its peer reports idle is not unknown
+  intro h
+  exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.1 (.remote true "" "idle")) (by decide +kernel)
+
+theorem listing_exact_rejects_silent :
+    ¬App.ListingExact (Display.Listings.silent Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- with no row, `ls` prints `no sessions`
+  intro h
+  exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.2 none []).1 (by decide +kernel)
+
+theorem listing_exact_rejects_silent_in_color :
+    ¬App.ListingExact (Display.Listings.silentInColor Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- with no row, `ls` in color prints `no sessions` too
+  intro h
+  have styled := (h.2.2.2.2.2.2.2.2.2.2.2.2 none []).2
+  rw [(h.2.2.2.2.2.2.2.2.2.2.2.2 none []).1] at styled
+  have empty :
+      (Display.Listings.silentInColor Display.listing).terminalListing true none [] = [] := rfl
+  rw [empty, Display.unstyled_nil] at styled
+  exact absurd styled (by decide +kernel)
 
 theorem chooser_explicit :
     Selector.Picker.Explicit Selector.impl Display.listing := Selector.Picker.explicit_holds

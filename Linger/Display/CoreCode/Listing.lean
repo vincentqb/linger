@@ -323,12 +323,9 @@ def rowPieces (layout : Layout) (info : List (String × String)) : List RowPiece
 def rowText (width : Option Nat) (layout : Layout) (info : List (String × String)) : List Char :=
   (rowPiecesIn width layout info).flatMap (·.text)
 
-/-- The widest a column after the name grows, in display columns: the caption's, the program's,
-the directory's, the age's and the watchers'. A longer value is cut with `…`. -/
-def caps : List Nat := [48, 24, 32, 4, 5]
-
 /-- The layout of a view of `rows`: the name column as wide as the widest name, and each later
-column as wide as its widest cell, up to its cap when `capped`. -/
+column as wide as its widest cell, up to its cap (`caps`) when `capped`, a longer value cut with
+`…`. -/
 def layoutOf (rows : List (List (String × String))) (capped : Bool := true) : Layout where
   nameCol := rows.foldl (fun m r => max m (cols (look r "name").toList)) 0
   widths :=

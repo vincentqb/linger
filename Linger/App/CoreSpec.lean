@@ -3678,31 +3678,38 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
 /-! ## What each listing shows -/
 
 /-- **Each listing shows exactly its records' fields**, given listings (`Display.Listings`), which
-give a row's fields of a session's `info` answer and its socket's name, a row's text, its caption,
-its program, its columns and its cells, and `ls --porcelain`'s text; statuses (`Display.Statuses`),
-which hold the attention marks, the status icons and the names they read back from, and classify an
-observation; the character a listing shows for one it may not print and each character's width; what
-`serve` reads and writes as JSON (`Serve.Json`), whose records it gives of a listing's rows, and the
-JSON lines that hold them; a chooser (`Selector.Machine`), which reads
-that text and shows the fields of a target; linger's targets, whose `targetValid` says which words
-are targets; and linger's import (`I`), which tells what a pane's dismissal leaves and the panes a
-listing shows: a row's fields name its socket; a row's text reads only the keys a listing shows
-(`Display.Listing.sources`), begins with its attention mark, its status icon and its name, and is no
-wider than its width, or the four columns before its name and the name; its columns lay out its
-text, padded with blanks, each as wide as the layout's span when the name fits its column, the first
-two its mark and its icon, each with a blank; a cell reads only its sources
-(`Display.Listing.cellSources`); the caption is the title, else the status text, else the
+give a row's fields of a session's `info` answer and its socket's name, a row's status, a terminal
+listing, a row's text, its caption, its program, its columns and its cells, and `ls --porcelain`'s
+text; statuses (`Display.Statuses`), which hold the attention marks, the status icons and the names
+they read back from, and classify an observation; the character a listing shows for one it may not
+print and each character's width; what `serve` reads and writes as JSON (`Serve.Json`), whose
+records it gives of a listing's rows, and the JSON lines that hold them; a chooser
+(`Selector.Machine`), which reads that text and shows the fields of a target; linger's targets,
+whose `targetValid` says which words are targets; and linger's import (`I`), which tells what a
+pane's dismissal leaves and the panes a listing shows: a row's fields are its socket's name, under
+`name`, and then every field of its session's answer but a `name`, in order; a row's text reads only
+the keys a listing shows (`Display.Listing.sources`), begins with its attention mark, its status
+icon and its name, and is no wider than its width, or the four columns before its name and the name;
+its columns lay out its text, padded with blanks, each as wide as the layout's span when the name
+fits its column, the first two its mark and its icon, each with a blank; a cell reads only its
+sources (`Display.Listing.cellSources`); the caption is the title, else the status text, else the
 description, and never holds its program's command; `serve`'s records are the rows' fields, each
 character as a listing shows it, and porcelain is those records, one JSON line each; the chooser
 reads from porcelain the targets of the records and each one's fields, when each record's key is a
 target and no two are the same; a pane's dismissal records the pane's end and touches no socket,
 checkpoint, entry or notification socket, so that a later listing that keeps that end does not show
-the pane; and each attention and state is the status of some observation. -/
+the pane; each attention and state is the status of some observation; a row's status is the one its
+statuses give it, by where it came from (`Display.Statuses.ofRow`); and a terminal listing prints
+each row's text in the view's layout (`Display.Listing.Layout.of`), within the terminal's width when
+it is known, on a line of its own, or `no sessions` when there is no row
+(`Display.Listing.printed`), and, when it colors, those bytes with styles among them
+(`Display.unstyled`). -/
 @[expose, reducible]
 def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textChar : Char → Char)
     (charWidth : Char → Nat) (J : Serve.Json) (encodeLines : Array Serve.Record → String)
     (Sel : Selector.Machine) (T : Target.Targets) (I : Import.Importer V) : Prop :=
-  (∀ socketName info, (L.rowFields socketName info).lookup "name" = some socketName) ∧
+  (∀ socketName info,
+      L.rowFields socketName info = ("name", socketName) :: info.filter (·.1 != "name")) ∧
     (∀ width layout info info',
       (∀ key ∈ Display.Listing.sources, info.lookup key = info'.lookup key) →
         L.rowText width layout info = L.rowText width layout info') ∧
@@ -3761,10 +3768,16 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
             name ∈ (I.dismiss saved pane.name).endings ↔ name = pane.name ∨ name ∈ saved.endings) ∧
           pane ∉ I.listed later panes) ∧
     (∀ a s, ∃ o, S.classify o = { attention := a, state := s }) ∧
-    ∀ (layout : Display.Listing.Layout) (info : List (String × String)),
+    (∀ (layout : Display.Listing.Layout) (info : List (String × String)),
       (L.columns layout info).take 2 =
         [[S.mark (S.ofAttentionName ((info.lookup "attention").getD "")), ' '],
-          [S.icon (S.ofName ((info.lookup "status").getD "")), ' ']]
+          [S.icon (S.ofName ((info.lookup "status").getD "")), ' ']]) ∧
+    (∀ row, L.rowStatus row = S.ofRow row) ∧
+    ∀ width rows,
+      L.terminalListing false width rows =
+          Display.Listing.printed
+            (L.rowText width (Display.Listing.Layout.of charWidth L.cells rows width.isSome)) rows ∧
+        Display.unstyled (L.terminalListing true width rows) = L.terminalListing false width rows
 
 /-! ## Views that change only when their meaning does -/
 

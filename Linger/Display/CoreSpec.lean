@@ -260,6 +260,68 @@ def cellSources : List (List String) :=
 @[expose]
 def command (line : String) : String := (((line.splitOn " ").headD "").splitOn "/").getLast?.getD ""
 
+/-! ## What `ls` prints and shows -/
+
+/-- The widest each column after the name grows within a terminal's width, in display columns:
+the caption's, the program's, its directory's, the age's and the watchers'. -/
+@[expose]
+def caps : List Nat := [48, 24, 32, 4, 5]
+
+/-- **The layout of a view of `rows`**, each character as wide as `charWidth` says and a row's cells
+after its name as `cells` gives them: the name column as wide as the widest name, and each later
+column as wide as its widest cell, at most its cap (`caps`) when `capped`, so that each field
+starts at one column in every row. -/
+@[expose]
+def Layout.of (charWidth : Char → Nat) (cells : List (String × String) → List String)
+    (rows : List (List (String × String))) (capped : Bool) : Layout
+    where
+  nameCol :=
+    rows.foldl
+      (fun widest row => max widest ((((row.lookup "name").getD "").toList.map charWidth).sum)) 0
+  widths :=
+    caps.zipIdx.map fun (cap, i) =>
+      let widest :=
+        rows.foldl
+          (fun widest row => max widest ((((cells row).getD i "").toList.map charWidth).sum)) 0
+      if capped then min cap widest else widest
+
+/-- **What a terminal listing prints**, of each row's text: the text of each row, in order, as
+UTF-8, on a line of its own that a line feed ends, or `no sessions` on its line when there is no
+row. -/
+@[expose]
+def printed (rowText : List (String × String) → List Char) (rows : List (List (String × String))) :
+    List UInt8 :=
+  if rows.isEmpty then "no sessions\n".toList.flatMap String.utf8EncodeChar
+  else rows.flatMap fun row => (rowText row ++ ['\n']).flatMap String.utf8EncodeChar
+
+/-- The progress a field of an answer names, as a daemon writes it: `normal`, `error`,
+`indeterminate` and `paused` each the state of its name, and any other text none. -/
+@[expose]
+def progressNamed : String → Option Terminal.Mediation.Progress
+  | "normal" => some .normal
+  | "error" => some .error
+  | "indeterminate" => some .indeterminate
+  | "paused" => some .paused
+  | _ => none
+
+/-- **What a live session's answer says of it**, the observation its row is classified from: that
+its daemon answered, when the answer carries a `pid` or a `cmd` that is not empty, as every answer
+does; that its daemon is up, as the socket that answered is; the status its `exit` field gives in
+decimal, once its program ended; the progress its `progress` field names; that a command runs,
+when its `running` field is `true`; that new lines entered its history since the last look, when
+its `unseen` field is `true` and the answer carries `running`, since a daemon older than that field
+meant by `unseen` any output since the look; and an ask, when its `asks` field is `true`. A field
+that is missing or reads otherwise says no. -/
+@[expose]
+def observe (info : List (String × String)) : Status.Obs where
+  known := info.any fun field => (field.1 == "pid" || field.1 == "cmd") && field.2 != ""
+  daemonUp := true
+  exit := (info.lookup "exit").bind String.toNat?
+  progress := progressNamed ((info.lookup "progress").getD "")
+  running := info.lookup "running" == some "true"
+  unseen := (info.lookup "running").isSome && info.lookup "unseen" == some "true"
+  asks := info.lookup "asks" == some "true"
+
 /-! ## A session's record as JSON
 
 A listing row holds each field a session reports as a key and its text. Its record, as
@@ -457,6 +519,27 @@ def Piece.Ok : Piece → Prop
 def Clean (bytes : List UInt8) : Prop :=
   ∃ pieces : List Piece, (∀ p ∈ pieces, p.Ok) ∧ pieces.flatMap Piece.bytes = bytes
 
+/-- Whether a byte may stand among a select graphic rendition's parameters: a decimal digit or
+`;`. -/
+@[expose]
+def sgrParameter (b : UInt8) : Bool := (0x30 ≤ b && b ≤ 0x39) || b == 0x3B
+
+/-- **Bytes without their styles**: the bytes with each select graphic rendition sequence left out,
+`ESC [`, parameters of decimal digits and `;`, and `m`, and every other byte kept, in order. -/
+@[expose]
+def unstyled : List UInt8 → List UInt8
+  | [] => []
+  | [b] => [b]
+  | b :: c :: rest =>
+    if b = 0x1B ∧ c = 0x5B ∧ (rest.dropWhile sgrParameter).head? = some 0x6D then
+      unstyled (rest.dropWhile sgrParameter).tail
+    else b :: unstyled (c :: rest)
+termination_by bytes => bytes.length
+decreasing_by
+  all_goals simp_wf
+  · have := (List.dropWhile_suffix sgrParameter (l := rest)).length_le
+    omega
+
 /-- The first key a view orders rows by, whether there is something for you: `⚑` 0, `∙` 1, and
 2 for nothing. -/
 @[expose]
@@ -510,6 +593,26 @@ structure Statuses where
   name : Status.State → String
   /-- The state a porcelain word names. -/
   ofName : String → Status.State
+
+/-- **The status a listing shows of a row**, by where the row came from (`Listing.Row`), as these
+statuses classify what linger observes and read a peer's words. Of a live session, they classify
+what its daemon's answer says (`Listing.observe`); of an interrupted one, no daemon and no ending;
+of an ended one, no daemon, the status its end record holds and news nobody saw; of an unreadable
+one, no answer; and of one whose end record speaks for its daemon, what the record says. A remote
+one shows its peer's attention, and its peer's state while the peer lists it live or says that its
+program ended, and resumable otherwise. -/
+@[expose]
+def Statuses.ofRow (S : Statuses) : Listing.Row → Status.Status
+  | .live info => S.classify (Listing.observe info)
+  | .stale => S.classify { daemonUp := false }
+  | .ended status => S.classify { daemonUp := false, exit := some status, unseen := true }
+  | .broken => S.classify { known := false }
+  | .published progress running unseen asks => S.classify { progress, running, unseen, asks }
+  | .remote live attention status =>
+    ⟨S.ofAttentionName attention,
+      if live = true ∨ S.ofName status = .exitedOk ∨ S.ofName status = .exitedBad then
+        S.ofName status
+      else .resumable⟩
 
 /-- linger's listings: a row's fields and its status, a terminal listing, a row's text, columns,
 cells, caption and program, `ls --porcelain`'s text, the order of a listing's rows and of names,

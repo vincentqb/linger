@@ -4476,6 +4476,41 @@ theorem listing_exact_rejects_overflow_joined :
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   sorry
 
+@[kills listing_exact]
+theorem listing_exact_rejects_name_only :
+    ¬App.ListingExact (Display.Listings.nameOnly Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_unknown_live :
+    ¬App.ListingExact (Display.Listings.unknownLive Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_peer_unknown :
+    ¬App.ListingExact (Display.Listings.peerUnknown Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_silent :
+    ¬App.ListingExact (Display.Listings.silent Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_silent_in_color :
+    ¬App.ListingExact (Display.Listings.silentInColor Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
 theorem chooser_explicit : Selector.Picker.Explicit Selector.impl Display.listing := by sorry
 
 @[kills chooser_explicit]
