@@ -9,8 +9,9 @@ public section
 The world claims the session headlines take as hypotheses, each over the foreign behaviour it
 constrains, which it takes as a parameter, and each with the observation that would falsify it:
 what the file system keeps of what linger saves, what a program in raw mode reads, what a started
-program sees of its start, what a pty reports of its foreground and of its echo, how SIGKILL and poll(2) behave, that the effect executor answers every
-effect, and that the operating system grants a lock only when no process holds it. -/
+program sees of its start, what a pty reports of its foreground and of its echo, how SIGKILL and
+poll(2) behave, that every process on the host reads one monotonic clock, that the effect executor
+answers every effect, and that the operating system grants a lock only when no process holds it. -/
 
 namespace Linger.Session
 
@@ -136,6 +137,17 @@ returns so at all. -/
 @[expose, reducible]
 def Poll.Sleeps (quiet : Int32 → Nat → Prop) : Prop :=
   ∀ timeout ms, quiet timeout ms → 0 ≤ timeout.toInt ∧ timeout.toInt ≤ ms
+
+/-- Every process on the host reads one monotonic clock. `read process instant` is what `process`
+reads of the host's monotonic clock (`Os.Shell.monotonicMs`), in milliseconds, at `instant`, the
+instants numbered in the order they come: of two reads, by one process or by two, the later is
+never below the earlier, so that a time one process read compares with a time another read, as an
+attached client compares when it attached with when another session's daemon dated its ask. A
+read below one that a process made before it falsifies it: a process in a Linux time namespace of
+its own, whose monotonic clock Linux offsets, can read one. -/
+@[expose, reducible]
+def Clock.Shared (read : Nat → Nat → Nat) : Prop :=
+  ∀ first second earlier later, earlier ≤ later → read first earlier ≤ read second later
 
 end Linger.Session
 

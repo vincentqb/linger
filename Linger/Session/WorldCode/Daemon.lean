@@ -369,8 +369,9 @@ def finishSaves (rt : Rt M) : IO (Rt M) := do
 /-- Ask the name's end record to say what the daemon now sees of the output, when that changed
 since it last asked: output arriving, output going stale and someone looking each change it once,
 so a burst of output asks at most twice. An ask is dated as `Record.askStart` says, a new one at
-`now`, the round's time, so that a client tells only of an ask that began after it attached. The
-write runs off the loop (`records`). -/
+`now`, the round's time, which the daemon reads of the clock every process on the host reads, so
+that a client tells only of an ask that began after it attached (`before_attach_untold`, over the
+world claim `Clock.Shared`). The write runs off the loop (`records`). -/
 def publish (rt : Rt M) (now : Nat) : IO (Rt M) := do
   let status := M.status rt.st
   let ask := Linger.Session.Record.askStart rt.ask status.asks now

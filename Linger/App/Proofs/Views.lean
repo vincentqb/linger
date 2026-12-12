@@ -1,6 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
+public import Linger.Session.WorldSpec
 import Linger.Display.CoreCode.Alert
 import Linger.Display.CoreCode.Title
 import Linger.Display.CoreCode.View
@@ -20,7 +21,9 @@ import all Linger.Session.Proofs.Status
 
 `views_stable` states once, as `Linger.App.ViewsStable`, when each view linger shows changes. The
 headlines it took the place of are derived here of any parts that meet it, and it is proved of
-linger's own. -/
+linger's own. Under the world claim `Session.Clock.Shared`, that every process on the host reads
+one monotonic clock, which `before_attach_untold` takes as a hypothesis, an alert tells of no ask
+that a daemon dated before the client attached. -/
 
 public section
 
@@ -166,6 +169,26 @@ theorem ViewsStable.announce_changes
               since < start ∧ ∀ before, (name, before) ∈ known → before < start) ∧
       ((current.map (·.1)).Nodup → (L.announce since known current own).Nodup) :=
   h.2.2.2.2.2.2.1 since known current own name
+
+/-- **An ask dated before the client attached is never told**: of any views that change only when
+their meaning does, and of a host whose processes read one monotonic clock (the world claim
+`Session.Clock.Shared`), an alert names no session whose every start in the listing is a time a
+daemon read of the clock no later than the client read it as it attached, however late the listing
+says it. -/
+theorem ViewsStable.before_attach_untold
+    (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L)
+    (read : Nat → Nat → Nat) (shared : Session.Clock.Shared read) (client attached : Nat)
+    (known : List (String × Nat)) (current : List (String × Option Nat)) (own name : String)
+    (dated :
+      ∀ start,
+        (name, some start) ∈ current →
+          ∃ daemon asked, asked ≤ attached ∧ read daemon asked = start) :
+    name ∉ L.announce (read client attached) known current own := by
+  intro told
+  obtain ⟨_, start, listed, after, _⟩ :=
+    (h.announce_changes (read client attached) known current own name).1.1 told
+  obtain ⟨daemon, asked, early, rfl⟩ := dated start listed
+  exact Nat.lt_irrefl _ (Nat.lt_of_lt_of_le after (shared daemon client asked attached early))
 
 /-- **`sort_attention_first`, which `views_stable` replaced**: of any views that change only when
 their meaning does, a sort keeps the rows and puts those that need attention first. -/

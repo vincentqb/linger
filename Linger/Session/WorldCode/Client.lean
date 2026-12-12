@@ -383,7 +383,8 @@ private def converse (name : String) (fd : UInt32)
           -- only once the terminal is raw: a key typed once the daemon lists this client, ctrl-C
           -- or the detach key among them, is a byte it reads, never the signal of a cooked
           -- terminal; and an ask that began before the client asks, however late its record says
-          -- it, is no news
+          -- it, is no news, its daemon having dated it by the clock this process reads
+          -- (`before_attach_untold`, over the world claim `Clock.Shared`)
           let since ← monotonicMs
           sendMsg fd (.attach mode cols rows)
           while !leaving do

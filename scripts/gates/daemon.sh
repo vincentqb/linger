@@ -283,7 +283,9 @@ flat_has "$daemon_code" 'private def executeEffect [(]st : M[.]State[)] [(]rt : 
   || fail "the driver's effect executor must answer every effect with its reply and raise nothing"
 # A record dates the ask it publishes as `Record.askStart` says, a new one at the round's time,
 # which a failed write leaves, so that an attached client tells only of an ask that began after it
-# attached, once (`views_stable`).
+# attached, once (`views_stable`), the round's time read of the clock every process on the host
+# reads (`before_attach_untold`, over the world claim `Clock.Shared`, which its check and the
+# attach suite test).
 for tie in \
   '[|] [.]checkpoint => do return [(][{] rt with saves := ← rt[.]saves[.]ask [(]rt[.]saveCkpt st[)] [}], false[)]' \
   'match Linger[.]Session[.]process[.]done w with [|] [(]w, some write[)] => return [(][{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}], some ended[)]' \

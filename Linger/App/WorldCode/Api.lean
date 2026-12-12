@@ -821,8 +821,9 @@ attention, which counts a live session whose daemon did not answer within `title
 `previous`, the sample before, did (`Linger.Display.listing.held`), its summary, what the client
 knows then of each session's asks, from `known`, what it knew before (`Alert.known`), and a
 notification for each session, other than `own`, whose ask, as its end record dates it, began
-after `since` and after every ask of it in `known` (`Alert.announce`), with its notification's
-text, which only those sessions are asked for, within the same window, or `bell`. -/
+after `since`, both read of the host's one monotonic clock (`before_attach_untold`, over the world
+claim `Clock.Shared`), and after every ask of it in `known` (`Alert.announce`), with its
+notification's text, which only those sessions are asked for, within the same window, or `bell`. -/
 private def attentionSample (own : String) (since : Nat)
     (previous : Option (List (String × Linger.Display.Status.Attention)))
     (known : List (String × Nat)) : IO Client.Sample := do

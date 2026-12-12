@@ -451,6 +451,42 @@ public def checkPollSleeps : IO Unit := do
       finally
         close listen
 
+/-- What this process reads of the host's monotonic clock (`Os.Shell.monotonicMs`), in
+milliseconds, printed on a line of its own: what the checks' executable does as
+`checks --clock-probe` (`Verify.Checks`), a process of its own that the check of `Clock.Shared`
+starts. -/
+public def clockProbe : IO Unit := do
+  IO.println (← monotonicMs)
+
+/-- Every process on the host reads one monotonic clock: the check starts five processes of the
+checks' own executable, one after another, each of which reads the clock once, prints what it read
+and ends (`clockProbe`), and it reads the clock itself just before it starts each and once each has
+ended. Each process's read is no lower than the check's before the process started, no higher than
+the check's once it ended, and no lower than the read of the process before it: of two reads, by
+the check and a process it started or by two of those, one made after the other is never below
+it. It covers Lean programs that read the clock as linger's client and daemon do, each a process
+of its own; the claim is of every process on the host. -/
+@[tests Clock.Shared]
+public def checkClockShared : IO Unit := do
+  let self := (← IO.appPath).toString
+  let mut last := 0
+  for _ in List.range 5 do
+    let before ← monotonicMs
+    let ran ←
+      Os.Checks.run "a process that reads the clock to end"
+          { cmd := self, args := #["--clock-probe"] }
+    let after ← monotonicMs
+    let printed := (String.fromUTF8? ran.stdout).getD ""
+    match ((printed.splitOn "\n").head?).bind String.toNat? with
+    | none =>
+      refute s!"a process that reads the clock printed no reading ({ran.exitCode}): {printed}"
+    | some reading =>
+      unless before ≤ reading && reading ≤ after && last ≤ reading do
+        refute
+            s!"a process read {reading} ms of the clock, the check {before} ms before it \
+          started and {after} ms once it ended, and the process before it {last} ms"
+      last := reading
+
 /-- A daemon's transport to a client that connected to `listen` at `path` and hung up. -/
 def hungUp (listen : UInt32) (path : String) : IO Shell.Daemon.Conn := do
   let client ← unixConnect path

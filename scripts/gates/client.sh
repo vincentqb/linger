@@ -128,7 +128,9 @@ code_grep '^[[:space:]]+let r ← unixConnect path nonblocking$' Linger/Session/
 # Attention is sampled in the client's process, one task at a time, and an
 # outstanding sample is joined after the socket closes; a sample's notifications are written
 # only between the program's sequences, and tell only of an ask that began after the client asked
-# to attach, by the time it took just before it asked (`views_stable`).
+# to attach, by the time it took just before it asked (`views_stable`), of the clock the daemon
+# that dated the ask read too (`before_attach_untold`, over the world claim `Clock.Shared`, which
+# its check and the attach suite test).
 # Linger.Display.Suites.Title checks that an idle client reaps no children and that detach joins a
 # held sample.
 client_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Client.lean)"
