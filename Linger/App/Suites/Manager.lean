@@ -519,6 +519,26 @@ private def Session.typeQuery (s : Session) (text query : String) : IO Bool := d
   s.text text
   s.prompt query start
 
+/-- Whether two screens draw row `row` alike, cell by cell. -/
+private def sameRow (a b : Vt) (row : Nat) : Bool :=
+  (List.range a.colCount).all fun col => a.getCell col row == b.getCell col row
+
+/-- Whether what the picker wrote since `start` painted only the rows that changed since then:
+over a screen covered with `X`, each row the screen shows as it did at `start` stays covered, and
+each other row shows as the screen does. A key that repainted the screen, or a row it left as it
+was, leaves a row painted that no key changed, whether the picker wrote that alone or with the
+update of a later key. -/
+private def Session.paintedOnly (s : Session) (start : Nat) : IO Bool := do
+  let (cols, rows) ← winsizeGet s.client.fd
+  let output ← s.output.get
+  let screen := fun (bytes : ByteArray) => (Vt.init cols.toNat rows.toNat).feedBytes bytes
+  let before := screen (output.extract 0 start)
+  let after := screen output
+  let covered := screen (ByteArray.mk (List.replicate (cols.toNat * rows.toNat) 0x58).toArray)
+  let painted := covered.feedBytes (output.extract start output.size)
+  return (List.range after.rowCount).all fun row =>
+      if sameRow before after row then sameRow covered painted row else sameRow after painted row
+
 private def Session.result (s : Session) : IO (Option Nat) := do
   let _ ← s.until "MANAGER-EXIT:"
   let _ ← s.client.reap
@@ -1285,17 +1305,20 @@ private def inputChecks (e : Env) : IO Unit := do
           s.text "\x0e"
           unless ← s.selected "Bravo" selection do
             return false
-          s.observe 100
           let start ← s.mark
           s.text "\x04"
-          s.observe 400
-          let quiet := (← s.mark) == start
+          -- the picker reads keys in order: once Ctrl-P has moved the highlight up from Bravo, it
+          -- has read Ctrl-D and painted what Ctrl-D changed (`paintedOnly`)
+          s.text "\x10"
+          let moved ← s.selected "Beta" start
+          let quiet ← s.paintedOnly start
           let waiting := !(← (f.root / "result").pathExists)
           let vt := (Vt.init 80 12).feedBytes (← s.output.get)
           let screen := String.fromUTF8! (ByteArray.mk (screenText vt).toArray)
-          IO.FS.writeFile (f.root / "ctrl-d-observation") s!"quiet={quiet}\nwaiting={waiting}\n"
+          IO.FS.writeFile (f.root / "ctrl-d-observation")
+              s!"moved={moved}\nquiet={quiet}\nwaiting={waiting}\n"
           s.text "\x03"
-          return quiet && waiting && has screen "  › B 2" && has screen "  ▸   ? Bravo" &&
+          return moved && quiet && waiting && has screen "  › B 2" && has screen "  ▸   ? Beta" &&
               (← restored s 130) &&
               (← f.visits) == listed
   -- a signal that ends the picker leaves it as a cancellation does, and its answer says which
@@ -1744,13 +1767,15 @@ private def displayChecks (e : Env) : IO Unit := do
   check e "unchanged-keys"
       "picker clamped movement, empty editing and ignored controls cause no repaint" fun f =>
       withPrompt f.picker #[] fun s => do
-        s.observe 100
         let start ← s.mark
         s.text "\x1b[A\x10\x1b[H\x7f\x08\x15\x00\x07"
-        s.observe 350
-        let quiet := (← s.mark) == start
+        -- the picker reads keys in order: once the arrow down has moved the highlight, it has
+        -- read the keys before it and painted what they changed (`paintedOnly`)
+        s.text "\x1b[B"
+        let moved ← s.selected "Beta" start
+        let quiet ← s.paintedOnly start
         s.text "\x03"
-        return quiet && (← restored s 130)
+        return moved && quiet && (← restored s 130)
 
 /-- Wait, under the hang guard, until listing `serial` has started, or completed. -/
 private def Fixture.waitListing (f : Fixture) (serial : Nat) (completed : Bool := false) :
@@ -1764,6 +1789,20 @@ guard. -/
 private def Fixture.waitListings (f : Fixture) (first last : Nat) : IO Bool := do
   for serial in [first:last + 1] do
     unless ← f.waitListing serial true do
+      return false
+  return true
+
+/-- `Fixture.waitListing`, reading this terminal as it waits: once listing `serial` has started,
+or completed, what the picker wrote before it began that listing's child has been read. -/
+private def Session.waitListing (s : Session) (serial : Nat) (completed : Bool := false) :
+    IO Bool :=
+  s.await s!"listing {serial} to {if completed then "complete" else "start"}"
+    ((s.fixture.root / s!"list-{if completed then "completed" else "started"}-{serial}").pathExists)
+
+/-- `Fixture.waitListings`, reading this terminal as it waits. -/
+private def Session.waitListings (s : Session) (first last : Nat) : IO Bool := do
+  for serial in [first:last + 1] do
+    unless ← s.waitListing serial true do
       return false
   return true
 
@@ -1978,9 +2017,8 @@ private def refreshKeyChecks (e : Env) : IO Unit := do
           unless ← s.selected "+ Create B" selection do
             return false
           -- the opening's listing queried remote hosts, the two after it only local sessions
-          unless ← f.waitListing 3 do
+          unless ← s.waitListing 3 do
             return false
-          s.observe 100
           let start ← s.mark
           s.text "\x0c"
           -- it has read the key once it paints every row
@@ -1990,7 +2028,9 @@ private def refreshKeyChecks (e : Env) : IO Unit := do
           let fetched ← f.listingKind 4
           f.releaseListing 4
           let relisted ← f.waitListing 4 true
-          s.observe 400
+          -- the picker paints what a listing changed before the next one starts, a second after
+          -- it (`nextListing`)
+          let settled ← s.waitListing 5
           let vt ← s.capture "ctrl-l-frame"
           let output ← s.output.get
           -- over a screen something else covered with `X`, what the picker wrote after the key
@@ -2001,9 +2041,11 @@ private def refreshKeyChecks (e : Env) : IO Unit := do
             screenText (covered.feedBytes (output.extract start output.size)) == screenText vt
           let screen := String.fromUTF8! (ByteArray.mk (screenText vt).toArray)
           IO.FS.writeFile (f.root / "ctrl-l-observation")
-              s!"listings={← f.listings}\ncleared={cleared}\nfetched={fetched}\nredrawn={redrawn}\n"
+              s!"listings={← f.listings}\ncleared={cleared}\nfetched={fetched}\n\
+                redrawn={redrawn}\nsettled={settled}\n"
           s.text "\x03"
-          return cleared && fetched == some true && relisted && redrawn && has screen "  › B" &&
+          return cleared && fetched == some true && relisted && settled && redrawn &&
+              has screen "  › B" &&
               has screen "  ▸ + Create B" &&
               (← restored s 130) &&
               (← f.visits) == listed
@@ -2020,18 +2062,15 @@ private def refreshKeyChecks (e : Env) : IO Unit := do
           s.text "\x1b[F"
           unless ← s.selected "+ Create B" selection do
             return false
-          unless ← f.waitListing 3 do
+          unless ← s.waitListing 3 do
             return false
-          s.observe 100
           let start ← s.mark
           s.text "\x12"
-          s.observe 400
-          let quiet := (← s.mark) == start
-          -- the picker reads keys in order, so it has read Ctrl-R once it has moved the highlight
-          -- up and back down
-          let up ← s.mark
+          -- the picker reads keys in order: once the arrow up has moved the highlight, it has read
+          -- Ctrl-R and painted what Ctrl-R changed (`paintedOnly`)
           s.text "\x1b[A"
-          let moved ← s.untilOutput (·.size > 0) up "the highlight to move up"
+          let moved ← s.selected "Bravo" start
+          let quiet ← s.paintedOnly start
           let down ← s.mark
           s.text "\x1b[B"
           let back ← s.selected "+ Create B" down
@@ -2064,10 +2103,10 @@ private def refreshKeyChecks (e : Env) : IO Unit := do
       "picker repeats complete listings about one second apart without repainting unchanged snapshots"
       fun f =>
       withPrompt f.picker #[] fun s => do
-        s.observe 100
         let start ← s.mark
-        let repeated ← f.waitListings 1 3
-        s.observe 100
+        -- the picker paints what a listing changed before the next one starts, a second after it
+        -- (`nextListing`), so once the third has ended, it has painted what the second changed
+        let repeated ← s.waitListings 1 3
         let quiet := (← s.mark) == start
         let starts :=
           (lines (← readText (f.root / "list-starts"))).filterMap fun line =>
@@ -2184,13 +2223,19 @@ private def refreshRemoteChecks (e : Env) : IO Unit := do
           let gone ←
             s.untilScreen (fun vt => (rowText vt 0).trimAscii.toString == plain) cleared
                 "the header to give no age"
-          s.observe 1200
+          -- the listings after the one Ctrl-L asked for list local rows alone, and the picker
+          -- paints what the first changed before the second starts, a second after it
+          -- (`nextListing`)
+          let asked := ((← f.listings).zipIdx.filter (·.1.1)).getLast?.map (·.2 + 1)
+          let settled ← s.waitListing (asked.getD 0 + 2)
           let after ← s.capture "remote-age-gone"
           let screen := String.fromUTF8! (ByteArray.mk (screenText after).toArray)
           IO.FS.writeFile (f.root / "age-observation")
-              s!"first={ageOf older}\nnext={ageOf newer}\nheader-only={headerOnly}\ngone={gone}\nheader-after={rowText after 0}\nlistings={← f.listings}\n"
+              s!"first={ageOf older}\nnext={ageOf newer}\nheader-only={headerOnly}\n\
+                gone={gone}\nasked={asked}\nsettled={settled}\n\
+                header-after={rowText after 0}\nlistings={← f.listings}\n"
           s.text "\x03"
-          return headerOnly && gone && (rowText after 0).trimAscii.toString == plain &&
+          return headerOnly && gone && settled && (rowText after 0).trimAscii.toString == plain &&
               !has screen "work@host" &&
               (← restored s 130) &&
               (← f.visits) == listed
