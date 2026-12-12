@@ -539,6 +539,10 @@ private def Session.paintedOnly (s : Session) (start : Nat) : IO Bool := do
   return (List.range after.rowCount).all fun row =>
       if sameRow before after row then sameRow covered painted row else sameRow after painted row
 
+/-- The bytes that begin a frame that paints every row (`Picker.frame`), as the picker writes once
+it has read the refresh key, and no update of the rows that changed writes. -/
+private def fullFrame : List UInt8 := Terminal.Render.csiNum 0 0x6D ++ Terminal.Render.csiPlain 0x48
+
 private def Session.result (s : Session) : IO (Option Nat) := do
   let _ ← s.until "MANAGER-EXIT:"
   let _ ← s.client.reap
@@ -991,7 +995,10 @@ private def usageChecks (e : Env) : IO Unit := do
           unless ← s.typeQuery "-invalid name" "-invalid name" do
             return false
           s.text "\r"
-          s.observe 350
+          -- the chooser reads keys in order: once the next key's edit shows, it has read Enter and
+          -- kept the chooser open, which it leaves to create a session
+          unless ← s.typeQuery "x" "-invalid namex" do
+            return false
           let waiting := !(← (f.root / "result").pathExists)
           let noSession := (← state.readDir).isEmpty
           s.text "\x03"
@@ -1273,9 +1280,14 @@ private def creationChecks (e : Env) : IO Unit := do
             unless ← s.typeQuery query query do
               return false
             s.text "\r"
-            s.observe 350
-            let output ← s.output.get
-            let vt := (Vt.init 80 12).feedBytes output
+            -- the picker reads keys in order: once the next keys' edits show, it has read Enter
+            -- and kept the chooser open, which it leaves to attach, and the frame that shows the
+            -- query again shows its rows
+            unless ← s.typeQuery "x" (query ++ "x") do
+              return false
+            unless ← s.typeQuery "\x7f" query do
+              return false
+            let vt := (Vt.init 80 12).feedBytes (← s.output.get)
             let noChoice := !hasText (ByteArray.mk (screenText vt).toArray) "Create "
             let waiting := !(← (f.root / "result").pathExists)
             let noAttach := (← f.visits) == listed
@@ -1334,22 +1346,35 @@ private def inputChecks (e : Env) : IO Unit := do
             return false
           kill (UInt32.ofNat pid) sig
           return ← restored s (128 + sig.toNat)
-  check e "split-arrow" "picker probe decodes an arrow split between reads" fun f =>
+  check e "split-arrow" "picker probe decodes an arrow split between reads" fun f => do
+      -- the arrow down reaches the second row, which the letter it ends with does not find
+      f.listing (namesListing ["Alpha", "Gamma", "Beta"])
       withPrompt f.picker #[] fun s => do
-        s.text "\x1b["
-        s.observe 50
-        return (← acceptThenCancel s "B\r") && (← f.visits) == attachVisit ["Beta"]
+          s.text "\x1b["
+          -- a claim about time: the arrow's two parts come within the escape deadline, `Input`'s
+          -- 150 ms, of each other, as a key split between reads does; a host that held the second
+          -- past it fails the check, the picker having dropped the first (`Input.flush`) and found
+          -- `Beta` by the letter
+          s.observe 50
+          return (← acceptThenCancel s "B\r") && (← f.visits) == attachVisit ["Gamma"]
   check e "split-utf8" "picker probe retains split UTF-8 query characters" fun f => do
       let target := "work@界é"
       f.listing (namesListing ["other", target])
       withPrompt f.picker #[] fun s => do
+          -- a claim about time: each character's bytes come within the escape deadline, `Input`'s
+          -- 150 ms, of each other; a host that held the rest past it fails the check, the picker
+          -- having dropped the byte it held (`Input.flush`) and then the rest, which follow no
+          -- first byte. The check waits for the first character only once its bytes are in, so
+          -- that no deadline runs while the picker paints it and the check reads it.
+          let start ← s.mark
           s.send (ByteArray.mk #[0xE7])
           s.observe 50
-          let start ← s.mark
-          s.send (ByteArray.mk #[0x95, 0x8C, 0xC3])
+          s.send (ByteArray.mk #[0x95, 0x8C])
           unless ← s.prompt "界" start do
             return false
           let next ← s.mark
+          s.send (ByteArray.mk #[0xC3])
+          s.observe 50
           s.send (ByteArray.mk #[0xA9])
           unless ← s.prompt "界é" next do
             return false
@@ -1361,12 +1386,17 @@ private def inputChecks (e : Env) : IO Unit := do
       withPrompt f.picker #[] fun s => do
           unless ← s.typeQuery "\x1b[200~alpha" "alpha" do
             return false
+          -- a claim about time, a lower bound: the paste outlasts an idle longer than the escape
+          -- deadline, which a busy host only lengthens
           s.observe 350
+          -- the picker reads keys in order: once the text after the newlines shows, it has read
+          -- them and kept the chooser open, which it leaves to attach
           unless ← s.typeQuery "\r\nbeta" "alphabeta" do
             return false
-          s.observe 200
           let waiting := !(← (f.root / "result").pathExists)
           let noAttach := (← f.visits) == listed
+          -- a claim about time: the end marker's parts come within the escape deadline of each
+          -- other; a host that held the second past it fails the check, the paste going on
           s.text "\x1b[20"
           s.observe 50
           s.text "1~"
@@ -1381,19 +1411,29 @@ private def inputChecks (e : Env) : IO Unit := do
         unless ← s.typeQuery "-bad " "-bad " do
           return false
         s.text "\x1b[200~\x00\x07\x7f\u0085\r\n\x03\x04\x0c\x12\x1b[201~"
-        s.observe 350
         s.text "\r"
-        s.observe 350
+        -- the picker reads keys in order: once the next key's edit shows after the query typed
+        -- before the paste, it has read the paste and Enter, inserted none of the pasted
+        -- controls, and kept the chooser open, which it leaves to attach or cancel
+        unless ← s.typeQuery "x" "-bad x" do
+          return false
         let output ← s.output.get
         let frame := output.extract start output.size
         let screen := ByteArray.mk (screenText ((Vt.init 80 12).feedBytes output)).toArray
-        let ignored := !hasText screen "Create " && !hasText frame "\u0085"
+        let noRow := !hasText screen "Create "
+        let echoed := hasText frame "\u0085"
+        -- a refresh paints a whole frame, which nothing else since the prompt does here
+        let refreshed := hasBytes frame fullFrame
         let waiting := !(← (f.root / "result").pathExists)
         let noCommand := (← f.visits) == listed
+        IO.FS.writeFile (f.root / "paste-observation")
+            s!"no-row={noRow}\nechoed={echoed}\nrefreshed={refreshed}\nwaiting={waiting}\n\
+              no-command={noCommand}\n"
         unless ← s.typeQuery "\x15Beta" "Beta" do
           return false
         let clean ← acceptThenCancel s
-        return ignored && waiting && noCommand && clean && (← f.visits) == attachVisit ["Beta"]
+        return noRow && !echoed && !refreshed && waiting && noCommand && clean &&
+            (← f.visits) == attachVisit ["Beta"]
 
 private def lastColumnBlank (vt : Vt) : Bool :=
   (List.range vt.rowCount).all fun row =>
@@ -1831,10 +1871,6 @@ private def Fixture.listingKind (f : Fixture) (serial : Nat) : IO (Option Bool) 
 /-- When listing `serial` completed, on the monotonic clock this process reads too. -/
 private def Fixture.completedAt (f : Fixture) (serial : Nat) : IO (Option Nat) := do
   return (← readText (f.root / s!"list-completed-{serial}")).trimAscii.toString.toNat?
-
-/-- The bytes that begin a frame that paints every row (`Picker.frame`), as the picker writes once
-it has read the refresh key, and no update of the rows that changed writes. -/
-private def fullFrame : List UInt8 := Terminal.Render.csiNum 0 0x6D ++ Terminal.Render.csiPlain 0x48
 
 /-- The refresh checks of what an automatic refresh keeps of the rows a visit shows, and what it
 changes. -/
