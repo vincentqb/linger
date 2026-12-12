@@ -989,9 +989,9 @@ def misasked {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (e
 
 /-! ## Wrong watches
 
-The wrong parts of a watch's looks, flushes, reads and end, and of the sessions table's listings
-and writes. A family of them picks the watches it steps wrong by kind (`Watch.Kind`) and the events
-by occasion (`Watch.Occasion`). -/
+The wrong parts of a watch's request, looks, flushes, reads, partings and end, and of the sessions
+table's listings and writes. A family of them picks the watches it steps wrong by kind
+(`Watch.Kind`) and the events by occasion (`Watch.Occasion`). -/
 
 /-- A kind of watch, by which a wrong connection picks the watches it steps wrong. -/
 inductive Watch.Kind where
@@ -1086,6 +1086,32 @@ def lookFlushes {σ D : Type} (k : Watch.Kind) (watching : σ → Id → Option 
       ((step (step s ev).1 (.flush id)).1, (step s ev).2)
     else step s ev
   | _ => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, that on the occasion `o` of a watch of
+the kind `k` holds the state `step` leaves but sends nothing, and otherwise steps as `step`
+does. -/
+@[expose]
+def mutesOn {σ D : Type} (o : Watch.Occasion) (k : Watch.Kind)
+    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ)
+    (ev : Event) : σ × List Effect :=
+  match ev.occasion? with
+  | some (o', id) =>
+    if o' = o ∧ (watching s id).map Watch.kind = some k then ((step s ev).1, []) else step s ev
+  | none => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, whose results are `result`, that on
+the occasion `o` of a watch of the kind `k` answers the watch's request `done` after what `step`
+sends, holding the state `step` leaves, and otherwise steps as `step` does. -/
+@[expose]
+def answersOn {σ D : Type} (o : Watch.Occasion) (k : Watch.Kind)
+    (watching : σ → Id → Option (Watch D)) (result : Api.Found → Shows → Value)
+    (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) : σ × List Effect :=
+  match ev.occasion? with
+  | some (o', id) =>
+    if o' = o ∧ (watching s id).map Watch.kind = some k then
+      ((step s ev).1, (step s ev).2 ++ [.answer id (result .done {})])
+    else step s ev
+  | none => step s ev
 
 /-- A wrong part: a connection, of states read as `watching`, whose results are `result`, that
 answers a history's first look with what the result of a screen's shows of the screen it found,
@@ -1228,6 +1254,68 @@ def chattyScreen {σ D : Type} (watching : σ → Id → Option (Watch D))
               (Screen.update id { lines := [], removed := [], cursor := none, title := none })])
       else step s (.flush id)
     | _ => step s (.flush id)
+  | ev => step s ev
+
+/-- A wrong part: a step that takes `session/table` for `session/attach` of the same params, so
+that it attaches to the session rather than watching its table, and otherwise steps as `step`
+does. -/
+@[expose]
+def tableAsAttach {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some id, "session/table", params) =>
+      step s (.received (.ok (request id "session/attach" params)))
+    | _ => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a step that takes the parting of a connection that carries a grid as a look at
+the grid, so that a table its connection left stays writable, and otherwise steps as `step`
+does. -/
+@[expose]
+def partedLook {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .parted id (some grid) => step s (.tabled id grid)
+  | ev => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, whose tables decode their connections
+as `feed` does, which `failed` says broke, that answers none of the controls an open table's link
+awaits when a read of its connection breaks its framing, holding the state `step` leaves, and
+otherwise steps as `step` does. -/
+@[expose]
+def breakUnsettled {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (feed : D → List UInt8 → D × List Session.Wire.Msg) (failed : D → Bool)
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .read id bytes =>
+    match watching s id with
+    | some (.table _ _ _ _ dec _) =>
+      if failed (feed dec bytes).1 then ((step s (.read id bytes)).1, [])
+      else step s (.read id bytes)
+    | _ => step s (.read id bytes)
+  | ev => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, whose tables decode their connections
+as `feed` does, which `failed` says broke, that takes a read of an open table's connection that
+breaks its framing as a read of no bytes, and otherwise steps as `step` does. -/
+@[expose]
+def tableFramingIgnored {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (feed : D → List UInt8 → D × List Session.Wire.Msg) (failed : D → Bool)
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .read id bytes =>
+    match watching s id with
+    | some (.table _ _ _ _ dec _) =>
+      if failed (feed dec bytes).1 then step s (.read id []) else step s (.read id bytes)
+    | _ => step s (.read id bytes)
+  | ev => step s ev
+
+/-- A wrong part: a connection, of states read as `watching`, that takes the parting of an open
+table's connection that carries no grid as one that carries the grid the table's subscriber holds,
+when it holds one, rather than keeping the latest, and otherwise steps as `step` does. -/
+@[expose]
+def partedToTold {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .parted id none =>
+    match watching s id with
+    | some (.table _ _ (some told) _ _ _) => step s (.parted id (some told))
+    | _ => step s (.parted id none)
   | ev => step s ev
 
 /-- The line of `sessions/unsubscribe` of the subscription `key`, as the request `key`. -/
@@ -1492,6 +1580,19 @@ writer would leave after it (`lookFlushes`). -/
 def Machine.lookFlushes (k : Watch.Kind) (M : Machine W) : Machine W :=
   { M with step := Serve.lookFlushes k M.watching M.step }
 
+/-- A wrong connection: one that sends nothing on the occasion `o` of a watch of the kind `k`
+(`mutesOn`). -/
+@[expose]
+def Machine.mutesOn (o : Watch.Occasion) (k : Watch.Kind) (M : Machine W) : Machine W :=
+  { M with step := Serve.mutesOn o k M.watching M.step }
+
+/-- A wrong connection: one that answers a watch's request on the occasion `o` of a watch of the
+kind `k`, its results `result` (`answersOn`). -/
+@[expose]
+def Machine.answersOn (o : Watch.Occasion) (k : Watch.Kind) (M : Machine W)
+    (result : Api.Found → Shows → Value) : Machine W :=
+  { M with step := Serve.answersOn o k M.watching result M.step }
+
 /-- A wrong connection: one that answers a history's first look with what a screen's shows, its
 results `result` (`historyShown`). -/
 @[expose]
@@ -1553,6 +1654,34 @@ def Machine.holdsUpdates (M : Machine W) : Machine W :=
 @[expose]
 def Machine.chattyScreen (M : Machine W) : Machine W :=
   { M with step := Serve.chattyScreen M.watching M.step }
+
+/-- A wrong connection: one that takes `session/table` for `session/attach` (`tableAsAttach`). -/
+@[expose]
+def Machine.tableAsAttach (M : Machine W) : Machine W :=
+  { M with step := Serve.tableAsAttach M.step }
+
+/-- A wrong connection: one that takes a parting that carries a grid as a look at it
+(`partedLook`). -/
+@[expose]
+def Machine.partedLook (M : Machine W) : Machine W := { M with step := Serve.partedLook M.step }
+
+/-- A wrong connection: one that answers no control when a read breaks a table's framing
+(`breakUnsettled`). -/
+@[expose]
+def Machine.breakUnsettled (M : Machine W) : Machine W :=
+  { M with step := Serve.breakUnsettled M.watching W.feed W.failed M.step }
+
+/-- A wrong connection: one that takes a read that breaks a table's framing as a read of no bytes
+(`tableFramingIgnored`). -/
+@[expose]
+def Machine.tableFramingIgnored (M : Machine W) : Machine W :=
+  { M with step := Serve.tableFramingIgnored M.watching W.feed W.failed M.step }
+
+/-- A wrong connection: one that takes a parting that carries no grid as one of the grid the
+table's subscriber holds (`partedToTold`). -/
+@[expose]
+def Machine.partedToTold (M : Machine W) : Machine W :=
+  { M with step := Serve.partedToTold M.watching M.step }
 
 /-- A wrong connection: one that closes its subscription once it told its subscriber
 (`tellsOnce`). -/
