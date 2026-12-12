@@ -21,7 +21,7 @@ public section
 What the selector writes is made of the pieces `Display.Clean` lists: its frame (an SGR reset,
 the cursor home, then rows of printable characters in SGR pens joined by CR LF), each row's own
 paint, an update (cursor moves and rows' paints) and the sequences that take and give back the
-terminal. A row is the cells `lineCells` builds from a frame line, each `Fit`: a printable base
+terminal. A row is the cells `styledCells` builds from a frame line, each `Fit`: a printable base
 and marks, its width the base's, and marks only on a narrow cell, so a row's paint never parks
 the cursor between a wide glyph and its shadow. The cells also come in whole pairs (`Paired`), a
 wide glyph followed by its shadow, which the repaint proofs read (`Linger.Selector.Proofs.Repaint`).
@@ -50,7 +50,7 @@ inductive Paired : List Cell → Prop where
   wide {c : Cell} {l : List Cell} (h : c.width = 2) (rest : Paired l) :
     Paired (c :: { base := ' ', marks := [], width := 0, pen := c.pen } :: l)
 
-/-- Cells in whole pairs, last first, as `lineCells` holds them. -/
+/-- Cells in whole pairs, last first, as `styledCells` holds them. -/
 private inductive RPaired : List Cell → Prop where
   | nil : RPaired []
   | narrow {c : Cell} {l : List Cell} (h : c.width = 1) (rest : RPaired l) : RPaired (c :: l)
@@ -90,7 +90,7 @@ private theorem fit_blank : Fit ({} : Cell) :=
   ⟨by
     simp only [Printable]; decide, by simp, by simp, fun _ => by decide, fun h => absurd rfl h⟩
 
-/-- What `lineCells` keeps: cells last first, in whole pairs, each `Fit`, as many as the
+/-- What `styledCells` keeps: cells last first, in whole pairs, each `Fit`, as many as the
 columns used, which stay within the width. -/
 private structure Built (width used : Nat) (cells : List Cell) : Prop where
   paired : RPaired cells
@@ -98,17 +98,17 @@ private structure Built (width used : Nat) (cells : List Cell) : Prop where
   length : cells.length = used
   within : used ≤ width
 
-private theorem lineCells_built (width : Nat) :
+private theorem styledCells_built (width : Nat) :
     ∀ (input : List (Char × Pen)) (used : Nat) (cells : List Cell),
-      Built width used cells → ∃ n, Built width n (lineCells width used cells input) := by
+      Built width used cells → ∃ n, Built width n (styledCells width used cells input) := by
   intro input
   induction input with
   | nil =>
-    intro used cells h; exact ⟨used, by simpa [lineCells] using h⟩
+    intro used cells h; exact ⟨used, by simpa [styledCells] using h⟩
   | cons head rest ih =>
     obtain ⟨raw, pen⟩ := head
     intro used cells h
-    unfold lineCells
+    unfold styledCells
     have hp := frameChar_printable raw
     by_cases h0 : charWidth (frameChar raw) = 0
     · rw [ite_eq_left (by simpa using h0)]
@@ -177,11 +177,11 @@ private theorem lineCells_built (width : Nat) :
           · exact fit c hc
 
 /-- A frame line's row: as wide as the terminal, its cells in whole pairs, each `Fit`. -/
-private theorem lineRow_ok (cols : Nat) (line : List (String × List (List Nat))) :
-    (lineRow cols line).size = cols ∧
-      Paired (lineRow cols line).toList ∧ ∀ c ∈ (lineRow cols line).toList, Fit c := by
+private theorem styledRow_ok (cols : Nat) (line : List (String × List (List Nat))) :
+    (styledRow cols line).size = cols ∧
+      Paired (styledRow cols line).toList ∧ ∀ c ∈ (styledRow cols line).toList, Fit c := by
   obtain ⟨n, ⟨paired, fit, length, within⟩⟩ :=
-    lineCells_built (cols - 1)
+    styledCells_built (cols - 1)
       (line.flatMap fun run => run.1.toList.map fun char => (char, stylePen run.2)) 0 []
       ⟨RPaired.nil, by simp, rfl, Nat.zero_le _⟩
   have blanks : ∀ k, Paired (List.replicate k ({} : Cell)) := by
@@ -189,7 +189,7 @@ private theorem lineRow_ok (cols : Nat) (line : List (String × List (List Nat))
     induction k with
     | zero => exact Paired.nil
     | succ k ih => exact Paired.narrow rfl ih
-  simp only [lineRow, List.size_toArray, List.length_append, List.length_reverse,
+  simp only [styledRow, List.size_toArray, List.length_append, List.length_reverse,
     List.length_replicate, List.toList_toArray]
   refine ⟨by omega, rPaired_reverse paired (blanks _), fun c hc => ?_⟩
   simp only [List.mem_append, List.mem_reverse, List.mem_replicate] at hc
@@ -299,7 +299,7 @@ private theorem picture_fit (state : State) (snapshot : Snapshot)
   intro row hrow
   simp only [picture, List.mem_map] at hrow
   obtain ⟨line, -, rfl⟩ := hrow
-  exact (lineRow_ok cols line).2.2
+  exact (styledRow_ok cols line).2.2
 
 /-- The selector's frame is clean, whatever it shows. -/
 theorem frame_clean (state : State) (snapshot : Snapshot)

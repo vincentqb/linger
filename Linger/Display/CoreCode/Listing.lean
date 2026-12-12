@@ -180,13 +180,6 @@ def program (info : List (String × String)) : String :=
   if decide ((command (foregroundText info)).toList <:+: (caption info).toList) then ""
   else foregroundText info
 
-/-- A count of seconds, in its largest whole unit: `42s`, `5m`, `3h` or `2d`. -/
-def ago (seconds : Nat) : String :=
-  if seconds < 60 then s!"{seconds}s"
-  else
-    if seconds < 3600 then s!"{seconds / 60}m"
-    else if seconds < 86400 then s!"{seconds / 3600}h" else s!"{seconds / 86400}d"
-
 /-- How a saved row's program ended, in the words a client prints when a session ends, from the
 `exit`, `signal` and `outcome` fields `Session.outcomeFields` writes: `none` for a row that
 carries none of them. -/
@@ -399,9 +392,9 @@ end Linger.Display.Listing
 namespace Linger.Display
 
 /-- linger's listings, the bundle `listing_exact`, `status_declared`, `writes_clean`,
-`views_stable`, `chooser_explicit` and `patient` state: each field is the function of its name here
-or in `Linger/Display/CoreCode/View.lean`, `Title.lean` and `Alert.lean`, which the pure code calls
-by that name and the `WorldCode` modules through the bundle. -/
+`views_stable`, `chooser_shows`, `chooser_explicit` and `patient` state: each field is the function
+of its name here or in `Linger/Display/CoreCode/View.lean`, `Title.lean` and `Alert.lean`, which the
+pure code calls by that name and the `WorldCode` modules through the bundle. -/
 def listing : Listings where
   rowFields := Listing.rowFields
   rowStatus := Listing.rowStatus

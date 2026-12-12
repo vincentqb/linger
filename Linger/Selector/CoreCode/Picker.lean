@@ -94,10 +94,6 @@ def Snapshot.atHome (home : String) (snapshot : Snapshot) : Snapshot :=
         record.map fun (key, value) =>
           if key == "fgdir" then (key, Linger.Display.Listing.tilde home value) else (key, value) }
 
-/-- Remote rows are named `name@host`. A local session name never contains `@`
-(`Name.okChar`), so the character partitions every listing's rows. -/
-private def remoteTarget (target : String) : Bool := target.toList.contains '@'
-
 /-- Whether a record is a remote host's: a row named `name@host`, or a host's own row, which names
 no session. -/
 private def remoteRecord (record : List (String × String)) : Bool :=
@@ -297,17 +293,6 @@ def step (s : State) (key : Linger.Selector.Key) : Outcome :=
 /-- How many listed rows the query matches: what the query line shows beside it. -/
 def matchCount (s : State) : Nat := (visible s.candidates s.query s.descriptions).length
 
-/-- What a header says of the remote rows `snapshot` holds, when it holds any and `remoteAge`
-gives how many seconds ago the listing that fetched them started: that age, in the format a row
-gives the time since its session last printed (`Listing.ago`), after `remote`, the word linger
-names other hosts' sessions with. A remote row's status is the one its host reported then. -/
-def ageParts (snapshot : Snapshot) (remoteAge : Option Nat) : List String :=
-  match remoteAge with
-  | some seconds =>
-    if snapshot.candidates.any remoteTarget then [s!"remote {Linger.Display.Listing.ago seconds}"]
-    else []
-  | none => []
-
 /-- What a picker shows, as lines of text pieces with their styles, for a terminal `rows` tall
 (a style is the parameters of the SGR sequences that select it, in order):
 the header, which counts every listed row and, with `statusOf`, those that ask for someone
@@ -436,7 +421,7 @@ private def stylePen (style : List (List Nat)) : Terminal.Vt.Pen := style.flatte
 character shows as `frameChar` shows it; a character of width zero joins the cell before it
 when that cell is narrow and holds fewer than eight, and is dropped otherwise; the first
 character that does not fit ends the line. -/
-private def lineCells (width : Nat) :
+private def styledCells (width : Nat) :
     Nat → List Terminal.Vt.Cell → List (Char × Terminal.Vt.Pen) → List Terminal.Vt.Cell
   | _, cells, [] => cells
   | used, cells, (raw, pen) :: rest =>
@@ -444,24 +429,25 @@ private def lineCells (width : Nat) :
       match cells with
       | last :: before =>
         if last.width == 1 && last.marks.length < 8 then
-          lineCells width used ({ last with marks := last.marks ++ [frameChar raw] } :: before) rest
-        else lineCells width used cells rest
-      | [] => lineCells width used cells rest
+          styledCells width used ({ last with marks := last.marks ++ [frameChar raw] } :: before)
+            rest
+        else styledCells width used cells rest
+      | [] => styledCells width used cells rest
     else
       if used + Terminal.Vt.charWidth (frameChar raw) > width then cells
       else
         if Terminal.Vt.charWidth (frameChar raw) == 2 then
-          lineCells width (used + 2)
+          styledCells width (used + 2)
             ({ base := ' ', marks := [], width := 0, pen } ::
               { base := frameChar raw, width := 2, pen } :: cells)
             rest
-        else lineCells width (used + 1) ({ base := frameChar raw, pen } :: cells) rest
+        else styledCells width (used + 1) ({ base := frameChar raw, pen } :: cells) rest
 
 /-- One frame line as the row of cells it shows on a terminal `cols` wide: its characters
 within `cols - 1` columns, so that the final column stays blank, then blanks to the width. -/
-private def lineRow (cols : Nat) (line : List (String × List (List Nat))) : Terminal.Vt.Row :=
+private def styledRow (cols : Nat) (line : List (String × List (List Nat))) : Terminal.Vt.Row :=
   let cells :=
-    (lineCells (cols - 1) 0 []
+    (styledCells (cols - 1) 0 []
         (line.flatMap fun run => run.1.toList.map fun char => (char, stylePen run.2))).reverse
   (cells ++ List.replicate (cols - cells.length) ({} : Terminal.Vt.Cell)).toArray
 
@@ -471,7 +457,7 @@ private def picture (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded withColor savedTmux : Bool)
     (remoteAge : Option Nat) (cols rows : Nat) : List Terminal.Vt.Row :=
   let lines := frameLines state snapshot statusOf loaded withColor savedTmux remoteAge rows
-  (lines ++ List.replicate (max 1 rows - lines.length) []).map (lineRow cols)
+  (lines ++ List.replicate (max 1 rows - lines.length) []).map (styledRow cols)
 
 /-- Each row's paint, from the pen the row before it left in effect, as a full repaint
 threads them. -/
@@ -527,10 +513,10 @@ end Linger.Selector.Picker
 
 namespace Linger.Selector
 
-/-- **linger's chooser**, the bundle `chooser_explicit`, `writes_clean`, `views_stable` and
-`listing_exact` state: each field is the picker's function of its name, `fetch` the one of
-`Linger/Selector/CoreCode/Fetch.lean` and `row` the snapshot's `Snapshot.row`, which the pure code
-calls by that name and the chooser's runtime through the bundle. -/
+/-- **linger's chooser**, the bundle `chooser_explicit`, `writes_clean`, `views_stable`,
+`chooser_shows` and `listing_exact` state: each field is the picker's function of its name, `fetch`
+the one of `Linger/Selector/CoreCode/Fetch.lean` and `row` the snapshot's `Snapshot.row`, which the
+pure code calls by that name and the chooser's runtime through the bundle. -/
 @[expose]
 def impl : Machine where
   step := Picker.step

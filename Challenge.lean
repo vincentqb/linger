@@ -4391,6 +4391,65 @@ theorem views_stable_rejects_relist_top :
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
   sorry
 
+theorem chooser_shows :
+    Selector.Picker.Shows Selector.impl
+      (fun v : Vt.Vt =>
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+          v.atBoundary = true ∧
+          v.getModes.insert = false ∧
+          v.getModes.wrap = true ∧
+          v.getModes.origin = false ∧
+          (Vt.stick v).top = 0 ∧
+          (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+      Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Display.status Display.listing
+      Terminal.Vt.charWidth := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_blank :
+    ¬Selector.Picker.Shows (Selector.Machine.blank Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Display.status Display.listing
+        Terminal.Vt.charWidth := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_hidden_query :
+    ¬Selector.Picker.Shows (Selector.Machine.hidesQuery Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Display.status Display.listing
+        Terminal.Vt.charWidth := by
+  sorry
+
+@[kills chooser_shows]
+theorem chooser_shows_rejects_fixed_cursor :
+    ¬Selector.Picker.Shows (Selector.Machine.fixedCursor Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Display.status Display.listing
+        Terminal.Vt.charWidth := by
+  sorry
+
 theorem listing_exact :
     App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
       App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by

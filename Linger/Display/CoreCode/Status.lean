@@ -169,9 +169,9 @@ end Linger.Display.Status
 
 namespace Linger.Display
 
-/-- linger's statuses, the bundle `status_declared` and `listing_exact` state: each field is the
-function of its name above, which the pure code calls by that name and the `WorldCode` modules
-through the bundle. -/
+/-- linger's statuses, the bundle `status_declared`, `chooser_shows` and `listing_exact` state:
+each field is the function of its name above, which the pure code calls by that name and the
+`WorldCode` modules through the bundle. -/
 def status : Statuses where
   classify := Status.classify
   mark := Status.mark

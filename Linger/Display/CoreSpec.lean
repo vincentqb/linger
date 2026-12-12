@@ -260,6 +260,14 @@ def cellSources : List (List String) :=
 @[expose]
 def command (line : String) : String := (((line.splitOn " ").headD "").splitOn "/").getLast?.getD ""
 
+/-- A count of seconds, in its largest whole unit: `42s`, `5m`, `3h` or `2d`. -/
+@[expose]
+def ago (seconds : Nat) : String :=
+  if seconds < 60 then s!"{seconds}s"
+  else
+    if seconds < 3600 then s!"{seconds / 60}m"
+    else if seconds < 86400 then s!"{seconds / 3600}h" else s!"{seconds / 86400}d"
+
 /-! ## What `ls` prints and shows -/
 
 /-- The widest each column after the name grows within a terminal's width, in display columns:
@@ -567,11 +575,11 @@ end Linger.Display
 /-! ## linger's statuses and listings
 
 What linger shows of a session's status is one bundle, linger's statuses (`Statuses`), which
-`status_declared` and `listing_exact` state, and how it lists sessions, orders their rows and their
-names, counts what a chooser leaves out, titles a terminal and alerts is another, linger's listings
-(`Listings`), which those two, `writes_clean`, `views_stable` and `chooser_explicit` state. The
-wrong bundles, each linger's with one field changed, the parts the kills put in place of linger's,
-are in `Linger.Display.CoreSpec.Wrong`. -/
+`status_declared`, `chooser_shows` and `listing_exact` state, and how it lists sessions, orders
+their rows and their names, counts what a chooser leaves out, titles a terminal and alerts is
+another, linger's listings (`Listings`), which those three, `writes_clean`, `views_stable` and
+`chooser_explicit` state. The wrong bundles, each linger's with one field changed, the parts the
+kills put in place of linger's, are in `Linger.Display.CoreSpec.Wrong`. -/
 
 namespace Linger.Display
 

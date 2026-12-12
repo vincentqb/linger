@@ -317,6 +317,33 @@ def erasesRows (Sel : Machine) : Machine :=
       (Sel.frameRows s snapshot statusOf loaded withColor savedTmux remoteAge cols rows).map
         ([0x1B, 0x5B, 0x32, 0x4B] ++ ·) }
 
+/-- A wrong chooser: `Sel`, but it paints nothing, neither a frame nor any of its rows, so that it
+opens on a blank screen. The headline that each frame shows what the chooser's state says is shown
+to reject it. -/
+@[expose]
+def blank (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun _ _ _ _ _ _ _ _ _ => []
+    frameRows := fun _ _ _ _ _ _ _ _ _ => [] }
+
+/-- A wrong chooser: `Sel`, but each frame and its rows paint the state as though its query were
+empty, so that what the person types never shows. The headline that each frame shows what the
+chooser's state says is shown to reject it. -/
+@[expose]
+def hidesQuery (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s => Sel.frame { s with query := "" }
+    frameRows := fun s => Sel.frameRows { s with query := "" } }
+
+/-- A wrong chooser: `Sel`, but each frame and its rows paint the state as though its cursor were on
+the first row, so that a move never shows. The headline that each frame shows what the chooser's
+state says is shown to reject it. -/
+@[expose]
+def fixedCursor (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s => Sel.frame { s with cursor := 0 }
+    frameRows := fun s => Sel.frameRows { s with cursor := 0 } }
+
 end Machine
 
 end Linger.Selector

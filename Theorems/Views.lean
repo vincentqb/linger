@@ -74,6 +74,7 @@ public import Linger.Import.CoreSpec.Wrong
 public import Linger.Target.CoreCode.Remote
 public import Terminal.CoreCode.Render
 import all Linger.Selector.Proofs.Explicit
+import Linger.Selector.Proofs.Shows
 import all Linger.App.Proofs.Listing
 import all Terminal.Proofs.Render.Ends
 import all Linger.Selector.CoreCode.Picker
@@ -1099,6 +1100,115 @@ theorem views_stable_rejects_relist_top :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
   views_stable_rejects_relist_top_parts
+
+theorem chooser_shows :
+    Selector.Picker.Shows Selector.impl
+      (fun v : Vt.Vt =>
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+          v.atBoundary = true ∧
+          v.getModes.insert = false ∧
+          v.getModes.wrap = true ∧
+          v.getModes.origin = false ∧
+          (Vt.stick v).top = 0 ∧
+          (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+      Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Display.status Display.listing
+      Terminal.Vt.charWidth :=
+  Selector.Picker.shows_holds
+
+theorem chooser_shows_rejects_blank :
+    ¬Selector.Picker.Shows (Selector.Machine.blank Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Display.status Display.listing
+        Terminal.Vt.charWidth := by
+  -- before the first listing, a terminal four columns wide and one row tall would stay blank
+  -- where linger's frame shows `  L`, the start of `  Loading sessions…`
+  intro h
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 1
+  have shown :=
+    h { candidates := [] } {} (fun _ => default) false false false none (Vt.Vt.init 4 1)
+      ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+      0 (by decide +kernel)
+  revert shown
+  decide +kernel
+
+theorem chooser_shows_rejects_hidden_query :
+    ¬Selector.Picker.Shows (Selector.Machine.hidesQuery Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Display.status Display.listing
+        Terminal.Vt.charWidth := by
+  -- with `a` typed, on a terminal eight columns wide and two rows tall, the query line would show
+  -- `  › Fin`, the start of an empty query's placeholder, where linger's frame shows `  › a 0`
+  intro h
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 8 2
+  have wrong :=
+    h { candidates := [], query := "a" } {} (fun _ => default) true false false none
+      (Vt.Vt.init 8 2)
+      ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+      0 (by decide +kernel)
+  have empty :=
+    Selector.Picker.shows_holds { candidates := [] } {} (fun _ => default) true false false none
+      (Vt.Vt.init 8 2)
+      ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+      0 (by decide +kernel)
+  have same := wrong.symm.trans empty
+  revert same
+  decide +kernel
+
+theorem chooser_shows_rejects_fixed_cursor :
+    ¬Selector.Picker.Shows (Selector.Machine.fixedCursor Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Display.status Display.listing
+        Terminal.Vt.charWidth := by
+  -- with the cursor on the second of two rows, on a terminal four columns wide and eight rows
+  -- tall, that row would show `   `, as linger's frame does with the cursor on the first row,
+  -- where linger's frame marks it `  ▸`
+  intro h
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 4 8
+  have wrong :=
+    h { candidates := ["a", "b"], cursor := 1, allowCreate := false } {} (fun _ => default) true
+      false false none (Vt.Vt.init 4 8)
+      ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+      5 (by decide +kernel)
+  have first :=
+    Selector.Picker.shows_holds { candidates := ["a", "b"], allowCreate := false } {}
+      (fun _ => default) true false false none (Vt.Vt.init 4 8)
+      ⟨init, by decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel⟩
+      5 (by decide +kernel)
+  have same := wrong.symm.trans first
+  revert same
+  decide +kernel
 
 theorem render_table_head (members : List (String × ExactJSON.Value)) :
     (ExactJSON.Value.render (.table members.toArray)).toList.head? = some '{' := by

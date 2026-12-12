@@ -98,20 +98,20 @@ private theorem cellOk_of_fit {c : Cell} (h : Fit c) : CellOk c := by
   exact ⟨h0, hp.1, hp.2.1⟩
 
 /-- A frame line's row is one a repaint reproduces. -/
-private theorem lineRow_rowOk (cols : Nat) (line : List (String × List (List Nat))) :
-    RowOk cols (lineRow cols line) := by
-  obtain ⟨hsize, hpaired, hfit⟩ := lineRow_ok cols line
+private theorem styledRow_rowOk (cols : Nat) (line : List (String × List (List Nat))) :
+    RowOk cols (styledRow cols line) := by
+  obtain ⟨hsize, hpaired, hfit⟩ := styledRow_ok cols line
   refine ⟨hsize, fun x => ?_, fun x => ?_⟩
-  · rw [show lineRow cols line = (lineRow cols line).toList.toArray from by simp, at_toArray,
+  · rw [show styledRow cols line = (styledRow cols line).toList.toArray from by simp, at_toArray,
       List.getD_eq_getElem?_getD]
-    by_cases hx : x < (lineRow cols line).toList.length
+    by_cases hx : x < (styledRow cols line).toList.length
     · rw [List.getElem?_eq_getElem hx, Option.getD_some]
       exact cellOk_of_fit (hfit _ (List.getElem_mem hx))
     · rw [List.getElem?_eq_none (by omega), Option.getD_none]
       exact cellOk_default
   · have := paired_pairs hpaired x
     unfold PairOk
-    rw [show lineRow cols line = (lineRow cols line).toList.toArray from by simp, at_toArray,
+    rw [show styledRow cols line = (styledRow cols line).toList.toArray from by simp, at_toArray,
       at_toArray, at_toArray]
     exact this
 
@@ -123,7 +123,7 @@ private theorem picture_rowOk (state : State) (snapshot : Snapshot)
   intro row hrow
   simp only [picture, List.mem_map] at hrow
   obtain ⟨line, -, rfl⟩ := hrow
-  exact lineRow_rowOk cols line
+  exact styledRow_rowOk cols line
 
 private theorem threadRows_eq :
     ∀ (rows : List Row) (pen : Pen), threadRows rows pen = rowsAnsi rows pen
