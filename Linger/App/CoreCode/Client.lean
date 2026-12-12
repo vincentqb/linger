@@ -16,24 +16,25 @@ public section
 
 What linger's commands decide as the daemon of a name answers them, or as no daemon does, as the
 headlines state it: how long `wait` and `kill` look at a held name and what each does after a look
-(`Wait`, `Kill`), what a command does with a name no live session holds and an attach with a saved
-session (`Recovery`), the steps of a capture of a saved session, the phases it runs them in and
-what it shows (`Capture`), what an attach does with the session's daemon (`Handover.plan`), what
-`send` answers and says of what it heard (`Send`), and how long its commands wait for a daemon
-(`Patience`). -/
+(`Wait`, `Kill`), what a command does with a name no live session holds, an attach with a saved
+session and whether an attach that found no session begins a daemon (`Recovery`), the steps of a
+capture of a saved session, the phases it runs them in and what it shows (`Capture`), what an
+attach does with the session's daemon (`Handover.plan`), what `send` answers and says of what it
+heard (`Send`), and how long its commands wait for a daemon (`Patience`). -/
 
 namespace Linger.App
 
-/-- What linger's commands decide as a daemon answers them, the bundle `answers_true`, `bounded`,
-`patient`, `upgrade_continues`, `resume_restores` and `crash_costs_last_save` state: each field is
-the function of its name, which the pure code calls by that name and the `WorldCode` modules through
-the bundle. -/
+/-- What linger's commands decide as a daemon answers them, the bundle `answers_true`,
+`starts_once`, `bounded`, `patient`, `upgrade_continues`, `resume_restores` and
+`crash_costs_last_save` state: each field is the function of its name, which the pure code calls by
+that name and the `WorldCode` modules through the bundle. -/
 def client : Client.Policy Terminal.Vt.Vt where
   heldNameMs := Wait.heldNameMs
   wait := Wait.decide
   kill := Kill.decide
   recover := Recovery.decide
   visit := Recovery.visit
+  starts := Recovery.starts
   capture := Capture.plan
   phases := Capture.phases
   shows := Capture.shows

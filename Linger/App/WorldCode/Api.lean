@@ -617,13 +617,18 @@ private def undecoded (name : String) : IO (Option Answer) := do
   | _ =>
     return none
 
-/-- Connect, spawning the daemon first if needed (attach-is-upsert). Without a socket it waits
-while the spawned daemon lives, never past `socketWaitCapMs`, and then looks once more: a daemon
-that lost the name ends only once another answers on its socket (`claimRetry`), and one that
-waited for the name's locks the process's `claimWaitMs`, the hang bound (`patient`), gave up on a
-holder taken as hung. A daemon that ends without listening over a checkpoint that does not decode
-is answered with the refusal (`undecoded`). -/
-private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String) :
+/-- Connect, spawning the daemon first if needed (attach-is-upsert), once at most for the command:
+`began` says whether it began one at an earlier look, and the client decides whether it begins one
+now (`Linger.App.client.starts`, `starts_once`), so that a command whose daemon hung up before it
+said what it is, as one whose program cannot start does, answers from what that daemon left and
+begins no other. Without a socket it waits while the spawned daemon lives, never past
+`socketWaitCapMs`, and then looks once more: a daemon that lost the name ends only once another
+answers on its socket (`claimRetry`), and one that waited for the name's locks the process's
+`claimWaitMs`, the hang bound (`patient`), gave up on a holder taken as hung. With no daemon
+answering once the daemon it began ended, or when it began none, a checkpoint that does not decode
+is answered with the refusal (`undecoded`); otherwise the command says that its daemon did not
+come up, which its log tells why. -/
+private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String) (began : IO.Ref Bool) :
     IO (Except Answer UInt32) := do
   match ← Client.connect s.id with
   | some fd =>
@@ -632,13 +637,17 @@ private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String) :
     -- Recovery, including its saved cwd, happens only after the daemon owns
     -- both resources. A parent-side load would race another runtime namespace.
     let cwd := (← IO.Process.getCurrentDir).toString
-    let pid ← spawnDaemon env s cwd cmd
+    let mut spawned : Option UInt32 := none
+    if Linger.App.client.starts (← began.get) then
+      spawned := some (← spawnDaemon env s cwd cmd)
+      began.set true
     let start ← monotonicMs
     let mut fdOpt : Option UInt32 := none
-    while fdOpt.isNone && (← alive pid) do
-      unless ← nap (start + socketWaitCapMs) 30 do
-        break
-      fdOpt ← Client.connect s.id
+    if let some pid := spawned then
+      while fdOpt.isNone && (← alive pid) do
+        unless ← nap (start + socketWaitCapMs) 30 do
+          break
+        fdOpt ← Client.connect s.id
     -- the daemon ended, or the cap passed: one that lost the name ended once the daemon that took
     -- it answered on the socket, which is looked at once more
     if fdOpt.isNone then
@@ -648,7 +657,13 @@ private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String) :
       sayMoved env s
       return .ok fd
     | none =>
-      if !(← alive pid) then
+      let ended ←
+        match spawned with
+        | some pid =>
+          pure !(← alive pid)
+        | none =>
+          pure true
+      if ended then
         if let some answer← undecoded s.id then
           return .error answer
       let log ← Paths.logPath s.id
@@ -1200,13 +1215,15 @@ before it lets it in, as an ending one closes the connections it has not let att
 another process holds while no daemon answers, as an offline reader holds it while it reads, is
 looked at again once a daemon answers for the name or the name is free, for at most
 `Wait.heldNameMs`, so that an attach that came as its session ended, or as another process read
-it, shows the screen the program left and tells how it ended; past that, the attach is refused,
-saying why, and at once when a daemon that answers elsewhere holds the name (`heldWaits`), as one
-of another runtime directory does for its life. Live titles sample `attentionSample` in this
-process. -/
+it, shows the screen the program left and tells how it ended, and one whose own daemon hung up, as
+one whose program cannot start does, answers from what that daemon left, beginning no other daemon
+(`connectUpsert`, `starts_once`); past that, the attach is refused, saying why, and at once when a
+daemon that answers elsewhere holds the name (`heldWaits`), as one of another runtime directory
+does for its life. Live titles sample `attentionSample` in this process. -/
 private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (cmd : List String) :
     IO Found := do
   let mut heldSince : Option Nat := none
+  let began ← IO.mkRef false
   repeat
     let attached : Except String (Except Found Client.Outcome) ←
       if mode == .readOnly then
@@ -1238,7 +1255,7 @@ private def cmdAttach (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode) (
           | .ok (.ok (.ok (some outcome))) =>
             pure (.ok (.ok outcome))
           | _ =>
-            match ← connectUpsert env s cmd with
+            match ← connectUpsert env s cmd began with
             | .ok fd =>
               attachSpoken env s fd mode
             | .error answer =>

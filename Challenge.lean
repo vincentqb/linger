@@ -3357,6 +3357,14 @@ theorem answers_true_rejects_daemon_as_held :
             Session.process Session.impl afterSave := by
   sorry
 
+theorem starts_once : App.StartsOnce App.client := by sorry
+
+@[kills starts_once]
+theorem starts_once_rejects_restarts : ¬App.StartsOnce (App.Client.restarts App.client) := by sorry
+
+@[kills starts_once]
+theorem starts_once_rejects_never : ¬App.StartsOnce (App.Client.neverStarts App.client) := by sorry
+
 theorem daemon_performs_model : Driver.PerformsModel Session.drive := by sorry
 
 @[kills daemon_performs_model]

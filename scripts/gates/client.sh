@@ -15,6 +15,22 @@ for tie in \
   flat_has "$cli_code" "$tie" \
     || fail "an attach bypasses its daemon's protocol level (wire.admits): $tie"
 done
+# One command begins one daemon at most for its name (`starts_once`): an attach begins the
+# session's daemon only in its upsert, as the client decides of whether it began one at an earlier
+# look, which it then records, and the record is the attach's own, fresh for each command; so an
+# attach whose daemon hung up before it said what it is, as one whose program cannot start does,
+# answers from what that daemon left. `start` and `resume` begin theirs once each, through
+# `beginRequest`, and answer from its report; `beginDaemon` has no caller but that and the upsert's
+# `spawnDaemon`, and `serve` reaches them only through `Api.perform`, once a request.
+# Linger.Session.Suites.Agent attaches to create a session whose program cannot start and reads
+# that its daemon's log says why once and the attach that its daemon did not come up.
+flat_has "$cli_code" 'let mut spawned : Option UInt32 := none if Linger[.]App[.]client[.]starts [(]← began[.]get[)] then spawned := some [(]← spawnDaemon env s cwd cmd[)] began[.]set true' \
+  && flat_has "$cli_code" 'IO Found := do let mut heldSince : Option Nat := none let began ← IO[.]mkRef false repeat' \
+  && [ "$(code_count 'spawnDaemon env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
+  && [ "$(code_count 'connectUpsert env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
+  && [ "$(code_count 'beginRequest env' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+  && [ "$(code_count 'beginDaemon env' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+  || fail "a command begins a daemon other than once at most: an attach as Linger.App.client.starts decides (starts_once), start and resume once each"
 # An attach whose daemon closes the connection before it sent anything was never let in, for the
 # attach client and for `serve`'s attaches and tables alike (`Client.Outcome.unanswered`).
 flat_has "$serve_code" 'let some bytes := chunk [|] return if heard then [.]lost "connection lost" else [.]unanswered heard := true' \

@@ -22,7 +22,11 @@ An attach to a saved session whose end record says its program ended shows its r
 attaches, typist or watcher: its last screen, then how its program ended, and then discards it,
 since it has been seen. Any other saved session, one a signal to its daemon saved or one whose
 daemon ended without saying how its program ended, an attach resumes, or a watcher views
-(`answers_true`). -/
+(`answers_true`).
+
+A writable attach that finds no session at its name begins a daemon for it, once: one whose
+daemon hangs up before it says what it is, as one whose program cannot start does, looks at the
+name again, and answers from what that daemon left, beginning no other (`starts_once`). -/
 
 namespace Linger.App.Recovery
 
@@ -42,5 +46,9 @@ def visit (readOnly : Bool) (record : Option (List UInt8)) : List Visit.Step :=
   match record.bind Linger.Session.Record.decode with
   | some (.ended outcome) => [.show, .tell outcome, .discard]
   | _ => if readOnly then [.show] else [.resume]
+
+/-- Whether a writable attach whose look at a name found no session begins a daemon for it: when it
+began none at an earlier look, so that one command begins one daemon at most for its name. -/
+def starts (began : Bool) : Bool := !began
 
 end Linger.App.Recovery

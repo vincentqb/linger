@@ -177,6 +177,20 @@ its end record says, so that an ended session's record is never told or discarde
 def Client.alwaysResumes {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with visit := fun readOnly _ => if readOnly then [.show] else [.resume] }
 
+/-- A wrong client: one whose attach begins a daemon at every look that finds no session at its
+name, as linger's did when a daemon it began hung up before it said what it is, so that a session
+whose program cannot start was begun again and again. The headline that an attach begins one
+daemon at most rejects it. -/
+@[expose]
+def Client.restarts {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with starts := fun _ => true }
+
+/-- A wrong client: one whose attach begins no daemon, so that a name with no session gets none.
+The headline that an attach begins one daemon at most rejects it. -/
+@[expose]
+def Client.neverStarts {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with starts := fun _ => false }
+
 /-- A wrong client: one whose attach reads a saved session, whose end record says that a signal
 stopped its daemon, which saved the session, as one whose program that signal killed: it tells
 that ending and discards the session, which a resume would run again. The headline that what

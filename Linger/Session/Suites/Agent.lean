@@ -424,14 +424,19 @@ private def startChecks (e : Env) : IO Unit := do
         not come up, which says why in its log, and leaves nothing behind \
         ({repr attachEnded}, {attachLeft})"
   -- …and one that would create a session whose program cannot start, its shell a file that does
-  -- not exist: the daemon says why once in its log, with one `linger: `, as linger says anything;
-  -- its socket listens before the program starts, so the attach may reach it first, and only its
-  -- ending is checked
+  -- not exist: the daemon says why once in its log, with one `linger: `, as linger says anything,
+  -- and the attach that its daemon did not come up; its socket listens before the program starts,
+  -- so the attach may reach it first and be hung up on, and then looks at the name again, which
+  -- begins no other daemon (`starts_once`)
   let missingShell := s!"{e.dir}/no-such-shell-42"
   let shellClient ← e.spawnEnv #[s!"SHELL={missingShell}"] #["attach", "atx"]
-  let shellEnded ←
+  let (shellTold, shellEnded) ←
     try
-      shellClient.awaitEnding "the attach that would create atx to end"
+      let told ← shellClient.awaitNeedle "did not come up"
+      if told then
+        pure (told, ← shellClient.awaitEnding "the attach that would create atx to end")
+      else
+        pure (told, none)
     finally
       shellClient.bye (sendDetach := false)
   let shellSaid := ((← e.log "atx").splitOn "\n").filter fun line => has line "did not start"
@@ -439,14 +444,14 @@ private def startChecks (e : Env) : IO Unit := do
   if shellEnded.isNone then
     e.killAll #["atx"]
   expect
-      (shellEnded.isSome && shellSaid.length == 1 &&
+      (shellTold && shellEnded == some (.exited 1) && shellSaid.length == 1 &&
         shellSaid.all
           (fun line =>
             line.startsWith s!"linger: session 'atx' did not start: " && has line missingShell) &&
         shellLeft.isEmpty)
-      s!"an attach that would create a session whose program cannot start ends, its daemon's log \
-        saying why once, as linger says anything, and leaves nothing behind \
-        ({repr shellEnded}, {shellSaid}, {shellLeft})"
+      s!"an attach that would create a session whose program cannot start says that its daemon did \
+        not come up and ends, its daemon's log saying why once, as linger says anything, and \
+        leaves nothing behind ({shellTold}, {repr shellEnded}, {shellSaid}, {shellLeft})"
   -- a directory the daemon cannot enter: the command runs in it, and takes its search
   -- permission away first
   let locked := s!"{e.dir}/start locked"

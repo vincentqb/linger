@@ -51,6 +51,12 @@ theorem visit_running (readOnly : Bool) (seen : Option Linger.Session.Seen) :
 theorem visit_none (readOnly : Bool) : visit readOnly none = if readOnly then [.show] else [.resume] :=
   rfl
 
+/-- **An attach begins one daemon at most**: at a look that found no session, it begins one only
+when it began none at an earlier look. -/
+@[simp]
+theorem starts_eq (began : Bool) : starts began = !began :=
+  rfl
+
 end Linger.App.Recovery
 
 namespace Linger.App

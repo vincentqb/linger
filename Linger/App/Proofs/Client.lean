@@ -37,6 +37,10 @@ theorem client_recover : client.recover = Recovery.decide := rfl
 @[simp]
 theorem client_visit : client.visit = Recovery.visit := rfl
 
+/-- linger's attach begins a daemon at a look that found no session as `Recovery.starts` does. -/
+@[simp]
+theorem client_starts : client.starts = Recovery.starts := rfl
+
 /-- linger's capture of a saved session takes the steps of `Capture.plan`. -/
 @[simp]
 theorem client_capture : client.capture = Capture.plan := rfl

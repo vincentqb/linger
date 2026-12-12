@@ -909,6 +909,32 @@ theorem answers_true_rejects_daemon_as_held :
   revert k
   decide +kernel
 
+/-- An attach that began a daemon begins none at a later look. -/
+private theorem begun_after_began (looks : List Bool) :
+    App.Attach.begun App.Recovery.starts looks true = 0 := by
+  induction looks with
+  | nil => rfl
+  | cons found looks ih => simp [App.Attach.begun, App.Recovery.starts_eq, ih]
+
+theorem starts_once : App.StartsOnce App.client := by
+  intro looks
+  induction looks with
+  | nil => simp [App.Attach.begun]
+  | cons found looks ih =>
+    cases found <;> simp_all [App.Attach.begun, App.Recovery.starts_eq, begun_after_began]
+
+theorem starts_once_rejects_restarts : ¬App.StartsOnce (App.Client.restarts App.client) := by
+  intro h
+  -- two looks that find no session, as an attach whose daemon hung up makes, begin two daemons
+  have twice := h [true, true]
+  simp [App.Attach.begun, App.Client.restarts] at twice
+
+theorem starts_once_rejects_never : ¬App.StartsOnce (App.Client.neverStarts App.client) := by
+  intro h
+  -- a look that finds no session begins no daemon
+  have none := h [true]
+  simp [App.Attach.begun, App.Client.neverStarts] at none
+
 theorem daemon_performs_model : Driver.PerformsModel Session.drive := by
   intro _ _ step _ _ _ _ execute r events
   exact Driver.run_spec step execute r events

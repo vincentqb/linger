@@ -192,6 +192,22 @@ inductive Step where
 
 end Linger.App.Visit
 
+namespace Linger.App.Attach
+
+/-- How many daemons a writable attach begins over its looks at a name, each look `true` when it
+found no session there, no daemon answering and no ended session to show, so that the attach would
+create or resume the name's session, where `starts` decides, of whether the attach began one at an
+earlier look, whether it begins one at such a look. An attach looks again when a daemon hangs up
+before it says what it is, as one whose program cannot start does, so that a look after the one
+that began a daemon can find no session. -/
+@[expose]
+def begun (starts : Bool → Bool) : List Bool → Bool → Nat
+  | [], _ => 0
+  | found :: looks, began =>
+    if found && starts began then begun starts looks true + 1 else begun starts looks began
+
+end Linger.App.Attach
+
 namespace Linger.App.Api
 
 /-- What `ls` reports. -/
@@ -721,10 +737,11 @@ namespace Linger.App
 
 /-- What linger's commands decide as the daemon of a name answers them, or as no daemon does, of
 the terminals `V`: how long a held name is looked at, what `wait` and `kill` do after a look, what
-a command does with a name no live session holds and an attach with a saved session, the steps of
-a capture of a saved session, the phases it runs them in and what it shows, what an attach
-does with the session's daemon, what `send` answers and says of what it heard, and how long its
-commands wait for a daemon. linger's is `Linger.App.client`. -/
+a command does with a name no live session holds and an attach with a saved session, whether an
+attach that found no session begins a daemon, the steps of a capture of a saved session, the
+phases it runs them in and what it shows, what an attach does with the session's daemon, what
+`send` answers and says of what it heard, and how long its commands wait for a daemon. linger's is
+`Linger.App.client`. -/
 structure Client.Policy (V : Type) where
   /-- How long a command looks at a name another process holds while no daemon answers on it:
   `wait` and `kill`, which look again after each look, and every command whose answer rests on the
@@ -742,6 +759,9 @@ structure Client.Policy (V : Type) where
   /-- What an attach does with a saved session, given whether it is read-only and the bytes of the
   name's end record, `none` for no record (`Recovery.visit`). -/
   visit : Bool → Option (List UInt8) → List Visit.Step
+  /-- Whether a writable attach whose look at a name found no session begins a daemon for it,
+  given whether it began one at an earlier look (`Recovery.starts`). -/
+  starts : Bool → Bool
   /-- The steps of `capture` of a saved session (`Capture.plan`). -/
   capture : List Capture.Step
   /-- The phases the shell runs a plan's steps in (`Capture.phases`). -/

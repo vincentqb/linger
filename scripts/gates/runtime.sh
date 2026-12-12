@@ -34,7 +34,7 @@
   || fail "a runtime shell calls a part of the chooser by its name: call it through Linger.Selector.impl, the chooser the headlines state"
 # The commands' runtime calls what they decide as a daemon answers them through the bundle the
 # headlines state, `Linger.App.client`, and none by the name the bundle is built of.
-! code_grep '(^|[^[:alnum:]_])(Wait[.](heldNameMs|decide)|Kill[.]decide|Recovery[.](decide|visit)|Capture[.](plan|phases|shows)|Handover[.]plan|Patience[.](summaryMs|startWaitMs|socketWaitCapMs|upgradeWaitMs))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+! code_grep '(^|[^[:alnum:]_])(Wait[.](heldNameMs|decide)|Kill[.]decide|Recovery[.](decide|visit|starts)|Capture[.](plan|phases|shows)|Handover[.]plan|Patience[.](summaryMs|startWaitMs|socketWaitCapMs|upgradeWaitMs))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of linger's client by its name: call it through Linger.App.client, the client the headlines state"
 # The runtime calls serve's JSON through `Serve.json`, by no part's name, nor, in serve's executor,
 # whose namespace reaches three parts bare, by a bare one.

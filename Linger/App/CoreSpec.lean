@@ -3232,6 +3232,18 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
     ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂
 
+/-! ## An attach begins one daemon at most -/
+
+/-- **An attach begins one daemon at most** (`starts_once`), of linger's client `K`: a writable
+attach that finds no session at its name, no daemon answering and no ended session to show, begins
+a daemon for it, which creates or resumes the session, and none again however often it looks at the
+name again, as it does when a daemon hangs up before it says what it is, as one whose program
+cannot start does: over any looks, it begins one daemon when a look found no session, and none
+otherwise (`Attach.begun`, `K.starts`). -/
+@[expose, reducible]
+def StartsOnce {V : Type} (K : Client.Policy V) : Prop :=
+  ∀ looks : List Bool, Attach.begun K.starts looks false = if looks.contains true then 1 else 0
+
 /-! ## Names and sessions -/
 
 /-- **Names and sessions are one to one** (`names_one_to_one`), given how the operating system

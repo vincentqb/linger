@@ -41,7 +41,7 @@ for tie in \
   'let stopAt := [(]← monotonicMs[)] [+] titleSampleMs let rows ← localRows [(]some stopAt[)] [(]statusOnly := true[)] let statuses := Linger[.]Display[.]listing[.]held Linger[.]Display[.]Listing[.]statusOf previous rows let starts := Linger[.]Display[.]Alert[.]starts rows let announced := Linger[.]Display[.]listing[.]announce since known starts own let told ← if announced[.]isEmpty then pure [[][]] else localRows [(]some stopAt[)] [(]only := some announced[)]' \
   'known := Linger[.]Display[.]Alert[.]known known starts, alerts [}]' \
   '[|] [.]list [.]summary => unless text[.]isEmpty do IO[.]println text' \
-  'match ← connectUpsert env s cmd with [|] [.]ok fd => attachSpoken env s fd mode' \
+  'match ← connectUpsert env s cmd began with [|] [.]ok fd => attachSpoken env s fd mode' \
   'if args = [[]"--summary"[]] then some [.]summary' \
   'if porcelain then IO[.]print [(]Linger[.]Display[.]listing[.]porcelain rows[)] else'; do
   flat_has "$cli_code" "$tie" \
