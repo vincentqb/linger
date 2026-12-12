@@ -281,11 +281,15 @@ code_grep '^private def perform [(]st : M[.]State[)] [(]rt : Rt M[)] : [(]eff : 
 # failure.
 flat_has "$daemon_code" 'private def executeEffect [(]st : M[.]State[)] [(]rt : Rt M[)] [(]eff : Effect Plan[)] : BaseIO [(]Rt M × Driver[.]Reply eff[)] := [(]perform st rt eff[)][.]catchExceptions fun err => do discard <[|] [(]report s!"[^"]*"[)][.]toBaseIO failed rt eff' \
   || fail "the driver's effect executor must answer every effect with its reply and raise nothing"
+# A record dates the ask it publishes as `Record.askStart` says, a new one at the round's time,
+# which a failed write leaves, so that an attached client tells only of an ask that began after it
+# attached, once (`views_stable`).
 for tie in \
   '[|] [.]checkpoint => do return [(][{] rt with saves := ← rt[.]saves[.]ask [(]rt[.]saveCkpt st[)] [}], false[)]' \
   'match Linger[.]Session[.]process[.]done w with [|] [(]w, some write[)] => return [(][{] w with running := some [(]← IO[.]asTask write Task[.]Priority[.]dedicated[)] [}], some ended[)]' \
-  'let seen := M[.]status rt[.]st if rt[.]published == some seen then return rt let records ← rt[.]records[.]ask [(]rt[.]saveRecord [(][.]running [(]some seen[)][)][)]' \
-  'rt ← flushPty rt if !rt[.]exiting then rt ← publish rt latest[.]set rt'; do
+  'let status := M[.]status rt[.]st let ask := Linger[.]Session[.]Record[.]askStart rt[.]ask status[.]asks now let seen := [{] status with askedAt := ask[.]join [}] if rt[.]published == some seen then return [{] rt with ask [}] let records ← rt[.]records[.]ask [(]rt[.]saveRecord [(][.]running [(]some seen[)][)][)] return [{] rt with records, published := some seen, ask [}]' \
+  'let now ← monotonicMs let events ← observing rt. login events rt ← pump rt. [(]events [+][+] [[][.]tick now[]][)]' \
+  'rt ← flushPty rt if !rt[.]exiting then rt ← publish rt now latest[.]set rt'; do
   flat_has "$daemon_code" "$tie" \
     || fail "checkpoint and record writes must carry the driver's current state, on a thread of their own: $tie"
 done

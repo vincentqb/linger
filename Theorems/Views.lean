@@ -459,9 +459,15 @@ private theorem views_stable_rejects_every_sample_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.everySample Display.listing) := by
+  -- `b`'s ask, known already, would be told again
   intro h
-  have := (h.2.2.2.2.2.2.1 [] [("b", .asked)] "a" "b").1
-  simp [Display.Listings.everySample, Alert.everySample] at this
+  have told :=
+    ((h.2.2.2.2.2.2.1 0 [("b", 1)] [("b", some 1)] "a" "b").1).mp
+      (by simp [Display.Listings.everySample, Alert.everySample])
+  obtain ⟨_, start, current, _, newer⟩ := told
+  simp only [List.mem_singleton, Prod.mk.injEq, Option.some.injEq, true_and] at current
+  have := newer 1 (by simp)
+  omega
 
 theorem views_stable_rejects_every_sample :
     ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl (Display.Listings.everySample Display.listing) :=
@@ -481,13 +487,38 @@ private theorem views_stable_rejects_self_parts :
         (Display.Listings.withSelf Display.listing) := by
   intro h
   have :=
-    ((h.2.2.2.2.2.2.1 [] [("a", .asked)] "a" "a").2.1).mp
+    ((h.2.2.2.2.2.2.1 0 [] [("a", some 1)] "a" "a").1).mp
       (by simp [Display.Listings.withSelf, Alert.withSelf])
   exact this.1 rfl
 
 theorem views_stable_rejects_self :
     ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl (Display.Listings.withSelf Display.listing) :=
   views_stable_rejects_self_parts
+
+private theorem views_stable_rejects_before_attach_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.beforeAttach Display.listing) := by
+  -- `b`'s ask, which began before the attach, would be told
+  intro h
+  have told :=
+    ((h.2.2.2.2.2.2.1 1 [] [("b", some 0)] "a" "b").1).mp
+      (by simp [Display.Listings.beforeAttach, Alert.beforeAttach])
+  obtain ⟨_, start, current, after, _⟩ := told
+  simp only [List.mem_singleton, Prod.mk.injEq, Option.some.injEq, true_and] at current
+  omega
+
+theorem views_stable_rejects_before_attach :
+    ¬App.ViewsStable.of Selector.impl (fun v : Vt.Vt => Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧ v.atBoundary = true ∧ v.getModes.insert = false ∧ v.getModes.wrap = true ∧ v.getModes.origin = false ∧ (Vt.stick v).top = 0 ∧ (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false) Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl (Display.Listings.beforeAttach Display.listing) :=
+  views_stable_rejects_before_attach_parts
 
 private theorem views_stable_rejects_arrival_parts :
     ¬App.ViewsStable Selector.impl
@@ -911,7 +942,7 @@ theorem views_stable_rejects_forgets_frame :
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
   views_stable_rejects_forgets_frame_parts
 
-private theorem views_stable_rejects_unread_twice_parts :
+private theorem views_stable_rejects_anew_twice_parts :
     ¬App.ViewsStable Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -922,13 +953,13 @@ private theorem views_stable_rejects_unread_twice_parts :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
-        (Display.Listings.unreadTwice Display.listing) := by
-  -- `a`, unread, then asking, would be named twice
+        (Display.Listings.anewTwice Display.listing) := by
+  -- `a`, asking anew after an ask known, would be named twice
   intro h
-  have once := (h.2.2.2.2.2.2.1 [("a", .unread)] [("a", .asked)] "" "a").2.2 (by decide)
+  have once := (h.2.2.2.2.2.2.1 0 [("a", 1)] [("a", some 2)] "" "a").2 (by decide)
   exact absurd once (by decide)
 
-theorem views_stable_rejects_unread_twice :
+theorem views_stable_rejects_anew_twice :
     ¬App.ViewsStable.of Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -939,8 +970,8 @@ theorem views_stable_rejects_unread_twice :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
-        (Display.Listings.unreadTwice Display.listing) :=
-  views_stable_rejects_unread_twice_parts
+        (Display.Listings.anewTwice Display.listing) :=
+  views_stable_rejects_anew_twice_parts
 
 private theorem views_stable_rejects_drops_unknown_parts :
     ¬App.ViewsStable Selector.impl

@@ -10,6 +10,7 @@ import Linger.Session.WorldCode.Inventory
 import Linger.Target.CoreCode.Remote
 import Linger.Target.CoreCode.Name
 import Terminal.CoreCode.Render
+import Linger.Display.CoreCode.Alert
 import Linger.Display.CoreCode.Listing
 import Linger.Os.CoreCode.Answer
 import Linger.Os.CoreCode.Env
@@ -815,18 +816,21 @@ daemon has not answered within it counts what the sample before counted for it
 time. -/
 private def titleSampleMs : Nat := 1000
 
-/-- One attention sample for a client attached to `own`: each local session's attention, which
-counts a live session whose daemon did not answer within `titleSampleMs` as `previous`, the sample
-before, did (`Linger.Display.listing.held`), its summary, and a notification for each session
-that changed into asking since `previous`, other than `own` (`Alert.announce`), with its
-notification's text, which only those sessions are asked for, within the same window, or
-`bell`. -/
-private def attentionSample (own : String)
-    (previous : Option (List (String × Linger.Display.Status.Attention))) : IO Client.Sample := do
+/-- One attention sample for a client attached to `own` since `since`: each local session's
+attention, which counts a live session whose daemon did not answer within `titleSampleMs` as
+`previous`, the sample before, did (`Linger.Display.listing.held`), its summary, what the client
+knows then of each session's asks, from `known`, what it knew before (`Alert.known`), and a
+notification for each session, other than `own`, whose ask, as its end record dates it, began
+after `since` and after every ask of it in `known` (`Alert.announce`), with its notification's
+text, which only those sessions are asked for, within the same window, or `bell`. -/
+private def attentionSample (own : String) (since : Nat)
+    (previous : Option (List (String × Linger.Display.Status.Attention)))
+    (known : List (String × Nat)) : IO Client.Sample := do
   let stopAt := (← monotonicMs) + titleSampleMs
   let rows ← localRows (some stopAt) (statusOnly := true)
   let statuses := Linger.Display.listing.held Linger.Display.Listing.statusOf previous rows
-  let announced := Linger.Display.listing.announce previous statuses own
+  let starts := Linger.Display.Alert.starts rows
+  let announced := Linger.Display.listing.announce since known starts own
   let told ←
     if announced.isEmpty then
       pure []
@@ -836,7 +840,8 @@ private def attentionSample (own : String)
     announced.map fun name =>
       Linger.Display.listing.notification name
         (((told.find? (·.lookup "name" == some name)).bind (·.lookup "notice")).getD "")
-  return { summary := Linger.Display.status.summary (statuses.map (·.2)), statuses, alerts }
+  return { summary := Linger.Display.status.summary (statuses.map (·.2)), statuses,
+           known := Linger.Display.Alert.known known starts, alerts }
 
 /-- What an attach finds that tells how a session ended, as its daemon reported it: its
 program's ending, or `saved` with the signal for a session a signal to its daemon saved; an older

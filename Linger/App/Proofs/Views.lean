@@ -154,18 +154,18 @@ theorem ViewsStable.compose_attention_last
   h.2.2.2.2.2.1 session application summary capacity
 
 /-- **`announce_changes`, which `views_stable` replaced**: of any views that change only when
-their meaning does, an alert names nothing before there is an earlier listing, and then each
-session other than one's own that came to ask since it, once. -/
+their meaning does, an alert names each session other than one's own whose ask began after the
+client attached and after every ask of it the client knew of, once. -/
 theorem ViewsStable.announce_changes
-    (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L)
-    (previous current : List (String × Display.Status.Attention)) (own name : String) :
-    L.announce none current own = [] ∧
-      (name ∈ L.announce (some previous) current own ↔
+    (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L) (since : Nat)
+    (known : List (String × Nat)) (current : List (String × Option Nat)) (own name : String) :
+    (name ∈ L.announce since known current own ↔
         name ≠ own ∧
-          (name, Display.Status.Attention.asked) ∈ current ∧
-          (name, Display.Status.Attention.asked) ∉ previous) ∧
-      ((current.map (·.1)).Nodup → (L.announce (some previous) current own).Nodup) :=
-  h.2.2.2.2.2.2.1 previous current own name
+          ∃ start,
+            (name, some start) ∈ current ∧
+              since < start ∧ ∀ before, (name, before) ∈ known → before < start) ∧
+      ((current.map (·.1)).Nodup → (L.announce since known current own).Nodup) :=
+  h.2.2.2.2.2.2.1 since known current own name
 
 /-- **`sort_attention_first`, which `views_stable` replaced**: of any views that change only when
 their meaning does, a sort keeps the rows and puts those that need attention first. -/
@@ -272,9 +272,9 @@ theorem views_stable_holds :
     Selector.Picker.repaints_changes sa sb na nb fa fb la ca ta lb cb tb aa ab v hv between
       replacing wraps absolute top bottom ascii0 ascii1,
     Selector.Picker.due_fetch_iff, Session.trace_ticks_seen, Display.Title.compose_attention_last,
-    fun previous current own name =>
-    ⟨Display.Alert.announce_first current own, Display.Alert.mem_announce previous current own name,
-      Display.Alert.announce_nodup previous current own⟩,
+    fun since known current own name =>
+    ⟨Display.Alert.mem_announce since known current own name,
+      Display.Alert.announce_nodup since known current own⟩,
     fun status rows => by
     obtain ⟨first, rest, split, front, back⟩ := Display.View.sort_attention_first status rows
     exact ⟨Display.View.sort_perm status rows, first, rest, split, front, back⟩,

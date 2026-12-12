@@ -1,8 +1,10 @@
 module
 
+import Linger.Display.CoreCode.Alert
 import Linger.Display.CoreCode.Listing
 import all Linger.Display.CoreCode.Status
 import Terminal.CoreCode.Vt
+meta import Linger.Display.CoreCode.Alert
 meta import Linger.Display.CoreCode.Listing
 meta import Terminal.CoreCode.Vt
 
@@ -164,4 +166,28 @@ example :
             (.live
               [("pid", "1"), ("cmd", "sh"), ("running", "false"), ("unseen", "true")])).attention =
         .unread := by
+  native_decide
+
+-- A sample's rows carry when each one's ask began, as its end record dates it, and nothing for an
+-- ask with no start; a client knows the latest ask of each session a sample lists, and lets go of
+-- one it does not list.
+example :
+    (Alert.starts
+            [rowFields "a"
+                (statusFields ⟨.asked, .idle⟩ ++ Alert.startFields (some 98765432101234)),
+              rowFields "b" (statusFields ⟨.asked, .idle⟩ ++ Alert.startFields none)] ==
+          [("a", some 98765432101234), ("b", none)] &&
+        Alert.known [("a", 5), ("gone", 9)] [("a", some 3), ("b", none), ("c", some 7)] ==
+          [("a", 5), ("c", 7)]) =
+      true := by
+  native_decide
+
+-- A sample tells of each ask, other than one's own, that began after the attach and after every
+-- ask known of its session, and of none with no start.
+example :
+    Alert.announce 4 [("a", 5), ("c", 2)]
+        [("a", some 6), ("b", some 3), ("c", some 5), ("d", some 5), ("own", some 9), ("e", none),
+          ("f", some 5)]
+        "own" =
+      ["a", "c", "d", "f"] := by
   native_decide

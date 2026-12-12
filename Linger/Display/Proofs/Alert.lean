@@ -4,39 +4,50 @@ import all Linger.Display.CoreCode.Alert
 import all Linger.Display.Proofs.Clean
 import all Terminal.Proofs.Title
 
-/-! # Alerts of another session's ask — once per change into asking, never one's own, clean
+/-! # Alerts of another session's ask — once per ask, never one's own, never one from before, clean
 
-From one sample to the next, an attached client names exactly the sessions that changed into
-asking, other than its own, each once, and none on the first sample; and what it writes for one is
-one clean OSC 9. -/
+A sample names exactly the sessions, other than the client's own, whose ask began after the client
+attached and after every ask of theirs it knew of, each once; what a client knows is no longer
+than a sample; and what it writes for one is one clean OSC 9. -/
 
 namespace Linger.Display.Alert
 
-open Linger.Display.Status (Attention)
-
-/-- The first sample names no session: what asked when the client attached, its title counts. -/
-theorem announce_first (current : List (String × Attention)) (own : String) :
-    announce none current own = [] := rfl
-
-/-- **A change into asking is told, once, and never one's own**: a later sample names a session
-exactly when it asks now, did not in the previous sample, and is not the client's own. -/
-theorem mem_announce (before current : List (String × Attention)) (own name : String) :
-    name ∈ announce (some before) current own ↔
-      name ≠ own ∧ (name, Attention.asked) ∈ current ∧ (name, Attention.asked) ∉ before := by
+/-- **An ask is told once, never one that began before the attach, and never one's own**: a sample
+names a session exactly when it is not the client's own and its ask began after the client
+attached and after every ask of it the client knew of. -/
+theorem mem_announce (since : Nat) (known : List (String × Nat))
+    (current : List (String × Option Nat)) (own name : String) :
+    name ∈ announce since known current own ↔
+      name ≠ own ∧
+        ∃ start,
+          (name, some start) ∈ current ∧
+            since < start ∧ ∀ before, (name, before) ∈ known → before < start := by
   simp only [announce, List.mem_map, List.mem_filter]
   constructor
-  · rintro ⟨⟨n, st⟩, ⟨mem, p⟩, rfl⟩
-    simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, Bool.not_eq_eq_eq_not,
-      Bool.not_true] at p
-    obtain ⟨⟨rfl, other⟩, fresh⟩ := p
-    exact ⟨other, mem, fun h => by simp_all⟩
-  · rintro ⟨other, mem, fresh⟩
-    exact ⟨(name, .asked), ⟨mem, by simp [other, fresh]⟩, rfl⟩
+  · rintro ⟨⟨n, _ | began⟩, ⟨mem, p⟩, rfl⟩
+    · simp at p
+    · simp only [Option.any_some, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq,
+        List.all_eq_true, Bool.or_eq_true] at p
+      obtain ⟨other, lt, newer⟩ := p
+      exact ⟨other, began, mem, lt, fun before knew => (newer _ knew).resolve_left (by simp)⟩
+  · rintro ⟨other, began, mem, lt, newer⟩
+    refine ⟨(name, some began), ⟨mem, ?_⟩, rfl⟩
+    simp only [Option.any_some, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq,
+      List.all_eq_true, Bool.or_eq_true]
+    refine ⟨other, lt, fun ⟨k, t⟩ knew => ?_⟩
+    by_cases same : k = name
+    · subst same
+      exact Or.inr (newer t knew)
+    · exact Or.inl same
 
 /-- A sample whose names are distinct names each session at most once. -/
-theorem announce_nodup (before current : List (String × Attention)) (own : String)
-    (distinct : (current.map (·.1)).Nodup) : (announce (some before) current own).Nodup :=
-  (List.filter_sublist.map _).nodup distinct
+theorem announce_nodup (since : Nat) (known : List (String × Nat))
+    (current : List (String × Option Nat)) (own : String) (distinct : (current.map (·.1)).Nodup) :
+    (announce since known current own).Nodup := (List.filter_sublist.map _).nodup distinct
+
+/-- What a client knows after a sample is no longer than the sample. -/
+theorem known_length (before : List (String × Nat)) (current : List (String × Option Nat)) :
+    (known before current).length ≤ current.length := List.length_filterMap_le _ _
 
 /-- What a client writes for a session's ask is one OSC 9 whose text is printable. -/
 theorem notification_clean (name notice : String) : Clean (notification name notice) :=

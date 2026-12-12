@@ -12,6 +12,29 @@ session a signal to its daemon saved answers as saved, never as an ending of its
 
 namespace Linger.Session.Record
 
+/-- The bytes of a number read back as it. -/
+theorem bytesNat_natBytes (n : Nat) : bytesNat (natBytes n) = n := by
+  rw [natBytes]
+  split
+  · simp [bytesNat]
+    omega
+  · have high := bytesNat_natBytes (n / 256)
+    simp only [bytesNat, List.foldl_append, List.foldl_cons, List.foldl_nil] at high ⊢
+    rw [high]
+    simp
+    omega
+termination_by n
+decreasing_by omega
+
+/-- The byte of what a daemon saw reads back as what it saw, with no start. -/
+theorem seenOfByte_seenByte (seen : Seen) :
+    seenOfByte (seenByte seen) = some { seen with askedAt := none } := by
+  obtain ⟨progress, running, unseen, asks, _⟩ := seen
+  show
+    seenOfByte (seenByte ⟨progress, running, unseen, asks, none⟩) =
+      some ⟨progress, running, unseen, asks, none⟩
+  rcases progress with _ | ⟨_ | _ | _ | _⟩ <;> cases running <;> cases unseen <;> cases asks <;> rfl
+
 /-- A record reads back as itself. -/
 theorem decode_encode (r : Record) : decode (encode r) = some r := by
   cases r with
@@ -19,20 +42,43 @@ theorem decode_encode (r : Record) : decode (encode r) = some r := by
     cases seen with
     | none => rfl
     | some seen =>
-      obtain ⟨progress, running, unseen, asks⟩ := seen
-      rcases progress with _ | ⟨_ | _ | _ | _⟩ <;> cases running <;> cases unseen <;> cases asks <;>
+      obtain ⟨progress, running, unseen, asks, _ | began⟩ := seen
+      · rcases progress with _ | ⟨_ | _ | _ | _⟩ <;> cases running <;> cases unseen <;>
+          cases asks <;>
+          rfl
+      · have read :
+          decode (encode (.running (some ⟨progress, running, unseen, asks, some began⟩))) =
+            (seenOfByte (seenByte ⟨progress, running, unseen, asks, some began⟩)).map fun seen =>
+              .running (some { seen with askedAt := some (bytesNat (natBytes began)) }) :=
+          rfl
+        rw [read, seenOfByte_seenByte, bytesNat_natBytes]
         rfl
   | ended outcome => cases outcome <;> rfl
   | saved signal => rfl
   | dismissed => rfl
 
-/-- Each of the forty answers to what a daemon saw has its own byte. -/
-theorem seenByte_injective (a b : Seen) (h : seenByte a = seenByte b) : a = b := by
-  have same : encode (.running (some a)) = encode (.running (some b)) := by simp [encode, h]
-  have := congrArg decode same
-  rw [decode_encode, decode_encode] at this
-  cases this
-  rfl
+/-- Each of the forty answers to what a daemon saw, of one start, has its own byte. -/
+theorem seenByte_injective (a b : Seen) (h : seenByte a = seenByte b)
+    (dated : a.askedAt = b.askedAt) : a = b := by
+  have same := seenOfByte_seenByte a
+  rw [h, seenOfByte_seenByte b] at same
+  obtain ⟨_, _, _, _, _⟩ := a
+  obtain ⟨_, _, _, _, _⟩ := b
+  simp_all
+
+/-- An ask keeps the start it was published with. -/
+theorem askStart_keeps (start : Option Nat) (now : Nat) :
+    askStart (some start) true now = some start := rfl
+
+/-- An ask that was not published before begins at the round that sees it. -/
+theorem askStart_begins (now : Nat) : askStart none true now = some (some now) := rfl
+
+/-- An ask an image finds standing has no start. -/
+theorem askStart_standing (now : Nat) : askStart (some none) true now = some none := rfl
+
+/-- No ask has no start. -/
+theorem askStart_none (before : Option (Option Nat)) (now : Nat) :
+    askStart before false now = none := rfl
 
 /-- A reader reads back what a daemon published that it saw: a summary that reads records shows
 what the daemon would have answered. -/

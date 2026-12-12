@@ -93,7 +93,8 @@ private def counter (path : String) : IO Nat := do
 waits for `release-failure` and fails, later ones wait for `release-valid` and report
 one unread session. File gates keep each state observable without racing the
 one-second interval; every finished sample, failed or not, is counted. -/
-def fixtureSample (dir : String) (_ : Option (List (String × Linger.Display.Status.Attention))) :
+def fixtureSample (dir : String) (_ : Nat)
+    (_ : Option (List (String × Linger.Display.Status.Attention))) (_ : List (String × Nat)) :
     IO Linger.Session.Shell.Client.Sample := do
   let serial := (← counter s!"{dir}/sample-count") + 1
   IO.FS.writeFile s!"{dir}/sample-count" (toString serial)
@@ -103,7 +104,8 @@ def fixtureSample (dir : String) (_ : Option (List (String × Linger.Display.Sta
       throw (IO.userError "the fixture never released this title sample")
     if serial == 1 then
       throw (IO.userError "fixture title sample failure")
-    return { summary := Linger.Display.Status.summary [.unread], statuses := [], alerts := [] }
+    return { summary := Linger.Display.Status.summary [.unread], statuses := [], known := [],
+             alerts := [] }
   finally
     IO.FS.writeFile s!"{dir}/sample-finished" (toString serial)
 

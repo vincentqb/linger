@@ -55,7 +55,8 @@ def Outcome.answer : Outcome → Os.Answer
 /-- What a daemon last saw of its program: the progress it declared (`!`, `⣷`, `⣤`), whether its
 shell's marks say a command runs (`⣷`), whether new lines entered the session's history since it
 was last looked at (`∙`), and whether, since then, the program rang the bell or posted a desktop
-notification (`⚑`), as `info` reports `progress`, `running`, `unseen` and `asks`. -/
+notification (`⚑`), as `info` reports `progress`, `running`, `unseen` and `asks`, and, as its end
+record says, when that ask began. -/
 structure Seen where
   /-- The progress the program last declared, ConEmu's OSC `9;4`; `none` when it declared none
   or removed it. -/
@@ -66,6 +67,11 @@ structure Seen where
   unseen : Bool
   /-- A bell or a notification since the session was last looked at. -/
   asks : Bool
+  /-- When the ask began, in milliseconds of the host's monotonic clock, as the daemon dates what
+  it publishes in the end record: `none` when there is no ask, for an ask the daemon's image found
+  standing when it began, and in what a session's machine answers, whose clock is its last tick's.
+  A client takes an ask with no start as one that began before it attached. -/
+  askedAt : Option Nat := none
   deriving Repr, DecidableEq
 
 /-- A command's ending, as its shell reported it with its marks: the command line the `C` that

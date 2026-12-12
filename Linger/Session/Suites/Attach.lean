@@ -13,7 +13,6 @@ import Linger.Session.Suites.Delivery
 import Linger.Session.Tests.Reads
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.Session.CoreCode.Checkpoint
-import Linger.Session.CoreCode.Record
 import Linger.Session.CoreCode.Wire
 import Linger.Target.CoreCode.Name
 public import Linger.Session.CoreSpec
@@ -1066,29 +1065,26 @@ private def notified : List UInt8 → List String
     else notified tail
 
 /-- A client attached to one session tells its terminal, with one OSC 9 desktop notification,
-`<name>: <its notification's text, or bell>`, when another local session changes into asking: once
-per change into asking, so again only after a look cleared the ask and the session asked anew;
-never for its own session, whose bell its terminal hears as it rings; and never for a session that
-already asked when it attached, which its title counts from the first sample. -/
+`<name>: <its notification's text, or bell>`, when another local session begins to ask: once per
+ask, so again only after a look cleared the ask and the session asked anew; never for its own
+session, whose bell its terminal hears as it rings; and never for a session that already asked
+when it attached, which its title counts once a sample reads its ask, however late its end record
+says it. -/
 def alertChecks (e : Env) : IO Unit := do
   let asks := Linger.Display.Status.attentionName .asked
   let _ ← e.typeIn "alert-early" #["printf", "'\\a'"]
   let _ ← e.typeIn "alert-other" #["true"]
   let _ ← e.typeIn "alert-tick" #["true"]
-  -- a sample reads what each daemon published to its name's end record, so the early ask is one
-  -- the first sample counts once the record says it
+  -- the listing asks the daemon, while a sample reads the end record, which may say the ask
+  -- later: an ask that began before the attach is no news, however late its record says it
   let early ←
-    await "alert-early's end record to say it asked" do
-        match ← (IO.FS.readBinFile s!"{e.dir}/alert-early.end").toBaseIO with
-        | .ok bytes =>
-          return (Linger.Session.Record.published bytes.toList).any (·.asks)
-        | .error _ =>
-          return false
+    await "alert-early to be listed as asking"
+        (return (← e.field "alert-early" "attention") == some asks)
   let c ← e.spawn #["attach", "alert-own"] 80 24
   let out ← IO.mkRef ByteArray.empty
   try
     let attached ← e.awaitClients "alert-own" 1
-    -- the title counts the early ask once the first sample is in: from then on, an ask is news
+    -- the title counts the early ask once a sample reads it, and no sample tells of it
     let counted := Linger.Display.Status.summary [.asked]
     c.type "echo own-$((1+1))\r"
     let titled ← c.awaitText out (hasText · counted)
@@ -1106,14 +1102,13 @@ def alertChecks (e : Env) : IO Unit := do
           occurrences told first == 1)
         s!"an attached client tells its terminal once that another session asks, and never of its \
           own or of one that asked before it attached ({notified first})"
-    -- a look clears the ask; asking anew is a new change into asking
+    -- a look clears the ask; asking anew is a new ask
     let _ ← e.cli #["capture", "alert-other"]
     let cleared ←
       await "alert-other to be listed as asking no longer"
           (return (← e.field "alert-other" "attention") != some asks)
     -- the client samples the cleared ask before the next one, as its title shows, which counts
-    -- the early ask alone again: an ask cleared and raised again between two samples is no
-    -- change the samples show
+    -- the early ask alone again
     let mark := (← out.get).size
     let resampled ← c.awaitText out (hasText · counted) (start := mark)
     let _ ← e.cli #["send", "alert-other", "printf '\\033]9;review ready\\033\\\\'\n"]

@@ -347,8 +347,11 @@ def State.nextTick (s : State) : Option Nat :=
 /-- What the daemon sees of its program, which its name's end record publishes for a summary
 that reads the record instead of asking: the `progress`, `running`, `unseen` and `asks` that
 `info` reports (`infoFields_seen`), each from its signal: the program's declared progress, its
-shell's marks, the lines that entered the history, and its bells and notifications. -/
-def State.seen (s : State) : Seen := ⟨s.progress, s.running.isSome, unseen s, s.asking⟩
+shell's marks, the lines that entered the history, and its bells and notifications. It dates no
+ask: the machine's clock is its last tick's, and the daemon dates the ask it publishes
+(`Record.askStart`). -/
+def State.seen (s : State) : Seen :=
+  { progress := s.progress, running := s.running.isSome, unseen := unseen s, asks := s.asking }
 
 /-- How `info` reports the progress the program last declared: the state's name, or `none`. -/
 def progressText : Option Mediation.Progress → String

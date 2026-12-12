@@ -105,25 +105,33 @@ end Linger.Display
 
 namespace Linger.Display.Alert
 
-open Linger.Display.Status (Attention)
-
-/-- A wrong alert: one for every session that asks in each sample, the first included, whether
-or not it asked before, and never for the attached session. The headline that an alert fires once
-per change into asking is shown to reject it. -/
+/-- A wrong alert: one in each sample for every session whose ask began after the client
+attached, whether or not it was known before, and never for the attached session. The headline
+that an alert fires once per ask is shown to reject it. -/
 @[expose]
-def everySample (_ : Option (List (String × Attention))) (current : List (String × Attention))
+def everySample (since : Nat) (_ : List (String × Nat)) (current : List (String × Option Nat))
     (own : String) : List String :=
-  (current.filter fun row => row.2 == .asked && row.1 != own).map (·.1)
+  (current.filter fun row => row.1 != own && row.2.any fun start => since < start).map (·.1)
 
-/-- A wrong alert: one for every session that changed into asking since the previous sample, the
-attached session included, whose own bell its terminal already hears. The headline that an
-alert never names the attached session is shown to reject it. -/
+/-- A wrong alert: one for every session whose ask began after the client attached and after
+every ask of it known, the attached session included, whose own bell its terminal already hears.
+The headline that an alert never names the attached session is shown to reject it. -/
 @[expose]
-def withSelf (previous : Option (List (String × Attention))) (current : List (String × Attention))
+def withSelf (since : Nat) (known : List (String × Nat)) (current : List (String × Option Nat))
     (_ : String) : List String :=
-  match previous with
-  | none => []
-  | some before => (current.filter fun row => row.2 == .asked && !before.contains row).map (·.1)
+  (current.filter fun row =>
+        row.2.any fun start => since < start && known.all fun k => k.1 != row.1 || k.2 < start).map
+    (·.1)
+
+/-- A wrong alert: one for every session other than the attached one whose ask began after every
+ask of it known, though it began before the client attached. The headline that an alert never
+tells of an ask that began before the client attached is shown to reject it. -/
+@[expose]
+def beforeAttach (_ : Nat) (known : List (String × Nat)) (current : List (String × Option Nat))
+    (own : String) : List String :=
+  (current.filter fun row =>
+        row.1 != own && row.2.any fun start => known.all fun k => k.1 != row.1 || k.2 < start).map
+    (·.1)
 
 end Linger.Display.Alert
 
@@ -435,8 +443,8 @@ title keeps its end for the summary is shown to reject them. -/
 def Listings.summaryFirst (L : Listings) : Listings :=
   { L with compose := fun session application summary _ => summary ++ session ++ application }
 
-/-- Wrong listings: `L`, but alerts for every session that asks in each sample
-(`Alert.everySample`). The headline that an alert fires once per change into asking is shown to
+/-- Wrong listings: `L`, but alerts in each sample for every session whose ask began after the
+client attached (`Alert.everySample`). The headline that an alert fires once per ask is shown to
 reject them. -/
 @[expose]
 def Listings.everySample (L : Listings) : Listings := { L with announce := Alert.everySample }
@@ -446,16 +454,21 @@ headline that an alert never names one's own session is shown to reject them. -/
 @[expose]
 def Listings.withSelf (L : Listings) : Listings := { L with announce := Alert.withSelf }
 
-/-- Wrong listings: `L`, but alerts that name a session that came to ask a second time when the
-earlier listing showed it unread, once for its ask and once more for the news it held. The headline
-that an alert names each session once is shown to reject them. -/
+/-- Wrong listings: `L`, but alerts that tell of the ask before an attach too
+(`Alert.beforeAttach`). The headline that an alert never tells of an ask that began before the
+client attached is shown to reject them. -/
 @[expose]
-def Listings.unreadTwice (L : Listings) : Listings :=
+def Listings.beforeAttach (L : Listings) : Listings := { L with announce := Alert.beforeAttach }
+
+/-- Wrong listings: `L`, but alerts that name a session that asks anew twice, once for its ask and
+once more for the ask known before it. The headline that an alert names each session once is
+shown to reject them. -/
+@[expose]
+def Listings.anewTwice (L : Listings) : Listings :=
   { L with
-    announce := fun previous current own =>
-      L.announce previous current own ++
-        (L.announce previous current own).filter fun name =>
-          previous.any fun before => before.contains (name, .unread) }
+    announce := fun since known current own =>
+      L.announce since known current own ++
+        (L.announce since known current own).filter fun name => known.any (·.1 == name) }
 
 /-- Wrong listings: `L`, but rows as they arrived (`View.arrival`). The headline that a sort puts
 the rows that need attention first is shown to reject them. -/

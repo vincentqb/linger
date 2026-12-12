@@ -544,11 +544,10 @@ structure Listings : Type 1 where
   /-- A terminal's title, of its session, its application's title, the attention summary and the
   title's capacity. -/
   compose : String → String → String → Nat → String
-  /-- The sessions an alert names, of the earlier listing's attentions, if any, the current
-  one's and one's own session. -/
-  announce :
-    Option (List (String × Status.Attention)) →
-      List (String × Status.Attention) → String → List String
+  /-- The sessions an alert names, of when the client attached, when the latest ask it knows of
+  each session began, when each session's ask in the current listing began, if it asks and its
+  daemon dated it, and one's own session; times are milliseconds of the host's monotonic clock. -/
+  announce : Nat → List (String × Nat) → List (String × Option Nat) → String → List String
   /-- A notification's bytes, of a session's name and its notice. -/
   notification : String → String → List UInt8
   /-- The attention an attached client's sample counts of each row, by its name, of each row's

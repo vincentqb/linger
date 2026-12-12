@@ -4010,6 +4010,21 @@ theorem views_stable_rejects_self :
   sorry
 
 @[kills views_stable]
+theorem views_stable_rejects_before_attach :
+    ¬App.ViewsStable.of Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
+        (Display.Listings.beforeAttach Display.listing) := by
+  sorry
+
+@[kills views_stable]
 theorem views_stable_rejects_arrival :
     ¬App.ViewsStable.of Selector.impl
         (fun v : Vt.Vt =>
@@ -4198,7 +4213,7 @@ theorem views_stable_rejects_forgets_frame :
   sorry
 
 @[kills views_stable]
-theorem views_stable_rejects_unread_twice :
+theorem views_stable_rejects_anew_twice :
     ¬App.ViewsStable.of Selector.impl
         (fun v : Vt.Vt =>
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
@@ -4209,7 +4224,7 @@ theorem views_stable_rejects_unread_twice :
             (Vt.stick v).top = 0 ∧
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
-        (Display.Listings.unreadTwice Display.listing) := by
+        (Display.Listings.anewTwice Display.listing) := by
   sorry
 
 @[kills views_stable]

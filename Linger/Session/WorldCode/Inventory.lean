@@ -7,6 +7,7 @@ import Linger.Session.WorldCode.Client
 import Linger.Session.WorldCode.Paths
 import Linger.Session.WorldCode.Names
 import Linger.Session.WorldCode.Record
+import Linger.Display.CoreCode.Alert
 import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreSpec
 import Linger.Display.CoreCode.View
@@ -275,8 +276,9 @@ its daemons share (`Paths.Listed.withSessionLockBy`), and one still held then is
 its status unknown. A description an older linger saved shows only while the session's name is its
 ID, so a rename ends it. With `statusOnly`, as for a summary, a row carries only its status, and a
 live session whose end record says what its daemon saw is read from the record without waking the
-daemon (`rowStatus_published`). With `only`, just the rows of the names it holds. A listing of every
-row also lets go of the locks of every ID nothing names, which deletes their lock files
+daemon (`rowStatus_published`), with when its ask began, when the record dates it
+(`Linger.Display.Alert.startFields`). With `only`, just the rows of the names it holds. A listing
+of every row also lets go of the locks of every ID nothing names, which deletes their lock files
 (`sweepLocks`). -/
 def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
     (only : Option (List String) := none) (waitMs : Nat := listingMs) :
@@ -312,7 +314,8 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
           rows ++
             [Linger.Display.listing.rowFields name
                 (("state", "live") ::
-                  Linger.Display.Listing.statusFields (Linger.Display.listing.rowStatus row))]
+                  (Linger.Display.Listing.statusFields (Linger.Display.listing.rowStatus row) ++
+                    Linger.Display.Alert.startFields seen.askedAt))]
       | none =>
         asked := asked.push (listed, name)
   let infos ← queryInfos (asked.map (·.1)) deadline stopAt.isSome

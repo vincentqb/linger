@@ -1002,11 +1002,24 @@ example :
       true := by
   native_decide
 
+/-- What a daemon publishes to its name's end record carries the ask, and reads back. An ask its
+daemon dated reads back with its start, however many bytes the start takes, and an undated one is
+a version 3 record, which a reader from before dated asks reads. -/
+example :
+    (Record.published
+            (Record.encode
+              (.running (some ⟨some .error, true, false, true, some 98765432101234⟩))) ==
+          some ⟨some .error, true, false, true, some 98765432101234⟩ &&
+        Record.encode (.running (some ⟨none, false, false, true, none⟩)) ==
+          [0x4C, 0x4E, 0x47, 0x45, 3, 0, 4]) =
+      true := by
+  native_decide
+
 /-- What a daemon publishes to its name's end record carries the ask, and reads back. -/
 example :
     (let (rang, _) := run [.ptyOut [0x07]]
      Record.published (Record.encode (.running (some rang.seen))) ==
-        some ⟨none, false, false, true⟩) =
+        some ⟨none, false, false, true, none⟩) =
       true := by
   native_decide
 
@@ -1032,7 +1045,7 @@ example :
       let (seen, _) := run [.ptyOut (mark "C;cmdline_url=ls" ++ mark "D;1")] looked
       (infoFields ended).contains ("lastcmd", "make test") &&
         (infoFields ended).contains ("lastexit", "2") &&
-        ended.seen == ⟨none, false, false, false⟩ &&
+        ended.seen == ⟨none, false, false, false, none⟩ &&
         Record.published (Record.encode (.running (some ended.seen))) == some ended.seen &&
         untold looked &&
         untold seen) =

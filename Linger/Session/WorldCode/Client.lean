@@ -321,14 +321,19 @@ def viewSaved (name : String) (snapshot : Terminal.Vt.Vt) (status : Linger.Displ
         termRestore stdinFd saved
 
 /-- What one attention sample tells an attached client: the summary its title shows, each local
-session's attention, from which the next sample tells what changed, and the desktop notifications
-to write to its terminal (`Display.Alert.announce`). -/
+session's attention, which the next sample counts for a daemon that does not answer it, when the
+latest ask the client knows of each session began, from which the next sample tells what is news,
+and the desktop notifications to write to its terminal (`Display.Alert.announce`). -/
 structure Sample where
   /-- The attention summary over every local session. -/
   summary : String
   /-- Each local session's name and attention. -/
   statuses : List (String × Linger.Display.Status.Attention)
-  /-- The notifications of the sessions that changed into asking since the previous sample. -/
+  /-- Each local session's name and when the latest ask of it the client knows of began, in
+  milliseconds of the host's monotonic clock (`Display.Alert.known`). -/
+  known : List (String × Nat)
+  /-- The notifications of the sessions whose ask began after the client attached and after
+  every ask of theirs it knew of. -/
   alerts : List (List UInt8)
 
 /-- The most notifications a client holds while its terminal is inside a sequence of the program's
@@ -339,14 +344,17 @@ def alertCap : Nat := 16
 where ctrl-C and the detach key are bytes it reads, so that the daemon lists no client whose keys a
 cooked terminal would turn into signals, and a request that fails still hands the terminal back.
 `sample` computes the title's
-attention summary on its own task, one second after the previous sample completed, from the
-statuses of the previous successful sample, `none` for the first; a failed sample shows the
-unknown icon. The notifications a sample brings are written whole, once the terminal is between
+attention summary on its own task, one second after the previous sample completed, from when the
+client asked to attach, by the host's monotonic clock, and the statuses and the asks known of the
+previous successful sample, `none` and none for the first; a failed sample shows the unknown
+icon. The notifications a sample brings are written whole, once the terminal is between
 the program's sequences, as a title is (`Terminal.Title.update`), at most `alertCap` held. A signal of `handbackSignals` ends it as a detach does,
 the terminal handed back on the same path, and it answers `stopped` with the first that came,
 even during the handback (`watching`). -/
 private def converse (name : String) (fd : UInt32)
-    (sample : Option (List (String × Linger.Display.Status.Attention)) → IO Sample)
+    (sample :
+      Nat →
+        Option (List (String × Linger.Display.Status.Attention)) → List (String × Nat) → IO Sample)
     (readOnly : Bool) (pending : IO.Ref (Option (Task (Except IO.Error Sample)))) : IO Outcome := do
   try
     watching handbackSignals Outcome.stopped fun stops => do
@@ -369,10 +377,14 @@ private def converse (name : String) (fd : UInt32)
         let mut heard := false
         let mut titleDirty := false
         let mut previous : Option (List (String × Linger.Display.Status.Attention)) := none
+        let mut known : List (String × Nat) := []
         let mut alerts : List (List UInt8) := []
         try
           -- only once the terminal is raw: a key typed once the daemon lists this client, ctrl-C
-          -- or the detach key among them, is a byte it reads, never the signal of a cooked terminal
+          -- or the detach key among them, is a byte it reads, never the signal of a cooked
+          -- terminal; and an ask that began before the client asks, however late its record says
+          -- it, is no news
+          let since ← monotonicMs
           sendMsg fd (.attach mode cols rows)
           while !leaving do
             if let some task← pending.get then
@@ -382,6 +394,7 @@ private def converse (name : String) (fd : UInt32)
                   match ← IO.wait task with
                   | .ok sampled =>
                     previous := some sampled.statuses
+                    known := sampled.known
                     alerts := (alerts ++ sampled.alerts).take alertCap
                     pure sampled.summary
                   | .error _ =>
@@ -390,7 +403,7 @@ private def converse (name : String) (fd : UInt32)
                 summary := fresh
                 nextSummary := (← monotonicMs) + 1000
             if (← pending.get).isNone && (← monotonicMs) ≥ nextSummary then
-              pending.set (some (← IO.asTask (sample previous) Task.Priority.dedicated))
+              pending.set (some (← IO.asTask (sample since previous known) Task.Priority.dedicated))
             let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] 200
             if let some signal← stops.came then
               result := .stopped signal
@@ -478,7 +491,9 @@ forwarded, detach key still works. The title appends
 joined after the socket closes, so the daemon sees a detach at once and no sample outlives the
 attachment. -/
 def attach (name : String) (fd : UInt32)
-    (sample : Option (List (String × Linger.Display.Status.Attention)) → IO Sample)
+    (sample :
+      Nat →
+        Option (List (String × Linger.Display.Status.Attention)) → List (String × Nat) → IO Sample)
     (readOnly : Bool := false) : IO Outcome := do
   let pending ← IO.mkRef (none : Option (Task (Except IO.Error Sample)))
   try

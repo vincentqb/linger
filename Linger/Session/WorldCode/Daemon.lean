@@ -280,6 +280,11 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   records : Offloop := {}
   /-- What the daemon last asked the record to say it saw. -/
   published : Option Linger.Session.Seen := none
+  /-- What the daemon last published of the ask it saw (`Record.askStart`): `none` for none, else
+  `some` its start, itself `none` for an ask with no start. An image begins as if an ask with no
+  start stood, so that an ask it finds standing, which began before it, has no start; a failed
+  write leaves it, so that the write that follows dates the ask as the failed one did. -/
+  ask : Option (Option Nat) := some none
   /-- Whether the last record write failed, so the log records the failure once rather than
   once per event. -/
   recordFailed : Bool := false
@@ -363,14 +368,18 @@ def finishSaves (rt : Rt M) : IO (Rt M) := do
 
 /-- Ask the name's end record to say what the daemon now sees of the output, when that changed
 since it last asked: output arriving, output going stale and someone looking each change it once,
-so a burst of output asks at most twice. The write runs off the loop (`records`). -/
-def publish (rt : Rt M) : IO (Rt M) := do
-  let seen := M.status rt.st
+so a burst of output asks at most twice. An ask is dated as `Record.askStart` says, a new one at
+`now`, the round's time, so that a client tells only of an ask that began after it attached. The
+write runs off the loop (`records`). -/
+def publish (rt : Rt M) (now : Nat) : IO (Rt M) := do
+  let status := M.status rt.st
+  let ask := Linger.Session.Record.askStart rt.ask status.asks now
+  let seen := { status with askedAt := ask.join }
   if rt.published == some seen then
-    return rt
+    return { rt with ask }
   let records ← rt.records.ask (rt.saveRecord (.running (some seen)))
   return { rt with
-      records, published := some seen }
+      records, published := some seen, ask }
 
 /-- The end of the running record write, once it has ended, or after waiting for it when
 `block`. A failed write is reported once until one succeeds; the record may then say less than
@@ -1350,7 +1359,7 @@ def run (id : String) (login : Bool) (record : RecordFile M) (latest : IO.Ref (R
     setNonblock rt.ptyFd
     -- what the record says this daemon sees, before it first sleeps: a summary then reads it
     -- instead of waking the daemon to ask
-    rt ← publish rt
+    rt ← publish rt (← monotonicMs)
     latest.set rt
     while !rt.exiting do
       let (rt', events) ← pollRound rt
@@ -1361,7 +1370,7 @@ def run (id : String) (login : Bool) (record : RecordFile M) (latest : IO.Ref (R
       rt ← upgradeAsked id login rt
       rt ← flushPty rt
       if !rt.exiting then
-        rt ← publish rt
+        rt ← publish rt now
       latest.set rt
     rt ← drainConns rt
     latest.set rt

@@ -3645,8 +3645,8 @@ first frame to the second, leaves each row the two frames share as it was, and c
 a cursor move and the row for each row that changed; a listing queries remote hosts exactly when
 every event before it was a key, so before the first listing, or a refresh key came since the last
 one; ticks leave the status a session has seen alone, at every state; a title keeps its end for
-the attention summary; an alert names none before there is an earlier listing to compare with, and
-then each session that came to ask since it, other than one's own, once when the listing names each
+the attention summary; an alert names each session, other than one's own, whose ask began after
+the client attached and after every ask of it the client knew of, once when the listing names each
 session once; a sort keeps the rows, puts those that need attention first, keeps each row's place
 when no row's attention changed and every live row stays live, puts no ended row above a live one
 of its attention, and orders the rows by attention, then lifecycle, then as they were listed; names
@@ -3733,13 +3733,14 @@ def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
         L.compose session application ""
             (capacity - (if summary.isEmpty then "" else " · " ++ summary).length) ++
           (if summary.isEmpty then "" else " · " ++ summary)) ∧
-    (∀ (previous current : List (String × Display.Status.Attention)) (own name : String),
-      L.announce none current own = [] ∧
-        (name ∈ L.announce (some previous) current own ↔
+    (∀ (since : Nat) (known : List (String × Nat)) (current : List (String × Option Nat))
+      (own name : String),
+      (name ∈ L.announce since known current own ↔
           name ≠ own ∧
-            (name, Display.Status.Attention.asked) ∈ current ∧
-            (name, Display.Status.Attention.asked) ∉ previous) ∧
-        ((current.map (·.1)).Nodup → (L.announce (some previous) current own).Nodup)) ∧
+            ∃ start,
+              (name, some start) ∈ current ∧
+                since < start ∧ ∀ before, (name, before) ∈ known → before < start) ∧
+        ((current.map (·.1)).Nodup → (L.announce since known current own).Nodup)) ∧
     (∀ {α : Type} (status : α → Display.Status.Status) (rows : List α),
       (L.sort status rows).Perm rows ∧
         ∃ first rest,

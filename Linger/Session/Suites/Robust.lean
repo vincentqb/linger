@@ -213,7 +213,7 @@ def admissionPressure (e : Env) : IO Unit := do
           let stale :=
             record.toOption.any fun bytes =>
               Linger.Session.Record.decode bytes.toList matches
-                some (.running (some ⟨none, false, false, false⟩))
+                some (.running (some ⟨none, false, false, false, none⟩))
           let written :=
             stale && (← System.FilePath.pathExists s!"{pressure.dir}/pressure.ckpt") &&
               !(← System.FilePath.pathExists s!"{pressure.dir}/pressure.ckpt.tmp")
