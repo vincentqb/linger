@@ -2380,12 +2380,13 @@ theorem Peer.rejects_typist :
 /-- A peer that answers `ui/input` at once, before `serve` took its keys, is no projection. -/
 theorem Peer.rejects_eager :
     ¬Peer.Projects Peer.start Peer.State.readOnly Peer.State.version Peer.State.ended
-        Peer.Control.reader (Peer.eager Peer.step) := by
+        Peer.Control.reader (Peer.eagerOn .input Peer.step) := by
   intro h
   have handed :=
     (h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (Peer.start "x" false).1 _ (.integer 1) "ui/input"
         (.table #[("bytes", .string "")]) "" _ rfl rfl Peer.typed_line.1 Peer.typed_line.2 rfl).1
-  simp only [Peer.eager, Peer.typed_line.1, Peer.writes, List.filterMap_cons] at handed
+  simp only [Peer.eagerOn, Peer.Kind.method, Peer.typed_line.1, ↓reduceIte, Peer.writes,
+    List.filterMap_cons] at handed
   simp at handed
 
 /-- A peer that answers a line of the pane's once its table ended is no projection. -/

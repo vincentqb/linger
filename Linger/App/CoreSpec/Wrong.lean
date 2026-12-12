@@ -1968,16 +1968,33 @@ def Peer.typist {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect
     | _ => step s (.pane (.ok v))
   | ev => step s ev
 
-/-- A wrong part: a peer that answers each `ui/input` request at once, by its id, as frame 0, before
-`serve` answers what it hands it, and otherwise steps as `step` does. -/
+/-- A kind of control of the pane's, by which a wrong peer picks the controls it steps wrong. -/
+inductive Peer.Kind where
+  /-- `ui/input`, its keys. -/
+  | input
+  /-- `ui/resize`, its size. -/
+  | resize
+  deriving DecidableEq
+
+/-- The method of a control of a kind. -/
 @[expose]
-def Peer.eager {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
-    Peer.Event → σ × List Peer.Effect
+def Peer.Kind.method : Peer.Kind → String
+  | .input => "ui/input"
+  | .resize => "ui/resize"
+
+/-- A wrong part: a peer that answers each request of the pane's of a control of the kind `k` at
+once, by its id, as frame 0, before `serve` answers what it hands it, and otherwise steps as `step`
+does. -/
+@[expose]
+def Peer.eagerOn {σ : Type} (k : Peer.Kind) (step : σ → Peer.Event → σ × List Peer.Effect)
+    (s : σ) : Peer.Event → σ × List Peer.Effect
   | .pane (.ok v) =>
     match ExactJSON.RPC.request? v with
-    | some (some id, "ui/input", _) =>
-      ((step s (.pane (.ok v))).1,
-        .write (ExactJSON.RPC.response id (.ok (Peer.answer 0))) :: (step s (.pane (.ok v))).2)
+    | some (some id, method, _) =>
+      if method = k.method then
+        ((step s (.pane (.ok v))).1,
+          .write (ExactJSON.RPC.response id (.ok (Peer.answer 0))) :: (step s (.pane (.ok v))).2)
+      else step s (.pane (.ok v))
     | _ => step s (.pane (.ok v))
   | ev => step s ev
 
@@ -1991,6 +2008,223 @@ def Peer.lateParser {σ : Type} (step : σ → Peer.Event → σ × List Peer.Ef
       [.write (ExactJSON.RPC.response .null (.error (ExactJSON.RPC.parseError why)))])
   | ev => step s ev
 
+/-- What a wrong start starts writable, whether or not it was asked to be read-only: the state it
+starts in (`.state`), or the table it asks `serve` for (`.table`). -/
+inductive Peer.Start where
+  /-- The state it starts in. -/
+  | state
+  /-- The table it asks `serve` for, `session/table`. -/
+  | table
+
+/-- A wrong part: a start, for a session's name, read-only or not, that starts writable what `p`
+picks, the state it starts in or the table it asks `serve` for, and otherwise starts as `start`
+does. -/
+@[expose]
+def Peer.startsWritable {σ : Type} (p : Peer.Start) (start : String → Bool → σ × List Peer.Effect)
+    (name : String) (ro : Bool) : σ × List Peer.Effect :=
+  match p with
+  | .state => ((start name false).1, (start name ro).2)
+  | .table => ((start name ro).1, (start name false).2)
+
+/-- A wrong part: a reader of controls that reads `ui/resize`'s columns as its rows and its rows as
+its columns, and any other control as `reader` reads it, seeing what `reader` sees. -/
+@[expose, instance_reducible]
+def Peer.Control.crossed (reader : FromValue Peer.Control) : FromValue Peer.Control where
+  fromValue? value :=
+    match reader.fromValue? value with
+    | .ok (.«ui/resize» cols rows) => .ok (.«ui/resize» rows cols)
+    | read => read
+  view := reader.view
+
+/-- The object of a control as a wrong reader takes it: `ui/resize` of columns and no rows as
+`ui/resize` of as many rows as columns, and any other value as it is. -/
+@[expose]
+def Peer.Control.squared (w : Value) : Value :=
+  match (member? "ui/resize" w).bind (member? "cols"), (member? "ui/resize" w).bind (member? "rows")
+  with
+  | some cols, none => .table #[("ui/resize", .table #[("cols", cols), ("rows", cols)])]
+  | _, _ => w
+
+/-- A wrong part: a reader of controls that reads and sees `ui/resize` of columns and no rows as a
+square of them (`Peer.Control.squared`), and any other value as `reader` does. -/
+@[expose, instance_reducible]
+def Peer.Control.square (reader : FromValue Peer.Control) : FromValue Peer.Control where
+  fromValue? w := reader.fromValue? (Peer.Control.squared w)
+  view w := reader.view (Peer.Control.squared w)
+
+/-- A wrong part: a reader of controls that reads each value as `reader` does but sees nothing of an
+object of more than one member, and of any other value what `reader` sees. -/
+@[expose, instance_reducible]
+def Peer.Control.blindToMany (reader : FromValue Peer.Control) : FromValue Peer.Control where
+  fromValue? := reader.fromValue?
+  view
+    | .table members => if members.size ≤ 1 then reader.view (.table members) else .table #[]
+    | w => reader.view w
+
+/-- A wrong part: a peer, of states read as `readOnly` and `ended`, that once its table ended starts
+over, doing nothing, in the state `start` gives for a session of no name, read-only as it was, and
+otherwise steps as `step` does. -/
+@[expose]
+def Peer.restarts {σ : Type} (start : String → Bool → σ × List Peer.Effect)
+    (readOnly ended : σ → Bool) (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ)
+    (ev : Peer.Event) : σ × List Peer.Effect :=
+  if ended s then ((start "" (readOnly s)).1, []) else step s ev
+
+/-- A message of `serve`'s as a wrong peer reads it that takes no update of a table for its last:
+an update, `session/table/changed`, without its `closed`, and any other message as it is. -/
+@[expose]
+def Peer.unclosed (message : Value) : Value :=
+  match member? "method" message, member? "params" message with
+  | some (.string "session/table/changed"), some (.table members) =>
+    notification "session/table/changed" (.table (members.filter fun m => m.1 != "closed"))
+  | _, _ => message
+
+/-- A wrong part: a peer that takes no update of its table for its last, stepping as `step` does on
+each message of `serve`'s as it reads it (`Peer.unclosed`), and on a line of the pane's. -/
+@[expose]
+def Peer.unclosing {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
+    Peer.Event → σ × List Peer.Effect
+  | .serve message => step s (.serve (Peer.unclosed message))
+  | ev => step s ev
+
+/-- An occasion of a peer's table, by which a wrong peer picks the messages of `serve`'s it steps
+wrong. -/
+inductive Peer.Occasion where
+  /-- An update of a table, `session/table/changed`. -/
+  | update
+  /-- An answer of the table's request, `Peer.table`, with a result. -/
+  | answer
+  /-- `serve`'s refusal of the table's request, an answer with an error. -/
+  | refusal
+  deriving DecidableEq
+
+/-- The occasion of a peer's table an event is: a message of `serve`'s that is an update of a
+table, or an answer of the table's request with a result or an error; none for any other event. -/
+@[expose]
+def Peer.Event.occasion? : Peer.Event → Option Peer.Occasion
+  | .serve message =>
+    if member? "method" message = some (.string "session/table/changed") then some .update
+    else if member? "id" message = some Peer.table.value then
+      if (member? "result" message).isSome then some .answer
+      else if (member? "error" message).isSome then some .refusal else none
+    else none
+  | .pane _ => none
+
+/-- A wrong part: a peer that on the occasion `o` of its table writes and hands `serve` what `step`
+does but keeps the state it had, and otherwise steps as `step` does. -/
+@[expose]
+def Peer.keepsOn {σ : Type} (o : Peer.Occasion) (step : σ → Peer.Event → σ × List Peer.Effect)
+    (s : σ) (ev : Peer.Event) : σ × List Peer.Effect :=
+  if ev.occasion? = some o then (s, (step s ev).2) else step s ev
+
+/-- A wrong part: a peer that answers a line of the pane's that is no JSON text with JSON-RPC's
+parse error without its data, which says where reading stopped and why, and otherwise steps as
+`step` does. -/
+@[expose]
+def Peer.dataless {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
+    Peer.Event → σ × List Peer.Effect
+  | .pane (.error why) =>
+    ((step s (.pane (.error why))).1,
+      (step s (.pane (.error why))).2.map fun
+        | .write _ =>
+          .write
+            (ExactJSON.RPC.response .null
+              (.error { ExactJSON.RPC.parseError why with data? := none }))
+        | effect => effect)
+  | ev => step s ev
+
+/-- A wrong part: a peer that answers nothing to a line of the pane's that is no request object, and
+otherwise steps as `step` does. -/
+@[expose]
+def Peer.ignoresInvalid {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
+    Peer.Event → σ × List Peer.Effect
+  | .pane (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | none => ((step s (.pane (.ok v))).1, [])
+    | some _ => step s (.pane (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a peer that steps on each notification of the pane's as `step` does on the
+request of its method and params with id null, and otherwise steps as `step` does. -/
+@[expose]
+def Peer.nullId {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
+    Peer.Event → σ × List Peer.Effect
+  | .pane (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (none, method, params) => step s (.pane (.ok (request .null method params)))
+    | _ => step s (.pane (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a peer that refuses each request of the pane's whose control `reader` does not
+read with the error `serve` gives such a call (`Peer.refusal`) by id null, not the request's, and
+otherwise steps as `step` does. -/
+@[expose]
+def Peer.nullRefusal {σ : Type} (reader : FromValue Peer.Control)
+    (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) : Peer.Event → σ × List Peer.Effect
+  | .pane (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some _, method, params) =>
+      match Peer.refusal reader method params with
+      | some e => ((step s (.pane (.ok v))).1, [.write (ExactJSON.RPC.response .null (.error e))])
+      | none => step s (.pane (.ok v))
+    | _ => step s (.pane (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a peer that takes `serve`'s refusal of a request it handed it, of an id other than
+the table's, for its success, stepping as `step` does on the answer of that id with the result
+null, and otherwise steps as `step` does. -/
+@[expose]
+def Peer.takesRefusals {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
+    Peer.Event → σ × List Peer.Effect
+  | .serve message =>
+    match (member? "id" message).bind ExactJSON.RPC.RequestId.of?, member? "error" message with
+    | some key, some _ =>
+      if key = Peer.table then step s (.serve message)
+      else step s (.serve (ExactJSON.RPC.response key (.ok .null)))
+    | _, _ => step s (.serve message)
+  | ev => step s ev
+
+/-- A wrong part: a peer that hands `serve` twice what `step` hands it of each `ui/resize` request
+of the pane's, and otherwise steps as `step` does. -/
+@[expose]
+def Peer.sizesTwice {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
+    Peer.Event → σ × List Peer.Effect
+  | .pane (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some _, "ui/resize", _) =>
+      ((step s (.pane (.ok v))).1,
+        (step s (.pane (.ok v))).2 ++ (Peer.asks (step s (.pane (.ok v))).2).map .ask)
+    | _ => step s (.pane (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a peer that writes to the pane each notification of `serve`'s but an update of a
+table, as `serve` wrote it, after what `step` does with it, and otherwise steps as `step` does. -/
+@[expose]
+def Peer.passesThrough {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
+    Peer.Event → σ × List Peer.Effect
+  | .serve message =>
+    match member? "method" message with
+    | some (.string "session/table/changed") => step s (.serve message)
+    | some _ => ((step s (.serve message)).1, (step s (.serve message)).2 ++ [.write message])
+    | none => step s (.serve message)
+  | ev => step s ev
+
+/-- A wrong part: a peer that writes each line `step` writes of an update of a table as a frame of
+all the update's params, its subscription and its `closed` too, and otherwise steps as `step`
+does. -/
+@[expose]
+def Peer.wholeParams {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ) :
+    Peer.Event → σ × List Peer.Effect
+  | .serve message =>
+    match member? "method" message, member? "params" message with
+    | some (.string "session/table/changed"), some params =>
+      ((step s (.serve message)).1,
+        (step s (.serve message)).2.map fun
+          | .write _ => .write (notification "screen/changed" params)
+          | effect => effect)
+    | _, _ => step s (.serve message)
+  | ev => step s ev
+
 /-- A wrong peer: one that writes a frame, of an empty grid, before the hello
 (`Peer.framesFirst`). -/
 @[expose]
@@ -2002,16 +2236,122 @@ read-only or not (`Peer.typist`). -/
 @[expose]
 def Peer.Machine.typist (P : Peer.Machine) : Peer.Machine := { P with step := Peer.typist P.step }
 
-/-- A wrong peer: one that answers each `ui/input` request at once, as frame 0, before `serve`
-answers what it hands it (`Peer.eager`). -/
+/-- A wrong peer: one that answers each request of the pane's of a control of the kind `k` at once,
+as frame 0, before `serve` answers what it hands it (`Peer.eagerOn`). -/
 @[expose]
-def Peer.Machine.eager (P : Peer.Machine) : Peer.Machine := { P with step := Peer.eager P.step }
+def Peer.Machine.eagerOn (k : Peer.Kind) (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.eagerOn k P.step }
+
+/-- A wrong peer: one that answers each `ui/input` request at once, as frame 0, before `serve`
+answers what it hands it (`Peer.Machine.eagerOn .input`). -/
+@[expose]
+def Peer.Machine.eager (P : Peer.Machine) : Peer.Machine := Peer.Machine.eagerOn .input P
 
 /-- A wrong peer: one that answers each line of the pane's that is no JSON text with JSON-RPC's
 parse error, whether or not its table ended (`Peer.lateParser`). -/
 @[expose]
 def Peer.Machine.lateParser (P : Peer.Machine) : Peer.Machine :=
   { P with step := Peer.lateParser P.step }
+
+/-- A wrong peer: one that starts writable what `p` picks, the state it starts in or the table it
+asks `serve` for (`Peer.startsWritable`). -/
+@[expose]
+def Peer.Machine.startsWritable (p : Peer.Start) (P : Peer.Machine) : Peer.Machine :=
+  { P with start := Peer.startsWritable p P.start }
+
+/-- A wrong peer: one that reads the number of the last frame written as one past it, 1 before the
+first. -/
+@[expose]
+def Peer.Machine.countsFrames (P : Peer.Machine) : Peer.Machine :=
+  { P with version := fun s => P.version s + 1 }
+
+/-- A wrong peer: one that reads every state as one whose table ended. -/
+@[expose]
+def Peer.Machine.endedAlways (P : Peer.Machine) : Peer.Machine := { P with ended := fun _ => true }
+
+/-- A wrong peer: one that reads a state whose table ended as read-only. -/
+@[expose]
+def Peer.Machine.endedReadOnly (P : Peer.Machine) : Peer.Machine :=
+  { P with readOnly := fun s => P.readOnly s || P.ended s }
+
+/-- A wrong peer: one that reads `ui/resize`'s columns as its rows and its rows as its columns
+(`Peer.Control.crossed`). -/
+@[expose]
+def Peer.Machine.crossed (P : Peer.Machine) : Peer.Machine :=
+  { P with reader := Peer.Control.crossed P.reader }
+
+/-- A wrong peer: one that reads and sees `ui/resize` of columns and no rows as a square of them
+(`Peer.Control.square`). -/
+@[expose]
+def Peer.Machine.square (P : Peer.Machine) : Peer.Machine :=
+  { P with reader := Peer.Control.square P.reader }
+
+/-- A wrong peer: one that sees nothing of an object of more than one member
+(`Peer.Control.blindToMany`). -/
+@[expose]
+def Peer.Machine.blindToMany (P : Peer.Machine) : Peer.Machine :=
+  { P with reader := Peer.Control.blindToMany P.reader }
+
+/-- A wrong peer: one that, once its table ended, starts over, doing nothing (`Peer.restarts`). -/
+@[expose]
+def Peer.Machine.restarts (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.restarts P.start P.readOnly P.ended P.step }
+
+/-- A wrong peer: one that takes no update of its table for its last (`Peer.unclosing`). -/
+@[expose]
+def Peer.Machine.unclosing (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.unclosing P.step }
+
+/-- A wrong peer: one that keeps its state on the occasion `o` of its table (`Peer.keepsOn`). -/
+@[expose]
+def Peer.Machine.keepsOn (o : Peer.Occasion) (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.keepsOn o P.step }
+
+/-- A wrong peer: one that answers a line of the pane's that is no JSON text with JSON-RPC's parse
+error without its data (`Peer.dataless`). -/
+@[expose]
+def Peer.Machine.dataless (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.dataless P.step }
+
+/-- A wrong peer: one that answers nothing to a line of the pane's that is no request object
+(`Peer.ignoresInvalid`). -/
+@[expose]
+def Peer.Machine.ignoresInvalid (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.ignoresInvalid P.step }
+
+/-- A wrong peer: one that takes each notification of the pane's for a request with id null
+(`Peer.nullId`). -/
+@[expose]
+def Peer.Machine.nullId (P : Peer.Machine) : Peer.Machine := { P with step := Peer.nullId P.step }
+
+/-- A wrong peer: one that refuses a control it does not read by id null, not the request's
+(`Peer.nullRefusal`). -/
+@[expose]
+def Peer.Machine.nullRefusal (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.nullRefusal P.reader P.step }
+
+/-- A wrong peer: one that takes `serve`'s refusal of a control it handed it for its success
+(`Peer.takesRefusals`). -/
+@[expose]
+def Peer.Machine.takesRefusals (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.takesRefusals P.step }
+
+/-- A wrong peer: one that hands `serve` each `ui/resize` twice (`Peer.sizesTwice`). -/
+@[expose]
+def Peer.Machine.sizesTwice (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.sizesTwice P.step }
+
+/-- A wrong peer: one that writes to the pane each notification of `serve`'s but an update of a
+table (`Peer.passesThrough`). -/
+@[expose]
+def Peer.Machine.passesThrough (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.passesThrough P.step }
+
+/-- A wrong peer: one that writes each update of its table as a frame of all its params
+(`Peer.wholeParams`). -/
+@[expose]
+def Peer.Machine.wholeParams (P : Peer.Machine) : Peer.Machine :=
+  { P with step := Peer.wholeParams P.step }
 
 end Table
 

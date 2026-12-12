@@ -24,6 +24,7 @@ import all Linger.App.Proofs.Subscriptions.Screens
 import all Linger.App.Proofs.Subscriptions.Watches
 import all Linger.App.Proofs.Subscriptions.Tables
 import all Linger.App.Proofs.Subscriptions.Controls
+import all Linger.App.Proofs.Subscriptions.Peer
 import all Linger.App.Proofs.Capture
 import all Linger.App.Proofs.Commands
 import all Linger.App.Proofs.Entry
@@ -2526,6 +2527,226 @@ theorem subscriptions_exact_rejects_hostless_attach :
         App.Serve.peer := by
   intro h
   exact App.Serve.SubscriptionsExact.rejects_hostless_attach h
+
+theorem subscriptions_exact_rejects_writable_table :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.startsWritable .table App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_writableTable h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_writable_state :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.startsWritable .state App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_writableState h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_counts_frames :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.countsFrames App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_countsFrames h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_ended_always :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.endedAlways App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_endedAlways h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_ended_read_only :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.endedReadOnly App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_endedReadOnly h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_crossed :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.crossed App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_crossed h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_square :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.square App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_square h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_blind_to_many :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.blindToMany App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_blindToMany h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_restarts :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.restarts App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_restarts h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_unclosing :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.unclosing App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_unclosing h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_kept_peer_answer :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.keepsOn .answer App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_keptAnswer h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_kept_peer_refusal :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.keepsOn .refusal App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_keptRefusal h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_dataless :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.dataless App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_dataless h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_ignores_invalid :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.ignoresInvalid App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_ignoresInvalid h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_null_id :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.nullId App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_nullId h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_null_refusal :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.nullRefusal App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_nullRefusal h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_takes_refusals :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.takesRefusals App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_takesRefusals h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_eager_resize :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.eagerOn .resize App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_eagerResize h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_sizes_twice :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.sizesTwice App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_sizesTwice h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_passes_through :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.passesThrough App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_passesThrough h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_whole_params :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.wholeParams App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_wholeParams h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_kept_peer_update :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
+        Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        (App.Serve.Table.Peer.Machine.keepsOn .update App.Serve.peer) := by
+  intro h
+  exact App.Serve.Table.Peer.rejects_keptUpdate h.2.2.2.2.1
 
 private theorem init_quiet : (Vt.Vt.init 1 1).quiesce = Vt.Vt.init 1 1 := Vt.quiesce_of_quiet rfl
 
