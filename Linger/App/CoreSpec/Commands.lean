@@ -283,12 +283,14 @@ inductive Act where
   | start (program : String) (args : List String)
   /-- Run a saved session's program again, as `Start.resumePlan` decides. -/
   | resume
-  /-- Deliver these bytes to the program, in the input frames `Wire.inputFrames` cuts, and then
-  ask `Wire.Msg.info` on the same connection, whose `done` confirms them, as `Send.Heard` reads
-  it. -/
+  /-- Ask the session's daemon its wire level, `Wire.Msg.info`, and, once it said that it speaks
+  this linger's, deliver these bytes to the program, in the input frames `Wire.inputFrames` cuts,
+  and then ask `Wire.Msg.info` on the same connection, whose answer tells how many of their bytes
+  the daemon dropped and whose `done` confirms them, as `Send.Heard` reads it. -/
   | deliver (bytes : List UInt8)
-  /-- Deliver standard input's bytes as they arrive, in the same frames, each read's followed by
-  `Wire.Msg.info` on the same connection, whose `done`s confirm them all once it ends. -/
+  /-- Ask the session's daemon its wire level as `deliver` does, and then deliver standard input's
+  bytes as they arrive, in the same frames, each read's followed by `Wire.Msg.info` on the same
+  connection, whose `done`s confirm them all once it ends. -/
   | pipe
   /-- Send each named session's daemon this one request, and answer from its reply. -/
   | ask (request : Session.Wire.Msg)
@@ -335,8 +337,9 @@ inductive Found where
   /-- An operand is not one linger takes: a malformed target or name, or a size outside the
   emulator's. -/
   | invalid
-  /-- Its deadline passed first, or the daemon it began did not answer in time, so nothing
-  started. -/
+  /-- Its deadline passed first, or a daemon did not answer in time, so that nothing was done: the
+  daemon it began, which started nothing, or the one it was to send keys to, which it sent
+  nothing. -/
   | late
   /-- linger failed, or could not find out what was asked. -/
   | unknown
@@ -392,7 +395,7 @@ finding belongs to the operations named. -/
 def Op.finds : Op → Api.Found → Bool
   | _, .done | _, .refused | _, .invalid | _, .unknown | _, .status _ | _, .heard _ => true
   | op, .missing => op != .start && op != .serve
-  | op, .late => op == .start || op == .resume || op == .wait
+  | op, .late => op == .start || op == .resume || op == .wait || op == .send
   | op, .unstarted _ => op == .attach || op == .start || op == .resume || op == .serveTable
   | op, .ended _ => op == .attach || op == .wait || op == .serveTable
   | op, .stopped _ => op == .attach || op == .list
@@ -519,23 +522,61 @@ end Linger.App.Kill
 
 namespace Linger.App.Send
 
-/-- What `send` heard once it wrote its frames, and the `Wire.Msg.info` request after them, on one
-connection to the session's daemon. The daemon steps a connection's messages in the order they
-came, as its framer releases them (`Framer.run_stream`), and answers an `info` with the session's
-fields and then `done`, so a `done` after the frames says that the daemon stepped every one of
-them: it handed their bytes to the session's terminal, or dropped a frame whole that came while
-its program left the 4 MiB the daemon holds for it unread (`queue_exact`). -/
+/-- What `send` heard of the daemon of the session it sends to, on one connection: it asked first
+the daemon's wire level, `Wire.Msg.info`, and wrote nothing before the daemon answered that it
+speaks this linger's (`Session.wire.admits`); then it wrote the frames of what it sends, for
+`send -` each read's of standard input, each run of them followed by its fence, an `info`. The
+daemon steps a connection's messages in the order they came, as its framer releases them
+(`Framer.run_stream`), and answers an `info` only once it stepped every frame before it: first how
+many bytes of the connection's input it dropped, when it dropped any, each in a frame it dropped
+whole, which came while its program left unread all the input it holds for it (`queue_exact`,
+`drops_counted`), and then the session's fields and `done`. A daemon of this linger's level tells
+every drop so; one of another level, which may tell none, `send` refused before it wrote, so that a
+`done` with no drop told before it means that the daemon dropped nothing. -/
 inductive Heard where
-  /-- The daemon answered the `info` with `done`. -/
-  | confirmed
-  /-- The daemon refused, the session ended, or the connection was lost or its framing broke,
-  before `done` came. -/
-  | broken
-  /-- Nothing came within the reply budget: the daemon took none of what `send` wrote, or did not
-  answer the `info`, for that long, so what `send` wrote may or may not have reached the
-  session. -/
-  | silent
+  /-- The daemon answered every fence `send` wrote with `done`, having told it that it dropped this
+  many bytes of what it wrote, the most it told, 0 when it told none; for `send -`, standard input
+  then ended with no byte more. -/
+  | confirmed (dropped : Nat)
+  /-- The daemon answered nothing in time, so that `send` sent nothing: it did not answer the
+  request for its wire level within the reply budget, or, once it did, took none of what `send` then
+  had to send within it. -/
+  | unanswered
+  /-- `send` knows what it sent, and it is not all it was to send, as `why` says: before `send`
+  sent anything, the daemon said that it speaks another wire level, or none, or it refused, hung up
+  or its session ended; or, every fence `send` wrote answered, having told it that it dropped this
+  many of their bytes, the daemon refused, went or was found gone, or, once `send` had sent some,
+  took none of the bytes it wrote next within the reply budget, while `send` had more to send. -/
+  | cut (dropped : Nat) (why : String)
+  /-- `send` wrote bytes no `done` confirmed: the daemon did not answer their fence, or took no
+  more of them, within the reply budget, or it refused the fence, hung up or its session ended
+  before it answered, as `why` says, so that what `send` wrote may or may not have reached the
+  session; the daemon had told it that it dropped this many bytes of what it wrote before. -/
+  | unconfirmed (dropped : Nat) (why : String)
   deriving Repr, DecidableEq
+
+/-- What `send` says of the bytes the daemon of the session `name` told it dropped, `count` of the
+`total` it sent: nothing when it dropped none, and otherwise how many, at least that many once the
+count reached the most a daemon counts (`Peer.droppedCap`), and why the daemon dropped them. -/
+@[expose]
+def dropped (name : String) (count total : Nat) : List String :=
+  if count = 0 then []
+  else
+    [s!"session '{name}' dropped {if count < Session.Peer.droppedCap then "" else "at least "}\
+        {count} of the {total} bytes sent: its program left unread all the input its daemon \
+        holds for it"]
+
+/-- **What `send` says of what it heard** of the daemon of the session `name`, of the `total`
+bytes it sent: the bytes the daemon told it dropped (`dropped`), and, when it sent nothing, or not
+all, or what it sent may or may not have reached the session, which, and why; nothing when the
+daemon confirmed all it sent and dropped none. -/
+@[expose]
+def says (name : String) (total : Nat) : Heard → List String
+  | .confirmed count => dropped name count total
+  | .unanswered => [s!"no answer from '{name}': nothing was sent"]
+  | .cut count why => dropped name count total ++ [why]
+  | .unconfirmed count why =>
+    dropped name count total ++ [why ++ ": what was sent may or may not have reached it"]
 
 end Linger.App.Send
 
@@ -682,8 +723,8 @@ namespace Linger.App
 the terminals `V`: how long a held name is looked at, what `wait` and `kill` do after a look, what
 a command does with a name no live session holds and an attach with a saved session, the steps of
 a capture of a saved session, the phases it runs them in and what it shows, what an attach
-does with the session's daemon, what `send` answers of what it heard, and how long its commands
-wait for a daemon. linger's is `Linger.App.client`. -/
+does with the session's daemon, what `send` answers and says of what it heard, and how long its
+commands wait for a daemon. linger's is `Linger.App.client`. -/
 structure Client.Policy (V : Type) where
   /-- How long a command looks at a name another process holds while no daemon answers on it:
   `wait` and `kill`, which look again after each look, and every command whose answer rests on the
@@ -711,9 +752,11 @@ structure Client.Policy (V : Type) where
   /-- What an attach in a mode, by the binary of a build, does with the daemon whose `info`
   answer gave these fields (`Handover.plan`). -/
   handover : Session.Mode → Nat → List (String × String) → Handover.Plan
-  /-- What `send` answers once it heard what it heard of its daemon, after it wrote its frames and
-  the `info` after them (`Send.decide`). -/
+  /-- What `send` answers of what it heard of its daemon (`Send.decide`). -/
   send : Send.Heard → Api.Found
+  /-- What `send` says of what it heard of the daemon of the session of a name, of the bytes it
+  sent (`Send.says`). -/
+  sendSays : String → Nat → Send.Heard → List String
   /-- How long, in milliseconds, `ls --summary` waits for the daemons it asks, all of them
   together, before it counts what they answered (`Patience.summaryMs`). -/
   summaryMs : Nat

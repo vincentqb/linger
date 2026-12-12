@@ -57,6 +57,10 @@ theorem client_handover : client.handover = Handover.plan := rfl
 @[simp]
 theorem client_send : client.send = Send.decide := rfl
 
+/-- linger's `send` says of what it heard what `Send.says` does. -/
+@[simp]
+theorem client_sendSays : client.sendSays = Send.says := rfl
+
 /-- linger's `ls --summary` waits for its daemons `Patience.summaryMs`. -/
 @[simp]
 theorem client_summaryMs : client.summaryMs = Patience.summaryMs := rfl

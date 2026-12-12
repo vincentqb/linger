@@ -3208,6 +3208,30 @@ theorem answers_true_rejects_unconfirmed :
   sorry
 
 @[kills answers_true]
+theorem answers_true_rejects_confirms_drops :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.confirmsDrops App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_unsent_unknown :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.unsentUnknown App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_untold :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.untold App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
 theorem answers_true_rejects_saved_as_killed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →

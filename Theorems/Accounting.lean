@@ -759,12 +759,52 @@ private theorem answers_true_rejects_unconfirmed_parts :
           App.AnswersTrue Session.store Import.impl (App.Client.unconfirmed App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a send that answers done of a daemon that never answered the `info` after its frames
-  have told := (h some (fun _ => rfl)).2.2.2.2.2.1 .silent
+  have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.1 0 ""
   simp [App.Client.unconfirmed] at told
 
 theorem answers_true_rejects_unconfirmed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.unconfirmed App.client) Session.process Session.impl afterSave :=
   answers_true_rejects_unconfirmed_parts
+
+private theorem answers_true_rejects_confirms_drops_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Session.store Import.impl (App.Client.confirmsDrops App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
+  intro h
+  -- a send that answers done of a daemon that told it that it dropped a byte of what it wrote
+  have told := (h some (fun _ => rfl)).2.2.2.2.2.1.1 1
+  simp [App.Client.confirmsDrops] at told
+
+theorem answers_true_rejects_confirms_drops :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.confirmsDrops App.client) Session.process Session.impl afterSave :=
+  answers_true_rejects_confirms_drops_parts
+
+private theorem answers_true_rejects_unsent_unknown_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Session.store Import.impl (App.Client.unsentUnknown App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
+  intro h
+  -- a send that answers that it could not find out of a daemon that answered nothing in time, so
+  -- that it sent nothing
+  have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.1
+  simp [App.Client.unsentUnknown] at told
+
+theorem answers_true_rejects_unsent_unknown :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.unsentUnknown App.client) Session.process Session.impl afterSave :=
+  answers_true_rejects_unsent_unknown_parts
+
+private theorem answers_true_rejects_untold_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue Session.store Import.impl (App.Client.untold App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
+  intro h
+  -- a send that says nothing of the byte its daemon told it that it dropped
+  have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.2 "" 1 (.confirmed 1)
+  simp [App.Client.untold, App.Send.says, App.Send.dropped] at told
+
+theorem answers_true_rejects_untold :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.untold App.client) Session.process Session.impl afterSave :=
+  answers_true_rejects_untold_parts
 
 theorem answers_true_rejects_saved_as_killed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
@@ -873,8 +913,7 @@ theorem daemon_performs_model : Driver.PerformsModel Session.drive := by
   intro _ _ step _ _ _ _ execute r events
   exact Driver.run_spec step execute r events
 
-theorem daemon_performs_model_rejects_deaf :
-    ¬Driver.PerformsModel (Driver.deaf Session.drive) := by
+theorem daemon_performs_model_rejects_deaf : ¬Driver.PerformsModel (Driver.deaf Session.drive) := by
   intro h
   obtain ⟨r, events, differs⟩ := Driver.deaf_differs
   exact differs (h Session.step Driver.saveFails r events)

@@ -2,6 +2,8 @@ module
 
 public import Verify.Harness
 import Linger.App.WorldCode.Api
+import Linger.App.CoreCode.Cli
+import Linger.App.CoreCode.Client
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Display.CoreCode.Listing
 import Linger.Session.WorldCode.Daemon
@@ -875,6 +877,17 @@ def nonblockingReader (e : Env) : IO Unit := do
       s!"a capture into a nonblocking pipe its reader drains late delivers the whole history \
         (exit {code}, {got.length} of {expected.length} bytes, pipe filled {filled}, '{said}')"
 
+/-- The exit status and standard error of a send that heard `heard` of the daemon of the session
+`name`, of the `total` bytes it sent, as linger's client answers and says it
+(`Linger.App.client.send`, `Linger.App.client.sendSays`), each line as the command line renders
+it. -/
+private def sendAnswer (name : String) (total : Nat) (heard : Linger.App.Send.Heard) :
+    UInt32 × String :=
+  (Linger.App.cli.code (Linger.App.cli.answer (Linger.App.client.send heard)),
+    String.join
+      ((Linger.App.client.sendSays name total heard).map fun text =>
+        Linger.App.cli.render { text }))
+
 /-- `linger send name -` with `payload` on its standard input, which closes once written, so that
 the sender reads its end, under the hang guard: its exit status and what it said on standard
 error, `none` when it outlived the guard. -/
@@ -921,23 +934,31 @@ private def sendStopped (e : Env) (name : String) : IO Stopped := do
   let piped ← IO.asTask (sendPiped e name stoppedPiped.1) Task.Priority.dedicated
   return { text := ← IO.ofExcept (← IO.wait text), piped := ← IO.ofExcept (← IO.wait piped) }
 
+/-- The command a send types into the session once its daemon runs again, after the sends to it
+while it was stopped, and the line its shell prints when it runs it. -/
+private def stoppedAfter : String × String := ("echo after-$((30+3))\n", "after-33")
+
 /-- A send to a daemon that cannot answer, as a SIGSTOP stopped one, of text and of standard input:
-each awaits the `done` that answers the `info` it wrote after its frames, which does not come while
-the daemon is stopped, and so answers not done once nothing came for `Client.replySilenceMs`, saying
-that what it sent may or may not have reached the session (`Api.sendUnconfirmed`); once the daemon
-runs again, both reach its program, which runs the commands they typed. -/
+each asks the daemon's wire level, an `info` request, before it writes anything, which the daemon
+does not answer while it is stopped, and so answers late once nothing came for
+`Client.replySilenceMs`, saying that nothing was sent, as linger's client answers and says it
+(`sendAnswer`); once the daemon runs again, nothing either typed reaches its program, and a send
+then does. -/
 private def stoppedAnswers (e : Env) (name : String) (stopped : Stopped) : IO Unit := do
-  let said := Linger.App.Api.sendUnconfirmed name
+  let (late, said) := sendAnswer name 0 .unanswered
   for (form, answer) in [("text", stopped.text), ("standard input", stopped.piped)] do
-    expect (answer.any fun (code, err) => code == 1 && has err said)
-        s!"a send of {form} to a stopped daemon answers not done once its reply budget passed, \
-          saying it may or may not have reached it \
+    expect (answer.any fun (code, err) => code == late && err == said)
+        s!"a send of {form} to a stopped daemon answers late once its reply budget passed, \
+          saying that nothing was sent \
           ({answer.map fun (code, err) => (code, err.trimAscii.toString)})"
-  let arrived ←
-    await s!"a capture of {name} to show what was sent while its daemon was stopped" do
-        let screen ← e.out #["capture", name]
-        return has screen stoppedText.2 && has screen stoppedPiped.2
-  expect arrived "what was sent to a stopped daemon reaches its program once it runs again"
+  let (afterCode, _, _) ← e.cli #["send", name, stoppedAfter.1]
+  let after ←
+    await s!"a capture of {name} to show {stoppedAfter.2}"
+        (return has (← e.out #["capture", name]) stoppedAfter.2)
+  let screen ← e.out #["capture", name]
+  expect (afterCode == 0 && after && !has screen stoppedText.2 && !has screen stoppedPiped.2)
+      s!"nothing sent to a stopped daemon reaches its program once it runs again, and a send then \
+        does (exit {afterCode})"
 
 /-- A busy daemon, one stopped, lists under its name, marked unknown, keeps its socket, and answers
 what was sent to it once it runs again: the only session of its directory. -/
@@ -980,6 +1001,48 @@ private def busyChecks (e : Env) : IO Unit := do
   e.killAll #["busy"]
   let _ ←
     await s!"{e.dir}/busy.sock to go" (return !(← System.FilePath.pathExists s!"{e.dir}/busy.sock"))
+
+/-- The bytes of the text `stallDropped` sends, one frame, which a daemon whose program left
+unread all the input it holds drops whole. -/
+private def droppedText : Nat := 100000
+
+/-- The bytes of standard input `stallDropped` sends, 4 times what a daemon holds for its
+program. -/
+private def droppedPiped : Nat := 16777216
+
+/-- `count` bytes of lines of `y`, each 64 bytes long with its newline, as the flood's are, the last
+cut short with none. -/
+private def yLines (count : Nat) : String :=
+  String.join (List.replicate (count / 64) (String.ofList (List.replicate 63 'y') ++ "\n")) ++
+    String.ofList (List.replicate (count % 64) 'y')
+
+/-- The count of dropped bytes the standard error `err` of a send to the session `name` of `total`
+bytes tells, when it is exactly what linger's client says of that count (`sendAnswer`). -/
+private def droppedSaid (name : String) (total : Nat) (err : String) : Option Nat :=
+  let digits := (((err.splitOn " dropped ").drop 1).headD "").toList.takeWhile Char.isDigit
+  (String.ofList digits).toNat?.filter fun count =>
+    err == (sendAnswer name total (.confirmed count)).2
+
+/-- A send to the stalled session `stall`, whose program left unread all the input its daemon holds
+for it, of a text of one frame and of `droppedPiped` bytes of standard input, answers not done,
+saying how many of the bytes it sent the daemon dropped, as linger's client answers and says it
+(`sendAnswer`): all of the text, dropped whole, and of the standard input all but at most the room
+the daemon had left, less than one frame. -/
+private def stallDropped (e : Env) : IO Unit := do
+  let (textCode, _, textErr) ← e.cli #["send", "stall", yLines droppedText]
+  let (dropped, said) := sendAnswer "stall" droppedText (.confirmed droppedText)
+  expect (textCode == dropped && textErr == said)
+      s!"a send of {droppedText} bytes its daemon dropped whole answers not done, saying so \
+        (exit {textCode}, '{textErr.trimAscii.toString}')"
+  let piped ← sendPiped e "stall" (yLines droppedPiped)
+  let told := piped.bind fun (_, err) => droppedSaid "stall" droppedPiped err
+  expect
+      (piped.any (·.1 == dropped) &&
+        told.any fun count =>
+          count ≤ droppedPiped && droppedPiped < count + Linger.Session.Wire.maxPayload)
+      s!"a send of {droppedPiped} bytes of standard input past what its daemon holds answers not \
+        done, saying how many it dropped \
+        ({piped.map fun (code, err) => (code, err.trimAscii.toString)})"
 
 /-- Concurrent starts of one name, the runtime's bounds and what a daemon does under pressure:
 every check of the robust suite but those that run beside it in directories of their own. -/
@@ -1096,6 +1159,7 @@ private def mainChecks (e : Env) : IO Unit := do
     expect (countFull log == 1) "logged once on the edge, not per dropped chunk"
     expect ((← e.cli #["send", "stall", "echo x\n"]).1 == 0)
         "the stalled session is still reachable"
+    stallDropped e
     e.killAll #["stall"]
   else
     expect false "stall daemon started"

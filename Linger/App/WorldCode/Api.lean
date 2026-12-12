@@ -1535,42 +1535,106 @@ private def requireLive (env : Env) (s : Names.Ref) (m : Msg) : IO Found := do
   | some result =>
     requestStatus env s.name result
 
-/-- What `send` says of the session `name` when its daemon did not confirm what it sent within
-`Client.replySilenceMs`: that it may or may not have reached the session. -/
-def sendUnconfirmed (name : String) : String :=
-  s!"no answer from '{name}': what was sent may or may not have reached it"
+/-- Why `send` heard no confirmation from the daemon of the session `name`, which did not answer
+within `Client.replySilenceMs`: that no answer came, which `send` says with what that means of what
+it sent (`Send.says`). -/
+def sendSilent (name : String) : String := s!"no answer from '{name}'"
 
-/-- What `send` answers of the session `name` once its conversation with the daemon ended as
-`result`, as linger's client decides of what it heard (`Linger.App.client.send`), saying why when
-it did not deliver what it sent. -/
-private def sent (env : Env) (name : String) (result : Client.Drained) : IO Found := do
-  let heard : Linger.App.Send.Heard ←
-    match result with
-    | .done =>
-      pure .confirmed
-    | .silent =>
-      say env (sendUnconfirmed name)
-      pure .silent
-    | .refused why =>
-      say env why
-      pure .broken
-    | .lost why =>
-      say env s!"{why} for '{name}'"
-      pure .broken
-    | .exited ending =>
-      say env s!"session '{name}' ended while sending ({ending.describe})"
-      pure .broken
+/-- Why the conversation of `send` with the daemon of the session `name` ended as `ended` before the
+daemon confirmed all it wrote: the daemon's refusal, the loss of the connection, the session's
+ending, or the daemon's silence (`sendSilent`). -/
+private def sendWhy (name : String) : Client.Drained → String
+  | .refused why => why
+  | .lost why => s!"{why} for '{name}'"
+  | .exited ending => s!"session '{name}' ended while sending ({ending.describe})"
+  | .silent => sendSilent name
+  | .done => s!"session '{name}' confirmed what was sent"
+
+/-- Whether `send` may write to the daemon of the session `name` on `fd`: `none` once the daemon
+said, in an `info` answer within `Client.replySilenceMs`, that it speaks this linger's wire level
+(`Wire.admits`), as an attach asks before it attaches (`attachHeard`), and otherwise what `send`
+heard, having written nothing: that the daemon did not answer within that window, or that `send`
+refused it, saying why, when the daemon said that it speaks another level, or none, or it hung up,
+refused or said that its session ended before it answered. A daemon of this linger's level tells
+every drop of the connection's input before the `done` of an `info` (`Wire.Msg.dropped`): refusing
+every other level here, before it writes, `send` reads a `done` with no drop told before it as none
+dropped only of a daemon that tells every drop (`Send.Heard`). -/
+private def sendSpoken (name : String) (fd : UInt32) : IO (Option Linger.App.Send.Heard) := do
+  let (heard, silent) ← hearInfo fd
+  let level := (heard.toOption.bind (·.lookup "wire")).bind String.toNat?
+  if Linger.Session.wire.admits level then
+    return none
+  match heard, level with
+  | .error why, _ =>
+    if silent then
+      return some .unanswered
+    return some (.cut 0 s!"session '{name}' did not say which wire level it speaks ({why})")
+  | .ok _, some level =>
+    let which := if level < Linger.Session.Wire.protocol then "an older" else "a newer"
+    return some
+        (.cut 0
+          s!"session '{name}' was started by {which} linger (wire {level}); restart it, or send \
+            with that linger")
+  | .ok _, none =>
+    return some
+        (.cut 0
+          s!"session '{name}' was started by an older linger (no wire level); restart it, or \
+            send with that linger")
+
+/-- What `send` heard of the daemon of the session `name` once a write of what it sends stopped as
+`ended` before it wrote a byte, every fence it wrote before answered, which confirmed the `total`
+bytes it sent, `dropped` of them told dropped: that the daemon answered nothing in time, when it
+fell silent before `send` sent anything, and otherwise that `send` sent not all it was to send,
+saying why. -/
+private def unwritten (name : String) (total dropped : Nat) : Client.Drained → Linger.App.Send.Heard
+  | .silent => if total == 0 then .unanswered else .cut dropped (sendWhy name .silent)
+  | ended => .cut dropped (sendWhy name ended)
+
+/-- What `send` heard of the daemon of the session `name` on `fd` once the daemon said that it
+speaks this linger's wire level (`sendSpoken`) and `send` wrote `bytes`, the frames of what it
+sends and their fence (`Client.fenced`), each write, and the fence's `done`, awaited within
+`Client.replySilenceMs` of silence (`Client.writeWithin`, `Client.confirmed`): confirmed, with the
+most the daemon told it dropped, once the `done` came; when the daemon took none of them, as
+`unwritten` says; and unconfirmed otherwise. -/
+private def sendOn (name : String) (fd : UInt32) (bytes : ByteArray) : IO Linger.App.Send.Heard :=
+  do
+  setNonblock fd
+  if let some (ended, wrote)← Client.writeWithin fd bytes then
+    return if wrote then .unconfirmed 0 (sendWhy name ended) else unwritten name 0 0 ended
+  match ← Client.confirmed fd Linger.Session.wire.start 1 with
+  | (.done, dropped) =>
+    return .confirmed dropped
+  | (ended, dropped) =>
+    return .unconfirmed dropped (sendWhy name ended)
+
+/-- What `send` answers of the session `name`, of the `total` bytes it sent, once it heard `heard`
+of its daemon, as linger's client decides of what it heard (`Linger.App.client.send`), saying what
+the client says of it (`Linger.App.client.sendSays`): how many bytes the daemon dropped, and why it
+sent nothing, or not all, or could not confirm what it sent. -/
+private def sent (env : Env) (name : String) (total : Nat) (heard : Linger.App.Send.Heard) :
+    IO Found := do
+  for line in Linger.App.client.sendSays name total heard do
+    say env line
   return Linger.App.client.send heard
 
-/-- `send` of `ms`, the frames of what it delivers, written to the session's daemon and confirmed
-by the `done` that answers the `info` after them, within `Client.replySilenceMs` of silence
-(`Client.sendConfirmed`): `send` text, and `session/send`'s bytes. -/
-private def requireLiveSend (env : Env) (s : Names.Ref) (ms : List Msg) : IO Found := do
-  match ← Client.sendConfirmed s.id ms with
+/-- `send` of `bytes`, in the frames `Wire.inputFrames` cuts, written to the session's daemon once
+it said that it speaks this linger's wire level (`sendSpoken`), and confirmed by the `done` that
+answers the `info` after them (`sendOn`): `send` text, and `session/send`'s bytes. -/
+private def requireLiveSend (env : Env) (s : Names.Ref) (bytes : List UInt8) : IO Found := do
+  match ← Client.connect s.id with
   | none =>
     noSession env s.name
-  | some result =>
-    sent env s.name result
+  | some fd =>
+    try
+      let heard ←
+        match ← sendSpoken s.name fd with
+        | some refused =>
+          pure refused
+        | none =>
+          sendOn s.name fd (Client.fenced (Linger.Session.wire.inputFrames bytes))
+      sent env s.name bytes.length heard
+    finally
+      close fd
 
 /-- What `capture` of a saved session has to show once it has rendered: the session, or why
 there is none, with what it found. -/
@@ -1731,53 +1795,62 @@ private def cmdRead (env : Env) (s : Names.Ref) (m : Msg) (render : Terminal.Vt.
           return { found := .unknown, shown := .bytes ByteArray.empty }
 
 /-- What `send -` heard once its daemon's side of the conversation ended as `why` while stdin had
-not, every fence it wrote answered, as when what it sent ended the session's program, as an `exit`
-ends its shell: stdin's next event decides. `.done` once stdin ends with no byte more, all it gave
-having reached the session, and `why` at its next byte, which can no longer reach it. No timeout,
-as on stdin before: which of the daemon's going and stdin's end came first changes no verdict. -/
-private def stdinDecides (why : Client.Drained) : IO Client.Drained := do
+not, every fence it wrote answered, the daemon having told it that it dropped `dropped` bytes of
+what it wrote, as when what it sent ended the session's program, as an `exit` ends its shell:
+stdin's next event decides. Confirmed once stdin ends with no byte more, all it gave having reached
+the daemon, and cut at its next byte, which can no longer reach it. No timeout, as on stdin before:
+which of the daemon's going and stdin's end came first changes no verdict. -/
+private def stdinDecides (dropped : Nat) (why : String) : IO Linger.App.Send.Heard := do
   repeat
     let _ ← poll #[stdinFd] #[POLLIN] (-1)
     match ← read stdinFd 65536 with
     | none =>
-      return .done
+      return .confirmed dropped
     | some bs =>
       if !bs.isEmpty then
-        return why
-  return why
+        return .cut dropped why
+  return .cut dropped why
 
-/-- What `send -` heard once its daemon's side of the conversation ended as `why` before stdin
-did: `why`, unless it wrote a fence and the daemon answered every one, which confirms every byte
-it read; then stdin's next event decides (`stdinDecides`). -/
-private def whenGone (fenced : Bool) (awaited : Nat) (why : Client.Drained) : IO Client.Drained :=
-  if fenced && awaited == 0 then stdinDecides why else pure why
+/-- What `send -` to the session `name` heard once its daemon's side of the conversation ended as
+`why` before stdin did, `awaited` fences it wrote unanswered and `dropped` bytes of what it wrote
+told dropped: unconfirmed while a fence is unanswered; and otherwise, every fence answered, which
+confirms every byte `send -` wrote, stdin's next event decides (`stdinDecides`). -/
+private def whenGone (name : String) (awaited dropped : Nat) (why : Client.Drained) :
+    IO Linger.App.Send.Heard :=
+  if awaited == 0 then stdinDecides dropped (sendWhy name why)
+  else pure (.unconfirmed dropped (sendWhy name why))
 
-/-- `send <name> -`: stdin to the session's pty, byte-exact, each read (≤ 64 KiB) in the
-frames `Wire.inputFrames` cuts, each within the decoder's cap (`inputFrames_exact`), written with
-its fence, an `info` request whose `done` confirms them (`Client.fenced`), so that a read that ends
-the session's program, as an `exit` does its shell, is confirmed before the session ends. The
-agent's raw input path — Enter, ^C, ESC, arrow sequences, exact whitespace: everything argv
-cannot carry. Poll-then-read so EOF (`read` = `none`)
-is distinguished from would-block (`some #[]`, looped past) without spinning;
-no timeout on stdin on purpose — a slow producer feeding a pipe is legitimate, and every event the
-loop answers, input, a reply or either side closing, wakes the poll — but each write waits for the
-daemon at most `Client.replySilenceMs` of silence, and so does, once stdin ends, the `done` of
-each fence still awaited, a stdin that ended with no input written one fence of its own. A daemon
-that goes, or a session that ends, once every fence was answered leaves the verdict to what stdin
-holds (`whenGone`). What it answers is linger's client's of what it heard (`sent`), and a missing
-session `missing`. Nothing accumulates (each chunk is sent and dropped), so no `Buf` is
-involved. -/
+/-- `send <name> -`: stdin to the session's pty, byte-exact, once its daemon said that it speaks
+this linger's wire level (`sendSpoken`), each read (≤ 64 KiB) in the frames `Wire.inputFrames`
+cuts, each within the decoder's cap (`inputFrames_exact`), written with its fence, an `info`
+request whose `done` confirms them (`Client.fenced`), so that a read that ends the session's
+program, as an `exit` does its shell, is confirmed before the session ends. The agent's raw input
+path — Enter, ^C, ESC, arrow sequences, exact whitespace: everything argv cannot carry.
+Poll-then-read so EOF (`read` = `none`) is distinguished from would-block (`some #[]`, looped past)
+without spinning; no timeout on stdin on purpose — a slow producer feeding a pipe is legitimate,
+and every event the loop answers, input, a reply or either side closing, wakes the poll — but each
+write waits for the daemon at most `Client.replySilenceMs` of silence, and so does, once stdin
+ends, the `done` of each fence still awaited. Before each `done` the daemon tells how many bytes of
+the connection's input it dropped, when it dropped any, and `send -` keeps the most it told. A
+daemon that goes, or a session that ends, once every fence was answered leaves the verdict to what
+stdin holds (`whenGone`). What it answers and says is linger's client's of what it heard (`sent`),
+and a missing session `missing`. Nothing accumulates (each chunk is sent and dropped), so no `Buf`
+is involved. -/
 private def cmdSendStdin (env : Env) (s : Names.Ref) : IO Found := do
   match ← Client.connect s.id with
   | none =>
     noSession env s.name
   | some fd =>
     try
+      if let some refused← sendSpoken s.name fd then
+        return ← sent env s.name 0 refused
       setNonblock fd
       let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
-      -- the fences written whose `done` has not come, and whether one was written
+      -- the fences written whose `done` has not come, the bytes of stdin written, and the most of
+      -- them the daemon told it dropped
       let mut awaited : Nat := 0
-      let mut fenced := false
+      let mut total : Nat := 0
+      let mut dropped : Nat := 0
       let mut go := true
       while go do
         let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] (-1)
@@ -1790,25 +1863,40 @@ private def cmdSendStdin (env : Env) (s : Names.Ref) : IO Found := do
               pure none
           match received with
           | none =>
-            return ← sent env s.name (← whenGone fenced awaited (.lost "connection lost"))
+            return ←
+                sent env s.name total (← whenGone s.name awaited dropped (.lost "connection lost"))
           | some bs =>
             if !bs.isEmpty then
               let (dec', msgs) := Linger.Session.wire.feed dec bs.toList
               dec := dec'
               if Linger.Session.wire.failed dec then
-                return ← sent env s.name (.lost "invalid response from daemon")
+                return ←
+                    sent env s.name total
+                        (← whenGone s.name awaited dropped (.lost "invalid response from daemon"))
               for m in msgs do
                 match m with
                 | .done =>
                   awaited := awaited - 1
+                | .dropped bytes =>
+                  dropped := max dropped bytes.toNat
                 | .err msg =>
-                  return ← sent env s.name (.refused (Client.replyText "request refused" msg))
+                  return ←
+                      sent env s.name total
+                          (←
+                            whenGone s.name awaited dropped
+                                (.refused (Client.replyText "request refused" msg)))
                 | .ended outcome =>
-                  return ← sent env s.name (← whenGone fenced awaited (.exited (.outcome outcome)))
+                  return ←
+                      sent env s.name total
+                          (← whenGone s.name awaited dropped (.exited (.outcome outcome)))
                 | .exited status =>
-                  return ← sent env s.name (← whenGone fenced awaited (.exited (.status status)))
+                  return ←
+                      sent env s.name total
+                          (← whenGone s.name awaited dropped (.exited (.status status)))
                 | .saved signal =>
-                  return ← sent env s.name (← whenGone fenced awaited (.exited (.saved signal)))
+                  return ←
+                      sent env s.name total
+                          (← whenGone s.name awaited dropped (.exited (.saved signal)))
                 | _ =>
                   pure ()
         if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
@@ -1818,15 +1906,20 @@ private def cmdSendStdin (env : Env) (s : Names.Ref) : IO Found := do
           | some bs =>
             if !bs.isEmpty then
               let fence := Client.fenced (Linger.Session.wire.inputFrames bs.toList)
-              if let some ended← Client.writeWithin fd fence then
-                return ← sent env s.name ended
+              -- a write that wrote a byte of this read may or may not have delivered it, as may
+              -- the writes before while a fence is unanswered
+              if let some (ended, wrote)← Client.writeWithin fd fence then
+                return ←
+                    sent env s.name (if wrote then total + bs.size else total)
+                        (if wrote || awaited != 0 then .unconfirmed dropped (sendWhy s.name ended)
+                        else unwritten s.name total dropped ended)
               awaited := awaited + 1
-              fenced := true
-      if !fenced then
-        if let some ended← Client.writeWithin fd (Client.fenced []) then
-          return ← sent env s.name ended
-        awaited := 1
-      sent env s.name (← Client.confirmed fd dec awaited)
+              total := total + bs.size
+      let (ended, told) ← Client.confirmed fd dec awaited (dropped := dropped)
+      sent env s.name total
+          (match ended with
+          | .done => .confirmed told
+          | ended => .unconfirmed told (sendWhy s.name ended))
     finally
       close fd
 
@@ -2356,13 +2449,11 @@ def perform (env : Env) (request : Request) (deadline : Option Nat := none) : IO
       | .resume target, .resume =>
         withSession env request target fun s => reply (cmdResume env s)
       | .send target (.text _), .deliver bytes =>
-        withSession env request target fun s =>
-            reply (requireLiveSend env s (Linger.Session.wire.inputFrames bytes))
+        withSession env request target fun s => reply (requireLiveSend env s bytes)
       | .send target .stdin, .pipe =>
         match env.input with
         | some bytes =>
-          withSession env request target fun s =>
-              reply (requireLiveSend env s (Linger.Session.wire.inputFrames bytes.toList))
+          withSession env request target fun s => reply (requireLiveSend env s bytes.toList)
         | none =>
           withSession env request target fun s => reply (cmdSendStdin env s)
       | .detach target, .ask m =>

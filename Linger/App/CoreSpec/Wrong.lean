@@ -288,6 +288,31 @@ answered, as `send` did before it asked for the `info` after them. -/
 def Client.unconfirmed {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with send := fun _ => .done }
 
+/-- A wrong client: one whose `send` answers done once its daemon confirmed all it wrote, whatever
+the daemon told it that it dropped, as `send` did before a daemon told it. -/
+@[expose]
+def Client.confirmsDrops {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    send := fun
+      | .confirmed _ => .done
+      | heard => K.send heard }
+
+/-- A wrong client: one whose `send` answers that it could not find out when its daemon answered
+nothing in time, so that nothing was sent, as one that wrote before it heard the daemon's wire level
+would have to. -/
+@[expose]
+def Client.unsentUnknown {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    send := fun
+      | .unanswered => .unknown
+      | heard => K.send heard }
+
+/-- A wrong client: one whose `send` says nothing of what it heard, neither the bytes its daemon
+dropped nor why it sent nothing, or not all. -/
+@[expose]
+def Client.untold {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with sendSays := fun _ _ _ => [] }
+
 /-- A wrong client: `K`, but `ls --summary` waits a quarter of a second for the daemons it asks,
 as it did, and counts nothing of one a loaded host made later. The headline that no verdict rests
 on a wait shorter than the hang bound rejects it. -/

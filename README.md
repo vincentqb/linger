@@ -93,27 +93,37 @@ as live with its status `?`.
 ## Sending
 
 `linger send NAME TEXT...` types its words, joined by spaces, into a session, and
-`linger send NAME -` its standard input, byte for byte, until that input ends. A send writes an
-`info` request after what it types, on the same connection, and the session's daemon answers that
-only once it stepped every frame before it, so a send exits 0 once its daemon confirmed all it
-typed, `send -` once its input ended and the daemon answered the request after each read. As for
-`session/input`, the daemon drops, whole, each frame of keys that would pass the 4 MiB it holds
-for a program that does not read its terminal, and confirms those too. What ends the session's
-program, as `exit` ends its shell, is confirmed before the session ends, so its send exits 0. When
-the daemon finds that the session's program ended, or a stop signal stops it, it reads each
-connection once more, at most 64 KiB, without waiting, and before the session ends answers the
-`info` requests the connection then holds ahead of anything else, so that a send whose keys the
-session stepped hears them confirmed if its request had reached the daemon by then. A request behind
-keys or another request the session did not step goes unanswered, since what it would confirm never
-happened, as does one that reaches the daemon after that read; a kill ends the session without that
-read, so that a send that races a kill of its session exits 1, even when the session stepped all it
-typed. A session that ends once its daemon confirmed all `send -` wrote leaves `send -` to exit only
-at its input's next byte or end: 0 at its end, though the session ended first, and 1 at a byte more,
-which can no longer reach it; with its input held open, it waits for that input, as it does while
-the session runs, since only the input can say whether all it was given reached the session. A
-session that ends before its daemon confirmed all `send -` wrote gets exit 1 at once. A daemon that
-takes or answers nothing for 10 s, as a stopped one, gets exit 1, `no answer from 'NAME': what was
-sent may or may not have reached it`. `session/send` answers as `send` exits, with what it said.
+`linger send NAME -` its standard input, byte for byte, until that input ends. It exits 0 when the
+session's daemon took all it was given, 1 when it knows that not all was taken, 124 when the daemon
+answered nothing in time and nothing was sent, and 125 when it cannot tell. A send first asks the
+daemon its wire level, an `info` request, and writes nothing until the daemon said that it speaks
+this linger's: a session an older linger started gets exit 1, as an attach does, `session 'NAME'
+was started by an older linger (wire N); restart it, or send with that linger`, and a daemon that
+answers nothing for 10 s, as a stopped one, gets exit 124, `no answer from 'NAME': nothing was
+sent`. A send then writes an `info` request after what it types, on the same connection, and the
+daemon answers that only once it stepped every frame before it, first telling how many bytes of the
+connection's keys it dropped: as for `session/input`, it drops, whole, each frame of keys that
+would pass the 4 MiB it holds for a program that does not read its terminal. A send exits 0 once
+its daemon confirmed all it typed with none dropped, `send -` once its input ended and the daemon
+answered the request after each read, and 1 when the daemon dropped some, `session 'NAME' dropped
+N of the M bytes sent: its program left unread all the input its daemon holds for it`. What ends
+the session's program, as `exit` ends its shell, is confirmed before the session ends, so its send
+exits 0. When the daemon finds that the session's program ended, or a stop signal stops it, it
+reads each connection once more, at most 64 KiB, without waiting, and before the session ends
+answers the `info` requests the connection then holds ahead of anything else, so that a send whose
+keys the session stepped hears them confirmed if its request had reached the daemon by then. A
+request behind keys or another request the session did not step goes unanswered, since what it
+would confirm never happened, as does one that reaches the daemon after that read; a kill ends the
+session without that read, so that a send that races a kill of its session exits 125 once it
+wrote, even when the session stepped all it typed. A session that ends once its daemon confirmed
+all `send -` wrote leaves `send -` to exit only at its input's next byte or end: 0 at its end,
+though the session ended first, and 1 at a byte more, which can no longer reach it; with its input
+held open, it waits for that input, as it does while the session runs, since only the input can
+say whether all it was given reached the session. A session that ends before its daemon confirmed
+all `send -` wrote gets exit 125 at once, and so does a send whose daemon took what it wrote and
+then answered nothing for 10 s, `no answer from 'NAME': what was sent may or may not have reached
+it`, or 1 once the daemon told it that it dropped keys. `session/send` answers as `send` exits,
+with what it said.
 
 ## A Lean library
 

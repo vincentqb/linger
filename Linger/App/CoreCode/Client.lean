@@ -19,7 +19,7 @@ headlines state it: how long `wait` and `kill` look at a held name and what each
 (`Wait`, `Kill`), what a command does with a name no live session holds and an attach with a saved
 session (`Recovery`), the steps of a capture of a saved session, the phases it runs them in and
 what it shows (`Capture`), what an attach does with the session's daemon (`Handover.plan`), what
-`send` answers of what it heard (`Send`), and how long its commands wait for a daemon
+`send` answers and says of what it heard (`Send`), and how long its commands wait for a daemon
 (`Patience`). -/
 
 namespace Linger.App
@@ -39,6 +39,7 @@ def client : Client.Policy Terminal.Vt.Vt where
   shows := Capture.shows
   handover := Handover.plan
   send := Send.decide
+  sendSays := Send.says
   summaryMs := Patience.summaryMs
   startWaitMs := Patience.startWaitMs
   socketWaitCapMs := Patience.socketWaitCapMs

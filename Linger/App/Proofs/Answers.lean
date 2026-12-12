@@ -189,8 +189,8 @@ theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
     (kept : Session.Record.Kept afterSave) :
     AnswersTrue Session.store Import.impl client Session.process Session.outcomeFields
       Session.endingFields afterSave := by
-  rw [AnswersTrue, client_wait, client_heldNameMs, client_kill, client_send, client_visit,
-    Session.process_drainTimeoutMs, Session.process_ending]
+  rw [AnswersTrue, client_wait, client_heldNameMs, client_kill, client_send, client_sendSays,
+    client_visit, Session.process_drainTimeoutMs, Session.process_ending]
   exact
     ⟨fun deadline heldSince now => by
       rw [Import.impl_dismissal]
@@ -203,7 +203,8 @@ theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
       ⟨(Kill.kill_answers taken now heard).1, (Kill.kill_answers taken now heard).2.1,
         (Kill.kill_answers taken now heard).2.2.1, (Kill.kill_answers taken now heard).2.2.2,
         Kill.kill_patient taken now heard⟩,
-      Send.decide_answers, Session.endingFields_program, fun _ _ h =>
-      Session.endingFields_injective h⟩
+      ⟨Send.decide_answers.1, Send.decide_answers.2.1, Send.decide_answers.2.2.1,
+        Send.decide_answers.2.2.2, fun _ _ _ => rfl⟩,
+      Session.endingFields_program, fun _ _ h => Session.endingFields_injective h⟩
 
 end Linger.App
