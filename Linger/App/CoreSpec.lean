@@ -1769,8 +1769,10 @@ at a time in any order, the response JSON-RPC gives it with an answer for each o
 results of those requests among them, in order; it negotiates before it acts and notifies only
 subscriptions open (`Negotiated`); before its handshake, `initialize`, a request of its own
 with a version it speaks and a clean client name, gets the welcome that names that version,
-linger's version and this build; and once it negotiated a version, `initialized`, a notification of
-its own that its reader reads, makes it ready in that version. -/
+linger's version and this build; once it negotiated a version, `initialized`, a notification of its
+own that its reader reads, makes it ready in that version; and once it is ready, the reply of a
+request performed for a subscription answers the request that opened it, with its results
+(`J.result`), and nothing else. -/
 @[expose, reducible]
 def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
     (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value) (M : Machine W)
@@ -1818,7 +1820,12 @@ def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
           M.phase s = .negotiated version →
             ExactJSON.RPC.request? v = some (none, "initialized", params) →
             J.reader.fromValue? (.table #[("initialized", params)]) = .ok .initialized →
-            M.phase (M.step s (.received (.ok v))).1 = .ready version)
+            M.phase (M.step s (.received (.ok v))).1 = .ready version) ∧
+    Reached M.init M.step
+      (fun s =>
+        ∀ (version : String) (id : Id) (found : Api.Found) (shows : Shows),
+          M.phase s = .ready version →
+            (M.step s (.answered (.stream id) found shows)).2 = [.answer id (J.result found shows)])
 
 /-- **A screen's table is exact**, of the connection whose states read as `watching`, whose
 transition is `step`, whose results are `result` and whose updates are `changes`, at `s` for the
@@ -2041,6 +2048,12 @@ the request `n`, alone on its line. -/
 def sizing (n key : Id) (cols rows : Nat) : Event :=
   .received (.ok (request n "session/resize" (Sized.json { cols, rows, subscription := key })))
 
+/-- `session/detach` of the attach or the table `key` names, as the request `n`, alone on its
+line. -/
+@[expose]
+def detaching (n key : Id) : Event :=
+  .received (.ok (request n "session/detach" (Subscription.json { subscription := key })))
+
 /-- A size `session/resize` takes, one the emulator keeps as it is: from 1 to 1000 columns and
 rows, as serve-table 1 bounds a screen's. -/
 @[expose]
@@ -2160,7 +2173,10 @@ answered yet or none, refuses them as naming no subscription (`noSuchSubscriptio
 its connection nothing; a size past 1 to 1000 is refused as no size `serve` takes (`sizeRange`);
 once the connection it converses over parted, it converses read-only, so nothing is answered `done`
 that cannot reach its session, and every control its link awaits is answered that its daemon did not
-confirm it or that its host gave no answer (`Link.settle`), its link awaiting nothing more; an
+confirm it or that its host gave no answer (`Link.settle`), its link awaiting nothing more;
+`session/detach` (`detaching`) of an attach or a table open ends it, every control its link awaits
+answered so, then the detach `done`, and of one asked for and not answered yet ends it too, its
+request answered `done`, then the detach, so that the connection holds no watch under its key; an
 answer of a host for a watch with no bridge writes nothing; and `session/table` or `session/attach`
 of a target that names a host opens a watch of that host's session, and one of a target that names
 none a watch of a session of this host (`targetHost`). -/
@@ -2220,6 +2236,20 @@ def ControlsReach {σ D : Type} (watching : σ → Id → Option (Watch D))
           (step s (.parted key none)).2 = link.settle ∧
             (watching (step s (.parted key none)).1 key).bind Watch.converses = some true ∧
             (watching (step s (.parted key none)).1 key).bind Watch.link? = some link.drained) ∧
+      (∀ w link,
+        watching s key = some w →
+          w.link? = some link →
+          (step s (detaching n key)).2 =
+              link.settle ++ [.respond (ExactJSON.RPC.response n (.ok (result .done {})))] ∧
+            watching (step s (detaching n key)).1 key = none) ∧
+      (∀ w,
+        watching s key = some w →
+          ((∃ readOnly host, w = .attaching readOnly host) ∨
+            ∃ readOnly host decoder, w = .tabling readOnly host decoder) →
+          (step s (detaching n key)).2 =
+              [.answer key (result .done {}),
+                .respond (ExactJSON.RPC.response n (.ok (result .done {})))] ∧
+            watching (step s (detaching n key)).1 key = none) ∧
       (∀ w far,
         watching s key = some w →
           w.far? = some far →
@@ -2515,19 +2545,40 @@ def Remote.Exact (call : Api.Request → String → List UInt8 → Option (Strin
     answerOf (found answer shows) = answer ∧
     said host shows = (shows.said?.getD []).map fun text => clean host ++ ": " ++ clean text
 
+/-- **A host's row of a record its `sessions/list` returned**, of the statuses `S`, which read a
+peer's words (`Statuses.ofRow`) and give a state's and an attention's porcelain words, and of
+`scrub`, which makes a line clean text: named `name@host`, its command made clean, its state live
+when the record says it is live or says nothing of it and resumable otherwise, and the status and
+the attention that `S` reads of a remote row of that liveness and of the record's attention and
+status. -/
+@[expose]
+def Remote.hostRow (S : Linger.Display.Statuses) (scrub : String → String) (host : String)
+    (record : Record) : Record :=
+  let live := (record.text? "state").getD "live" == "live"
+  let status :=
+    S.ofRow (.remote live ((record.text? "attention").getD "") ((record.text? "status").getD ""))
+  Linger.Display.Listing.Record.ofRow
+    [("name", record.key ++ "@" ++ host), ("cmd", scrub ((record.text? "cmd").getD "")),
+      ("state", if live then "live" else "resumable"), ("status", S.name status.state),
+      ("attention", S.attentionName status.attention)]
+
 /-- **A remote host's rows are exactly what its `sessions/list` returns, named `name@host`**, of
 how `heard` reads what a host's `serve` wrote and its command's exit status, how `rows` makes a
-host's rows of the records it listed, which names `accept` takes and the answers' codes, `code`:
-linger reads records of a host's answer exactly when the host shook hands and its `sessions/list`
-returned them (`Remote.Lists`), and the host's rows are its records whose names `accept` takes, in
-order, each named `name@host`. -/
+host's rows of the records it listed, which names `accept` takes, the answers' codes, `code`, the
+statuses `S` and how `scrub` makes a line clean text: linger reads records of a host's answer
+exactly when the host shook hands and its `sessions/list` returned them (`Remote.Lists`), and the
+host's rows are its records whose names `accept` takes, in order, each the host's row of its record
+(`Remote.hostRow`), so named `name@host`. -/
 @[expose]
 def Remote.Rows (heard : List Value → UInt32 → Remote.Heard)
     (rows : String → List Record → List Record) (accept : String → Option String)
-    (code : Os.Answer → UInt32) (host : String) (messages : List Value) (status : UInt32)
-    (records : List Record) : Prop :=
+    (code : Os.Answer → UInt32) (S : Linger.Display.Statuses) (scrub : String → String)
+    (host : String) (messages : List Value) (status : UInt32) (records : List Record) : Prop :=
   ((∃ shows, heard messages status = .answered .done shows ∧ shows.records? = some records) ↔
       Remote.Shook messages ∧ Remote.Lists code messages records) ∧
+    rows host records =
+      (records.filter fun record => accept record.key == some record.key).map
+        (Remote.hostRow S scrub host) ∧
     (rows host records).map Record.key =
       (records.filter fun record => accept record.key == some record.key).map fun record =>
         record.key ++ "@" ++ host
@@ -2583,30 +2634,31 @@ records it listed, whose `refusing` names the build of a host it opens no attach
 whose `sendUncounted` and `keysUncounted` name the build of a host whose answers of a send and of
 a control's keys it takes as no confirmation, and linger's targets, `T`, whose `scrub` makes a name
 or a line clean text, whose
-`accept` says which names a command takes and whose `argv` gives the words a transport runs: a call
+`accept` says which names a command takes and whose `argv` gives the words a transport runs, and
+linger's statuses, `S`, which read a remote row's status and give its porcelain words: a call
 reads as the request its words parse as, with its input, exactly when it carries that input, and its
 method names the request's operation; a result says the answer's name and code and what the request
 shows (`Result.json`); at every state a connection holds (`Reached`), it performs each request as
 its client, whose name only an `initialize` in a fresh connection that takes its clean name changes,
 and an `initialize` with a name that is not clean is refused with invalid params and changes
 nothing; a remote call is exact (`Remote.Exact`) and a host's rows are what its `sessions/list`
-returns (`Remote.Rows`); a writable attach or table is refused on exactly a host whose `serve` is
-of a build before `Remote.fencedBuild`, naming that build (`Remote.Stale`), and a read-only one on
-none; the answer `done` or not done of a send is taken as no confirmation of exactly a host whose
-`serve` is of a build before `Remote.sendCountBuild`, naming that build (`Remote.Before`), whose
-`send` answers `done` whatever its session's daemon dropped, and no other answer or request of any
-host; the answers of a control's requests of keys are taken so of exactly a host whose `serve` is
-of a build before `Remote.keyCountBuild`, naming that build, whose `serve` answers keys `done`
-whatever its session's daemon dropped, and those of a size, which a daemon never drops, of none;
-a transport runs `linger serve` after its command; and at every state a ready connection holds, a
-request alone on its line, of a call it reads as a request with its input, is performed as that
-request, as its only effect: under a ticket, when the call opens no subscription
-(`Call.subscribes`), and under the request's id, opening its watch, when the call asks for a watch
-(`Call.watches`) and the connection holds no subscription and no watch under that id and fewer than
-`maxWatches` watches. -/
+returns, each the host's row of its record (`Remote.Rows`); a writable attach or table is refused on
+exactly a host whose `serve` is of a build before `Remote.fencedBuild`, naming that build
+(`Remote.Stale`), and a read-only one on none; the answer `done` or not done of a send is taken as
+no confirmation of exactly a host whose `serve` is of a build before `Remote.sendCountBuild`, naming
+that build (`Remote.Before`), whose `send` answers `done` whatever its session's daemon dropped, and
+no other answer or request of any host; the answers of a control's requests of keys are taken so of
+exactly a host whose `serve` is of a build before `Remote.keyCountBuild`, naming that build, whose
+`serve` answers keys `done` whatever its session's daemon dropped, and those of a size, which a
+daemon never drops, of none; a transport runs `linger serve` after its command; and at every state a
+ready connection holds, a request alone on its line, of a call it reads as a request with its input,
+is performed as that request, as its only effect: under a ticket, when the call opens no
+subscription (`Call.subscribes`), and under the request's id, opening its watch, when the call asks
+for a watch (`Call.watches`) and the connection holds no subscription and no watch under that id and
+fewer than `maxWatches` watches. -/
 @[expose, reducible]
 def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R : RemoteClient)
-    (T : Linger.Target.Targets) : Prop :=
+    (T : Linger.Target.Targets) (S : Linger.Display.Statuses) : Prop :=
   (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
       J.request? c = .ok (request, bytes) ↔ C.parse c.words = some request ∧ c.input = some bytes) ∧
     (∀ (c : Call) (request : Api.Request) (bytes : List UInt8),
@@ -2649,7 +2701,7 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
       Remote.Exact R.call J.reader J.request? R.heard C.code R.found C.answer R.said T.scrub request
         name input messages status replied shows host) ∧
     (∀ (host : String) (messages : List Value) (status : UInt32) (records : List Record),
-      Remote.Rows R.heard R.rows T.accept C.code host messages status records) ∧
+      Remote.Rows R.heard R.rows T.accept C.code S T.scrub host messages status records) ∧
     (∀ (readOnly : Bool) (messages : List Value) (build : Nat),
       R.refusing readOnly messages = some build ↔ readOnly = false ∧ Remote.Stale messages build) ∧
     (∀ (request : Api.Request) (messages : List Value) (answer : Os.Answer) (build : Nat),
@@ -2989,14 +3041,14 @@ its table's grids (`Table.OneRenderer`). At every state a connection holds (`Rea
 handshake made it ready, a history's log counts what it drops (`HistoryLog`), an attach's stream is
 exact (`AttachStream`), a screen's table is exact (`ScreenTable`), a table follows its screen
 exactly, in numbered frames (`TableFollows`), and a control's answer means what happened
-(`ControlsReach`); and of its subscription's sessions table, a free writer sends exactly the records
-that changed and the keys that went, when any did, after which it has told the latest records, so
-that what it sends brings what the subscriber reads to the latest records, their keys distinct,
-while the table's opening sends nothing, having told its records and holding them as the latest, and
-a listing sends nothing and holds its records as the latest: a subscriber that stops reading costs
-no queue. A remote attach is relayed exactly (`Remote.Relays`); a table's projection is serve-table
-1's peer (`Table.Peer.Projects`); and a log keeps its last entries, at most its cap, and counts the
-ones before them that it dropped. -/
+(`ControlsReach`); and of its subscription's sessions table, its opening, whatever was told before,
+sends nothing, keeps the subscription, tells its records and holds them as the latest, and once it
+told records a free writer sends exactly the records that changed and the keys that went, when any
+did, after which it has told the latest records, so that what it sends brings what the subscriber
+reads to the latest records, their keys distinct, while a listing sends nothing and holds its
+records as the latest: a subscriber that stops reading costs no queue. A remote attach is relayed
+exactly (`Remote.Relays`); a table's projection is serve-table 1's peer (`Table.Peer.Projects`); and
+a log keeps its last entries, at most its cap, and counts the ones before them that it dropped. -/
 @[expose]
 def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
     (screenText : V → List UInt8) (rowCount : V → Nat) (getRow : V → Nat → Terminal.Vt.Row)
@@ -3031,6 +3083,12 @@ def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
               TableFollows M.watching M.step J.result C.answer C.code Sc.frames W.feed W.start
                 W.failed s ∧
               ControlsReach M.watching M.step J.result s ∧
+              (∀ id rows,
+                M.subscription s = some id →
+                  (M.step s (.opened id rows)).2 = [] ∧
+                    M.subscription (M.step s (.opened id rows)).1 = some id ∧
+                    M.told (M.step s (.opened id rows)).1 = some rows ∧
+                    M.latest (M.step s (.opened id rows)).1 = some rows) ∧
               ∀ id was now,
                 M.subscription s = some id →
                   M.told s = some was →

@@ -892,130 +892,137 @@ theorem cli_one_meaning_rejects_one_word :
     ¬App.CliOneMeaning (App.Cli.refusesOneWord App.cli) Terminal.Mediation.versionNumber := by sorry
 
 theorem one_request :
-    App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl := by
+    App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl
+      Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_crossed :
     ¬App.Serve.OneRequest (App.Serve.Json.crossedCalls App.Serve.json) App.cli App.Serve.impl
-        App.Serve.remote Target.impl := by
+        App.Serve.remote Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_outside :
     ¬App.Serve.OneRequest (App.Serve.Json.outside App.Serve.json) App.cli App.Serve.impl
-        App.Serve.remote Target.impl := by
+        App.Serve.remote Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_cli :
     ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.asCli App.Serve.impl)
-        App.Serve.remote Target.impl := by
+        App.Serve.remote Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_unshaken :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.unshaken App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.unshaken App.Serve.remote) Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_remote_crossed :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.crossed App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.crossed App.Serve.remote) Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_lenient :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.lenient App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.lenient App.Serve.remote) Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_modeless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.modeless App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.modeless App.Serve.remote) Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_trusting :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.trusting App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.trusting App.Serve.remote) Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_doubting :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.doubting App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.doubting App.Serve.remote) Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_keys_trusting :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.keysTrusting App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.keysTrusting App.Serve.remote) Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_size_doubting :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.sizeDoubting App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.sizeDoubting App.Serve.remote) Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_reinitialized :
     ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.reinitialized App.Serve.impl)
-        App.Serve.remote Target.impl := by
+        App.Serve.remote Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_miscoded :
     ¬App.Serve.OneRequest App.Serve.json App.cli
         (App.Serve.Machine.miscoded App.Serve.impl App.Serve.json.reader) App.Serve.remote
-        Target.impl := by
+        Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_mute :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.mute App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.mute App.Serve.remote) Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_by_status :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.byStatus App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.byStatus App.Serve.remote) Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_unscrubbed :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.unscrubbed App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.unscrubbed App.Serve.remote) Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_unqualified :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.unqualified App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.unqualified App.Serve.remote) Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_one_word :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
-        (Target.oneWord Target.impl) := by
+        (Target.oneWord Target.impl) Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_asks_none :
     ¬App.Serve.OneRequest App.Serve.json App.cli
         (App.Serve.Machine.asksNone App.Serve.impl App.Serve.json.reader) App.Serve.remote
-        Target.impl := by
+        Target.impl Display.status := by
   sorry
 
 @[kills one_request]
 theorem one_request_rejects_watches_none :
     ¬App.Serve.OneRequest App.Serve.json App.cli
         (App.Serve.Machine.watchesNone App.Serve.impl App.Serve.json.result) App.Serve.remote
-        Target.impl := by
+        Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_name_only :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.nameOnly App.Serve.remote) Target.impl Display.status := by
   sorry
 
 theorem serve_is_jsonrpc :
@@ -1156,6 +1163,12 @@ theorem serve_is_jsonrpc_rejects_off_build :
 theorem serve_is_jsonrpc_rejects_never_ready :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.neverReady App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_unanswered :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.unanswered App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 theorem subscriptions_exact :
@@ -2678,6 +2691,46 @@ theorem subscriptions_exact_rejects_kept_peer_update :
         Render.rowText App.Serve.impl App.Serve.json App.cli App.Serve.screen App.Serve.remote
         Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
         (Serve.Table.Peer.Machine.keepsOn .update App.Serve.peer) := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_detach_kept :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.detachKept App.Serve.impl App.Serve.json.reader)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote Vt.Vt.colCount Render.utf8s
+        Render.dropTrailingBlanks App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_unopened :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.unopened App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_toldless :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.toldless App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_latestless :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.latestless App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        App.Serve.peer := by
   sorry
 
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))

@@ -116,6 +116,6 @@ theorem is_jsonrpc_holds :
   exact
     ⟨Method.reader_lawful, funext readLine_eq, fun _ => refuses_unread _, fun _ => responds _,
       fun evs => negotiated _ (awaits_bounded evs), fun _ => step_initialize _, fun _ =>
-      step_initialized _⟩
+      step_initialized _, fun _ => step_answered_stream _⟩
 
 end Linger.App.Serve

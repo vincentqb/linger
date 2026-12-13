@@ -836,9 +836,15 @@ theorem step_writable (s : State) (version : String) (id : Id) (told latest : Li
 theorem step_opened (s : State) (version : String) (id : Id) (records : List Record)
     (ready : s.phase = .ready version) (subscribed : s.subscription = some id) :
     (step s (.opened id records)).2 = [] ∧
+      (step s (.opened id records)).1.subscription = some id ∧
       (step s (.opened id records)).1.told = some records ∧
       (step s (.opened id records)).1.latest = some records := by
-  simp [step, ready, subscribed, State.told, State.latest]
+  have opened :
+    step s (.opened id records) =
+      ({ s with toldRecords := some records, latestRecords := some records }, []) := by
+    simp [step, ready, subscribed]
+  rw [opened]
+  exact ⟨rfl, subscribed, rfl, rfl⟩
 
 /-- **A later listing sends nothing and replaces the latest records**, keeping what the
 subscriber was told. -/
@@ -4264,6 +4270,13 @@ theorem step_initialized (s : State) (version : String) (v : Value) (params : Va
   rw [handshake_line s v none "initialized" params .initialized asked read rfl]
   simp only [greet, agreed]
   rfl
+
+/-- **A ready connection answers the request that opened a subscription** with the results of what
+the request it performed for it found and shows, and does nothing else. -/
+theorem step_answered_stream (s : State) (version : String) (id : Id) (found : Api.Found)
+    (shows : Shows) (ready : s.phase = .ready version) :
+    (step s (.answered (.stream id) found shows)).2 = [.answer id (result found shows)] := by
+  simp only [step, ready]
 
 /-- **`initialize` with a name that is no `ClientName` is refused** with invalid params and its
 reason, and changes nothing. -/

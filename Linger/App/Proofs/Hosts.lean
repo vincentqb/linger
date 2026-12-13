@@ -9,7 +9,9 @@ import all Linger.App.CoreCode.Api
 import all Linger.App.CoreCode.Commands
 import all Linger.App.CoreCode.Base64
 import all Linger.App.CoreCode.Codec
-import Linger.Display.Proofs.Record
+import all Linger.Display.CoreCode.Listing
+import all Linger.Display.Proofs.Listing
+import all Linger.Display.Proofs.Status
 import all Linger.App.Proofs.Stream
 import all Linger.App.Proofs.Serve
 import all Linger.Session.Proofs.Wire
@@ -433,9 +435,25 @@ theorem Remote.rows_keys (host : String) (records : List Record) :
         fun record => record.key ++ "@" ++ host := by
   simp only [Remote.rows, Remote.row, List.map_map, Function.comp_def]
   congr 1
+
+/-- **A host's row of a record is the spec's** (`Remote.hostRow`), of linger's statuses and of
+how its targets make a line clean text. -/
+theorem Remote.row_hostRow (host : String) (record : Record) :
+    Remote.row host record =
+      Remote.hostRow Linger.Display.status Linger.Target.Remote.scrub host record := by
+  simp only [Remote.row, Remote.hostRow, Linger.Display.Listing.rowStatus_ofRow,
+    Linger.Display.Listing.statusFields, Linger.Display.status_name,
+    Linger.Display.status_attentionName, List.cons_append, List.nil_append]
+
+/-- **A host's rows are the spec's rows of its records whose names a target takes**, in order. -/
+theorem Remote.rows_hostRow (host : String) (records : List Record) :
+    Remote.rows host records =
+      (records.filter fun record => Linger.Target.Name.accept record.key == some record.key).map
+        (Remote.hostRow Linger.Display.status Linger.Target.Remote.scrub host) := by
+  unfold Remote.rows
+  congr 1
   funext record
-  simp only [Record.key, List.cons_append]
-  exact Linger.Display.Listing.ofRow_key _ _
+  exact Remote.row_hostRow host record
 
 /-- **What a remote command finds answers as its host answered.** -/
 theorem Remote.found_answer (answer : Os.Answer) (shows : Shows) :

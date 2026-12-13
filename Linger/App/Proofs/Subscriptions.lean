@@ -118,7 +118,7 @@ theorem SubscriptionsExact.changed_exactly
       M.subscription (M.step (reach M.init M.step evs) .writable).1 = some id ∧
       M.told (M.step (reach M.init M.step evs) .writable).1 = some now ∧
       M.latest (M.step (reach M.init M.step evs) .writable).1 = some now :=
-  let held := (h.2.2.1 evs version ready).2.2.2.2.2 id was now subscribed toldWas latestNow
+  let held := (h.2.2.1 evs version ready).2.2.2.2.2.2 id was now subscribed toldWas latestNow
   ⟨held.1, held.2.1, held.2.2.1, held.2.2.2.1⟩
 
 /-- **`remote_attach_exact`, which `subscriptions_exact` replaced**: of any parts whose
@@ -245,7 +245,7 @@ theorem table_converges (s : State) (version : String) (id : Id) (was now : List
     · simp at sent
     · simp only [List.mem_singleton, Effect.notify.injEq, true_and] at sent
       exact ⟨_, _, sent, View.converges was now keyed⟩
-  · obtain ⟨opened, toldFirst, latestFirst⟩ := step_opened s version id rows ready subscribed
+  · obtain ⟨opened, -, toldFirst, latestFirst⟩ := step_opened s version id rows ready subscribed
     obtain ⟨sampled, stillOpen, stillTold, nowLatest⟩ :=
       step_sampled s version id was rows ready subscribed toldWas
     exact ⟨opened, toldFirst, latestFirst, sampled, stillOpen, stillTold, nowLatest⟩
@@ -284,6 +284,7 @@ theorem subscriptions_exact_holds :
         attach_stream _ version id dec pending bytes screen found said ready,
         fun id was now screen left => screen_table _ version id was now screen left ready,
         table_follows_spec _ version ready, controls_reach_spec _ version ready,
+        fun id rows subscribed => step_opened _ version id rows ready subscribed,
         fun id was now subscribed toldWas latestNow =>
         let written := step_writable _ version id was now ready subscribed toldWas latestNow
         let quiet := table_converges _ version id was now ready subscribed toldWas latestNow

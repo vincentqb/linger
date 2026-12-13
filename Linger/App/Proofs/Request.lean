@@ -30,13 +30,13 @@ namespace Linger.App.Serve
 
 open ExactJSON (Value FromValue)
 variable {W : Session.Wire.Codec} {J : Json} {C : Cli} {M : Machine W} {R : RemoteClient}
-  {T : Linger.Target.Targets}
+  {T : Linger.Target.Targets} {S : Linger.Display.Statuses}
 
 /-- **`serve_renders_api`, which `one_request` replaced**: of any parts that name one request, a
 call reads as the request its words parse as, with its input, exactly when it carries that input,
 its method names the request's operation, and a result says the answer's name and code and what
 the request shows. -/
-theorem OneRequest.serve_renders_api (h : OneRequest J C M R T) (c : Call) (request : Api.Request)
+theorem OneRequest.serve_renders_api (h : OneRequest J C M R T S) (c : Call) (request : Api.Request)
     (bytes : List UInt8) (f : Api.Found) (shows : Shows) :
     (J.request? c = .ok (request, bytes) ↔ C.parse c.words = some request ∧ c.input = some bytes) ∧
       (J.request? c = .ok (request, bytes) →
@@ -51,7 +51,7 @@ theorem OneRequest.serve_renders_api (h : OneRequest J C M R T) (c : Call) (requ
 request, at every state a connection holds, it performs each request as its client, whose name
 only an `initialize` in a fresh connection that takes its clean name changes, and an `initialize`
 with a name that is not clean is refused with invalid params and changes nothing. -/
-theorem OneRequest.serve_performs_as_client (h : OneRequest J C M R T) (evs : List Event)
+theorem OneRequest.serve_performs_as_client (h : OneRequest J C M R T S) (evs : List Event)
     (ev : Event) :
     (∀ (asker : Asker) (method : String) (request : Api.Request) (input : List UInt8)
         (who : String),
@@ -83,16 +83,16 @@ theorem OneRequest.serve_performs_as_client (h : OneRequest J C M R T) (evs : Li
 
 /-- **`remote_rows_exact`, which `one_request` replaced**: of any parts that name one request, a
 host's rows are what its `sessions/list` returns. -/
-theorem OneRequest.remote_rows_exact (h : OneRequest J C M R T) (host : String)
+theorem OneRequest.remote_rows_exact (h : OneRequest J C M R T S) (host : String)
     (messages : List Value) (status : UInt32) (records : List Record) :
-    Remote.Rows R.heard R.rows T.accept C.code host messages status records :=
+    Remote.Rows R.heard R.rows T.accept C.code S T.scrub host messages status records :=
   h.2.2.2.2.2.1 host messages status records
 
 /-- **`remote_exact`, which `one_request` replaced**: of any parts that name one request, a remote
 call is exact and runs `linger serve` after its transport's command, and so, under the world claim
 that the transport delivers bytes exactly or runs nothing, the bytes it writes arrive as they are
 or not at all. -/
-theorem OneRequest.remote_exact (h : OneRequest J C M R T) (request : Api.Request) (name : String)
+theorem OneRequest.remote_exact (h : OneRequest J C M R T S) (request : Api.Request) (name : String)
     (input : List UInt8) (messages : List Value) (status : UInt32) (replied : Os.Answer)
     (shows : Shows) (host : String) (t : Linger.Target.Remote.Transport)
     (carry : List String → List UInt8 → Option (List UInt8))
@@ -114,12 +114,12 @@ namespace Linger.App.Serve
 
 /-- **A host's rows are what its `sessions/list` returns**: linger reads records of a host's
 answer exactly when the host shook hands and listed them, and the host's rows are its records whose
-names a target takes, in order, each named `name@host`. -/
+names a target takes, in order, each the spec's row of its record, so named `name@host`. -/
 theorem Remote.rows_exact (host : String) (messages : List ExactJSON.Value) (status : UInt32)
     (records : List Record) :
-    Remote.Rows Remote.heard Remote.rows Linger.Target.Name.accept Os.Answer.code host messages
-      status records := by
-  refine ⟨?_, Remote.rows_keys host records⟩
+    Remote.Rows Remote.heard Remote.rows Linger.Target.Name.accept Os.Answer.code
+      Linger.Display.status Linger.Target.Remote.scrub host messages status records := by
+  refine ⟨?_, Remote.rows_hostRow host records, Remote.rows_keys host records⟩
   unfold Remote.Lists
   constructor
   · rintro ⟨shows, heard, listed⟩
@@ -231,7 +231,8 @@ theorem ready_request (s : State) (keyed : Keyed s) (version : String) (v : Exac
     simp
 
 /-- linger's calls name one request and get one answer. -/
-theorem one_request_holds : OneRequest json cli impl remote Linger.Target.impl := by
+theorem one_request_holds :
+    OneRequest json cli impl remote Linger.Target.impl Linger.Display.status := by
   rw [OneRequest, cli_parse, cli_answer, cli_code, json_request?, json_result, json_reader,
     remote_call, remote_heard, remote_found, remote_said, remote_rows, remote_refusing,
     remote_sendUncounted, remote_keysUncounted]

@@ -8,6 +8,7 @@ public import Linger.App.CoreCode.RemoteClient
 public import Linger.App.CoreCode.Screener
 public import Linger.App.CoreCode.Codec
 public import Linger.App.CoreCode.Peer
+public import Linger.Display.CoreCode.Status
 public import Linger.Session.CoreSpec
 public import Linger.Session.CoreSpec.Wrong
 public import Linger.Target.CoreCode.Remote
@@ -191,12 +192,12 @@ theorem cli_one_meaning_rejects_one_word :
   decide
 
 theorem one_request :
-    App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl :=
-  App.Serve.one_request_holds
+    App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl
+      Display.status := App.Serve.one_request_holds
 
 theorem one_request_rejects_crossed :
     ¬App.Serve.OneRequest (App.Serve.Json.crossedCalls App.Serve.json) App.cli App.Serve.impl
-        App.Serve.remote Target.impl := by
+        App.Serve.remote Target.impl Display.status := by
   intro h
   -- `session/detach x` would take `kill x`'s request
   have killed : App.Serve.Call.request? (.kill ⟨"x"⟩) = .ok (.kill "x", []) :=
@@ -207,7 +208,7 @@ theorem one_request_rejects_crossed :
 
 theorem one_request_rejects_outside :
     ¬App.Serve.OneRequest (App.Serve.Json.outside App.Serve.json) App.cli App.Serve.impl
-        App.Serve.remote Target.impl := by
+        App.Serve.remote Target.impl Display.status := by
   intro h
   -- a request that found no session would answer that it did what was asked
   have := h.2.2.1 .missing {}
@@ -216,7 +217,7 @@ theorem one_request_rejects_outside :
 
 theorem one_request_rejects_cli :
     ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.asCli App.Serve.impl)
-        App.Serve.remote Target.impl := by
+        App.Serve.remote Target.impl Display.status := by
   intro h
   -- a connection whose client, leanvim, shook hands would subscribe as the command line
   have k :=
@@ -234,7 +235,7 @@ theorem one_request_rejects_cli :
 
 theorem one_request_rejects_unshaken :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.unshaken App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.unshaken App.Serve.remote) Target.impl Display.status := by
   intro h
   -- a reading that takes request 2's answer whatever request 1 got hears a host that never
   -- shook hands answer
@@ -256,7 +257,7 @@ theorem one_request_rejects_unshaken :
 
 theorem one_request_rejects_remote_crossed :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.crossed App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.crossed App.Serve.remote) Target.impl Display.status := by
   intro h
   -- a call that crosses `detach` to `kill` has the host kill the session it was to detach
   have crossed := (h.2.2.2.2.1 (.detach "x") "x" [] [] 0 .done {} "far").1
@@ -280,7 +281,7 @@ private theorem stale_hello :
 
 theorem one_request_rejects_lenient :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.lenient App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.lenient App.Serve.remote) Target.impl Display.status := by
   intro h
   -- a client that refuses no open would open a writable attach on a host before the fence
   obtain ⟨messages, stale⟩ := stale_hello
@@ -290,7 +291,7 @@ theorem one_request_rejects_lenient :
 
 theorem one_request_rejects_modeless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.modeless App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.modeless App.Serve.remote) Target.impl Display.status := by
   intro h
   -- a client that refuses a read-only open as a writable one refuses one there too
   obtain ⟨messages, stale⟩ := stale_hello
@@ -314,7 +315,7 @@ private theorem hello_before (build threshold : Nat) (before : build < threshold
 
 theorem one_request_rejects_trusting :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.trusting App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.trusting App.Serve.remote) Target.impl Display.status := by
   intro h
   -- a client that takes every host's send as its own takes one of a host before the count so
   obtain ⟨messages, before⟩ := hello_before 0 App.Serve.Remote.sendCountBuild (by decide)
@@ -324,7 +325,7 @@ theorem one_request_rejects_trusting :
 
 theorem one_request_rejects_doubting :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.doubting App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.doubting App.Serve.remote) Target.impl Display.status := by
   intro h
   -- a client that doubts every request of a host before the count doubts a `kill` there
   obtain ⟨messages, before⟩ := hello_before 0 App.Serve.Remote.sendCountBuild (by decide)
@@ -337,7 +338,7 @@ theorem one_request_rejects_doubting :
 
 theorem one_request_rejects_keys_trusting :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.keysTrusting App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.keysTrusting App.Serve.remote) Target.impl Display.status := by
   intro h
   -- a client that takes every host's answers of keys as its own takes one before the count so
   obtain ⟨messages, before⟩ :=
@@ -348,7 +349,7 @@ theorem one_request_rejects_keys_trusting :
 
 theorem one_request_rejects_size_doubting :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.sizeDoubting App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.sizeDoubting App.Serve.remote) Target.impl Display.status := by
   intro h
   -- a client that doubts a size as keys doubts one of a host before the count
   obtain ⟨messages, before⟩ :=
@@ -399,7 +400,7 @@ private theorem reach_reinitialized :
 
 theorem one_request_rejects_reinitialized :
     ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.reinitialized App.Serve.impl)
-        App.Serve.remote Target.impl := by
+        App.Serve.remote Target.impl Display.status := by
   intro h
   -- after leanvim's handshake, a second `initialize` would rename the connection's client
   have clean : App.Serve.cleanName "other" = true := by decide
@@ -423,7 +424,7 @@ theorem one_request_rejects_reinitialized :
 theorem one_request_rejects_miscoded :
     ¬App.Serve.OneRequest App.Serve.json App.cli
         (App.Serve.Machine.miscoded App.Serve.impl App.Serve.json.reader) App.Serve.remote
-        Target.impl := by
+        Target.impl Display.status := by
   intro h
   -- a fresh connection would refuse a client's name that is not clean as an invalid request
   have dirty : ¬App.Serve.ClientName "\x07" := by
@@ -450,7 +451,7 @@ theorem one_request_rejects_miscoded :
 
 theorem one_request_rejects_mute :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.mute App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.mute App.Serve.remote) Target.impl Display.status := by
   intro h
   -- a host that wrote nothing and exited 2, as a linger without `serve` does, would read as silent
   have refused := (h.2.2.2.2.1 .serve "x" [] [] 2 .done {} "far").2.2.1
@@ -463,7 +464,7 @@ theorem one_request_rejects_mute :
 
 theorem one_request_rejects_by_status :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.byStatus App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.byStatus App.Serve.remote) Target.impl Display.status := by
   intro h
   -- a host that found no session would answer as a program that exited 127
   have := (h.2.2.2.2.1 .serve "x" [] [] 0 .notFound {} "far").2.2.2.1
@@ -472,7 +473,7 @@ theorem one_request_rejects_by_status :
 
 theorem one_request_rejects_unscrubbed :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.unscrubbed App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.unscrubbed App.Serve.remote) Target.impl Display.status := by
   intro h
   -- a host that says an escape would have it written to the terminal
   have := (h.2.2.2.2.1 .serve "x" [] [] 0 .done { said? := some ["\x1bx"] } "far").2.2.2.2
@@ -481,10 +482,10 @@ theorem one_request_rejects_unscrubbed :
 
 theorem one_request_rejects_unqualified :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
-        (App.Serve.RemoteClient.unqualified App.Serve.remote) Target.impl := by
+        (App.Serve.RemoteClient.unqualified App.Serve.remote) Target.impl Display.status := by
   intro h
   -- a host's record with no name, which no target takes, would be listed
-  have := congrArg List.length (h.2.2.2.2.2.1 "far" [] 0 [∅]).2
+  have := congrArg List.length (h.2.2.2.2.2.1 "far" [] 0 [∅]).2.2
   simp [App.Serve.RemoteClient.unqualified, App.Serve.Record.key, Linger.Display.Listing.Record.key,
     Linger.Display.Listing.Record.text?] at this
   have refused : Target.impl.accept "" = none := by decide
@@ -492,7 +493,7 @@ theorem one_request_rejects_unqualified :
 
 theorem one_request_rejects_one_word :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
-        (Target.oneWord Target.impl) := by
+        (Target.oneWord Target.impl) Display.status := by
   intro h
   -- a transport that runs its words as given would look for a program named `linger serve`
   have := h.2.2.2.2.2.2.2.2.2.1 ⟨["ssh", "far"]⟩
@@ -592,7 +593,7 @@ private theorem responds_only {o : Option ExactJSON.Value} {e : App.Serve.Effect
 theorem one_request_rejects_asks_none :
     ¬App.Serve.OneRequest App.Serve.json App.cli
         (App.Serve.Machine.asksNone App.Serve.impl App.Serve.json.reader) App.Serve.remote
-        Target.impl := by
+        Target.impl Display.status := by
   intro h
   -- once leanvim shook hands, its `sessions/list` would be refused, not performed
   obtain ⟨req, bytes, parsed⟩ :
@@ -637,7 +638,7 @@ theorem one_request_rejects_asks_none :
 theorem one_request_rejects_watches_none :
     ¬App.Serve.OneRequest App.Serve.json App.cli
         (App.Serve.Machine.watchesNone App.Serve.impl App.Serve.json.result) App.Serve.remote
-        Target.impl := by
+        Target.impl Display.status := by
   intro h
   -- once leanvim shook hands, its watch of a session's history would be refused, never opened
   obtain ⟨req, bytes, parsed⟩ :
@@ -707,6 +708,16 @@ theorem one_request_rejects_watches_none :
         (by
           simp only [Bool.and_eq_true]; exact ⟨rfl, after⟩)
         cond
+
+theorem one_request_rejects_name_only :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.nameOnly App.Serve.remote) Target.impl Display.status := by
+  intro h
+  -- a host's live session `a` would be listed by its name alone, its state gone
+  have rows := (h.2.2.2.2.2.1 "far" [] 0 [Display.Listing.Record.ofRow [("name", "a")]]).2.1
+  have states := congrArg (List.map fun row => Display.Listing.Record.text? row "state") rows
+  revert states
+  decide +kernel
 
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
@@ -1317,7 +1328,7 @@ theorem serve_is_jsonrpc_rejects_never_ready :
       App.Serve.init_phase]
     rw [step_leanvim]
   have k :=
-    h.2.2.2.2.2.2
+    h.2.2.2.2.2.2.1
       [.received
           (.ok
             (App.Serve.request (.integer 1) "initialize"
@@ -1338,6 +1349,25 @@ theorem serve_is_jsonrpc_rejects_never_ready :
       (request?_notification "initialized" #[]) (App.Serve.Method.reader_json .initialized)
   simp only [App.Serve.neverReady, line, App.Serve.greet, App.Serve.State.phase] at k1
   simp at k1
+
+theorem serve_is_jsonrpc_rejects_unanswered :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.unanswered App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- once leanvim shook hands, the reply of its subscription's request would answer nothing
+  have reached :
+    App.Serve.reach App.Serve.State.init (App.Serve.unanswered App.Serve.step)
+        App.Serve.cleanHandshake =
+      ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
+        App.Serve.StateRec) := by
+    rw [reach_agree _ _ fun s ev mem => ?_, App.Serve.reach_cleanHandshake]
+    simp only [App.Serve.cleanHandshake, List.mem_cons, List.not_mem_nil, or_false] at mem
+    rcases mem with rfl | rfl <;> rfl
+  have k := h.2.2.2.2.2.2.2 App.Serve.cleanHandshake
+  simp only [App.Serve.Machine.unanswered, App.Serve.impl] at k
+  rw [reached] at k
+  have k1 := k App.Serve.protocolVersion (.integer 2) .done {} rfl
+  simp [App.Serve.unanswered] at k1
 
 theorem subscriptions_exact :
     App.Serve.SubscriptionsExact
@@ -1530,7 +1560,7 @@ theorem subscriptions_exact_rejects_chatty :
   rw [App.Serve.reach_heard (f := App.Serve.chatty App.Serve.step) (g := App.Serve.step) _
       (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
     App.Serve.reach_opened] at held
-  have := ((held App.Serve.protocolVersion rfl).2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).1
+  have := ((held App.Serve.protocolVersion rfl).2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).1
   simp [App.Serve.chatty, App.Serve.changes, App.Serve.removed] at this
 
 theorem subscriptions_exact_rejects_queued :
@@ -1549,7 +1579,7 @@ theorem subscriptions_exact_rejects_queued :
       (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
     App.Serve.reach_opened] at held
   have :=
-    ((held App.Serve.protocolVersion rfl).2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 []
+    ((held App.Serve.protocolVersion rfl).2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 []
   simp [App.Serve.queued] at this
 
 theorem subscriptions_exact_rejects_keep_all :
@@ -3106,6 +3136,46 @@ theorem subscriptions_exact_rejects_kept_peer_update :
         (App.Serve.Table.Peer.Machine.keepsOn .update App.Serve.peer) := by
   intro h
   exact App.Serve.Table.Peer.rejects_keptUpdate h.2.2.2.2.1
+
+theorem subscriptions_exact_rejects_detach_kept :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.detachKept App.Serve.impl App.Serve.json.reader)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote Vt.Vt.colCount Render.utf8s
+        Render.dropTrailingBlanks App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_detachKept h
+
+theorem subscriptions_exact_rejects_unopened :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.unopened App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_unopened h
+
+theorem subscriptions_exact_rejects_toldless :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.toldless App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_toldless h
+
+theorem subscriptions_exact_rejects_latestless :
+    ¬App.Serve.SubscriptionsExact
+        (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) Render.screenText
+        Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes Vt.Vt.windowTitle Render.textChar
+        Render.rowText (App.Serve.Machine.latestless App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote Vt.Vt.colCount Render.utf8s Render.dropTrailingBlanks
+        App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_latestless h
 
 private theorem init_quiet : (Vt.Vt.init 1 1).quiesce = Vt.Vt.init 1 1 := Vt.quiesce_of_quiet rfl
 

@@ -1559,6 +1559,99 @@ theorem parted_converses (s : State) (version : String) (ready : s.phase = .read
     simp [setWatch_watching, held, Watch.converses, Watch.link?]
   | _ => simp [Watch.link?] at linked
 
+/-- `session/detach`'s request of a subscription, as `detaching` writes it, is read as its call. -/
+theorem detaching_line (n key : Id) :
+    ExactJSON.RPC.request?
+          (request n "session/detach" (Subscription.json { subscription := key })) =
+        some (some n, "session/detach", Subscription.json { subscription := key }) ∧
+      Method.reader.fromValue?
+          (.table #[("session/detach", Subscription.json { subscription := key })]) =
+        .ok (.«session/detach» none (some key)) :=
+  ⟨request?_request n "session/detach" _, Method.reader_json (.«session/detach» none (some key))⟩
+
+/-- A ready connection handles `session/detach` of a subscription as its conversation's end. -/
+theorem handleCall_detach (ctx : Option (Option Id)) (limit : Nat) (s : State) (version : String)
+    (ready : s.phase = .ready version) (key : Id) :
+    handleCall ctx limit s (.«session/detach» none (some key)) =
+      converse s ctx key true (.ok []) := by
+  simp only [handleCall, ready, readyCall]
+
+/-- What a ready connection does with `session/detach` of the subscription `key`: what its
+conversation does, then its answer. -/
+theorem step_detaching (s : State) (version : String) (ready : s.phase = .ready version)
+    (n key : Id) (after : State) (effects : List Effect)
+    (answer : Except ExactJSON.RPC.Error (Api.Found × Shows))
+    (conversed : converse s (some (some n)) key true (.ok []) = (after, effects, .now answer)) :
+    step s (detaching n key) =
+      (after,
+        effects ++ [.respond (ExactJSON.RPC.response n (answer.map fun fs => result fs.1 fs.2))]) :=
+  step_answered_call s _ n _ _ _ (detaching_line n key).1 (detaching_line n key).2 rfl after effects
+    answer
+    (by
+      rw [handleCall_detach _ _ s version ready]; exact conversed)
+
+/-- **A conversation's end of an attach or a table open**: it drops the watch, answering every
+control its link awaits (`Link.settle`), and is answered `done`. -/
+theorem converse_detach_open (s : State) (ctx : Option (Option Id)) (key : Id)
+    (w : Watch Session.Wire.Decoder) (link : Link) (held : s.watching key = some w)
+    (linked : w.link? = some link) :
+    converse s ctx key true (.ok []) = (s.dropWatch key, link.settle, .now (.ok (.done, {}))) := by
+  unfold converse
+  rw [held]
+  cases w with
+  | stream readOnly _ _ l =>
+    simp only [Watch.link?, Option.some.injEq] at linked
+    subst linked
+    rfl
+  | table readOnly _ _ _ _
+    l =>
+    simp only [Watch.link?, Option.some.injEq] at linked
+    subst linked
+    rfl
+  | _ => simp [Watch.link?] at linked
+
+/-- **A conversation's end of an attach or a table asked for and not answered yet**: it drops the
+watch, answering its request `done`, and is answered `done`. -/
+theorem converse_detach_asked (s : State) (ctx : Option (Option Id)) (key : Id)
+    (w : Watch Session.Wire.Decoder) (held : s.watching key = some w)
+    (pending :
+      (∃ readOnly host, w = .attaching readOnly host) ∨
+        ∃ readOnly host decoder, w = .tabling readOnly host decoder) :
+    converse s ctx key true (.ok []) =
+      (s.dropWatch key, [.answer key (result .done {})], .now (.ok (.done, {}))) := by
+  unfold converse
+  rw [held]
+  rcases pending with ⟨readOnly, host, rfl⟩ | ⟨readOnly, host, decoder, rfl⟩ <;> rfl
+
+/-- **`session/detach` of an attach or a table open** ends it, every control its link awaits
+answered so, then the detach `done`. -/
+theorem detach_open (s : State) (version : String) (ready : s.phase = .ready version) (n key : Id)
+    (w : Watch Session.Wire.Decoder) (link : Link) (held : s.watching key = some w)
+    (linked : w.link? = some link) :
+    (step s (detaching n key)).2 =
+        link.settle ++ [.respond (ExactJSON.RPC.response n (.ok (result .done {})))] ∧
+      (step s (detaching n key)).1.watching key = none := by
+  rw [step_detaching s version ready n key _ _ _ (converse_detach_open s _ key w link held linked)]
+  refine ⟨rfl, ?_⟩
+  rw [dropWatch_watching]
+  simp
+
+/-- **`session/detach` of an attach or a table asked for and not answered yet** ends it, its request
+answered `done`, then the detach `done`. -/
+theorem detach_asked (s : State) (version : String) (ready : s.phase = .ready version) (n key : Id)
+    (w : Watch Session.Wire.Decoder) (held : s.watching key = some w)
+    (pending :
+      (∃ readOnly host, w = .attaching readOnly host) ∨
+        ∃ readOnly host decoder, w = .tabling readOnly host decoder) :
+    (step s (detaching n key)).2 =
+        [.answer key (result .done {}),
+          .respond (ExactJSON.RPC.response n (.ok (result .done {})))] ∧
+      (step s (detaching n key)).1.watching key = none := by
+  rw [step_detaching s version ready n key _ _ _ (converse_detach_asked s _ key w held pending)]
+  refine ⟨rfl, ?_⟩
+  rw [dropWatch_watching]
+  simp
+
 /-- **A host's answer of a watch with a bridge** is taken as `Far.hear` takes it. -/
 theorem replied_far (s : State) (version : String) (ready : s.phase = .ready version) (key : Id)
     (answer : Except ExactJSON.RPC.Error Value) (w : Watch Session.Wire.Decoder) (far : Far)
@@ -1659,7 +1752,8 @@ theorem controls_reach_spec (s : State) (version : String) (ready : s.phase = .r
       fun sizable =>
       ⟨fun w near held writable local_ => ?_, fun w far held writable bridged => ?_,
         fun readsOnly => ?_, fun unconversed => ?_⟩,
-      fun unsizable => ?_, parted_converses s version ready key, fun w far held bridged =>
+      fun unsizable => ?_, parted_converses s version ready key, detach_open s version ready n key,
+      detach_asked s version ready n key, fun w far held bridged =>
       replied_far s version ready key answer w far held bridged, replied_near s key answer,
       fun w fresh opened => table_host s version ready n tabling w fresh opened,
       fun w fresh opened => attach_host s version ready n attaching w fresh opened⟩
@@ -1832,11 +1926,12 @@ theorem controls_reach_rejects_agreeable (r : Api.Found → Shows → Value) (s 
     ¬ControlsReach State.watching (agreeable r step) r s := by
   intro h
   have done :=
-    ((h key (.integer 3) "" [] 1 1 (.ok (r .done {})) ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.1 w far
-        held bridged).1
-  have failed :=
-    ((h key (.integer 3) "" [] 1 1 (.error readOnlyRefused) ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.1 w
+    ((h key (.integer 3) "" [] 1 1 (.ok (r .done {})) ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.1 w
         far held bridged).1
+  have failed :=
+    ((h key (.integer 3) "" [] 1 1 (.error readOnlyRefused) ⟨"", none⟩
+            ⟨none, "", none⟩).2.2.2.2.2.2.1
+        w far held bridged).1
   have same := done.symm.trans failed
   simp [Far.hear, one, Far.fault, Far.answer] at same
 

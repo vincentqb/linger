@@ -1110,6 +1110,39 @@ def neverReady {σ : Type} (phase : σ → Phase) (step : σ → Event → σ ×
   | .negotiated _, .ready _ => (s, (step s ev).2)
   | _, _ => step s ev
 
+/-- A wrong part: a connection whose states read as `watching` that ends nothing on a detach: a
+request alone on its line that `reader` reads as `session/detach` of the subscription of a watch it
+holds writes what `step` writes of it but keeps the state, so that an attach or a table stays open,
+and otherwise it steps as `step` does. -/
+@[expose]
+def detachKept {σ D : Type} (reader : FromValue Method) (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some _, method, params) =>
+      match reader.fromValue? (.table #[(method, params)]) with
+      | .ok (.«session/detach» none (some key)) =>
+        if (watching s key).isSome then (s, (step s (.received (.ok v))).2)
+        else step s (.received (.ok v))
+      | _ => step s (.received (.ok v))
+    | _ => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a connection that never answers a subscription's request: the reply of a request
+performed for a subscription writes nothing and keeps the state, and otherwise it steps as `step`
+does. -/
+@[expose]
+def unanswered {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .answered (.stream _) _ _ => (s, [])
+  | ev => step s ev
+
+/-- A wrong part: a connection whose sessions table never opens: a subscription's first listing
+writes nothing and keeps the state, and otherwise it steps as `step` does. -/
+@[expose]
+def unopened {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .opened _ _ => (s, [])
+  | ev => step s ev
+
 /-! ## Wrong watches
 
 The wrong parts of a watch's request, looks, flushes, reads, controls, partings, host's answers
@@ -1787,6 +1820,30 @@ def Machine.watchesNone (M : Machine W) (result : Api.Found → Shows → Value)
 def Machine.neverReady (M : Machine W) : Machine W :=
   { M with step := Serve.neverReady M.phase M.step }
 
+/-- A wrong connection: one whose detach of a watch it holds, of a call read by `reader`, ends
+nothing (`detachKept`). -/
+@[expose]
+def Machine.detachKept (M : Machine W) (reader : FromValue Method) : Machine W :=
+  { M with step := Serve.detachKept reader M.watching M.step }
+
+/-- A wrong connection: one that never answers a subscription's request (`unanswered`). -/
+@[expose]
+def Machine.unanswered (M : Machine W) : Machine W := { M with step := Serve.unanswered M.step }
+
+/-- A wrong connection: one whose sessions table never opens (`unopened`). -/
+@[expose]
+def Machine.unopened (M : Machine W) : Machine W := { M with step := Serve.unopened M.step }
+
+/-- A wrong connection: one that steps as `M` does, but whose states read as having told their
+subscriber no records. -/
+@[expose]
+def Machine.toldless (M : Machine W) : Machine W := { M with told := fun _ => none }
+
+/-- A wrong connection: one that steps as `M` does, but whose states read as holding no latest
+records. -/
+@[expose]
+def Machine.latestless (M : Machine W) : Machine W := { M with latest := fun _ => none }
+
 /-- A wrong connection: one that keeps its state on the occasion `o` of a watch of the kind `k`
 (`keepsOn`). -/
 @[expose]
@@ -2070,6 +2127,14 @@ rather than `name@host`, a name no target takes among them. -/
 @[expose]
 def RemoteClient.unqualified (R : RemoteClient) : RemoteClient :=
   { R with rows := fun _ records => records }
+
+/-- A wrong remote client: one that makes a host's rows as `R` does but keeps of each only its
+name, so that a host's rows lose their command, state, status and attention. -/
+@[expose]
+def RemoteClient.nameOnly (R : RemoteClient) : RemoteClient :=
+  { R with
+    rows := fun host records =>
+      (R.rows host records).map fun row => Linger.Display.Listing.Record.ofRow [("name", row.key)] }
 
 /-- A wrong part: a relay that relays of a line what `relay` does, but writes the bytes an attach
 client shows of it in one output, however many, then the messages of it that end the attach. -/

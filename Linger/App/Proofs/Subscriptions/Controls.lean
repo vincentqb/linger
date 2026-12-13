@@ -248,6 +248,66 @@ theorem reach_streamFull (host : String) (named : targetHost "a@h" = some host) 
   rw [reach_append, reach_farStream host named]
   exact reach_streamAwaiting host 0 64 (by decide)
 
+/-! ## A detach that ends nothing -/
+
+/-- `detachKept` steps a request alone of a call that is no `session/detach` of a subscription as
+the step it wraps does. -/
+theorem detachKept_asked {σ D : Type} (reader : ExactJSON.FromValue Method)
+    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ) (v : Value)
+    (id : Id) (method : String) (params : Value) (m : Method)
+    (asked : ExactJSON.RPC.request? v = some (some id, method, params))
+    (read : reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (other : ∀ key, m ≠ .«session/detach» none (some key)) :
+    detachKept reader watching step s (.received (.ok v)) = step s (.received (.ok v)) := by
+  simp only [detachKept, asked, read]
+  cases m with
+  | «session/detach» name? subscription? =>
+    cases name? with
+    | none =>
+      cases subscription? with
+      | none => rfl
+      | some key => exact absurd rfl (other key)
+    | some name => rfl
+  | _ => rfl
+
+/-- `detachKept` steps a notification as the step it wraps does. -/
+theorem detachKept_notified {σ D : Type} (reader : ExactJSON.FromValue Method)
+    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ) (v : Value)
+    (method : String) (params : Value)
+    (asked : ExactJSON.RPC.request? v = some (none, method, params)) :
+    detachKept reader watching step s (.received (.ok v)) = step s (.received (.ok v)) := by
+  simp only [detachKept, asked]
+
+/-- **`detachKept` reaches over a clean handshake and `session/attach` the state the step it wraps
+reaches.** -/
+theorem detachKept_attach :
+    reach State.init (detachKept (D := Session.wire.D) Method.reader State.watching step)
+        (cleanHandshake ++ [attachLine]) =
+      reach State.init step (cleanHandshake ++ [attachLine]) := by
+  have read :
+    Method.reader.fromValue? (.table #[("session/attach", .table #[("name", .string "a")])]) =
+      .ok (.«session/attach» none "a" none) :=
+    Method.reader_json (.«session/attach» none "a" none)
+  refine reach_along _ _ fun s ev mem => ?_
+  simp only [cleanHandshake, attachLine, List.cons_append, List.nil_append, List.mem_cons,
+    List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl | rfl
+  · exact
+      congrArg Prod.fst
+        (detachKept_asked _ _ _ s _ _ _ _ _ (request?_initialize _ _) (read_initialize _) fun _ e =>
+          by cases e)
+  · exact congrArg Prod.fst (detachKept_notified _ _ _ s _ _ _ request?_initialized)
+  · exact
+      congrArg Prod.fst
+        (detachKept_asked _ _ _ s _ _ _ _ _ (request?_request _ _ _) read fun _ e => by cases e)
+
+/-- **`detachKept` keeps the state on `session/detach` of the subscription of a watch held.** -/
+theorem detachKept_held {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) (n key : Id) (held : (watching s key).isSome) :
+    (detachKept Method.reader watching step s (detaching n key)).1 = s := by
+  simp only [detaching, detachKept, (detaching_line n key).1, (detaching_line n key).2, held,
+    ↓reduceIte]
+
 /-! ## The kills -/
 
 section
@@ -537,7 +597,7 @@ theorem SubscriptionsExact.rejects_keepsOn_reply_stream :
     reach_farSized host named] at held
   have heard :=
     (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
-            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.1
+            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.1
         (.stream false {} [] (.far { host, awaiting := [{ asker := .integer 3, owed := 1 }] }))
         { host, awaiting := [{ asker := .integer 3, owed := 1 }] } rfl rfl).2
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Watch.withLink, Far.hear,
@@ -558,7 +618,7 @@ theorem SubscriptionsExact.rejects_answersOn_reply_stream :
     reach_stream] at held
   have quiet :=
     ((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null) ⟨"", none⟩
-          ⟨none, "", none⟩).2.2.2.2.2.1
+          ⟨none, "", none⟩).2.2.2.2.2.2.2.1
       rfl
   simp [answersOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at quiet
 
@@ -582,7 +642,7 @@ theorem SubscriptionsExact.rejects_hostless_table :
     exact tabled
   have hosted :=
     ((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 2) "" [] 1 1 (.ok .null)
-          ⟨"a@h", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.1
+          ⟨"a@h", none⟩ ⟨none, "", none⟩).2.2.2.2.2.2.2.2.1
       (.tabling false none {}) rfl
       (by
         rw [hostless_tabling, opened]
@@ -609,12 +669,28 @@ theorem SubscriptionsExact.rejects_hostless_attach :
     exact attached
   have hosted :=
     ((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 2) "" [] 1 1 (.ok .null) ⟨"", none⟩
-          ⟨none, "a@h", none⟩).2.2.2.2.2.2.2
+          ⟨none, "a@h", none⟩).2.2.2.2.2.2.2.2.2
       (.attaching false none) rfl
       (by
         rw [hostless_attaching, opened]
         rfl)
   simp [Watch.host?, named] at hosted
+
+/-- **A detach that ends nothing** keeps an attach asked for and not answered yet. -/
+theorem SubscriptionsExact.rejects_detachKept :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.detachKept impl json.reader) json C Sc R colCount utf8s trim P := by
+  intro h
+  have held := h.2.2.1 (cleanHandshake ++ [attachLine])
+  simp only [Machine.detachKept, impl, json_reader] at held
+  rw [detachKept_attach, reach_attach] at held
+  have ended :=
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
+            ⟨"", none⟩ ⟨none, "", none⟩).2.2.2.2.2.1
+        (.attaching false none) rfl (.inl ⟨false, none, rfl⟩)).2
+  rw [detachKept_held (D := Session.wire.D) State.watching step] at ended
+  · simp [State.watching] at ended
+  · rfl
 
 end
 
