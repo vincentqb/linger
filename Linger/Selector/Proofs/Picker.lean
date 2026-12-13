@@ -628,6 +628,11 @@ theorem relist_rows (s : State) (resort : Bool) (ordered : List String)
       (relist s resort ordered descriptions).descriptions = descriptions := by
   simp [relist, refresh, arrange]
 
+/-- **A listing keeps whether the chooser offers creation**, which the visit's opening decides. -/
+theorem relist_allowCreate (s : State) (resort : Bool) (ordered : List String)
+    (descriptions : List (String × String)) :
+    (relist s resort ordered descriptions).allowCreate = s.allowCreate := rfl
+
 /-- **Returning is the inverse of leaving**: a visit enters with the rows the view it left
 showed, where they were, the new ones last, and with an empty query selects the session it
 returns from, or the one it was opened inside, while the listing has it; else the first row. -/
@@ -671,6 +676,13 @@ theorem enter_returns (s : State) (shown : List String) (focus : Option String)
         simp only [enter, hc]
         simp
       · simp [enter, hquery]
+
+/-- **The first listing takes the descriptions it is given, and keeps whether the chooser offers
+creation**, which the visit's opening decides. -/
+theorem enter_keeps (s : State) (shown : List String) (focus : Option String)
+    (ordered : List String) (descriptions : List (String × String)) :
+    (enter s shown focus ordered descriptions).descriptions = descriptions ∧
+      (enter s shown focus ordered descriptions).allowCreate = s.allowCreate := ⟨rfl, rfl⟩
 
 theorem init_valid (candidates : List String) (allowCreate : Bool := true) :
     (init candidates allowCreate).Valid := by simp [init, State.Valid, maxQueryLength]

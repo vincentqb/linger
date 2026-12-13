@@ -4001,11 +4001,12 @@ for, the terminals it draws on (`ready`), how such a terminal takes bytes and sh
 size, a session's step and the status it has seen, and listings (`Display.Listings`), which compose
 a title, give the alerts of a listing and the notification of each, sort its rows and order names:
 at every state a chooser holds, a relisting keeps the order of the rows still listed and adds the
-new ones after them, unless it resorts, and keeps the query, taking the descriptions it is given,
-and the cursor on the row of the target it was on while the rows the state shows
-(`Selector.Picker.rows`) still hold it, and otherwise where it was, within those rows, and entering
-keeps the order shown, adds the new rows after it and keeps the query, with the cursor on the focus
-when the query is empty and the focus is listed, and on the first row otherwise; at every two states
+new ones after them, unless it resorts, and keeps the query and whether it offers creation, taking
+the descriptions it is given, and the cursor on the row of the target it was on while the rows the
+state shows (`Selector.Picker.rows`) still hold it, and otherwise where it was, within those rows,
+and entering keeps the order shown, adds the new rows after it and keeps the query and whether it
+offers creation, taking the descriptions it is given, with the cursor on the focus when the query
+is empty and the focus is listed, and on the first row otherwise; at every two states
 a chooser holds, the update between their frames brings a ready terminal from the first frame to the
 second, leaves each row the two frames share as it was, and costs no more than a cursor move and the
 row for each row that changed; a listing queries remote hosts exactly when every event before it was
@@ -4038,6 +4039,7 @@ def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
                   ordered.filter fun t => !s.candidates.contains t) ∧
             (Sel.relist s resort ordered descriptions).query = s.query ∧
             (Sel.relist s resort ordered descriptions).descriptions = descriptions ∧
+            (Sel.relist s resort ordered descriptions).allowCreate = s.allowCreate ∧
             (Sel.relist s resort ordered descriptions).cursor =
               ((Selector.Picker.rows (Sel.relist s resort ordered descriptions)).findIdx?
                     fun item =>
@@ -4052,6 +4054,8 @@ def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
               shown.filter (fun t => ordered.contains t) ++
                 ordered.filter (fun t => !shown.contains t) ∧
             (Sel.enter s shown focus ordered descriptions).query = s.query ∧
+            (Sel.enter s shown focus ordered descriptions).descriptions = descriptions ∧
+            (Sel.enter s shown focus ordered descriptions).allowCreate = s.allowCreate ∧
             (∀ t,
               focus = some t →
                 s.query = "" →

@@ -164,7 +164,7 @@ def Reached (step : State → Key → Outcome)
     (relist : State → Bool → List String → List (String × String) → State) (p : State → Prop) :
     Prop := ∀ allowCreate ops s, visit step enter relist (opening allowCreate) ops = .stay s → p s
 
-/-! ## The rows a state shows, what each key does, and what gives the terminal back -/
+/-! ## The rows a state shows, what each key does, and what takes the terminal and gives it back -/
 
 /-- Typing stops extending the query at this many Unicode scalars. -/
 @[expose]
@@ -253,6 +253,12 @@ def onKey (s : State) : Key → Outcome
   | .cancel => .cancel
   | .deleteCharEof => if s.query = "" then .cancel else .stay s
   | .refresh => .stay s
+
+/-- **What a chooser writes as it takes the terminal**, in the standard sequences that say it: the
+alternate screen, the cursor saved as DECSC saves it (DECSET 1049), the cursor hidden (DECRST 25)
+and bracketed paste on (DECSET 2004). -/
+@[expose]
+def takeover : List Terminal.Vt.Ref.Seq := [.set .alt true, .set .cursor false, .set .paste true]
 
 /-- **What a chooser writes as it gives the terminal back**, in the standard sequences that say
 it: every attribute off (SGR 0), bracketed paste off (DECRST 2004), the cursor shown (DECSET 25)
@@ -517,9 +523,11 @@ Ctrl-D ends the visit on an empty query and otherwise leaves the state as it is;
 Enter and the cancel key keeps the visit going, as fzf's keys do; up and down move around the rows
 as a cycle; typing a character never makes the query match more rows; and each key does what fzf's
 and readline's keys do (`onKey`), over the rows the state shows (`rows`); the count of the rows
-left out is the sum of the counts it names, when it names any; and the chooser gives the terminal
-back with the standard sequences that turn every attribute and bracketed paste off, show the cursor
-and return to the main screen (`handback`). -/
+left out is the sum of the counts it names, when it names any; and the chooser takes the terminal
+with the standard sequences that switch to the alternate screen, saving the cursor, hide the cursor
+and turn bracketed paste on (`takeover`), and gives it back with the standard sequences that turn
+every attribute and bracketed paste off, show the cursor and return to the main screen
+(`handback`). -/
 @[expose, reducible]
 def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
   Reached Sel.step Sel.enter Sel.relist
@@ -547,6 +555,7 @@ def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
           ∀ key, Sel.step s key = onKey s key) ∧
     (∀ targets,
       (L.hidden targets).2 = [] ∨ ((L.hidden targets).2.map (·.2)).sum = (L.hidden targets).1) ∧
+    Sel.enterAnsi = takeover.flatMap Terminal.Vt.Ref.Seq.bytes ∧
     Sel.exitAnsi = handback.flatMap Terminal.Vt.Ref.Seq.bytes
 
 /-- **Each frame shows what the chooser's state says**, given its parts (`Selector.Machine`), which

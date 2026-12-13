@@ -82,11 +82,17 @@ theorem Explicit.hidden_adds_up (h : Explicit Sel L) (targets : List String) :
     (L.hidden targets).2 = [] ∨ ((L.hidden targets).2.map (·.2)).sum = (L.hidden targets).1 :=
   h.2.1 targets
 
+/-- Of any chooser that does only what one asks of it, what it writes as it takes the terminal is
+the standard sequences that switch to the alternate screen, saving the cursor, hide the cursor and
+turn bracketed paste on (`takeover`). -/
+theorem Explicit.enterAnsi_takeover (h : Explicit Sel L) :
+    Sel.enterAnsi = takeover.flatMap Terminal.Vt.Ref.Seq.bytes := h.2.2.1
+
 /-- Of any chooser that does only what one asks of it, what it writes as it gives the terminal back
 is the standard sequences that turn every attribute and bracketed paste off, show the cursor and
 return to the main screen (`handback`). -/
 theorem Explicit.exitAnsi_handback (h : Explicit Sel L) :
-    Sel.exitAnsi = handback.flatMap Terminal.Vt.Ref.Seq.bytes := h.2.2
+    Sel.exitAnsi = handback.flatMap Terminal.Vt.Ref.Seq.bytes := h.2.2.2
 
 end Linger.Selector.Picker
 
@@ -142,7 +148,7 @@ theorem explicit_holds : Explicit Linger.Selector.impl Linger.Display.listing :=
       obtain ⟨accept, row⟩ := step_create_row s key target created
       exact ⟨accept, row, absent, nonempty, valid⟩, step_deleteCharEof s, step_keeps_visit s,
       fun n k rows row => moves_cycle s n k rows row, matchCount_push s, step_onKey s⟩,
-    Linger.Display.View.hidden_adds_up, exitAnsi_handback⟩
+    Linger.Display.View.hidden_adds_up, enterAnsi_takeover, exitAnsi_handback⟩
 
 /-- Of the two rows `a` and `b`, the second selected, a clamped down stays there, where the cycle
 selects the first: `clamped`'s moves do not cycle at this state. -/

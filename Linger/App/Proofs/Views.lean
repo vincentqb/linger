@@ -71,7 +71,19 @@ theorem ViewsStable.relist_cursor
               ((Selector.Picker.rows s)[s.cursor]?).map Selector.Picker.Item.target).getD
         (min s.cursor
           ((Selector.Picker.rows (Sel.relist s resort ordered descriptions)).length - 1)) :=
-  (h.1 allowCreate ops s reached resort ordered descriptions).2.2.2
+  (h.1 allowCreate ops s reached resort ordered descriptions).2.2.2.2
+
+/-- Of any views that change only when their meaning does, at every state a visit reaches, a
+relisting keeps whether the chooser offers creation, which the visit's opening decides. -/
+theorem ViewsStable.relist_allowCreate
+    (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L)
+    (reached :
+      Selector.Picker.visit Sel.step Sel.enter Sel.relist (Selector.Picker.opening allowCreate)
+          ops =
+        .stay s)
+    (resort : Bool) (ordered : List String) (descriptions : List (String × String)) :
+    (Sel.relist s resort ordered descriptions).allowCreate = s.allowCreate :=
+  (h.1 allowCreate ops s reached resort ordered descriptions).2.2.2.1
 
 /-- **`enter_returns`, which `views_stable` replaced**: of any views that change only when their
 meaning does, at every state a visit reaches, entering keeps the order shown, adds the new rows
@@ -97,7 +109,24 @@ theorem ViewsStable.enter_returns
             some t) ∧
       ((∀ t, focus = some t → s.query = "" → t ∉ ordered) →
         (Sel.enter s shown focus ordered descriptions).cursor = 0) :=
-  h.2.1 allowCreate ops s reached shown focus ordered descriptions
+  let entered := h.2.1 allowCreate ops s reached shown focus ordered descriptions
+  ⟨entered.1, entered.2.1, entered.2.2.2.2⟩
+
+/-- Of any views that change only when their meaning does, at every state a visit reaches, entering
+takes the descriptions it is given and keeps whether the chooser offers creation, which the visit's
+opening decides. -/
+theorem ViewsStable.enter_keeps
+    (h : ViewsStable Sel ready feed getRow colCount rowCount sessionStep seen L)
+    (reached :
+      Selector.Picker.visit Sel.step Sel.enter Sel.relist (Selector.Picker.opening allowCreate)
+          ops =
+        .stay s)
+    (shown : List String) (focus : Option String) (ordered : List String)
+    (descriptions : List (String × String)) :
+    (Sel.enter s shown focus ordered descriptions).descriptions = descriptions ∧
+      (Sel.enter s shown focus ordered descriptions).allowCreate = s.allowCreate :=
+  let entered := h.2.1 allowCreate ops s reached shown focus ordered descriptions
+  ⟨entered.2.2.1, entered.2.2.2.1⟩
 
 /-- **`picker_repaints_changes`, which `views_stable` replaced**: of any views that change only
 when their meaning does, at every two states visits reach, written over the first state's frame on
@@ -307,9 +336,12 @@ theorem views_stable_holds :
       Session.step Session.State.seen Display.listing :=
   ⟨fun _ _ s _ resort ordered descriptions =>
     let kept := Selector.Picker.relist_rows s resort ordered descriptions
-    ⟨kept.1, kept.2.1, kept.2.2, Selector.Picker.relist_cursor s resort ordered descriptions⟩,
+    ⟨kept.1, kept.2.1, kept.2.2, Selector.Picker.relist_allowCreate s resort ordered descriptions,
+      Selector.Picker.relist_cursor s resort ordered descriptions⟩,
     fun _ _ s _ shown focus ordered descriptions =>
-    Selector.Picker.enter_returns s shown focus ordered descriptions,
+    let returned := Selector.Picker.enter_returns s shown focus ordered descriptions
+    let keeps := Selector.Picker.enter_keeps s shown focus ordered descriptions
+    ⟨returned.1, returned.2.1, keeps.1, keeps.2, returned.2.2⟩,
     fun _ _ sa _ _ _ sb _ na nb fa fb la ca ta lb cb tb aa ab v
       ⟨hv, between, replacing, wraps, absolute, top, bottom, ascii0, ascii1⟩ =>
     Selector.Picker.repaints_changes sa sb na nb fa fb la ca ta lb cb tb aa ab v hv between

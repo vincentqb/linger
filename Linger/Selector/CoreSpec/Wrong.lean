@@ -63,6 +63,21 @@ def deaf (step : State → Key → Outcome) (s : State) : Key → Outcome
   | .text _ => .stay s
   | key => step s key
 
+/-- A wrong listing: `relist`, but it turns creation off, and puts the cursor on the row of the
+target it was on while the rows it leaves still hold it, and otherwise where it was, within those
+rows, as a relisting does. The headline that a relisting keeps whether the chooser offers creation
+is shown to reject it. -/
+@[expose]
+def readOnly (relist : State → Bool → List String → List (String × String) → State) (s : State)
+    (resort : Bool) (ordered : List String) (descriptions : List (String × String)) : State :=
+  { relist s resort ordered descriptions with
+    allowCreate := false
+    cursor :=
+      ((rows { relist s resort ordered descriptions with allowCreate := false }).findIdx?
+            fun item => some item.target == ((rows s)[s.cursor]?).map Item.target).getD
+        (min s.cursor
+          ((rows { relist s resort ordered descriptions with allowCreate := false }).length - 1)) }
+
 end Linger.Selector.Picker
 
 namespace Linger.Selector
@@ -199,6 +214,12 @@ def relistsTop (Sel : Machine) : Machine :=
     relist := fun s resort ordered descriptions =>
       { Sel.relist s resort ordered descriptions with cursor := 0 } }
 
+/-- A wrong chooser: `Sel`, but every later listing turns creation off (`Picker.readOnly`), so that
+after the next listing the visit offers no create row and its header says it is read-only. The
+headline that a relisting keeps whether the chooser offers creation is shown to reject it. -/
+@[expose]
+def relistsReadOnly (Sel : Machine) : Machine := { Sel with relist := Picker.readOnly Sel.relist }
+
 /-- A wrong chooser: `Sel`, but its first listing in the order the listing gives, whatever order
 the view it returns from showed. The headline that entering keeps the order shown is shown to
 reject it. -/
@@ -234,6 +255,22 @@ def toTop (Sel : Machine) : Machine :=
     enter := fun s _ _ ordered descriptions =>
       { s with
         candidates := ordered, descriptions, cursor := 0 } }
+
+/-- A wrong chooser: `Sel`, but its first listing keeps no description, so that until a later
+listing the query finds no target by its description. The headline that entering takes the
+descriptions it is given is shown to reject it. -/
+@[expose]
+def undescribed (Sel : Machine) : Machine :=
+  { Sel with enter := fun s shown focus ordered _ => Sel.enter s shown focus ordered [] }
+
+/-- A wrong chooser: `Sel`, but its first listing turns creation off, so that typing a new name
+never shows a create row. The headline that entering keeps whether the chooser offers creation is
+shown to reject it. -/
+@[expose]
+def entersReadOnly (Sel : Machine) : Machine :=
+  { Sel with
+    enter := fun s shown focus ordered descriptions =>
+      { Sel.enter s shown focus ordered descriptions with allowCreate := false } }
 
 /-- A wrong chooser: `Sel`, but an update that clears the screen and paints every row. The
 headline that an update costs no more than the rows that changed is shown to reject it. -/
@@ -300,6 +337,12 @@ erases what the terminal showed before the chooser took it. The headline that wh
 writes as it gives the terminal back is clean is shown to reject it. -/
 @[expose]
 def resetOnExit (Sel : Machine) : Machine := { Sel with exitAnsi := [0x1B, 0x63] }
+
+/-- A wrong chooser: `Sel`, but it takes the terminal writing nothing, so that it draws over the
+shell's screen, with the cursor shown and pastes unbracketed. The headline that the chooser takes
+the terminal with the standard sequences that say so is shown to reject it. -/
+@[expose]
+def drawsOver (Sel : Machine) : Machine := { Sel with enterAnsi := [] }
 
 /-- A wrong chooser: `Sel`, but it gives the terminal back writing nothing, which leaves the
 terminal on the alternate screen, its cursor hidden and bracketed paste on. The headline that the

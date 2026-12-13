@@ -374,6 +374,11 @@ theorem exitAnsi_clean : Clean exitAnsi := by
         (clean_modeSet _ _ (by decide)))
       (clean_modeSet _ _ (by decide))
 
+/-- **What the selector writes when it takes the terminal is the standard sequences that say so**
+(`takeover`): the alternate screen, the cursor saved, the cursor hidden and bracketed paste on. -/
+theorem enterAnsi_takeover : enterAnsi = takeover.flatMap Terminal.Vt.Ref.Seq.bytes := by
+  decide +kernel
+
 /-- **What the selector writes when it gives the terminal back is the standard sequences that say
 so** (`handback`): every attribute off, bracketed paste off, the cursor shown and the main
 screen. -/

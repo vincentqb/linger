@@ -4571,6 +4571,48 @@ theorem views_stable_rejects_titleless :
         (Display.Listings.titleless Display.listing) := by
   sorry
 
+@[kills views_stable]
+theorem views_stable_rejects_relists_read_only :
+    ¬App.ViewsStable.of (Selector.Machine.relistsReadOnly Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_undescribed :
+    ¬App.ViewsStable.of (Selector.Machine.undescribed Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_enters_read_only :
+    ¬App.ViewsStable.of (Selector.Machine.entersReadOnly Selector.impl)
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
+  sorry
+
 theorem chooser_shows :
     Selector.Picker.Shows Selector.impl
       (fun v : Vt.Vt =>
@@ -4919,5 +4961,9 @@ theorem chooser_explicit_rejects_deaf :
 theorem chooser_explicit_rejects_keeps_screen :
     ¬Selector.Picker.Explicit (Selector.Machine.keepsScreen Selector.impl) Display.listing := by
   sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_draws_over :
+    ¬Selector.Picker.Explicit (Selector.Machine.drawsOver Selector.impl) Display.listing := by sorry
 
 end Linger
