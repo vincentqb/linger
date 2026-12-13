@@ -2670,7 +2670,8 @@ and its command's exit status, whose `found` gives what a command finds of a hos
 records it listed, whose `refusing` names the build of a host it opens no attach or table on and
 whose `sendUncounted` and `keysUncounted` name the build of a host whose answers of a send and of
 a control's keys it takes as no confirmation, and linger's targets, `T`, whose `scrub` makes a name
-or a line clean text, whose
+or a line clean text, whose `checkHosts` checks a list of hosts, whose `config` reads the remotes
+file, whose `transportFor` gives the transport that reaches a host, whose
 `accept` says which names a command takes and whose `argv` gives the words a transport runs, and
 linger's statuses, `S`, which read a remote row's status and give its porcelain words: a call
 reads as the request its words parse as, with its input, exactly when it carries that input, and its
@@ -2692,7 +2693,11 @@ ready connection holds, a request alone on its line, of a call it reads as a req
 is performed as that request, as its only effect: under a ticket, when the call opens no
 subscription (`Call.subscribes`), and under the request's id, opening its watch, when the call asks
 for a watch (`Call.watches`) and the connection holds no subscription and no watch under that id and
-fewer than `maxWatches` watches. -/
+fewer than `maxWatches` watches; and linger's targets make text clean by dropping its control
+characters (`Target.Remote.dropControls`), check a list of hosts as `Target.Remote.exactHosts` does,
+naming the first mistake, read the remotes file as `Target.Remote.configOf` reads it with that check
+and that cleaning, and give a host the transport the file gives it, or ssh
+(`Target.Remote.transportIn`). -/
 @[expose, reducible]
 def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R : RemoteClient)
     (T : Linger.Target.Targets) (S : Linger.Display.Statuses) : Prop :=
@@ -2770,7 +2775,11 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
                   ids.Nodup → (∀ i ∈ ids, (M.watching s i).isSome) → ids.length < maxWatches) →
                 (M.step s (.received (.ok v))).2 =
                     [.perform (.stream id) c.method request bytes (M.client s)] ∧
-                  (M.watching (M.step s (.received (.ok v))).1 id).isSome))
+                  (M.watching (M.step s (.received (.ok v))).1 id).isSome)) ∧
+    (∀ s, T.scrub s = Linger.Target.Remote.dropControls s) ∧
+    (∀ hosts, T.checkHosts hosts = Linger.Target.Remote.exactHosts hosts) ∧
+    (∀ lines, T.config lines = Linger.Target.Remote.configOf T.checkHosts T.scrub lines) ∧
+    ∀ config host, T.transportFor config host = Linger.Target.Remote.transportIn config host
 
 /-- The notification that carries an update of an attach's stream, `session/output`, with these
 params. -/
@@ -3713,7 +3722,8 @@ places a name (`placed`, which the world claim `Os.Place.NoReplace` constrains),
 (`resolve`) and an ID to its name (`nameOf`), how a start claims a name and a rename moves one,
 `rename`'s plan, the call that places an entry, and a name's entry file and the name it holds, and
 linger's targets (`Target.Targets`): how a name is checked and accepted, the one target grammar, how
-a command's target is read from its words and how a list of hosts is checked: in a table linger
+a command's target is read from its words, how a list of hosts is checked and how a target
+splits: in a table linger
 keeps (`Session.Names.Wf`), two names that lead to one ID are one, and a name leads to an ID exactly
 when the ID shows as that name; with no entries every name leads to its check; a rename of a name to
 a free one keeps the table one linger keeps, leads the new name to the session's ID and the old one
@@ -3723,8 +3733,9 @@ itself, checked; a rename plans as `Session.Names.Rename.planOf` says; of two pl
 once the first places a file the second fails; a name is accepted exactly as itself, clean text or a
 key, a usable name reads back from a command's target words and from its entry file, and clean text
 with spaces and symbols is a name; a name checks exactly as itself, when it is a key; a list of
-hosts checks exactly as itself, when no host repeats and each is clean; and a target is valid
-exactly by the one target grammar (`Target.Remote.validOf`). -/
+hosts checks exactly as itself, when no host repeats and each is clean; a target is valid exactly by
+the one target grammar (`Target.Remote.validOf`); and a target splits at its first `@` as
+`Target.Remote.targetOf` splits one of that grammar, its name exact and its host verbatim. -/
 @[expose, reducible]
 def NamesOneToOne
     (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
@@ -3772,7 +3783,8 @@ def NamesOneToOne
     (∀ hosts result,
       T.checkHosts hosts = .ok result ↔
         result = hosts ∧ hosts.Nodup ∧ ∀ x ∈ hosts, Target.Remote.hostClean x = true) ∧
-    ∀ target, T.targetValid target = Target.Remote.validOf T.accept target
+    (∀ target, T.targetValid target = Target.Remote.validOf T.accept target) ∧
+    ∀ target, T.parseTarget target = Target.Remote.targetOf T.targetValid target
 
 /-! ## Who owns a session -/
 

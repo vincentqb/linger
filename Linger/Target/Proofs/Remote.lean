@@ -2,8 +2,10 @@ module
 
 public import Linger.Target.CoreCode.Remote
 public import Linger.Target.CoreSpec
+public import Linger.Target.CoreSpec.Wrong
 import all Linger.Target.CoreCode.Remote
 import Linger.Target.Proofs.Name
+import all Init.Data.String.Legacy
 
 public section
 
@@ -13,7 +15,10 @@ A target splits at its first `@` into a name, accepted without rewriting, and a 
 with the grammar commands and interactive creation share; a host's `serve` runs with exactly its
 transport's command and `linger serve`; a remotes line that is only a host reaches it with ssh; and
 `checkHosts` refuses a host list with a duplicate or a control character, as the headline
-`names_one_to_one` (`Challenge.lean`, part 5) states.
+`names_one_to_one` (`Challenge.lean`, part 5) states. linger's targets clean text, check a list of
+hosts, read the remotes file, give a host its transport and split a target as the spec does, and
+each wrong part the kills of `one_request` and `names_one_to_one` put in their place differs from
+the spec where its kill says.
 -/
 
 namespace Linger.Target.Remote
@@ -67,7 +72,8 @@ theorem parseTarget_exact (target : String) (result : Target) :
           (if (target.splitOn "@").tail.isEmpty then none
           else some (String.intercalate "@" (target.splitOn "@").tail)) := by
   cases result
-  simp only [parseTarget]
+  show targetOf targetValid target = some _ ↔ _
+  simp only [targetOf]
   split
   · rename_i valid
     simp only [valid, true_and, Option.some.injEq, Target.mk.injEq]
@@ -180,6 +186,154 @@ theorem impl_targetArgs : impl.targetArgs = targetArgs := rfl
 /-- The program's `argv` is linger's targets' `argv`. -/
 theorem impl_argv : impl.argv = argv := rfl
 
+/-- The program's `config` is linger's targets' `config`. -/
+theorem impl_config : impl.config = config := rfl
+
+/-- The program's `transportFor` is linger's targets' `transportFor`. -/
+theorem impl_transportFor : impl.transportFor = transportFor := rfl
+
+/-- The program's `parseTarget` is linger's targets' `parseTarget`. -/
+theorem impl_parseTarget : impl.parseTarget = parseTarget := rfl
+
+/-! ## linger's targets are the spec's
+
+Each of the five fields of linger's targets that the spec defines is the spec's. -/
+
+/-- **linger's targets make text clean as the spec's `dropControls` does.** -/
+theorem scrub_spec (s : String) : impl.scrub s = dropControls s := by simp only [impl]
+
+/-- **linger's targets check a list of hosts as the spec's `exactHosts` does.** -/
+theorem checkHosts_spec (hosts : List String) : impl.checkHosts hosts = exactHosts hosts := by
+  simp only [impl]
+
+/-- **linger's targets read the remotes file as the spec's `configOf` does**, with their own check
+of a list of hosts and their own cleaning. -/
+theorem config_spec (lines : List String) :
+    impl.config lines = configOf impl.checkHosts impl.scrub lines := by simp only [impl]
+
+/-- **linger's targets give a host the transport the spec's `transportIn` gives it.** -/
+theorem transportFor_spec (config : List (String × Transport)) (host : String) :
+    impl.transportFor config host = transportIn config host := by simp only [impl]
+
+/-- **linger's targets split a target as the spec's `targetOf` does**, by their own grammar. -/
+theorem parseTarget_spec (target : String) :
+    impl.parseTarget target = targetOf impl.targetValid target := by simp only [impl]
+
+/-! ## The wrong targets
+
+What each wrong part a kill of `one_request` or `names_one_to_one` puts in place of linger's targets
+does where it differs from the spec. -/
+
+private theorem split_work : "work@dev".splitOn "@" = ["work", "dev"] := by
+  unfold String.splitOn
+  repeat (rw [String.splitOnAux.eq_1]; simp +decide only [↓reduceIte])
+
+private theorem words_dev : lineWords "dev" = ["dev"] := by
+  unfold lineWords String.splitToList
+  repeat (rw [String.splitAux.eq_1]; simp +decide only [↓reduceIte, ↓reduceDIte])
+
+private theorem line_dev : configLine "dev" = some ("dev", ssh "dev") :=
+  configLine_host words_dev (by simp)
+
+/-- A remotes file whose one line is `dev` names `dev`, reached with ssh, as linger's targets read
+it. -/
+theorem config_dev : configOf impl.checkHosts impl.scrub ["dev"] = .ok [("dev", ssh "dev")] := by
+  unfold configOf
+  simp only [List.filterMap_cons, List.filterMap_nil, line_dev]
+  rfl
+
+/-- A remotes file that lists `dev` twice is refused, naming `dev`, as linger's targets read it. -/
+theorem config_dev_dev :
+    configOf impl.checkHosts impl.scrub ["dev", "dev"] =
+      .error "remote host 'dev' listed more than once" := by
+  unfold configOf
+  simp only [List.filterMap_cons, List.filterMap_nil, line_dev]
+  rfl
+
+/-- **Targets whose remotes file names no host** read a file whose one line is `dev` otherwise than
+the spec, which names `dev` there. -/
+theorem config_rejects_no_remotes :
+    (noRemotes impl).config ["dev"] ≠
+      configOf (noRemotes impl).checkHosts (noRemotes impl).scrub ["dev"] := by
+  intro same
+  have := same.trans config_dev
+  simp [noRemotes] at this
+
+/-- **Targets whose remotes file refuses nothing** take a file that lists `dev` twice, which the
+spec refuses. -/
+theorem config_rejects_any_file :
+    (anyFile impl).config ["dev", "dev"] ≠
+      configOf (anyFile impl).checkHosts (anyFile impl).scrub ["dev", "dev"] := by
+  intro same
+  have := same.trans config_dev_dev
+  simp [anyFile] at this
+
+/-- **Targets that reach every host with ssh** reach a host the remotes file gives `docker exec`
+with ssh, where the spec runs `docker exec`. -/
+theorem transportFor_rejects_fileless :
+    (fileless impl).transportFor [("box", { command := ["docker", "exec", "-i", "box"] })] "box" ≠
+      transportIn [("box", { command := ["docker", "exec", "-i", "box"] })] "box" := by
+  simp [fileless, transportIn, ssh, List.lookup]
+
+/-- **Targets whose ssh has no `--`** reach `-oProxyCommand=x`, a host no file names, with ssh
+taking it as an option, where the spec's ssh takes it after `--`, as a host. -/
+theorem transportFor_rejects_dashless :
+    (dashless impl).transportFor [] "-oProxyCommand=x" ≠ transportIn [] "-oProxyCommand=x" := by
+  simp [dashless, transportIn, ssh, List.lookup]
+
+/-- **Targets whose ssh has no `-T`** reach `dev`, a host no file names, with ssh asking for a
+terminal at the far end, where the spec's ssh asks for none. -/
+theorem transportFor_rejects_terminal :
+    (withTerminal impl).transportFor [] "dev" ≠ transportIn [] "dev" := by
+  simp [withTerminal, transportIn, ssh, List.lookup]
+
+/-- **Targets that name a host with a control character first** refuse `b\x01`, `a`, `a` for its
+control character, where the spec refuses it for `a`, listed twice before it. -/
+theorem checkHosts_rejects_clean_first :
+    (Linger.Target.cleanFirst impl).checkHosts ["b\x01", "a", "a"] ≠
+      exactHosts ["b\x01", "a", "a"] := by
+  have mine :
+    (Linger.Target.cleanFirst impl).checkHosts ["b\x01", "a", "a"] =
+      .error "remote host 'b' contains a control character" :=
+    rfl
+  have spec : exactHosts ["b\x01", "a", "a"] = .error "remote host 'a' listed more than once" := rfl
+  rw [mine, spec]
+  simp
+
+/-- **Targets whose refusal names no host** refuse `a`, `a` without naming `a`, which the spec's
+refusal names. -/
+theorem checkHosts_rejects_nameless :
+    (Linger.Target.nameless impl).checkHosts ["a", "a"] ≠ exactHosts ["a", "a"] := by
+  have spec : exactHosts ["a", "a"] = .error "remote host 'a' listed more than once" := rfl
+  show nameless ["a", "a"] ≠ _
+  unfold nameless
+  rw [spec]
+  simp
+
+/-- **Targets that make text blank** make `a` empty, which the spec keeps. -/
+theorem scrub_rejects_blank : (blank impl).scrub "a" ≠ dropControls "a" := by decide
+
+private theorem valid_work : isTarget "work@dev" = true := by
+  have := (targetValid_iff "work@dev").mpr
+  rw [split_work] at this
+  exact this ⟨by decide, .inr (by decide), by decide, .inr (by simp)⟩
+
+/-- **Targets that read every target as a local name** read `work@dev` as the name `work@dev` on
+no host, where the spec splits it into `work` on `dev`. -/
+theorem parseTarget_rejects_local_only :
+    (localOnly impl).parseTarget "work@dev" ≠ targetOf (localOnly impl).targetValid "work@dev" := by
+  show
+    (if isTarget "work@dev" then some { name := "work@dev", host := none } else none) ≠
+      targetOf isTarget "work@dev"
+  simp only [targetOf, valid_work, split_work]
+  simp
+
+/-- **Targets that split every word** split the empty word, which the spec refuses. -/
+theorem parseTarget_rejects_unchecked :
+    (unchecked impl).parseTarget "" ≠ targetOf (unchecked impl).targetValid "" := by
+  show targetOf (fun _ => true) "" ≠ targetOf isTarget ""
+  simp [targetOf, isTarget]
+
 end Linger.Target.Remote
 
 namespace Linger.Target.Name
@@ -214,5 +368,8 @@ private theorem impl_checkHosts : impl.checkHosts = Remote.exactHosts := rfl
 
 /-- linger's targets tell a target as `Remote.isTarget` does. -/
 private theorem impl_targetValid : impl.targetValid = Remote.isTarget := rfl
+
+/-- linger's targets give a host the transport `Remote.transportIn` gives it. -/
+private theorem impl_transportFor : impl.transportFor = Remote.transportIn := rfl
 
 end Linger.Target

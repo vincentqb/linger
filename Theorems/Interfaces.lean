@@ -667,7 +667,7 @@ theorem one_request_rejects_asks_none :
           List.nodup_nil App.Serve.protocolVersion _ (.integer 2) _ _ (.list { names? := none }) req
           bytes rfl asked read rfl parsed).1
       rfl
-  have k := h.2.2.2.2.2.2.2.2.2.2 App.Serve.cleanHandshake
+  have k := h.2.2.2.2.2.2.2.2.2.2.1 App.Serve.cleanHandshake
   simp only [App.Serve.Machine.asksNone, App.Serve.impl] at k
   rw [reached, App.Serve.json_reader, App.Serve.json_request?] at k
   obtain ⟨ticket, k⟩ :=
@@ -743,7 +743,7 @@ theorem one_request_rejects_watches_none :
           List.nodup_nil App.Serve.protocolVersion _ (.integer 2) _ _ (.history { name := "a" }) req
           bytes rfl asked read rfl parsed).2
       rfl unopened unwatched room
-  have k := h.2.2.2.2.2.2.2.2.2.2 App.Serve.cleanHandshake
+  have k := h.2.2.2.2.2.2.2.2.2.2.1 App.Serve.cleanHandshake
   simp only [App.Serve.Machine.watchesNone, App.Serve.impl] at k
   rw [reached, App.Serve.json_reader, App.Serve.json_request?] at k
   have k1 :=
@@ -769,6 +769,69 @@ theorem one_request_rejects_name_only :
   have states := congrArg (List.map fun row => Display.Listing.Record.text? row "state") rows
   revert states
   decide +kernel
+
+theorem one_request_rejects_no_remotes :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.noRemotes Target.impl) Display.status := by
+  intro h
+  -- a remotes file that names `dev` would name no host
+  exact Target.Remote.config_rejects_no_remotes (h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ["dev"])
+
+theorem one_request_rejects_any_file :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.anyFile Target.impl) Display.status := by
+  intro h
+  -- a remotes file that lists `dev` twice would be taken
+  exact Target.Remote.config_rejects_any_file (h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ["dev", "dev"])
+
+theorem one_request_rejects_fileless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.fileless Target.impl) Display.status := by
+  intro h
+  -- a host the remotes file reaches with `docker exec` would be reached with ssh
+  exact
+    Target.Remote.transportFor_rejects_fileless
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [("box", { command := ["docker", "exec", "-i", "box"] })]
+        "box")
+
+theorem one_request_rejects_dashless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.dashless Target.impl) Display.status := by
+  intro h
+  -- a host that starts with `-` would reach ssh as an option
+  exact
+    Target.Remote.transportFor_rejects_dashless
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [] "-oProxyCommand=x")
+
+theorem one_request_rejects_terminal :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.withTerminal Target.impl) Display.status := by
+  intro h
+  -- ssh would ask for a terminal at the far end
+  exact Target.Remote.transportFor_rejects_terminal (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [] "dev")
+
+theorem one_request_rejects_clean_first :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.cleanFirst Target.impl) Display.status := by
+  intro h
+  -- a list that lists `a` twice after a host with a control character would be
+  -- refused for the control character
+  exact
+    Target.Remote.checkHosts_rejects_clean_first (h.2.2.2.2.2.2.2.2.2.2.2.2.1 ["b\x01", "a", "a"])
+
+theorem one_request_rejects_nameless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.nameless Target.impl) Display.status := by
+  intro h
+  -- a list that lists `a` twice would be refused without naming `a`
+  exact Target.Remote.checkHosts_rejects_nameless (h.2.2.2.2.2.2.2.2.2.2.2.2.1 ["a", "a"])
+
+theorem one_request_rejects_blank :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.blank Target.impl) Display.status := by
+  intro h
+  -- a host's text `a` would be made empty
+  exact Target.Remote.scrub_rejects_blank (h.2.2.2.2.2.2.2.2.2.2.2.1 "a")
 
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl

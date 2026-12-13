@@ -250,6 +250,8 @@ theorem one_request_holds :
       Linger.Target.Remote.argv_eq,
       fun evs version v id params m c req bytes ready asked read called parsed =>
       ready_request _ (keyed_reached evs) version v id params m c req bytes ready asked read called
-        parsed⟩
+        parsed,
+      Linger.Target.Remote.scrub_spec, Linger.Target.Remote.checkHosts_spec,
+      Linger.Target.Remote.config_spec, Linger.Target.Remote.transportFor_spec⟩
 
 end Linger.App.Serve

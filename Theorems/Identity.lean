@@ -187,7 +187,7 @@ theorem names_one_to_one_rejects_any_target :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Session.names (Target.anyTarget Target.impl) := by
   intro h
-  have := (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2 ""
+  have := (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.1 ""
   simp [Target.anyTarget, Remote.validOf] at this
 
 theorem names_one_to_one_rejects_any_hosts :
@@ -320,6 +320,26 @@ theorem names_one_to_one_rejects_unspelled :
     (((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.1 "a b" "a b").2
         ((Name.usable_iff _).mp (by decide))).2
   simp [Names.Directory.unspelled, Session.names, Names.entryName, invalid] at read
+
+theorem names_one_to_one_rejects_local_only :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Session.names (Target.localOnly Target.impl) := by
+  intro h
+  -- `work@dev` would be read as the session `work@dev` here, not `work` on `dev`
+  exact
+    Target.Remote.parseTarget_rejects_local_only
+      ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2 "work@dev")
+
+theorem names_one_to_one_rejects_unchecked :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Session.names (Target.unchecked Target.impl) := by
+  intro h
+  -- the empty word, which is no target, would be split into one
+  exact
+    Target.Remote.parseTarget_rejects_unchecked
+      ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2 "")
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
     App.OneOwner grant Session.names Session.process Import.impl :=

@@ -169,8 +169,23 @@ for tie in \
     || fail "a remote command bypassed its host's serve, its call or its bridge: $tie"
 done
 # Reaching a host is the transport's (`Transport.Delivers`): the program names ssh only as the
-# transport of a host the remotes file gives no command (`Remote.ssh`), and runs no option of its.
-[ "$(code_grep '"ssh"' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
-    ':!Linger/*/WorldCode/Checks.lean' 'packages/*.lean' | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')" \
-    = 'Linger/Target/CoreCode/Remote.lean: def ssh (host : String) : Transport := { command := ["ssh", "-T", "--", host] }' ] \
+# transport of a host the remotes file gives no command (`Remote.ssh`), and runs no option of its;
+# it builds a transport only in the spec, ssh or a remotes line's command (`Remote.ssh`,
+# `Remote.transportOf`), whose file and transports `one_request` states; and it starts a host's
+# `serve` at two places only, each through its transport's argv, as the ties above and client.sh's
+# hold them: an attach or a one-shot call (`Command.talk`) and a listing (`Command.startFeeding`).
+program_grep() {                             # program_grep <ere>: code_grep over the program
+  code_grep "$1" 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
+    ':!Linger/*/WorldCode/Checks.lean' 'packages/*.lean'
+}
+[ "$(program_grep '"ssh"' | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')" \
+    = 'Linger/Target/CoreSpec.lean: @[expose] def ssh (host : String) : Transport := { command := ["ssh", "-T", "--", host] }' ] \
   || fail "the program runs ssh outside Remote.ssh, the transport of a host the remotes file gives no command"
+[ "$(program_grep '[{] *command :=|Transport[.]mk' | cut -d: -f1 | sort -u)" = 'Linger/Target/CoreSpec.lean' ] \
+  || fail "the program builds a transport outside the spec's Remote.ssh and Remote.transportOf"
+[ "$(program_grep '(^|[^[:alnum:]_])Command[.]talk([^[:alnum:]_]|$)' | cut -d: -f1)" \
+    = 'Linger/App/WorldCode/Remote.lean' ] \
+  || fail "the program talks to a process outside Remote.start, which runs a host's serve through its transport"
+[ "$(program_grep '(^|[^[:alnum:]_])Command[.]startFeeding([^[:alnum:]_]|$)' | cut -d: -f1)" \
+    = 'Linger/App/WorldCode/Api.lean' ] \
+  || fail "the program feeds a process outside listRemotes, which runs a host's serve through its transport"

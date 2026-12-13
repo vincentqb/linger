@@ -1079,6 +1079,54 @@ theorem one_request_rejects_name_only :
         (App.Serve.RemoteClient.nameOnly App.Serve.remote) Target.impl Display.status := by
   sorry
 
+@[kills one_request]
+theorem one_request_rejects_no_remotes :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.noRemotes Target.impl) Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_any_file :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.anyFile Target.impl) Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_fileless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.fileless Target.impl) Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_dashless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.dashless Target.impl) Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_terminal :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.withTerminal Target.impl) Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_clean_first :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.cleanFirst Target.impl) Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_nameless :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.nameless Target.impl) Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_blank :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
+        (Target.blank Target.impl) Display.status := by
+  sorry
+
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
       Terminal.Mediation.versionNumber App.cli := by
@@ -2681,6 +2729,20 @@ theorem names_one_to_one_rejects_unspelled :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.unspelled Session.names) Target.impl := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_local_only :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Session.names (Target.localOnly Target.impl) := by
+  sorry
+
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_unchecked :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed Session.names (Target.unchecked Target.impl) := by
   sorry
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :

@@ -156,7 +156,8 @@ theorem names_one_to_one_holds
       ⟨Target.Remote.targetArgs_separated name [], Session.Names.entryName_entryFile name usable⟩⟩,
     (Target.Name.accept_eq_some_iff _ _).mpr
       ⟨rfl, .inl ((Target.Name.usable_iff _).mp (by decide))⟩,
-    Target.Name.check_eq_some_iff, Target.Remote.checkHosts_ok_iff, targetValid_validOf⟩
+    Target.Name.check_eq_some_iff, Target.Remote.checkHosts_ok_iff, targetValid_validOf,
+    Target.Remote.parseTarget_spec⟩
 
 /-! ## For the kills -/
 

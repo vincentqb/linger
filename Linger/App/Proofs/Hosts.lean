@@ -585,7 +585,8 @@ the parsed target's. -/
 theorem targetHost_parseTarget (target : String) (parsed : Linger.Target.Remote.Target)
     (taken : Linger.Target.Remote.parseTarget target = some parsed) :
     targetHost target = parsed.host := by
-  unfold Linger.Target.Remote.parseTarget at taken
+  simp only [Linger.Target.Remote.parseTarget, Linger.Target.impl,
+    Linger.Target.Remote.targetOf] at taken
   split at taken
   · cases taken
     rfl
