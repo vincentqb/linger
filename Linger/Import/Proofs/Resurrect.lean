@@ -204,7 +204,7 @@ theorem captureBytes_bounded (contents : String) :
     | cons b bs ih =>
       simp only [List.flatMap_cons, List.length_append]
       split <;> simp_all <;> omega
-  dsimp only [captureBytes]
+  dsimp only [captureBytes, captureInput]
   split
   · have := expand (contents.toUTF8.toList.take captureLimit).dropLast
     have := List.length_take_le captureLimit contents.toUTF8.toList
@@ -265,6 +265,19 @@ theorem checkpoint_notice (pane : Pane) (contents : Option String) :
       (((Terminal.Vt.Vt.init pane.details.cols pane.details.rows).feed
             (captureBytes (contents.getD ""))).quiesce.feed
           (commandNotice pane.details).toUTF8.toList).quiesce :=
+  rfl
+
+/-- A pane's capture is its first `captureLimit` bytes as terminal input (`captureInput`). -/
+theorem captureBytes_eq (contents : String) :
+    captureBytes contents = captureInput captureLimit contents :=
+  rfl
+
+/-- An imported pane's record is the fields that record the pane, then the description its
+window's name gives it. -/
+theorem checkpoint_fields (pane : Pane) (contents : Option String) :
+    (checkpoint pane contents).fields =
+      paneLabels pane contents ++
+        Linger.Session.Checkpoint.importDescription (paneLabels pane contents) :=
   rfl
 
 /-- Imported terminal states are built solely through the public live-state

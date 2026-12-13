@@ -398,7 +398,9 @@ private theorem resume_restores_parts :
   rw [App.ResumeRestores, App.client_recover, App.client_shows]
   refine
     ⟨fun c live metaKv => ?_, App.Recovery.recovery_exact, Import.Resurrect.checkpoint_metadata,
-      App.Capture.shows_exact, fun _ => rfl, Session.snapshot_cwd⟩
+      App.Capture.shows_exact, fun _ => rfl, Session.snapshot_cwd,
+      Import.Resurrect.checkpoint_notice, Import.Resurrect.captureBytes_eq,
+      Import.Resurrect.checkpoint_fields⟩
   have loaded :
     Checkpoint.loadBytes (Checkpoint.saveBytes c) = some { c with vt := c.vt.quiesce } :=
     Checkpoint.loadBytes_saveBytes_live c live
@@ -579,12 +581,65 @@ private theorem resume_restores_rejects_dirless_parts :
         (fun (_ : State) => "") Import.impl := by
   intro h
   -- a session started in `/x`, whose checkpoint saves no directory
-  have saved := h.2.2.2.2.2 (Vt.Vt.init 1 1) [] [("start_dir", "/x")] []
+  have saved := h.2.2.2.2.2.1 (Vt.Vt.init 1 1) [] [("start_dir", "/x")] []
   exact absurd saved (by decide)
 
 theorem resume_restores_rejects_dirless :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
         Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.dirless Session.impl) Import.impl :=
   resume_restores_rejects_dirless_parts
+
+private theorem resume_restores_rejects_blank_screens_parts :
+    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        (fun s => (Session.snapshot s).cwd)
+        (Import.Importer.blankScreens Import.impl Vt.Vt.init) := by
+  intro h
+  -- a pane two columns wide and a row high whose capture is `x` would resume with its cursor at
+  -- its start, not after the `x`
+  have screen :=
+    congrArg Vt.Vt.cursorPos
+      (h.2.2.2.2.2.2.1 { name := "a", dir := "x", line := 0, details := { cols := 2, rows := 1 } }
+        (some "x"))
+  revert screen
+  decide +kernel
+
+theorem resume_restores_rejects_blank_screens :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+        Vt.Vt.quiesce Vt.Vt.Decodable Session.impl
+        (Import.Importer.blankScreens Import.impl Vt.Vt.init) :=
+  resume_restores_rejects_blank_screens_parts
+
+private theorem resume_restores_rejects_uncaptured_parts :
+    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        (fun s => (Session.snapshot s).cwd) (Import.Importer.uncaptured Import.impl) := by
+  intro h
+  -- a capture `x` would feed its pane's screen nothing
+  have input := h.2.2.2.2.2.2.2.1 "x"
+  revert input
+  decide +kernel
+
+theorem resume_restores_rejects_uncaptured :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+        Vt.Vt.quiesce Vt.Vt.Decodable Session.impl (Import.Importer.uncaptured Import.impl) :=
+  resume_restores_rejects_uncaptured_parts
+
+private theorem resume_restores_rejects_unlabelled_parts :
+    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        (fun s => (Session.snapshot s).cwd) (Import.Importer.unlabelled Import.impl) := by
+  intro h
+  -- a pane whose tmux title is `t` would resume with no title in its record
+  have fields :=
+    congrArg (List.lookup "tmux.title")
+      (h.2.2.2.2.2.2.2.2 { name := "a", dir := "x", line := 0, details := { title := "t" } } none)
+  revert fields
+  decide +kernel
+
+theorem resume_restores_rejects_unlabelled :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+        Vt.Vt.quiesce Vt.Vt.Decodable Session.impl (Import.Importer.unlabelled Import.impl) :=
+  resume_restores_rejects_unlabelled_parts
 
 end Linger

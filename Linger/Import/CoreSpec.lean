@@ -6,7 +6,9 @@ public section
 
 /-! # What import headlines are stated in
 
-One pane of a tmux-resurrect save, as an import reads it, and linger's import of a save, one bundle
+One pane of a tmux-resurrect save, as an import reads it, what an import writes of a pane: the
+fields that record it, the terminal input its capture becomes, at most `captureLimit` of its
+bytes, and the notice of its saved command, and linger's import of a save, one bundle
 (`Importer`) of what it lists, writes and leaves of a save's panes. -/
 
 namespace Linger.Import.Resurrect
@@ -45,6 +47,42 @@ structure Pane where
   /-- Original pane metadata; never used to launch a saved command. -/
   details : Details := {}
   deriving BEq, Repr
+
+/-- Replace terminal controls in display text, preserving its other characters. -/
+@[expose]
+def diagnostic (message : String) : String :=
+  message.map fun c => if 32 ≤ c.toNat && (c.toNat < 127 || 160 ≤ c.toNat) then c else '?'
+
+/-- Maximum retained capture bytes per pane; oversize input is refused at the `IO` boundary. -/
+@[expose]
+def captureLimit : Nat := 8 * 1024 * 1024
+
+/-- Turn captured lines into terminal input, keeping at most `limit` of their bytes. The archive's
+final newline is framing; other newlines start at column zero. The pure adapter also bounds its
+input. -/
+@[expose]
+def captureInput (limit : Nat) (contents : String) : List UInt8 :=
+  let bytes := contents.toUTF8.toList.take limit
+  let bytes := if bytes.getLast? == some 10 then bytes.dropLast else bytes
+  bytes.flatMap fun b => if b == 10 then [13, 10] else [b]
+
+/-- Append the saved foreground command as printable output above a fresh prompt.
+Reset the pen, character set and wrapping before the notice; absent commands add nothing. -/
+@[expose]
+def commandNotice (details : Details) : String :=
+  let command := if details.savedCommand.isEmpty then details.command else details.savedCommand
+  if command.isEmpty then ""
+  else "\x1b[0m\x1b(B\x0f\x1b[?7h\r\nSaved foreground command: " ++ diagnostic command ++ "\r\n"
+
+/-- The provenance fields that record the pane: its source identity, title and exact commands, and whether
+its contents were captured. -/
+@[expose]
+def paneLabels (pane : Pane) (contents : Option String) : List (String × String) :=
+  [("tmux.session", pane.details.session), ("tmux.window", pane.details.window),
+    ("tmux.pane", pane.details.index), ("tmux.title", pane.details.title),
+    ("tmux.command", pane.details.command), ("tmux.saved-command", pane.details.savedCommand),
+    ("tmux.window-title", pane.details.windowTitle),
+    ("tmux.capture", if contents.isSome then "saved" else "none")]
 
 end Linger.Import.Resurrect
 

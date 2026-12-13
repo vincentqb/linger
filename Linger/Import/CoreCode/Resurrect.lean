@@ -21,10 +21,6 @@ name's locks.
 
 namespace Linger.Import.Resurrect
 
-/-- Replace terminal controls in display text, preserving its other characters. -/
-def diagnostic (message : String) : String :=
-  message.map fun c => if 32 ≤ c.toNat && (c.toNat < 127 || 160 ≤ c.toNat) then c else '?'
-
 /-- Session identity and directory, independent of the source line. -/
 def common (panes : List Pane) : List (String × String) :=
   panes.map fun pane => (pane.name, pane.dir)
@@ -184,31 +180,9 @@ def named (panes : List Pane) : List Pane :=
         (acc.1 ++ [{ pane with name }], acc.2 ++ [name]))
       ([], [])).1
 
-/-- Maximum retained capture bytes per pane; oversize input is refused at the `IO` boundary. -/
-def captureLimit : Nat := 8 * 1024 * 1024
-
-/-- Turn captured lines into terminal input. The archive's final newline is framing;
-other newlines start at column zero. The pure adapter also bounds its input. -/
-def captureBytes (contents : String) : List UInt8 :=
-  let bytes := contents.toUTF8.toList.take captureLimit
-  let bytes := if bytes.getLast? == some 10 then bytes.dropLast else bytes
-  bytes.flatMap fun b => if b == 10 then [13, 10] else [b]
-
-/-- Append the saved foreground command as printable output above a fresh prompt.
-Reset the pen, character set and wrapping before the notice; absent commands add nothing. -/
-private def commandNotice (details : Details) : String :=
-  let command := if details.savedCommand.isEmpty then details.command else details.savedCommand
-  if command.isEmpty then ""
-  else "\x1b[0m\x1b(B\x0f\x1b[?7h\r\nSaved foreground command: " ++ diagnostic command ++ "\r\n"
-
-/-- The provenance fields that record the pane: its source identity, title and exact commands, and whether
-its contents were captured. -/
-def paneLabels (pane : Pane) (contents : Option String) : List (String × String) :=
-  [("tmux.session", pane.details.session), ("tmux.window", pane.details.window),
-    ("tmux.pane", pane.details.index), ("tmux.title", pane.details.title),
-    ("tmux.command", pane.details.command), ("tmux.saved-command", pane.details.savedCommand),
-    ("tmux.window-title", pane.details.windowTitle),
-    ("tmux.capture", if contents.isSome then "saved" else "none")]
+/-- Turn captured lines into terminal input, keeping at most `captureLimit` of their bytes
+(`captureInput`). -/
+def captureBytes (contents : String) : List UInt8 := captureInput captureLimit contents
 
 /-- Seed screen and scrollback through the terminal's public parser, and retain
 exact commands and source identity in provenance fields, with the description the import gives them, the

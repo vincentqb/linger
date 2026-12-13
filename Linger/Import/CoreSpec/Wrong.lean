@@ -121,4 +121,54 @@ its record says its screen was saved. -/
 def Importer.alwaysCaptured (I : Importer V) : Importer V :=
   { I with checkpoint := fun pane contents => I.checkpoint pane (some (contents.getD "")) }
 
+/-- `I`, but the checkpoint it gives each pane is the one `ck` gives it, and an attach of a pane
+writes that checkpoint wherever `I`'s attach writes one, so that what an attach writes is still
+the checkpoint the import gives the pane. -/
+@[expose]
+def Importer.withCheckpoint (I : Importer V)
+    (ck : Resurrect.Pane → Option String → Session.Checkpoint.Ckpt V) : Importer V :=
+  { I with
+    checkpoint := ck
+    adopt := fun records pane contents =>
+      (I.adopt records pane contents).map fun _ => ck pane contents }
+
+/-- A wrong import: one whose checkpoint of every pane, and so what an attach of one writes, holds
+a fresh terminal of the pane's size (`init`), with nothing of its capture or of its saved
+command's notice on it, so that a saved tmux pane resumes in its directory with its captured
+contents lost. The headline that an imported pane resumes on the screen its capture draws rejects
+it. -/
+@[expose]
+def Importer.blankScreens (I : Importer V) (init : Nat → Nat → V) : Importer V :=
+  I.withCheckpoint fun pane contents =>
+    { I.checkpoint pane contents with vt := init pane.details.cols pane.details.rows }
+
+/-- A wrong import: one whose capture is no terminal input, and whose checkpoint of every pane,
+and so what an attach of one writes, holds the screen of the pane with no capture, its saved
+command's notice alone, so that a saved tmux pane resumes with its captured contents lost. The
+headline that a capture, as terminal input, is its first bytes up to the limit rejects it. -/
+@[expose]
+def Importer.uncaptured (I : Importer V) : Importer V :=
+  Importer.withCheckpoint { I with captureBytes := fun _ => [] } fun pane contents =>
+    { I.checkpoint pane contents with vt := (I.checkpoint pane none).vt }
+
+/-- A wrong import: `uncaptured`'s, but with a limit of zero on a pane's capture, so that the
+import refuses every capture that holds a byte and an attach of any pane with one fails. The
+headline that the most of a pane's capture an import keeps is `Resurrect.captureLimit` rejects
+it. -/
+@[expose]
+def Importer.keepsNothing (I : Importer V) : Importer V := { I.uncaptured with captureLimit := 0 }
+
+/-- A wrong import: one whose checkpoint of every pane, and so what an attach of one writes,
+records only its command, its saved command and whether its screen was saved: no tmux session,
+window, pane, title or window title, and no description, so that an adopted pane shows no
+caption. The headline that an adopted pane's record holds the fields that record it rejects
+it. -/
+@[expose]
+def Importer.unlabelled (I : Importer V) : Importer V :=
+  I.withCheckpoint fun pane contents =>
+    { I.checkpoint pane contents with
+      fields :=
+        (I.checkpoint pane contents).fields.filter fun field =>
+          ["tmux.command", "tmux.saved-command", "tmux.capture"].contains field.1 }
+
 end Linger.Import

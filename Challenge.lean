@@ -3608,6 +3608,12 @@ theorem bounded_rejects_unbounded :
         (Import.Importer.uncapped Import.impl) := by
   sorry
 
+@[kills bounded]
+theorem bounded_rejects_keeps_nothing :
+    ¬App.Bounded.of Session.impl Session.process App.client
+        (Import.Importer.keepsNothing Import.impl) := by
+  sorry
+
 theorem patient :
     App.Patient Session.process Session.names App.client Import.impl Display.listing := by sorry
 
@@ -3868,6 +3874,24 @@ theorem resume_restores_rejects_tiny :
 theorem resume_restores_rejects_dirless :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
         Vt.Vt.Decodable (Session.Machine.dirless Session.impl) Import.impl := by
+  sorry
+
+@[kills resume_restores]
+theorem resume_restores_rejects_blank_screens :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable Session.impl (Import.Importer.blankScreens Import.impl Vt.Vt.init) := by
+  sorry
+
+@[kills resume_restores]
+theorem resume_restores_rejects_uncaptured :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable Session.impl (Import.Importer.uncaptured Import.impl) := by
+  sorry
+
+@[kills resume_restores]
+theorem resume_restores_rejects_unlabelled :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable Session.impl (Import.Importer.unlabelled Import.impl) := by
   sorry
 
 theorem writes_clean :

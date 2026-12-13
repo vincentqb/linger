@@ -3148,9 +3148,16 @@ live session holds shows the terminal of its checkpoint whenever one loads, and 
 the terminal of the final screen its program left, a file there that does not load showing that it
 is damaged, never passed over for the other, and a name with neither showing that no session holds
 it; a boot starts from the terminal that loads, and with none from an 80-column, 24-row one, the
-size tmux gives a session started detached, until a client sizes it; and at every state a boot's
+size tmux gives a session started detached, until a client sizes it; at every state a boot's
 trace reaches, the directory its checkpoint saves, which a resumed session's program starts in, is
-the one the session started in, its metadata's `"start_dir"`. -/
+the one the session started in, its metadata's `"start_dir"`; an adopted tmux pane resumes on the
+screen its capture draws on a fresh terminal of the pane's size, then the notice of its saved
+command (`Import.Resurrect.commandNotice`), each quiesced; a capture, as terminal input, is its
+first `I.captureLimit` bytes, the archive's final newline dropped and each other newline a carriage
+return and a line feed (`Import.Resurrect.captureInput`); and an adopted pane's record holds the
+fields that record it (`Import.Resurrect.paneLabels`), its source identity, title, commands, window
+title and whether its screen was saved, then the description its window's name gives it
+(`Session.Checkpoint.importDescription`), which `ls` shows as its caption. -/
 @[expose, reducible]
 def ResumeRestores {V S P : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
     (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
@@ -3192,9 +3199,22 @@ def ResumeRestores {V S P : Type} (K : Client.Policy V) (store : Session.Checkpo
                   (.damaged .finalScreen)).getD
             .missing)) ∧
     (∀ (restored : Option V), bootVt restored = restored.getD (init 80 24)) ∧
-    ∀ (vt : V) (fields metadata : List (String × String)) (evs : List Session.Event),
+    (∀ (vt : V) (fields metadata : List (String × String)) (evs : List Session.Event),
       cwd (Session.trace step (boot vt fields metadata) evs).1 =
-        (metadata.lookup "start_dir").getD ""
+        (metadata.lookup "start_dir").getD "") ∧
+    (∀ (pane : Import.Resurrect.Pane) (contents : Option String),
+      (I.checkpoint pane contents).vt =
+        quiesce
+          (feed
+            (quiesce
+              (feed (init pane.details.cols pane.details.rows) (I.captureBytes (contents.getD ""))))
+            (Import.Resurrect.commandNotice pane.details).toUTF8.toList)) ∧
+    (∀ (contents : String),
+      I.captureBytes contents = Import.Resurrect.captureInput I.captureLimit contents) ∧
+    ∀ (pane : Import.Resurrect.Pane) (contents : Option String),
+      (I.checkpoint pane contents).fields =
+        Import.Resurrect.paneLabels pane contents ++
+          Session.Checkpoint.importDescription (Import.Resurrect.paneLabels pane contents)
 
 /-! ## What a crash costs -/
 
@@ -3511,8 +3531,9 @@ bounds (`Session.Bounds`); the daemon's off-loop writes coalesce (`Session.Offlo
 and a write it asks for starts at once while none runs, and otherwise waits in place of any that
 waited (`Session.Offloop.askOf`), so that a checkpoint and an end record reach the disk; a capture
 holds the name's locks only to read (`Capture.LocksToRead`); the daemon's poll waits until its
-earliest deadline (`Session.Poll.timeoutOf`); and a pane's capture is at most
-`2 * I.captureLimit` bytes, a newline becoming two. -/
+earliest deadline (`Session.Poll.timeoutOf`); a pane's capture is at most
+`2 * I.captureLimit` bytes, a newline becoming two; and the most of a pane's capture an import
+keeps is `Import.Resurrect.captureLimit`, 8 MiB. -/
 @[expose, reducible]
 def Bounded {V S H P : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
@@ -3524,7 +3545,8 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
     (∀ (R W : Type) (o : Session.Offloop R W) (w : W), Q.ask o w = Session.Offloop.askOf o w) ∧
     Capture.LocksToRead K.phases K.capture ∧
     (∀ now deadlines, Q.pollTimeout now deadlines = Session.Poll.timeoutOf now deadlines) ∧
-    ∀ contents, (I.captureBytes contents).length ≤ 2 * I.captureLimit
+    (∀ contents, (I.captureBytes contents).length ≤ 2 * I.captureLimit) ∧
+    I.captureLimit = Import.Resurrect.captureLimit
 
 /-! ## What linger waits for -/
 

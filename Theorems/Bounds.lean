@@ -86,7 +86,7 @@ theorem bounded : App.Bounded.of Session.impl Session.process App.client Import.
   ⟨Session.bounds_holds Handoff.load fun _ _ _ loaded => (Handoff.load_valid loaded).1,
     Offloop.coalesces_holds, fun _ _ => Offloop.ask_askOf, by
     rw [App.client_phases, App.client_capture]; exact App.Capture.locks_to_read_holds,
-    Session.pollTimeout_timeoutOf, Import.Resurrect.captureBytes_bounded⟩
+    Session.pollTimeout_timeoutOf, Import.Resurrect.captureBytes_bounded, rfl⟩
 
 private theorem bounded_rejects_crowded_parts :
     ¬App.Bounded State.boot Handoff.load Session.step
@@ -289,11 +289,23 @@ private theorem bounded_rejects_unbounded_parts :
         State.nextTick Session.process App.client (Import.Importer.uncapped Import.impl) := by
   intro h
   -- a capture one byte longer than twice the cap, whatever the pane holds
-  exact absurd (h.2.2.2.2.2 "") (by simp [Import.Importer.uncapped])
+  exact absurd (h.2.2.2.2.2.1 "") (by simp [Import.Importer.uncapped])
 
 theorem bounded_rejects_unbounded :
     ¬App.Bounded.of Session.impl Session.process App.client (Import.Importer.uncapped Import.impl) :=
   bounded_rejects_unbounded_parts
+
+private theorem bounded_rejects_keeps_nothing_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+        State.nextTick Session.process App.client (Import.Importer.keepsNothing Import.impl) := by
+  intro h
+  -- an import that keeps no byte of any pane's capture
+  exact absurd h.2.2.2.2.2.2 (by decide)
+
+theorem bounded_rejects_keeps_nothing :
+    ¬App.Bounded.of Session.impl Session.process App.client
+        (Import.Importer.keepsNothing Import.impl) :=
+  bounded_rejects_keeps_nothing_parts
 
 theorem patient :
     App.Patient Session.process Session.names App.client Import.impl Display.listing := by
