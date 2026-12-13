@@ -28,6 +28,7 @@ import all Linger.App.Proofs.Subscriptions.Watches
 import all Linger.App.Proofs.Subscriptions.Tables
 import all Linger.App.Proofs.Subscriptions.Controls
 import all Linger.App.Proofs.Subscriptions.Peer
+import all Linger.App.Proofs.Subscriptions.Frame
 import all Linger.App.Proofs.Capture
 import all Linger.App.Proofs.Commands
 import all Linger.App.Proofs.Entry
@@ -1598,14 +1599,14 @@ theorem subscriptions_exact_rejects_keep_all :
         (App.Serve.Screener.keepAll App.Serve.screen) App.Serve.remote App.Serve.peer := by
   intro h
   -- a log that keeps every entry keeps one past a cap of none
-  have := (h.2.2.2.2.2.2 (α := Unit) 0 [()]).1
+  have := (h.2.2.2.2.2.2.2 (α := Unit) 0 [()]).1
   simp [App.Serve.Screener.keepAll, App.Serve.Log.keepAll] at this
 
 theorem subscriptions_exact_rejects_undecoded :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen (App.Serve.RemoteClient.undecoded App.Serve.remote) App.Serve.peer := by
   intro h
-  exact App.Serve.Remote.relays_rejects_undecoded h.2.2.2.2.1
+  exact App.Serve.Remote.relays_rejects_undecoded h.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_unmarked :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
@@ -1822,21 +1823,21 @@ theorem subscriptions_exact_rejects_frames_first :
         (App.Serve.Table.Peer.Machine.framesFirst App.Serve.peer) := by
   intro h
   -- its first line is a frame, not the hello
-  exact App.Serve.Table.Peer.rejects_framesFirst h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_framesFirst h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_typist :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote (App.Serve.Table.Peer.Machine.typist App.Serve.peer) := by
   intro h
   -- a read-only peer hands `serve` the keys of a `ui/input` it refuses
-  exact App.Serve.Table.Peer.rejects_typist h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_typist h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_eager :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote (App.Serve.Table.Peer.Machine.eager App.Serve.peer) := by
   intro h
   -- a writable peer answers `ui/input` before `serve` took its keys
-  exact App.Serve.Table.Peer.rejects_eager h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_eager h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_late_parser :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
@@ -1844,7 +1845,7 @@ theorem subscriptions_exact_rejects_late_parser :
         (App.Serve.Table.Peer.Machine.lateParser App.Serve.peer) := by
   intro h
   -- a peer whose table ended answers a line of the pane's
-  exact App.Serve.Table.Peer.rejects_lateParser h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_lateParser h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_bottomless :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
@@ -1999,31 +2000,31 @@ theorem subscriptions_exact_rejects_unsplit :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen (App.Serve.RemoteClient.unsplit App.Serve.remote) App.Serve.peer := by
   intro h
-  exact App.Serve.Remote.relays_rejects_unsplit h.2.2.2.2.1
+  exact App.Serve.Remote.relays_rejects_unsplit h.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_endless :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen (App.Serve.RemoteClient.endless App.Serve.remote) App.Serve.peer := by
   intro h
-  exact App.Serve.Remote.relays_rejects_endless h.2.2.2.2.1
+  exact App.Serve.Remote.relays_rejects_endless h.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_unnamed :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen (App.Serve.RemoteClient.unnamed App.Serve.remote) App.Serve.peer := by
   intro h
-  exact App.Serve.Remote.relays_rejects_unnamed h.2.2.2.2.1
+  exact App.Serve.Remote.relays_rejects_unnamed h.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_text_keys :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen (App.Serve.RemoteClient.textKeys App.Serve.remote) App.Serve.peer := by
   intro h
-  exact App.Serve.Remote.relays_rejects_textKeys h.2.2.2.2.1
+  exact App.Serve.Remote.relays_rejects_textKeys h.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_uncounted_log :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         (App.Serve.Screener.uncountedLog App.Serve.screen) App.Serve.remote App.Serve.peer := by
   intro h
-  exact App.Serve.Log.rejects_uncounted (h.2.2.2.2.2.2 (α := Unit) 0 [()]).2.1
+  exact App.Serve.Log.rejects_uncounted (h.2.2.2.2.2.2.2 (α := Unit) 0 [()]).2.1
 
 theorem subscriptions_exact_rejects_history_shown :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops
@@ -2217,6 +2218,92 @@ theorem subscriptions_exact_rejects_forgets_on_answer :
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
   intro h
   exact App.Serve.SubscriptionsExact.rejects_forgetsOnAnswer h
+
+theorem subscriptions_exact_rejects_subscribed_at_start :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.subscribedAtStart App.Serve.impl) App.Serve.json App.cli App.Serve.screen
+        App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_subscribedAtStart h
+
+theorem subscriptions_exact_rejects_watched_at_start :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.watchedAtStart App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_watchedAtStart h
+
+theorem subscriptions_exact_rejects_told_at_start :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.toldAtStart App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_toldAtStart h
+
+theorem subscriptions_exact_rejects_latest_at_start :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.latestAtStart App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_latestAtStart h
+
+theorem subscriptions_exact_rejects_keeps_told :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.keepsTold App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_keepsTold h
+
+theorem subscriptions_exact_rejects_writes_untold :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.writesUntold App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_writesUntold h
+
+theorem subscriptions_exact_rejects_samples_loud :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.samplesLoud App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_samplesLoud h
+
+theorem subscriptions_exact_rejects_drops_watch_on_answer :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.dropsWatchOnAnswer App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_dropsWatchOnAnswer h
+
+theorem subscriptions_exact_rejects_answers_free :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.answersFree App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_answersFree h
+
+theorem subscriptions_exact_rejects_performs_free :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.performsFree App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_performsFree h
+
+theorem subscriptions_exact_rejects_screens_free :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.screensFree App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_screensFree h
+
+theorem subscriptions_exact_rejects_responds_free :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.respondsFree App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_respondsFree h
+
+theorem subscriptions_exact_rejects_replies_free :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.repliesFree App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_repliesFree h
+
+theorem subscriptions_exact_rejects_relays_free :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.relaysFree App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  intro h
+  exact App.Serve.SubscriptionsExact.rejects_relaysFree h
 
 theorem subscriptions_exact_rejects_sampled_told :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.sampledTold App.Serve.impl)
@@ -2510,152 +2597,152 @@ theorem subscriptions_exact_rejects_writable_table :
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.startsWritable .table App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_writableTable h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_writableTable h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_writable_state :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.startsWritable .state App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_writableState h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_writableState h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_counts_frames :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.countsFrames App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_countsFrames h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_countsFrames h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_ended_always :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.endedAlways App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_endedAlways h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_endedAlways h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_ended_read_only :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.endedReadOnly App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_endedReadOnly h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_endedReadOnly h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_crossed :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.crossed App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_crossed h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_crossed h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_square :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote (App.Serve.Table.Peer.Machine.square App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_square h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_square h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_blind_to_many :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.blindToMany App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_blindToMany h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_blindToMany h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_restarts :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.restarts App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_restarts h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_restarts h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_unclosing :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.unclosing App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_unclosing h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_unclosing h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_kept_peer_answer :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.keepsOn .answer App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_keptAnswer h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_keptAnswer h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_kept_peer_refusal :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.keepsOn .refusal App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_keptRefusal h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_keptRefusal h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_dataless :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.dataless App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_dataless h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_dataless h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_ignores_invalid :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.ignoresInvalid App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_ignoresInvalid h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_ignoresInvalid h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_null_id :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote (App.Serve.Table.Peer.Machine.nullId App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_nullId h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_nullId h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_null_refusal :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.nullRefusal App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_nullRefusal h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_nullRefusal h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_takes_refusals :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.takesRefusals App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_takesRefusals h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_takesRefusals h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_eager_resize :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.eagerOn .resize App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_eagerResize h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_eagerResize h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_sizes_twice :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.sizesTwice App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_sizesTwice h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_sizesTwice h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_passes_through :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.passesThrough App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_passesThrough h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_passesThrough h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_whole_params :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.wholeParams App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_wholeParams h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_wholeParams h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_kept_peer_update :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote
         (App.Serve.Table.Peer.Machine.keepsOn .update App.Serve.peer) := by
   intro h
-  exact App.Serve.Table.Peer.rejects_keptUpdate h.2.2.2.2.2.1
+  exact App.Serve.Table.Peer.rejects_keptUpdate h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_detach_kept :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops

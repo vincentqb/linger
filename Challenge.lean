@@ -1780,6 +1780,92 @@ theorem subscriptions_exact_rejects_forgets_on_answer :
   sorry
 
 @[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_subscribed_at_start :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.subscribedAtStart App.Serve.impl) App.Serve.json App.cli App.Serve.screen
+        App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_watched_at_start :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.watchedAtStart App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_told_at_start :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.toldAtStart App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_latest_at_start :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.latestAtStart App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_keeps_told :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.keepsTold App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_writes_untold :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.writesUntold App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_samples_loud :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.samplesLoud App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_drops_watch_on_answer :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.dropsWatchOnAnswer App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_answers_free :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.answersFree App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_performs_free :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.performsFree App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_screens_free :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.screensFree App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_responds_free :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.respondsFree App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_replies_free :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.repliesFree App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_relays_free :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.relaysFree App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
 theorem subscriptions_exact_rejects_sampled_told :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.sampledTold App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by

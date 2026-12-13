@@ -1681,6 +1681,150 @@ def firstListingOnly {σ : Type} (step : σ → Event → σ × List Effect) (s 
   | .sampled _ => (s, [])
   | ev => step s ev
 
+/-- The line of `sessions/subscribe`, as the request `key`. -/
+@[expose]
+def subscribeRequest (key : Id) : Event :=
+  .received (.ok (request key "sessions/subscribe" (.table #[])))
+
+/-- The line of `session/screen` of the session `a`, as the request `key`. -/
+@[expose]
+def screenRequest (key : Id) : Event :=
+  .received (.ok (request key "session/screen" (.table #[("name", .string "a")])))
+
+/-- A wrong part: a connection, of states read as `phase`, that, at the event that makes it ready,
+also holds the state `extra` leaves after it, sending what the event sends and nothing of `extra`,
+and otherwise steps as `step` does. -/
+@[expose]
+def atReady {σ : Type} (phase : σ → Phase) (extra : Event) (step : σ → Event → σ × List Effect)
+    (s : σ) (ev : Event) : σ × List Effect :=
+  match phase s, phase (step s ev).1 with
+  | .ready _, _ => step s ev
+  | _, .ready _ => ((step (step s ev).1 extra).1, (step s ev).2)
+  | _, _ => step s ev
+
+/-- A wrong part: a connection, of states read as `subscription` and the records it told
+(`told`), that, when a line opens a subscription other than the open one, which told records, also
+holds the state the new one's listing's opening of those records leaves (`Event.opened`), sending
+nothing of it, and otherwise steps as `step` does. -/
+@[expose]
+def keepsTold {σ : Type} (subscription : σ → Option Id) (told : σ → Option (List Record))
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received read =>
+    match subscription s, told s, subscription (step s (.received read)).1 with
+    | some old, some was, some new =>
+      if new = old then step s (.received read)
+      else ((step (step s (.received read)).1 (.opened new was)).1, (step s (.received read)).2)
+    | _, _, _ => step s (.received read)
+  | ev => step s ev
+
+/-- A wrong part: a connection that, each time a request performed for a line's call answers, also
+holds the state the end of the watch 2 leaves (`Event.unwatched`), sending what the answer sends
+and nothing of the end, and otherwise steps as `step` does. -/
+@[expose]
+def dropsOnAnswer {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .answered (.call ticket) found shows =>
+    ((step (step s (.answered (.call ticket) found shows)).1 (.unwatched (.integer 2) .done {})).1,
+      (step s (.answered (.call ticket) found shows)).2)
+  | ev => step s ev
+
+/-- A part of wrong parts: what `step` does at `s` hearing `ev`, and also, in a ready connection of
+states read as `phase` that told its subscriber nothing (`told`), the effects `extra` gives of the
+state and the event, after those. -/
+@[expose]
+def untold {σ : Type} (phase : σ → Phase) (told : σ → Option (List Record))
+    (extra : σ → Event → List Effect) (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) :
+    σ × List Effect :=
+  match phase s, told s with
+  | .ready _, none => ((step s ev).1, (step s ev).2 ++ extra s ev)
+  | _, _ => step s ev
+
+/-- A wrong part: a connection that, at the writer's being free and at a listing, in a ready
+connection that told its subscriber nothing, also writes the effects `extra` gives of its state and
+the event (`untold`), and otherwise steps as `step` does. -/
+@[expose]
+def addsUntold {σ : Type} (phase : σ → Phase) (told : σ → Option (List Record))
+    (extra : σ → Event → List Effect) (step : σ → Event → σ × List Effect) (s : σ) :
+    Event → σ × List Effect
+  | .writable => untold phase told extra step s .writable
+  | .sampled rows => untold phase told extra step s (.sampled rows)
+  | ev => step s ev
+
+/-- A wrong part's effects, of states read as `subscription`: an empty `sessions/changed` of the
+subscription open, when the writer is free. -/
+@[expose]
+def writesUntold {σ : Type} (subscription : σ → Option Id) (s : σ) : Event → List Effect
+  | .writable =>
+    match subscription s with
+    | some id => [.notify "sessions/changed" (update id [] [])]
+    | none => []
+  | _ => []
+
+/-- A wrong part's effects, of states read as `subscription`: a listing's records as
+`sessions/changed` of the subscription open, at the listing. -/
+@[expose]
+def samplesLoud {σ : Type} (subscription : σ → Option Id) (s : σ) : Event → List Effect
+  | .sampled rows =>
+    match subscription s with
+    | some id => [.notify "sessions/changed" (update id rows [])]
+    | none => []
+  | _ => []
+
+/-- A wrong part's effects: an answer `null` to the request 0, when the writer is free. -/
+@[expose]
+def answersFree : Event → List Effect
+  | .writable => [.answer (.integer 0) .null]
+  | _ => []
+
+/-- A wrong part's effects, of states whose client is `client`: `kill` of the name `""`, performed
+under the ticket 0 as the client, when the writer is free. -/
+@[expose]
+def performsFree {σ : Type} (client : σ → String) (s : σ) : Event → List Effect
+  | .writable => [.perform (.call 0) "session/kill" (.kill "") [] (client s)]
+  | _ => []
+
+/-- A screen whole, as an update of a subscriber that holds none of it: each of its lines under its
+number, none gone, its cursor and its title. -/
+@[expose]
+def Screen.whole (screen : Screen) : Screen.Update :=
+  { lines := screen.lines.zipIdx.map fun (line, y) => (y, line), removed := [],
+    cursor := some screen.cursor, title := some screen.title }
+
+/-- A wrong part's effects, of states read as `watching`: the latest look of the screen watch 2,
+whole (`Screen.whole`), as `session/screen/changed`, when the writer is free. -/
+@[expose]
+def screensFree {σ D : Type} (watching : σ → Id → Option (Watch D)) (s : σ) : Event → List Effect
+  | .writable =>
+    match watching s (.integer 2) with
+    | some (.screen _ latest) =>
+      [.notify "session/screen/changed" (Screen.update (.integer 2) (Screen.whole latest))]
+    | _ => []
+  | _ => []
+
+/-- A wrong part's effects: the line `null`, when the writer is free. -/
+@[expose]
+def respondsFree : Event → List Effect
+  | .writable => [.respond .null]
+  | _ => []
+
+/-- A wrong part's effects, of states read as `watching`: the answer of every control the link of
+the watch 2 awaits, that its daemon did not confirm it or that its host gave no answer
+(`Link.settle`), when the writer is free. -/
+@[expose]
+def repliesFree {σ D : Type} (watching : σ → Id → Option (Watch D)) (s : σ) : Event → List Effect
+  | .writable => (((watching s (.integer 2)).bind Watch.link?).map Link.settle).getD []
+  | _ => []
+
+/-- A wrong part's effects, of states read as `watching`: a size of 80 columns by 24 rows relayed
+to the watch 2 for no control, when it is an attach or a table open and writable, when the writer
+is free. -/
+@[expose]
+def relaysFree {σ D : Type} (watching : σ → Id → Option (Watch D)) (s : σ) : Event → List Effect
+  | .writable =>
+    if (watching s (.integer 2)).bind Watch.converses = some false then
+      [.relay (.integer 2) none [.resize 80 24]]
+    else []
+  | _ => []
+
 /-! ## Wrong connections
 
 Each kill of a headline over `serve`'s connection changes its transition to a wrong part above. -/
@@ -2077,6 +2221,118 @@ def Machine.sampledTold (M : Machine W) : Machine W := { M with step := Serve.sa
 @[expose]
 def Machine.firstListingOnly (M : Machine W) : Machine W :=
   { M with step := Serve.firstListingOnly M.step }
+
+/-- A wrong connection: one that reads as subscribed under the id 0 until it is ready, and at the
+event that makes it ready subscribes under 0 of its own (`subscribeRequest`), sending nothing of it
+(`atReady`). -/
+@[expose]
+def Machine.subscribedAtStart (M : Machine W) : Machine W :=
+  { M with
+    subscription := fun s =>
+      match M.phase s with
+      | .ready _ => M.subscription s
+      | _ => some (.integer 0)
+    step := atReady M.phase (subscribeRequest (.integer 0)) M.step }
+
+/-- A wrong connection: one that reads as holding the watch 0 of a screen, asked for, until it is
+ready, and at the event that makes it ready asks for it of its own (`screenRequest`), sending
+nothing of it (`atReady`). -/
+@[expose]
+def Machine.watchedAtStart (M : Machine W) : Machine W :=
+  { M with
+    watching := fun s id =>
+      match M.phase s with
+      | .ready _ => M.watching s id
+      | _ => if id = .integer 0 then some (.asked false) else M.watching s id
+    step := atReady M.phase (screenRequest (.integer 0)) M.step }
+
+/-- A wrong connection: `M`'s states, each with a flag, up in the first state and down from the
+first event that changes the subscription, and while it is up it reads as having told its
+subscriber no records, `some []`, when `emptyTold`, and as holding no records as the latest,
+`some []`, when `emptyLatest`. -/
+@[expose]
+def Machine.flagged (M : Machine W) (emptyTold emptyLatest : Bool) : Machine W where
+  State := M.State × Bool
+  init := (M.init, true)
+  phase s := M.phase s.1
+  subscription s := M.subscription s.1
+  told s := if emptyTold && s.2 then some [] else M.told s.1
+  latest s := if emptyLatest && s.2 then some [] else M.latest s.1
+  watching s := M.watching s.1
+  client s := M.client s.1
+  step s ev :=
+    (((M.step s.1 ev).1, s.2 && decide (M.subscription (M.step s.1 ev).1 = M.subscription s.1)),
+      (M.step s.1 ev).2)
+
+/-- A wrong connection: one that reads as having told its subscriber no records from its first
+state until its subscription first changes (`Machine.flagged`). -/
+@[expose]
+def Machine.toldAtStart (M : Machine W) : Machine W := M.flagged true false
+
+/-- A wrong connection: one that reads as holding no records as the latest from its first state
+until its subscription first changes (`Machine.flagged`). -/
+@[expose]
+def Machine.latestAtStart (M : Machine W) : Machine W := M.flagged false true
+
+/-- A wrong connection: one that, opening a subscription other than the one open, takes the records
+the one open told as the new one's listing's (`keepsTold`). -/
+@[expose]
+def Machine.keepsTold (M : Machine W) : Machine W :=
+  { M with step := Serve.keepsTold M.subscription M.told M.step }
+
+/-- A wrong connection: one that ends the watch 2 each time a request performed for a line's call
+answers, sending nothing of it (`dropsOnAnswer`). -/
+@[expose]
+def Machine.dropsWatchOnAnswer (M : Machine W) : Machine W :=
+  { M with step := dropsOnAnswer M.step }
+
+/-- The connection `M`, writing also the effects `extra` gives at the writer's being free and at a
+listing, in a ready connection that told its subscriber nothing (`addsUntold`). -/
+@[expose]
+def Machine.withUntold (M : Machine W) (extra : M.State → Event → List Effect) : Machine W :=
+  { M with step := addsUntold M.phase M.told extra M.step }
+
+/-- A wrong connection: one that sends an empty `sessions/changed` when the writer is free before
+it told its subscriber anything (`writesUntold`). -/
+@[expose]
+def Machine.writesUntold (M : Machine W) : Machine W :=
+  M.withUntold (Serve.writesUntold M.subscription)
+
+/-- A wrong connection: one that sends a listing's records as `sessions/changed` before it told its
+subscriber anything (`samplesLoud`). -/
+@[expose]
+def Machine.samplesLoud (M : Machine W) : Machine W :=
+  M.withUntold (Serve.samplesLoud M.subscription)
+
+/-- A wrong connection: one that answers the request 0 `null` when the writer is free before it
+told its subscriber anything (`answersFree`). -/
+@[expose]
+def Machine.answersFree (M : Machine W) : Machine W := M.withUntold fun _ => Serve.answersFree
+
+/-- A wrong connection: one that performs `kill` of the name `""` under the ticket 0 when the writer
+is free before it told its subscriber anything (`performsFree`). -/
+@[expose]
+def Machine.performsFree (M : Machine W) : Machine W := M.withUntold (Serve.performsFree M.client)
+
+/-- A wrong connection: one that sends the screen watch 2's latest look whole when the writer is
+free before it told its subscriber anything (`screensFree`). -/
+@[expose]
+def Machine.screensFree (M : Machine W) : Machine W := M.withUntold (Serve.screensFree M.watching)
+
+/-- A wrong connection: one that writes the line `null` when the writer is free before it told its
+subscriber anything (`respondsFree`). -/
+@[expose]
+def Machine.respondsFree (M : Machine W) : Machine W := M.withUntold fun _ => Serve.respondsFree
+
+/-- A wrong connection: one that answers every control the watch 2's link awaits when the writer is
+free before it told its subscriber anything (`repliesFree`). -/
+@[expose]
+def Machine.repliesFree (M : Machine W) : Machine W := M.withUntold (Serve.repliesFree M.watching)
+
+/-- A wrong connection: one that relays a size of 80 by 24 to the watch 2 when the writer is free
+before it told its subscriber anything (`relaysFree`). -/
+@[expose]
+def Machine.relaysFree (M : Machine W) : Machine W := M.withUntold (Serve.relaysFree M.watching)
 
 end
 

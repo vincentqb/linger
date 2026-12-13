@@ -3051,6 +3051,114 @@ def TableKept {σ : Type} (reader : FromValue Method) (phase : σ → Phase)
         ((∃ rows, ev = .opened id rows) ∨
           (told s).isSome ∧ (latest s).isSome ∧ (ev = .writable ∨ ∃ rows, ev = .sampled rows))
 
+/-- **The subscription a call ends**: `sessions/unsubscribe`'s, and `session/detach`'s when it
+names the attach by its subscription and no session by name; none for any other call. -/
+@[expose]
+def Method.ends? : Method → Option Id
+  | .«sessions/unsubscribe» key => some key
+  | .«session/detach» none key => key
+  | _ => none
+
+/-- **The attach or the table a call is a control of**: `session/input`'s, and `session/resize`'s
+when it names the attach by its subscription and no session by name; none for any other call. -/
+@[expose]
+def Method.control? : Method → Option Id
+  | .«session/input» _ key => some key
+  | .«session/resize» _ none _ key => key
+  | _ => none
+
+/-- **The controls a link awaits**, by the ids of their requests, oldest first: those its daemon
+has yet to confirm, or those its host has yet to answer whole. -/
+@[expose]
+def Link.awaits : Link → List Id
+  | .near pending => (pending.fenced ++ pending.waiting).map (·.asker)
+  | .far bridge => bridge.awaiting.map (·.asker)
+
+/-- **The watches an event names**, of a connection whose calls `reader` reads: a line names the
+watch a request of its own asks for under its id, `session/screen`, `session/history`,
+`session/attach` or `session/table`, and the one each of its calls ends (`Method.ends?`) or is a
+control of (`Method.control?`); a watch's look, flush, end, read, parting and host's answer name
+that watch; a request's answer, a listing's opening, a later listing and the writer's being free
+name none. -/
+@[expose]
+def Event.Names (reader : FromValue Method) (id : Id) : Event → Prop
+  | .received heard =>
+    (∃ v params,
+        heard = .ok v ∧
+          (ExactJSON.RPC.request? v = some (some id, "session/screen", params) ∨
+            ExactJSON.RPC.request? v = some (some id, "session/history", params) ∨
+            ExactJSON.RPC.request? v = some (some id, "session/attach", params) ∨
+            ExactJSON.RPC.request? v = some (some id, "session/table", params))) ∨
+      ∃ m ∈ Calls reader heard, m.ends? = some id ∨ m.control? = some id
+  | .watched key _ _ | .tabled key _ | .flush key | .unwatched key _ _ | .read key _ |
+    .parted key _ | .replied key _ => key = id
+  | .answered .. | .opened .. | .sampled _ | .writable => False
+
+/-- **The effects an event owns**, of a connection whose calls `reader` reads, which told its
+subscriber `told`, holds `latest` as the latest records and holds `watching`, hearing `ev`: a
+response, of a line or of a performed request's answer; an answer to a subscription's request, of
+that request's answer, or, of a watch it holds, of a line that ends the watch (`Method.ends?`), the
+watch's look, its end, a read or a parting; `sessions/changed` only when the writer is free, once
+it told records and holds the latest, and any other notification only of the watch its params name,
+at its flush, its end or a read; a request performed for a line's call only at a line, and a
+subscription's only at a request of its own with its id; messages relayed or forwarded to an
+attach or a table only at a line that is a control of it (`Method.control?`) or at a read of its
+connection; and the answer of a control only of one a watch's link awaits (`Link.awaits`), at a
+line that ends the watch, a read, a parting, the watch's end or its host's answer. -/
+@[expose]
+def Event.Owns {D : Type} (reader : FromValue Method) (told latest : Option (List Record))
+    (watching : Id → Option (Watch D)) (ev : Event) : Effect → Prop
+  | .respond _ =>
+    (∃ read, ev = .received read) ∨ ∃ ticket found shows, ev = .answered (.call ticket) found shows
+  | .answer id _ =>
+    (∃ found shows, ev = .answered (.stream id) found shows) ∨
+      (watching id).isSome ∧
+        ((∃ read, ev = .received read ∧ ∃ m ∈ Calls reader read, m.ends? = some id) ∨
+          (∃ screen left, ev = .watched id screen left) ∨
+          (∃ grid, ev = .tabled id grid) ∨
+          (∃ found said, ev = .unwatched id found said) ∨
+          (∃ bytes, ev = .read id bytes) ∨ ∃ last, ev = .parted id last)
+  | .notify method params =>
+    (method = "sessions/changed" → ev = .writable ∧ told.isSome ∧ latest.isSome) ∧
+      (method ≠ "sessions/changed" →
+        ∃ id,
+          member? "subscription" params = some id.value ∧
+            (ev = .flush id ∨
+              (∃ found said, ev = .unwatched id found said) ∨ ∃ bytes, ev = .read id bytes))
+  | .perform (.call _) .. => ∃ read, ev = .received read
+  | .perform (.stream id) .. =>
+    ∃ v method params,
+      ev = .received (.ok v) ∧ ExactJSON.RPC.request? v = some (some id, method, params)
+  | .relay id .. | .forward id .. =>
+    (∃ read, ev = .received read ∧ ∃ m ∈ Calls reader read, m.control? = some id) ∨
+      ∃ bytes, ev = .read id bytes
+  | .reply n _ =>
+    ∃ id w link,
+      watching id = some w ∧
+        w.link? = some link ∧
+        n ∈ link.awaits ∧
+        ((∃ read, ev = .received read ∧ ∃ m ∈ Calls reader read, m.ends? = some id) ∨
+          (∃ bytes, ev = .read id bytes) ∨
+          (∃ last, ev = .parted id last) ∨
+          (∃ found said, ev = .unwatched id found said) ∨ ∃ answer, ev = .replied id answer)
+
+/-- **The watches' frame**, of the connection whose calls `reader` reads, whose states read as
+`watching` and whose transition is `step`, at `s` hearing `ev`: every watch is as it was, but those
+`ev` names (`Event.Names`). -/
+@[expose]
+def WatchesKept {σ D : Type} (reader : FromValue Method) (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) : Prop :=
+  ∀ id, watching (step s ev).1 id = watching s id ∨ ev.Names reader id
+
+/-- **The effects' frame**, of the connection whose calls `reader` reads, whose states read as the
+records it told its subscriber, `told`, the latest records, `latest`, and `watching`, and whose
+transition is `step`, at `s` hearing `ev`: each effect it writes is one `ev` owns (`Event.Owns`) at
+`s`. -/
+@[expose]
+def EffectsNamed {σ D : Type} (reader : FromValue Method) (told latest : σ → Option (List Record))
+    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ)
+    (ev : Event) : Prop := ∀ e ∈ (step s ev).2, ev.Owns reader (told s) (latest s) (watching s) e
+
 /-- **Subscriptions are exact**, of what `serve` shows of a terminal, `Sc` (`Screener`), whose
 `render` gives the screens of the terminals `live` admits, as `capture` prints them
 (`screenText`), whose rows `rowCount` counts and `getRow` gives, whose cursor `cursorPos` places
@@ -3084,8 +3192,18 @@ records as the latest: a subscriber that stops reading costs no queue. At every 
 an event keeps the subscription, the records it told and the latest, but for a `sessions/subscribe`
 that opens the subscription and a `sessions/unsubscribe` of the open one that closes it, each
 leaving nothing told and nothing latest, the opening of the open subscription's listing, and, once
-it told records and holds the latest, the writer's being free and a later listing (`TableKept`). A
-remote attach is relayed exactly (`Remote.Relays`); a table's projection is serve-table 1's peer
+it told records and holds the latest, the writer's being free and a later listing (`TableKept`). Its
+first state holds no subscription, has told nothing, holds no latest records and holds no watch;
+and at every state it holds, an event keeps every watch but those it names (`WatchesKept`), and
+each effect it writes is one the event owns (`EffectsNamed`): a response, of a line or a performed
+request's answer; an answer to a subscription's request, of that request's answer, or of a watch
+it holds, at a line that ends the watch or at the watch's own event; `sessions/changed` only when
+the writer is free once it told records and holds the latest, and any other notification of the
+watch it names, at the watch's flush, end or read; a performance only at a line, and a
+subscription's only at its own request; a relay or a forward only at a line that is a control of
+the attach or the table, or at a read of its connection; and a control's answer only of one a
+watch's link awaits. A remote attach is relayed exactly (`Remote.Relays`); a table's projection is
+serve-table 1's peer
 (`Table.Peer.Projects`); and a log keeps its last entries, at most its cap, and counts the ones
 before them that it dropped. -/
 @[expose]
@@ -3158,6 +3276,15 @@ def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
                         M.latest (M.step s (.sampled rows)).1 = some rows) ∧
     Reached M.init M.step
       (fun s => ∀ ev, TableKept J.reader M.phase M.subscription M.told M.latest M.step s ev) ∧
+    (M.subscription M.init = none ∧
+      M.told M.init = none ∧
+      M.latest M.init = none ∧
+      (∀ id, M.watching M.init id = none) ∧
+      Reached M.init M.step
+        (fun s =>
+          ∀ ev,
+            WatchesKept J.reader M.watching M.step s ev ∧
+              EffectsNamed J.reader M.told M.latest M.watching M.step s ev)) ∧
     (∀ id stream typed, Remote.Relays R.relay R.keys id stream typed) ∧
     Table.Peer.Projects P.start P.readOnly P.version P.ended P.reader P.step ∧
     ∀ {α : Type} (cap : Nat) (entries : List α),
