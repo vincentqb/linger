@@ -7,8 +7,9 @@ public section
 The values a terminal shows (colours, pens, cells, rows, modes and the screen settings a
 repaint keeps), the bytes it is fed and the brackets of a synchronized update, the sequences
 linger itself writes to the terminal it runs on, its titles and its handback, the rows a history
-keeps and the output that may ask to erase it, the marks a shell sends around its prompt and its
-commands, and predicates over the emulator's operations, which they take as parameters;
+keeps and the output that may ask to erase it, output that acts on nothing yet, the marks a shell
+sends around its prompt and its commands, and predicates over the emulator's operations, which
+they take as parameters;
 the wrong parts the kills put in place of the toolkit's are in `Terminal.CoreSpec.Wrong`.
 Bodies are exposed: each definition here is its own specification.
 
@@ -148,6 +149,26 @@ def EraseScan.finds (scan : EraseScan) : List UInt8 → Bool
 (0x40) or DEL among which a `3`, then `J`, the shape of the erase request `CSI 3 J`. -/
 @[expose]
 def mayErase (bytes : List UInt8) : Bool := EraseScan.outside.finds bytes
+
+/-- Output that opens a sequence or a character and acts on nothing yet, as DEC's parser
+(vt100.net) and UTF-8 read it: ESC alone or with intermediate bytes, `0x20` to `0x2F`; `ESC [`
+with parameter, private-marker and intermediate bytes, `0x20` to `0x3F`; `ESC ]` with a payload
+holding no BEL and no ESC, or `ESC P`, `ESC X`, `ESC ^` or `ESC _` with data holding no ESC, either
+of the two possibly followed by the ESC that begins its ST; or the first bytes of a character's
+UTF-8 encoding, at least one and not all. -/
+@[expose]
+def Unfinished (pre : List UInt8) : Prop :=
+  (∃ inter, pre = 0x1B :: inter ∧ ∀ b ∈ inter, 0x20 ≤ b ∧ b ≤ 0x2F) ∨
+    (∃ body, pre = 0x1B :: 0x5B :: body ∧ ∀ b ∈ body, 0x20 ≤ b ∧ b ≤ 0x3F) ∨
+    (∃ payload st,
+      pre = 0x1B :: 0x5D :: (payload ++ st) ∧
+        (∀ b ∈ payload, b ≠ 0x07 ∧ b ≠ 0x1B) ∧ (st = [] ∨ st = [0x1B])) ∨
+    (∃ intro data st,
+      pre = 0x1B :: intro :: (data ++ st) ∧
+        (intro = 0x50 ∨ intro = 0x58 ∨ intro = 0x5E ∨ intro = 0x5F) ∧
+        (∀ b ∈ data, b ≠ 0x1B) ∧ (st = [] ∨ st = [0x1B])) ∨
+    ∃ (c : Char) (n : Nat),
+      0 < n ∧ n < (String.utf8EncodeChar c).length ∧ pre = (String.utf8EncodeChar c).take n
 
 /-- The receiver fields a repaint establishes and then must not disturb: the screen height,
 the scroll region, the character sets, the shift state and the screen selection. -/
@@ -1314,15 +1335,16 @@ namespace Terminal.Stream
 
 /-- A whole unit of terminal output, as ECMA-48 divides a stream and DEC's parser (vt100.net)
 reads it: a printable ASCII character, a C0 control other than ESC, a control sequence (`CSI`,
-with or without the private marker `?`), an operating system command (`OSC`) ended by BEL or by
-ST, a DCS, SOS, PM or APC string ended by ST, or an escape sequence with a final byte. -/
+with or without a private marker, `<`, `=`, `>` or `?`), an operating system command (`OSC`)
+ended by BEL or by ST, a DCS, SOS, PM or APC string ended by ST, or an escape sequence with a
+final byte. -/
 inductive Token where
   /-- A printable ASCII character. -/
   | text (c : Char)
   /-- A C0 control other than ESC. -/
   | control (b : UInt8)
-  /-- `CSI`, `?` when `priv`, parameters and a final byte. -/
-  | csi (priv : Bool) (params : List Nat) (final : UInt8)
+  /-- `CSI`, the private marker when there is one, parameters and a final byte. -/
+  | csi (marker : Option UInt8) (params : List Nat) (final : UInt8)
   /-- `OSC` and a payload, ended by ST when `st`, else by BEL. -/
   | osc (payload : List UInt8) (st : Bool)
   /-- `ESC` and `P`, `X`, `^` or `_`, the data, and ST. -/
@@ -1335,21 +1357,23 @@ inductive Token where
 def Token.bytes : Token → List UInt8
   | .text c => [UInt8.ofNat c.toNat]
   | .control b => [b]
-  | .csi priv ps f => [0x1B, 0x5B] ++ (if priv then [0x3F] else []) ++ Vt.Ref.params ps ++ [f]
+  | .csi m ps f => [0x1B, 0x5B] ++ m.toList ++ Vt.Ref.params ps ++ [f]
   | .osc p st => [0x1B, 0x5D] ++ p ++ (if st then [0x1B, 0x5C] else [0x07])
   | .str i d => [0x1B, i] ++ d ++ [0x1B, 0x5C]
   | .esc f => [0x1B, f]
 
 /-- A token as a program writes one: a character is printable ASCII, a control is no ESC, a
-control sequence has at most 16 parameters of at most 65535 and a final byte from `@` to `~`, a
-string's data holds no ESC and an OSC's payload neither BEL nor ESC, and fits the 256 bytes the
-mediator holds of a possible request, `ESC ]` and an ending ESC included; an escape sequence's final
-byte is from `0` to `~` and begins no control sequence or string. -/
+control sequence has a private marker, if any, from `<` to `?`, at most 16 parameters of at most
+65535 and a final byte from `@` to `~`, a string's data holds no ESC and an OSC's payload neither
+BEL nor ESC, and fits the 256 bytes the mediator holds of a possible request, `ESC ]` and an
+ending ESC included; an escape sequence's final byte is from `0` to `~` and begins no control
+sequence or string. -/
 @[expose]
 def Token.Ok : Token → Prop
   | .text c => 0x20 ≤ c.toNat ∧ c.toNat < 0x7F
   | .control b => b < 0x20 ∧ b ≠ 0x1B
-  | .csi _ ps f => ps.length ≤ 16 ∧ (∀ n ∈ ps, n ≤ 65535) ∧ 0x40 ≤ f ∧ f ≤ 0x7E
+  | .csi m ps f =>
+    (∀ b ∈ m, 0x3C ≤ b ∧ b ≤ 0x3F) ∧ ps.length ≤ 16 ∧ (∀ n ∈ ps, n ≤ 65535) ∧ 0x40 ≤ f ∧ f ≤ 0x7E
   | .osc p _ => (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B) ∧ p.length + 3 ≤ Mediation.oscCap
   | .str i d => (i = 0x50 ∨ i = 0x58 ∨ i = 0x5E ∨ i = 0x5F) ∧ ∀ b ∈ d, b ≠ 0x1B
   | .esc f => 0x30 ≤ f ∧ f ≤ 0x7E ∧ f ≠ 0x50 ∧ f ≠ 0x58 ∧ f ≠ 0x5B ∧ f ≠ 0x5D ∧ f ≠ 0x5E ∧ f ≠ 0x5F
@@ -1429,45 +1453,58 @@ def Seen.reportRow (s : Seen) : Nat :=
   if s.origin then if s.cursor.2 < s.top then 1 else s.cursor.2 - s.top + 1 else s.cursor.2 + 1
 
 /-- The control sequences the terminal owns, by their bytes, as `Token.csi` spells them: primary
-device attributes, DA1 (`CSI c` and `CSI 0 c`); a device status report, DSR (`CSI 5 n` and
-`CSI ? 5 n`); a cursor position report, CPR (`CSI 6 n` and `CSI ? 6 n`); the text area's size in
-characters (`CSI 18 t`); and three it answers with nothing: the kitty keyboard protocol's query
-(`CSI ? u`) and the title reports (`CSI 20 t` and `CSI 21 t`), which a client's terminal would
-answer with what it shows, read by the program as typed. Secondary device attributes and the
-version query, `CSI > c` and `CSI > q`, which the terminal owns too, are no `Token`: its
-parameters are numbers. -/
+device attributes, DA1 (`CSI c` and `CSI 0 c`); secondary device attributes, DA2 (`CSI > c` and
+`CSI > 0 c`); a device status report, DSR (`CSI 5 n` and `CSI ? 5 n`); a cursor position report,
+CPR (`CSI 6 n` and `CSI ? 6 n`); xterm's version query, XTVERSION (`CSI > q` and `CSI > 0 q`);
+the text area's size in characters (`CSI 18 t`); and three it answers with nothing: the kitty
+keyboard protocol's query (`CSI ? u`) and the title reports (`CSI 20 t` and `CSI 21 t`), which a
+client's terminal would answer with what it shows, read by the program as typed. -/
 @[expose]
 def csiRequests : List (List UInt8) :=
-  [[0x1B, 0x5B, 0x63], [0x1B, 0x5B, 0x30, 0x63], [0x1B, 0x5B, 0x35, 0x6E],
-    [0x1B, 0x5B, 0x3F, 0x35, 0x6E], [0x1B, 0x5B, 0x36, 0x6E], [0x1B, 0x5B, 0x3F, 0x36, 0x6E],
-    [0x1B, 0x5B, 0x31, 0x38, 0x74], [0x1B, 0x5B, 0x3F, 0x75], [0x1B, 0x5B, 0x32, 0x30, 0x74],
-    [0x1B, 0x5B, 0x32, 0x31, 0x74]]
+  [[0x1B, 0x5B, 0x63], [0x1B, 0x5B, 0x30, 0x63], [0x1B, 0x5B, 0x3E, 0x63],
+    [0x1B, 0x5B, 0x3E, 0x30, 0x63], [0x1B, 0x5B, 0x35, 0x6E], [0x1B, 0x5B, 0x3F, 0x35, 0x6E],
+    [0x1B, 0x5B, 0x36, 0x6E], [0x1B, 0x5B, 0x3F, 0x36, 0x6E], [0x1B, 0x5B, 0x3E, 0x71],
+    [0x1B, 0x5B, 0x3E, 0x30, 0x71], [0x1B, 0x5B, 0x31, 0x38, 0x74], [0x1B, 0x5B, 0x3F, 0x75],
+    [0x1B, 0x5B, 0x32, 0x30, 0x74], [0x1B, 0x5B, 0x32, 0x31, 0x74]]
 
-/-- The reply to a control sequence, by its bytes, from what the terminal shows once it has been
-fed: to DA1 a VT100 with advanced video, `CSI ? 1 ; 2 c`; to DSR that the terminal is ready,
-`CSI 0 n`, or `CSI ? 0 n` to the private one; to CPR the cursor's row, as `Seen.reportRow` gives
-it, and column, from 1, `CSI row ; column R`, with `?` after `CSI` to the private one; to
-`CSI 18 t` the text area's height and width, `CSI 8 ; rows ; columns t`; and nothing to any
-other. -/
+/-- The reply to a control sequence, by its bytes, from the terminal's version and what it shows
+once the sequence has been fed: to DA1 a VT100 with advanced video, `CSI ? 1 ; 2 c`; to DA2 a
+terminal of type 0, firmware version 0 and no hardware options, `CSI > 0 ; 0 ; 0 c`; to DSR that
+the terminal is ready, `CSI 0 n`, or `CSI ? 0 n` to the private one; to CPR the cursor's row, as
+`Seen.reportRow` gives it, and column, from 1, `CSI row ; column R`, with `?` after `CSI` to the
+private one; to XTVERSION the terminal's name and version, `DCS > | linger <version> ST`, in
+UTF-8; to `CSI 18 t` the text area's height and width, `CSI 8 ; rows ; columns t`; and nothing to
+any other. -/
 @[expose]
-def csiReply (s : Seen) (seq : List UInt8) : List UInt8 :=
+def csiReply (version : String) (s : Seen) (seq : List UInt8) : List UInt8 :=
   if seq = [0x1B, 0x5B, 0x63] ∨ seq = [0x1B, 0x5B, 0x30, 0x63] then
     [0x1B, 0x5B, 0x3F, 0x31, 0x3B, 0x32, 0x63]
   else
-    if seq = [0x1B, 0x5B, 0x35, 0x6E] then [0x1B, 0x5B, 0x30, 0x6E]
+    if seq = [0x1B, 0x5B, 0x3E, 0x63] ∨ seq = [0x1B, 0x5B, 0x3E, 0x30, 0x63] then
+      [0x1B, 0x5B, 0x3E, 0x30, 0x3B, 0x30, 0x3B, 0x30, 0x63]
     else
-      if seq = [0x1B, 0x5B, 0x3F, 0x35, 0x6E] then [0x1B, 0x5B, 0x3F, 0x30, 0x6E]
+      if seq = [0x1B, 0x5B, 0x35, 0x6E] then [0x1B, 0x5B, 0x30, 0x6E]
       else
-        if seq = [0x1B, 0x5B, 0x36, 0x6E] then
-          [0x1B, 0x5B] ++ Vt.Ref.dec s.reportRow ++ [0x3B] ++ Vt.Ref.dec (s.cursor.1 + 1) ++ [0x52]
+        if seq = [0x1B, 0x5B, 0x3F, 0x35, 0x6E] then [0x1B, 0x5B, 0x3F, 0x30, 0x6E]
         else
-          if seq = [0x1B, 0x5B, 0x3F, 0x36, 0x6E] then
-            [0x1B, 0x5B, 0x3F] ++ Vt.Ref.dec s.reportRow ++ [0x3B] ++ Vt.Ref.dec (s.cursor.1 + 1) ++
+          if seq = [0x1B, 0x5B, 0x36, 0x6E] then
+            [0x1B, 0x5B] ++ Vt.Ref.dec s.reportRow ++ [0x3B] ++ Vt.Ref.dec (s.cursor.1 + 1) ++
               [0x52]
           else
-            if seq = [0x1B, 0x5B, 0x31, 0x38, 0x74] then
-              [0x1B, 0x5B, 0x38, 0x3B] ++ Vt.Ref.dec s.rows ++ [0x3B] ++ Vt.Ref.dec s.cols ++ [0x74]
-            else []
+            if seq = [0x1B, 0x5B, 0x3F, 0x36, 0x6E] then
+              [0x1B, 0x5B, 0x3F] ++ Vt.Ref.dec s.reportRow ++ [0x3B] ++
+                Vt.Ref.dec (s.cursor.1 + 1) ++
+                [0x52]
+            else
+              if seq = [0x1B, 0x5B, 0x3E, 0x71] ∨ seq = [0x1B, 0x5B, 0x3E, 0x30, 0x71] then
+                [0x1B, 0x50, 0x3E, 0x7C] ++
+                  ("linger " ++ version).toList.flatMap String.utf8EncodeChar ++
+                  [0x1B, 0x5C]
+              else
+                if seq = [0x1B, 0x5B, 0x31, 0x38, 0x74] then
+                  [0x1B, 0x5B, 0x38, 0x3B] ++ Vt.Ref.dec s.rows ++ [0x3B] ++ Vt.Ref.dec s.cols ++
+                    [0x74]
+                else []
 
 /-- Whether bytes are a selection, any bytes but `;`, then `; ?`. -/
 @[expose]
@@ -1543,18 +1580,19 @@ request, `DCS + q` or `DCS $ q` and a payload, that fits what the terminal holds
 request reaches the clients unanswered. -/
 @[expose]
 def Token.owned : Token → Bool
-  | .csi priv ps f => csiRequests.contains (Token.csi priv ps f).bytes
+  | .csi m ps f => csiRequests.contains (Token.csi m ps f).bytes
   | .osc p _ => oscQuery p
   | .str 0x50 (k :: 0x71 :: payload) =>
     (k == 0x2B || k == 0x24) && decide (payload.length + 5 ≤ Mediation.dcsCap)
   | _ => false
 
-/-- The reply the terminal writes to the program for a token, from what the terminal shows once
-the token has been fed: a control sequence's (`csiReply`), an OSC query's (`oscReply`) and a DCS
-request's the terminal owns (`dcsReply`), and nothing for any other token. -/
+/-- The reply the terminal writes to the program for a token, from the terminal's version and
+what it shows once the token has been fed: a control sequence's (`csiReply`), an OSC query's
+(`oscReply`) and a DCS request's the terminal owns (`dcsReply`), and nothing for any other
+token. -/
 @[expose]
-def Token.reply (s : Seen) : Token → List UInt8
-  | .csi priv ps f => csiReply s (Token.csi priv ps f).bytes
+def Token.reply (version : String) (s : Seen) : Token → List UInt8
+  | .csi m ps f => csiReply version s (Token.csi m ps f).bytes
   | .osc p _ => oscReply p
   | .str 0x50 (k :: 0x71 :: payload) =>
     if (k == 0x2B || k == 0x24) && decide (payload.length + 5 ≤ Mediation.dcsCap) then
@@ -1562,16 +1600,16 @@ def Token.reply (s : Seen) : Token → List UInt8
     else []
   | _ => []
 
-/-- The replies the terminal writes for a stream fed from `v`, in order: each token's, from what
-the terminal shows once that token has been fed (`Token.reply`). -/
+/-- The replies the terminal of version `version` writes for a stream fed from `v`, in order: each
+token's, from what the terminal shows once that token has been fed (`Token.reply`). -/
 @[expose]
 def replies {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat)
-    (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes) (stick : V → Vt.Sticky) :
-    V → List Token → List UInt8
+    (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes) (stick : V → Vt.Sticky)
+    (version : String) : V → List Token → List UInt8
   | _, [] => []
   | v, t :: ts =>
-    t.reply (seenOf colCount rowCount cursorPos getModes stick (feed v t.bytes)) ++
-      replies feed colCount rowCount cursorPos getModes stick (feed v t.bytes) ts
+    t.reply version (seenOf colCount rowCount cursorPos getModes stick (feed v t.bytes)) ++
+      replies feed colCount rowCount cursorPos getModes stick version (feed v t.bytes) ts
 
 /-- The shell's mark a token completes: an OSC whose payload is one (`Mediation.markOf`), read
 whole. -/

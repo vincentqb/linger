@@ -104,28 +104,30 @@ theorem tt_ctl (v : Vt) (b : UInt8) : (v.ctl b).title = v.title := by
     | exact tt_lineFeed v
     | (unfold Vt.backspace; split <;> rfl)
 
-/-- A private CSI with parameters, from a quiet ground state, is one dispatch. -/
-theorem csi_priv_codes_feed {v : Vt} (codes : List Nat) (final : UInt8) (hcap : codes.length ≤ 16)
-    (h1 : 0x40 ≤ final) (h2 : final ≤ 0x7E) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
+/-- A CSI with a private marker, `<` to `?`, and parameters, from a quiet ground state, is one
+dispatch. -/
+theorem csi_marker_codes_feed {v : Vt} {mk : UInt8} (hm1 : 0x3C ≤ mk) (hm2 : mk ≤ 0x3F)
+    (codes : List Nat) (final : UInt8) (hcap : codes.length ≤ 16) (h1 : 0x40 ≤ final)
+    (h2 : final ≤ 0x7E) (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     ∃ (t : CsiState) (p : PState),
-      v.feed ([0x1B, 0x5B, 0x3F] ++ joinSemi codes ++ [final]) =
+      v.feed ([0x1B, 0x5B, mk] ++ joinSemi codes ++ [final]) =
         { Vt.csiDispatch { v with pstate := p } t final with pstate := .ground } := by
-  rw [List.append_assoc, feed_append, csi_priv_open_eq hg hu]
+  rw [List.append_assoc, feed_append, csi_marker_open_eq hg hu hm1 hm2]
   cases codes with
   | nil =>
     rw [show joinSemi [] ++ [final] = [final] from rfl,
       show ∀ (w : Vt), w.feed [final] = w.step final from fun _ => rfl,
-      csi_final_step_eq (v := { v with pstate := .csi ({ priv := 0x3F } : CsiState) }) (s :=
-        ({ priv := 0x3F } : CsiState)) final rfl hu rfl h1 h2]
+      csi_final_step_eq (v := { v with pstate := .csi ({ priv := mk } : CsiState) }) (s :=
+        ({ priv := mk } : CsiState)) final rfl hu rfl h1 h2]
     exact ⟨_, _, rfl⟩
   | cons c cs =>
     rw [feed_append]
     obtain ⟨s1, hframe⟩ :=
       csi_param_run_frame (joinSemi (c :: cs)) (v :=
-        { v with pstate := .csi ({ priv := 0x3F } : CsiState) }) rfl hu
+        { v with pstate := .csi ({ priv := mk } : CsiState) }) rfl hu
         (paramBytes_joinSemi (c :: cs))
     obtain ⟨s', hs', hhave, hsub, hpriv, hinter, hign, hsize, hpush⟩ :=
-      csi_joinSemi_feed (c :: cs) (v := { v with pstate := .csi ({ priv := 0x3F } : CsiState) }) rfl
+      csi_joinSemi_feed (c :: cs) (v := { v with pstate := .csi ({ priv := mk } : CsiState) }) rfl
         rfl rfl (by simp) (by simpa using hcap)
     have hid : s1 = s' := by
       rw [hframe] at hs'
@@ -196,17 +198,17 @@ theorem token_title {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ht :
     obtain ⟨h1, h2⟩ := ht
     rw [Stream.Token.bytes, ctl_feed b h1 h2 hg hu]
     exact ⟨tt_ctl v b, atBoundary_of ((ps_ctl v b).trans hg) ((un_ctl v b).trans hu)⟩
-  | csi priv ps f =>
-    obtain ⟨hcap, hle, h1, h2⟩ := ht
+  | csi m ps f =>
+    obtain ⟨hm, hcap, hle, h1, h2⟩ := ht
     have hd :
       ∃ (t : CsiState) (p : PState),
-        v.feed (Stream.Token.csi priv ps f).bytes =
+        v.feed (Stream.Token.csi m ps f).bytes =
           { Vt.csiDispatch { v with pstate := p } t f with pstate := .ground } := by
-      cases priv with
-      | false =>
+      cases m with
+      | none =>
         rw [Stream.Token.bytes,
           show
-            [0x1B, 0x5B] ++ (if false = true then [0x3F] else []) ++ Vt.Ref.params ps ++ [f] =
+            [0x1B, 0x5B] ++ (none : Option UInt8).toList ++ Vt.Ref.params ps ++ [f] =
               Vt.Ref.csi ps f
             from by simp [Vt.Ref.csi]]
         cases ps with
@@ -215,13 +217,14 @@ theorem token_title {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ht :
           cs =>
           obtain ⟨t, p, -, -, -, he⟩ := csi_codes_feed (c :: cs) f (by simp) hcap hle h1 h2 hg hu
           exact ⟨t, p, he⟩
-      | true =>
+      | some mk =>
+        obtain ⟨hm1, hm2⟩ := hm mk (by simp)
         rw [Stream.Token.bytes,
           show
-            [0x1B, 0x5B] ++ (if true = true then [0x3F] else []) ++ Vt.Ref.params ps ++ [f] =
-              [0x1B, 0x5B, 0x3F] ++ joinSemi ps ++ [f]
+            [0x1B, 0x5B] ++ (some mk).toList ++ Vt.Ref.params ps ++ [f] =
+              [0x1B, 0x5B, mk] ++ joinSemi ps ++ [f]
             from by simp [params_eq_joinSemi]]
-        exact csi_priv_codes_feed ps f hcap h1 h2 hg hu
+        exact csi_marker_codes_feed hm1 hm2 ps f hcap h1 h2 hg hu
     obtain ⟨t, p, he⟩ := hd
     rw [he]
     refine
@@ -314,6 +317,34 @@ open Terminal.Vt Terminal.Render
 
 /-- A byte from `0` to `?`, as CSI parameters and the private marker are. -/
 def Body (bs : Bytes) : Prop := ∀ b ∈ bs, 0x30 ≤ b ∧ b ≤ 0x3F
+
+/-- A control sequence token's private marker and parameters are its body. -/
+theorem body_marker_params (m : Option UInt8) (hm : ∀ b ∈ m, 0x3C ≤ b ∧ b ≤ 0x3F) (ps : List Nat) :
+    Body (m.toList ++ Vt.Ref.params ps) := by
+  intro b hb
+  simp only [List.mem_append] at hb
+  rcases hb with hb | hb
+  · cases m with
+    | none => simp at hb
+    | some mk =>
+      simp only [Option.toList_some, List.mem_singleton] at hb
+      subst hb
+      obtain ⟨l, r⟩ := hm b (by simp)
+      refine ⟨?_, r⟩
+      have := UInt8.le_iff_toNat_le.mp l
+      exact
+        UInt8.le_iff_toNat_le.mpr
+          (by
+            simp at this ⊢; omega)
+  · rw [Vt.Conform.params_eq_joinSemi] at hb
+    have := paramBytes_joinSemi ps b hb
+    exact
+      ⟨this.1, by
+        have := UInt8.le_iff_toNat_le.mp this.2
+        exact
+          UInt8.le_iff_toNat_le.mpr
+            (by
+              simp at this ⊢; omega)⟩
 
 theorem csi_body :
     ∀ (bs : Bytes) (v : Vt) (s : Scan),
@@ -477,36 +508,19 @@ theorem token_heard (v : Vt) (t : Stream.Token) (ht : t.Ok) :
         rw [e1]; simp [Scan.hears, Stream.Token.asks, BEL], by
         rw [e2]; rfl, by
         rw [feed_single_progress]; simp [Scan.hears, Stream.Token.progress]⟩
-  | csi priv ps f =>
-    obtain ⟨_, _, h1, h2⟩ := ht
-    have hbody : Body ((if priv then [0x3F] else []) ++ Vt.Ref.params ps) := by
-      intro b hb
-      simp only [List.mem_append] at hb
-      rcases hb with hb | hb
-      · split at hb
-        · simp at hb; subst hb; decide
-        · simp at hb
-      · rw [Vt.Conform.params_eq_joinSemi] at hb
-        have := paramBytes_joinSemi ps b hb
-        exact
-          ⟨this.1, by
-            have := UInt8.le_iff_toNat_le.mp this.2
-            exact
-              UInt8.le_iff_toNat_le.mpr
-                (by
-                  simp at this ⊢; omega)⟩
+  | csi m ps f =>
+    obtain ⟨hm, _, _, h1, h2⟩ := ht
+    have hbody : Body (m.toList ++ Vt.Ref.params ps) := body_marker_params m hm ps
     have hf : f ≠ ESC ∧ f ≠ BEL ∧ (0x40 ≤ f && f ≤ 0x7E) = true := by
       have := UInt8.le_iff_toNat_le.mp h1
       refine ⟨fun h => ?_, fun h => ?_, by simp [h1, h2]⟩ <;> rw [h] at this <;>
         simp [ESC, BEL] at this
     rw [Stream.Token.bytes,
       show
-        [0x1B, 0x5B] ++ (if priv = true then [0x3F] else []) ++ Vt.Ref.params ps ++ [f] =
-          [ESC, 0x5B] ++ ((if priv = true then [0x3F] else []) ++ Vt.Ref.params ps) ++ [f]
+        [0x1B, 0x5B] ++ m.toList ++ Vt.Ref.params ps ++ [f] =
+          [ESC, 0x5B] ++ (m.toList ++ Vt.Ref.params ps) ++ [f]
         from by simp [ESC]]
-    obtain ⟨t1, t2, t3, t4⟩ :=
-      feed_three v .ground [ESC, 0x5B] ((if priv = true then [0x3F] else []) ++ Vt.Ref.params ps)
-        [f]
+    obtain ⟨t1, t2, t3, t4⟩ := feed_three v .ground [ESC, 0x5B] (m.toList ++ Vt.Ref.params ps) [f]
     have o :
       (feed v .ground [ESC, 0x5B]).scan = .csi [0x5B, ESC] ∧
         (feed v .ground [ESC, 0x5B]).asks = false ∧
@@ -519,7 +533,7 @@ theorem token_heard (v : Vt) (t : Stream.Token) (ht : t.Ok) :
     rw [b2, b3, b4]
     generalize
       (feed (feed v .ground [ESC, 0x5B]).vt (Scan.csi [0x5B, ESC])
-          ((if priv = true then [0x3F] else []) ++ Vt.Ref.params ps)).vt =
+          (m.toList ++ Vt.Ref.params ps)).vt =
       u at b1 ⊢
     obtain ⟨e1, e2, e3⟩ := feed_single u _ f
     rw [e1, e2, e3, feed_single_progress]

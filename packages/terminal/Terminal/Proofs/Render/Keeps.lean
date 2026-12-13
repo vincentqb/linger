@@ -148,21 +148,32 @@ theorem csi_param_run_inter : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate
 theorem keeps_csi_open {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     v.feed [0x1B, 0x5B] = { v with pstate := .csi {} } := csi_open_feed hg hu
 
-/-- `ESC [ ?` opens a private CSI: the full state equation, not just the parser state. -/
-theorem csi_priv_open_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
-    v.feed [0x1B, 0x5B, 0x3F] = { v with pstate := .csi ({ priv := 0x3F } : CsiState) } := by
-  rw [show v.feed [(0x1B : UInt8), 0x5B, 0x3F] = (v.feed [0x1B, 0x5B]).step 0x3F from by
+/-- `ESC [` and a private marker, `<` to `?`, open a private CSI: the full state equation, not
+just the parser state. -/
+theorem csi_marker_open_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {mk : UInt8}
+    (h1 : 0x3C ≤ mk) (h2 : mk ≤ 0x3F) :
+    v.feed [0x1B, 0x5B, mk] = { v with pstate := .csi ({ priv := mk } : CsiState) } := by
+  rw [show v.feed [(0x1B : UInt8), 0x5B, mk] = (v.feed [0x1B, 0x5B]).step mk from by
       simp [Vt.feed],
     keeps_csi_open hg hu]
   unfold Vt.step Vt.abortUtf8
   dsimp only
   rw [ite_eq_right (by simp [hu])]
   show
-    ((Vt.stepCsi { v with pstate := .csi ({} : CsiState) }) ({} : CsiState) 0x3F) =
-      { v with pstate := .csi ({ priv := 0x3F } : CsiState) }
+    ((Vt.stepCsi { v with pstate := .csi ({} : CsiState) }) ({} : CsiState) mk) =
+      { v with pstate := .csi ({ priv := mk } : CsiState) }
+  have l : 60 ≤ mk.toNat := UInt8.le_iff_toNat_le.mp h1
+  have r : mk.toNat ≤ 63 := UInt8.le_iff_toNat_le.mp h2
   unfold Vt.stepCsi
-  rw [ite_eq_right (by decide), ite_eq_right (by decide), ite_eq_right (by decide),
-    ite_eq_left (by decide)]
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, ge_iff_le, UInt8.le_iff_toNat_le,
+    ← UInt8.toNat_inj, UInt8.reduceToNat]
+  rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
+    ite_eq_left (by omega)]
+
+/-- `ESC [ ?` opens a private CSI: the full state equation, not just the parser state. -/
+theorem csi_priv_open_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
+    v.feed [0x1B, 0x5B, 0x3F] = { v with pstate := .csi ({ priv := 0x3F } : CsiState) } :=
+  csi_marker_open_eq hg hu (by decide) (by decide)
 
 /-- A parameter run and a final byte whose dispatch preserves `π` return to
 ground with no pending UTF-8 and leave `π` unchanged. -/

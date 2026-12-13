@@ -10,7 +10,9 @@ import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.History
+import all Terminal.Proofs.Vt.Pushes
 import all Terminal.Proofs.Vt.Renderable
+import all Terminal.Proofs.Vt.Unfinished
 import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.Modes
@@ -491,6 +493,54 @@ theorem quiesce_forgets_rejects_undecodable :
   intro h
   -- a fresh terminal, whose checkpoint a door that admits nothing refuses
   exact (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.2
+
+theorem quiesce_keeps (v : Vt.Vt) (pre : List UInt8)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (unfinished : Vt.Unfinished pre) :
+    Vt.Vt.quiesce (v.feed pre) = v := Vt.quiesce_unfinished hv between unfinished
+
+theorem quiesce_keeps_rejects_keeps :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize (fun (w : Vt.Vt) => w) Vt.Vt.Decodable v →
+          v.atBoundary = true → Vt.Unfinished pre → (fun (w : Vt.Vt) => w) (v.feed pre) = v := by
+  intro h
+  -- an ESC fed to a fresh terminal, which a quiesce that keeps it leaves inside a sequence
+  exact
+    absurd
+      (congrArg Vt.Vt.atBoundary
+        (h (Vt.Vt.init 1 1) [0x1B] (.init 1 1) (by decide +kernel) (.inl ⟨[], rfl, by simp⟩)))
+      (by decide +kernel)
+
+theorem quiesce_keeps_rejects_tabless :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize (Vt.Ref.tabless Vt.Vt.feed Vt.Vt.quiesce)
+            Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          Vt.Unfinished pre → Vt.Ref.tabless Vt.Vt.feed Vt.Vt.quiesce (v.feed pre) = v := by
+  intro h
+  -- a TAB on a fresh screen ten columns wide stops at column 8, and with the stops cleared it
+  -- runs to the margin
+  exact
+    absurd
+      (congrArg (fun (w : Vt.Vt) => (w.feed [0x09]).cursorPos)
+        (h (Vt.Vt.init 10 1) [0x1B] (.init 10 1) (by decide +kernel) (.inl ⟨[], rfl, by simp⟩)))
+      (by decide +kernel)
+
+theorem quiesce_keeps_rejects_resaves :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.quiesce)
+            Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          Vt.Unfinished pre → Vt.Ref.resaves Vt.Vt.feed Vt.Vt.quiesce (v.feed pre) = v := by
+  intro h
+  -- after a printed `A` the cursor stands at column 1, which DECRC restores once DECSC saved it,
+  -- and a fresh screen's saved cursor is at the origin
+  exact
+    absurd
+      (congrArg (fun (w : Vt.Vt) => (w.feed [0x1B, 0x38]).cursorPos)
+        (h ((Vt.Vt.init 2 1).feed [0x41]) [0x1B] (.feed (.init 2 1) [0x41]) (by decide +kernel)
+          (.inl ⟨[], rfl, by simp⟩)))
+      (by decide +kernel)
 
 theorem feed_inert (v : Vt.Vt) (bytes : List UInt8) (between : v.atBoundary = true)
     (inert : ∀ b ∈ bytes, b = 0x7F ∨ b < 0x07 ∨ 0x0F < b ∧ b < 0x20 ∧ b ≠ 0x1B) :
@@ -1368,7 +1418,7 @@ theorem stream_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.
         (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
       (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
         Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
-          Vt.stick v ts ∧
+          Vt.stick Mediation.versionNumber v ts ∧
       (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).marks =
         ts.filterMap Stream.Token.mark := Mediation.stream_sent v ts ok
 
@@ -1379,7 +1429,7 @@ theorem stream_exact_rejects_silent :
               (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
             ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
-                Vt.stick v ts ∧
+                Vt.stick Mediation.versionNumber v ts ∧
             ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
@@ -1397,13 +1447,13 @@ theorem stream_exact_rejects_mute :
               (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
             ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
-                Vt.stick v ts ∧
+                Vt.stick Mediation.versionNumber v ts ∧
             ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
   -- a primary device attributes request, which a mediator that answers nothing leaves unanswered
   have :=
-    (h (Vt.Vt.init 2 1) [.csi false [] 0x63]
+    (h (Vt.Vt.init 2 1) [.csi none [] 0x63]
         (by
           intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2.1
   exact absurd this (by decide +kernel)
@@ -1415,7 +1465,7 @@ theorem stream_exact_rejects_unmarked :
               (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
             ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
-                Vt.stick v ts ∧
+                Vt.stick Mediation.versionNumber v ts ∧
             ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
@@ -1424,6 +1474,24 @@ theorem stream_exact_rejects_unmarked :
     (h (Vt.Vt.init 2 1) [.osc [0x31, 0x33, 0x33, 0x3B, 0x41] false]
         (by
           intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2.2
+  exact absurd this (by decide +kernel)
+
+theorem stream_exact_rejects_unversioned :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
+              (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
+            (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
+              Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
+                Vt.stick "" v ts ∧
+            (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).marks =
+              ts.filterMap Stream.Token.mark := by
+  intro h
+  -- xterm's version query, which the terminal answers with its version, not an empty one
+  have :=
+    (h (Vt.Vt.init 2 1) [.csi (some 0x3E) [] 0x71]
+        (by
+          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2.1
   exact absurd this (by decide +kernel)
 
 theorem feed_append (v : Vt.Vt) (s : Mediation.Scan) (a b : Render.Bytes) :
@@ -1473,6 +1541,91 @@ theorem lines_exact_rejects_lineless :
     h (Vt.Vt.init 2 1) [0x0A] (.init 2 1) (by decide +kernel) (by decide +kernel)
       (by decide +kernel)
   exact absurd this (by decide +kernel)
+
+theorem lines_pushed (v : Vt.Vt) (bytes : List UInt8)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (kept : Vt.mayErase bytes = false) :
+    (Mediation.feed v .ground bytes).lines =
+      decide ((v.feed (Vt.Ref.eraseSaved ++ bytes)).scrollback ≠ []) := by
+  -- the rows the output pushes onto `v`'s history it pushes onto the empty history `CSI 3 J`
+  -- leaves, which then holds them
+  obtain ⟨rows, hl, hsb⟩ :=
+    Mediation.feed_pushes (Vt.good_of_liveReachable hv)
+      (Vt.tracks_ground ((Vt.atBoundary_iff v).mp between).1 .outside) .ground bytes kept {} v.title
+      v.bell v.modes.mouse
+  rw [hl, Vt.feed_append, Vt.Conform.feed_eraseSaved between]
+  show _ = decide (((Vt.alike v {} v.title v.bell v.modes.mouse).feed bytes).sb.toList ≠ [])
+  rw [hsb, Vt.ring_toList_pushAll {} rows (by decide)]
+  exact decide_eq_decide.mpr (Vt.newest_ne_nil rows).symm
+
+theorem lines_pushed_rejects_lineless :
+    ¬∀ (v : Vt.Vt) (bytes : List UInt8),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          Vt.mayErase bytes = false →
+          ((Stream.lineless Mediation.feed) v .ground bytes).lines =
+            decide ((v.feed (Vt.Ref.eraseSaved ++ bytes)).scrollback ≠ []) := by
+  intro h
+  -- a line feed on the one row of a fresh terminal, which moves that row into the history
+  have := h (Vt.Vt.init 2 1) [0x0A] (.init 2 1) (by decide +kernel) (by decide +kernel)
+  exact absurd this (by decide +kernel)
+
+theorem lines_pushed_rejects_counted :
+    ¬∀ (v : Vt.Vt) (bytes : List UInt8),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          Vt.mayErase bytes = false →
+          ((Stream.counted Vt.Vt.scrollback Mediation.feed) v .ground bytes).lines =
+            decide ((v.feed (Vt.Ref.eraseSaved ++ bytes)).scrollback ≠ []) := by
+  intro h
+  -- a line feed on a terminal of one cell whose history is full: the row it pushes drops the
+  -- oldest, so the history pushed a row but did not grow
+  have hfull := Vt.feed_lineFeeds_cell 10000
+  have hb : ((Vt.Vt.init 1 1).feed (List.replicate 10000 0x0A)).atBoundary = true := by
+    rw [hfull]
+    rfl
+  have hrhs :
+    decide
+        ((((Vt.Vt.init 1 1).feed (List.replicate 10000 0x0A)).feed
+              (Vt.Ref.eraseSaved ++ [0x0A])).scrollback ≠
+          []) =
+      true := by
+    rw [Vt.feed_append, Vt.Conform.feed_eraseSaved hb, hfull]
+    show decide (((Vt.Vt.init 1 1).feed [0x0A]).scrollback ≠ []) = true
+    decide +kernel
+  have hlhs :
+    (Stream.counted Vt.Vt.scrollback Mediation.feed
+          ((Vt.Vt.init 1 1).feed (List.replicate 10000 0x0A)) .ground [0x0A]).lines =
+      false := by
+    -- stated of every terminal and every output, so that no step of this proof makes the
+    -- kernel run the ten thousand line feeds
+    have hc :
+      ∀ (w : Vt.Vt) (bytes : List UInt8),
+        (Stream.counted Vt.Vt.scrollback Mediation.feed w .ground bytes).lines =
+          decide
+            ((Vt.Vt.scrollback w).length <
+              (Vt.Vt.scrollback (Mediation.feed w .ground bytes).vt).length) :=
+      fun _ _ => rfl
+    have hs :
+      ∀ r : Vt.Ring, (Vt.Vt.scrollback { Vt.Vt.init 1 1 with sb := r }).length = r.data.size :=
+      fun r => Vt.ring_toList_length r
+    have hA :
+      ((List.replicate 10000 (Vt.blankRow 1 {})).foldl Vt.Ring.push {}).data.size = 10000 := by
+      rw [Vt.ring_size_pushAll {} _ (by decide), List.length_replicate]
+      rfl
+    have hB :
+      ((List.replicate (10000 + 1) (Vt.blankRow 1 {})).foldl Vt.Ring.push {}).data.size =
+        10000 := by
+      rw [Vt.ring_size_pushAll {} _ (by decide), List.length_replicate]
+      rfl
+    rw [hc, Mediation.feed_vt, ← Vt.feed_append, ← List.replicate_succ', Vt.feed_lineFeeds_cell,
+      Vt.feed_lineFeeds_cell, hs, hs]
+    simp only [hA, hB]
+    decide
+  have :=
+    h ((Vt.Vt.init 1 1).feed (List.replicate 10000 0x0A)) [0x0A] (.feed (.init 1 1) _) hb
+      (by decide)
+  exact Bool.false_ne_true (hlhs.symm.trans (this.trans hrhs))
 
 theorem replay_history_applies :
     ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (w : Vt.Vt) (_ :
@@ -1531,6 +1684,11 @@ theorem quiesce_forgets_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
   ⟨Vt.Vt.init 1 1, .init 1 1⟩
 
+theorem quiesce_keeps_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, [], .init 1 1, by decide +kernel⟩
+
 theorem history_rows_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
   ⟨Vt.Vt.init 1 1, .init 1 1⟩
@@ -1541,5 +1699,10 @@ theorem lines_exact_applies :
       v.atBoundary = true) (_ : Vt.mayErase bytes = false),
       (v.feed bytes).scrollback.length < Vt.sbCap :=
   ⟨Vt.Vt.init 1 1, [], .init 1 1, by decide +kernel, by decide +kernel, by decide +kernel⟩
+
+theorem lines_pushed_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.atBoundary = true := ⟨Vt.Vt.init 1 1, [], .init 1 1, by decide +kernel⟩
 
 end Terminal

@@ -120,6 +120,12 @@ def ed3Tabless {V : Type} (feed : V → List UInt8 → V) (v : V) (bytes : List 
     feed (tabless feed (feed · eraseSaved) v) (bytes.drop eraseSaved.length)
   else feed v bytes
 
+/-- `f`, then DECSC (`ESC 7`), which saves the cursor where it stands, as a checkpoint that saved
+the cursor it should only keep would; no screen shows it until DECRC restores the cursor. -/
+@[expose]
+def resaves {V : Type} (feed : V → List UInt8 → V) (f : V → V) (v : V) : V :=
+  feed (f v) (Seq.bytes .decsc)
+
 end Ref
 
 /-! ### Wrong parts of a live terminal's history and shape -/
@@ -316,6 +322,15 @@ def unscanned {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Media
 def lineless {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
     (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
   { feed v s bytes with lines := false }
+
+/-- A wrong mediator that tells that output added rows to the history exactly when the history
+grew longer, which misses the rows a full history takes as it drops its oldest. -/
+@[expose]
+def counted {V : Type} (scrollback : V → List Vt.Row)
+    (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V) (s : Mediation.Scan)
+    (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with
+    lines := decide ((scrollback v).length < (scrollback (feed v s bytes).vt).length) }
 
 /-- A wrong mediator that hears a change of the window title as a declaration of work, as a
 spinner a program draws in its title would be read. -/

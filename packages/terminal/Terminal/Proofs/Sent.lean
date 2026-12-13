@@ -6,6 +6,8 @@ import all Terminal.CoreCode.Mediation
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.History
+import all Terminal.Proofs.Vt.Unread
+import all Terminal.Proofs.Vt.Pushes
 import all Terminal.Proofs.Mediation
 import all Terminal.Proofs.Stream
 import all Terminal.Proofs.Conform.Parse
@@ -22,7 +24,8 @@ reply (`Stream.Token.reply`), read from the terminal once the request has been f
 mediator hears the shell's marks the stream's OSCs are (`Stream.Token.mark`), all three as
 `stream_sent` states them. Output that asks to erase no history, fed between control sequences
 and characters, tells that it added rows to the history exactly when the history grew, as long as
-the history stays below its cap (`feed_lines`). -/
+the history stays below its cap (`feed_lines`), and, at the cap too, exactly when it pushed rows
+onto the history, the rows it pushes onto the history of every terminal alike (`feed_pushes`). -/
 
 namespace Terminal.Mediation
 
@@ -57,50 +60,44 @@ theorem sent_one (v : Vt) (s : Scan) (b : UInt8) :
 
 /-! ## Control sequences -/
 
-/-- The control sequences `classifyCsi` owns: `Stream.csiRequests`, and the four that begin
-`CSI >`, which no `Stream.Token` spells. -/
-def csiOwned : List Bytes :=
-  Stream.csiRequests ++
-    [[ESC, 0x5B, 0x3E, 0x63], [ESC, 0x5B, 0x3E, 0x30, 0x63], [ESC, 0x5B, 0x3E, 0x71],
-      [ESC, 0x5B, 0x3E, 0x30, 0x71]]
+/-- XTVERSION's reply is `DCS > | linger`, the version and ST, in UTF-8. -/
+theorem versionReply_eq :
+    versionReply =
+      [0x1B, 0x50, 0x3E, 0x7C] ++
+        ("linger " ++ versionNumber).toList.flatMap String.utf8EncodeChar ++
+        [0x1B, 0x5C] := by
+  decide
 
 theorem classifyCsi_unowned (v : Vt) (seq : Bytes) :
-    classifyCsi v seq = .unowned ↔ seq ∉ csiOwned := by
-  by_cases hm : seq ∈ csiOwned
-  · simp only [csiOwned, Stream.csiRequests, List.mem_append, List.mem_cons, List.not_mem_nil,
-      or_false] at hm
-    rcases hm with (h | h | h | h | h | h | h | h | h | h) | (h | h | h | h) <;> subst h <;>
-      simp [classifyCsi, csiOwned, Stream.csiRequests, ESC]
-  · simp only [csiOwned, Stream.csiRequests, List.mem_append, List.mem_cons, List.not_mem_nil,
-      or_false, not_or] at hm
-    obtain ⟨⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩, h11, h12, h13, h14⟩ := hm
-    simp [classifyCsi, csiOwned, Stream.csiRequests, ESC, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10,
-      h11, h12, h13, h14]
-
-/-- A complete control sequence that begins no `CSI >` is withheld when the terminal owns it,
-and answered as `Stream.csiReply` says, from the terminal after it. -/
-theorem classifyCsi_sent (w : Vt) (seq : Bytes) (hgt : ∀ rest, seq ≠ ESC :: 0x5B :: 0x3E :: rest) :
-    (complete (classifyCsi w seq) seq).visible =
-        (if Stream.csiRequests.contains seq then [] else seq) ∧
-      (complete (classifyCsi w seq) seq).replies = Stream.csiReply (seen w) seq := by
+    classifyCsi v seq = .unowned ↔ seq ∉ Stream.csiRequests := by
   by_cases hm : seq ∈ Stream.csiRequests
   · simp only [Stream.csiRequests, List.mem_cons, List.not_mem_nil, or_false] at hm
-    rcases hm with h | h | h | h | h | h | h | h | h | h <;> subst h <;>
+    rcases hm with h | h | h | h | h | h | h | h | h | h | h | h | h | h <;> subst h <;>
+      simp [classifyCsi, Stream.csiRequests, ESC]
+  · simp only [Stream.csiRequests, List.mem_cons, List.not_mem_nil, or_false, not_or] at hm
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := hm
+    simp [classifyCsi, Stream.csiRequests, ESC, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12,
+      h13, h14]
+
+/-- A complete control sequence is withheld when the terminal owns it, and answered as
+`Stream.csiReply` says, from the terminal's version and the terminal after it. -/
+theorem classifyCsi_sent (w : Vt) (seq : Bytes) :
+    (complete (classifyCsi w seq) seq).visible =
+        (if Stream.csiRequests.contains seq then [] else seq) ∧
+      (complete (classifyCsi w seq) seq).replies = Stream.csiReply versionNumber (seen w) seq := by
+  by_cases hm : seq ∈ Stream.csiRequests
+  · simp only [Stream.csiRequests, List.mem_cons, List.not_mem_nil, or_false] at hm
+    rcases hm with h | h | h | h | h | h | h | h | h | h | h | h | h | h <;> subst h <;>
       simp [classifyCsi, complete, Stream.csiRequests, Stream.csiReply, cprReply, cprRow,
-        statusReply, textAreaReply, da1Reply, Stream.seenOf, Stream.Seen.reportRow, Vt.cursorPos,
-        Vt.getModes, Vt.rowCount, Vt.colCount, Vt.Conform.dec_eq_digits, ESC] <;>
+        statusReply, textAreaReply, da1Reply, da2Reply, versionReply_eq, Stream.seenOf,
+        Stream.Seen.reportRow, Vt.cursorPos, Vt.getModes, Vt.rowCount, Vt.colCount,
+        Vt.Conform.dec_eq_digits, ESC] <;>
       rfl
-  · have hnot : seq ∉ csiOwned := by
-      intro hm'
-      simp only [csiOwned, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hm'
-      rcases hm' with h | h | h | h | h
-      · exact hm h
-      all_goals exact hgt _ h
-    rw [(classifyCsi_unowned w seq).mpr hnot]
+  · rw [(classifyCsi_unowned w seq).mpr hm]
     refine ⟨by simp [complete, hm], ?_⟩
     simp only [Stream.csiRequests, List.mem_cons, List.not_mem_nil, or_false, not_or] at hm
-    obtain ⟨h1, h2, h3, h4, h5, h6, h7, -, -, -⟩ := hm
-    simp [complete, Stream.csiReply, h1, h2, h3, h4, h5, h6, h7]
+    obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, -, -, -⟩ := hm
+    simp [complete, Stream.csiReply, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11]
 
 theorem dec_length_le : ∀ (k n : Nat), n < 10 ^ (k + 1) → (Ref.dec n).length ≤ k + 1
   | 0, n, h => by
@@ -226,65 +223,20 @@ theorem csi_complete (v : Vt) (body : Bytes) (f : UInt8) (hbody : Body body)
   · rw [a3, e4]
     rfl
 
-/-- A control sequence token's bytes never begin `CSI >`: its parameters are numbers. -/
-theorem csi_not_gt (priv : Bool) (ps : List Nat) (f : UInt8) (ht : (Stream.Token.csi priv ps f).Ok)
-    (rest : Bytes) : (Stream.Token.csi priv ps f).bytes ≠ ESC :: 0x5B :: 0x3E :: rest := by
-  obtain ⟨-, -, h1, -⟩ := ht
-  intro h
-  simp only [Stream.Token.bytes, List.cons_append, List.nil_append, ESC, List.cons.injEq,
-    true_and] at h
-  cases priv with
-  | true => simp at h
-  | false =>
-    simp only [Bool.false_eq_true, ↓reduceIte, List.nil_append] at h
-    cases hp : Vt.Ref.params ps with
-    | nil =>
-      rw [hp] at h
-      simp only [List.nil_append, List.cons.injEq] at h
-      have := UInt8.le_iff_toNat_le.mp h1
-      rw [h.1] at this
-      simp at this
-    | cons b bs =>
-      rw [hp] at h
-      simp only [List.cons_append, List.cons.injEq] at h
-      have hb : b ∈ Vt.Ref.params ps := by
-        rw [hp]; simp
-      rw [Vt.Conform.params_eq_joinSemi] at hb
-      have := (paramBytes_joinSemi ps b hb).2
-      rw [h.1] at this
-      exact absurd this (by decide)
-
-theorem csi_sent (v : Vt) (priv : Bool) (ps : List Nat) (f : UInt8)
-    (ht : (Stream.Token.csi priv ps f).Ok) :
-    (feed v .ground (Stream.Token.csi priv ps f).bytes).visible =
-        (if (Stream.Token.csi priv ps f).owned then [] else (Stream.Token.csi priv ps f).bytes) ∧
-      (feed v .ground (Stream.Token.csi priv ps f).bytes).replies =
-        (Stream.Token.csi priv ps f).reply (seen (v.feed (Stream.Token.csi priv ps f).bytes)) ∧
-      (feed v .ground (Stream.Token.csi priv ps f).bytes).marks =
-        (Stream.Token.csi priv ps f).mark.toList := by
-  have hgt := csi_not_gt priv ps f ht
-  obtain ⟨hlen, hle, h1, h2⟩ := ht
-  have hbody : Body ((if priv = true then [0x3F] else []) ++ Ref.params ps) := by
-    intro b hb
-    simp only [List.mem_append] at hb
-    rcases hb with hb | hb
-    · split at hb
-      · simp at hb; subst hb; decide
-      · simp at hb
-    · rw [Vt.Conform.params_eq_joinSemi] at hb
-      have := paramBytes_joinSemi ps b hb
-      exact
-        ⟨this.1, by
-          have := UInt8.le_iff_toNat_le.mp this.2
-          exact
-            UInt8.le_iff_toNat_le.mpr
-              (by
-                simp at this ⊢; omega)⟩
+theorem csi_sent (v : Vt) (m : Option UInt8) (ps : List Nat) (f : UInt8)
+    (ht : (Stream.Token.csi m ps f).Ok) :
+    (feed v .ground (Stream.Token.csi m ps f).bytes).visible =
+        (if (Stream.Token.csi m ps f).owned then [] else (Stream.Token.csi m ps f).bytes) ∧
+      (feed v .ground (Stream.Token.csi m ps f).bytes).replies =
+        (Stream.Token.csi m ps f).reply versionNumber
+          (seen (v.feed (Stream.Token.csi m ps f).bytes)) ∧
+      (feed v .ground (Stream.Token.csi m ps f).bytes).marks =
+        (Stream.Token.csi m ps f).mark.toList := by
+  obtain ⟨hm, hlen, hle, h1, h2⟩ := ht
+  have hbody : Body (m.toList ++ Ref.params ps) := body_marker_params m hm ps
   have hplen := params_length_le ps hle
-  have hcap :
-    [0x5B, ESC].length + ((if priv = true then [0x3F] else []) ++ Ref.params ps).length ≤
-      csiCap := by
-    have : (if priv = true then [(0x3F : UInt8)] else []).length ≤ 1 := by split <;> simp
+  have hcap : [0x5B, ESC].length + (m.toList ++ Ref.params ps).length ≤ csiCap := by
+    have : m.toList.length ≤ 1 := by cases m <;> simp
     simp only [List.length_append, List.length_cons, List.length_nil, csiCap] at this ⊢
     omega
   have hf : f ≠ ESC ∧ (decide (0x40 ≤ f) && decide (f ≤ 0x7E)) = true := by
@@ -292,12 +244,11 @@ theorem csi_sent (v : Vt) (priv : Bool) (ps : List Nat) (f : UInt8)
     refine ⟨fun h => ?_, by simp [h1, h2]⟩
     rw [h] at this; simp [ESC] at this
   have hbytes :
-    (Stream.Token.csi priv ps f).bytes =
-      [ESC, 0x5B] ++ ((if priv = true then [0x3F] else []) ++ Ref.params ps) ++ [f] := by
+    (Stream.Token.csi m ps f).bytes = [ESC, 0x5B] ++ (m.toList ++ Ref.params ps) ++ [f] := by
     simp [Stream.Token.bytes, ESC]
   obtain ⟨k1, k2, k3⟩ := csi_complete v _ f hbody hcap hf.1 hf.2
   rw [← hbytes] at k1 k2 k3
-  obtain ⟨c1, c2⟩ := classifyCsi_sent (v.feed (Stream.Token.csi priv ps f).bytes) _ hgt
+  obtain ⟨c1, c2⟩ := classifyCsi_sent (v.feed (Stream.Token.csi m ps f).bytes) _
   refine ⟨?_, ?_, ?_⟩
   · rw [k1, c1]
     rfl
@@ -615,7 +566,8 @@ theorem osc_sent (v : Vt) (pl : Bytes) (st : Bool) (ht : (Stream.Token.osc pl st
     (feed v .ground (Stream.Token.osc pl st).bytes).visible =
         (if (Stream.Token.osc pl st).owned then [] else (Stream.Token.osc pl st).bytes) ∧
       (feed v .ground (Stream.Token.osc pl st).bytes).replies =
-        (Stream.Token.osc pl st).reply (seen (v.feed (Stream.Token.osc pl st).bytes)) ∧
+        (Stream.Token.osc pl st).reply versionNumber
+          (seen (v.feed (Stream.Token.osc pl st).bytes)) ∧
       (feed v .ground (Stream.Token.osc pl st).bytes).marks =
         (Stream.Token.osc pl st).mark.toList := by
   obtain ⟨hp, hcap⟩ := ht
@@ -846,7 +798,7 @@ theorem str_sent (v : Vt) (i : UInt8) (d : Bytes) (ht : (Stream.Token.str i d).O
     (feed v .ground (Stream.Token.str i d).bytes).visible =
         (if (Stream.Token.str i d).owned then [] else (Stream.Token.str i d).bytes) ∧
       (feed v .ground (Stream.Token.str i d).bytes).replies =
-        (Stream.Token.str i d).reply (seen (v.feed (Stream.Token.str i d).bytes)) ∧
+        (Stream.Token.str i d).reply versionNumber (seen (v.feed (Stream.Token.str i d).bytes)) ∧
       (feed v .ground (Stream.Token.str i d).bytes).marks = (Stream.Token.str i d).mark.toList := by
   obtain ⟨hi, hd⟩ := ht
   rw [show (Stream.Token.str i d).bytes = [ESC, i] ++ d ++ [ESC, STFinal] from rfl]
@@ -904,7 +856,7 @@ theorem str_sent (v : Vt) (i : UInt8) (d : Bytes) (ht : (Stream.Token.str i d).O
                 decide (d''.length + 5 ≤ dcsCap) := by
               rcases hkind with rfl | rfl <;> simp [Stream.Token.owned]
             have hrep :
-              (Stream.Token.str 0x50 (k :: 0x71 :: d'')).reply
+              (Stream.Token.str 0x50 (k :: 0x71 :: d'')).reply versionNumber
                   (seen (v.feed ([ESC, 0x50] ++ k :: 0x71 :: d'' ++ [ESC, STFinal]))) =
                 if d''.length + 5 ≤ dcsCap then Stream.dcsReply k d'' else [] := by
               rcases hkind with rfl | rfl <;> simp [Stream.Token.reply]
@@ -917,7 +869,7 @@ theorem str_sent (v : Vt) (i : UInt8) (d : Bytes) (ht : (Stream.Token.str i d).O
           · have hown : (Stream.Token.str 0x50 (k :: c :: d'')).owned = false := by
               simp [Stream.Token.owned, hq]
             have hrep :
-              (Stream.Token.str 0x50 (k :: c :: d'')).reply
+              (Stream.Token.str 0x50 (k :: c :: d'')).reply versionNumber
                   (seen (v.feed ([ESC, 0x50] ++ k :: c :: d'' ++ [ESC, STFinal]))) =
                 [] := by
               simp [Stream.Token.reply, hq]
@@ -940,7 +892,7 @@ theorem str_sent (v : Vt) (i : UInt8) (d : Bytes) (ht : (Stream.Token.str i d).O
             · subst hq; simp [Stream.Token.owned, hkind.1, hkind.2]
             · simp [Stream.Token.owned, hq]
         have hrep :
-          (Stream.Token.str 0x50 (k :: d')).reply
+          (Stream.Token.str 0x50 (k :: d')).reply versionNumber
               (seen (v.feed ([ESC, 0x50] ++ k :: d' ++ [ESC, STFinal]))) =
             [] := by
           cases d' with
@@ -1016,7 +968,7 @@ theorem esc_sent (v : Vt) (f : UInt8) (ht : (Stream.Token.esc f).Ok) :
 it, its reply to the program, from the terminal after it, and the mark it is. -/
 theorem token_sent (v : Vt) (t : Stream.Token) (ht : t.Ok) :
     (feed v .ground t.bytes).visible = (if t.owned then [] else t.bytes) ∧
-      (feed v .ground t.bytes).replies = t.reply (seen (v.feed t.bytes)) ∧
+      (feed v .ground t.bytes).replies = t.reply versionNumber (seen (v.feed t.bytes)) ∧
       (feed v .ground t.bytes).marks = t.mark.toList := by
   cases t with
   | text c =>
@@ -1033,7 +985,7 @@ theorem token_sent (v : Vt) (t : Stream.Token) (ht : t.Ok) :
         rw [e1]; rfl, by
         rw [e2]; rfl, by
         rw [e3]; rfl⟩
-  | csi priv ps f => exact csi_sent v priv ps f ht
+  | csi m ps f => exact csi_sent v m ps f ht
   | osc pl st => exact osc_sent v pl st ht
   | str i d => exact str_sent v i d ht
   | esc f =>
@@ -1051,7 +1003,8 @@ theorem stream_sent (v : Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) 
     (feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
         (ts.filter fun t => !t.owned).flatMap Stream.Token.bytes ∧
       (feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
-        Stream.replies Vt.feed Vt.colCount Vt.rowCount Vt.cursorPos Vt.getModes stick v ts ∧
+        Stream.replies Vt.feed Vt.colCount Vt.rowCount Vt.cursorPos Vt.getModes stick versionNumber
+          v ts ∧
       (feed v .ground (ts.flatMap Stream.Token.bytes)).marks = ts.filterMap Stream.Token.mark := by
   induction ts generalizing v with
   | nil => exact ⟨rfl, rfl, rfl⟩
@@ -1120,5 +1073,69 @@ theorem feed_lines {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v)
       by_cases h2 : (v.step b).sb.data.size < ((v.step b).feed bs).sb.data.size <;>
       simp [h1, h2] <;>
       omega
+
+/-- **One step's `addedLines` is whether it pushed rows**, at the cap too: the ring then holds
+more rows or, full, has moved its oldest one, as long as the step pushes fewer rows than the ring
+holds. -/
+theorem addedLines_pushAll {v w : Vt} (hv : v.sb.data.size ≤ sbCap) (rows : List Row)
+    (hw : w.sb = rows.foldl Ring.push v.sb) (hl : rows.length < sbCap) :
+    addedLines v w = decide (rows ≠ []) := by
+  have hc : sbCap = 10000 := rfl
+  cases rows with
+  | nil =>
+    simp only [List.foldl_nil] at hw
+    simp [addedLines, hw]
+  | cons row rest =>
+    have hsize := ring_size_pushAll v.sb (row :: rest) hv
+    have hfull := fun hf => ring_pushAll_full v.sb hf (row :: rest) (List.cons_ne_nil _ _)
+    unfold addedLines
+    rw [hw]
+    generalize (row :: rest).foldl Ring.push v.sb = res at hsize hfull
+    simp only [List.length_cons] at hsize hfull hl
+    by_cases hs : v.sb.data.size < sbCap
+    · have hlt : v.sb.data.size < res.data.size := by omega
+      simp [hlt]
+    · obtain ⟨e1, e2⟩ := hfull (by omega)
+      have hne : v.sb.start ≠ res.start := by
+        rw [e2]
+        rw [hc] at hl hs e1 ⊢
+        split <;> omega
+      simp [e1, hne]
+      omega
+
+/-- **Output tells that it added rows to the history exactly when it pushed rows onto it**, at
+the cap too: output in which the erase scan finds no erase request, fed to a terminal the
+emulator can reach, pushes rows, and the same rows onto the history of every terminal alike, and
+tells whether there were any, whatever the scanner's state. -/
+theorem feed_pushes {v : Vt} (h : Good v) {scan : EraseScan} (ht : Tracks scan v) (s : Scan)
+    (bytes : Bytes) (hb : scan.finds bytes = false) (r : Ring) (t : String) (bl : Bool) (m : Nat) :
+    ∃ rows : List Row,
+      (feed v s bytes).lines = decide (rows ≠ []) ∧
+        ((alike v r t bl m).feed bytes).sb = rows.foldl Ring.push r := by
+  induction bytes generalizing v scan s r t bl m with
+  | nil => exact ⟨[], by simp [feed], rfl⟩
+  | cons b bs
+    ih =>
+    simp only [EraseScan.finds, Bool.or_eq_false_iff, decide_eq_false_iff_not] at hb
+    obtain ⟨hnot, hrest⟩ := hb
+    have hsafe : ∀ s, v.pstate = .csi s → b = 0x4A → ¬Grows.Dangerous s := by
+      intro s hs hJ hd
+      apply hnot
+      obtain ⟨three, hscan, hthree⟩ := ht s hs
+      exact ⟨by rw [hscan, hthree hd], hJ⟩
+    obtain ⟨rb, lb, eb, ab⟩ := Pushes.step h b hsafe r t bl m
+    have he :=
+      eq_alike (x := (alike v r t bl m).step b) (y := v.step b)
+        (by rw [respects_step b (alike v r t bl m), ← respects_step b v])
+    obtain ⟨rs, ls, es⟩ :=
+      ih (Good.step b h) (tracks_step ht b) (s.step (v.step b) b).scan hrest
+        ((alike v r t bl m).step b).sb ((alike v r t bl m).step b).title
+        ((alike v r t bl m).step b).bell ((alike v r t bl m).step b).modes.mouse
+    refine ⟨rb ++ rs, ?_, ?_⟩
+    · show (addedLines v (v.step b) || (feed (v.step b) (s.step (v.step b) b).scan bs).lines) = _
+      have hc : sbCap = 10000 := rfl
+      rw [addedLines_pushAll h.sbLe rb eb (by omega), ls]
+      cases rb <;> cases rs <;> simp
+    · rw [feed_cons, congrArg (fun w => (w.feed bs).sb) he, es, ab, List.foldl_append]
 
 end Terminal.Mediation
