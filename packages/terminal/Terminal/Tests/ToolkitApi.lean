@@ -2,9 +2,11 @@ module
 
 import Terminal.Proofs.Title
 import Terminal.Proofs.Replay
+import Terminal.CoreCode.Ops
 
 /-! Ordinary imports expose reusable operations and their public contracts
-without granting access to sealed VT or replay representation. -/
+without granting access to sealed VT or replay representation. The toolkit's bundle of
+operations, `Terminal.ops`, is its parts. -/
 
 open Terminal Terminal.Vt
 
@@ -29,6 +31,15 @@ example (title : String) (c : Char) (h : c ∈ Title.payload title) :
 
 example (v : Vt) (a b : List UInt8) :
     v.observe (a ++ b) = (v.observe a).observe b := Terminal.Vt.observe_append v a b
+
+example :
+    Terminal.ops =
+      { init := Vt.init, feed := Vt.feed, resize := Vt.resize, quiesce := Vt.quiesce,
+        Decodable := Vt.Decodable, colCount := Vt.colCount, rowCount := Vt.rowCount,
+        getRow := Vt.getRow, cursorPos := Vt.cursorPos, getModes := Vt.getModes, stick := stick,
+        windowTitle := Vt.windowTitle, atBoundary := Vt.atBoundary, screenText := Render.screenText,
+        textChar := Render.textChar, rowText := Render.rowText, utf8s := Render.utf8s,
+        trim := Render.dropTrailingBlanks, charWidth := charWidth } := rfl
 
 /-- Unknown constant `Terminal.Replay.Plan.mk` -/
 #guard_msgs (error, substring := true) in
