@@ -123,22 +123,6 @@ def progressOfName : String → Option Terminal.Mediation.Progress
   | "paused" => some .paused
   | _ => none
 
-/-- A state's style, as the parameters of the SGR sequence that selects it. Foreground styles
-use the terminal's standard palette: what linger could not read is yellow, a failure red, success
-green and activity cyan. Quiet states dim the default foreground; no background or selection
-attribute belongs to a status. -/
-def style : State → List Nat
-  | .working => [36]
-  | .unknown => [33]
-  | .exitedOk => [32]
-  | .exitedBad | .errored => [31]
-  | .idle | .paused | .resumable => [2, 39]
-
-/-- An attention's style: what asks for someone is yellow, and a blank mark has none. -/
-def markStyle : Attention → Option (List Nat)
-  | .asked | .unread => some [33]
-  | .none => none
-
 /-- The attentions titles and `ls --summary` count, in display order: every attention but none. -/
 def counted : List Attention := [.asked, .unread]
 

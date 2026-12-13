@@ -1494,6 +1494,18 @@ theorem listing_exact_rejects_silent_in_color :
   rw [empty, Display.unstyled_nil] at styled
   exact absurd styled (by decide +kernel)
 
+theorem listing_exact_rejects_plain_in_color :
+    ¬App.ListingExact (Display.Listings.plainInColor Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- a working row's icon, which a listing in color writes in cyan
+  intro h
+  have styled :=
+    congrArg (List.take 3)
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 none [[("name", "a"), ("status", "working")]])
+  revert styled
+  decide +kernel
+
 theorem listing_exact_rejects_programless :
     ¬App.ListingExact (Display.Listings.programless Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
@@ -1645,7 +1657,7 @@ theorem listing_exact_rejects_padded :
         Selector.impl Target.impl Import.impl := by
   -- a name `a` narrower than its column of three would end in the two blanks that pad it
   intro h
-  have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 { nameCol := 3 } [("name", "a")]
+  have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 3 } [("name", "a")]
   revert shown
   decide +kernel
 

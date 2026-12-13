@@ -2,6 +2,7 @@ module
 
 public import Linger.Display.CoreSpec
 public import Linger.Display.CoreCode.Listing
+public import Linger.Display.CoreCode.Status
 public import Terminal.CoreCode.Render
 public import Terminal.CoreCode.Title
 import all Linger.Display.CoreCode.Listing
@@ -11,6 +12,8 @@ import all Terminal.Proofs.Render
 import Terminal.Proofs.Title
 import all Linger.Display.Proofs.Listing
 import Terminal.Solution
+-- `dec_eq_digits`, which `params_digits` reads, is module-private.
+import all Terminal.Proofs.Conform.Parse
 
 public section
 
@@ -325,6 +328,95 @@ theorem terminalListing_printed (width : Option Nat) (rows : List (List (String 
     funext r
     rw [List.flatMap_append, utf8s_printable (Listing.rowText_printable _ _ r)]
     rfl
+
+/-! ## What `ls` prints in color
+
+In color `ls` prints what `Listing.styled` prints of the rows' texts: each row's attention mark and
+state icon between the sequence that selects its style and the one that resets every attribute, as
+the terminal's specification writes a control sequence, and every other character as itself. -/
+
+/-- Characters with no style are their UTF-8. -/
+theorem paint_nil (cs : List Char) : Listing.paint [] cs = cs.flatMap String.utf8EncodeChar := by
+  induction cs with
+  | nil => rfl
+  | cons c cs ih => simp only [Listing.paint, ih, List.flatMap_cons]
+
+/-- With no style, a listing in color is the plain one: `Listing.styled` of no style prints what
+`Listing.printed` prints. -/
+theorem styled_none (rowText : List (String × String) → List Char)
+    (rows : List (List (String × String))) :
+    Listing.styled (fun _ => []) rowText rows = Listing.printed rowText rows := by
+  unfold Listing.styled Listing.printed
+  split <;> simp [paint_nil]
+
+/-- Parameters with `;` between them, as linger writes them, are the terminal specification's. -/
+theorem params_digits :
+    ∀ ps : List Nat,
+      Terminal.Vt.Ref.params ps = ((ps.map Terminal.Render.digits).intersperse [0x3B]).flatten
+  | [] => rfl
+  | [n] => by simp [Terminal.Vt.Ref.params, Terminal.Vt.Conform.dec_eq_digits]
+  | n :: m :: ns => by
+    simp only [Terminal.Vt.Ref.params, params_digits (m :: ns), Terminal.Vt.Conform.dec_eq_digits,
+      List.map_cons, List.intersperse_cons_cons, List.flatten_cons, List.append_assoc]
+
+/-- **A style linger writes is the terminal's select graphic rendition**: `CSI`, the style's
+parameters and `m`, as the terminal's specification writes it. -/
+theorem sgr_csi (params : List Nat) : Listing.sgr params = Terminal.Vt.Ref.csi params 0x6D := by
+  simp only [Listing.sgr, Terminal.Vt.Ref.csi, Terminal.Render.csiB, params_digits]
+
+/-- A row in color, on its line, is its text, with its line feed, in its badges' styles. -/
+private theorem renderPieces_badges (width : Option Nat) (layout : Listing.Layout)
+    (info : List (String × String)) :
+    Listing.renderPieces true (Listing.rowPiecesIn width layout info) ++ [0x0A] =
+      Listing.paint (Listing.badges Status.ofAttentionName Status.ofName info)
+        (Listing.rowText width layout info ++ ['\n']) := by
+  obtain ⟨text, h⟩ := Listing.rowPiecesIn_eq width layout info
+  have pt : ∀ c ∈ text, Printable c := by
+    intro c hc
+    apply Listing.rowText_printable width layout info c
+    unfold Listing.rowText
+    rw [h]
+    simp [hc]
+  have pm :
+    ∀ c ∈ [Status.mark (Status.ofAttentionName ((info.lookup "attention").getD ""))],
+      Printable c := by
+    intro c hc
+    simp only [List.mem_singleton] at hc
+    subst hc
+    cases Status.ofAttentionName ((info.lookup "attention").getD "") <;> decide
+  have pi : ∀ c ∈ [Status.icon (Status.ofName ((info.lookup "status").getD ""))], Printable c := by
+    intro c hc
+    simp only [List.mem_singleton] at hc
+    subst hc
+    cases Status.ofName ((info.lookup "status").getD "") <;> decide
+  have pb : ∀ c ∈ [' '], Printable c := by decide
+  have nl : String.utf8EncodeChar '\n' = [0x0A] := by decide
+  unfold Listing.rowText
+  rw [h]
+  cases hm : Status.markStyle (Status.ofAttentionName ((info.lookup "attention").getD "")) <;>
+    simp [Listing.renderPieces, Listing.badges, Listing.paint, hm, sgr_csi, utf8s_printable pm,
+      utf8s_printable pi, utf8s_printable pb, utf8s_printable pt, paint_nil, nl]
+
+/-- **`ls` prints its rows in color**: a listing in color is what `Listing.styled` prints of each
+row's text in the view's layout, within the terminal's width when it is known, each row's
+attention mark and state icon in their styles. -/
+theorem terminalListing_styled (width : Option Nat) (rows : List (List (String × String))) :
+    Listing.terminalListing true width rows =
+      Listing.styled (Listing.badges Status.ofAttentionName Status.ofName)
+        (Listing.rowText width
+          (Listing.Layout.of Terminal.Vt.charWidth Listing.cells rows width.isSome))
+        rows := by
+  rw [← Listing.layoutOf_eq]
+  unfold Listing.terminalListing Listing.styled
+  split
+  · rw [utf8s_printable
+        (by
+          simp only [Printable]; decide)]
+    decide
+  · simp only [↓reduceIte]
+    congr 1
+    funext r
+    exact renderPieces_badges width _ r
 
 /-- A window title linger sets is clean: one OSC 2 whose payload is printable. -/
 theorem title_ansi_clean (title : String) : Clean (Terminal.Title.ansi title) := by

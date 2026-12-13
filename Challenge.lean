@@ -4151,6 +4151,13 @@ theorem listing_exact_rejects_silent_in_color :
   sorry
 
 @[kills listing_exact]
+theorem listing_exact_rejects_plain_in_color :
+    ¬App.ListingExact (Display.Listings.plainInColor Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
 theorem listing_exact_rejects_programless :
     ¬App.ListingExact (Display.Listings.programless Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines

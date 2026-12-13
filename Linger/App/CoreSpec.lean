@@ -4130,9 +4130,12 @@ a column of width zero; a row's cells are, each of its own fields (`Display.List
 caption cell, of its caption (`Display.Listing.captionCell`), its program, its directory cell, of
 its caption (`Display.Listing.dirCell`), its age cell (`Display.Listing.ageCell`) and its watchers
 cell (`Display.Listing.watchCell`), each state and attention as its statuses read it; its name
-column is its name, padded to the column's width, each character as a listing shows it; and a
-row's text without a width is its columns, the four before its name and the name as they are, then
-what follows them without its trailing blanks. -/
+column is its name, padded to the column's width, each character as a listing shows it; a row's
+text without a width is its columns, the four before its name and the name as they are, then what
+follows them without its trailing blanks; and a terminal listing in color is the plain one with
+each row's attention mark in its attention's style and its state icon in its state's
+(`Display.Listing.badges`), each between the sequence that selects the style and the one that
+resets every attribute, and no other character styled (`Display.Listing.styled`). -/
 @[expose, reducible]
 def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textChar : Char → Char)
     (charWidth : Char → Nat) (J : Serve.Json) (encodeLines : Array Serve.Record → String)
@@ -4237,12 +4240,16 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
           ((Display.Listing.padTo charWidth layout.nameCol
                 ((info.lookup "name").getD "").toList).map
             textChar)) ∧
-    ∀ (layout : Display.Listing.Layout) (info : List (String × String)),
+    (∀ (layout : Display.Listing.Layout) (info : List (String × String)),
       L.rowText none layout info =
         (L.columns layout info).flatten.take (4 + ((info.lookup "name").getD "").length) ++
           (((L.columns layout info).flatten.drop
                   (4 + ((info.lookup "name").getD "").length)).reverse.dropWhile
-              (· == ' ')).reverse
+              (· == ' ')).reverse) ∧
+    ∀ width rows,
+      L.terminalListing true width rows =
+        Display.Listing.styled (Display.Listing.badges S.ofAttentionName S.ofName)
+          (L.rowText width (Display.Listing.Layout.of charWidth L.cells rows width.isSome)) rows
 
 /-! ## Views that change only when their meaning does -/
 

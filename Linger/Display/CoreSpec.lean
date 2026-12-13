@@ -168,6 +168,24 @@ answer, and an exclamation mark for a program that says an error stopped it. -/
 def State.conventional : List (State × Char) :=
   [(.exitedOk, '✓'), (.exitedBad, '✗'), (.unknown, '?'), (.errored, '!')]
 
+/-- A state's style, as the parameters of the SGR sequence that selects it. Foreground styles
+use the terminal's standard palette: what linger could not read is yellow, a failure red, success
+green and activity cyan. Quiet states dim the default foreground; no background or selection
+attribute belongs to a status. -/
+@[expose]
+def style : State → List Nat
+  | .working => [36]
+  | .unknown => [33]
+  | .exitedOk => [32]
+  | .exitedBad | .errored => [31]
+  | .idle | .paused | .resumable => [2, 39]
+
+/-- An attention's style: what asks for someone is yellow, and a blank mark has none. -/
+@[expose]
+def markStyle : Attention → Option (List Nat)
+  | .asked | .unread => some [33]
+  | .none => none
+
 end Linger.Display.Status
 
 namespace Linger.Display.Listing
@@ -422,6 +440,40 @@ def printed (rowText : List (String × String) → List Char) (rows : List (List
     List UInt8 :=
   if rows.isEmpty then "no sessions\n".toList.flatMap String.utf8EncodeChar
   else rows.flatMap fun row => (rowText row ++ ['\n']).flatMap String.utf8EncodeChar
+
+/-- **Characters in their styles**: each character in the style given at its place, if any,
+between the sequence that selects the style, `CSI <params> m`, and the one that resets every
+attribute, `CSI 0 m` (select graphic rendition, ECMA-48 8.3.117, written as the terminal's
+specification writes a control sequence, `Terminal.Vt.Ref.csi`), and every other character, one
+with no style or past the styles given, as itself; each character in UTF-8. -/
+@[expose]
+def paint : List (Option (List Nat)) → List Char → List UInt8
+  | _, [] => []
+  | some params :: styles, c :: cs =>
+    Terminal.Vt.Ref.csi params 0x6D ++ String.utf8EncodeChar c ++ Terminal.Vt.Ref.csi [0] 0x6D ++
+      paint styles cs
+  | none :: styles, c :: cs => String.utf8EncodeChar c ++ paint styles cs
+  | [], c :: cs => String.utf8EncodeChar c ++ paint [] cs
+
+/-- **The styles of a row's badges**, of how a listing reads an attention's and a state's word: the
+row's attention mark in its attention's style (`Status.markStyle`), the blank after it in none,
+and its state icon in its state's style (`Status.style`). -/
+@[expose]
+def badges (ofAttention : String → Status.Attention) (ofState : String → Status.State)
+    (row : List (String × String)) : List (Option (List Nat)) :=
+  [Status.markStyle (ofAttention ((row.lookup "attention").getD "")), none,
+    some (Status.style (ofState ((row.lookup "status").getD "")))]
+
+/-- **What a terminal listing prints in color**, of each row's styles and text: what `printed`
+prints, the text of each row on a line of its own or `no sessions` when there is no row, with each
+row's first characters in the styles `styles` gives the row (`paint`), so that with no style it is
+what `printed` prints. -/
+@[expose]
+def styled (styles : List (String × String) → List (Option (List Nat)))
+    (rowText : List (String × String) → List Char) (rows : List (List (String × String))) :
+    List UInt8 :=
+  if rows.isEmpty then "no sessions\n".toList.flatMap String.utf8EncodeChar
+  else rows.flatMap fun row => paint (styles row) (rowText row ++ ['\n'])
 
 /-- The longest start of `cs` that fits `room` display columns, each character as wide as
 `charWidth` says: what a terminal shows of a line it cuts at its edge. -/

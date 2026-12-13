@@ -205,6 +205,6 @@ theorem listing_exact_holds :
       fun _ _ => rfl, Display.Listing.rowStatus_ofRow, fun width rows =>
       ⟨Display.terminalListing_printed width rows, Display.terminalListing_unstyled width rows⟩,
       fun _ => rfl, Display.Listing.rowText_within, Display.Listing.columns_cells, fun _ => rfl,
-      fun _ _ => rfl, Display.Listing.rowText_columns⟩
+      fun _ _ => rfl, Display.Listing.rowText_columns, Display.terminalListing_styled⟩
 
 end Linger.App

@@ -609,6 +609,13 @@ def Listings.silentInColor (L : Listings) : Listings :=
     terminalListing := fun withColor width rows =>
       if withColor then [] else L.terminalListing false width rows }
 
+/-- Wrong listings: `L`, but a terminal listing that prints the plain listing when it colors, so
+that `ls` on a terminal shows no status in its color. The headline that a colored listing styles
+each row's mark and icon is shown to reject them. -/
+@[expose]
+def Listings.plainInColor (L : Listings) : Listings :=
+  { L with terminalListing := fun _ width rows => L.terminalListing false width rows }
+
 /-- Wrong listings: `L`, but a notification that writes its notice as it came, with no OSC 9
 around it and nothing taken out of it, so that a notice can reset the terminal. The headline that
 a notification is clean is shown to reject them. -/

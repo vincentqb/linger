@@ -418,6 +418,18 @@ theorem rowPieces_eq (layout : Layout) (info : List (String × String)) :
             style := some (Status.style (Status.ofName ((info.lookup "status").getD ""))) },
           { text, nameSpan := some (1, ((info.lookup "name").getD "").toList.length) }] := ⟨_, rfl⟩
 
+/-- A row's four pieces within any width: the styled mark, a space, the styled glyph, then the
+text whose name span is the name's. -/
+theorem rowPiecesIn_eq (width : Option Nat) (layout : Layout) (info : List (String × String)) :
+    ∃ text,
+      Linger.Display.Listing.rowPiecesIn width layout info =
+        [{ text := [Status.mark (Status.ofAttentionName ((info.lookup "attention").getD ""))],
+           style := Status.markStyle (Status.ofAttentionName ((info.lookup "attention").getD "")) },
+          { text := [' '] },
+          { text := [Status.icon (Status.ofName ((info.lookup "status").getD ""))],
+            style := some (Status.style (Status.ofName ((info.lookup "status").getD ""))) },
+          { text, nameSpan := some (1, ((info.lookup "name").getD "").toList.length) }] := ⟨_, rfl⟩
+
 /-! ## Each field from its one source -/
 
 /-- `filterMap` reads its function only on the list's elements. -/
