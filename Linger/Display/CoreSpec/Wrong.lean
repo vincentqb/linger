@@ -49,13 +49,6 @@ def tsv (rows : List (List (String × String))) : String :=
     (rows.map fun row =>
       String.join (row.map fun (key, value) => key ++ "\t" ++ value ++ "\n") ++ "\n")
 
-/-- The longest start of `cs` that fits `room` display columns, each character as wide as
-`charWidth` says: what a terminal shows of a line it cuts at its edge. -/
-@[expose]
-def fit (charWidth : Char → Nat) : Nat → List Char → List Char
-  | _, [] => []
-  | room, c :: cs => if charWidth c ≤ room then c :: fit charWidth (room - charWidth c) cs else []
-
 end Linger.Display.Listing
 
 namespace Linger.Display
@@ -388,6 +381,11 @@ def Listings.repeatsProgram (L : Listings) : Listings :=
       L.program
         (info.filter fun field => !["title", "status_text", "description"].contains field.1) }
 
+/-- Wrong listings: `L`, but a row's program is always empty. The headline that a row's program is
+its foreground program unless its caption already names it is shown to reject them. -/
+@[expose]
+def Listings.programless (L : Listings) : Listings := { L with program := fun _ => "" }
+
 /-- Wrong listings: `L`, but a row's text its columns before its name, by `S`'s glyphs, its name,
 each of its characters as `textChar` shows it, and an ellipsis, whatever its width. The headline
 that a row's text is no wider than its width is shown to reject them. -/
@@ -411,6 +409,29 @@ def Listings.cutWhole (charWidth : Char → Nat) (L : Listings) : Listings :=
       match width with
       | some w => Listing.fit charWidth w (L.rowText none layout info)
       | none => L.rowText none layout info }
+
+/-- A row's text without its cells: its attention's mark, a space, its state's icon, a space and
+its name, by `S`'s glyphs, each of the name's characters as `textChar` shows it. -/
+@[expose]
+def Listing.bare (S : Statuses) (textChar : Char → Char) (info : List (String × String)) :
+    List Char :=
+  S.mark (S.ofAttentionName ((info.lookup "attention").getD "")) ::
+    ' ' ::
+    S.icon (S.ofName ((info.lookup "status").getD "")) ::
+    ' ' :: ((info.lookup "name").getD "").toList.map textChar
+
+/-- Wrong listings: `L`, but a row's text within a width only its glyphs and its name
+(`Listing.bare`), and a terminal listing of a known width those texts, so that `ls` on a terminal
+shows no cell. The headline that a row's text within a width is its text with what follows its
+name cut to the room the width leaves is shown to reject them. -/
+@[expose]
+def Listings.widthBare (S : Statuses) (textChar : Char → Char) (L : Listings) : Listings :=
+  { L with
+    rowText := fun width layout info =>
+      if width.isSome then Listing.bare S textChar info else L.rowText width layout info
+    terminalListing := fun withColor width rows =>
+      if width.isSome then Listing.printed (Listing.bare S textChar) rows
+      else L.terminalListing withColor width rows }
 
 /-- Wrong listings: `L`, but a row's values joined in one column. The headline that a row's
 columns lay out its text is shown to reject them. -/
@@ -445,6 +466,17 @@ sources is shown to reject them. -/
 @[expose]
 def Listings.oneCell (L : Listings) : Listings :=
   { L with cells := fun info => [String.join (info.map (·.2))] }
+
+/-- Wrong listings: `L`, but each cell blanks as wide as it is, each character as wide as
+`charWidth` says, so that a view lays out its columns as before while its cells say nothing of what
+the columns show. The headline that each column after the name is its cell, cut and padded to its
+width, is shown to reject them. -/
+@[expose]
+def Listings.blankCells (charWidth : Char → Nat) (L : Listings) : Listings :=
+  { L with
+    cells := fun info =>
+      (L.cells info).map fun cell =>
+        String.ofList (List.replicate ((cell.toList.map charWidth).sum) ' ') }
 
 /-- Wrong listings: `L`, but porcelain as tab-separated values (`Listing.tsv`). The headline that
 porcelain is the records, one JSON line each, is shown to reject them. -/
@@ -484,11 +516,24 @@ a notification is clean is shown to reject them. -/
 def Listings.rawNotice (L : Listings) : Listings :=
   { L with notification := fun _ notice => notice.toList.flatMap String.utf8EncodeChar }
 
+/-- Wrong listings: `L`, but a notification that writes nothing, so that another session's ask
+reaches no desktop. The headline that a notification is one OSC 9 of the session's name and its
+notice is shown to reject them. -/
+@[expose]
+def Listings.silentNotice (L : Listings) : Listings := { L with notification := fun _ _ => [] }
+
 /-- Wrong listings: `L`, but a title that begins with the attention summary. The headline that a
 title keeps its end for the summary is shown to reject them. -/
 @[expose]
 def Listings.summaryFirst (L : Listings) : Listings :=
   { L with compose := fun session application summary _ => summary ++ session ++ application }
+
+/-- Wrong listings: `L`, but a title that is its attention summary's part alone, so that it names
+neither its session nor its application. The headline that a title is its session's name, then its
+application's title, then its summary is shown to reject them. -/
+@[expose]
+def Listings.titleless (L : Listings) : Listings :=
+  { L with compose := fun _ _ summary _ => if summary.isEmpty then "" else " · " ++ summary }
 
 /-- Wrong listings: `L`, but alerts in each sample for every session whose ask began after the
 client attached (`Alert.everySample`). The headline that an alert fires once per ask is shown to

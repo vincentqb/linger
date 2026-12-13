@@ -164,21 +164,12 @@ def lastText (info : List (String × String)) : String :=
   | none, some code => s!"exit {code}"
   | none, none => ""
 
-/-- The foreground program's command line, from the operating system's report: nothing while
-that is the session's login shell itself, as at its prompt. A row whose daemon reports no
-foreground but which has no `pid`, as a peer's, has its command. -/
-def foregroundText (info : List (String × String)) : String :=
-  if (info.lookup "fg").isSome then
-    if look info "login" == "true" && look info "fgpid" == look info "pid" then ""
-    else look info "fg"
-  else if (look info "pid").isEmpty then look info "cmd" else ""
-
-/-- The program in the terminal's foreground, as its command line: nothing while that is the
-session's login shell itself, as at its prompt, or when the caption already names it. A row
-whose daemon reports no foreground but which has no `pid`, as a peer's, shows its command. -/
+/-- The program in the terminal's foreground, as its command line (`foreground`): nothing while
+that is the session's login shell itself, as at its prompt, or when the caption already names it.
+A row whose daemon reports no foreground but which has no `pid`, as a peer's, shows its command. -/
 def program (info : List (String × String)) : String :=
-  if decide ((command (foregroundText info)).toList <:+: (caption info).toList) then ""
-  else foregroundText info
+  if decide ((command (foreground info)).toList <:+: (caption info).toList) then ""
+  else foreground info
 
 /-- How a saved row's program ended, in the words a client prints when a session ends, from the
 `exit`, `signal` and `outcome` fields `Session.outcomeFields` writes: `none` for a row that

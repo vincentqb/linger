@@ -713,6 +713,77 @@ theorem terminalListing_plain_printable (width : Option Nat)
     · exact Or.inl (utf8s_no_ctl _ b h)
     · exact Or.inr (by simpa using h)
 
+/-! ## Each part as the specification states it -/
+
+/-- **A row's program is the one the specification states**: its foreground program
+(`foreground`), unless the caption holds that program's command. -/
+theorem program_eq (info : List (String × String)) :
+    program info =
+      if (command (foreground info)).toList <:+: (caption info).toList then ""
+      else foreground info := by
+  unfold program
+  by_cases holds : (command (foreground info)).toList <:+: (caption info).toList <;> simp [holds]
+
+/-- `takeCols` is the specification's `fit` over a terminal's widths. -/
+theorem takeCols_eq_fit (room : Nat) (cs : List Char) :
+    takeCols room cs = fit Terminal.Vt.charWidth room cs := by
+  induction cs generalizing room with
+  | nil => rfl
+  | cons c cs ih => simp only [takeCols, fit, ih]
+
+/-- `cut` is the specification's `clip` over a terminal's widths. -/
+theorem cut_eq_clip (room : Nat) (cs : List Char) :
+    cut room cs = clip Terminal.Vt.charWidth room cs := by
+  simp only [cut, clip, cols, takeCols_eq_fit, Terminal.Render.dropTrailingBlanks]
+
+/-- **A row's text within a width is the one the specification states**: its text, its four
+columns before its name and the name whole, then what follows them cut to the room the width
+leaves (`clip`). -/
+theorem rowText_within (w : Nat) (layout : Layout) (info : List (String × String)) :
+    rowText (some w) layout info =
+      (rowText none layout info).take (4 + ((info.lookup "name").getD "").length) ++
+        clip Terminal.Vt.charWidth
+          (w - 4 - (((info.lookup "name").getD "").toList.map Terminal.Vt.charWidth).sum)
+          ((rowText none layout info).drop (4 + ((info.lookup "name").getD "").length)) := by
+  simp only [rowText, rowPiecesIn, piecesOf, look, List.flatMap_cons, List.flatMap_nil,
+    List.append_nil]
+  generalize Terminal.Render.dropTrailingBlanks _ = tail
+  have long :
+    ([Status.mark (Status.ofAttentionName ((info.lookup "attention").getD ""))] ++
+          ([' '] ++
+            ([Status.icon (Status.ofName ((info.lookup "status").getD ""))] ++
+              List.map Terminal.Render.textChar
+                (' ' :: ((info.lookup "name").getD "").toList)))).length =
+      4 + ((info.lookup "name").getD "").length := by
+    simp only [List.length_append, List.length_cons, List.length_nil, List.length_map,
+      String.length_toList]
+    omega
+  rw [← List.append_assoc, ← List.append_assoc, ← List.append_assoc]
+  rw [← List.append_assoc, ← List.append_assoc, ← List.append_assoc]
+  rw [← List.append_assoc, ← List.append_assoc] at long
+  rw [List.take_left' long, List.drop_left' long, cut_eq_clip]
+  rfl
+
+/-- **The columns after a row's name are the ones the specification states**: each cell cut to
+its column's width and padded to it (`clip`, `padTo`), between two blanks, each character as a
+listing shows it, and nothing for a column of width zero. -/
+theorem columns_cells (layout : Layout) (info : List (String × String)) :
+    (columns layout info).drop 3 =
+      layout.widths.zipIdx.map fun wi =>
+        (if wi.1 = 0 then []
+            else
+              ' ' ::
+                  padTo Terminal.Vt.charWidth wi.1
+                    (clip Terminal.Vt.charWidth wi.1 ((cells info).getD wi.2 "").toList) ++
+                [' ']).map
+          Terminal.Render.textChar := by
+  simp only [columns, segments, cells_project, List.map_map, List.cons_append, List.nil_append,
+    List.drop_succ_cons, List.drop_zero]
+  apply List.map_congr_left
+  intro wi _
+  simp only [Function.comp, cut_eq_clip]
+  rfl
+
 end Linger.Display.Listing
 
 /-! ## linger's listings

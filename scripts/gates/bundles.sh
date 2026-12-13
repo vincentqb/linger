@@ -32,5 +32,5 @@ pins="$(awk '
       if (!ok) print k } }' \
   $(git ls-files -- 'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/Proofs/*.lean') /dev/null)"
 [ -z "$pins" ] || fail "a bundle's field has no rfl pin in a Proofs module: $(printf '%s\n' "$pins" | sort | tr '\n' ';')"
-import_closure Linger/Display/CoreCode/Title.lean 'import Linger.Target.CoreCode.Name;'
+import_closure Linger/Display/CoreCode/Title.lean 'import Linger.Target.CoreSpec;'
 import_closure Linger/Os/CoreCode/Env.lean 'public import Linger.Os.CoreSpec;'

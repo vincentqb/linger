@@ -2,6 +2,8 @@ module
 
 import all Linger.Display.CoreCode.Alert
 import all Linger.Display.Proofs.Clean
+import all Terminal.CoreCode.Title
+import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Title
 
 /-! # Alerts of another session's ask — once per ask, never one's own, never one from before, clean
@@ -52,5 +54,15 @@ theorem known_length (before : List (String × Nat)) (current : List (String × 
 /-- What a client writes for a session's ask is one OSC 9 whose text is printable. -/
 theorem notification_clean (name notice : String) : Clean (notification name notice) :=
   clean_piece (fun c hc => Terminal.Title.payload_safe _ c hc)
+
+/-- **What a client writes for a session's ask is the notification the specification states**:
+one OSC 9 of the session's name and its notice, or `bell`, as a title shows text
+(`noticeText`). -/
+theorem notification_eq (name notice : String) :
+    notification name notice = (Piece.notify (noticeText name notice)).bytes := by
+  have same : Terminal.Render.textChar = Terminal.Render.scrub :=
+    funext Terminal.Render.textChar_eq_scrub
+  simp only [notification, text, noticeText, Terminal.Title.payload, Terminal.Title.shown,
+    Terminal.Title.cap, Terminal.Title.maxChars, same]
 
 end Linger.Display.Alert

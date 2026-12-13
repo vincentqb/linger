@@ -1,6 +1,6 @@
 module
 
-import Linger.Target.CoreCode.Name
+import Linger.Target.CoreSpec
 
 public section
 

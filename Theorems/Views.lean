@@ -388,7 +388,7 @@ private theorem views_stable_rejects_unheld_parts :
   intro h
   have shown :=
     congrArg Selector.Picker.Snapshot.records
-      (h.2.2.2.2.2.2.2.2.2.2.2.2.2
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.1
         { candidates := ["s"], records := [[("name", "s"), ("status", "idle")]] }
         { candidates := ["s"], records := [[("name", "s"), ("state", "live")]] } fun _ => default)
   exact absurd shown (by decide)
@@ -1101,6 +1101,72 @@ theorem views_stable_rejects_relist_top :
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing :=
   views_stable_rejects_relist_top_parts
 
+private theorem views_stable_rejects_silent_notice_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.silentNotice Display.listing) := by
+  -- a bell of `a` would reach no desktop
+  intro h
+  have told := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a" ""
+  revert told
+  simp [Display.Listings.silentNotice, Display.Piece.bytes]
+
+theorem views_stable_rejects_silent_notice :
+    ¬App.ViewsStable.of Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
+        (Display.Listings.silentNotice Display.listing) :=
+  views_stable_rejects_silent_notice_parts
+
+private theorem views_stable_rejects_titleless_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.titleless Display.listing) := by
+  -- the title of a quiet session `a` would be empty
+  intro h
+  have titled := congrArg String.length (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 "a" "" "" 10)
+  revert titled
+  simp only [Display.Listings.titleless, Display.Title.composed, Name.shown,
+    String.length_append, String.length_ofList, List.length_map]
+  decide +kernel
+
+theorem views_stable_rejects_titleless :
+    ¬App.ViewsStable.of Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
+        (Display.Listings.titleless Display.listing) :=
+  views_stable_rejects_titleless_parts
+
 theorem chooser_shows :
     Selector.Picker.Shows Selector.impl
       (fun v : Vt.Vt =>
@@ -1395,7 +1461,7 @@ theorem listing_exact_rejects_repeated_program :
   -- `vim` beside a caption that already names it
   intro h
   have repeated := (h.2.2.1 [("title", "vim"), ("fg", "vim")]).2.2.2
-  have fg : Listing.foregroundText [("fg", "vim")] = "vim" := by decide
+  have fg : Listing.foreground [("fg", "vim")] = "vim" := by decide
   have bare : Listing.caption [("fg", "vim")] = "" := by decide
   have named : Display.listing.caption [("title", "vim"), ("fg", "vim")] = "vim" := by decide
   have kept :
@@ -1539,7 +1605,7 @@ theorem listing_exact_rejects_silent :
         Selector.impl Target.impl Import.impl := by
   -- with no row, `ls` prints `no sessions`
   intro h
-  exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.2 none []).1 (by decide +kernel)
+  exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.1 none []).1 (by decide +kernel)
 
 theorem listing_exact_rejects_silent_in_color :
     ¬App.ListingExact (Display.Listings.silentInColor Display.listing) Display.status
@@ -1547,12 +1613,52 @@ theorem listing_exact_rejects_silent_in_color :
         Selector.impl Target.impl Import.impl := by
   -- with no row, `ls` in color prints `no sessions` too
   intro h
-  have styled := (h.2.2.2.2.2.2.2.2.2.2.2.2 none []).2
-  rw [(h.2.2.2.2.2.2.2.2.2.2.2.2 none []).1] at styled
+  have styled := (h.2.2.2.2.2.2.2.2.2.2.2.2.1 none []).2
+  rw [(h.2.2.2.2.2.2.2.2.2.2.2.2.1 none []).1] at styled
   have empty :
       (Display.Listings.silentInColor Display.listing).terminalListing true none [] = [] := rfl
   rw [empty, Display.unstyled_nil] at styled
   exact absurd styled (by decide +kernel)
+
+theorem listing_exact_rejects_programless :
+    ¬App.ListingExact (Display.Listings.programless Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- `vim` in the foreground, under no caption
+  intro h
+  have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("fg", "vim")]
+  have fg : Listing.foreground [("fg", "vim")] = "vim" := by decide
+  have bare : (Display.Listings.programless Display.listing).caption [("fg", "vim")] = "" := by
+    decide
+  change "" = _ at shown
+  rw [fg, bare, command_vim] at shown
+  revert shown
+  decide
+
+theorem listing_exact_rejects_width_bare :
+    ¬App.ListingExact
+        (Display.Listings.widthBare Display.status Terminal.Render.textChar Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  -- a row `a` whose foreground program runs in `d`, eighty columns wide, would not show `d`
+  intro h
+  have within :=
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 80 { nameCol := 1, widths := [0, 0, 1] }
+      [("name", "a"), ("fgdir", "d")]
+  revert within
+  decide +kernel
+
+theorem listing_exact_rejects_blank_cells :
+    ¬App.ListingExact (Display.Listings.blankCells Terminal.Vt.charWidth Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  -- a row `a` whose foreground program runs in `d` would show `d` as a blank
+  intro h
+  have shown :=
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 { nameCol := 1, widths := [0, 0, 1] }
+      [("name", "a"), ("fgdir", "d")]
+  revert shown
+  decide +kernel
 
 theorem chooser_explicit :
     Selector.Picker.Explicit Selector.impl Display.listing := Selector.Picker.explicit_holds

@@ -1,6 +1,7 @@
 module
 
 import all Linger.Display.CoreCode.Title
+import Linger.Display.CoreSpec
 import Terminal.Proofs.Title
 
 namespace Linger.Display.Title
@@ -90,5 +91,19 @@ theorem compose_payload_attention_last (session application summary : String)
   simp only [hs, Bool.false_eq_true, ite_false] at hb ⊢
   apply Terminal.Title.payload_append
   simpa only [String.length_append] using hb
+
+/-- A string's first `n` characters, copied, are the string of its first `n` characters. -/
+theorem copy_take (s : String) (n : Nat) : (s.take n).copy = String.ofList (s.toList.take n) := by
+  apply String.toList_inj.mp
+  rw [String.toList_copy_take, String.toList_ofList]
+
+/-- **A title is the one the specification states** (`composed`): the session's name as a title
+shows it, then as much of the application's title as leaves room for the summary, then the
+summary. -/
+theorem compose_eq (session application summary : String) (capacity : Nat) :
+    compose session application summary capacity =
+      composed session application summary capacity := by
+  unfold compose composed
+  simp only [copy_take]
 
 end Linger.Display.Title

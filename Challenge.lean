@@ -4464,6 +4464,36 @@ theorem views_stable_rejects_relist_top :
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl Display.listing := by
   sorry
 
+@[kills views_stable]
+theorem views_stable_rejects_silent_notice :
+    ¬App.ViewsStable.of Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
+        (Display.Listings.silentNotice Display.listing) := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_titleless :
+    ¬App.ViewsStable.of Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.impl
+        (Display.Listings.titleless Display.listing) := by
+  sorry
+
 theorem chooser_shows :
     Selector.Picker.Shows Selector.impl
       (fun v : Vt.Vt =>
@@ -4716,6 +4746,28 @@ theorem listing_exact_rejects_silent_in_color :
     ¬App.ListingExact (Display.Listings.silentInColor Display.listing) Display.status
         Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_programless :
+    ¬App.ListingExact (Display.Listings.programless Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_width_bare :
+    ¬App.ListingExact
+        (Display.Listings.widthBare Display.status Terminal.Render.textChar Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_blank_cells :
+    ¬App.ListingExact (Display.Listings.blankCells Terminal.Vt.charWidth Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   sorry
 
 theorem chooser_explicit : Selector.Picker.Explicit Selector.impl Display.listing := by sorry

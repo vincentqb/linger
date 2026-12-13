@@ -3804,11 +3804,16 @@ reads from porcelain the targets of the records and each one's fields, when each
 target and no two are the same; a pane's dismissal records the pane's end and touches no socket,
 checkpoint, entry or notification socket, so that a later listing that keeps that end does not show
 the pane; each attention and state is the status of some observation; a row's status is the one its
-statuses give it, by where it came from (`Display.Statuses.ofRow`); and a terminal listing prints
-each row's text in the view's layout (`Display.Listing.Layout.of`), within the terminal's width when
-it is known, on a line of its own, or `no sessions` when there is no row
-(`Display.Listing.printed`), and, when it colors, those bytes with styles among them
-(`Display.unstyled`). -/
+statuses give it, by where it came from (`Display.Statuses.ofRow`); a terminal listing prints each
+row's text in the view's layout (`Display.Listing.Layout.of`), within the terminal's width when it
+is known, on a line of its own, or `no sessions` when there is no row (`Display.Listing.printed`),
+and, when it colors, those bytes with styles among them (`Display.unstyled`); a row's program is its
+foreground program (`Display.Listing.foreground`), unless the caption holds that program's command;
+a row's text within a width is its text, its four columns before its name and the name whole, and
+then what follows them cut to the room the width leaves (`Display.Listing.clip`); and the columns
+after a row's name are its cells, each cut to its column's width and padded to it
+(`Display.Listing.padTo`), between two blanks, each character as a listing shows it, and nothing for
+a column of width zero. -/
 @[expose, reducible]
 def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textChar : Char → Char)
     (charWidth : Char → Nat) (J : Serve.Json) (encodeLines : Array Serve.Record → String)
@@ -3878,11 +3883,34 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
         [[S.mark (S.ofAttentionName ((info.lookup "attention").getD "")), ' '],
           [S.icon (S.ofName ((info.lookup "status").getD "")), ' ']]) ∧
     (∀ row, L.rowStatus row = S.ofRow row) ∧
-    ∀ width rows,
+    (∀ width rows,
       L.terminalListing false width rows =
           Display.Listing.printed
             (L.rowText width (Display.Listing.Layout.of charWidth L.cells rows width.isSome)) rows ∧
-        Display.unstyled (L.terminalListing true width rows) = L.terminalListing false width rows
+        Display.unstyled (L.terminalListing true width rows) = L.terminalListing false width rows) ∧
+    (∀ info : List (String × String),
+      L.program info =
+        if
+            (Display.Listing.command (Display.Listing.foreground info)).toList <:+:
+              (L.caption info).toList then
+          ""
+        else Display.Listing.foreground info) ∧
+    (∀ w layout (info : List (String × String)),
+      L.rowText (some w) layout info =
+        (L.rowText none layout info).take (4 + ((info.lookup "name").getD "").length) ++
+          Display.Listing.clip charWidth
+            (w - 4 - (((info.lookup "name").getD "").toList.map charWidth).sum)
+            ((L.rowText none layout info).drop (4 + ((info.lookup "name").getD "").length))) ∧
+    ∀ (layout : Display.Listing.Layout) (info : List (String × String)),
+      (L.columns layout info).drop 3 =
+        layout.widths.zipIdx.map fun wi =>
+          (if wi.1 = 0 then []
+              else
+                ' ' ::
+                    Display.Listing.padTo charWidth wi.1
+                      (Display.Listing.clip charWidth wi.1 ((L.cells info).getD wi.2 "").toList) ++
+                  [' ']).map
+            textChar
 
 /-! ## Views that change only when their meaning does -/
 
@@ -3891,26 +3919,30 @@ steps, enters with a first listing and lists again, paints frames, their rows an
 two of them, says when its listings query remote hosts and keeps the rows a listing found no answer
 for, the terminals it draws on (`ready`), how such a terminal takes bytes and shows a row and its
 size, a session's step and the status it has seen, and listings (`Display.Listings`), which compose
-a title, give the alerts of a listing, sort its rows and order names: at every state a chooser
-holds, a relisting keeps the order of the rows still listed and adds the new ones after them, unless
-it resorts, and keeps the query, taking the descriptions it is given, and the cursor on the row of
-the target it was on while the rows the state shows (`Selector.Picker.rows`) still hold it, and
-otherwise where it was, within those rows, and entering keeps the order shown, adds the new rows
-after it and keeps the query, with the cursor on the focus when the query is empty and the focus is
-listed, and on the first row otherwise; at every two states a chooser holds, the update between
-their frames brings a ready terminal from the first frame to the second, leaves each row the two
-frames share as it was, and costs no more than a cursor move and the row for each row that changed;
-a listing queries remote hosts exactly when every event before it was a key, so before the first
-listing, or a refresh key came since the last one; ticks leave the status a session has seen alone,
-at every state; a title keeps its end for the attention summary; an alert names each session, other
-than one's own, whose ask began after the client attached and after every ask of it the client knew
-of, once when the listing names each session once; a sort keeps the rows, puts those that need
-attention first, keeps each row's place when no row's attention changed and every live row stays
-live, puts no ended row above a live one of its attention, and orders the rows by attention, then
-lifecycle, then as they were listed; names compare as a strict total order that reads numbers by
-value; and a later listing shows each live target it found no answer for (`live`, `unknown`), which
-the snapshot shown before it listed, with that snapshot's row, so that a late daemon's row keeps
-what it last answered and its place in a sort, and every other row as it was listed. -/
+a title, give the alerts of a listing and the notification of each, sort its rows and order names:
+at every state a chooser holds, a relisting keeps the order of the rows still listed and adds the
+new ones after them, unless it resorts, and keeps the query, taking the descriptions it is given,
+and the cursor on the row of the target it was on while the rows the state shows
+(`Selector.Picker.rows`) still hold it, and otherwise where it was, within those rows, and entering
+keeps the order shown, adds the new rows after it and keeps the query, with the cursor on the focus
+when the query is empty and the focus is listed, and on the first row otherwise; at every two states
+a chooser holds, the update between their frames brings a ready terminal from the first frame to the
+second, leaves each row the two frames share as it was, and costs no more than a cursor move and the
+row for each row that changed; a listing queries remote hosts exactly when every event before it was
+a key, so before the first listing, or a refresh key came since the last one; ticks leave the status
+a session has seen alone, at every state; a title keeps its end for the attention summary; an alert
+names each session, other than one's own, whose ask began after the client attached and after every
+ask of it the client knew of, once when the listing names each session once; a sort keeps the rows,
+puts those that need attention first, keeps each row's place when no row's attention changed and
+every live row stays live, puts no ended row above a live one of its attention, and orders the rows
+by attention, then lifecycle, then as they were listed; names compare as a strict total order that
+reads numbers by value; a later listing shows each live target it found no answer for (`live`,
+`unknown`), which the snapshot shown before it listed, with that snapshot's row, so that a late
+daemon's row keeps what it last answered and its place in a sort, and every other row as it was
+listed; an alert's notification is one OSC 9 of the session's name and its notice, or `bell`, as a
+title shows text (`Display.noticeText`); and a title is the session's name as a title shows it, then
+as much of the application's title as leaves room for the summary, then the summary
+(`Display.Title.composed`). -/
 @[expose, reducible]
 def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
     (feed : T → List UInt8 → T) (getRow : T → Nat → Row) (colCount rowCount : T → Nat)
@@ -4051,7 +4083,7 @@ def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
         (∀ c, p.toList.getLast? = some c → c.isDigit = false) →
         (∀ c, q.toList.head? = some c → c.isDigit = false) →
         L.before (p ++ toString n ++ q) (p ++ toString m ++ q) = true) ∧
-    ∀ (previous incoming : Selector.Picker.Snapshot) (status : String → Display.Status.Status),
+    (∀ (previous incoming : Selector.Picker.Snapshot) (status : String → Display.Status.Status),
       Sel.hold previous incoming status =
         { incoming with
           records :=
@@ -4061,6 +4093,11 @@ def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
                     record.lookup "state" = some "live" ∧
                       (status target).state = .unknown ∧ target ∈ previous.candidates then
                   Sel.row previous target
-                else record }
+                else record }) ∧
+    (∀ name notice : String,
+      L.notification name notice = (Display.Piece.notify (Display.noticeText name notice)).bytes) ∧
+    ∀ (session application summary : String) (capacity : Nat),
+      L.compose session application summary capacity =
+        Display.Title.composed session application summary capacity
 
 end Linger.App

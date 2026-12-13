@@ -165,7 +165,7 @@ theorem ListingExact.terminalListing_printed
     L.terminalListing false width rows =
       Display.Listing.printed
         (L.rowText width (Display.Listing.Layout.of charWidth L.cells rows width.isSome)) rows :=
-  (h.2.2.2.2.2.2.2.2.2.2.2.2 width rows).1
+  (h.2.2.2.2.2.2.2.2.2.2.2.2.1 width rows).1
 
 /-- Of any parts whose listings are exact, a terminal listing in color, without its styles, is the
 listing without color. -/
@@ -173,7 +173,7 @@ theorem ListingExact.terminalListing_unstyled
     (h : ListingExact L S textChar charWidth J encodeLines Sel T I) (width : Option Nat)
     (rows : List (List (String × String))) :
     Display.unstyled (L.terminalListing true width rows) = L.terminalListing false width rows :=
-  (h.2.2.2.2.2.2.2.2.2.2.2.2 width rows).2
+  (h.2.2.2.2.2.2.2.2.2.2.2.2.1 width rows).2
 
 end Linger.App
 
@@ -198,6 +198,7 @@ theorem listing_exact_holds :
         Import.Resurrect.dismiss_hides saved later pane panes kept
       exact ⟨sockets, checkpoints, rfl, rfl, endings, unlisted⟩, Display.Status.reachable,
       fun _ _ => rfl, Display.Listing.rowStatus_ofRow, fun width rows =>
-      ⟨Display.terminalListing_printed width rows, Display.terminalListing_unstyled width rows⟩⟩
+      ⟨Display.terminalListing_printed width rows, Display.terminalListing_unstyled width rows⟩,
+      Display.Listing.program_eq, Display.Listing.rowText_within, Display.Listing.columns_cells⟩
 
 end Linger.App

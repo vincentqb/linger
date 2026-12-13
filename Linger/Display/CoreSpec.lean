@@ -2,6 +2,7 @@ module
 
 public import Terminal.CoreSpec
 public import ExactJSON.Value
+public import Linger.Target.CoreSpec
 
 public section
 
@@ -260,6 +261,19 @@ def cellSources : List (List String) :=
 @[expose]
 def command (line : String) : String := (((line.splitOn " ").headD "").splitOn "/").getLast?.getD ""
 
+/-- **The foreground program's command line**, from the operating system's report: nothing while
+that is the session's login shell itself, as at its prompt. A row whose daemon reports no
+foreground but which has no `pid`, as a peer's, has its command. -/
+@[expose]
+def foreground (info : List (String × String)) : String :=
+  if (info.lookup "fg").isSome then
+    if
+        (info.lookup "login").getD "" == "true" &&
+          (info.lookup "fgpid").getD "" == (info.lookup "pid").getD "" then
+      ""
+    else (info.lookup "fg").getD ""
+  else if ((info.lookup "pid").getD "").isEmpty then (info.lookup "cmd").getD "" else ""
+
 /-- A count of seconds, in its largest whole unit: `42s`, `5m`, `3h` or `2d`. -/
 @[expose]
 def ago (seconds : Nat) : String :=
@@ -301,6 +315,29 @@ def printed (rowText : List (String × String) → List Char) (rows : List (List
     List UInt8 :=
   if rows.isEmpty then "no sessions\n".toList.flatMap String.utf8EncodeChar
   else rows.flatMap fun row => (rowText row ++ ['\n']).flatMap String.utf8EncodeChar
+
+/-- The longest start of `cs` that fits `room` display columns, each character as wide as
+`charWidth` says: what a terminal shows of a line it cuts at its edge. -/
+@[expose]
+def fit (charWidth : Char → Nat) : Nat → List Char → List Char
+  | _, [] => []
+  | room, c :: cs => if charWidth c ≤ room then c :: fit charWidth (room - charWidth c) cs else []
+
+/-- **`cs` cut to `room` display columns**, each character as wide as `charWidth` says: whole when
+it fits, else what fits before an ellipsis (`fit`), its trailing blanks dropped, or nothing when
+there is no room. -/
+@[expose]
+def clip (charWidth : Char → Nat) (room : Nat) (cs : List Char) : List Char :=
+  if (cs.map charWidth).sum ≤ room then cs
+  else
+    if room = 0 then []
+    else ((fit charWidth (room - 1) cs).reverse.dropWhile (· == ' ')).reverse ++ ['…']
+
+/-- `cs` padded with blanks to `width` display columns, each character as wide as `charWidth`
+says. -/
+@[expose]
+def padTo (charWidth : Char → Nat) (width : Nat) (cs : List Char) : List Char :=
+  cs ++ List.replicate (width - (cs.map charWidth).sum) ' '
 
 /-- The progress a field of an answer names, as a daemon writes it: `normal`, `error`,
 `indeterminate` and `paused` each the state of its name, and any other text none. -/
@@ -531,6 +568,13 @@ def Piece.Ok : Piece → Prop
 def Clean (bytes : List UInt8) : Prop :=
   ∃ pieces : List Piece, (∀ p ∈ pieces, p.Ok) ∧ pieces.flatMap Piece.bytes = bytes
 
+/-- **The text of a desktop notification that a session asks**, of its name and its notice: the
+name, `: ` and the notice, or `bell` when it has none, as a window title shows text
+(`Terminal.Title.shown`). -/
+@[expose]
+def noticeText (name notice : String) : List Char :=
+  Terminal.Title.shown s!"{name}: {if notice.isEmpty then "bell" else notice}"
+
 /-- Whether a byte may stand among a select graphic rendition's parameters: a decimal digit or
 `;`. -/
 @[expose]
@@ -571,6 +615,21 @@ def View.lifecycle : Status.State → Nat
   | .unknown => 3
 
 end Linger.Display
+
+namespace Linger.Display.Title
+
+/-- **A terminal's title**, of its session's name, its application's title, the attention summary
+and the title's capacity: the name as a title shows it (`Target.Name.shown`), then ` · ` and as
+much of the application's title as leaves room within the capacity for its separator and the
+summary, when any of it is left, then ` · ` and the summary, when there is one. -/
+@[expose]
+def composed (session application summary : String) (capacity : Nat) : String :=
+  let name := Target.Name.shown session
+  let suffix := if summary.isEmpty then "" else " · " ++ summary
+  let shown := String.ofList (application.toList.take (capacity - name.length - suffix.length - 3))
+  name ++ (if shown.isEmpty then "" else " · " ++ shown) ++ suffix
+
+end Linger.Display.Title
 
 /-! ## linger's statuses and listings
 

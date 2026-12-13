@@ -41,8 +41,4 @@ def usable (s : String) : Bool :=
 def exactName (s : String) : Option String :=
   if usable s || (exactKey s).isSome then some s else none
 
-/-- A name as a title shows it: each character a name may not hold, but `@`, as `_`. -/
-def shown (s : String) : String :=
-  String.ofList (s.toList.map fun c => if textChar c || c == '@' then c else '_')
-
 end Linger.Target.Name

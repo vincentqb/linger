@@ -44,6 +44,10 @@ a host. -/
 @[expose] def textChar (c : Char) : Bool :=
   !(c.toNat < 0x20 || c.toNat == 0x7F || (0x80 ≤ c.toNat && c.toNat < 0xA0)) && c != '@'
 
+/-- A name as a title shows it: each character a name may not hold, but `@`, as `_`. -/
+@[expose] def shown (s : String) : String :=
+  String.ofList (s.toList.map fun c => if textChar c || c == '@' then c else '_')
+
 /-- The most bytes a name takes in UTF-8, so that its entry in the names directory, which spells a
 name that is no key in hexadecimal, stays within a file name's 255 bytes. -/
 @[expose] def maxBytes : Nat := 120

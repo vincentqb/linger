@@ -324,6 +324,7 @@ theorem views_stable_holds :
     Display.View.sort_keeps_place, Display.View.sort_live_above_done,
     fun status earlier rows listed =>
     ⟨Display.View.sort_perm status rows, Display.View.sort_two_keys status earlier rows listed⟩,
-    Display.View.before_total, Display.View.before_number, Selector.Picker.hold_keeps⟩
+    Display.View.before_total, Display.View.before_number, Selector.Picker.hold_keeps,
+    Display.Alert.notification_eq, Display.Title.compose_eq⟩
 
 end Linger.App
