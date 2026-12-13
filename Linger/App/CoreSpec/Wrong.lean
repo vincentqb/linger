@@ -1649,6 +1649,21 @@ def closesWhenEmpty {σ : Type} (subscription : σ → Option Id) (step : σ →
     | none => step s (.sampled [])
   | ev => step s ev
 
+/-- A wrong part: a connection, of states read as `subscription`, that, each time a request
+performed for a line's call answers, holds the state the opening of its subscription's listing that
+found no records leaves (`Event.opened`), sending what the answer sends, and otherwise steps as
+`step` does. -/
+@[expose]
+def forgetsOnAnswer {σ : Type} (subscription : σ → Option Id) (step : σ → Event → σ × List Effect)
+    (s : σ) : Event → σ × List Effect
+  | .answered (.call ticket) found shows =>
+    match subscription s with
+    | some key =>
+      ((step (step s (.answered (.call ticket) found shows)).1 (.opened key [])).1,
+        (step s (.answered (.call ticket) found shows)).2)
+    | none => step s (.answered (.call ticket) found shows)
+  | ev => step s ev
+
 /-- A wrong part: a step that takes a listing's records as told to the subscriber, holding the state
 a free writer leaves after the listing, while sending what the listing sends, and otherwise steps as
 `step` does. -/
@@ -2046,6 +2061,12 @@ def Machine.openedEmpty (M : Machine W) : Machine W := { M with step := Serve.op
 @[expose]
 def Machine.closesWhenEmpty (M : Machine W) : Machine W :=
   { M with step := Serve.closesWhenEmpty M.subscription M.step }
+
+/-- A wrong connection: one that forgets its sessions table each time a request performed for a
+line's call answers (`forgetsOnAnswer`). -/
+@[expose]
+def Machine.forgetsOnAnswer (M : Machine W) : Machine W :=
+  { M with step := Serve.forgetsOnAnswer M.subscription M.step }
 
 /-- A wrong connection: one that takes a listing's records as told (`sampledTold`). -/
 @[expose]

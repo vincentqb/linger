@@ -3017,6 +3017,40 @@ structure Screener (V : Type) where
   (`Table.changes`). -/
   frames : Nat → Option Table.Grid → Table.Grid → Table.Frame
 
+/-- **The sessions table's frame**, of the connection whose calls `reader` reads, whose states read
+as `phase`, `subscription`, the records it last told its subscriber, `told`, and the latest records
+a listing found, `latest`, and whose transition is `step`, at `s` hearing `ev`: the subscription,
+the records told and the latest stay as they were; or nothing is told and nothing latest after a
+`sessions/subscribe`, a request of its own in a ready connection, which opens the subscription
+under its id, or after a line in a ready connection that calls `sessions/unsubscribe` of the
+subscription open, which closes it; or, in a ready connection with a subscription open, `ev` is the
+opening of its listing, or, once it told records and holds the latest, the writer's being free or a
+later listing's records, whose changes `SubscriptionsExact` states. -/
+@[expose]
+def TableKept {σ : Type} (reader : FromValue Method) (phase : σ → Phase)
+    (subscription : σ → Option Id) (told latest : σ → Option (List Record))
+    (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) : Prop :=
+  subscription (step s ev).1 = subscription s ∧
+      told (step s ev).1 = told s ∧ latest (step s ev).1 = latest s ∨
+    told (step s ev).1 = none ∧
+      latest (step s ev).1 = none ∧
+      ((∃ v id params version,
+          phase s = .ready version ∧
+            ev = .received (.ok v) ∧
+            ExactJSON.RPC.request? v = some (some id, "sessions/subscribe", params) ∧
+            subscription (step s ev).1 = some id) ∨
+        ∃ id read version,
+          phase s = .ready version ∧
+            subscription s = some id ∧
+            ev = .received read ∧
+            Method.«sessions/unsubscribe» id ∈ Calls reader read ∧
+            subscription (step s ev).1 = none) ∨
+    ∃ id version,
+      phase s = .ready version ∧
+        subscription s = some id ∧
+        ((∃ rows, ev = .opened id rows) ∨
+          (told s).isSome ∧ (latest s).isSome ∧ (ev = .writable ∨ ∃ rows, ev = .sampled rows))
+
 /-- **Subscriptions are exact**, of what `serve` shows of a terminal, `Sc` (`Screener`), whose
 `render` gives the screens of the terminals `live` admits, as `capture` prints them
 (`screenText`), whose rows `rowCount` counts and `getRow` gives, whose cursor `cursorPos` places
@@ -3046,9 +3080,14 @@ sends nothing, keeps the subscription, tells its records and holds them as the l
 told records a free writer sends exactly the records that changed and the keys that went, when any
 did, after which it has told the latest records, so that what it sends brings what the subscriber
 reads to the latest records, their keys distinct, while a listing sends nothing and holds its
-records as the latest: a subscriber that stops reading costs no queue. A remote attach is relayed
-exactly (`Remote.Relays`); a table's projection is serve-table 1's peer (`Table.Peer.Projects`); and
-a log keeps its last entries, at most its cap, and counts the ones before them that it dropped. -/
+records as the latest: a subscriber that stops reading costs no queue. At every state it holds,
+an event keeps the subscription, the records it told and the latest, but for a `sessions/subscribe`
+that opens the subscription and a `sessions/unsubscribe` of the open one that closes it, each
+leaving nothing told and nothing latest, the opening of the open subscription's listing, and, once
+it told records and holds the latest, the writer's being free and a later listing (`TableKept`). A
+remote attach is relayed exactly (`Remote.Relays`); a table's projection is serve-table 1's peer
+(`Table.Peer.Projects`); and a log keeps its last entries, at most its cap, and counts the ones
+before them that it dropped. -/
 @[expose]
 def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
     (screenText : V → List UInt8) (rowCount : V → Nat) (getRow : V → Nat → Terminal.Vt.Row)
@@ -3117,6 +3156,8 @@ def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
                         M.subscription (M.step s (.sampled rows)).1 = some id ∧
                         M.told (M.step s (.sampled rows)).1 = some was ∧
                         M.latest (M.step s (.sampled rows)).1 = some rows) ∧
+    Reached M.init M.step
+      (fun s => ∀ ev, TableKept J.reader M.phase M.subscription M.told M.latest M.step s ev) ∧
     (∀ id stream typed, Remote.Relays R.relay R.keys id stream typed) ∧
     Table.Peer.Projects P.start P.readOnly P.version P.ended P.reader P.step ∧
     ∀ {α : Type} (cap : Nat) (entries : List α),

@@ -951,6 +951,35 @@ theorem SubscriptionsExact.rejects_closesWhenEmpty :
     | rfl
     | cases leaf
 
+/-- **A connection that forgets its sessions table each time a request answers** holds records
+told, none, once a request answers before its listing has come, where it should tell nothing. -/
+theorem SubscriptionsExact.rejects_forgetsOnAnswer :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.forgetsOnAnswer impl) json C Sc R colCount utf8s trim P := by
+  intro h
+  have held := h.2.2.2.1 (cleanHandshake ++ [subscribeLine]) (.answered (.call 0) .done {})
+  simp only [Machine.forgetsOnAnswer, impl] at held
+  rw [reach_heard (f := forgetsOnAnswer State.subscription step) (g := step) _ (fun _ _ => rfl)
+      (fun _ _ _ => rfl) _ rfl,
+    reach_subscribed] at held
+  have toldAfter :
+    State.told
+        (forgetsOnAnswer State.subscription step
+            ({ stage := .ready protocolVersion, clientName := "leanvim",
+               open? := some (.integer 2) } :
+              StateRec)
+            (.answered (.call 0) .done {})).1 =
+      some [] :=
+    rfl
+  have toldBefore :
+    State.told
+        ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2) } :
+          StateRec) =
+      none :=
+    rfl
+  unfold TableKept at held
+  simp [toldAfter, toldBefore] at held
+
 /-- **A listing taken as told** takes the subscriber for told of records it was not sent. -/
 theorem SubscriptionsExact.rejects_sampledTold :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar

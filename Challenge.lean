@@ -1743,6 +1743,12 @@ theorem subscriptions_exact_rejects_closes_when_empty :
   sorry
 
 @[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_forgets_on_answer :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.forgetsOnAnswer App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
 theorem subscriptions_exact_rejects_sampled_told :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.sampledTold App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by

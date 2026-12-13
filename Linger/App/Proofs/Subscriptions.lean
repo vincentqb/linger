@@ -129,7 +129,7 @@ theorem SubscriptionsExact.remote_attach_exact
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText M J C Sc R colCount utf8s trim P)
     (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8) :
-    Remote.Relays R.relay R.keys id stream typed := h.2.2.2.1 id stream typed
+    Remote.Relays R.relay R.keys id stream typed := h.2.2.2.2.1 id stream typed
 
 /-- **`table_one_renderer`, which `subscriptions_exact` replaced**: of any parts whose
 subscriptions are exact, one renderer draws a table's grids: a row's runs are its cells in maximal
@@ -177,7 +177,7 @@ theorem SubscriptionsExact.table_controls
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText M J C Sc R colCount utf8s
         trim P) :
-    Table.Peer.Projects P.start P.readOnly P.version P.ended P.reader P.step := h.2.2.2.2.1
+    Table.Peer.Projects P.start P.readOnly P.version P.ended P.reader P.step := h.2.2.2.2.2.1
 
 end Linger.App.Serve
 
@@ -289,7 +289,7 @@ theorem subscriptions_exact_holds :
         let written := step_writable _ version id was now ready subscribed toldWas latestNow
         let quiet := table_converges _ version id was now ready subscribed toldWas latestNow
         ⟨written.1, written.2.1, written.2.2.1, written.2.2.2, quiet.1, quiet.2⟩⟩,
-      Remote.relays, Table.Peer.projects, log_bounded⟩
+      table_kept, Remote.relays, Table.Peer.projects, log_bounded⟩
 
 /-! ## States a connection reaches, for the kills -/
 
