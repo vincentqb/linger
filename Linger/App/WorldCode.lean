@@ -7,7 +7,6 @@ import Linger.Display.CoreCode.Listing
 import Linger.Os.CoreCode.Answer
 public import Linger.Os.CoreSpec
 public import Linger.App.WorldCode.Api
-import Linger.App.CoreCode.Api
 import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Commands
 import Linger.Session.CoreCode.Process
@@ -151,8 +150,9 @@ private def cmdVersion : IO Answer := do
 /-- Run one session command and give its answer, whose code is its exit status: the program's two
 options, `--help` and `--version`, stand alone; any other command line is a request (`Api.parse`),
 which `Api.perform` performs in the namespace the environment names, rendering what it says, what it
-shows and, as the answer, what it found (`Api.answer`), or a usage error, quoting its command's
-usage line (`Commands.usageLine`) when its first word names one and the command table otherwise.
+shows and, as the answer, what it found (`Api.answer`), or a usage error, saying why when its
+command's usage line alone does not (`cli.complaint`) and quoting that line (`cli.usageLine`) when
+its first word names one, and the command table otherwise.
 `serve` performs its requests through `server`, and `serve-table` speaks serve-table 1 through
 `peer`, which `main` passes, with this command line's namespace and its remote hosts, whose
 transports reach no terminal: the one `serve` may have is its client's, and `serve-table`'s its
@@ -217,9 +217,9 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
     | none =>
       match Linger.App.cli.lookup (args.headD "") with
       | some command =>
-        if let some why := Linger.App.Api.complaint command.op args.tail then
+        if let some why := Linger.App.cli.complaint command.op args.tail then
           IO.eprintln s!"linger: {why}"
-        IO.eprintln (Linger.App.Commands.usageLine command)
+        IO.eprintln (Linger.App.cli.usageLine command)
       | none =>
         IO.eprintln usage
       return .usage

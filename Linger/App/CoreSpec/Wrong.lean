@@ -2933,6 +2933,17 @@ def Cli.summaryless (C : Cli) : Cli :=
     lookup := fun word => (C.lookup word).map Commands.Command.wordOnly
     helpLines := (C.table.map Commands.Command.wordOnly).map C.helpLine }
 
+/-- A wrong command line: one whose usage errors quote each command's word alone, without the
+arguments its row gives. -/
+@[expose]
+def Cli.bareUsage (C : Cli) : Cli :=
+  { C with usageLine := fun command => "usage: linger " ++ command.word }
+
+/-- A wrong command line: one that never says why a command's words make no request, so that a
+read-only attach given a command is told only its usage line. -/
+@[expose]
+def Cli.uncomplaining (C : Cli) : Cli := { C with complaint := fun _ _ => none }
+
 /-- A wrong command line: one that refuses every command line of one word, as no call of `serve`'s
 is, so that `linger ls`, `linger serve` and `linger upgrade` are usage errors, while every line a
 call is parses as it would. -/

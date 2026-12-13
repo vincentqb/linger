@@ -15,9 +15,9 @@ performs, the arguments it takes and what it does. The session CLI dispatches a 
 through `lookup` to its row's `Op`, so a word no row has names no command. Each operation of the
 session model has exactly one row, in the order of `Op.all`, so each has exactly one spelling and
 no command is another's alias. `linger --help` prints a line for each row (`helpLines`), and a
-usage error quotes its command's row (`usageLine`). A word no row has is a usage error like any
-other. `--help` and `--version` are the program's options, spelled as every program spells them,
-and no operation of a session. -/
+usage error quotes its command's row (`Commands.usageLine`). A word no row has is a usage error
+like any other. `--help` and `--version` are the program's options, spelled as every program
+spells them, and no operation of a session. -/
 
 namespace Linger.App.Commands
 
@@ -41,10 +41,5 @@ def lookup (word : String) : Option Command := table.find? fun command => comman
 
 /-- What `linger --help` lists first: one line per command, in table order. -/
 def helpLines : List String := table.map helpLine
-
-/-- The usage error a command with the wrong arguments prints: its own row's arguments. -/
-def usageLine (command : Command) : String :=
-  if command.args.isEmpty then s!"usage: linger {command.word}"
-  else s!"usage: linger {command.word} {command.args}"
 
 end Linger.App.Commands

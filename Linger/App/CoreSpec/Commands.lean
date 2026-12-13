@@ -156,6 +156,12 @@ def helpLine (command : Command) : String :=
         (max 2 (summaryColumn - (command.word.length + 1 + command.args.length))) ++
       command.summary)
 
+/-- The usage error a command with the wrong arguments prints: its own row's arguments. -/
+@[expose]
+def usageLine (command : Command) : String :=
+  if command.args.isEmpty then s!"usage: linger {command.word}"
+  else s!"usage: linger {command.word} {command.args}"
+
 end Linger.App.Commands
 
 namespace Linger.App.Fields
@@ -476,6 +482,21 @@ def Request.Spelled : Request → Prop
   | .wait targets => targets ≠ [] ∧ ∀ target ∈ targets, target.startsWith "-" = false
   | _ => True
 
+/-- Why the words after an operation's command name no request, when its usage line alone does
+not say it: a read-only attach given a command, or a size the emulator would clamp. -/
+@[expose]
+def complaint (targetArgs : List String → Option (String × List String)) :
+    Commands.Op → List String → Option String
+  | .attach, "--read-only" :: args =>
+    match targetArgs args with
+    | some (_, _ :: _) => some "read-only attach does not accept a command"
+    | _ => none
+  | .resize, [_, cols, rows] =>
+    match cols.toNat?, rows.toNat? with
+    | some _, some _ => some "size must be 1..1000 (the emulator clamps at 1000)"
+    | _, _ => none
+  | _, _ => none
+
 /-- What a request does to the sessions it names, as the session model reads it: the message it
 sends each one's daemon, or the transition it takes. -/
 inductive Act where
@@ -625,6 +646,10 @@ structure Cli where
   helpLine : Commands.Command → String
   /-- What help lists first: a line for each command. -/
   helpLines : List String
+  /-- The usage error a command prints when its words make no request. -/
+  usageLine : Commands.Command → String
+  /-- Why a command's words make no request, when its usage line alone does not say it. -/
+  complaint : Commands.Op → List String → Option String
   /-- What `--version` says linger is, its first line. -/
   versionLine : String
   /-- The request a session command line makes, if its words make one. -/

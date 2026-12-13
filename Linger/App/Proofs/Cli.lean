@@ -7,6 +7,7 @@ import Linger.App.CoreCode.Commands
 import Linger.App.CoreCode.Entry
 import Linger.Os.CoreCode.Answer
 import Linger.Session.CoreCode.Build
+import Linger.Target.CoreCode.Remote
 import Terminal.CoreCode.Mediation
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Commands
@@ -15,26 +16,27 @@ import all Linger.App.Proofs.Entry
 /-! # The command line's one meaning
 
 `cli_one_meaning` states where a command line goes, what its request means and does, what a
-command answers and says, the command table and its help, the version line, and the request the
-command line help spells makes, once, as `Linger.App.CliOneMeaning`. The headlines it took the
-place of are derived here of any command line that meets it, and it is proved of linger's own,
-`Linger.App.cli`, whose fields simp reads as the functions of their names. -/
+command answers and says, the command table and its help, the version line, the request the
+command line help spells makes, and the usage error of words that make none and why, once, as
+`Linger.App.CliOneMeaning`. The headlines it took the place of are derived here of any command
+line that meets it, and it is proved of linger's own, `Linger.App.cli`, whose fields simp reads as
+the functions of their names, with linger's targets (`Linger.Target.impl`). -/
 
 public section
 
 namespace Linger.App
 
-variable {C : Cli} {versionNumber : String}
+variable {C : Cli} {T : Target.Targets} {versionNumber : String}
 
 /-- **`route_exact`, which `cli_one_meaning` replaced**: of any command line that means one thing,
 every command line goes where `Entry.Route.of` says. -/
-theorem CliOneMeaning.route_exact (h : CliOneMeaning C versionNumber) (args : List String) :
+theorem CliOneMeaning.route_exact (h : CliOneMeaning C T versionNumber) (args : List String) :
     C.route args = Entry.Route.of args := congrFun h.1 args
 
 /-- **`op_meaning`, which `cli_one_meaning` replaced**: of any command line that means one thing,
 the request of a command line that reaches the session CLI is its first word's operation, takes
 that operation's transition, and answers what is true of what it found. -/
-theorem CliOneMeaning.op_meaning (h : CliOneMeaning C versionNumber) (args argv : List String)
+theorem CliOneMeaning.op_meaning (h : CliOneMeaning C T versionNumber) (args argv : List String)
     (request : Api.Request) (found : Api.Found) :
     C.route args = .session argv →
       C.parse argv = some request →
@@ -48,7 +50,7 @@ theorem CliOneMeaning.op_meaning (h : CliOneMeaning C versionNumber) (args argv 
 
 /-- **`said_rendered`, which `cli_one_meaning` replaced**: of any command line that means one
 thing, what a command says is `linger: ` and the text on a line of its own. -/
-theorem CliOneMeaning.said_rendered (h : CliOneMeaning C versionNumber) (said : Api.Said) :
+theorem CliOneMeaning.said_rendered (h : CliOneMeaning C T versionNumber) (said : Api.Said) :
     C.render said = (if said.fresh then "\r\n" else "") ++ "linger: " ++ said.text ++ "\n" :=
   h.2.2.2.2.1 said
 
@@ -56,7 +58,7 @@ theorem CliOneMeaning.said_rendered (h : CliOneMeaning C versionNumber) (said : 
 thing, each operation has one word and no other, the table lists each operation once, in order,
 help lists each command's line in table order, and each word of the table names its own command,
 whose line begins with it. -/
-theorem CliOneMeaning.commands_minimal (h : CliOneMeaning C versionNumber) :
+theorem CliOneMeaning.commands_minimal (h : CliOneMeaning C T versionNumber) :
     (∀ op : Commands.Op,
         ∃ word,
           (C.lookup word).map (·.op) = some op ∧
@@ -71,7 +73,7 @@ theorem CliOneMeaning.commands_minimal (h : CliOneMeaning C versionNumber) :
 
 /-- **The command half of `version_one_source`**: of any command line that means one thing, the
 version line names linger's version, this build and the protocol version `serve` speaks. -/
-theorem CliOneMeaning.versionLine_eq (h : CliOneMeaning C versionNumber) :
+theorem CliOneMeaning.versionLine_eq (h : CliOneMeaning C T versionNumber) :
     C.versionLine =
       "linger " ++ versionNumber ++ " build " ++ toString C.build ++ " serve " ++
         Serve.protocolVersion := h.2.2.2.2.2.2.2.2.2.1
@@ -107,6 +109,15 @@ theorem cli_helpLine : cli.helpLine = Commands.helpLine := rfl
 @[simp]
 theorem cli_helpLines : cli.helpLines = Commands.helpLines := rfl
 
+/-- linger's command line gives a command the usage error `Commands.usageLine` gives it. -/
+@[simp]
+theorem cli_usageLine : cli.usageLine = Commands.usageLine := rfl
+
+/-- linger's command line says why a command's words make no request as `Api.complaint` does, of
+the targets linger reads (`Linger.Target.Remote.targetArgs`). -/
+@[simp]
+theorem cli_complaint : cli.complaint = Api.complaint Linger.Target.Remote.targetArgs := rfl
+
 /-- linger's version line is `Commands.versionLine`. -/
 @[simp]
 theorem cli_versionLine : cli.versionLine = Commands.versionLine := rfl
@@ -139,12 +150,13 @@ theorem cli_code : cli.code = Linger.Os.Answer.code := rfl
 @[simp]
 theorem cli_build : cli.build = Linger.Session.Build.number := rfl
 
-/-- linger's command line means one thing. -/
-theorem cli_one_meaning_holds : CliOneMeaning cli Terminal.Mediation.versionNumber :=
+/-- linger's command line means one thing, of linger's targets. -/
+theorem cli_one_meaning_holds :
+    CliOneMeaning cli Linger.Target.impl Terminal.Mediation.versionNumber :=
   ⟨funext Entry.route_eq, fun _ _ _ _ parsed => Api.parse_op parsed, funext Api.plan_act,
     funext Api.answer_eq, fun _ => rfl, Commands.one_spelling, Commands.table_ops,
     Commands.helpLines_eq, fun command member =>
     ⟨Commands.lookup_word command member, Commands.helpLine_word command⟩, Commands.versionLine_eq,
-    Api.parse_argv, rfl, rfl⟩
+    Api.parse_argv, rfl, rfl, rfl, rfl⟩
 
 end Linger.App

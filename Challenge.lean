@@ -854,65 +854,96 @@ theorem user_alone_rejects_nothing :
           (Process.listensNothing Session.process).listens dir id = Session.listensOf dir id) := by
   sorry
 
-theorem cli_one_meaning : App.CliOneMeaning App.cli Terminal.Mediation.versionNumber := by sorry
+theorem cli_one_meaning :
+    App.CliOneMeaning App.cli Target.impl Terminal.Mediation.versionNumber := by sorry
 
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_selector :
-    ¬App.CliOneMeaning (App.Cli.noSelector App.cli) Terminal.Mediation.versionNumber := by sorry
+    ¬App.CliOneMeaning (App.Cli.noSelector App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
+  sorry
 
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_crossed :
-    ¬App.CliOneMeaning (App.Cli.crossed App.cli) Terminal.Mediation.versionNumber := by sorry
+    ¬App.CliOneMeaning (App.Cli.crossed App.cli) Target.impl Terminal.Mediation.versionNumber := by
+  sorry
 
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_outside :
-    ¬App.CliOneMeaning (App.Cli.timesOut App.cli) Terminal.Mediation.versionNumber := by sorry
+    ¬App.CliOneMeaning (App.Cli.timesOut App.cli) Target.impl Terminal.Mediation.versionNumber := by
+  sorry
 
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_bare :
-    ¬App.CliOneMeaning (App.Cli.bare App.cli) Terminal.Mediation.versionNumber := by sorry
+    ¬App.CliOneMeaning (App.Cli.bare App.cli) Target.impl Terminal.Mediation.versionNumber := by
+  sorry
 
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_aliased :
-    ¬App.CliOneMeaning (App.Cli.aliased App.cli) Terminal.Mediation.versionNumber := by sorry
+    ¬App.CliOneMeaning (App.Cli.aliased App.cli) Target.impl Terminal.Mediation.versionNumber := by
+  sorry
 
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_hardcoded :
-    ¬App.CliOneMeaning (App.Cli.hardcoded App.cli Terminal.Mediation.versionNumber)
+    ¬App.CliOneMeaning (App.Cli.hardcoded App.cli Terminal.Mediation.versionNumber) Target.impl
         Terminal.Mediation.versionNumber := by
   sorry
 
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_attach_by_name :
-    ¬App.CliOneMeaning (App.Cli.attachByName App.cli) Terminal.Mediation.versionNumber := by sorry
+    ¬App.CliOneMeaning (App.Cli.attachByName App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
+  sorry
 
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_hidden :
-    ¬App.CliOneMeaning (App.Cli.hidden App.cli) Terminal.Mediation.versionNumber := by sorry
+    ¬App.CliOneMeaning (App.Cli.hidden App.cli) Target.impl Terminal.Mediation.versionNumber := by
+  sorry
 
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_stale_help :
-    ¬App.CliOneMeaning (App.Cli.staleHelp App.cli) Terminal.Mediation.versionNumber := by sorry
+    ¬App.CliOneMeaning (App.Cli.staleHelp App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
+  sorry
 
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_argless :
-    ¬App.CliOneMeaning (App.Cli.argless App.cli) Terminal.Mediation.versionNumber := by sorry
+    ¬App.CliOneMeaning (App.Cli.argless App.cli) Target.impl Terminal.Mediation.versionNumber := by
+  sorry
 
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_indented :
-    ¬App.CliOneMeaning (App.Cli.indented App.cli) Terminal.Mediation.versionNumber := by sorry
+    ¬App.CliOneMeaning (App.Cli.indented App.cli) Target.impl Terminal.Mediation.versionNumber := by
+  sorry
 
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_one_word :
-    ¬App.CliOneMeaning (App.Cli.refusesOneWord App.cli) Terminal.Mediation.versionNumber := by sorry
+    ¬App.CliOneMeaning (App.Cli.refusesOneWord App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
+  sorry
 
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_bare_help :
-    ¬App.CliOneMeaning (App.Cli.bareHelp App.cli) Terminal.Mediation.versionNumber := by sorry
+    ¬App.CliOneMeaning (App.Cli.bareHelp App.cli) Target.impl Terminal.Mediation.versionNumber := by
+  sorry
 
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_summaryless :
-    ¬App.CliOneMeaning (App.Cli.summaryless App.cli) Terminal.Mediation.versionNumber := by sorry
+    ¬App.CliOneMeaning (App.Cli.summaryless App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
+  sorry
+
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_bare_usage :
+    ¬App.CliOneMeaning (App.Cli.bareUsage App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
+  sorry
+
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_uncomplaining :
+    ¬App.CliOneMeaning (App.Cli.uncomplaining App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
+  sorry
 
 theorem one_request :
     App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl

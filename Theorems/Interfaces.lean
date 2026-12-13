@@ -100,38 +100,39 @@ namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
 
-theorem cli_one_meaning :
-    App.CliOneMeaning App.cli Terminal.Mediation.versionNumber := App.cli_one_meaning_holds
+theorem cli_one_meaning : App.CliOneMeaning App.cli Target.impl Terminal.Mediation.versionNumber :=
+  App.cli_one_meaning_holds
 
 theorem cli_one_meaning_rejects_selector :
-    ¬App.CliOneMeaning (App.Cli.noSelector App.cli) Terminal.Mediation.versionNumber := by
+    ¬App.CliOneMeaning (App.Cli.noSelector App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
   intro h
   -- a selector-less route would hand `attach` alone to the session CLI
   have := congrFun h.1 ["attach"]
   simp [App.Cli.noSelector, App.Entry.Route.of] at this
 
 theorem cli_one_meaning_rejects_crossed :
-    ¬App.CliOneMeaning (App.Cli.crossed App.cli) Terminal.Mediation.versionNumber := by
+    ¬App.CliOneMeaning (App.Cli.crossed App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
   -- `detach x` would take `kill`'s transition
   have := congrFun h.2.2.1 (.detach "x")
   simp [App.Cli.crossed, App.Api.Request.crossed, App.Api.Request.act] at this
 
 theorem cli_one_meaning_rejects_outside :
-    ¬App.CliOneMeaning (App.Cli.timesOut App.cli) Terminal.Mediation.versionNumber := by
+    ¬App.CliOneMeaning (App.Cli.timesOut App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
   -- a command that did what was asked would answer that its time ran out
   have := congrFun h.2.2.2.1 .done
   simp [App.Cli.timesOut, App.Api.Found.answer] at this
 
 theorem cli_one_meaning_rejects_bare :
-    ¬App.CliOneMeaning (App.Cli.bare App.cli) Terminal.Mediation.versionNumber := by
+    ¬App.CliOneMeaning (App.Cli.bare App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
   have := h.2.2.2.2.1 { text := "" }
   simp [App.Cli.bare] at this
 
 theorem cli_one_meaning_rejects_aliased :
-    ¬App.CliOneMeaning (App.Cli.aliased App.cli) Terminal.Mediation.versionNumber := by
+    ¬App.CliOneMeaning (App.Cli.aliased App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
   obtain ⟨word, _, unique⟩ := h.2.2.2.2.2.1 .attach
   have long : "attach" = word := unique "attach" (by decide)
@@ -139,14 +140,15 @@ theorem cli_one_meaning_rejects_aliased :
   exact absurd (long.trans short.symm) (by decide)
 
 theorem cli_one_meaning_rejects_hardcoded :
-    ¬App.CliOneMeaning (App.Cli.hardcoded App.cli Terminal.Mediation.versionNumber)
+    ¬App.CliOneMeaning (App.Cli.hardcoded App.cli Terminal.Mediation.versionNumber) Target.impl
         Terminal.Mediation.versionNumber := by
   intro h
   -- a line that writes its build by hand names build 241, which this binary is not
   exact App.Commands.hardcoded_ne h.2.2.2.2.2.2.2.2.2.1
 
 theorem cli_one_meaning_rejects_attach_by_name :
-    ¬App.CliOneMeaning (App.Cli.attachByName App.cli) Terminal.Mediation.versionNumber := by
+    ¬App.CliOneMeaning (App.Cli.attachByName App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
   intro h
   -- a first word no command has would attach the session of that name
   have := h.2.1 ["x"] ["x"] (.attach false "x" []) (by simp [App.Entry.Route.of]) (by decide)
@@ -154,7 +156,7 @@ theorem cli_one_meaning_rejects_attach_by_name :
   decide
 
 theorem cli_one_meaning_rejects_hidden :
-    ¬App.CliOneMeaning (App.Cli.hidden App.cli) Terminal.Mediation.versionNumber := by
+    ¬App.CliOneMeaning (App.Cli.hidden App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
   -- the table would hold no row of the last command
   have := h.2.2.2.2.2.2.1
@@ -162,7 +164,8 @@ theorem cli_one_meaning_rejects_hidden :
   decide
 
 theorem cli_one_meaning_rejects_stale_help :
-    ¬App.CliOneMeaning (App.Cli.staleHelp App.cli) Terminal.Mediation.versionNumber := by
+    ¬App.CliOneMeaning (App.Cli.staleHelp App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
   intro h
   -- the help would hold a line fewer than the table holds commands
   have := congrArg List.length h.2.2.2.2.2.2.2.1
@@ -170,7 +173,7 @@ theorem cli_one_meaning_rejects_stale_help :
   decide
 
 theorem cli_one_meaning_rejects_argless :
-    ¬App.CliOneMeaning (App.Cli.argless App.cli) Terminal.Mediation.versionNumber := by
+    ¬App.CliOneMeaning (App.Cli.argless App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
   -- `attach`'s word would name it without the arguments its row gives it
   have := (h.2.2.2.2.2.2.2.2.1 _ (List.mem_cons_self ..)).1
@@ -178,7 +181,7 @@ theorem cli_one_meaning_rejects_argless :
   decide
 
 theorem cli_one_meaning_rejects_indented :
-    ¬App.CliOneMeaning (App.Cli.indented App.cli) Terminal.Mediation.versionNumber := by
+    ¬App.CliOneMeaning (App.Cli.indented App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
   -- a command's help line would begin with two spaces, not its word
   obtain ⟨rest, line⟩ := (h.2.2.2.2.2.2.2.2.1 _ (List.mem_cons_self ..)).2
@@ -186,7 +189,8 @@ theorem cli_one_meaning_rejects_indented :
   simp [App.Cli.indented, String.toList_append] at this
 
 theorem cli_one_meaning_rejects_one_word :
-    ¬App.CliOneMeaning (App.Cli.refusesOneWord App.cli) Terminal.Mediation.versionNumber := by
+    ¬App.CliOneMeaning (App.Cli.refusesOneWord App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
   intro h
   -- `linger ls`, which lists every session, would be a usage error
   have := h.2.2.2.2.2.2.2.2.2.2.1 (.list (.every false none)) trivial
@@ -194,10 +198,10 @@ theorem cli_one_meaning_rejects_one_word :
   decide
 
 theorem cli_one_meaning_rejects_bare_help :
-    ¬App.CliOneMeaning (App.Cli.bareHelp App.cli) Terminal.Mediation.versionNumber := by
+    ¬App.CliOneMeaning (App.Cli.bareHelp App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
   -- a command's line in help would be its word and a space alone, with no summary
-  have line := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2 ⟨"attach", .attach, "", "s"⟩
+  have line := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨"attach", .attach, "", "s"⟩
   change "attach" ++ " " = App.Commands.helpLine ⟨"attach", .attach, "", "s"⟩ at line
   unfold App.Commands.helpLine at line
   conv at line =>
@@ -206,7 +210,8 @@ theorem cli_one_meaning_rejects_bare_help :
   exact absurd line.2 (by decide)
 
 theorem cli_one_meaning_rejects_summaryless :
-    ¬App.CliOneMeaning (App.Cli.summaryless App.cli) Terminal.Mediation.versionNumber := by
+    ¬App.CliOneMeaning (App.Cli.summaryless App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
   intro h
   -- the table's rows would give no arguments and no summary
   have table : App.cli.table.map App.Commands.Command.wordOnly = App.Commands.table :=
@@ -214,6 +219,26 @@ theorem cli_one_meaning_rejects_summaryless :
   rw [App.cli_table] at table
   revert table
   decide
+
+theorem cli_one_meaning_rejects_bare_usage :
+    ¬App.CliOneMeaning (App.Cli.bareUsage App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
+  intro h
+  -- a usage error would quote a command's word alone, without its arguments
+  have line := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨"a", .attach, "b", ""⟩
+  change "usage: linger " ++ "a" = App.Commands.usageLine ⟨"a", .attach, "b", ""⟩ at line
+  revert line
+  decide
+
+theorem cli_one_meaning_rejects_uncomplaining :
+    ¬App.CliOneMeaning (App.Cli.uncomplaining App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
+  intro h
+  -- a read-only attach given a command would be told only its usage line
+  have said :=
+    congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2 .attach) ["--read-only", "--", "a", "b"]
+  simp [App.Cli.uncomplaining, App.Api.complaint, Linger.Target.Remote.impl_targetArgs,
+    Linger.Target.Remote.targetArgs_separated] at said
 
 theorem one_request :
     App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl

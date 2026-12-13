@@ -27,7 +27,7 @@ namespace Linger.App.Serve
 open ExactJSON (Value FromValue)
 variable {W : Session.Wire.Codec} {J : Json}
   {valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value} {M : Machine W}
-  {versionNumber : String} {C : Cli}
+  {versionNumber : String} {C : Cli} {T : Target.Targets}
 
 /-- **`methods_read`, which `serve_is_jsonrpc` replaced**: of any connection that speaks JSON-RPC,
 the reader of methods is lawful. -/
@@ -90,7 +90,7 @@ command line that means one thing and any connection that speaks JSON-RPC with t
 the same command line's build, the version line names linger's version, this build and the protocol
 version `serve` speaks, and at every state the connection holds before its handshake, `initialize`,
 in a version it speaks and with a clean client name, gets the welcome that names them. -/
-theorem IsJsonRpc.version_one_source (meaning : CliOneMeaning C versionNumber)
+theorem IsJsonRpc.version_one_source (meaning : CliOneMeaning C T versionNumber)
     (h : IsJsonRpc J valueRead M versionNumber C) (evs : List Event) (id : Id) (asked : Initialize)
     (fresh : M.phase (reach M.init M.step evs) = .fresh) (spoken : asked.protocolVersion ∈ versions)
     (named : ClientName asked.clientInfo.name) :

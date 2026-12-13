@@ -113,19 +113,6 @@ def parse : List String → Option Request
   | word :: args => (Commands.lookup word).bind fun command => parseOp command.op args
   | [] => none
 
-/-- Why the words after an operation's command name no request, when its usage line alone does
-not say it: a read-only attach given a command, or a size the emulator would clamp. -/
-def complaint : Commands.Op → List String → Option String
-  | .attach, "--read-only" :: args =>
-    match Linger.Target.Remote.targetArgs args with
-    | some (_, _ :: _) => some "read-only attach does not accept a command"
-    | _ => none
-  | .resize, [_, cols, rows] =>
-    match cols.toNat?, rows.toNat? with
-    | some _, some _ => some "size must be 1..1000 (the emulator clamps at 1000)"
-    | _, _ => none
-  | _, _ => none
-
 /-- The transition a request takes: what its operation means, `Request.act`, the one definition
 of it (`cli_one_meaning`). -/
 def plan (request : Request) : Act := request.act

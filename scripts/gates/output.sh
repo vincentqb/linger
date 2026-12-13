@@ -73,10 +73,15 @@ api_streams="$(code_grep '(stdoutFd|stderrFd|IO[.]e?print|getStdout|getStderr|ge
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
     ':!Linger/*/WorldCode/Checks.lean' \
   || fail "a stream write could reach standard output: write files through Os.Shell.replaceFile or Os.Shell.writeFile"
-# One command table: help prints the command line's lines of it (`cli.helpLines`) and every
-# usage error quotes its command's row, so no usage text is written anywhere else.
+# One command table: help prints the command line's lines of it (`cli.helpLines`), and a usage
+# error the command line's complaint (`cli.complaint`) and usage line (`cli.usageLine`) of its
+# command's row, so no usage text is written anywhere else.
 ! code_grep '"usage: linger' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean \
-  || fail "a usage error bypasses the command table (Commands.usageLine)"
+  || fail "a usage error bypasses the command table (cli.usageLine)"
+printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)" \
+  | CG_RE='(^|[[:space:]])if let some why := Linger[.]App[.]cli[.]complaint command[.]op args[.]tail then IO[.]eprintln s!"linger: [{]why[}]" IO[.]eprintln [(]Linger[.]App[.]cli[.]usageLine command[)]([[:space:]]|$)' \
+    awk "$CODE_AWK" >/dev/null \
+  || fail "a usage error no longer says the command line's complaint and usage line (cli.complaint, cli.usageLine)"
 printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)" \
   | CG_RE='(^|[[:space:]])private def usage : String := String[.]intercalate "[\\]n" Linger[.]App[.]cli[.]helpLines([[:space:]]|$)' \
     awk "$CODE_AWK" >/dev/null \

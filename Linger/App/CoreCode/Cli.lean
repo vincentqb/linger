@@ -6,16 +6,18 @@ import Linger.App.CoreCode.Commands
 import Linger.App.CoreCode.Entry
 import Linger.Os.CoreCode.Answer
 import Linger.Session.CoreCode.Build
+import Linger.Target.CoreCode.Remote
 
 public section
 
 /-! # Linger.App.cli — the command line, one bundle
 
 What the command line is, as the headlines state it: where a command line goes (`Entry.route`),
-the command table and its help (`Commands`), the requests a session command line makes, the
-transitions they take, what a command answers and what it says (`Api`), the fields a session's
-record holds (`Fields.table`), each answer's exit status (`Linger.Os.Answer.code`) and this
-binary's build (`Linger.Session.Build.number`). -/
+the command table, its help and its usage errors (`Commands`), the requests a session command line
+makes, the transitions they take, what a command answers and what it says, and why a command's
+words make no request, of the targets linger reads (`Api`), the fields a session's record holds
+(`Fields.table`), each answer's exit status (`Linger.Os.Answer.code`) and this binary's build
+(`Linger.Session.Build.number`). -/
 
 namespace Linger.App
 
@@ -29,6 +31,8 @@ def cli : Cli where
   lookup := Commands.lookup
   helpLine := Commands.helpLine
   helpLines := Commands.helpLines
+  usageLine := Commands.usageLine
+  complaint := Api.complaint Linger.Target.Remote.targetArgs
   versionLine := Commands.versionLine
   parse := Api.parse
   plan := Api.plan
