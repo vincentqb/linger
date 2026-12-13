@@ -393,11 +393,12 @@ theorem upgrade_continues_rejects_watcher :
 
 private theorem resume_restores_parts :
     App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-      Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList Import.impl := by
+      Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+      (fun s => (Session.snapshot s).cwd) Import.impl := by
   rw [App.ResumeRestores, App.client_recover, App.client_shows]
   refine
     ⟨fun c live metaKv => ?_, App.Recovery.recovery_exact, Import.Resurrect.checkpoint_metadata,
-      App.Capture.shows_exact⟩
+      App.Capture.shows_exact, fun _ => rfl, Session.snapshot_cwd⟩
   have loaded :
     Checkpoint.loadBytes (Checkpoint.saveBytes c) = some { c with vt := c.vt.quiesce } :=
     Checkpoint.loadBytes_saveBytes_live c live
@@ -411,8 +412,8 @@ theorem resume_restores :
 
 private theorem resume_restores_rejects_fresh_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1) State.terminal
-        State.fieldList Import.impl := by
+        Vt.Vt.Decodable State.boot Session.step (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1)
+        State.terminal State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
   intro h
   -- a resume that boots a fresh screen whatever loads
   have fresh := (h.1 ⟨Vt.Vt.init 2 1, "", []⟩ (.init 2 1) []).1
@@ -431,8 +432,8 @@ theorem resume_restores_rejects_fresh :
 
 private theorem resume_restores_rejects_forgetful_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable (fun vt _ metaKv => State.boot vt [] metaKv) Session.bootVt State.terminal
-        State.fieldList Import.impl := by
+        Vt.Vt.Decodable (fun vt _ metaKv => State.boot vt [] metaKv) Session.step Session.bootVt
+        State.terminal State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
   intro h
   -- a resume of a checkpoint whose starter is `a` that boots with no record field
   have kept := (h.1 ⟨Vt.Vt.init 1 1, "", [("started_by", "a")]⟩ (.init 1 1) []).2
@@ -446,8 +447,9 @@ theorem resume_restores_rejects_forgetful :
 
 private theorem resume_restores_rejects_missing_parts :
     ¬App.ResumeRestores (App.Client.damagedAsMissing App.client Session.store) Session.store
-        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt
-        State.terminal State.fieldList Import.impl := by
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.step
+        Session.bootVt State.terminal State.fieldList (fun s => (Session.snapshot s).cwd)
+        Import.impl := by
   intro h
   -- a command that takes bytes that do not load for no checkpoint
   have empty : Checkpoint.loadBytes ByteArray.empty = none := rfl
@@ -460,7 +462,8 @@ theorem resume_restores_rejects_missing :
 
 private theorem resume_restores_rejects_blank_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        (fun s => (Session.snapshot s).cwd)
         (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) := by
   intro h
   -- an import that adopts every pane as a blank checkpoint, in no directory
@@ -472,7 +475,8 @@ theorem resume_restores_rejects_blank :
 
 private theorem resume_restores_rejects_saved_as_command_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        (fun s => (Session.snapshot s).cwd)
         (Import.Importer.savedAsCommand Import.impl) := by
   intro h
   -- a pane running `vim` whose saved command line is `vim notes` names `vim notes` its command
@@ -490,7 +494,8 @@ theorem resume_restores_rejects_saved_as_command :
 
 private theorem resume_restores_rejects_command_as_saved_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        (fun s => (Session.snapshot s).cwd)
         (Import.Importer.commandAsSaved Import.impl) := by
   intro h
   -- the same pane's saved command line loses its argument
@@ -508,7 +513,8 @@ theorem resume_restores_rejects_command_as_saved :
 
 private theorem resume_restores_rejects_always_captured_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.bootVt State.terminal State.fieldList
+        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        (fun s => (Session.snapshot s).cwd)
         (Import.Importer.alwaysCaptured Import.impl) := by
   intro h
   -- a pane with no capture says that its screen was saved
@@ -521,14 +527,14 @@ theorem resume_restores_rejects_always_captured :
 
 private theorem resume_restores_rejects_final_first_parts :
     ¬App.ResumeRestores (App.Client.finalFirst App.client) Session.store Vt.Vt.init Vt.Vt.feed
-        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
-        State.fieldList Import.impl := by
+        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.step Session.bootVt
+        State.terminal State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
   intro h
   -- a capture that shows the final screen before the checkpoint, passing over a damaged one
   have empty : Checkpoint.loadBytes ByteArray.empty = none := rfl
   have loaded := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
   have shown :=
-    h.2.2.2 (some ByteArray.empty) (some (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
+    h.2.2.2.1 (some ByteArray.empty) (some (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
   simp [App.Client.finalFirst, App.client_shows, App.Capture.shows_exact, empty, loaded] at shown
 
 theorem resume_restores_rejects_final_first :
@@ -537,17 +543,48 @@ theorem resume_restores_rejects_final_first :
 
 private theorem resume_restores_rejects_checkpoint_only_parts :
     ¬App.ResumeRestores (App.Client.checkpointOnly App.client) Session.store Vt.Vt.init Vt.Vt.feed
-        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.bootVt State.terminal
-        State.fieldList Import.impl := by
+        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.step Session.bootVt
+        State.terminal State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
   intro h
   -- a capture that never shows the final screen a program left
   have loaded := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
-  have shown := h.2.2.2 none (some (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
+  have shown := h.2.2.2.1 none (some (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
   simp [App.Client.checkpointOnly, App.client_shows, App.Capture.shows_exact, loaded] at shown
 
 theorem resume_restores_rejects_checkpoint_only :
     ¬App.ResumeRestores.of (App.Client.checkpointOnly App.client) Session.store Vt.Vt.init
         Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl :=
   resume_restores_rejects_checkpoint_only_parts
+
+private theorem resume_restores_rejects_tiny_parts :
+    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable State.boot Session.step
+        (fun (restored : Option Vt.Vt) => restored.getD (Vt.Vt.init 1 1)) State.terminal
+        State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
+  intro h
+  -- a session started detached, whose program a one-cell terminal holds
+  have fresh := congrArg Vt.Vt.colCount (h.2.2.2.2.1 none)
+  revert fresh
+  decide
+
+theorem resume_restores_rejects_tiny :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+        Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.freshFrom (Vt.Vt.init 1 1) Session.impl)
+        Import.impl :=
+  resume_restores_rejects_tiny_parts
+
+private theorem resume_restores_rejects_dirless_parts :
+    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        (fun (_ : State) => "") Import.impl := by
+  intro h
+  -- a session started in `/x`, whose checkpoint saves no directory
+  have saved := h.2.2.2.2.2 (Vt.Vt.init 1 1) [] [("start_dir", "/x")] []
+  exact absurd saved (by decide)
+
+theorem resume_restores_rejects_dirless :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+        Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.dirless Session.impl) Import.impl :=
+  resume_restores_rejects_dirless_parts
 
 end Linger

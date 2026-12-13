@@ -78,10 +78,6 @@ theorem impl_endingFields : impl.endingFields = endingFields := rfl
 @[simp]
 theorem impl_bootVt : impl.bootVt = bootVt := rfl
 
-/-- linger's session machine reads a handoff as `Handoff.decode` does. -/
-@[simp]
-theorem impl_decode : impl.decode = Handoff.decode := rfl
-
 /-- linger's session machine saves a handoff as `Handoff.save` does. -/
 @[simp]
 theorem impl_save : impl.save = Handoff.save := rfl

@@ -374,27 +374,32 @@ def someWorld : World :=
   { listenFd := 0, ptyFd := 0, childPid := 0, signals := (0, 0), locks := [], conns := [],
     ptyIn := [], login := false, asker := 0 }
 
-/-- **What `load` refuses matters**: a session a boot ends with connection 1 open, whose handoff
-decodes and which `load` refuses, and where a `wait` from that connection hears how the session
-ended, though no event the new image steps ended it. The witness that a new image taking every
-handoff that decodes breaks the ending protocol. -/
-theorem ended_handoff :
+/-- **A session resumed ended tells a connection that waits**: the handoff of a session a boot
+holds with connection 1 open loads, and once its program exits, of an outcome nobody knows, a
+`wait` from that connection hears how the session ended. The witness that a new image which resumes
+a session that ended, as one taking the old image's exec for its program's exit would, breaks the
+ending protocol, though no event it stepped ended the session. -/
+theorem ended_after_load :
     ∃ (s : State) (w : World),
-      decode (encode s w) = some (s, w) ∧
-        load (encode s w) = none ∧ (step s (.msg 1 .wait)).2.any (·.tells) = true := by
-  let s := (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .childExited .unknown]).1
+      load (encode s w) = some (s, w) ∧
+        (step (step s (.childExited .unknown)).1 (.msg 1 .wait)).2.any (·.tells) = true := by
+  let s := (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
   let w : World :=
     { listenFd := 0, ptyFd := 0, childPid := 0, signals := (0, 0), locks := [], conns := [],
       ptyIn := [], login := false, asker := 0 }
-  have ended : s.ended = some (.program .unknown) := rfl
-  have hc : s.client? 1 = some { id := 1 } := rfl
-  have decoded : decode (encode s w) = some (s, w) :=
-    decode_encode s w (.init 1 1) (Vt.quiesce_of_quiet rfl)
-  refine ⟨s, w, decoded, ?_, ?_⟩
-  · simp [load, decoded, valid, ended]
-  · rw [step_msg_some hc]
-    unfold onMsg
-    simp [ended, Ending.told, Effect.tells]
+  let e := (step s (.childExited .unknown)).1
+  have ended : e.ended = some (.program .unknown) := rfl
+  have hc : e.client? 1 = some { id := 1 } := rfl
+  have loaded : load (encode s w) = some (s, w) :=
+    reach_load_encode (o := .boot (Vt.Vt.init 1 1) [] []) (pre := [.connected 1])
+      (fun _ _ _ h => by
+        cases h; exact .init 1 1)
+      rfl rfl (Vt.quiesce_of_quiet rfl) w
+  refine ⟨s, w, loaded, ?_⟩
+  show (step e (.msg 1 .wait)).2.any (·.tells) = true
+  rw [step_msg_some hc]
+  unfold onMsg
+  simp [ended, Ending.told, Effect.tells]
 
 /-- A handoff begins with the header of the format this version writes. -/
 theorem encode_header (s : State) (w : World) :
@@ -416,6 +421,11 @@ theorem decode_unknown (v : Nat) (rest : List UInt8) (unknown : v ∉ formats) (
     simp only [header, magic, List.cons_append, List.nil_append, stripHeader, byte, true_and]
     simp [unknown]
   simp [decode, strip]
+
+/-- **A new image loads no handoff of a format this version does not read**, whatever follows its
+header: it decodes as nothing (`decode_unknown`). -/
+theorem load_unknown (v : Nat) (rest : List UInt8) (unknown : v ∉ formats) (small : v < 256) :
+    load (header v ++ rest) = none := by simp [load, decode_unknown v rest unknown small]
 
 /-- **An upgrade keeps every descriptor its handoff names.** -/
 theorem fds_kept (w : World) : ∀ fd ∈ w.fds, fd ∈ kept w := fun _ h => by

@@ -389,39 +389,46 @@ theorem ending_protocol_rejects_hung_up :
     ¬EndingProtocol.of (Session.Machine.closesFirst Session.impl) := fun h =>
   ending_protocol_rejects_hung_up_parts h.1
 
-private theorem ending_protocol_rejects_unvalidated_parts :
+private theorem ending_protocol_rejects_ended_on_load_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
-            (Session.reach State.boot Handoff.decode Session.step o pre).map
+            (Session.reach State.boot (Session.endsOnLoad Session.step Handoff.load) Session.step o
+                      pre).map
                   (fun s => (Session.step s ev).2) =
-                (Session.reach State.boot Handoff.decode Session.step o pre).map
+                (Session.reach State.boot (Session.endsOnLoad Session.step Handoff.load)
+                      Session.step o pre).map
                   (fun s =>
                     Ending.effects ev s.peers ((Session.step s ev).2.filter Effect.isOutput)) ∧
-              (Session.reach State.boot Handoff.decode Session.step o (pre ++ [ev])).map
+              (Session.reach State.boot (Session.endsOnLoad Session.step Handoff.load) Session.step
+                      o (pre ++ [ev])).map
                   State.terminal =
-                (Session.reach State.boot Handoff.decode Session.step o pre).map State.terminal) ∧
+                (Session.reach State.boot (Session.endsOnLoad Session.step Handoff.load)
+                      Session.step o pre).map
+                  State.terminal) ∧
           ((ev.ends true).isNone = true →
-            (Session.reach State.boot Handoff.decode Session.step o pre).all
+            (Session.reach State.boot (Session.endsOnLoad Session.step Handoff.load) Session.step o
+                      pre).all
                   (fun s => (Session.step s ev).2.all (!·.final)) =
                 true ∧
               ((∀ e ∈ pre, (e.ends true).isNone) →
-                (Session.reach State.boot Handoff.decode Session.step o pre).all
+                (Session.reach State.boot (Session.endsOnLoad Session.step Handoff.load)
+                        Session.step o pre).all
                     (fun s => (Session.step s ev).2.all (!·.tells)) =
                   true)) := by
   intro h
-  -- a new image that takes every handoff that decodes resumes an ended session, and tells a
-  -- connection that waits how it ended, though no event it stepped ended it
-  obtain ⟨s, w, decoded, -, told⟩ := Handoff.ended_handoff
+  -- a new image that takes the old image's exec for its program's exit resumes an ended session,
+  -- and tells a connection that waits how it ended, though no event it stepped ended it
+  obtain ⟨s, w, loaded, told⟩ := Handoff.ended_after_load
   have silent := ((h (.handed (Handoff.encode s w)) [] (.msg 1 .wait)).2 rfl).2 (by simp)
-  simp only [Session.reach, Origin.start, decoded, Option.map_some, Session.trace,
-    Option.all_some] at silent
+  simp only [Session.reach, Origin.start, Session.endsOnLoad, loaded, Option.map_some,
+    Session.trace, Option.all_some] at silent
   obtain ⟨e, mem, yes⟩ := List.any_eq_true.mp told
   have no := List.all_eq_true.mp silent e mem
   simp [yes] at no
 
-theorem ending_protocol_rejects_unvalidated :
-    ¬EndingProtocol.of (Session.Machine.unvalidated Session.impl) := fun h =>
-  ending_protocol_rejects_unvalidated_parts h.1
+theorem ending_protocol_rejects_ended_on_load :
+    ¬EndingProtocol.of (Session.Machine.endsOnLoad Session.impl) := fun h =>
+  ending_protocol_rejects_ended_on_load_parts h.1
 
 theorem ending_protocol_rejects_noted :
     ¬EndingProtocol.of (Session.Machine.notesEnd Session.impl) := by

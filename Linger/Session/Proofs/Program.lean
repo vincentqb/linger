@@ -920,9 +920,10 @@ theorem trace_kept {id : Nat} :
 session's record** (`CountsDrops`), booted or loaded from a handoff: a connection's record comes
 with no count, adds the bytes of every drop of its input, up to `Peer.droppedCap`, and keeps them
 through every other event, and its `info` answer tells them first, and then, when the text fits
-the cap, the whole text in frames (`infoMsgs`). -/
+the cap, the whole text in frames (`infoMsgs`), which is the record's (`infoText_eq_text`). -/
 theorem drops_counted_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    CountsDrops State.boot load step State.client? infoText := by
+    CountsDrops State.boot load step State.client? infoFields infoText := by
+  refine ⟨?_, infoText_eq_text⟩
   intro o pre post id s before fresh reached found
   rw [reach_append] at reached
   cases r0 : reach State.boot load step o pre with
@@ -974,10 +975,10 @@ theorem drops_counted_holds {W : Type} (load : List UInt8 → Option (State × W
 /-- A transition that takes no note of a drop (`dropBlind`) answers the `info` of a connection
 one byte of whose input the daemon dropped without telling it. -/
 theorem drops_counted_rejects_blind_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    ¬CountsDrops State.boot load (dropBlind step) State.client? infoText := by
+    ¬CountsDrops State.boot load (dropBlind step) State.client? infoFields infoText := by
   intro h
   obtain ⟨rest, told, -, -⟩ :=
-    h (.boot (Vt.Vt.init 1 1) [] []) [] [.dropped 1 1] 1
+    h.1 (.boot (Vt.Vt.init 1 1) [] []) [] [.dropped 1 1] 1
       (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 rfl (by simp) rfl rfl
   have found :
     State.client? (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1 1 =
@@ -1091,10 +1092,10 @@ theorem admitted_text : infoText admitted ≠ [] := by
 answers the `info` of a fresh session's first connection with none of its record's text, which
 fits an answer and is not empty. -/
 theorem drops_counted_rejects_bare_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    ¬CountsDrops State.boot load (infoBare step) State.client? infoText := by
+    ¬CountsDrops State.boot load (infoBare step) State.client? infoFields infoText := by
   intro h
   obtain ⟨rest, told, -, carried⟩ :=
-    h (.boot (Vt.Vt.init 1 1) [] []) [] [] 1 admitted rfl (by simp) rfl rfl
+    h.1 (.boot (Vt.Vt.init 1 1) [] []) [] [] 1 admitted rfl (by simp) rfl rfl
   have found : State.client? admitted 1 = some { id := 1 } := rfl
   have whole := carried admitted_fits
   have answer :
@@ -1120,6 +1121,17 @@ theorem drops_counted_rejects_bare_holds {W : Type} (load : List UInt8 → Optio
     induction l <;> simp_all
   rw [gone, done] at whole
   exact admitted_text (by simpa using whole.symm)
+
+/-- A transition that keeps no frame of the record from its answer to an `info` (`infoBare`),
+whose `info` text is empty, tells a fresh session's first connection none of its record, though
+the record of that session, which lists the wire's protocol, has a line. -/
+theorem drops_counted_rejects_none_holds {W : Type} (load : List UInt8 → Option (State × W)) :
+    ¬CountsDrops State.boot load (infoBare step) State.client? infoFields
+        (fun _ => ([] : List UInt8)) := by
+  intro h
+  have empty := h.2 admitted
+  rw [← infoText_eq_text] at empty
+  exact admitted_text empty.symm
 
 /-! ## What clients see of the screen -/
 

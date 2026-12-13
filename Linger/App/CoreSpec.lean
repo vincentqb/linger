@@ -3025,24 +3025,30 @@ namespace Linger.App
 (`K`), whose `recover` decides what a command does with the bytes at a name's checkpoint path and
 whose `shows` what a capture shows of the files it read, how linger writes a checkpoint and reads it
 (`store`), the terminal's operations and the states its decoder's door admits (`decodable`), how a
-session boots, the terminal a resume boots from of what loads (`bootVt`), the terminal and the
-record fields a session holds, and linger's import (`I`), whose checkpoint of a tmux pane an adopted
-pane resumes: a checkpoint saved of a terminal a session can hold resumes, through the terminal
-`bootVt` chooses of what loads, to that terminal with its parser state forgotten and to the record
-fields it may keep, whatever metadata the resume gives it; a command resumes the checkpoint at the
-name's path whenever one loads there, refuses bytes that do not load as not done, and with no file
-starts a new session when it may and answers that there is none when it may not; an adopted tmux
-pane resumes in its directory, its record naming its command, its saved command and whether its
-screen was saved; and a capture of a name no live session holds shows the terminal of its checkpoint
-whenever one loads, and with no checkpoint the terminal of the final screen its program left, a file
-there that does not load showing that it is damaged, never passed over for the other, and a name
-with neither showing that no session holds it. -/
+session boots and steps, the terminal a boot starts from of what loads (`bootVt`), the terminal,
+the record fields and the directory a session's checkpoint holds (`cwd`), and linger's import
+(`I`), whose checkpoint of a tmux pane an adopted pane resumes: a checkpoint saved of a terminal a
+session can hold resumes, through the terminal `bootVt` chooses of what loads, to that terminal
+with its parser state forgotten and to the record fields it may keep, whatever metadata the resume
+gives it; a command resumes the checkpoint at the name's path whenever one loads there, refuses
+bytes that do not load as not done, and with no file starts a new session when it may and answers
+that there is none when it may not; an adopted tmux pane resumes in its directory, its record
+naming its command, its saved command and whether its screen was saved; a capture of a name no
+live session holds shows the terminal of its checkpoint whenever one loads, and with no checkpoint
+the terminal of the final screen its program left, a file there that does not load showing that it
+is damaged, never passed over for the other, and a name with neither showing that no session holds
+it; a boot starts from the terminal that loads, and with none from an 80-column, 24-row one, the
+size tmux gives a session started detached, until a client sizes it; and at every state a boot's
+trace reaches, the directory its checkpoint saves, which a resumed session's program starts in, is
+the one the session started in, its metadata's `"start_dir"`. -/
 @[expose, reducible]
-def ResumeRestores {V S : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
+def ResumeRestores {V S P : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
     (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
     (quiesce : V → V) (decodable : V → Prop)
-    (boot : V → List (String × String) → List (String × String) → S) (bootVt : Option V → V)
-    (terminal : S → V) (fieldList : S → List (String × String)) (I : Import.Importer V) : Prop :=
+    (boot : V → List (String × String) → List (String × String) → S)
+    (step : S → Session.Event → S × List (Session.Effect P)) (bootVt : Option V → V)
+    (terminal : S → V) (fieldList : S → List (String × String)) (cwd : S → String)
+    (I : Import.Importer V) : Prop :=
   (∀ (c : Session.Checkpoint.Ckpt V),
       Terminal.Vt.Live init feed resize quiesce decodable c.vt →
         ∀ (metaKv : List (String × String)),
@@ -3066,7 +3072,7 @@ def ResumeRestores {V S : Type} (K : Client.Policy V) (store : Session.Checkpoin
           some pane.details.savedCommand ∧
         (I.checkpoint pane contents).fields.lookup "tmux.capture" =
           some (if contents.isSome then "saved" else "none")) ∧
-    ∀ (saved final : Option ByteArray),
+    (∀ (saved final : Option ByteArray),
       K.shows saved final =
         (saved.map fun bytes =>
               ((store.load bytes).map fun c => Capture.Shown.screen c.vt).getD
@@ -3074,7 +3080,11 @@ def ResumeRestores {V S : Type} (K : Client.Policy V) (store : Session.Checkpoin
           ((final.map fun bytes =>
                 ((store.load bytes).map fun c => Capture.Shown.screen c.vt).getD
                   (.damaged .finalScreen)).getD
-            .missing)
+            .missing)) ∧
+    (∀ (restored : Option V), bootVt restored = restored.getD (init 80 24)) ∧
+    ∀ (vt : V) (fields metadata : List (String × String)) (evs : List Session.Event),
+      cwd (Session.trace step (boot vt fields metadata) evs).1 =
+        (metadata.lookup "start_dir").getD ""
 
 /-! ## What a crash costs -/
 

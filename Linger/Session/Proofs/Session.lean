@@ -2000,6 +2000,33 @@ theorem infoText_text (s : State) :
     · rw [(safe d).1]; exact Or.inr (Or.inr (safe d).2)
     · exact Or.inr (Or.inl rfl)
 
+/-- The UTF-8 linger writes of a key's or a value's characters is that of each of them scrubbed
+(`Render.scrub`). -/
+theorem utf8s_textChar (cs : List Char) :
+    Render.utf8s (cs.map Render.textChar) =
+      (cs.map Render.scrub).flatMap String.utf8EncodeChar := by
+  have scrubbed : Render.safeChar ∘ Render.textChar = Render.scrub := by
+    funext c
+    have h := Render.textChar_safe c
+    show Render.safeChar (Render.textChar c) = Render.scrub c
+    rw [Render.safeChar_eq_self h.1 h.2.1, Render.textChar_eq_scrub]
+  rw [Render.utf8s_eq_flatMap, List.map_map, scrubbed]
+  exact congrArg ((cs.map Render.scrub).flatMap ·) (funext Render.utf8_eq_utf8EncodeChar)
+
+/-- **A session's `info` text is its record's** (`Info.text`): a line of each field the answer
+lists, in order, its key and value scrubbed, in UTF-8. -/
+theorem infoText_eq_text (s : State) : infoText s = Info.text (infoFields s) := by
+  unfold infoText Info.text
+  induction infoFields s with
+  | nil => rfl
+  | cons kv rest ih =>
+    rw [List.flatMap_cons, List.flatMap_cons, List.flatMap_append, ih]
+    obtain ⟨k, v⟩ := kv
+    have tab : String.utf8EncodeChar '\t' = [0x09] := by decide
+    have newline : String.utf8EncodeChar '\n' = [0x0A] := by decide
+    simp only [Info.line, utf8s_textChar, tab, newline, List.flatMap_append, List.flatMap_cons,
+      List.flatMap_nil, List.append_nil, List.append_assoc, List.cons_append]
+
 theorem count_utf8s_frame (cs : List Char) (b : UInt8) (hb : b = 0x09 ∨ b = 0x0A) :
     (Render.utf8s cs).count b = 0 := by
   rw [List.count_eq_zero]
@@ -2946,6 +2973,20 @@ theorem step_metaKv (s : State) (ev : Event) : (step s ev).1.metaKv = s.metaKv :
 /-- A daemon boots with the metadata it is given. -/
 theorem boot_metaKv (vt : Vt.Vt) (labels metaKv : List (String × String)) :
     (State.boot vt labels metaKv).metaKv = metaKv := rfl
+
+/-- No trace of events changes the metadata (`step_metaKv`). -/
+theorem trace_metaKv (s : State) (evs : List Event) : (trace step s evs).1.metaKv = s.metaKv := by
+  induction evs generalizing s with
+  | nil => rfl
+  | cons ev evs ih => exact (ih _).trans (step_metaKv s ev)
+
+/-- **A checkpoint saves the directory the session started in**: at every state a boot's trace
+reaches, its snapshot's directory is the `"start_dir"` of the metadata the boot was given, which no
+event changes (`trace_metaKv`). -/
+theorem snapshot_cwd (vt : Vt.Vt) (labels metaKv : List (String × String)) (evs : List Event) :
+    (snapshot (trace step (State.boot vt labels metaKv) evs).1).cwd =
+      (metaKv.lookup "start_dir").getD "" := by
+  simp only [snapshot, trace_metaKv, boot_metaKv]
 
 /-- `info` starts with the boot metadata, then the number of attached clients. -/
 theorem infoFields_metaKv (s : State) :

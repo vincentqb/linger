@@ -2879,7 +2879,7 @@ theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
         (Wire.decode_encode_chunked ms (fun m hm => Wire.fits_wf m (fits m hm)) chunks cut),
       rfl⟩,
     Wire.inputFrames_exact, Wire.admits_iff, Wire.named_reads, fun _ _ s _ =>
-    ⟨(Session.infoFields_wire s).1, Handoff.save_headed s⟩, Handoff.decode_unknown,
+    ⟨(Session.infoFields_wire s).1, Handoff.save_headed s⟩, Handoff.load_unknown,
     Checkpoint.loadBytes_saveBytes_live, fun _ _ loaded =>
     ⟨Checkpoint.loadBytes_decodable loaded, Checkpoint.loadBytes_resave loaded⟩,
     fun c live undescribed old format3 => by
@@ -2893,8 +2893,8 @@ private theorem formats_round_trip_rejects_silence_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.silent Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Handoff.decode Session.store Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a file system that keeps every record whole, as the claim says, and a message sent as nothing
   have read :=
@@ -2912,8 +2912,8 @@ private theorem formats_round_trip_rejects_one_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.uncut Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Handoff.decode Session.store Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- typed bytes one frame over the cap, sent as one frame
   obtain ⟨_, _, _, fits⟩ := (h some (fun _ => rfl)).2.1 (List.replicate (Wire.maxPayload + 1) 0)
@@ -2932,8 +2932,8 @@ private theorem formats_round_trip_rejects_any_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.anyLevel Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Handoff.decode Session.store Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- an attach that names no protocol level
   cases ((h some (fun _ => rfl)).2.2.1 none).1 rfl
@@ -2949,8 +2949,8 @@ private theorem formats_round_trip_rejects_unread_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.asSent Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Handoff.decode Session.store Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a reader that leaves an older daemon's field as it was still reads `protocol`
   have k := ((h some (fun _ => rfl)).2.2.2.1 [("protocol", "4")]).1
@@ -2967,8 +2967,8 @@ private theorem formats_round_trip_rejects_dropped_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.dropsProtocol Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Handoff.decode Session.store Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
+            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a reader that drops an older daemon's `protocol` reads no `wire` from it
   have k := ((h some (fun _ => rfl)).2.2.2.1 [("protocol", "4")]).2.1
@@ -2982,7 +2982,7 @@ private theorem formats_round_trip_rejects_broken_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.broken Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Handoff.decode Session.store Vt.Vt.init
+            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init
             Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- no message, cut into no chunk: the decoder of a connection that brought nothing has failed
@@ -3000,7 +3000,7 @@ private theorem formats_round_trip_rejects_empty_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            (fun (_ : State) => ([] : List (String × String))) Handoff.save Handoff.decode
+            (fun (_ : State) => ([] : List (String × String))) Handoff.save
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             afterSave := by
   intro h
@@ -3018,14 +3018,13 @@ theorem formats_round_trip_rejects_empty :
 private theorem formats_round_trip_rejects_unversioned_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save
+          Session.FormatsRoundTrip Session.wire State.boot
             (fun (bytes : List UInt8) =>
-              Handoff.decode
+              Handoff.load
                 (Handoff.header Handoff.version ++
                   bytes.drop (Handoff.header Handoff.version).length))
-            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            afterSave := by
+            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a reader that ignores the version a handoff names reads one of format 200
   let s := State.boot (Vt.Vt.init 1 1) [] []
@@ -3037,7 +3036,9 @@ private theorem formats_round_trip_rejects_unversioned_parts :
   have whole : Handoff.header Handoff.version ++ rest = Handoff.encode s Handoff.someWorld := by
     simp [rest, Handoff.encode]
   dsimp only at refused
-  rw [dropped, whole, Handoff.decode_encode _ _ (.init 1 1) init_quiet] at refused
+  rw [dropped, whole,
+    Handoff.reach_load_encode (o := .boot (Vt.Vt.init 1 1) [] []) (pre := []) (s := s)
+      (fun _ _ _ e => by cases e; exact .init 1 1) rfl rfl init_quiet Handoff.someWorld] at refused
   cases refused
 
 theorem formats_round_trip_rejects_unversioned :
@@ -3048,7 +3049,7 @@ private theorem formats_round_trip_rejects_refusal_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save Handoff.decode
+            Session.infoFields Handoff.save
             (Checkpoint.Store.refusing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
@@ -3063,7 +3064,7 @@ private theorem formats_round_trip_rejects_fixed_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save Handoff.decode
+            Session.infoFields Handoff.save
             (Checkpoint.Store.savesOnly Session.store ⟨Vt.Vt.init 1 1, "x", []⟩) Vt.Vt.init
             Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
@@ -3081,7 +3082,7 @@ private theorem formats_round_trip_rejects_stored_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save Handoff.decode
+            Session.infoFields Handoff.save
             (Checkpoint.Store.forgetsDescription Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
@@ -3107,7 +3108,7 @@ private theorem formats_round_trip_rejects_current_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save Handoff.decode
+            Session.infoFields Handoff.save
             (Checkpoint.Store.versionBlind Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
@@ -3128,7 +3129,7 @@ private theorem formats_round_trip_rejects_level_only_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.levelOnly Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Handoff.decode Session.store Vt.Vt.init
+            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init
             Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
   -- a reader that keeps only the protocol level would lose a daemon's pid
@@ -3152,7 +3153,7 @@ private theorem formats_round_trip_rejects_stale_header_parts :
             (fun s w =>
               (Handoff.save s w).map fun bytes =>
                 Handoff.header 3 ++ bytes.drop (Handoff.header 3).length)
-            Handoff.decode Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
             Vt.Vt.Decodable afterSave := by
   intro h
   -- a handoff of a daemon just booted, headed as format 3
@@ -3180,7 +3181,7 @@ private theorem formats_round_trip_rejects_falls_back_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save Handoff.decode
+            Session.infoFields Handoff.save
             (Checkpoint.Store.fallsBack Session.store ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], "", []⟩)
             Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
@@ -3212,7 +3213,7 @@ private theorem formats_round_trip_rejects_unreaped_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save Handoff.decode
+            Session.infoFields Handoff.save
             (Checkpoint.Store.unreaped Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
@@ -3233,7 +3234,7 @@ private theorem formats_round_trip_rejects_leaves_running_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save Handoff.decode
+            Session.infoFields Handoff.save
             (Checkpoint.Store.leavesRunning Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
@@ -3254,7 +3255,7 @@ private theorem formats_round_trip_rejects_presumes_success_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save Handoff.decode
+            Session.infoFields Handoff.save
             (Checkpoint.Store.presumesSuccess Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h
@@ -3275,7 +3276,7 @@ private theorem formats_round_trip_rejects_answers_missing_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save Handoff.decode
+            Session.infoFields Handoff.save
             (Checkpoint.Store.answersMissing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable afterSave := by
   intro h

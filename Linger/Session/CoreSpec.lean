@@ -1645,33 +1645,51 @@ many as `Peer.droppedCap` at most, so that the count it tells is never 0. -/
 def Effect.dropsTold {Plan : Type} (id bytes : Nat) : List (Effect Plan) :=
   if bytes = 0 then [] else [.send id (.dropped (UInt32.ofNat (min bytes Peer.droppedCap)))]
 
+/-- The line an `info` answer's text gives a field of the session's record, as characters: its key,
+a tab, its value and a newline, each character of the key and the value a terminal would not
+print shown as U+FFFD (`Terminal.Render.scrub`). -/
+@[expose]
+def Info.line (field : String × String) : List Char :=
+  field.1.toList.map Terminal.Render.scrub ++ '\t' :: field.2.toList.map Terminal.Render.scrub ++
+    ['\n']
+
+/-- **The text an `info` answer carries of a session's record** `record`: the line of each field
+(`Info.line`), in order, in UTF-8. -/
+@[expose]
+def Info.text (record : List (String × String)) : List UInt8 :=
+  (record.flatMap Info.line).flatMap String.utf8EncodeChar
+
 /-- **A connection's `info` tells how much of its input the daemon dropped, and carries the
 session's record** (`drops_counted`), of a machine, how it boots, how it loads a handoff and its
-transition, whose records of connections `client?` finds and whose `info` answers carry the text
-`infoText`: from every origin, once a trace admits the connection `id`, of which no record was
-held before, and goes on with events none of which admits another connection under it, while the
-session holds its record, the answer to an `info` it asks for tells first, as `Effect.dropsTold`
-does, the bytes of every frame of its input the trace says the daemon dropped since its admission,
-as many as `Peer.droppedCap` at most, and tells no other count; and when the state's text is at
-most `Wire.infoCap` bytes, the rest of the answer carries it whole, its record frames' payloads
-(`Effect.infoPayload`) joined in order. A daemon feeds the drop of a frame back before it steps the
-connection's next message (`Driver.settle`), so the `info` after a connection's frames counts
-every byte of them it dropped. -/
+transition, whose records of connections `client?` finds, whose record its `info` answers list
+(`record`) and whose `info` answers carry the text `infoText`: from every origin, once a trace
+admits the connection `id`, of which no record was held before, and goes on with events none of
+which admits another connection under it, while the session holds its record, the answer to an
+`info` it asks for tells first, as `Effect.dropsTold` does, the bytes of every frame of its input
+the trace says the daemon dropped since its admission, as many as `Peer.droppedCap` at most, and
+tells no other count; and when the state's text is at most `Wire.infoCap` bytes, the rest of the
+answer carries it whole, its record frames' payloads (`Effect.infoPayload`) joined in order; and
+at every state the text is the record's, a line of each field in order (`Info.text`). A daemon
+feeds the drop of a frame back before it steps the connection's next message (`Driver.settle`), so
+the `info` after a connection's frames counts every byte of them it dropped. -/
 @[expose, reducible]
 def CountsDrops {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
-    (client? : S → Nat → Option Peer) (infoText : S → List UInt8) : Prop :=
-  ∀ (o : Origin V) (pre post : List Event) (id : Nat) (s : S),
-    (reach boot load step o pre).bind (client? · id) = none →
-      Event.connected id ∉ post →
-      reach boot load step o (pre ++ Event.connected id :: post) = some s →
-      (client? s id).isSome = true →
-      ∃ rest : List (Effect Plan),
-        (step s (.msg id .info)).2 =
-            Effect.dropsTold id (min (post.map (Event.droppedOf id)).sum Peer.droppedCap) ++ rest ∧
-          (∀ bytes, Effect.send id (.dropped bytes) ∉ rest) ∧
-          ((infoText s).length ≤ Wire.infoCap →
-            (rest.filterMap Effect.infoPayload).flatten = infoText s)
+    (client? : S → Nat → Option Peer) (record : S → List (String × String))
+    (infoText : S → List UInt8) : Prop :=
+  (∀ (o : Origin V) (pre post : List Event) (id : Nat) (s : S),
+      (reach boot load step o pre).bind (client? · id) = none →
+        Event.connected id ∉ post →
+        reach boot load step o (pre ++ Event.connected id :: post) = some s →
+        (client? s id).isSome = true →
+        ∃ rest : List (Effect Plan),
+          (step s (.msg id .info)).2 =
+              Effect.dropsTold id (min (post.map (Event.droppedOf id)).sum Peer.droppedCap) ++
+                rest ∧
+            (∀ bytes, Effect.send id (.dropped bytes) ∉ rest) ∧
+            ((infoText s).length ≤ Wire.infoCap →
+              (rest.filterMap Effect.infoPayload).flatten = infoText s)) ∧
+    ∀ (s : S), infoText s = Info.text (record s)
 
 /-! ## What clients see of the screen -/
 
@@ -2351,30 +2369,29 @@ def Record.ReadsBack (encode : Record → List UInt8) (answer : Option (List UIn
 bytes are framed (`inputFrames`), which protocol levels an attach admits (`admits`) and how the
 fields of an older daemon's `info` answer read (`named`); how a session boots, loads a handoff and
 steps, and the fields its `info` answer lists (`infoFields`); how a state's handoff is saved
-(`handoffSave`) and a handoff read (`handoffDecode`); what linger keeps on disk (`store`): how a
-checkpoint is written (`save`) and read (`load`), given the terminal's operations and the states its
-decoder's door admits (`decodable`), and how a name's end record is written and read, where
-`afterSave` is what a reader finds once linger saved one. Messages that fit their frames read back
-exactly, however the stream is cut into chunks, from a decoder that read nothing (`start`), which
-has not failed (`failed`), and leave it as it started; typed bytes go as `input` messages that fit,
-carrying them exactly and in order; an attach admits exactly this version's protocol; an older
-daemon's fields read under this version's names, its `protocol` as `wire` and every other field as
-it was; at every state a daemon runs, its `info` answer lists the wire's protocol and a handoff it
-saves begins with this version's header, and a handoff of a format this version does not read
-decodes to nothing; a checkpoint of a terminal a session can hold reads back with its parser state
-forgotten; every checkpoint that loads holds a terminal the door admits, and saves and loads again
-exactly; a record of format 3 or 4, the older layouts, reads as it meant then: its labels with no
-starter, and, for format 3 with no description, the description a tmux import gives; and a name's
-end record reads back as its answer (`Record.ReadsBack`). -/
+(`handoffSave`); what linger keeps on disk (`store`): how a checkpoint is written (`save`) and read
+(`load`), given the terminal's operations and the states its decoder's door admits (`decodable`),
+and how a name's end record is written and read, where `afterSave` is what a reader finds once
+linger saved one. Messages that fit their frames read back exactly, however the stream is cut into
+chunks, from a decoder that read nothing (`start`), which has not failed (`failed`), and leave it as
+it started; typed bytes go as `input` messages that fit, carrying them exactly and in order; an
+attach admits exactly this version's protocol; an older daemon's fields read under this version's
+names, its `protocol` as `wire` and every other field as it was; at every state a daemon runs, its
+`info` answer lists the wire's protocol and a handoff it saves begins with this version's header,
+and a handoff of a format this version does not read loads as nothing; a checkpoint of a terminal a
+session can hold reads back with its parser state forgotten; every checkpoint that loads holds a
+terminal the door admits, and saves and loads again exactly; a record of format 3 or 4, the older
+layouts, reads as it meant then: its labels with no starter, and, for format 3 with no description,
+the description a tmux import gives; and a name's end record reads back as its answer
+(`Record.ReadsBack`). -/
 @[expose, reducible]
 def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
     (infoFields : S → List (String × String)) (handoffSave : S → W → Option (List UInt8))
-    (handoffDecode : List UInt8 → Option (S × W)) (store : Checkpoint.Store V)
-    (init : Nat → Nat → V) (vtFeed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
-    (quiesce : V → V) (decodable : V → Prop) (afterSave : List UInt8 → Option (List UInt8)) :
-    Prop :=
+    (store : Checkpoint.Store V) (init : Nat → Nat → V) (vtFeed : V → List UInt8 → V)
+    (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
+    (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
   (∀ (ms : List Wire.Msg),
       (∀ m ∈ ms, m.Fits) →
         ∀ (chunks : List (List UInt8)),
@@ -2396,7 +2413,7 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
         ("wire", toString Wire.protocol) ∈ infoFields s ∧
           ∀ (w : W), (handoffSave s w).all (Handoff.headed Handoff.version) = true) ∧
     (∀ (v : Nat) (rest : List UInt8),
-      v ∉ Handoff.formats → v < 256 → handoffDecode (Handoff.header v ++ rest) = none) ∧
+      v ∉ Handoff.formats → v < 256 → load (Handoff.header v ++ rest) = none) ∧
     (∀ (c : Checkpoint.Ckpt V),
       Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
         store.load (store.save c) = some { c with vt := quiesce c.vt }) ∧
@@ -3071,8 +3088,7 @@ it plans as `Plan`. Its states; how it boots and loads a handoff, and its transi
 protocol shows of its connections; what a checkpoint of it saves, its snapshot; its scanner, its
 status, what its owners told it and the tick it asks for; what its `info` answer lists, the metadata
 that begins it, and the text it carries; the record fields a program's outcome and a session's
-ending give; the terminal a boot starts from; and how a handoff is read and a state's handoff
-saved. -/
+ending give; the terminal a boot starts from; and how a state's handoff is saved. -/
 structure Machine (V Plan : Type) where
   /-- The states the session runs. -/
   State : Type
@@ -3110,9 +3126,6 @@ structure Machine (V Plan : Type) where
   endingFields : Ending → List (String × String)
   /-- The terminal a boot starts from: a resume's loaded one, or a fresh one. -/
   bootVt : Option V → V
-  /-- The state, and what the old image kept for it, a handoff's bytes decode to, unvalidated;
-  none for bytes that do not decode. -/
-  decode : List UInt8 → Option (State × Handoff.World)
   /-- The handoff a state saves, with what the old image keeps for it; none for a state a
   handoff would lose part of. -/
   save : State → Handoff.World → Option (List UInt8)
@@ -3140,6 +3153,11 @@ def screen {V Plan : Type} (M : Machine V Plan) (s : M.State) : V := (M.snapshot
 def own {V Plan : Type} (M : Machine V Plan) (s : M.State) : List (String × String) :=
   (M.snapshot s).fields
 
+/-- The directory a checkpoint of a state of the machine `M` saves, as its snapshot holds it: the
+one a resumed session's program starts in. -/
+@[expose, reducible]
+def cwd {V Plan : Type} (M : Machine V Plan) (s : M.State) : String := (M.snapshot s).cwd
+
 /-- The connection a state of the machine `M` holds of an identifier, as the protocol shows it:
 the first of its peers with that identifier, if any. -/
 @[expose, reducible]
@@ -3165,11 +3183,11 @@ def HearsExactly.of {V Plan : Type} (M : Machine V Plan) (modes : V → Terminal
   HearsExactly M.boot M.load M.step M.client? M.peers M.screen M.scan modes mediate
 
 /-- **A connection's `info` tells how much of its input the daemon dropped, and carries the
-session's record** (`CountsDrops`), of a session machine `M`: its records of connections and the
-text its `info` answers carry. -/
+session's record** (`CountsDrops`), of a session machine `M`: its records of connections, its
+record, which its `info` answer lists, and the text its `info` answers carry. -/
 @[expose, reducible]
 def CountsDrops.of {V Plan : Type} (M : Machine V Plan) : Prop :=
-  CountsDrops M.boot M.load M.step M.client? M.infoText
+  CountsDrops M.boot M.load M.step M.client? M.record M.infoText
 
 /-- **Clients see the screen** (`ClientsSeeScreen`), of a session machine `M`: its connections, its
 screen, the terminal its snapshot holds, and its scanner. -/
@@ -3183,15 +3201,15 @@ def ClientsSeeScreen.of {V Plan : Type} (M : Machine V Plan) (cols rows : V → 
     finish start screenText historyText
 
 /-- **Every format linger writes reads back to what it wrote, and names its version**
-(`FormatsRoundTrip`), of a session machine `M`: its record, which its `info` answer lists, how it
-saves a state's handoff and how it decodes one. -/
+(`FormatsRoundTrip`), of a session machine `M`: its record, which its `info` answer lists, and how
+it saves a state's handoff. -/
 @[expose, reducible]
 def FormatsRoundTrip.of {V Plan : Type} (codec : Wire.Codec) (M : Machine V Plan)
     (store : Checkpoint.Store V) (init : Nat → Nat → V) (vtFeed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
-  FormatsRoundTrip codec M.boot M.load M.step M.record M.save M.decode store init vtFeed resize
-    quiesce decodable afterSave
+  FormatsRoundTrip codec M.boot M.load M.step M.record M.save store init vtFeed resize quiesce
+    decodable afterSave
 
 /-- **What a connection may do** (`WritersOnly`), of a session machine `M` whose terminal has `cols`
 columns and `rows` rows: the record an identifier finds among its connections, its connections, its

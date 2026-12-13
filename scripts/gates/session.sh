@@ -183,13 +183,12 @@ done
 # An upgraded image resumes only from a session a daemon hands over (`Handoff.load`, the session
 # machine's `load`, `load_valid`), which the `ending_protocol` headline reaches every handed origin
 # through: `adopt` takes the handoff through its machine's `load`, `Linger.Session.impl`'s, which
-# the Lean API hands it, and no program module
-# decodes a handoff itself, by the codec's name or by the field the session machine names it as,
-# which only the machine's bundle, `Linger/Session/CoreCode/Machine.lean`, writes.
+# the Lean API hands it, and no program module decodes a handoff itself by the codec's name; the
+# session machine has no field that decodes one, so its `load` is the only way in.
 # Linger.Session.Tests.Handoff refuses what no daemon hands over.
 code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]M[.]load ·[.]toList[)] [|]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "an upgraded image takes its handoff other than through the session machine's load, Handoff.load"
-! code_grep '(^|[^[:alnum:]_])(Handoff|impl)[.]decode([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' ':!Linger/Session/CoreCode/Machine.lean' \
+! code_grep '(^|[^[:alnum:]_])Handoff[.]decode([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' \
   || fail "a program module decodes a handoff itself: take it through the session machine's load, Handoff.load, which refuses a session no daemon hands over"
 # A daemon writes only the handoff `Handoff.save`, the session machine's `save`, gives
 # (`upgrade_continues`, `formats_round_trip`): no program module encodes one itself.

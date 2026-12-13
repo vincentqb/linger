@@ -14,8 +14,7 @@ scanner (`State.scanner`), its status (`State.seen`), what its owners told it (`
 the tick it asks for (`State.nextTick`); what its `info` answer lists, the metadata that begins it
 and the text it carries (`infoFields`, `State.metadata`, `infoText`); the record fields a program's
 outcome and a session's ending give (`outcomeFields`, `endingFields`); the terminal a boot starts
-from (`bootVt`); and how a handoff is read and a state's handoff saved (`Handoff.decode`,
-`Handoff.save`). -/
+from (`bootVt`); and how a state's handoff is saved (`Handoff.save`). -/
 
 namespace Linger.Session
 
@@ -40,7 +39,6 @@ def impl : Machine Terminal.Vt.Vt Terminal.Replay.Plan where
   outcomeFields := outcomeFields
   endingFields := endingFields
   bootVt := bootVt
-  decode := Handoff.decode
   save := Handoff.save
 
 end Linger.Session

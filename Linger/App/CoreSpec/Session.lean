@@ -28,14 +28,16 @@ def Bounded.of {V Plan : Type} (M : Session.Machine V Plan) (Q : Session.Process
     (K : Client.Policy V) (I : Import.Importer V) : Prop :=
   Bounded M.boot M.load M.step M.peers M.own M.wake Q K I
 
-/-- **A resume restores the session** (`ResumeRestores`), of a session machine `M`: how it boots,
-the terminal a boot starts from, and the terminal and record fields its snapshot holds. -/
+/-- **A resume restores the session** (`ResumeRestores`), of a session machine `M`: how it boots
+and steps, the terminal a boot starts from, and the terminal, record fields and directory its
+snapshot holds. -/
 @[expose, reducible]
 def ResumeRestores.of {V Plan : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
     (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
     (quiesce : V → V) (decodable : V → Prop) (M : Session.Machine V Plan) (I : Import.Importer V) :
     Prop :=
-  ResumeRestores K store init feed resize quiesce decodable M.boot M.bootVt M.screen M.own I
+  ResumeRestores K store init feed resize quiesce decodable M.boot M.step M.bootVt M.screen M.own
+    M.cwd I
 
 /-- **A crash costs only what came after the last save** (`CrashCostsLastSave`), of a session
 machine `M`: how it steps and boots, the terminal and record fields its snapshot holds and the

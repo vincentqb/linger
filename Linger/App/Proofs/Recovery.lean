@@ -65,14 +65,16 @@ namespace Linger.App
 its store loads**, of a program whose resume restores (`resume_restores`), when every
 checkpoint that loads holds a terminal the door admits, as the formats' round trip states it
 (`Session.FormatsRoundTrip.decodable_of_loaded`). -/
-theorem ResumeRestores.resumes_decoded {V S : Type} {K : Client.Policy V}
+theorem ResumeRestores.resumes_decoded {V S P : Type} {K : Client.Policy V}
     {store : Session.Checkpoint.Store V} {init : Nat → Nat → V}
     {feed : V → List UInt8 → V} {resize : V → Nat → Nat → V} {quiesce : V → V}
     {decodable : V → Prop} {boot : V → List (String × String) → List (String × String) → S}
-    {bootVt : Option V → V} {terminal : S → V} {fieldList : S → List (String × String)}
+    {step : S → Session.Event → S × List (Session.Effect P)} {bootVt : Option V → V}
+    {terminal : S → V} {fieldList : S → List (String × String)} {cwd : S → String}
     {I : Import.Importer V}
     (h :
-      ResumeRestores K store init feed resize quiesce decodable boot bootVt terminal fieldList I)
+      ResumeRestores K store init feed resize quiesce decodable boot step bootVt terminal fieldList
+        cwd I)
     (loads :
       ∀ {b : ByteArray} {c : Session.Checkpoint.Ckpt V}, store.load b = some c → decodable c.vt)
     (c : Session.Checkpoint.Ckpt V)

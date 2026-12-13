@@ -192,6 +192,10 @@ theorem drops_counted_rejects_blind : ¬CountsDrops.of (Session.Machine.dropBlin
 theorem drops_counted_rejects_bare : ¬CountsDrops.of (Session.Machine.infoBare Session.impl) := by
   sorry
 
+@[kills drops_counted]
+theorem drops_counted_rejects_none : ¬CountsDrops.of (Session.Machine.infoNone Session.impl) := by
+  sorry
+
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
     Buf.QueueExact Session.queue reads := by sorry
 
@@ -3110,8 +3114,8 @@ theorem ending_protocol_rejects_hung_up :
     ¬EndingProtocol.of (Session.Machine.closesFirst Session.impl) := by sorry
 
 @[kills ending_protocol]
-theorem ending_protocol_rejects_unvalidated :
-    ¬EndingProtocol.of (Session.Machine.unvalidated Session.impl) := by sorry
+theorem ending_protocol_rejects_ended_on_load :
+    ¬EndingProtocol.of (Session.Machine.endsOnLoad Session.impl) := by sorry
 
 @[kills ending_protocol]
 theorem ending_protocol_rejects_noted :
@@ -3779,6 +3783,18 @@ theorem resume_restores_rejects_final_first :
 theorem resume_restores_rejects_checkpoint_only :
     ¬App.ResumeRestores.of (App.Client.checkpointOnly App.client) Session.store Vt.Vt.init
         Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl := by
+  sorry
+
+@[kills resume_restores]
+theorem resume_restores_rejects_tiny :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable (Session.Machine.freshFrom (Vt.Vt.init 1 1) Session.impl) Import.impl := by
+  sorry
+
+@[kills resume_restores]
+theorem resume_restores_rejects_dirless :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable (Session.Machine.dirless Session.impl) Import.impl := by
   sorry
 
 theorem writes_clean :

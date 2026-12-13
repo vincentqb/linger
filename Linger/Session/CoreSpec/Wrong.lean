@@ -526,6 +526,15 @@ def noticesDrops {S Plan : Type} (peers : S → List Peer) (step : S → Event �
           .send c.id (.output "linger: dropped a connection\r\n".toUTF8.toList))
   | ev => step s ev
 
+/-- A wrong load: `load`, as a new image that takes the old image's exec for its program's exit
+would run it: it loads a handoff as the state that exit, of an outcome it does not know
+(`.childExited .unknown`), leaves under `step`, so that it resumes a session that ended. The
+headline that an ending is told as the protocol says is shown to reject it. -/
+@[expose]
+def endsOnLoad {S W Plan : Type} (step : S → Event → S × List (Effect Plan))
+    (load : List UInt8 → Option (S × W)) (bytes : List UInt8) : Option (S × W) :=
+  (load bytes).map fun r => ((step r.1 (.childExited .unknown)).1, r.2)
+
 end Linger.Session
 
 namespace Linger.Session
@@ -1448,10 +1457,12 @@ def notesUnknown {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
 def echoesInput {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.echoesInput M.step }
 
-/-- A wrong machine: `M`, which loads whatever a handoff's bytes decode to, without validating the
-state (`decode`). The headline that an ending is told as the protocol says rejects it. -/
+/-- A wrong machine: `M`, whose new image takes the old image's exec for its program's exit and
+resumes a session that ended (`Session.endsOnLoad`). The headline that an ending is told as the
+protocol says rejects it. -/
 @[expose]
-def unvalidated {V Plan : Type} (M : Machine V Plan) : Machine V Plan := { M with load := M.decode }
+def endsOnLoad {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with load := Session.endsOnLoad M.step M.load }
 
 /-- A wrong machine: `M`, whose `info` answer lists no field. The headlines that a session's
 fields come from their owners and that every format linger writes reads back reject it. -/
@@ -1640,7 +1651,6 @@ def cleanBoot {V Plan : Type} (M : Machine V Plan) : Machine V Plan where
   outcomeFields := M.outcomeFields
   endingFields := M.endingFields
   bootVt := M.bootVt
-  decode bytes := (M.decode bytes).map fun decoded => ((decoded.1, true), decoded.2)
   save s w := M.save s.1 w
 
 /-- A wrong machine: `M`, whose handoff of a state is that of a boot from its screen and its own
@@ -1675,13 +1685,13 @@ def resumesHanded {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
     load := fun bytes =>
       (M.load bytes).map fun r => (M.boot (M.screen r.1) (M.own r.1) (M.metadata r.1), r.2) }
 
-/-- A wrong machine: `M`, which decodes a handoff of any format as one of this version's. The
+/-- A wrong machine: `M`, which loads a handoff of any format as one of this version's. The
 headline that every format linger writes reads back rejects it. -/
 @[expose]
 def unversioned {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with
-    decode := fun bytes =>
-      M.decode
+    load := fun bytes =>
+      M.load
         (Handoff.header Handoff.version ++ bytes.drop (Handoff.header Handoff.version).length) }
 
 /-- A wrong machine: `M`, which heads every handoff it saves with the header of format 3, an older
@@ -1698,6 +1708,20 @@ The headline that a resume restores the session rejects it. -/
 @[expose]
 def bootsBlank {V Plan : Type} (vt : V) (M : Machine V Plan) : Machine V Plan :=
   { M with bootVt := fun _ => vt }
+
+/-- A wrong machine: `M`, whose boot with nothing restored starts from the terminal `vt`, so that a
+session started detached runs its program in a pty of `vt`'s size until a client sizes it. The
+headline that a resume restores the session rejects it at a one-cell terminal. -/
+@[expose]
+def freshFrom {V Plan : Type} (vt : V) (M : Machine V Plan) : Machine V Plan :=
+  { M with bootVt := fun restored => restored.getD vt }
+
+/-- A wrong machine: `M`, whose checkpoint saves no directory, so that a resumed session's program
+starts in none of its own: in the home directory, or nowhere when there is none. The headline that
+a resume restores the session rejects it. -/
+@[expose]
+def dirless {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with snapshot := fun s => { M.snapshot s with cwd := "" } }
 
 /-- A wrong machine: `M`, whose every boot takes the terminal and the metadata it is given but none
 of the record fields, so that a resumed session loses its starter, its description and a tmux
@@ -1727,6 +1751,14 @@ writes to a terminal is clean text rejects it. -/
 @[expose]
 def escapedInfo {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with infoText := fun _ => [0x1B] }
+
+/-- A wrong machine: `M`, which answers every `info` with no frame of the record
+(`Session.infoBare`) and whose `info` text is empty, as a daemon that told its record to nobody
+would. The headline that a connection's `info` carries the session's record rejects it. -/
+@[expose]
+def infoNone {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := Session.infoBare M.step, infoText := fun _ => [] }
 
 end Machine
 

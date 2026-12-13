@@ -166,6 +166,9 @@ theorem drops_counted_rejects_blind :
 theorem drops_counted_rejects_bare : ¬CountsDrops.of (Session.Machine.infoBare Session.impl) :=
   Session.drops_counted_rejects_bare_holds Handoff.load
 
+theorem drops_counted_rejects_none : ¬CountsDrops.of (Session.Machine.infoNone Session.impl) :=
+  Session.drops_counted_rejects_none_holds Handoff.load
+
 theorem queue_exact (reads : Pty.Mode → ByteArray → ByteArray) (delivers : Pty.Delivers reads) :
     Buf.QueueExact Session.queue reads := Buf.queue_exact_holds reads delivers
 
