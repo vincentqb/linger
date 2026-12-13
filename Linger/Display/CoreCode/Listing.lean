@@ -297,8 +297,9 @@ namespace Linger.Display
 
 /-- linger's listings, the bundle `listing_exact`, `status_declared`, `writes_clean`,
 `views_stable`, `chooser_shows`, `chooser_explicit` and `patient` state: each field is the function
-of its name here or in `Linger/Display/CoreCode/View.lean`, `Title.lean` and `Alert.lean`, which the
-pure code calls by that name and the `WorldCode` modules through the bundle. -/
+of its name here, in `Linger/Display/CoreSpec.lean` or in `Linger/Display/CoreCode/View.lean`,
+`Title.lean` and `Alert.lean`, which the pure code calls by that name and the `WorldCode` modules
+through the bundle. -/
 def listing : Listings where
   rowFields := Listing.rowFields
   rowStatus := Listing.rowStatus

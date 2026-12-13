@@ -4084,8 +4084,10 @@ columns after a row's name are its cells, each cut to its column's width and pad
 a column of width zero; a row's cells are, each of its own fields (`Display.Listing.only`), its
 caption cell, of its caption (`Display.Listing.captionCell`), its program, its directory cell, of
 its caption (`Display.Listing.dirCell`), its age cell (`Display.Listing.ageCell`) and its watchers
-cell (`Display.Listing.watchCell`), each state and attention as its statuses read it; and its name
-column is its name, padded to the column's width, each character as a listing shows it. -/
+cell (`Display.Listing.watchCell`), each state and attention as its statuses read it; its name
+column is its name, padded to the column's width, each character as a listing shows it; and a
+row's text without a width is its columns, the four before its name and the name as they are, then
+what follows them without its trailing blanks. -/
 @[expose, reducible]
 def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textChar : Char → Char)
     (charWidth : Char → Nat) (J : Serve.Json) (encodeLines : Array Serve.Record → String)
@@ -4184,12 +4186,18 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
             (Display.Listing.only (Display.Listing.cellSources.getD 3 []) info),
           Display.Listing.watchCell
             (Display.Listing.only (Display.Listing.cellSources.getD 4 []) info)]) ∧
-    ∀ (layout : Display.Listing.Layout) (info : List (String × String)),
+    (∀ (layout : Display.Listing.Layout) (info : List (String × String)),
       (L.columns layout info)[2]? =
         some
           ((Display.Listing.padTo charWidth layout.nameCol
                 ((info.lookup "name").getD "").toList).map
-            textChar)
+            textChar)) ∧
+    ∀ (layout : Display.Listing.Layout) (info : List (String × String)),
+      L.rowText none layout info =
+        (L.columns layout info).flatten.take (4 + ((info.lookup "name").getD "").length) ++
+          (((L.columns layout info).flatten.drop
+                  (4 + ((info.lookup "name").getD "").length)).reverse.dropWhile
+              (· == ' ')).reverse
 
 /-! ## Views that change only when their meaning does -/
 
@@ -4220,9 +4228,9 @@ reads numbers by value; a later listing shows each live target it found no answe
 `unknown`), which the snapshot shown before it listed, with that snapshot's row, so that a late
 daemon's row keeps what it last answered and its place in a sort, and every other row as it was
 listed; an alert's notification is one OSC 9 of the session's name and its notice, or `bell`, as a
-title shows text (`Display.noticeText`); and a title is the session's name as a title shows it, then
+title shows text (`Display.noticeText`); a title is the session's name as a title shows it, then
 as much of the application's title as leaves room for the summary, then the summary
-(`Display.Title.composed`). -/
+(`Display.Title.composed`); and names compare as people read them (`Display.View.before`). -/
 @[expose, reducible]
 def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
     (feed : T → List UInt8 → T) (getRow : T → Nat → Row) (colCount rowCount : T → Nat)
@@ -4379,8 +4387,9 @@ def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
                 else record }) ∧
     (∀ name notice : String,
       L.notification name notice = (Display.Piece.notify (Display.noticeText name notice)).bytes) ∧
-    ∀ (session application summary : String) (capacity : Nat),
+    (∀ (session application summary : String) (capacity : Nat),
       L.compose session application summary capacity =
-        Display.Title.composed session application summary capacity
+        Display.Title.composed session application summary capacity) ∧
+    L.before = Display.View.before
 
 end Linger.App

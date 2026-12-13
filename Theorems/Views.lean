@@ -978,7 +978,7 @@ private theorem views_stable_rejects_titleless_parts :
         (Display.Listings.titleless Display.listing) := by
   -- the title of a quiet session `a` would be empty
   intro h
-  have titled := congrArg String.length (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 "a" "" "" 10)
+  have titled := congrArg String.length (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a" "" "" 10)
   revert titled
   simp only [Display.Listings.titleless, Display.Title.composed, Name.shown, String.length_append,
     String.length_ofList, List.length_map]
@@ -1050,6 +1050,36 @@ private theorem views_stable_rejects_enters_read_only_parts :
 theorem views_stable_rejects_enters_read_only :
     ¬App.ViewsStable.on Terminal.ops (Selector.Machine.entersReadOnly Selector.impl) Session.impl
         Display.listing := views_stable_rejects_enters_read_only_parts
+
+private theorem views_stable_rejects_suffixed_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+            v.atBoundary = true ∧
+            v.getModes.insert = false ∧
+            v.getModes.wrap = true ∧
+            v.getModes.origin = false ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.suffixed Display.listing) := by
+  -- people read `w` before `w1`, which the suffixed order puts after it, as `wx` after `w1x`
+  intro h
+  have same := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 "w") "w1"
+  have suffixed : Display.View.before "wx" "w1x" = false := by decide +kernel
+  have read : Display.View.before "w" "w1" = true := by decide +kernel
+  have wx : ("w" ++ "x" : String) = "wx" := by simp
+  have w1x : ("w1" ++ "x" : String) = "w1x" := by simp
+  have unfolded :
+    (Display.Listings.suffixed Display.listing).before "w" "w1" =
+      Display.View.before ("w" ++ "x") ("w1" ++ "x") :=
+    rfl
+  rw [unfolded, wx, w1x, suffixed, read] at same
+  exact absurd same (by decide)
+
+theorem views_stable_rejects_suffixed :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.suffixed Display.listing) := views_stable_rejects_suffixed_parts
 
 theorem chooser_shows :
     Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing :=
@@ -1605,7 +1635,17 @@ theorem listing_exact_rejects_blank_after :
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   -- a name `ab` wider than its column, with no column after it, would end in a blank
   intro h
-  have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 { nameCol := 1 } [("name", "ab")]
+  have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 1 } [("name", "ab")]
+  revert shown
+  decide +kernel
+
+theorem listing_exact_rejects_padded :
+    ¬App.ListingExact (Display.Listings.padded Terminal.Vt.charWidth Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- a name `a` narrower than its column of three would end in the two blanks that pad it
+  intro h
+  have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 { nameCol := 3 } [("name", "a")]
   revert shown
   decide +kernel
 

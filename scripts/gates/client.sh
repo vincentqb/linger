@@ -50,7 +50,8 @@ flat_has "$cli_code" 'Answer[.]legend[.]map [(]" +" [+][+] ·[)][)]' \
 # it reads, an attach's, a watch's and a listing's, it reads as this linger names its fields
 # (`formats_round_trip`), as a watch's later answers are read. An info answer asked with no window
 # is given the process's `replyMs`, which `patient` holds to the hang bound, and a listing's
-# daemons, all together, `listingMs` unless its caller gives it a window or a wait of its own.
+# daemons, all together, `listingMs` unless its caller gives it a window or a wait of its own. It
+# takes sessions' sockets and checkpoints in the listings' order of names (`views_stable`).
 inventory_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)"
 flat_has "$serve_code" '[|] _ => none return Linger[.]Session[.]wire[.]named fields' \
   || fail "a watch reads an info answer's fields otherwise than as wire.named names them"
@@ -61,6 +62,8 @@ for tie in \
   '[(]waitMs : Nat := listingMs[)] : IO [(]List [(]List [(]String × String[)][)][)] := do let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] waitMs[)]' \
   'while go do let now ← monotonicMs let late := now ≥ deadline if late && lateBytes > infoReplyCap [+] Linger[.]Session[.]Wire[.]maxPayload then break let revs ← poll #[[]fd[]] #[[]POLLIN[]] [(]Int32[.]ofNat [(]min 100 [(]deadline - now[)][)][)] if revs[[]0[]]! == 0 then if late then break continue' \
   'queryWith [(]Client[.]connect name ·[)] stopAt retainUnavailable' \
+  'let sockets := [(]Linger[.]Display[.]View[.]byName Linger[.]Display[.]listing[.]before [(]·[.]2[)] [(]named [(]← Paths[.]listSocketNames[)][)][)][.]toArray' \
+  'let ckpts := Linger[.]Display[.]View[.]byName Linger[.]Display[.]listing[.]before [(]·[.]2[)] [(]named [(]← Paths[.]listCkptNames[)][)]' \
   'IO[.]asTask [(]queryWith [(]connectListed listed ·[)] [(]some deadline[)] retainUnavailable[)]' \
   'let infos ← queryInfos [(]asked[.]map [(]·[.]1[)][)] deadline stopAt[.]isSome' \
   'let free ← try listed[.]withLockBy deadline [(]pure true[)] catch _ => pure false return if free then none else some seen' \

@@ -549,6 +549,35 @@ def Listings.blankAfter (charWidth : Char → Nat) (L : Listings) : Listings :=
         (L.columns layout info).set 2 ((L.columns layout info).getD 2 [] ++ [' '])
       else L.columns layout info }
 
+/-- A row's text as its columns lay it out, the blanks that pad its last column kept: without a
+width all of its columns, and within one the four before its name and the name, then what follows
+them cut to the room the width leaves (`Listing.clip`), each character as wide as `charWidth`
+says. -/
+@[expose]
+def Listing.paddedText (charWidth : Char → Nat)
+    (columns : Listing.Layout → List (String × String) → List (List Char)) :
+    Option Nat → Listing.Layout → List (String × String) → List Char
+  | none, layout, info => (columns layout info).flatten
+  | some w, layout, info =>
+    (columns layout info).flatten.take (4 + ((info.lookup "name").getD "").length) ++
+      Listing.clip charWidth (w - 4 - (((info.lookup "name").getD "").toList.map charWidth).sum)
+        ((columns layout info).flatten.drop (4 + ((info.lookup "name").getD "").length))
+
+/-- Wrong listings: `L`, but a row's text keeps the blanks that pad its last column
+(`Listing.paddedText`), each character as wide as `charWidth` says, and a terminal listing prints
+those texts (`Listing.printed`), in color or not, so that each line `ls` prints and each row the
+chooser shows ends in blanks. The headline that a row's text is its columns without the blanks at
+their end is shown to reject them. -/
+@[expose]
+def Listings.padded (charWidth : Char → Nat) (L : Listings) : Listings :=
+  { L with
+    rowText := Listing.paddedText charWidth L.columns
+    terminalListing := fun _ width rows =>
+      Listing.printed
+        (Listing.paddedText charWidth L.columns width
+          (Listing.Layout.of charWidth L.cells rows width.isSome))
+        rows }
+
 /-- Wrong listings: `L`, but porcelain as tab-separated values (`Listing.tsv`). The headline that
 porcelain is the records, one JSON line each, is shown to reject them. -/
 @[expose]
@@ -688,6 +717,13 @@ as a transitive order is shown to reject them. -/
 @[expose]
 def Listings.lengthFirst (L : Listings) : Listings :=
   { L with before := fun a b => decide (a.length < b.length) || L.before a b }
+
+/-- Wrong listings: `L`, but names compared as `L` compares them with a letter after each, so that
+a name comes after the longer names it begins: `w1` before `w`. The headline that names compare as
+people read them is shown to reject them. -/
+@[expose]
+def Listings.suffixed (L : Listings) : Listings :=
+  { L with before := fun a b => L.before (a ++ "x") (b ++ "x") }
 
 /-- Wrong listings: `L`, but one target left out of any targets, under a count that names none.
 The headline that the count of the targets left out is the sum of the counts it names is shown to

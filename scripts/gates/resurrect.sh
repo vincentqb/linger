@@ -1,9 +1,10 @@
 # A tmux-resurrect save is a source linger reads and never writes (`listed_unrecorded`,
 # `adopt_exclusive`, `listing_exact`). These call-site gates tie its reader to the proved parser,
-# the listing to `Resurrect.listed`, an attach's checkpoint to `Resurrect.adopt` and an exclusive
-# create, holding the name's locks, and a kill's end record to `Resurrect.dismiss`; and the module
-# names no call that writes, moves or deletes a file. Linger.Import.Suites.Interop hashes tmux's
-# directory around every command, and is no IO theorem.
+# the listing to `Resurrect.listed`, in the listings' order of names (`views_stable`), an attach's
+# checkpoint to `Resurrect.adopt` and an exclusive create, holding the name's locks, and a kill's
+# end record to `Resurrect.dismiss`; and the module names no call that writes, moves or deletes a
+# file. Linger.Import.Suites.Interop hashes tmux's directory around every command, and is no IO
+# theorem.
 code_grep '^[[:space:]]+let content ← IO[.]FS[.]readFile path$' Linger/Import/WorldCode.lean >/dev/null \
   || fail "the save reader no longer reads the complete resolved save before parsing"
 code_grep '^[[:space:]]+let panes ← IO[.]ofExcept [(]parseSave home content[)]$' Linger/Import/WorldCode.lean >/dev/null \
@@ -24,7 +25,7 @@ import_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Import/WorldCode.lean)
 for tie in \
   'def exportSave : IO String := do IO[.]ofExcept [(]renderSave [(]← snapshot[)][)]' \
   'private def snapshot : IO [(]List [(]String × String[)][)] := do let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] Linger[.]Import[.]impl[.]exportMs let rows ← Inventory[.]localRows [(]waitMs := Linger[.]Import[.]impl[.]exportMs[)]' \
-  'let some [(]_, panes[)] ← latest [|] return [[][]] return [(]Linger[.]Display[.]View[.]byName [(]·[.]name[)] [(]Linger[.]Import[.]impl[.]listed records panes[)][)][.]map sourceRow' \
+  'let some [(]_, panes[)] ← latest [|] return [[][]] return [(]Linger[.]Display[.]View[.]byName Linger[.]Display[.]listing[.]before [(]·[.]name[)] [(]Linger[.]Import[.]impl[.]listed records panes[)][)][.]map sourceRow' \
   'let contents ← capturedPane [(]← readArchive save[)] pane Paths[.]withSessionLockBy name deadline do match Linger[.]Import[.]impl[.]adopt [(]← recordsOf name[)] pane contents with [|] none => return [.]recorded [|] some ck => if ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]ckptPath name[)] [(]Linger[.]Session[.]store[.]save ck[)] then return [.]written return [.]recorded' \
   'Paths[.]withSessionLockBy name deadline do let records ← recordsOf name if records[.]holds name then return false' \
   'for ended in [(]Linger[.]Import[.]impl[.]dismiss records name[)][.]endings do unless records[.]endings[.]contains ended do Record[.]save ended Linger[.]Import[.]impl[.]dismissal return true' \

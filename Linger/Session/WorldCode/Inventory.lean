@@ -289,9 +289,12 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
     ids.filterMap fun listed =>
       (Linger.Session.names.nameOf table listed.name).bind fun name =>
         if only.all (·.contains name) then some (listed, name) else none
-  -- names as people read them, `w2` before `w10` (`View.before`)
-  let sockets := (Linger.Display.View.byName (·.2) (named (← Paths.listSocketNames))).toArray
-  let ckpts := Linger.Display.View.byName (·.2) (named (← Paths.listCkptNames))
+  -- names in the listings' order, as people read them, `w2` before `w10` (`Listings.before`)
+  let sockets :=
+    (Linger.Display.View.byName Linger.Display.listing.before (·.2)
+        (named (← Paths.listSocketNames))).toArray
+  let ckpts :=
+    Linger.Display.View.byName Linger.Display.listing.before (·.2) (named (← Paths.listCkptNames))
   -- a description an older linger saved says what the session was called until it was renamed:
   -- a session whose name is not its ID shows none
   let liveRow := fun (listed : Paths.Listed) name info =>

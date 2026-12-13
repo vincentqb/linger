@@ -7,6 +7,7 @@ import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Checkpoint
 import Os.WorldCode
 import Linger.Display.CoreCode.View
+import Linger.Display.CoreCode.Listing
 import Linger.Session.WorldCode.Paths
 import Linger.Session.WorldCode.Names
 import Linger.Session.WorldCode.Resume
@@ -256,11 +257,13 @@ private def latest : IO (Option (System.FilePath × List Pane)) := do
     return none
 
 /-- The listing rows of the latest save's panes that `records` does not name
-(`Resurrect.listed`), in name order (`View.byName`), each marked with its source
-(`Resurrect.sourceRow`). No save, or one that cannot be read, lists none. -/
+(`Resurrect.listed`), in the listings' order of their names (`View.byName`, `Listings.before`),
+each marked with its source (`Resurrect.sourceRow`). No save, or one that cannot be read, lists
+none. -/
 def sourceRows (records : Linger.Session.Records) : IO (List (List (String × String))) := do
   let some (_, panes) ← latest | return []
-  return (Linger.Display.View.byName (·.name) (Linger.Import.impl.listed records panes)).map
+  return (Linger.Display.View.byName Linger.Display.listing.before (·.name)
+          (Linger.Import.impl.listed records panes)).map
       sourceRow
 
 /-- The latest save's pane named `name`, if any. -/

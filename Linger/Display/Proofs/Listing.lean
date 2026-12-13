@@ -755,6 +755,39 @@ theorem rowText_within (w : Nat) (layout : Layout) (info : List (String × Strin
   rw [List.take_left' long, List.drop_left' long, cut_eq_clip]
   rfl
 
+/-- **A row's text is its columns, without the blanks at their end**: its four columns before its
+name and the name as they are, then what follows them without its trailing blanks. -/
+theorem rowText_columns (layout : Layout) (info : List (String × String)) :
+    rowText none layout info =
+      (columns layout info).flatten.take (4 + ((info.lookup "name").getD "").length) ++
+        (((columns layout info).flatten.drop
+                (4 + ((info.lookup "name").getD "").length)).reverse.dropWhile
+            (· == ' ')).reverse := by
+  have htc : textChar ' ' = ' ' := by decide
+  have hname :
+    ((columns layout info).drop 2).flatten.take (look info "name").length =
+      (look info "name").toList.map textChar := by
+    simp only [columns, pad, List.cons_append, List.nil_append, List.drop_succ_cons, List.drop_zero,
+      List.flatten_cons, List.map_append, List.append_assoc]
+    rw [List.take_left' (by simp [String.length])]
+  have whole :
+    (columns layout info).flatten =
+      [Status.mark (Status.ofAttentionName (look info "attention")), ' ',
+          Status.icon (Status.ofName (look info "status")), ' '] ++
+        ((look info "name").toList.map textChar ++
+          ((columns layout info).drop 2).flatten.drop (look info "name").length) := by
+    rw [← hname, List.take_append_drop]
+    simp [columns]
+  have long :
+    ([Status.mark (Status.ofAttentionName (look info "attention")), ' ',
+            Status.icon (Status.ofName (look info "status")), ' '] ++
+          (look info "name").toList.map textChar).length =
+      4 + ((info.lookup "name").getD "").length := by
+    simp only [look, List.length_append, List.length_cons, List.length_nil, List.length_map,
+      String.length_toList]
+  rw [whole, ← List.append_assoc, List.take_left' long, List.drop_left' long]
+  simp [rowText, rowPiecesIn, piecesOf, htc, Terminal.Render.dropTrailingBlanks, look]
+
 /-- **The columns after a row's name are the ones the specification states**: each cell cut to
 its column's width and padded to it (`clip`, `padTo`), between two blanks, each character as a
 listing shows it, and nothing for a column of width zero. -/

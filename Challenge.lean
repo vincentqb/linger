@@ -3929,6 +3929,12 @@ theorem views_stable_rejects_enters_read_only :
         Display.listing := by
   sorry
 
+@[kills views_stable]
+theorem views_stable_rejects_suffixed :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.suffixed Display.listing) := by
+  sorry
+
 theorem chooser_shows :
     Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing := by sorry
 
@@ -4214,6 +4220,13 @@ theorem listing_exact_rejects_blank_after :
     ¬App.ListingExact (Display.Listings.blankAfter Terminal.Vt.charWidth Display.listing)
         Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_padded :
+    ¬App.ListingExact (Display.Listings.padded Terminal.Vt.charWidth Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
   sorry
 
 theorem chooser_explicit : Selector.Picker.Explicit Selector.impl Display.listing := by sorry
