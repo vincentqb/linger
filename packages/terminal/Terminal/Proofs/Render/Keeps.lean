@@ -168,7 +168,7 @@ theorem csi_marker_open_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0
   simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, ge_iff_le, UInt8.le_iff_toNat_le,
     ← UInt8.toNat_inj, UInt8.reduceToNat]
   rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
-    ite_eq_left (by omega)]
+    ite_eq_left (by omega), CsiState.mark_fresh]
 
 /-- `ESC [ ?` opens a private CSI: the full state equation, not just the parser state. -/
 theorem csi_priv_open_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
@@ -614,8 +614,8 @@ theorem keeps_shapeAnsi (k : Fin 7) : Keeps (shapeAnsi k.val) := fixes_shapeAnsi
 theorem grid_csiDispatch_sm (v : Vt) (s : CsiState)
     (h : ∀ p ∈ s.params.toList, p.1 ≠ 47 ∧ p.1 ≠ 1047 ∧ p.1 ≠ 1049) :
     (v.csiDispatch s 0x68).grid = v.grid := by
-  by_cases hi : s.ignore = true
-  · simp [Vt.csiDispatch, hi]
+  by_cases hi : (s.ignore || !s.takes 0x68) = true
+  · rw [csiDispatch_skipped _ hi]
   · unfold Vt.csiDispatch
     rw [ite_eq_right hi]
     exact grid_setModes v _ _ true h
@@ -623,8 +623,8 @@ theorem grid_csiDispatch_sm (v : Vt) (s : CsiState)
 theorem grid_csiDispatch_rm (v : Vt) (s : CsiState)
     (h : ∀ p ∈ s.params.toList, p.1 ≠ 47 ∧ p.1 ≠ 1047 ∧ p.1 ≠ 1049) :
     (v.csiDispatch s 0x6C).grid = v.grid := by
-  by_cases hi : s.ignore = true
-  · simp [Vt.csiDispatch, hi]
+  by_cases hi : (s.ignore || !s.takes 0x6C) = true
+  · rw [csiDispatch_skipped _ hi]
   · unfold Vt.csiDispatch
     rw [ite_eq_right hi]
     exact grid_setModes v _ _ false h

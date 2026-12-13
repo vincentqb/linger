@@ -583,7 +583,7 @@ theorem sgrOf_feed {v : Vt} (codes : List Nat) (hne : codes ≠ []) (hcap : code
         simp; omega)]
   unfold Vt.csiDispatch
   dsimp only
-  rw [ite_eq_right (by simp [hign])]
+  rw [ite_eq_right (by simp [hign, CsiState.takes, hpriv])]
   -- SGR: the parameters are the numbers the emitter chose
   have hparams : (s'.params.push (min s'.cur 65535, s'.curSub)).toList = sgrParamsOf codes := by
     rw [hpush]
@@ -598,7 +598,6 @@ theorem sgrOf_feed {v : Vt} (codes : List Nat) (hne : codes ≠ []) (hcap : code
     cases codes with
     | nil => exact absurd rfl hne
     | cons a as => simp [sgrParamsOf]
-  simp only [hpriv, beq_self_eq_true, ite_eq_left]
   unfold Vt.applySgr
   dsimp only
   rw [hparams, ite_eq_right hne']

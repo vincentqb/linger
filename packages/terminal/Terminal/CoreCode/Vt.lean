@@ -287,7 +287,8 @@ structure CsiState where
   /-- The intermediate byte, 0 for none and 0xFF for more than one. Of the sequences with one,
   only DECSCUSR (`CSI Ps SP q`) has an effect. -/
   inter : UInt8 := 0
-  /-- More than 16 parameters arrived; the sequence has no effect. -/
+  /-- More than 16 parameters arrived, or a private marker came after the sequence's first byte;
+  the sequence has no effect. -/
   ignore : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
@@ -1237,8 +1238,17 @@ side effects. Unknown numbers (including omitted zero parameters) are no-ops. -/
 private def Vt.setModes (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool) : Vt :=
   ps.foldl (fun w p => w.setMode priv p.1 on) v
 
+/-- Whether the final byte takes the collector's private marker: none, or `?` with DECSET and
+DECRST (`h`, `l`) and with DECSED and DECSEL (`J`, `K`), which erase as ED and EL do, as in xterm,
+since nothing is ever protected. Linger implements no other marked sequence, so one ends with no
+effect: XTSMGRAPHICS (`CSI ? Pi ; Pa ; Pv S`), XTSAVE (`CSI ? Pm s`) and XTRMTITLE (`CSI > Pm T`)
+among them. -/
+private def CsiState.takes (s : CsiState) (final : UInt8) : Bool :=
+  s.priv == 0 ||
+    s.priv == 0x3F && (final == 0x68 || final == 0x6C || final == 0x4A || final == 0x4B)
+
 private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
-  if s.ignore then v
+  if s.ignore || !s.takes final then v
   else
     let a1 := s.arg 0 1 -- first arg, default 1
     -- Repeat counts stop where the screen stops changing (`repeatAtMost`): CHT/CBT reach
@@ -1261,7 +1271,8 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
     | 0x4D => v.deleteLines a1 -- M DL
     | 0x50 => v.deleteChars a1 -- P DCH
     | 0x53 => v.repeatAtMost (v.bot - v.top + 1) a1 Vt.scrollUp -- S SU
-    | 0x54 => v.repeatAtMost (v.bot - v.top + 1) a1 Vt.scrollDown -- T SD
+    | 0x54 => -- T SD, or with more parameters xterm's XTHIMOUSE, which linger does not implement
+      if s.params.size ≤ 1 then v.repeatAtMost (v.bot - v.top + 1) a1 Vt.scrollDown else v
     | 0x58 => v.eraseChars a1 -- X ECH
     | 0x5A => v.repeatAtMost v.cols a1 Vt.backTab -- Z CBT
     | 0x60 => v.setCol (a1 - 1) -- ` HPA
@@ -1276,20 +1287,18 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
       | _ => v
     | 0x68 => v.setModes (s.priv == 0x3F) s.params.toList true -- h SM
     | 0x6C => v.setModes (s.priv == 0x3F) s.params.toList false -- l RM
-    | 0x6D => if s.priv == 0 then v.applySgr s.params.toList else v -- m SGR
+    | 0x6D => v.applySgr s.params.toList -- m SGR
     | 0x72 => -- r DECSTBM
-      if s.priv != 0 then v
-      else
-        let t := s.arg 0 1 - 1
-        let b := s.arg 1 v.rows - 1
-        if t < b && b < v.rows then
-          Vt.moveTo
-            { v with
-              top := t, bot := b }
-            0 0
-        else v
+      let t := s.arg 0 1 - 1
+      let b := s.arg 1 v.rows - 1
+      if t < b && b < v.rows then
+        Vt.moveTo
+          { v with
+            top := t, bot := b }
+          0 0
+      else v
     | 0x73 => v.saveCursor -- s DECSC (ANSI)
-    | 0x75 => if s.priv == 0 then v.restoreCursor else v -- u DECRC (ANSI)
+    | 0x75 => v.restoreCursor -- u DECRC (ANSI)
     | _ => v -- DA/DSR/CPR/… : queries we don't act on
 
 /-! ## Byte-at-a-time parser -/
@@ -1449,6 +1458,12 @@ private def CsiState.shape (s : CsiState) (final : UInt8) (old : Fin 7) : Fin 7 
     if h : s.first < 7 then ⟨s.first, h⟩ else old
   else old
 
+/-- The collector after a private marker: the marker when it is the sequence's first byte, else
+one with no effect (`ignore`), as xterm's parser ignores a marker anywhere else. -/
+private def CsiState.mark (s : CsiState) (b : UInt8) : CsiState :=
+  if s.priv == 0 && s.params.isEmpty && !s.haveCur && s.inter == 0 then { s with priv := b }
+  else { s with ignore := true }
+
 /-- The collector after an intermediate byte: the byte itself when it is the first, else 0xFF,
 which no sequence with an effect has. -/
 private def CsiState.withInter (s : CsiState) (b : UInt8) : CsiState :=
@@ -1473,7 +1488,7 @@ private def Vt.stepCsi (v : Vt) (s : CsiState) (b : UInt8) : Vt :=
     else
       if b == 0x3A then { v with pstate := .csi (csiPush s true) }
       else
-        if b ≥ 0x3C && b ≤ 0x3F then { v with pstate := .csi { s with priv := b } }
+        if b ≥ 0x3C && b ≤ 0x3F then { v with pstate := .csi (s.mark b) }
         else
           if b ≥ 0x20 && b ≤ 0x2F then { v with pstate := .csi (s.withInter b) }
           else

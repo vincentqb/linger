@@ -16,7 +16,11 @@ and the title, and it must show what tmux 3.8 showed for the same bytes, capture
 xterm. The fixture keeps to what tmux and the reference agree on: it enters no alternate screen
 and runs no IL or DL, whose cursor tmux leaves where ECMA-48 moves it to the line home. Beside it,
 xterm's ED 3, Erase Saved Lines (`CSI 3 J`), which the reference leaves out: fed a screen with a
-row of history, it empties the history and leaves the rows and the cursor as they were. -/
+row of history, it empties the history and leaves the rows and the cursor as they were. And
+three sequences linger does not implement, which do nothing: xterm's XTSMGRAPHICS
+(`CSI ? 1 ; 1 ; 0 S`) and XTHIMOUSE (`CSI 2 ; 1 ; 1 ; 1 ; 2 T`), whose final bytes are SU's and
+SD's, scroll nothing, and a private marker after a sequence's first byte voids the sequence, as
+xterm's parser ignores it: `CSI 1 ? h` sets no mode, nor `CSI > ? 25 l` resets one. -/
 
 namespace Linger.Terminal.Suites.Conform
 
@@ -57,8 +61,8 @@ def tmuxCursor : Nat × Nat := (9, 2)
 def rowChars (row : Row) (cols : Nat) : String :=
   String.ofList ((List.range cols).map fun x => (row.getD x default).base)
 
-/-- The checks: the emulator against the reference, cell by cell, and against tmux, and its ED 3
-against xterm's. -/
+/-- The checks: the emulator against the reference, cell by cell, and against tmux, its ED 3
+against xterm's, and the sequences it does not implement, which do nothing. -/
 def checks : IO Unit := do
   let bytes := fixture.flatMap Seq.bytes
   let v := (Vt.init 10 6).feed bytes
@@ -90,5 +94,29 @@ def checks : IO Unit := do
         erased.cursorPos == scrolled.cursorPos &&
         erased.scrollback.isEmpty)
       "CSI 3 J erases the saved lines and keeps the screen's rows and the cursor, as xterm's ED 3 does"
+  let full :=
+    (Vt.init 4 2).feed
+      (([.print 'a', .print 'b', .cr, .lf, .print 'c', .print 'd'] : List Seq).flatMap Seq.bytes)
+  let asked := full.feed (Terminal.Stream.Token.csi (some 0x3F) [1, 1, 0] 0x53).bytes
+  expect
+      (full.scrollback.isEmpty && rowChars (full.getRow 0) 4 == "ab  " &&
+        rowChars (full.getRow 1) 4 == "cd  " &&
+        (List.range 2).all (fun y => asked.getRow y == full.getRow y) &&
+        asked.cursorPos == full.cursorPos &&
+        asked.getPen == full.getPen &&
+        asked.getModes == full.getModes &&
+        asked.scrollback.isEmpty)
+      "CSI ? 1 ; 1 ; 0 S, xterm's XTSMGRAPHICS, scrolls nothing into the history and keeps the rows, the cursor, the pen and the modes"
+  let late :=
+    (Vt.init 4 2).feed
+      ([0x1B, 0x5B, 0x31, 0x3F, 0x68] ++ [0x1B, 0x5B, 0x3E, 0x3F, 0x32, 0x35, 0x6C])
+  expect (late.getModes == (Vt.init 4 2).getModes && late.atBoundary)
+      "a marker after a sequence's first byte voids it, as in xterm: CSI 1 ? h leaves DECCKM off and CSI > ? 25 l leaves the cursor shown"
+  let tracked := full.feed (csi [2, 1, 1, 1, 2] 0x54)
+  expect
+      ((List.range 2).all (fun y => tracked.getRow y == full.getRow y) &&
+        tracked.cursorPos == full.cursorPos &&
+        tracked.scrollback.isEmpty)
+      "CSI 2 ; 1 ; 1 ; 1 ; 2 T, xterm's XTHIMOUSE, scrolls nothing down and keeps the rows and the cursor"
 
 end Linger.Terminal.Suites.Conform

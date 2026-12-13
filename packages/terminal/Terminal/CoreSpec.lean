@@ -170,6 +170,30 @@ def Unfinished (pre : List UInt8) : Prop :=
     ∃ (c : Char) (n : Nat),
       0 < n ∧ n < (String.utf8EncodeChar c).length ∧ pre = (String.utf8EncodeChar c).take n
 
+/-- A control sequence the emulator does not implement, by its private marker, its parameters and
+its final byte, `@` to `~`: one with a private marker, `<` to `?`, but `?` with DECSET and DECRST
+(`h`, `l`) and with DECSED and DECSEL (`J`, `K`), such as xterm's XTSMGRAPHICS
+(`CSI ? 1 ; 1 ; 0 S`), XTSAVE (`CSI ? Pm s`), XTRMTITLE (`CSI > Pm T`) and XTQFMTKEYS
+(`CSI > Pp g`), whose final bytes are those of SU, DECSC, SD and TBC; or one with none, the final
+byte `T` and more than one parameter, xterm's XTHIMOUSE, whose final byte is SD's. -/
+@[expose]
+def Unimplemented (marker : Option UInt8) (params : List Nat) (final : UInt8) : Prop :=
+  0x40 ≤ final ∧
+    final ≤ 0x7E ∧
+    ((∃ k,
+        marker = some k ∧
+          0x3C ≤ k ∧
+          k ≤ 0x3F ∧ ¬(k = 0x3F ∧ (final = 0x68 ∨ final = 0x6C ∨ final = 0x4A ∨ final = 0x4B))) ∨
+      marker = none ∧ final = 0x54 ∧ 2 ≤ params.length)
+
+/-- A control sequence's parameter and private-marker bytes, `0` to `?`, with a private marker,
+`<` to `?`, after the first of them, which DEC's parser (vt100.net) and xterm's read as a sequence
+to ignore: `1 ?` in `CSI 1 ? h`, or `> 1 ?` in `CSI > 1 ? h`. -/
+@[expose]
+def LateMarked (body : List UInt8) : Prop :=
+  (∀ b ∈ body, 0x30 ≤ b ∧ b ≤ 0x3F) ∧
+    ∃ head k tail, body = head ++ k :: tail ∧ head ≠ [] ∧ 0x3C ≤ k ∧ k ≤ 0x3F
+
 /-- The receiver fields a repaint establishes and then must not disturb: the screen height,
 the scroll region, the character sets, the shift state and the screen selection. -/
 structure Sticky where

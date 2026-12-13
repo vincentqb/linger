@@ -757,8 +757,8 @@ theorem mmap_id_tabsAnsi (v : Vt) : MMap id (tabsAnsi v) := by
   have htbc : MMap id (csiNum 3 0x67) := by
     refine mmap_id_csi_seq (digits 3) 0x67 (paramBytes_digits 3) (by decide) (by decide) ?_
     intro w s
-    by_cases hi : s.ignore = true
-    · simp [Vt.csiDispatch, hi]
+    by_cases hi : (s.ignore || !s.takes 0x67) = true
+    · rw [csiDispatch_skipped _ hi]
     · unfold Vt.csiDispatch
       rw [ite_eq_right hi]
       change
@@ -771,8 +771,8 @@ theorem mmap_id_tabsAnsi (v : Vt) : MMap id (tabsAnsi v) := by
   have hcha (i : Nat) : MMap id (csiNum (i + 1) 0x47) := by
     refine mmap_id_csi_seq (digits (i + 1)) 0x47 (paramBytes_digits _) (by decide) (by decide) ?_
     intro w s
-    by_cases hi : s.ignore = true
-    · simp [Vt.csiDispatch, hi]
+    by_cases hi : (s.ignore || !s.takes 0x47) = true
+    · rw [csiDispatch_skipped _ hi]
     · unfold Vt.csiDispatch
       rw [ite_eq_right hi]
       change (w.setCol (s.arg 0 1 - 1)).modes = w.modes
@@ -955,8 +955,8 @@ theorem regionAnsi_charsets (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need 
   · exact ⟨rfl, rfl⟩
   · have hf (u : Vt) (s : CsiState) :
       ((u.csiDispatch s 0x72).g0Line, (u.csiDispatch s 0x72).g1Line) = (u.g0Line, u.g1Line) := by
-      by_cases hi : s.ignore = true
-      · simp [Vt.csiDispatch, hi]
+      by_cases hi : (s.ignore || !s.takes 0x72) = true
+      · rw [csiDispatch_skipped _ hi]
       · unfold Vt.csiDispatch
         rw [ite_eq_right hi]
         dsimp only

@@ -142,7 +142,7 @@ theorem org_csiDispatch_decom_off (v : Vt) (s : CsiState) (hi : s.ignore = false
     (hpriv : (s.priv == 0x3F) = true) (h6 : s.params.toList.any (fun p => p.1 == 6) = true)
     (hr : ∀ p ∈ s.params.toList, p.1 ≠ 1048 ∧ p.1 ≠ 1049) :
     (v.csiDispatch s 0x6C).modes.origin = false := by
-  rw [csiDispatch_rm _ _ hi,
+  rw [csiDispatch_rm _ _ hi (CsiState.takes_mode (.inr (by simpa using hpriv)) (.inr rfl)),
     org_setModes_eq _ _ _ _ (fun p hp ⟨_, _, hc⟩ => hc.elim (hr p hp).1 (hr p hp).2),
     ite_eq_left ⟨hpriv, h6⟩]
 
@@ -384,10 +384,11 @@ theorem quiet_penSgr (p : Pen) : Quiet (penSgr p) := by
   unfold penSgr
   exact ((quiet_sgrOf _).append (quiet_sgrColorSeq _ _)).append (quiet_sgrColorSeq _ _)
 
-/-- The private marker records itself and nothing else. -/
+/-- The private marker records itself, or voids a sequence it does not begin, and does nothing
+else. -/
 theorem csi_marker_step {v : Vt} {s : CsiState} (hg : v.pstate = .csi s)
     (hp : (s.priv == 0x3F) = false) :
-    (v.step 0x3F).pstate = .csi { s with priv := 0x3F }
+    (v.step 0x3F).pstate = .csi (s.mark 0x3F)
       ∧ (v.step 0x3F).modes.origin = v.modes.origin := by
   refine ⟨?_, org_step_of_csi 0x3F hg (by decide) hp⟩
   rw [Terminal.Vt.step_of_csi 0x3F hg]
@@ -410,6 +411,7 @@ theorem quiet_csiPriv (n : Nat) (final : UInt8) (hn : n ≠ 6)
   have he := esc_step hg
   have hb := csi_open_step he
   obtain ⟨hm, hmo⟩ := csi_marker_step hb (by decide)
+  rw [CsiState.mark_fresh] at hm
   have hom : (((v.step 0x1B).step 0x5B).step 0x3F).modes.origin = false := by
     rw [hmo]
     exact org_step_of_esc 0x5B he (by decide) (by rw [org_step_of_ground 0x1B hg]; exact ho)
@@ -528,6 +530,7 @@ theorem decom_off_any (v : Vt) (hg : v.pstate = .ground) :
   rw [feed_cons, feed_cons, feed_cons]
   have hb := csi_open_step (esc_step hg)
   obtain ⟨hm, -⟩ := csi_marker_step hb (by decide)
+  rw [CsiState.mark_fresh] at hm
   rw [show ∀ (w : Vt), w.feed (digits 6 ++ [(0x6C : UInt8)])
       = (w.feed (digits 6)).feed [(0x6C : UInt8)] from
     fun w => by simp [Vt.feed, List.foldl_append]]

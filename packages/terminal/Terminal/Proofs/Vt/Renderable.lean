@@ -2094,14 +2094,6 @@ theorem renderable_deleteLines {v : Vt} (h : Renderable v) (n : Nat) :
 theorem renderable_moveTo {v : Vt} (h : Renderable v) (x y : Nat) :
     Renderable (v.moveTo x y) := renderable_congr h rfl rfl rfl rfl
 
-/-- Setting a field and then homing the cursor, as one step. Stated over the
-*result* record so `csiDispatch`'s `DECSTBM` and `setMode`'s `DECOM` arms unify
-with it instead of with the incoming state. -/
-theorem renderable_moveTo_congr {v w : Vt} (h : Renderable v)
-    (hg : w.grid = v.grid) (hc : w.cols = v.cols) (hr : w.rows = v.rows)
-    (ha : w.altGrid = v.altGrid) (x y : Nat) : Renderable (w.moveTo x y) :=
-  renderable_moveTo (renderable_congr h hg hc hr ha) x y
-
 theorem renderable_applySgr {v : Vt} (h : Renderable v) (ps : List (Nat × Bool)) :
     Renderable (v.applySgr ps) := renderable_congr h rfl rfl rfl rfl
 
@@ -2175,14 +2167,12 @@ theorem renderable_csiDispatch {v : Vt} (h : Renderable v) (s : CsiState) (final
       | exact renderable_deleteChars h _
       | exact renderable_eraseChars h _
       | exact renderable_setModes h _ _ _
-      | (split <;> with_reducible first
-          | exact renderable_applySgr h _
+      | exact renderable_applySgr h _
+      | (dsimp only
+         split <;> with_reducible first
           | exact renderable_congr h rfl rfl rfl rfl
           | exact h
-          | (dsimp only
-             split <;> with_reducible first
-              | exact h
-              | (refine renderable_moveTo_congr h ?_ ?_ ?_ ?_ 0 0 <;> rfl)))
+          | exact renderable_foldl (fun u i hu => renderable_scrollDown hu) _ _ h)
 
 theorem renderable_acceptChar {v : Vt} (h : Renderable v) (n : Nat) :
     Renderable (v.acceptChar n) := by
@@ -2210,10 +2200,10 @@ theorem renderable_csiFinish {v : Vt} (h : Renderable v) (s : CsiState) (final :
   unfold Vt.csiFinish
   exact renderable_congr (renderable_csiDispatch h _ _) rfl rfl rfl rfl
 
-/-- Setting the UTF-8 accumulator and then accepting a codepoint. Named for the
-same reason as `renderable_moveTo_congr`: `stepGround`'s continuation-byte arm
-applies `acceptChar` to a *record*, and an `exact` with `rfl` arguments would fix
-the implicit state to the incoming one instead. -/
+/-- Setting the UTF-8 accumulator and then accepting a codepoint. Named because
+`stepGround`'s continuation-byte arm applies `acceptChar` to a *record*, and an
+`exact` with `rfl` arguments would fix the implicit state to the incoming one
+instead. -/
 theorem renderable_acceptChar_congr {v w : Vt} (h : Renderable v)
     (hg : w.grid = v.grid) (hc : w.cols = v.cols) (hr : w.rows = v.rows)
     (ha : w.altGrid = v.altGrid) (n : Nat) : Renderable (w.acceptChar n) :=

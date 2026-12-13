@@ -126,6 +126,17 @@ the cursor it should only keep would; no screen shows it until DECRC restores th
 def resaves {V : Type} (feed : V → List UInt8 → V) (f : V → V) (v : V) : V :=
   feed (f v) (Seq.bytes .decsc)
 
+/-- An emulator that reads output without its private-marker bytes, `<` to `?`, as the emulator
+once read most marked control sequences: `CSI ? 1 ; 1 ; 0 S`, xterm's XTSMGRAPHICS, as SU. -/
+@[expose]
+def markerless {V : Type} (feed : V → List UInt8 → V) (v : V) (bytes : List UInt8) : V :=
+  feed v (bytes.filter fun b => b < 0x3C || 0x3F < b)
+
+/-- An emulator that reads the output `seq` as `alt`. -/
+@[expose]
+def readsAs {V : Type} (seq alt : List UInt8) (feed : V → List UInt8 → V) (v : V)
+    (bytes : List UInt8) : V := if bytes = seq then feed v alt else feed v bytes
+
 end Ref
 
 /-! ### Wrong parts of a live terminal's history and shape -/

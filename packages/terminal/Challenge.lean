@@ -514,6 +514,164 @@ theorem feed_inert_rejects_print :
 @[witness feed_inert]
 theorem feed_inert_applies : ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = true := by sorry
 
+theorem unimplemented_keeps (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8)
+    (between : v.atBoundary = true) (unimplemented : Vt.Unimplemented marker params final) :
+    v.feed (Stream.Token.csi marker params final).bytes = v := by sorry
+
+@[kills unimplemented_keeps]
+theorem unimplemented_keeps_rejects_unmarked :
+    ¬∀ (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8),
+        v.atBoundary = true →
+          Vt.Unimplemented marker params final →
+          Vt.Ref.markerless Vt.Vt.feed v (Stream.Token.csi marker params final).bytes = v := by
+  sorry
+
+@[kills unimplemented_keeps]
+theorem unimplemented_keeps_rejects_graphics_scroll :
+    ¬∀ (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8),
+        v.atBoundary = true →
+          Vt.Unimplemented marker params final →
+          Vt.Ref.readsAs (Stream.Token.csi (some 0x3F) [1, 1, 0] 0x53).bytes
+              (Vt.Ref.csi [1, 1, 0] 0x53) Vt.Vt.feed v
+              (Stream.Token.csi marker params final).bytes =
+            v := by
+  sorry
+
+@[kills unimplemented_keeps]
+theorem unimplemented_keeps_rejects_title_scroll :
+    ¬∀ (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8),
+        v.atBoundary = true →
+          Vt.Unimplemented marker params final →
+          Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [] 0x54).bytes (Vt.Ref.csi [] 0x54)
+              Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
+            v := by
+  sorry
+
+@[kills unimplemented_keeps]
+theorem unimplemented_keeps_rejects_cursor_save :
+    ¬∀ (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8),
+        v.atBoundary = true →
+          Vt.Unimplemented marker params final →
+          Vt.Ref.readsAs (Stream.Token.csi (some 0x3F) [1] 0x73).bytes (Vt.Ref.csi [] 0x73)
+              Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
+            v := by
+  sorry
+
+@[kills unimplemented_keeps]
+theorem unimplemented_keeps_rejects_margins_down :
+    ¬∀ (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8),
+        v.atBoundary = true →
+          Vt.Unimplemented marker params final →
+          Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [] 0x65).bytes (Vt.Ref.csi [] 0x65)
+              Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
+            v := by
+  sorry
+
+@[kills unimplemented_keeps]
+theorem unimplemented_keeps_rejects_format_home :
+    ¬∀ (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8),
+        v.atBoundary = true →
+          Vt.Unimplemented marker params final →
+          Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [] 0x66).bytes (Vt.Ref.csi [] 0x66)
+              Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
+            v := by
+  sorry
+
+@[kills unimplemented_keeps]
+theorem unimplemented_keeps_rejects_format_tabs :
+    ¬∀ (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8),
+        v.atBoundary = true →
+          Vt.Unimplemented marker params final →
+          Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [3] 0x67).bytes (Vt.Ref.csi [3] 0x67)
+              Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
+            v := by
+  sorry
+
+@[kills unimplemented_keeps]
+theorem unimplemented_keeps_rejects_marked_erase :
+    ¬∀ (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8),
+        v.atBoundary = true →
+          Vt.Unimplemented marker params final →
+          Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [2] 0x4A).bytes (Vt.Ref.csi [2] 0x4A)
+              Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
+            v := by
+  sorry
+
+@[kills unimplemented_keeps]
+theorem unimplemented_keeps_rejects_marked_insert :
+    ¬∀ (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8),
+        v.atBoundary = true →
+          Vt.Unimplemented marker params final →
+          Vt.Ref.readsAs (Stream.Token.csi (some 0x3E) [4] 0x68).bytes (Vt.Ref.csi [4] 0x68)
+              Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
+            v := by
+  sorry
+
+@[kills unimplemented_keeps]
+theorem unimplemented_keeps_rejects_mouse_scroll :
+    ¬∀ (v : Vt.Vt) (marker : Option UInt8) (params : List Nat) (final : UInt8),
+        v.atBoundary = true →
+          Vt.Unimplemented marker params final →
+          Vt.Ref.readsAs (Stream.Token.csi none [1, 1, 1, 1, 2] 0x54).bytes (Vt.Ref.csi [1] 0x54)
+              Vt.Vt.feed v (Stream.Token.csi marker params final).bytes =
+            v := by
+  sorry
+
+@[witness unimplemented_keeps]
+theorem unimplemented_keeps_applies :
+    ∃ (v : Vt.Vt) (_ : Option UInt8) (_ : List Nat) (_ : UInt8), v.atBoundary = true := by sorry
+
+theorem selective_erase (v : Vt.Vt) (params : List Nat) (final : UInt8)
+    (between : v.atBoundary = true) (erases : final = 0x4A ∨ final = 0x4B) :
+    v.feed (Stream.Token.csi (some 0x3F) params final).bytes =
+      v.feed (Stream.Token.csi none params final).bytes := by
+  sorry
+
+@[kills selective_erase]
+theorem selective_erase_rejects_decsed_ignored :
+    ¬∀ (v : Vt.Vt) (params : List Nat) (final : UInt8),
+        v.atBoundary = true →
+          (final = 0x4A ∨ final = 0x4B) →
+          Vt.Ref.readsAs (Stream.Token.csi (some 0x3F) [2] 0x4A).bytes [] Vt.Vt.feed v
+              (Stream.Token.csi (some 0x3F) params final).bytes =
+            Vt.Ref.readsAs (Stream.Token.csi (some 0x3F) [2] 0x4A).bytes [] Vt.Vt.feed v
+              (Stream.Token.csi none params final).bytes := by
+  sorry
+
+@[kills selective_erase]
+theorem selective_erase_rejects_decsel_ignored :
+    ¬∀ (v : Vt.Vt) (params : List Nat) (final : UInt8),
+        v.atBoundary = true →
+          (final = 0x4A ∨ final = 0x4B) →
+          Vt.Ref.readsAs (Stream.Token.csi (some 0x3F) [2] 0x4B).bytes [] Vt.Vt.feed v
+              (Stream.Token.csi (some 0x3F) params final).bytes =
+            Vt.Ref.readsAs (Stream.Token.csi (some 0x3F) [2] 0x4B).bytes [] Vt.Vt.feed v
+              (Stream.Token.csi none params final).bytes := by
+  sorry
+
+@[witness selective_erase]
+theorem selective_erase_applies :
+    ∃ (v : Vt.Vt) (_ : List Nat) (_ : UInt8), v.atBoundary = true := by sorry
+
+theorem late_marker_keeps (v : Vt.Vt) (body : List UInt8) (final : UInt8)
+    (between : v.atBoundary = true) (late : Vt.LateMarked body)
+    (ends : 0x40 ≤ final ∧ final ≤ 0x7E) : v.feed ([0x1B, 0x5B] ++ body ++ [final]) = v := by sorry
+
+@[kills late_marker_keeps]
+theorem late_marker_keeps_rejects_remarked :
+    ¬∀ (v : Vt.Vt) (body : List UInt8) (final : UInt8),
+        v.atBoundary = true →
+          Vt.LateMarked body →
+          0x40 ≤ final ∧ final ≤ 0x7E →
+          Vt.Ref.readsAs [0x1B, 0x5B, 0x3E, 0x31, 0x3F, 0x68] [0x1B, 0x5B, 0x3F, 0x31, 0x68]
+              Vt.Vt.feed v ([0x1B, 0x5B] ++ body ++ [final]) =
+            v := by
+  sorry
+
+@[witness late_marker_keeps]
+theorem late_marker_keeps_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.atBoundary = true := by sorry
+
 theorem repeatAtMost_eq_repeat (v : Vt.Vt) (cap count : Nat) (f : Vt.Vt → Vt.Vt) :
     v.repeatAtMost cap count f = Nat.repeat f (min count cap) v := by sorry
 

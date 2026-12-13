@@ -305,7 +305,7 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
   split
   · exact refl
   · next hi =>
-      have hi' : s.ignore = false := by simpa using hi
+      have hi' : s.ignore = false := (CsiState.of_gate hi).1
       dsimp only
       split
       -- `ED`, the eleventh final, is the one dispatch that may erase the history
@@ -417,6 +417,11 @@ theorem getD_push_zero (a : Array (Nat × Bool)) (x : Nat × Bool) :
   · left
     have hpos : 0 < a.size := Nat.pos_of_ne_zero ha
     simpa [Array.getD, hpos, Array.getElem_push_lt hpos] using h
+
+/-- A private marker asks for no mode 3 that the collector did not already hold. -/
+theorem dangerous_mark {s : CsiState} {b : UInt8} (h : Dangerous (s.mark b)) : Dangerous s := by
+  unfold Dangerous at h ⊢
+  rwa [CsiState.mark_params, CsiState.mark_cur] at h
 
 /-- Closing the parameter being read keeps a collector whose first parameter is 3 dangerous. -/
 theorem dangerous_csiPush {s : CsiState} (sub : Bool) (h : Dangerous (csiPush s sub)) :
@@ -673,7 +678,7 @@ theorem csi_of_stepCsi {v : Vt} {s s' : CsiState} (hp : v.pstate = .csi s) {b : 
     subst hs
     simp only [Bool.and_eq_true, decide_eq_true_eq, ge_iff_le, u8_le, UInt8.reduceToNat] at hpriv
     obtain ⟨hlt, hne⟩ := low (by omega)
-    exact ⟨Or.inl hlt, hne, fun hd => Or.inl hd⟩
+    exact ⟨Or.inl hlt, hne, fun hd => Or.inl (Grows.dangerous_mark hd)⟩
   split at h
   · rename_i hinter
     have hs := PState.csi.inj h

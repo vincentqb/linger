@@ -280,7 +280,7 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
   split
   · exact Pushed.none rfl rfl
   · next hi =>
-      have hi' : s.ignore = false := by simpa using hi
+      have hi' : s.ignore = false := (CsiState.of_gate hi).1
       dsimp only
       split
       -- `ED`, the eleventh final, is the one dispatch that may erase the history, and `SU`, the

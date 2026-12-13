@@ -959,8 +959,8 @@ theorem tabsOk_csiDispatch {v : Vt} (s : CsiState) (final : UInt8) (h : TabsOk v
     TabsOk (v.csiDispatch s final) := by
   by_cases hg : final = 0x67
   · subst hg
-    by_cases hi : s.ignore = true
-    · simpa [Vt.csiDispatch, hi] using h
+    by_cases hi : (s.ignore || !s.takes 0x67) = true
+    · unfold Vt.csiDispatch; rw [ite_eq_left hi]; exact h
     · unfold Vt.csiDispatch
       rw [ite_eq_right hi]
       show

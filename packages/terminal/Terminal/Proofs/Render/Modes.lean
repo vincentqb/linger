@@ -344,8 +344,8 @@ theorem modeSet_feed_eq (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535) {v 
     show min n 65535 = n from by omega]
   dsimp only
   cases on <;> simp only [Bool.false_eq_true, ite_false, ite_true]
-  · rw [csiDispatch_rm_one _ _ n false rfl rfl, setMode_pstate]; rfl
-  · rw [csiDispatch_sm_one _ _ n false rfl rfl, setMode_pstate]; rfl
+  · rw [csiDispatch_rm_one _ _ n false rfl rfl rfl, setMode_pstate]; rfl
+  · rw [csiDispatch_sm_one _ _ n false rfl rfl rfl, setMode_pstate]; rfl
 
 /-- IRM changes no state beyond its own mode bit. -/
 theorem irm_feed_eq (on : Bool) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
@@ -375,9 +375,9 @@ theorem irm_feed_eq (on : Bool) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8nee
       _
   cases on
   all_goals simp only [Bool.false_eq_true, ↓reduceIte]
-  · rw [csiDispatch_rm_one _ _ 4 false rfl rfl]
+  · rw [csiDispatch_rm_one _ _ 4 false rfl rfl rfl]
     simp [Vt.setMode, ← hg]
-  · rw [csiDispatch_sm_one _ _ 4 false rfl rfl]
+  · rw [csiDispatch_sm_one _ _ 4 false rfl rfl rfl]
     simp [Vt.setMode, ← hg]
 
 /-- A charset designation changes only the designated bank. -/

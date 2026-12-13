@@ -204,11 +204,14 @@ VPA shares CUP's origin and clamp. Screen bounds alone would not catch a cursor
 below `top` under DECOM; the exact result and region bounds below do. -/
 
 theorem csiDispatch_vpa (v : Vt) (s : CsiState) :
-    v.csiDispatch s 0x64 = if s.ignore then v else v.moveTo v.cursor.x (s.arg 0 1 - 1) := by rfl
+    v.csiDispatch s 0x64 =
+      if s.ignore || !s.takes 0x64 then v else v.moveTo v.cursor.x (s.arg 0 1 - 1) := by
+  rfl
 
 /-- Only the cursor changes: its column is preserved, the row uses the current
 origin, and pending wrap is cleared. No premise constrains the requested row. -/
-theorem csiDispatch_vpa_exact {v : Vt} (h : Good v) (s : CsiState) (hi : s.ignore = false) :
+theorem csiDispatch_vpa_exact {v : Vt} (h : Good v) (s : CsiState) (hi : s.ignore = false)
+    (hp : s.priv = 0) :
     v.csiDispatch s 0x64 =
       { v with
         cursor :=
@@ -217,20 +220,20 @@ theorem csiDispatch_vpa_exact {v : Vt} (h : Good v) (s : CsiState) (hi : s.ignor
               min ((if v.modes.origin then v.top else 0) + (s.arg 0 1 - 1))
                 (if v.modes.origin then v.bot else v.rows - 1),
             pending := false } } := by
-  rw [csiDispatch_vpa]
+  rw [csiDispatch_vpa, CsiState.gate_unmarked hi hp]
   have hx : min v.cursor.x (v.cols - 1) = v.cursor.x :=
     Nat.min_eq_left
       (by
         have hc := h.curX
         omega)
-  simp [hi, Vt.moveTo, hx]
+  simp [Vt.moveTo, hx]
 
 /-- Even a source cursor outside the region is placed inside it by VPA under
 DECOM. Requiring the source cursor to be inside would conceal the original bug. -/
 theorem csiDispatch_vpa_in_region {v : Vt} (h : Good v) (s : CsiState) (hi : s.ignore = false)
-    (ho : v.modes.origin = true) :
+    (hp : s.priv = 0) (ho : v.modes.origin = true) :
     v.top ≤ (v.csiDispatch s 0x64).cursor.y ∧ (v.csiDispatch s 0x64).cursor.y ≤ v.bot := by
-  rw [csiDispatch_vpa_exact h s hi]
+  rw [csiDispatch_vpa_exact h s hi hp]
   simp only [ho, ↓reduceIte]
   have ht := h.topLe
   constructor <;> omega
@@ -353,7 +356,9 @@ theorem csiOk_stepCsi {v : Vt} {s : CsiState} (h : CsiOk v) (hs : CsiValuesOk s)
   · exact csiOk_set ⟨Nat.min_le_right _ _, hs.paramsLe, by simp⟩
   · exact csiOk_set (csiValuesOk_push hs false)
   · exact csiOk_set (csiValuesOk_push hs true)
-  · exact csiOk_set ⟨hs.curLe, hs.paramsLe, hs.emptyCur⟩
+  · refine csiOk_set ?_
+    unfold CsiState.mark
+    split <;> exact ⟨hs.curLe, hs.paramsLe, hs.emptyCur⟩
   · exact csiOk_set ⟨hs.curLe, hs.paramsLe, hs.emptyCur⟩
   · simp [CsiOk, Vt.csiInterEnd]
   · simp [CsiOk, Vt.csiFinish]
@@ -1006,32 +1011,34 @@ hypotheses, not omissions. -/
 
 /-- `SM` applies all parameters in order, as a state equation including every
 mode's side effects. A first-parameter equation would discard requested modes. -/
-theorem csiDispatch_sm (v : Vt) (s : CsiState) (hi : s.ignore = false) :
+theorem csiDispatch_sm (v : Vt) (s : CsiState) (hi : s.ignore = false) (ht : s.takes 0x68 = true) :
     v.csiDispatch s 0x68 = v.setModes (s.priv == 0x3F) s.params.toList true := by
   unfold Vt.csiDispatch;
   rw [ite_eq_right
       (by
-        rw [hi]; simp)];
+        rw [hi, ht]; simp)];
   rfl
 
-theorem csiDispatch_rm (v : Vt) (s : CsiState) (hi : s.ignore = false) :
+theorem csiDispatch_rm (v : Vt) (s : CsiState) (hi : s.ignore = false) (ht : s.takes 0x6C = true) :
     v.csiDispatch s 0x6C = v.setModes (s.priv == 0x3F) s.params.toList false := by
   unfold Vt.csiDispatch;
   rw [ite_eq_right
       (by
-        rw [hi]; simp)];
+        rw [hi, ht]; simp)];
   rfl
 
 /-- Single-mode emitters recover their exact old state equation from the full
 parameter list, not just from a fact about its first element. -/
 theorem csiDispatch_sm_one (v : Vt) (s : CsiState) (n : Nat) (sub : Bool) (hi : s.ignore = false)
-    (hp : s.params = #[(n, sub)]) : v.csiDispatch s 0x68 = v.setMode (s.priv == 0x3F) n true := by
-  rw [csiDispatch_sm v s hi, hp]
+    (hp : s.params = #[(n, sub)]) (ht : s.takes 0x68 = true) :
+    v.csiDispatch s 0x68 = v.setMode (s.priv == 0x3F) n true := by
+  rw [csiDispatch_sm v s hi ht, hp]
   exact setModes_one v _ n sub true
 
 theorem csiDispatch_rm_one (v : Vt) (s : CsiState) (n : Nat) (sub : Bool) (hi : s.ignore = false)
-    (hp : s.params = #[(n, sub)]) : v.csiDispatch s 0x6C = v.setMode (s.priv == 0x3F) n false := by
-  rw [csiDispatch_rm v s hi, hp]
+    (hp : s.params = #[(n, sub)]) (ht : s.takes 0x6C = true) :
+    v.csiDispatch s 0x6C = v.setMode (s.priv == 0x3F) n false := by
+  rw [csiDispatch_rm v s hi ht, hp]
   exact setModes_one v _ n sub false
 
 /-- `DECSTBM`, likewise as a state equation. -/
@@ -1046,20 +1053,8 @@ theorem csiDispatch_stbm (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s
   unfold Vt.csiDispatch
   rw [ite_eq_right
       (by
-        rw [hi]; simp)]
-  show
-    (if s.priv != 0 then v
-      else
-        if s.arg 0 1 - 1 < s.arg 1 v.rows - 1 && s.arg 1 v.rows - 1 < v.rows then
-          Vt.moveTo
-            { v with
-              top := s.arg 0 1 - 1, bot := s.arg 1 v.rows - 1 }
-            0 0
-        else v) =
-      _
-  rw [ite_eq_right
-      (by
-        rw [hp]; simp)]
+        rw [CsiState.gate_unmarked hi hp]; simp)]
+  rfl
 
 theorem stick_csiDispatch_stbm (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s.priv = 0) :
     stick (v.csiDispatch s 0x72) = stStbm (s.arg 0 1 - 1) (s.arg 1 v.rows - 1) (stick v) := by
@@ -1093,9 +1088,9 @@ theorem stick_csiDispatch_sgr (v : Vt) (s : CsiState) : stick (v.csiDispatch s 0
   rw [frame_csiDispatch_sgr]; rfl
 
 theorem stick_csiDispatch_ed (v : Vt) (s : CsiState) : stick (v.csiDispatch s 0x4A) = stick v := by
-  by_cases hi : s.ignore = true
-  · simp [Vt.csiDispatch, hi]
-  · unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; exact stick_eraseScreen _ _
+  by_cases hi : (s.ignore || !s.takes 0x4A) = true
+  · rw [csiDispatch_skipped v hi]
+  · unfold Vt.csiDispatch; rw [ite_eq_right hi]; exact stick_eraseScreen _ _
 
 theorem stick_csiDispatch_tbc (v : Vt) (s : CsiState) : stick (v.csiDispatch s 0x67) = stick v := by
   rw [frame_csiDispatch_tbc]; rfl
@@ -1332,21 +1327,23 @@ directly. -/
 `v.bot - v.top + 1` dispatch to the same state, so `CSI 65535 S` on a region of `h` rows
 is `CSI h S`. -/
 theorem csiDispatch_scroll_saturates (v : Vt) {s t : CsiState} (hs : s.ignore = false)
-    (ht : t.ignore = false) (hsn : v.bot - v.top + 1 ≤ s.arg 0 1)
+    (ht : t.ignore = false) (hsp : s.priv = 0) (htp : t.priv = 0) (hsz : s.params.size ≤ 1)
+    (htz : t.params.size ≤ 1) (hsn : v.bot - v.top + 1 ≤ s.arg 0 1)
     (htn : v.bot - v.top + 1 ≤ t.arg 0 1) :
     v.csiDispatch s 0x53 = v.csiDispatch t 0x53 ∧ v.csiDispatch s 0x54 = v.csiDispatch t 0x54 := by
   unfold Vt.csiDispatch
-  simp only [hs, ht, Bool.false_eq_true, ite_false, repeatAtMost_eq_repeat, Nat.min_eq_right hsn,
-    Nat.min_eq_right htn, and_self]
+  simp only [CsiState.gate_unmarked hs hsp, CsiState.gate_unmarked ht htp, Bool.false_eq_true, hsz,
+    htz, ↓reduceIte, repeatAtMost_eq_repeat, Nat.min_eq_right hsn, Nat.min_eq_right htn, and_self]
 
 /-- **CHT and CBT saturate at the screen's width.** Any two counts of at least `v.cols`
 dispatch to the same state. -/
 theorem csiDispatch_tab_saturates (v : Vt) {s t : CsiState} (hs : s.ignore = false)
-    (ht : t.ignore = false) (hsn : v.cols ≤ s.arg 0 1) (htn : v.cols ≤ t.arg 0 1) :
+    (ht : t.ignore = false) (hsp : s.priv = 0) (htp : t.priv = 0) (hsn : v.cols ≤ s.arg 0 1)
+    (htn : v.cols ≤ t.arg 0 1) :
     v.csiDispatch s 0x49 = v.csiDispatch t 0x49 ∧ v.csiDispatch s 0x5A = v.csiDispatch t 0x5A := by
   unfold Vt.csiDispatch
-  simp only [hs, ht, Bool.false_eq_true, ite_false, repeatAtMost_eq_repeat, Nat.min_eq_right hsn,
-    Nat.min_eq_right htn, and_self]
+  simp only [CsiState.gate_unmarked hs hsp, CsiState.gate_unmarked ht htp, Bool.false_eq_true,
+    ite_false, repeatAtMost_eq_repeat, Nat.min_eq_right hsn, Nat.min_eq_right htn, and_self]
 
 /-- **One SU adds at most the region's height to history.** Whatever the count, the new
 history is the old ring with at most `v.bot - v.top + 1` rows pushed, one region's rows

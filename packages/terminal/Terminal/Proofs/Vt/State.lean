@@ -322,14 +322,43 @@ theorem csiPush_le (s : CsiState) (sub : Bool) (hp : s.params.size ≤ 16) :
   · simp only [Array.size_push]
     omega
 
+/-- A private marker leaves the parameters as they were, whether the collector takes it or it
+voids the sequence. -/
+theorem CsiState.mark_params (s : CsiState) (b : UInt8) : (s.mark b).params = s.params := by
+  unfold CsiState.mark; split <;> rfl
+
+/-- A private marker leaves the pending parameter as it was. -/
+theorem CsiState.mark_cur (s : CsiState) (b : UInt8) : (s.mark b).cur = s.cur := by
+  unfold CsiState.mark; split <;> rfl
+
+/-- A marker that begins a sequence is its private marker. -/
+theorem CsiState.mark_fresh (b : UInt8) : ({} : CsiState).mark b = { priv := b } := rfl
+
+/-- An unmarked collector that is not ignored passes the dispatch's gate, whatever its final
+byte. -/
+theorem CsiState.gate_unmarked {s : CsiState} (hi : s.ignore = false) (hp : s.priv = 0)
+    (final : UInt8) : (s.ignore || !s.takes final) = false := by simp [CsiState.takes, hi, hp]
+
+/-- A sequence that passes the dispatch's gate is not ignored, and its final byte takes its
+marker. -/
+theorem CsiState.of_gate {s : CsiState} {final : UInt8} (h : ¬(s.ignore || !s.takes final) = true) :
+    s.ignore = false ∧ s.takes final = true := by
+  cases hi : s.ignore <;> cases ht : s.takes final <;> simp_all
+
+/-- DECSET and DECRST (`h`, `l`) take no marker or `?`. -/
+theorem CsiState.takes_mode {s : CsiState} (hp : s.priv = 0 ∨ s.priv = 0x3F) {final : UInt8}
+    (hf : final = 0x68 ∨ final = 0x6C) : s.takes final = true := by
+  rcases hp with hp | hp <;> rcases hf with rfl | rfl <;> simp [CsiState.takes, hp]
+
 /-- Private final-`u` sequences (notably kitty's `CSI ? u` query) are
 state-neutral; only public ANSI `CSI u` is DECRC. -/
 theorem csiDispatch_private_u (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s.priv ≠ 0) :
-    v.csiDispatch s 0x75 = v := by simp [Vt.csiDispatch, hi, hp]
+    v.csiDispatch s 0x75 = v := by
+  unfold Vt.csiDispatch; rw [ite_eq_left (by simp [CsiState.takes, hi, hp])]
 
 /-- Public ANSI `CSI u` still restores the saved cursor and pen. -/
 theorem csiDispatch_public_u (v : Vt) (s : CsiState) (hi : s.ignore = false) (hp : s.priv = 0) :
-    v.csiDispatch s 0x75 = v.restoreCursor := by simp [Vt.csiDispatch, hi, hp]
+    v.csiDispatch s 0x75 = v.restoreCursor := by simp [Vt.csiDispatch, CsiState.takes, hi, hp]
 
 /-- DECSC records the cursor with its wrap-pending flag, the pen and origin mode. -/
 theorem cursorSaved_eq (v : Vt) :
@@ -722,22 +751,19 @@ theorem csiDispatch {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
         | exact eraseChars _ h
         | exact setModes _ _ _ h
         | exact saveCursor h
+        | exact applySgr _ h
+        | exact restoreCursor h
         |
-          (split <;>
+          ( dsimp only
+            split <;>
               with_reducible
                 first
-                | exact applySgr _ h
                 | exact set_tabs _ h
                 | exact h
-                | exact restoreCursor h
-                | ( dsimp only
-                    split <;>
-                      with_reducible
-                        first
-                        | exact h
-                        | ( rename_i hg
-                            simp only [Bool.and_eq_true, decide_eq_true_eq] at hg
-                            exact stbm _ _ hg.1 hg.2 h)))
+                | exact good_foldl (fun v' i hh => scrollDown hh) _ h
+                | ( rename_i hg
+                    simp only [Bool.and_eq_true, decide_eq_true_eq] at hg
+                    exact stbm _ _ hg.1 hg.2 h))
 
 /-! ## Printing -/
 
@@ -972,6 +998,7 @@ theorem stepCsi {v : Vt} (s : CsiState) (b : UInt8) (hs : s.params.size ≤ 16) 
         | exact set_ground h
         | exact csiInterEnd _ _ h
     | exact set_pstate_csi (s.withInter b) hs h
+    | exact set_pstate_csi (s.mark b) (by rw [CsiState.mark_params]; exact hs) h
 
 theorem stepOsc {v : Vt} (acc : Array UInt8) (e : Bool) (b : UInt8) (hacc : acc.size ≤ 2048)
     (h : Good v) : Good (v.stepOsc acc e b) := by
@@ -1401,37 +1428,44 @@ theorem frame_oscFinish (v : Vt) (acc : Array UInt8) :
 One per final byte, for every projection at once: an ignored sequence is the identity,
 and each dispatch is a record update of the fields named here. -/
 
-theorem csiDispatch_ignored (v : Vt) {s : CsiState} (final : UInt8) (hi : s.ignore = true) :
-    v.csiDispatch s final = v := by
+/-- The dispatch's gate: a sequence that is ignored, or whose private marker its final byte does
+not take (`CsiState.takes`), is the identity. -/
+theorem csiDispatch_skipped (v : Vt) {s : CsiState} {final : UInt8}
+    (hi : (s.ignore || !s.takes final) = true) : v.csiDispatch s final = v := by
   unfold Vt.csiDispatch; rw [ite_eq_left hi]
+
+theorem csiDispatch_ignored (v : Vt) {s : CsiState} (final : UInt8) (hi : s.ignore = true) :
+    v.csiDispatch s final = v :=
+  csiDispatch_skipped v (by rw [hi]; rfl)
+
+/-- A final byte that takes no private marker ignores a marked sequence. -/
+theorem csiDispatch_untaken (v : Vt) {s : CsiState} {final : UInt8} (ht : s.takes final = false) :
+    v.csiDispatch s final = v :=
+  csiDispatch_skipped v (by rw [ht, Bool.not_false, Bool.or_true])
 
 theorem frame_csiDispatch_cup (v : Vt) (s : CsiState) :
     v.csiDispatch s 0x48 = { v with cursor := (v.csiDispatch s 0x48).cursor } := by
-  by_cases hi : s.ignore = true
-  · rw [csiDispatch_ignored v _ hi]
+  by_cases hi : (s.ignore || !s.takes 0x48) = true
+  · rw [csiDispatch_skipped v hi]
   · unfold Vt.csiDispatch; rw [ite_eq_right hi]; exact frame_moveTo _ _ _
 
 theorem frame_csiDispatch_cha (v : Vt) (s : CsiState) :
     v.csiDispatch s 0x47 = { v with cursor := (v.csiDispatch s 0x47).cursor } := by
-  by_cases hi : s.ignore = true
-  · rw [csiDispatch_ignored v _ hi]
+  by_cases hi : (s.ignore || !s.takes 0x47) = true
+  · rw [csiDispatch_skipped v hi]
   · unfold Vt.csiDispatch; rw [ite_eq_right hi]; exact frame_setCol _ _
 
 theorem frame_csiDispatch_sgr (v : Vt) (s : CsiState) :
     v.csiDispatch s 0x6D = { v with pen := (v.csiDispatch s 0x6D).pen } := by
-  by_cases hi : s.ignore = true
-  · rw [csiDispatch_ignored v _ hi]
-  · unfold Vt.csiDispatch; rw [ite_eq_right hi]
-    show (if s.priv == 0 then v.applySgr s.params.toList else v) = _
-    split
-    · exact frame_applySgr _ _
-    · rfl
+  by_cases hi : (s.ignore || !s.takes 0x6D) = true
+  · rw [csiDispatch_skipped v hi]
+  · unfold Vt.csiDispatch; rw [ite_eq_right hi]; exact frame_applySgr _ _
 
 theorem frame_csiDispatch_tbc (v : Vt) (s : CsiState) :
     v.csiDispatch s 0x67 = { v with tabs := (v.csiDispatch s 0x67).tabs } := by
   generalize hw : v.csiDispatch s 0x67 = w
-  by_cases hi : s.ignore = true
-  · rw [csiDispatch_ignored v _ hi] at hw; subst hw; rfl
+  by_cases hi : (s.ignore || !s.takes 0x67) = true
+  · rw [csiDispatch_skipped v hi] at hw; subst hw; rfl
   · unfold Vt.csiDispatch at hw; rw [ite_eq_right hi] at hw
     change
       (match s.arg 0 0 with
@@ -1448,22 +1482,19 @@ theorem frame_csiDispatch_stbm (v : Vt) (s : CsiState) :
         top := (v.csiDispatch s 0x72).top, bot := (v.csiDispatch s 0x72).bot,
         cursor := (v.csiDispatch s 0x72).cursor } := by
   generalize hw : v.csiDispatch s 0x72 = w
-  by_cases hi : s.ignore = true
-  · rw [csiDispatch_ignored v _ hi] at hw; subst hw; rfl
+  by_cases hi : (s.ignore || !s.takes 0x72) = true
+  · rw [csiDispatch_skipped v hi] at hw; subst hw; rfl
   · unfold Vt.csiDispatch at hw; rw [ite_eq_right hi] at hw
     change
-      (if s.priv != 0 then v
-        else
-          if s.arg 0 1 - 1 < s.arg 1 v.rows - 1 && s.arg 1 v.rows - 1 < v.rows then
-            Vt.moveTo
-              { v with
-                top := s.arg 0 1 - 1, bot := s.arg 1 v.rows - 1 }
-              0 0
-          else v) =
+      (if s.arg 0 1 - 1 < s.arg 1 v.rows - 1 && s.arg 1 v.rows - 1 < v.rows then
+          Vt.moveTo
+            { v with
+              top := s.arg 0 1 - 1, bot := s.arg 1 v.rows - 1 }
+            0 0
+        else v) =
         w at hw
     subst hw
-    repeat' split
-    all_goals rfl
+    split <;> rfl
 
 /-! ### The cut `print` induces — everything it does not write
 

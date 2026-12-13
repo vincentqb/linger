@@ -375,12 +375,12 @@ theorem stash_csiDispatch_mode (v : Vt) (s : CsiState) (final : UInt8) (n : Nat)
     (hf : final = 0x68 ∨ final = 0x6C) (hp : s.params = #[(n, sub)]) (h47 : n ≠ 47)
     (h1047 : n ≠ 1047) (h1048 : n ≠ 1048) (h1049 : n ≠ 1049) :
     stash (v.csiDispatch s final) = stash v := by
-  by_cases hi : s.ignore = true
-  · rw [csiDispatch_ignored v _ hi]
+  by_cases hi : (s.ignore || !s.takes final) = true
+  · rw [csiDispatch_skipped v hi]
   · rcases hf with rfl | rfl
-    · rw [csiDispatch_sm_one v s n sub (by simpa using hi) hp]
+    · rw [csiDispatch_sm_one v s n sub (CsiState.of_gate hi).1 hp (CsiState.of_gate hi).2]
       exact stash_setMode v _ n true h47 h1047 h1048 h1049
-    · rw [csiDispatch_rm_one v s n sub (by simpa using hi) hp]
+    · rw [csiDispatch_rm_one v s n sub (CsiState.of_gate hi).1 hp (CsiState.of_gate hi).2]
       exact stash_setMode v _ n false h47 h1047 h1048 h1049
 
 /-- `CSI ? n h` / `CSI ? n l` for a mode `stash_setMode` names. -/

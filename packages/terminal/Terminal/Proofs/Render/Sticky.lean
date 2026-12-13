@@ -226,6 +226,7 @@ theorem stick_priv_open {v : Vt} (hg : v.pstate = .ground) :
   have he : (v.step 0x1B).pstate = .esc := esc_step hg
   have hb : ((v.step 0x1B).step 0x5B).pstate = .csi {} := csi_open_step he
   obtain ⟨hm, -⟩ := csi_marker_step hb (by decide)
+  rw [CsiState.mark_fresh] at hm
   have hu2 : ((v.step 0x1B).step 0x5B).u8need = 0 := uz_step 0x5B (by decide) (uz_step_esc v)
   refine ⟨hm, uz_step 0x3F (by decide) hu2, ?_⟩
   exact
@@ -301,10 +302,10 @@ theorem smap_modeSet (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535) :
       rw [hpv]; rfl
     cases on
     · rw [show (if (false : Bool) then (0x68 : UInt8) else 0x6C) = 0x6C from rfl,
-        csiDispatch_rm_one w t n sub hig hpar, hpb]
+        csiDispatch_rm_one w t n sub hig hpar (CsiState.takes_mode (.inr hpv) (.inr rfl)), hpb]
       exact stick_setMode w n false
     · rw [show (if (true : Bool) then (0x68 : UInt8) else 0x6C) = 0x68 from rfl,
-        csiDispatch_sm_one w t n sub hig hpar, hpb]
+        csiDispatch_sm_one w t n sub hig hpar (CsiState.takes_mode (.inr hpv) (.inl rfl)), hpb]
       exact stick_setMode w n true
   have h :=
     smap_csi_one_arg n (if on then 0x68 else 0x6C) true (stSetMode n on) hn hlt
@@ -322,12 +323,14 @@ theorem smap_id_irm (on : Bool) : SMap id (csiNum 4 (if on then 0x68 else 0x6C))
       (fun w t sub hpv hig hpar => by
         cases on
         · rw [show (if (false : Bool) then (0x68 : UInt8) else 0x6C) = 0x6C from rfl,
-            csiDispatch_rm_one w t 4 sub hig hpar,
+            csiDispatch_rm_one w t 4 sub hig hpar
+              (CsiState.takes_mode (.inl (by simpa using hpv)) (.inr rfl)),
             show (t.priv == 0x3F) = false from by
               rw [show t.priv = 0 from by simpa using hpv]; rfl]
           exact stick_setMode_plain w _ _
         · rw [show (if (true : Bool) then (0x68 : UInt8) else 0x6C) = 0x68 from rfl,
-            csiDispatch_sm_one w t 4 sub hig hpar,
+            csiDispatch_sm_one w t 4 sub hig hpar
+              (CsiState.takes_mode (.inl (by simpa using hpv)) (.inl rfl)),
             show (t.priv == 0x3F) = false from by
               rw [show t.priv = 0 from by simpa using hpv]; rfl]
           exact stick_setMode_plain w _ _)
@@ -1178,7 +1181,7 @@ theorem cup_feed_eq (row col : Nat) (hr : 0 < row) (hc : 0 < col) (hrcap : row �
     simpa [Nat.min_eq_left hrcap, Nat.min_eq_left hccap] using hv
   unfold Vt.csiDispatch
   dsimp only
-  rw [ite_eq_right (by simp [hn]), hparams]
+  rw [ite_eq_right (by simp [hn, CsiState.takes, hp]), hparams]
   obtain ⟨ha, hb⟩ := arg_of_two_of (t := { t with params := #[(row, false), (col, false)] }) 1 rfl
   rw [ite_eq_right (by omega : row ≠ 0)] at ha
   rw [ite_eq_right (by omega : col ≠ 0)] at hb

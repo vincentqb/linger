@@ -505,6 +505,6 @@ theorem feed_syncEnd {u : Vt} (h : u.atBoundary = true) : u.feed syncEnd = u := 
   simp only at hg hn
   subst hg hn
   simp [Vt.feed, syncEnd, Vt.step, Vt.abortUtf8, Vt.stepGround, Vt.stepEsc, Vt.stepCsi,
-    Vt.csiFinish, Vt.csiDispatch, Vt.setModes, Vt.setMode]
+    CsiState.mark_fresh, Vt.csiFinish, Vt.csiDispatch, CsiState.takes, Vt.setModes, Vt.setMode]
 
 end Terminal.Render

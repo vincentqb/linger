@@ -384,15 +384,15 @@ theorem sb_setModes (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Bool)
     (fun w p _ h => (sb_setMode w priv p.1 on).trans h) v rfl
 
 theorem sb_csiDispatch_sm (v : Vt) (s : CsiState) : (v.csiDispatch s 0x68).sb = v.sb := by
-  by_cases hi : s.ignore = true
-  · simp [Vt.csiDispatch, hi]
+  by_cases hi : (s.ignore || !s.takes 0x68) = true
+  · rw [csiDispatch_skipped _ hi]
   · unfold Vt.csiDispatch
     rw [ite_eq_right hi]
     exact sb_setModes v _ _ true
 
 theorem sb_csiDispatch_rm (v : Vt) (s : CsiState) : (v.csiDispatch s 0x6C).sb = v.sb := by
-  by_cases hi : s.ignore = true
-  · simp [Vt.csiDispatch, hi]
+  by_cases hi : (s.ignore || !s.takes 0x6C) = true
+  · rw [csiDispatch_skipped _ hi]
   · unfold Vt.csiDispatch
     rw [ite_eq_right hi]
     exact sb_setModes v _ _ false
@@ -546,8 +546,8 @@ open Terminal.Vt
 
 theorem sb_csiDispatch_ed2 (v : Vt) (s : CsiState) (ha : s.arg 0 0 = 2) :
     (v.csiDispatch s 0x4A).sb = v.sb := by
-  by_cases hi : s.ignore = true
-  · simp [Vt.csiDispatch, hi]
+  by_cases hi : (s.ignore || !s.takes 0x4A) = true
+  · rw [csiDispatch_skipped _ hi]
   · unfold Vt.csiDispatch
     rw [ite_eq_right hi]
     show (v.eraseScreen (s.arg 0 0)).sb = v.sb
@@ -575,10 +575,10 @@ theorem sb_eraseScreen_three (v : Vt) : (v.eraseScreen 3).sb = ({} : Ring) := by
 `v.sb = {}`, which is false for any `v` that has history. `sb_csiDispatch_ed2` closes that
 branch with `v.sb = v.sb` and can therefore quantify over every collector; this one cannot, and
 the hypothesis is where the difference is paid. -/
-theorem sb_csiDispatch_ed3 (v : Vt) (s : CsiState) (hi : s.ignore = false) (ha : s.arg 0 0 = 3) :
-    (v.csiDispatch s 0x4A).sb = ({} : Ring) := by
+theorem sb_csiDispatch_ed3 (v : Vt) (s : CsiState) (hi : s.ignore = false) (ha : s.arg 0 0 = 3)
+    (hp : s.priv = 0) : (v.csiDispatch s 0x4A).sb = ({} : Ring) := by
   unfold Vt.csiDispatch
-  rw [ite_eq_right (by simp [hi])]
+  rw [ite_eq_right (Bool.ne_true_of_eq_false (CsiState.gate_unmarked hi hp 0x4A))]
   show (v.eraseScreen (s.arg 0 0)).sb = ({} : Ring)
   rw [ha]
   exact sb_eraseScreen_three v
@@ -594,7 +594,7 @@ theorem ed3_empties (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     csi_digits_tail_eq 3 0x4A (by decide) (by decide) (v := { w with pstate := .csi {} }) rfl hu rfl
       rfl (by decide)]
   exact
-    ⟨sb_csiDispatch_ed3 _ _ rfl rfl, rfl, by
+    ⟨sb_csiDispatch_ed3 _ _ rfl rfl rfl, rfl, by
       rw [un_csiDispatch]; exact hu⟩
 
 /-- `SI` (shift in). `fixes_sb_shiftOut` is `SO` (`0x0E`), which `charsetAnsi` emits; the

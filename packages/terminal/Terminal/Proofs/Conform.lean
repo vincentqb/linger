@@ -200,83 +200,83 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
   | bel =>
     rw [Ref.Seq.bytes, ctl_feed _ (by decide) (by decide) hg hu]; exact same_refl _
   | cuu n =>
-    obtain ⟨t, p, _, hi, ha, he⟩ := csi1 n 0x41 hs (by decide) (by decide) hg hu
+    obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 n 0x41 hs (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he, screenOf_ground]
-    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 1, count_eq]
     exact same_of_eq (moveRel_up (facts_pstate hf p) _)
   | cud n =>
-    obtain ⟨t, p, _, hi, ha, he⟩ := csi1 n 0x42 hs (by decide) (by decide) hg hu
+    obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 n 0x42 hs (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he, screenOf_ground]
-    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 1, count_eq]
     exact same_of_eq (moveRel_down (facts_pstate hf p) _)
   | cuf n =>
-    obtain ⟨t, p, _, hi, ha, he⟩ := csi1 n 0x43 hs (by decide) (by decide) hg hu
+    obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 n 0x43 hs (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he, screenOf_ground]
-    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 1, count_eq]
     exact same_of_eq (moveRel_right (facts_pstate hf p) _)
   | cub n =>
-    obtain ⟨t, p, _, hi, ha, he⟩ := csi1 n 0x44 hs (by decide) (by decide) hg hu
+    obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 n 0x44 hs (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he, screenOf_ground]
-    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 1, count_eq]
     exact same_of_eq (moveRel_left (facts_pstate hf p) _)
   | il n =>
-    obtain ⟨t, p, _, hi, ha, he⟩ := csi1 n 0x4C hs (by decide) (by decide) hg hu
+    obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 n 0x4C hs (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he, screenOf_ground]
-    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 1, count_eq]
     exact insertLines_ok (facts_pstate hf p) n
   | dl n =>
-    obtain ⟨t, p, _, hi, ha, he⟩ := csi1 n 0x4D hs (by decide) (by decide) hg hu
+    obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 n 0x4D hs (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he, screenOf_ground]
-    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 1, count_eq]
     exact deleteLines_ok (facts_pstate hf p) n
   | ich n =>
-    obtain ⟨t, p, _, hi, ha, he⟩ := csi1 n 0x40 hs (by decide) (by decide) hg hu
+    obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 n 0x40 hs (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he, screenOf_ground]
-    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 1, count_eq]
     exact insertChars_ok (facts_pstate hf p) n
   | dch n =>
-    obtain ⟨t, p, _, hi, ha, he⟩ := csi1 n 0x50 hs (by decide) (by decide) hg hu
+    obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 n 0x50 hs (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he, screenOf_ground]
-    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 1, count_eq]
     exact deleteChars_ok (facts_pstate hf p) n
   | ech n =>
-    obtain ⟨t, p, _, hi, ha, he⟩ := csi1 n 0x58 hs (by decide) (by decide) hg hu
+    obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 n 0x58 hs (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he, screenOf_ground]
-    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 1, count_eq]
     exact eraseChars_ok (facts_pstate hf p) n
   | ed
     m =>
-    obtain ⟨t, p, _, hi, ha, he⟩ := csi1 m.val 0x4A (by omega) (by decide) (by decide) hg hu
+    obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 m.val 0x4A (by omega) (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he, screenOf_ground]
-    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 0, show (if m.val = 0 then 0 else m.val) = m.val by split <;> omega]
     exact eraseScreen_ok (facts_pstate hf p) m
   | el
     m =>
-    obtain ⟨t, p, _, hi, ha, he⟩ := csi1 m.val 0x4B (by omega) (by decide) (by decide) hg hu
+    obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 m.val 0x4B (by omega) (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he, screenOf_ground]
-    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 0, show (if m.val = 0 then 0 else m.val) = m.val by split <;> omega]
     exact eraseLine_ok (facts_pstate hf p) m
   | cha n =>
-    obtain ⟨t, p, _, hi, ha, he⟩ := csi1 n 0x47 hs (by decide) (by decide) hg hu
+    obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 n 0x47 hs (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he, screenOf_ground]
-    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 1, count_eq]
     exact same_refl _
   | vpa n =>
-    obtain ⟨t, p, _, hi, ha, he⟩ := csi1 n 0x64 hs (by decide) (by decide) hg hu
+    obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 n 0x64 hs (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he, screenOf_ground]
-    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 1, count_eq]
     refine same_of_eq ((moveTo_eq { v with pstate := p } _ _).trans ?_)
     rw [Nat.min_eq_left
@@ -285,9 +285,9 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
     rfl
   | cup row col =>
     obtain ⟨h1, h2⟩ := hs
-    obtain ⟨t, p, _, hi, ha, hb2, he⟩ := csi2 row col 0x48 h1 h2 (by decide) (by decide) hg hu
+    obtain ⟨t, p, hpv, hi, ha, hb2, he⟩ := csi2 row col 0x48 h1 h2 (by decide) (by decide) hg hu
     rw [Ref.Seq.bytes, he, screenOf_ground]
-    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+    unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
     rw [ha 1, hb2 1, count_eq, count_eq]
     exact same_of_eq (moveTo_eq { v with pstate := p } _ _)
   | ind =>
@@ -314,7 +314,7 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
       ∀ (w : Vt), Vt.csiDispatch w t (if on then 0x68 else 0x6C) = w.setMode true m.number on := by
       intro w
       unfold Vt.csiDispatch
-      rw [ite_eq_right (by simp [hi])]
+      rw [ite_eq_right (by cases on <;> simp [hi, CsiState.takes, hpv])]
       cases on
       · show Vt.setModes w (t.priv == 0x3F) t.params.toList false = _
         rw [hpar, hpv]; rfl
@@ -353,10 +353,9 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
           { v with
             pstate := p, pen := (a :: as).foldl Ref.Sgr.apply v.pen } := by
         unfold Vt.csiDispatch
-        rw [ite_eq_right (by simp [hi])]
-        show (if t.priv == 0 then Vt.applySgr _ t.params.toList else _) = _
-        rw [hpv, hpar]
-        simp only [beq_self_eq_true, ↓reduceIte]
+        rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]
+        show Vt.applySgr _ t.params.toList = _
+        rw [hpar]
         unfold Vt.applySgr
         simp only [List.isEmpty_iff, List.map_eq_nil_iff, hne, ↓reduceIte, go_attrs]
       rw [hd]
@@ -375,12 +374,7 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
               pstate := p, top := Ref.count a - 1, bot := (if b = 0 then v.rows else b) - 1 }
             0 0
         else { v with pstate := p } := by
-      unfold Vt.csiDispatch
-      rw [ite_eq_right (by simp [hi])]
-      show (if t.priv != 0 then _ else _) = _
-      rw [hpv]
-      simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
-      rw [ha 1, hb2 (VtRec.rows { v with pstate := p }), count_eq]
+      rw [csiDispatch_stbm _ t hi hpv, ha 1, hb2 (VtRec.rows { v with pstate := p }), count_eq]
       by_cases hc :
         Ref.count a - 1 < (if b = 0 then v.rows else b) - 1 ∧
           (if b = 0 then v.rows else b) - 1 < v.rows
@@ -575,9 +569,9 @@ every other field as it was. -/
 theorem feed_eraseSaved {v : Vt} (hb : v.atBoundary = true) :
     v.feed Ref.eraseSaved = { v with sb := {} } := by
   obtain ⟨hg, hu⟩ := boundary hb
-  obtain ⟨t, p, _, hi, ha, he⟩ := csi1 3 0x4A (by decide) (by decide) (by decide) hg hu
+  obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 3 0x4A (by decide) (by decide) (by decide) hg hu
   rw [Ref.eraseSaved, he]
-  unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+  unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi, CsiState.takes, hpv])]; dsimp only
   rw [ha 0]
   have hv : v = { v with pstate := .ground } := by rw [← hg]
   conv =>

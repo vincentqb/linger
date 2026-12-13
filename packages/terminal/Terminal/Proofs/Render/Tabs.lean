@@ -75,15 +75,15 @@ theorem tabs_setModes (v : Vt) (priv : Bool) (ps : List (Nat × Bool)) (on : Boo
     (fun w p _ h => (tabs_setMode w priv p.1 on).trans h) v rfl
 
 theorem tabs_csiDispatch_sm (v : Vt) (s : CsiState) : (v.csiDispatch s 0x68).tabs = v.tabs := by
-  by_cases hi : s.ignore = true
-  · simp [Vt.csiDispatch, hi]
+  by_cases hi : (s.ignore || !s.takes 0x68) = true
+  · rw [csiDispatch_skipped _ hi]
   · unfold Vt.csiDispatch
     rw [ite_eq_right hi]
     exact tabs_setModes v _ _ true
 
 theorem tabs_csiDispatch_rm (v : Vt) (s : CsiState) : (v.csiDispatch s 0x6C).tabs = v.tabs := by
-  by_cases hi : s.ignore = true
-  · simp [Vt.csiDispatch, hi]
+  by_cases hi : (s.ignore || !s.takes 0x6C) = true
+  · rw [csiDispatch_skipped _ hi]
   · unfold Vt.csiDispatch
     rw [ite_eq_right hi]
     exact tabs_setModes v _ _ false
