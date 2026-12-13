@@ -96,12 +96,36 @@ def ilKeepsColumn {V : Type} (feed : V → List UInt8 → V) (cursorPos : V → 
   if bytes = Seq.bytes (.il 1) then feed (feed v bytes) (Seq.bytes (.cha ((cursorPos v).1 + 1)))
   else feed v bytes
 
+/-- An emulator whose ED 3, Erase Saved Lines (`eraseSaved`), does nothing, keeping the history it
+should erase. -/
+@[expose]
+def ed3Ignored {V : Type} (feed : V → List UInt8 → V) (v : V) (bytes : List UInt8) : V :=
+  if bytes = eraseSaved then v else feed v bytes
+
+/-- An emulator whose ED 3 also erases the screen, as ED 2 does, before it erases the history. -/
+@[expose]
+def ed3Blanks {V : Type} (feed : V → List UInt8 → V) (v : V) (bytes : List UInt8) : V :=
+  if bytes = eraseSaved then feed v (Seq.bytes (.ed 2) ++ bytes) else feed v bytes
+
+/-- `f`, then TBC 3 (`CSI 3 g`), which clears every tab stop. -/
+@[expose]
+def tabless {V : Type} (feed : V → List UInt8 → V) (f : V → V) (v : V) : V :=
+  feed (f v) (csi [3] 0x67)
+
+/-- An emulator whose ED 3, when output starts with it, also clears every tab stop (`tabless`),
+which no screen shows until a tab moves the cursor. -/
+@[expose]
+def ed3Tabless {V : Type} (feed : V → List UInt8 → V) (v : V) (bytes : List UInt8) : V :=
+  if bytes.take eraseSaved.length = eraseSaved then
+    feed (tabless feed (feed · eraseSaved) v) (bytes.drop eraseSaved.length)
+  else feed v bytes
+
 end Ref
 
 /-! ### Wrong parts of a live terminal's history and shape -/
 
-/-- A wrong resize: `resize`, then `CSI 3 J`, the request to erase the screen and its history, so
-that a resize loses the rows of history it should keep. The headline that a history only grows
+/-- A wrong resize: `resize`, then `CSI 3 J`, the request to erase the history, so that a resize
+loses the rows of history it should keep. The headline that a history only grows
 rejects it at a terminal of one row after a line feed, whose row of history it erases. -/
 @[expose]
 def resizeErases {V : Type} (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (v : V)

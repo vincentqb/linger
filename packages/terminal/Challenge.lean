@@ -918,6 +918,101 @@ theorem vt_keeps_rejects_end_unseen :
 @[witness vt_keeps]
 theorem vt_keeps_applies : ∃ (v : Vt.Vt) (_ : Vt.Ref.Kept), v.atBoundary = true := by sorry
 
+theorem erase_saved (v : Vt.Vt) (between : v.atBoundary = true) :
+    Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+        (v.feed Vt.Ref.eraseSaved) ∧
+      (v.feed Vt.Ref.eraseSaved).getPen = v.getPen ∧
+      (v.feed Vt.Ref.eraseSaved).getModes = v.getModes ∧
+      (v.feed Vt.Ref.eraseSaved).windowTitle = v.windowTitle ∧
+      (v.feed Vt.Ref.eraseSaved).atBoundary = true ∧
+      (v.feed Vt.Ref.eraseSaved).scrollback = [] ∧
+      ∀ later : List UInt8,
+        Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick (v.feed later)
+            (v.feed (Vt.Ref.eraseSaved ++ later)) ∧
+          (v.feed (Vt.Ref.eraseSaved ++ later)).getPen = (v.feed later).getPen ∧
+          ({ (v.feed (Vt.Ref.eraseSaved ++ later)).getModes with mouse := 0 } : Vt.Modes) =
+            { (v.feed later).getModes with mouse := 0 } ∧
+          (v.feed (Vt.Ref.eraseSaved ++ later)).atBoundary = (v.feed later).atBoundary := by
+  sorry
+
+@[kills erase_saved]
+theorem erase_saved_rejects_ignored :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              ((Vt.Ref.ed3Ignored Vt.Vt.feed) v Vt.Ref.eraseSaved) ∧
+            ((Vt.Ref.ed3Ignored Vt.Vt.feed) v Vt.Ref.eraseSaved).getPen = v.getPen ∧
+            ((Vt.Ref.ed3Ignored Vt.Vt.feed) v Vt.Ref.eraseSaved).getModes = v.getModes ∧
+            ((Vt.Ref.ed3Ignored Vt.Vt.feed) v Vt.Ref.eraseSaved).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.ed3Ignored Vt.Vt.feed) v Vt.Ref.eraseSaved).atBoundary = true ∧
+            ((Vt.Ref.ed3Ignored Vt.Vt.feed) v Vt.Ref.eraseSaved).scrollback = [] ∧
+            ∀ later : List UInt8,
+              Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick
+                  ((Vt.Ref.ed3Ignored Vt.Vt.feed) v later)
+                  ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)) ∧
+                ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getPen =
+                  ((Vt.Ref.ed3Ignored Vt.Vt.feed) v later).getPen ∧
+                ({ ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getModes with
+                      mouse := 0 } :
+                    Vt.Modes) =
+                  { ((Vt.Ref.ed3Ignored Vt.Vt.feed) v later).getModes with mouse := 0 } ∧
+                ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).atBoundary =
+                  ((Vt.Ref.ed3Ignored Vt.Vt.feed) v later).atBoundary := by
+  sorry
+
+@[kills erase_saved]
+theorem erase_saved_rejects_blanking :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              ((Vt.Ref.ed3Blanks Vt.Vt.feed) v Vt.Ref.eraseSaved) ∧
+            ((Vt.Ref.ed3Blanks Vt.Vt.feed) v Vt.Ref.eraseSaved).getPen = v.getPen ∧
+            ((Vt.Ref.ed3Blanks Vt.Vt.feed) v Vt.Ref.eraseSaved).getModes = v.getModes ∧
+            ((Vt.Ref.ed3Blanks Vt.Vt.feed) v Vt.Ref.eraseSaved).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.ed3Blanks Vt.Vt.feed) v Vt.Ref.eraseSaved).atBoundary = true ∧
+            ((Vt.Ref.ed3Blanks Vt.Vt.feed) v Vt.Ref.eraseSaved).scrollback = [] ∧
+            ∀ later : List UInt8,
+              Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick
+                  ((Vt.Ref.ed3Blanks Vt.Vt.feed) v later)
+                  ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)) ∧
+                ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getPen =
+                  ((Vt.Ref.ed3Blanks Vt.Vt.feed) v later).getPen ∧
+                ({ ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getModes with
+                      mouse := 0 } :
+                    Vt.Modes) =
+                  { ((Vt.Ref.ed3Blanks Vt.Vt.feed) v later).getModes with mouse := 0 } ∧
+                ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).atBoundary =
+                  ((Vt.Ref.ed3Blanks Vt.Vt.feed) v later).atBoundary := by
+  sorry
+
+@[kills erase_saved]
+theorem erase_saved_rejects_tabless :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              ((Vt.Ref.ed3Tabless Vt.Vt.feed) v Vt.Ref.eraseSaved) ∧
+            ((Vt.Ref.ed3Tabless Vt.Vt.feed) v Vt.Ref.eraseSaved).getPen = v.getPen ∧
+            ((Vt.Ref.ed3Tabless Vt.Vt.feed) v Vt.Ref.eraseSaved).getModes = v.getModes ∧
+            ((Vt.Ref.ed3Tabless Vt.Vt.feed) v Vt.Ref.eraseSaved).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.ed3Tabless Vt.Vt.feed) v Vt.Ref.eraseSaved).atBoundary = true ∧
+            ((Vt.Ref.ed3Tabless Vt.Vt.feed) v Vt.Ref.eraseSaved).scrollback = [] ∧
+            ∀ later : List UInt8,
+              Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick
+                  ((Vt.Ref.ed3Tabless Vt.Vt.feed) v later)
+                  ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)) ∧
+                ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getPen =
+                  ((Vt.Ref.ed3Tabless Vt.Vt.feed) v later).getPen ∧
+                ({ ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getModes with
+                      mouse := 0 } :
+                    Vt.Modes) =
+                  { ((Vt.Ref.ed3Tabless Vt.Vt.feed) v later).getModes with mouse := 0 } ∧
+                ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).atBoundary =
+                  ((Vt.Ref.ed3Tabless Vt.Vt.feed) v later).atBoundary := by
+  sorry
+
+@[witness erase_saved]
+theorem erase_saved_applies : ∃ (v : Vt.Vt), v.atBoundary = true := by sorry
+
 theorem title_source (v : Vt.Vt) (ts : List Stream.Token) (between : v.atBoundary = true)
     (ok : ∀ t ∈ ts, t.Ok) :
     (v.feed (ts.flatMap Stream.Token.bytes)).windowTitle =

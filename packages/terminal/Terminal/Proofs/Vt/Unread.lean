@@ -197,7 +197,7 @@ theorem respects_eraseScreen (m : Nat) : Respects (·.eraseScreen m) := by
       ((respects_eraseLine 1).comp
           (Respects.foldl (f := fun v' y => v'.eraseRowSpan y 0 v'.cols) (fun _ _ => rfl) _))
         v
-  · exact Respects.foldl (f := fun v' y => v'.eraseRowSpan y 0 v'.cols) (fun _ _ => rfl) _ v
+  · rfl
   · exact Respects.foldl (f := fun v' y => v'.eraseRowSpan y 0 v'.cols) (fun _ _ => rfl) _ v
 
 theorem respects_insertLines (n : Nat) : Respects (·.insertLines n) := by

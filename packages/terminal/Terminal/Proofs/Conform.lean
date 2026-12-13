@@ -4,6 +4,7 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
+import all Terminal.Proofs.Vt.Unread
 import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Conform.Parse
@@ -568,5 +569,26 @@ theorem print_x (s : Ref.Screen) (c : Char) (hc : s.cols = 2) (hx : s.x = 1) :
 /-- IL inside the region moves the cursor to the first column. -/
 theorem il_x (s : Ref.Screen) (n : Nat) (h : ¬(s.y < s.top ∨ s.bot < s.y)) :
     (Ref.Seq.apply s (.il n)).x = 0 := by simp only [Ref.Seq.apply, h, ↓reduceIte]
+
+/-- xterm's Erase Saved Lines (`CSI 3 J`), fed between sequences, empties the history and leaves
+every other field as it was. -/
+theorem feed_eraseSaved {v : Vt} (hb : v.atBoundary = true) :
+    v.feed Ref.eraseSaved = { v with sb := {} } := by
+  obtain ⟨hg, hu⟩ := boundary hb
+  obtain ⟨t, p, _, hi, ha, he⟩ := csi1 3 0x4A (by decide) (by decide) (by decide) hg hu
+  rw [Ref.eraseSaved, he]
+  unfold Vt.csiDispatch; rw [ite_eq_right (by simp [hi])]; dsimp only
+  rw [ha 0]
+  have hv : v = { v with pstate := .ground } := by rw [← hg]
+  conv =>
+    rhs; rw [hv]
+  rfl
+
+/-- Later output reads a terminal that received an ED 3 between sequences as it reads the
+terminal that did not: ED 3 erases only the history, which no later output reads. -/
+theorem eraseSaved_reads {v : Vt} (hb : v.atBoundary = true) (later : List UInt8) :
+    readable (v.feed (Ref.eraseSaved ++ later)) = readable (v.feed later) := by
+  rw [feed_append, feed_eraseSaved hb]
+  exact readable_feed (v := { v with sb := {} }) (w := v) rfl later
 
 end Terminal.Vt.Conform

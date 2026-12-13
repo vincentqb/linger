@@ -1116,6 +1116,115 @@ theorem vt_keeps_rejects_end_unseen :
           unfold Vt.Ref.Kept.Ok; decide)).2.2.2.2.2.2
   exact absurd kept (by decide +kernel)
 
+theorem erase_saved (v : Vt.Vt) (between : v.atBoundary = true) :
+    Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+        (v.feed Vt.Ref.eraseSaved) ∧
+      (v.feed Vt.Ref.eraseSaved).getPen = v.getPen ∧
+      (v.feed Vt.Ref.eraseSaved).getModes = v.getModes ∧
+      (v.feed Vt.Ref.eraseSaved).windowTitle = v.windowTitle ∧
+      (v.feed Vt.Ref.eraseSaved).atBoundary = true ∧
+      (v.feed Vt.Ref.eraseSaved).scrollback = [] ∧
+      ∀ later : List UInt8,
+        Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick (v.feed later)
+            (v.feed (Vt.Ref.eraseSaved ++ later)) ∧
+          (v.feed (Vt.Ref.eraseSaved ++ later)).getPen = (v.feed later).getPen ∧
+          ({ (v.feed (Vt.Ref.eraseSaved ++ later)).getModes with mouse := 0 } : Vt.Modes) =
+            { (v.feed later).getModes with mouse := 0 } ∧
+          (v.feed (Vt.Ref.eraseSaved ++ later)).atBoundary = (v.feed later).atBoundary := by
+  rw [Vt.Conform.feed_eraseSaved between]
+  refine ⟨⟨rfl, rfl, fun _ _ => rfl, rfl, rfl⟩, rfl, rfl, rfl, between, rfl, fun later => ?_⟩
+  have reads := Vt.Conform.eraseSaved_reads between later
+  exact
+    ⟨⟨(congrArg Vt.Vt.colCount reads :), (congrArg Vt.Vt.rowCount reads :), fun y _ =>
+        (congrArg (Vt.Vt.getRow · y) reads :), (congrArg Vt.Vt.cursorPos reads :),
+        (congrArg Vt.stick reads :)⟩,
+      (congrArg Vt.Vt.getPen reads :), (congrArg Vt.Vt.getModes reads :),
+      (congrArg Vt.Vt.atBoundary reads :)⟩
+
+theorem erase_saved_rejects_ignored :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              ((Vt.Ref.ed3Ignored Vt.Vt.feed) v Vt.Ref.eraseSaved) ∧
+            ((Vt.Ref.ed3Ignored Vt.Vt.feed) v Vt.Ref.eraseSaved).getPen = v.getPen ∧
+            ((Vt.Ref.ed3Ignored Vt.Vt.feed) v Vt.Ref.eraseSaved).getModes = v.getModes ∧
+            ((Vt.Ref.ed3Ignored Vt.Vt.feed) v Vt.Ref.eraseSaved).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.ed3Ignored Vt.Vt.feed) v Vt.Ref.eraseSaved).atBoundary = true ∧
+            ((Vt.Ref.ed3Ignored Vt.Vt.feed) v Vt.Ref.eraseSaved).scrollback = [] ∧
+            ∀ later : List UInt8,
+              Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick
+                  ((Vt.Ref.ed3Ignored Vt.Vt.feed) v later)
+                  ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)) ∧
+                ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getPen =
+                  ((Vt.Ref.ed3Ignored Vt.Vt.feed) v later).getPen ∧
+                ({ ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getModes with
+                      mouse := 0 } :
+                    Vt.Modes) =
+                  { ((Vt.Ref.ed3Ignored Vt.Vt.feed) v later).getModes with mouse := 0 } ∧
+                ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).atBoundary =
+                  ((Vt.Ref.ed3Ignored Vt.Vt.feed) v later).atBoundary := by
+  intro h
+  -- a line feed on a terminal of one row keeps its row as history, which an ignored ED 3 keeps
+  exact
+    absurd (h ((Vt.Vt.init 1 1).feed [0x0A]) (by decide +kernel)).2.2.2.2.2.1 (by decide +kernel)
+
+theorem erase_saved_rejects_blanking :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              ((Vt.Ref.ed3Blanks Vt.Vt.feed) v Vt.Ref.eraseSaved) ∧
+            ((Vt.Ref.ed3Blanks Vt.Vt.feed) v Vt.Ref.eraseSaved).getPen = v.getPen ∧
+            ((Vt.Ref.ed3Blanks Vt.Vt.feed) v Vt.Ref.eraseSaved).getModes = v.getModes ∧
+            ((Vt.Ref.ed3Blanks Vt.Vt.feed) v Vt.Ref.eraseSaved).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.ed3Blanks Vt.Vt.feed) v Vt.Ref.eraseSaved).atBoundary = true ∧
+            ((Vt.Ref.ed3Blanks Vt.Vt.feed) v Vt.Ref.eraseSaved).scrollback = [] ∧
+            ∀ later : List UInt8,
+              Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick
+                  ((Vt.Ref.ed3Blanks Vt.Vt.feed) v later)
+                  ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)) ∧
+                ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getPen =
+                  ((Vt.Ref.ed3Blanks Vt.Vt.feed) v later).getPen ∧
+                ({ ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getModes with
+                      mouse := 0 } :
+                    Vt.Modes) =
+                  { ((Vt.Ref.ed3Blanks Vt.Vt.feed) v later).getModes with mouse := 0 } ∧
+                ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).atBoundary =
+                  ((Vt.Ref.ed3Blanks Vt.Vt.feed) v later).atBoundary := by
+  intro h
+  -- an `A` printed on a fresh terminal two columns wide, which an ED 3 that blanks erases
+  exact
+    absurd ((h ((Vt.Vt.init 2 1).feed [0x41]) (by decide +kernel)).1.2.2.1 0 (by decide +kernel))
+      (by decide +kernel)
+
+theorem erase_saved_rejects_tabless :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick v
+              ((Vt.Ref.ed3Tabless Vt.Vt.feed) v Vt.Ref.eraseSaved) ∧
+            ((Vt.Ref.ed3Tabless Vt.Vt.feed) v Vt.Ref.eraseSaved).getPen = v.getPen ∧
+            ((Vt.Ref.ed3Tabless Vt.Vt.feed) v Vt.Ref.eraseSaved).getModes = v.getModes ∧
+            ((Vt.Ref.ed3Tabless Vt.Vt.feed) v Vt.Ref.eraseSaved).windowTitle = v.windowTitle ∧
+            ((Vt.Ref.ed3Tabless Vt.Vt.feed) v Vt.Ref.eraseSaved).atBoundary = true ∧
+            ((Vt.Ref.ed3Tabless Vt.Vt.feed) v Vt.Ref.eraseSaved).scrollback = [] ∧
+            ∀ later : List UInt8,
+              Vt.Shows Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.stick
+                  ((Vt.Ref.ed3Tabless Vt.Vt.feed) v later)
+                  ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)) ∧
+                ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getPen =
+                  ((Vt.Ref.ed3Tabless Vt.Vt.feed) v later).getPen ∧
+                ({ ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).getModes with
+                      mouse := 0 } :
+                    Vt.Modes) =
+                  { ((Vt.Ref.ed3Tabless Vt.Vt.feed) v later).getModes with mouse := 0 } ∧
+                ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).atBoundary =
+                  ((Vt.Ref.ed3Tabless Vt.Vt.feed) v later).atBoundary := by
+  intro h
+  -- a tab on a fresh terminal ten columns wide stops at column 8, and at the margin once an ED 3
+  -- has cleared the tab stops
+  exact
+    absurd ((h (Vt.Vt.init 10 1) (by decide +kernel)).2.2.2.2.2.2 [0x09]).1.2.2.2.1
+      (by decide +kernel)
+
 theorem title_source (v : Vt.Vt) (ts : List Stream.Token) (between : v.atBoundary = true)
     (ok : ∀ t ∈ ts, t.Ok) :
     (v.feed (ts.flatMap Stream.Token.bytes)).windowTitle =
@@ -1411,6 +1520,9 @@ theorem leave_canonical_all_applies :
 
 theorem vt_keeps_applies : ∃ (v : Vt.Vt) (_ : Vt.Ref.Kept), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, .shape 0, by decide +kernel⟩
+
+theorem erase_saved_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel⟩
 
 theorem title_source_applies : ∃ (v : Vt.Vt) (_ : List Stream.Token), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩

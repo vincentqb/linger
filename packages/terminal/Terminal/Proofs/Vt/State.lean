@@ -512,7 +512,7 @@ theorem good_foldl {α : Type} {f : Vt → α → Vt} (hf : ∀ v a, Good v → 
     ∀ (l : List α) {v : Vt}, Good v → Good (l.foldl f v) := fun l _ h =>
   Terminal.Vt.invariant_foldl Good f hf l _ h
 
-/-! ## Erase / insert / delete — grid-only (plus ED 3's scrollback reset) -/
+/-! ## Erase / insert / delete — grid-only (but ED 3, which resets only the scrollback) -/
 
 theorem eraseRowSpan {v : Vt} (y a b : Nat) (h : Good v) : Good (v.eraseRowSpan y a b) := { h with }
 
@@ -525,10 +525,8 @@ theorem eraseScreen {v : Vt} (m : Nat) (h : Good v) : Good (v.eraseScreen m) := 
   split
   · exact good_foldl (fun v' i hh => eraseRowSpan _ _ _ hh) _ (eraseLine _ h)
   · exact good_foldl (fun v' y hh => eraseRowSpan _ _ _ hh) _ (eraseLine _ h)
-  · -- ED 3: also drops scrollback; an empty ring is within any cap
-    have h' : Good ((List.range v.rows).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols) v) :=
-      good_foldl (fun v' y hh => eraseRowSpan _ _ _ hh) _ h
-    exact { h' with sbLe := by simp [Ring.size] }
+  · -- ED 3: drops only the scrollback; an empty ring is within any cap
+    exact { h with sbLe := by simp [Ring.size] }
   · exact good_foldl (fun v' y hh => eraseRowSpan _ _ _ hh) _ h
 
 theorem insertLines {v : Vt} (n : Nat) (h : Good v) : Good (v.insertLines n) := by
@@ -1289,7 +1287,7 @@ theorem frame_deleteLines (v : Vt) (n : Nat) :
   · rw [frame_grid_foldl _ (fun _ _ => rfl) _ _]
     rfl
 
-/-- Screen erasure writes only cells and, in mode 3, clears the history.
+/-- Screen erasure writes only cells, and in mode 3 only clears the history.
 Every other field, including complete tab contents and saved state, is exact. -/
 theorem frame_eraseScreen (v : Vt) (m : Nat) :
     v.eraseScreen m =
@@ -1303,9 +1301,7 @@ theorem frame_eraseScreen (v : Vt) (m : Nat) :
   · exact
       (frame_grid_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ _).trans
         (congrArg (fun (w : Vt) => { w with grid := (v.eraseScreen 1).grid }) (frame_eraseLine v 1))
-  · exact
-      congrArg (fun w => { w with sb := {} })
-        (frame_grid_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ _)
+  · rfl
   · simpa only [ite_eq_right (by assumption : m ≠ 3)] using
       (frame_grid_foldl _ (fun w _ => frame_eraseRowSpan w _ _ _) _ v)
 

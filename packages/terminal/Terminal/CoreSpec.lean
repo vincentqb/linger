@@ -550,6 +550,11 @@ def params : List Nat → List UInt8
 @[expose]
 def csi (ps : List Nat) (final : UInt8) : List UInt8 := [0x1B, 0x5B] ++ params ps ++ [final]
 
+/-- xterm's Erase Saved Lines, ED 3 (`CSI 3 J`): the request to erase the history, which leaves
+the screen, the cursor and the pen as they were. -/
+@[expose]
+def eraseSaved : List UInt8 := csi [3] 0x4A
+
 /-- A sequence of the set. -/
 inductive Seq where
   /-- A printable ASCII character. -/

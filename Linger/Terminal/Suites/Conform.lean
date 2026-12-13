@@ -14,7 +14,9 @@ daemon feeds a session's output. The emulator must show what the reference model
 and the title, and it must show what tmux 3.8 showed for the same bytes, captured once with
 `tmux capture-pane` on a 10×6 pane: an independent emulator, since no X server on the host runs
 xterm. The fixture keeps to what tmux and the reference agree on: it enters no alternate screen
-and runs no IL or DL, whose cursor tmux leaves where ECMA-48 moves it to the line home. -/
+and runs no IL or DL, whose cursor tmux leaves where ECMA-48 moves it to the line home. Beside it,
+xterm's ED 3, Erase Saved Lines (`CSI 3 J`), which the reference leaves out: fed a screen with a
+row of history, it empties the history and leaves the rows and the cursor as they were. -/
 
 namespace Linger.Terminal.Suites.Conform
 
@@ -55,7 +57,8 @@ def tmuxCursor : Nat × Nat := (9, 2)
 def rowChars (row : Row) (cols : Nat) : String :=
   String.ofList ((List.range cols).map fun x => (row.getD x default).base)
 
-/-- The checks: the emulator against the reference, cell by cell, and against tmux. -/
+/-- The checks: the emulator against the reference, cell by cell, and against tmux, and its ED 3
+against xterm's. -/
 def checks : IO Unit := do
   let bytes := fixture.flatMap Seq.bytes
   let v := (Vt.init 10 6).feed bytes
@@ -73,5 +76,19 @@ def checks : IO Unit := do
         v.cursorPos == tmuxCursor &&
         v.windowTitle == "fixture")
       "the emulator shows what tmux 3.8 showed for the fixture's bytes"
+  let scrolled :=
+    (Vt.init 4 2).feed
+      (([.print 'a', .print 'b', .cr, .lf, .print 'c', .print 'd', .cr, .lf, .print 'e',
+              .print 'f'] :
+            List Seq).flatMap
+        Seq.bytes)
+  let erased := scrolled.feed (csi [3] 0x4A)
+  expect
+      (scrolled.scrollback.length == 1 && rowChars (scrolled.getRow 0) 4 == "cd  " &&
+        rowChars (scrolled.getRow 1) 4 == "ef  " &&
+        (List.range 2).all (fun y => erased.getRow y == scrolled.getRow y) &&
+        erased.cursorPos == scrolled.cursorPos &&
+        erased.scrollback.isEmpty)
+      "CSI 3 J erases the saved lines and keeps the screen's rows and the cursor, as xterm's ED 3 does"
 
 end Linger.Terminal.Suites.Conform

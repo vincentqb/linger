@@ -657,9 +657,9 @@ example :
   native_decide
 
 /-- `ED 3` is emitted **after** the `ED 2`, which is the order ncurses `clear(1)`
-sends (`CSI H CSI 2 J CSI 3 J`). Not decoration: our mode 3 erases the screen as
-well as the saved lines (`Vt.eraseScreen`), and it is the `ED 2` four bytes
-earlier that makes that surplus erase unobservable. -/
+sends (`CSI H CSI 2 J CSI 3 J`): the `ED 2` clears the receiver's screen and the
+`ED 3`, xterm's Erase Saved Lines, its history, which leaves the screen as it was
+(`Vt.eraseScreen`). -/
 example : (let r := restore scrolled
            let idx := fun (needle : Bytes) =>
              (List.range (r.length + 1 - needle.length)).find?

@@ -565,9 +565,8 @@ theorem fixes_sb_ed2 : Fixes (fun v : Vt => v.sb) (csiNum 2 0x4A) :=
 of the history. This is a state change, so it uses the exact `csi_digits_tail_eq` rather
 than the preservation-only `Fixes` contract. The same parser equation serves both. -/
 
-/-- **`ED 3` empties the ring** — the one erase that discards history. The mode-3 arm ends in a
-record update naming `sb`, so the row fold it wraps cannot reach the projection and the whole
-claim is one `rfl` for an arbitrary `v`. Neither `dsimp only` nor `unfold` reduces the
+/-- **`ED 3` empties the ring** — the one erase that discards history. The mode-3 arm is a
+record update naming `sb` alone, so the whole claim is one `rfl` for an arbitrary `v`. Neither `dsimp only` nor `unfold` reduces the
 `match 3 with`, so reach for `rfl` (or a `show`) and not for them. -/
 theorem sb_eraseScreen_three (v : Vt) : (v.eraseScreen 3).sb = ({} : Ring) := by rfl
 
