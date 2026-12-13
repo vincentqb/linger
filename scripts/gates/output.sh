@@ -73,14 +73,14 @@ api_streams="$(code_grep '(stdoutFd|stderrFd|IO[.]e?print|getStdout|getStderr|ge
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
     ':!Linger/*/WorldCode/Checks.lean' \
   || fail "a stream write could reach standard output: write files through Os.Shell.replaceFile or Os.Shell.writeFile"
-# One command table: help prints it and every usage error quotes its command's row, so no usage
-# text is written anywhere else.
+# One command table: help prints the command line's lines of it (`cli.helpLines`) and every
+# usage error quotes its command's row, so no usage text is written anywhere else.
 ! code_grep '"usage: linger' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean \
   || fail "a usage error bypasses the command table (Commands.usageLine)"
 printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)" \
-  | CG_RE='(^|[[:space:]])private def usage : String := Linger[.]App[.]Commands[.]helpText([[:space:]]|$)' \
+  | CG_RE='(^|[[:space:]])private def usage : String := String[.]intercalate "[\\]n" Linger[.]App[.]cli[.]helpLines([[:space:]]|$)' \
     awk "$CODE_AWK" >/dev/null \
-  || fail "help no longer prints the command table"
+  || fail "help no longer prints the command line's help lines (cli.helpLines)"
 # Every one-shot request is given up after replySilenceMs of silence; only `wait` passes its own
 # budget, its deadline's, or none when it has none, since it waits for a program to end, and
 # `upgrade` and an attach that hands its daemon over theirs, `upgradeWaitMs`, since the new image

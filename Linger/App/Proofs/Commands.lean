@@ -70,9 +70,6 @@ theorem one_spelling (op : Op) :
 /-- **Help lists every command once**, in table order, -/
 theorem helpLines_eq : helpLines = table.map helpLine := rfl
 
-/-- …joined one per line, -/
-theorem helpText_eq : helpText = String.intercalate "\n" helpLines := rfl
-
 /-- …each line its command's word, then a space. -/
 theorem helpLine_word (command : Command) : ∃ rest, helpLine command = command.word ++ " " ++ rest :=
   ⟨_, rfl⟩

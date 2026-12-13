@@ -189,8 +189,30 @@ theorem cli_one_meaning_rejects_one_word :
     ¬App.CliOneMeaning (App.Cli.refusesOneWord App.cli) Terminal.Mediation.versionNumber := by
   intro h
   -- `linger ls`, which lists every session, would be a usage error
-  have := h.2.2.2.2.2.2.2.2.2.2 (.list (.every false none)) trivial
+  have := h.2.2.2.2.2.2.2.2.2.2.1 (.list (.every false none)) trivial
   revert this
+  decide
+
+theorem cli_one_meaning_rejects_bare_help :
+    ¬App.CliOneMeaning (App.Cli.bareHelp App.cli) Terminal.Mediation.versionNumber := by
+  intro h
+  -- a command's line in help would be its word and a space alone, with no summary
+  have line := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2 ⟨"attach", .attach, "", "s"⟩
+  change "attach" ++ " " = App.Commands.helpLine ⟨"attach", .attach, "", "s"⟩ at line
+  unfold App.Commands.helpLine at line
+  conv at line =>
+    lhs; rw [← @String.append_empty ("attach" ++ " ")]
+  rw [String.append_right_inj, eq_comm, String.append_eq_empty_iff] at line
+  exact absurd line.2 (by decide)
+
+theorem cli_one_meaning_rejects_summaryless :
+    ¬App.CliOneMeaning (App.Cli.summaryless App.cli) Terminal.Mediation.versionNumber := by
+  intro h
+  -- the table's rows would give no arguments and no summary
+  have table : App.cli.table.map App.Commands.Command.wordOnly = App.Commands.table :=
+    h.2.2.2.2.2.2.2.2.2.2.2.1
+  rw [App.cli_table] at table
+  revert table
   decide
 
 theorem one_request :

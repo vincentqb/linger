@@ -38,7 +38,7 @@ open Linger.Os (Answer)
 
 /-- One line per command, from the command table, printed by help and bare invocation, or to
 stderr for a word that names no command. -/
-private def usage : String := Linger.App.Commands.helpText
+private def usage : String := String.intercalate "\n" Linger.App.cli.helpLines
 
 /-- What `linger --help` prints after the commands: the program's two options, the legend's two
 blocks, a row's attention and its state, which marks titles and `ls --summary` count, and the exit

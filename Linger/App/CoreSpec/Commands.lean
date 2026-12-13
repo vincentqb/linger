@@ -8,15 +8,16 @@ public section
 /-! # What the command line is stated in
 
 The executor a command line reaches and where each command line goes, the operations of the
-session model and one row of the command table, an operation's one command, a record's fields,
-what a command does with a name's saved session and what an attach to it does, the requests a
-command line makes and what each can find, what `wait` hears on each look at a name and does
-next, what `kill` hears on each look at a name once a daemon has taken its request and does
-next, and the steps of `capture` of a saved session, which of them hold the name's locks and
-which wait on a party outside linger, what such a capture shows, what a daemon's `info` answer
-says that decides whether an attach hands the daemon over to the attaching binary, and what
-linger's commands decide as a daemon answers them. What a command answers is the operating
-system's vocabulary, `Linger.Os.Answer`, which the selector answers in too. -/
+session model, the command table, its rows and a command's line in help, an operation's one
+command, a record's fields and the table of them, what a command does with a name's saved session
+and what an attach to it does, the requests a command line makes and what each can find, what
+`wait` hears on each look at a name and does next, what `kill` hears on each look at a name once
+a daemon has taken its request and does next, and the steps of `capture` of a saved session,
+which of them hold the name's locks and which wait on a party outside linger, what such a capture
+shows, what a daemon's `info` answer says that decides whether an attach hands the daemon over to
+the attaching binary, and what linger's commands decide as a daemon answers them. What a command
+answers is the operating system's vocabulary, `Linger.Os.Answer`, which the selector answers in
+too. -/
 
 namespace Linger.App.Entry
 
@@ -111,6 +112,50 @@ structure Command where
   summary : String
   deriving Repr, DecidableEq
 
+/-- The command table, in the order `linger --help` lists it: one row for each `Op`. -/
+@[expose]
+def table : List Command :=
+  [{ word := "attach", op := .attach, args := "[--read-only] [name] [command...]",
+     summary := "Choose, create or attach to a session" },
+    { word := "ls", op := .list, args := "[-r [hosts] | name...] [--porcelain]",
+      summary := "List sessions and tmux panes; or --summary, --resurrect" },
+    { word := "start", op := .start, args := "<name> <program> [args...]",
+      summary := "Start a program, exactly, in a new session" },
+    { word := "resume", op := .resume, args := "<name>",
+      summary := "Run a saved or ended session's program again" },
+    { word := "send", op := .send, args := "<name> <text...|->",
+      summary := "Send raw input; - reads stdin" },
+    { word := "detach", op := .detach, args := "<name>",
+      summary := "Detach all clients from a session" },
+    { word := "kill", op := .kill, args := "<name>",
+      summary := "End a session, or discard a saved one or tmux pane" },
+    { word := "rename", op := .rename, args := "<name> <new-name>",
+      summary := "Give a session a new name" },
+    { word := "capture", op := .capture, args := "[--history] <name>",
+      summary := "Print the live or saved screen" },
+    { word := "resize", op := .resize, args := "<name> <cols> <rows>",
+      summary := "Resize a detached session" },
+    { word := "wait", op := .wait, args := "<name>...", summary := "Wait for programs to end" },
+    { word := "upgrade", op := .upgrade, args := "[name...]",
+      summary := "Move live sessions onto this linger; programs keep running" },
+    { word := "serve", op := .serve, args := "",
+      summary := "Answer JSON-RPC 2.0 on stdin and stdout, a message a line" },
+    { word := "serve-table", op := .serveTable, args := "[--read-only] <name>",
+      summary := "Serve a session's screen to a pane as serve-table 1" }]
+
+/-- The column help starts each summary at. -/
+@[expose]
+def summaryColumn : Nat := 42
+
+/-- A command's line in `linger --help`: its word and arguments, then its summary from
+`summaryColumn` on, at least two spaces after them. -/
+@[expose]
+def helpLine (command : Command) : String :=
+  command.word ++ " " ++
+    (command.args.pushn ' '
+        (max 2 (summaryColumn - (command.word.length + 1 + command.args.length))) ++
+      command.summary)
+
 end Linger.App.Commands
 
 namespace Linger.App.Fields
@@ -153,6 +198,71 @@ structure Field where
 @[expose]
 def owns (table : List Field) (owner : Owner) (key : String) : Bool :=
   table.any fun f => f.key == key && f.owner == owner
+
+/-! ## A record's fields
+
+**Fields are human or machine, each with one owner.** A human field is shown in rows as clean
+text; a machine field is exact, never shown in a human row, and only `--porcelain` gives it. Each
+field has one writer: the user, through exactly one command, the session's program, through what
+it writes and what the operating system reports of its terminal, or linger. The program's fields
+a listing reports are readings of what the session keeps of it (`Session.Owned`), which only their
+sources change (`fields_from_owners`). The name is the one field the user owns, which
+`rename` writes: it says what the session is. A description an older linger saved is linger's to
+keep, read only, and shows where the program's title would while the program sets none. The name
+the session's starter gave, `started_by`, is a fact of its start, which linger writes once, when
+the session starts new, and keeps. -/
+
+/-- The fields of a session's record listings report, each once. -/
+@[expose]
+def table : List Field :=
+  [{ key := "name", kind := .human, owner := .user .rename,
+     role := "what the user calls the session" },
+    { key := "title", kind := .human, owner := .program,
+      role := "what the program calls its window" },
+    { key := "status_text", kind := .human, owner := .program,
+      role := "the status text the program last gave" },
+    { key := "notice", kind := .human, owner := .program,
+      role := "the program's last notification since a look" },
+    { key := "lastcmd", kind := .human, owner := .program,
+      role := "the shell's last command since a look" },
+    { key := "lastexit", kind := .human, owner := .program,
+      role := "how the shell's last command ended" },
+    { key := "attention", kind := .human, owner := .linger,
+      role := "whether there is something for you since a look" },
+    { key := "status", kind := .human, owner := .linger, role := "what the session is" },
+    { key := "state", kind := .human, owner := .linger,
+      role := "whether the session runs or is saved" },
+    { key := "saved", kind := .human, owner := .linger,
+      role := "the signal that saved the session" },
+    { key := "signal", kind := .human, owner := .linger,
+      role := "the signal that killed the program" },
+    { key := "outcome", kind := .human, owner := .linger,
+      role := "that linger did not see the end" },
+    { key := "exit", kind := .human, owner := .linger, role := "the program's exit status" },
+    { key := "cmd", kind := .human, owner := .linger, role := "the command the session runs" },
+    { key := "source", kind := .human, owner := .linger,
+      role := "the source a saved pane came from" },
+    { key := "description", kind := .human, owner := .linger,
+      role := "the caption an older linger saved" },
+    { key := "fg", kind := .human, owner := .program, role := "the program in the foreground" },
+    { key := "fgdir", kind := .human, owner := .program,
+      role := "the foreground program's directory" },
+    { key := "idle", kind := .human, owner := .linger,
+      role := "how long the program has been quiet" },
+    { key := "clients", kind := .human, owner := .linger, role := "who watches the session" },
+    { key := "pid", kind := .machine, owner := .linger, role := "the program's process" },
+    { key := "fgpid", kind := .machine, owner := .program,
+      role := "the foreground program's process" },
+    { key := "echo", kind := .machine, owner := .program,
+      role := "whether the program's terminal echoes what is typed" },
+    { key := "ready", kind := .machine, owner := .program,
+      role := "whether the program said it is ready" },
+    { key := "login", kind := .machine, owner := .linger,
+      role := "whether the foreground program is the login shell" },
+    { key := "wire", kind := .machine, owner := .linger,
+      role := "the wire protocol level the daemon speaks" },
+    { key := "started_by", kind := .machine, owner := .linger,
+      role := "the name the session's starter gave" }]
 
 end Linger.App.Fields
 

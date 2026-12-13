@@ -891,7 +891,7 @@ private theorem fields_from_owners_rejects_fields_first_parts :
   -- a boot with a description and a name lists the description first
   intro h
   obtain ⟨rest, first⟩ :=
-    ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.2.2
+    ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.2.2.1
         (.boot (Vt.Vt.init 1 1) [("description", "d")] [("name", "a")]) [] _
         (Session.reach_boot _ _ _ _ _ _ _)).1
   have := congrArg List.head? first
@@ -919,7 +919,7 @@ private theorem fields_from_owners_rejects_hidden_metadata_parts :
   -- an attach to a session with a name changes its metadata
   intro h
   have kept :=
-    ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.2.2
+    ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.2.2.1
         (.boot (Vt.Vt.init 1 1) [] [("name", "a")]) [.connected 0] _
         (Session.reach_boot _ _ _ _ _ _ _)).2 (.msg 0 (.attach .writable 1 1))
   revert kept
@@ -928,6 +928,31 @@ private theorem fields_from_owners_rejects_hidden_metadata_parts :
 theorem fields_from_owners_rejects_hidden_metadata :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.hidesMetadata Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
   fields_from_owners_rejects_hidden_metadata_parts
+
+private theorem fields_from_owners_rejects_no_owners_parts :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners (App.Cli.noOwners App.cli) State.boot Handoff.load
+                    Session.step State.fieldList Session.infoFields State.metadata State.owned
+                    State.seen State.terminal State.scanner State.peers State.client?
+                    Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
+                    reportedEcho setEcho received := by
+  -- a table that gives every field to linger is not the spec's, which gives the user the name
+  intro h
+  have table :
+      App.cli.fields.map (fun f => { f with owner := .linger, role := "" }) = App.Fields.table :=
+    (App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.2.2.2
+  rw [App.cli_fields] at table
+  revert table
+  decide
+
+theorem fields_from_owners_rejects_no_owners :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of (App.Cli.noOwners App.cli) Session.impl Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
+  fields_from_owners_rejects_no_owners_parts
 
 theorem writers_only : WritersOnly.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount :=
   Session.writers_only_holds Handoff.load (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.1)

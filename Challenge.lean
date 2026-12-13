@@ -722,6 +722,18 @@ theorem fields_from_owners_rejects_hidden_metadata :
                     received := by
   sorry
 
+@[kills fields_from_owners]
+theorem fields_from_owners_rejects_no_owners :
+    ¬∀ (reportedFg seenFg : UInt32 → Option Foreground),
+        Pty.Foreground reportedFg seenFg →
+          ∀ (reportedEcho setEcho : UInt32 → Option Bool),
+            Pty.Echo reportedEcho setEcho →
+              ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
+                Os.Dgram.Whole received →
+                  App.FieldsFromOwners.of (App.Cli.noOwners App.cli) Session.impl Mediation.feed
+                    Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
+  sorry
+
 theorem writers_only : WritersOnly.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount := by sorry
 
 @[kills writers_only]
@@ -893,6 +905,14 @@ theorem cli_one_meaning_rejects_indented :
 @[kills cli_one_meaning]
 theorem cli_one_meaning_rejects_one_word :
     ¬App.CliOneMeaning (App.Cli.refusesOneWord App.cli) Terminal.Mediation.versionNumber := by sorry
+
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_bare_help :
+    ¬App.CliOneMeaning (App.Cli.bareHelp App.cli) Terminal.Mediation.versionNumber := by sorry
+
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_summaryless :
+    ¬App.CliOneMeaning (App.Cli.summaryless App.cli) Terminal.Mediation.versionNumber := by sorry
 
 theorem one_request :
     App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl

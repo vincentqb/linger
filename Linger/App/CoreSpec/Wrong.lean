@@ -29,6 +29,13 @@ def aliased : List Command :=
         ("get", .list), ("g", .list), ("rename", .rename), ("upgrade", .upgrade)].map
     fun (word, op) => { word, op, args := "", summary := "" }
 
+/-- A command's row with no arguments and no summary, a part of a wrong table: its word and its
+operation alone. -/
+@[expose]
+def Command.wordOnly (command : Command) :
+    Command := { command with
+    args := "", summary := "" }
+
 end Linger.App.Commands
 
 namespace Linger.App.Api
@@ -2887,6 +2894,24 @@ def Cli.indented (C : Cli) : Cli :=
     helpLine := fun command => "  " ++ C.helpLine command
     helpLines := C.helpLines.map ("  " ++ ·) }
 
+/-- A wrong command line: one whose help gives each command its word and a space alone, with no
+arguments and no summary, a line that still begins with the word. -/
+@[expose]
+def Cli.bareHelp (C : Cli) : Cli :=
+  { C with
+    helpLine := fun command => command.word ++ " "
+    helpLines := C.table.map fun command => command.word ++ " " }
+
+/-- A wrong command line: one whose rows give each command no arguments and no summary
+(`Commands.Command.wordOnly`), which its words name and its help lists, each line as linger lays
+it out. -/
+@[expose]
+def Cli.summaryless (C : Cli) : Cli :=
+  { C with
+    table := C.table.map Commands.Command.wordOnly
+    lookup := fun word => (C.lookup word).map Commands.Command.wordOnly
+    helpLines := (C.table.map Commands.Command.wordOnly).map C.helpLine }
+
 /-- A wrong command line: one that refuses every command line of one word, as no call of `serve`'s
 is, so that `linger ls`, `linger serve` and `linger upgrade` are usage errors, while every line a
 call is parses as it would. -/
@@ -2946,6 +2971,12 @@ field. -/
 def Cli.machineStatus (C : Cli) : Cli :=
   { C with
     fields := C.fields.map fun f => if f.key = "status" then { f with kind := .machine } else f }
+
+/-- A wrong command line: one whose record gives every field to linger, with no role, under
+linger's keys and kinds, so that the program owns no field and the user none. -/
+@[expose]
+def Cli.noOwners (C : Cli) : Cli :=
+  { C with fields := C.fields.map fun f => { f with owner := .linger, role := "" } }
 
 /-- A wrong command line: one whose every answer exits 0. -/
 @[expose]

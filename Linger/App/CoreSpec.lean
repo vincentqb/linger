@@ -3676,9 +3676,12 @@ command says is `linger: ` and the text on a line of its own, which starts a lin
 has just handed back; each operation has one word, and no other word names it; the table lists
 each operation once, in order; help lists each command's line, in table order; each word of the
 table names its own command, and its line begins with it and a space; the version line names
-linger's version, this build and the protocol version `serve` speaks; and each command line
+linger's version, this build and the protocol version `serve` speaks; each command line
 `Api.Request.argv` writes, of a request it writes as it is (`Api.Request.Spelled`), parses as that
-request, so that what a user types as help spells it makes the request it names. -/
+request, so that what a user types as help spells it makes the request it names; and the table is
+the spec's (`Commands.table`), and so is each command's line in help (`Commands.helpLine`): its
+word and its arguments, then its summary from `Commands.summaryColumn` on, at least two spaces
+after them. -/
 @[expose, reducible]
 def CliOneMeaning (C : Cli) (versionNumber : String) : Prop :=
   C.route = Entry.Route.of ∧
@@ -3701,7 +3704,8 @@ def CliOneMeaning (C : Cli) (versionNumber : String) : Prop :=
     C.versionLine =
       "linger " ++ versionNumber ++ " build " ++ toString C.build ++ " serve " ++
         Serve.protocolVersion ∧
-    ∀ request, Api.Request.Spelled request → C.parse request.argv = some request
+    (∀ request, Api.Request.Spelled request → C.parse request.argv = some request) ∧
+    C.table = Commands.table ∧ C.helpLine = Commands.helpLine
 
 end Linger.App
 

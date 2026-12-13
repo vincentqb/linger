@@ -5,7 +5,6 @@ import all Linger.App.CoreCode.Api
 import all Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Commands
 import Linger.App.CoreCode.Entry
-import Linger.App.CoreCode.Fields
 import Linger.Os.CoreCode.Answer
 import Linger.Session.CoreCode.Build
 import Terminal.CoreCode.Mediation
@@ -146,6 +145,6 @@ theorem cli_one_meaning_holds : CliOneMeaning cli Terminal.Mediation.versionNumb
     funext Api.answer_eq, fun _ => rfl, Commands.one_spelling, Commands.table_ops,
     Commands.helpLines_eq, fun command member =>
     ⟨Commands.lookup_word command member, Commands.helpLine_word command⟩, Commands.versionLine_eq,
-    Api.parse_argv⟩
+    Api.parse_argv, rfl, rfl⟩
 
 end Linger.App

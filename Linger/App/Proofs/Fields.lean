@@ -1,6 +1,6 @@
 module
 
-import all Linger.App.CoreCode.Fields
+import Linger.App.CoreSpec.Commands
 import Linger.Display.CoreSpec
 
 /-! # Every field has one owner and each owner's fields one role -/

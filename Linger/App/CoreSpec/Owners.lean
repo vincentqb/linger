@@ -35,7 +35,8 @@ operating system reported of the terminal, as the process sees them and as the p
 readiness and status every state a boot's trace reaches holds are those its program sent, read
 whole; and two boots with the same metadata, which names no field of the program's, whose programs
 own the same, report the same program fields. A boot holds the start's metadata, and at every state
-a daemon runs the record begins with the metadata the state holds, which no event changes. -/
+a daemon runs the record begins with the metadata the state holds, which no event changes. The
+field table is the spec's (`Fields.table`): each key with its kind, its owner and its role. -/
 @[expose, reducible]
 def FieldsFromOwners {V S H P : Type} (C : Cli)
     (boot : V → List (String × String) → List (String × String) → S)
@@ -135,8 +136,9 @@ def FieldsFromOwners {V S H P : Type} (C : Cli)
             Fields.owns C.fields .program kv.1) ∧
     (∀ (vt : V) (fields metadata : List (String × String)),
       metaKv (boot vt fields metadata) = metadata) ∧
-    ∀ (o : Session.Origin V) (pre : List Session.Event) (s : S),
+    (∀ (o : Session.Origin V) (pre : List Session.Event) (s : S),
       Session.reach boot load step o pre = some s →
-        (∃ rest, infoFields s = metaKv s ++ rest) ∧ ∀ ev, metaKv (step s ev).1 = metaKv s
+        (∃ rest, infoFields s = metaKv s ++ rest) ∧ ∀ ev, metaKv (step s ev).1 = metaKv s) ∧
+    C.fields = Fields.table
 
 end Linger.App
