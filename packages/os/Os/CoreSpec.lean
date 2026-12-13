@@ -81,6 +81,14 @@ inductive Next where
   | busy
   deriving Repr, DecidableEq
 
+/-- **What a lock attempt does**, of `attempts` attempts in all: attempt `attempt`, counting from
+0, once it holds a lock and has learned whether the path still names the file it holds (`named`),
+keeps the lock when it does, and otherwise lets it go and locks the path's file again, or, after
+the last attempt, answers that another process holds the lock. -/
+@[expose]
+def Next.of (attempts attempt : Nat) (named : Bool) : Next :=
+  if named then .hold else if attempt + 1 < attempts then .again else .busy
+
 end Os.Lock
 
 namespace Os.Listen

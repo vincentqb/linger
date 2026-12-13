@@ -143,7 +143,9 @@ theorem write_full_waits_rejects_from_count :
 theorem lock_named (reads : Bool → Bool) (tells : Os.Lock.Tells reads) (attempt : Nat)
     (named : Bool) :
     (Os.Lock.next attempt (reads named) = .hold ↔ named = true) ∧
-      (Os.Lock.next attempt (reads named) = .again → attempt + 1 < Os.Lock.attempts) := by
+      (Os.Lock.next attempt (reads named) = .again → attempt + 1 < Os.Lock.attempts) ∧
+      Os.Lock.next attempt (reads named) = Os.Lock.Next.of Os.Lock.attempts attempt named ∧
+      1 < Os.Lock.attempts ∧ Os.Lock.attempts ≤ Os.hangMs := by
   sorry
 
 @[kills lock_named]
@@ -154,7 +156,10 @@ theorem lock_named_rejects_unchecked :
             ((fun (_ : Nat) (_ : Bool) => Os.Lock.Next.hold) attempt (reads named) = .hold ↔
                 named = true) ∧
               ((fun (_ : Nat) (_ : Bool) => Os.Lock.Next.hold) attempt (reads named) = .again →
-                attempt + 1 < Os.Lock.attempts) := by
+                attempt + 1 < Os.Lock.attempts) ∧
+              (fun (_ : Nat) (_ : Bool) => Os.Lock.Next.hold) attempt (reads named) =
+                Os.Lock.Next.of Os.Lock.attempts attempt named ∧
+              1 < Os.Lock.attempts ∧ Os.Lock.attempts ≤ Os.hangMs := by
   sorry
 
 @[kills lock_named]
@@ -164,7 +169,44 @@ theorem lock_named_rejects_forever :
           ∀ (attempt : Nat) (named : Bool),
             (Os.Lock.retriesForever attempt (reads named) = .hold ↔ named = true) ∧
               (Os.Lock.retriesForever attempt (reads named) = .again →
-                attempt + 1 < Os.Lock.attempts) := by
+                attempt + 1 < Os.Lock.attempts) ∧
+              Os.Lock.retriesForever attempt (reads named) =
+                Os.Lock.Next.of Os.Lock.attempts attempt named ∧
+              1 < Os.Lock.attempts ∧ Os.Lock.attempts ≤ Os.hangMs := by
+  sorry
+
+@[kills lock_named]
+theorem lock_named_rejects_never_again :
+    ¬∀ (reads : Bool → Bool),
+        Os.Lock.Tells reads →
+          ∀ (attempt : Nat) (named : Bool),
+            (Os.Lock.neverAgain attempt (reads named) = .hold ↔ named = true) ∧
+              (Os.Lock.neverAgain attempt (reads named) = .again → attempt + 1 < Os.Lock.attempts) ∧
+              Os.Lock.neverAgain attempt (reads named) =
+                Os.Lock.Next.of Os.Lock.attempts attempt named ∧
+              1 < Os.Lock.attempts ∧ Os.Lock.attempts ≤ Os.hangMs := by
+  sorry
+
+@[kills lock_named]
+theorem lock_named_rejects_no_attempts :
+    ¬∀ (reads : Bool → Bool),
+        Os.Lock.Tells reads →
+          ∀ (attempt : Nat) (named : Bool),
+            (Os.Lock.next attempt (reads named) = .hold ↔ named = true) ∧
+              (Os.Lock.next attempt (reads named) = .again → attempt + 1 < 0) ∧
+              Os.Lock.next attempt (reads named) = Os.Lock.Next.of 0 attempt named ∧
+              1 < 0 ∧ 0 ≤ Os.hangMs := by
+  sorry
+
+@[kills lock_named]
+theorem lock_named_rejects_spinning :
+    ¬∀ (reads : Bool → Bool),
+        Os.Lock.Tells reads →
+          ∀ (attempt : Nat) (named : Bool),
+            (Os.Lock.next attempt (reads named) = .hold ↔ named = true) ∧
+              (Os.Lock.next attempt (reads named) = .again → attempt + 1 < Os.hangMs + 1) ∧
+              Os.Lock.next attempt (reads named) = Os.Lock.Next.of (Os.hangMs + 1) attempt named ∧
+              1 < Os.hangMs + 1 ∧ Os.hangMs + 1 ≤ Os.hangMs := by
   sorry
 
 theorem tool_patient : Os.hangMs ≤ Os.Tool.patienceMs := by sorry

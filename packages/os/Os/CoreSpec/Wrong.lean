@@ -81,4 +81,11 @@ left. -/
 @[expose]
 def retriesForever (_attempt : Nat) (named : Bool) : Next := if named then .hold else .again
 
+/-- A wrong decision: it keeps the lock when the path names the file it holds, and otherwise
+answers at once that another process holds the lock, never locking the path's file again, so that
+a take whose lock file its holder deleted meanwhile reports the lock held. The headline about
+locks rejects it at the first attempt, which the specification's decision locks again. -/
+@[expose]
+def neverAgain (_attempt : Nat) (named : Bool) : Next := if named then .hold else .busy
+
 end Os.Lock
