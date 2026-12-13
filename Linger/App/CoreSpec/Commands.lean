@@ -192,6 +192,19 @@ inductive Step where
 
 end Linger.App.Visit
 
+namespace Linger.App.Recovery
+
+/-- What an attach does with a saved session, from the bytes of the name's end record, `none`
+when there is none: show the result of a program that ended, tell how it ended and discard it,
+in either mode; otherwise view the saved screen when `readOnly`, or resume the session. -/
+@[expose]
+def visit (readOnly : Bool) (record : Option (List UInt8)) : List Visit.Step :=
+  match record.bind Linger.Session.Record.decode with
+  | some (.ended outcome) => [.show, .tell outcome, .discard]
+  | _ => if readOnly then [.show] else [.resume]
+
+end Linger.App.Recovery
+
 namespace Linger.App.Attach
 
 /-- How many daemons a writable attach begins over its looks at a name, each look `true` when it
@@ -563,6 +576,26 @@ inductive Next where
 def Next.told : Next → Option Os.Answer
   | .answer found => some found.answer
   | .again _ => none
+
+/-- What `wait` does after a look that heard `heard` at `now` on the monotonic clock, with an
+optional `deadline` on the same clock and `heldSince`, when the looks before this one first found
+the name held with no daemon answering. An ending, from the daemon or the end record, is what it
+found; so are a refusal and a name no session took. A held name is looked at again until it has
+been held for `heldNameMs`, and then `wait` could not find out; silence, and a name a daemon of
+another runtime directory holds, are looked at again; each of the three is late once the deadline
+has passed. -/
+@[expose]
+def decide (heldNameMs : Nat) (deadline heldSince : Option Nat) (now : Nat) : Heard → Next
+  | .ended ending => .answer (.ended ending)
+  | .status status => .answer (.status status)
+  | .refused => .answer .refused
+  | .recorded none => .answer .missing
+  | .recorded (some ending) => .answer (.ended ending)
+  | .silent | .elsewhere => if deadline.any (· ≤ now) then .answer .late else .again none
+  | .held =>
+    let since := heldSince.getD now
+    if since + heldNameMs ≤ now then .answer .unknown
+    else if deadline.any (· ≤ now) then .answer .late else .again (some since)
 
 end Linger.App.Wait
 

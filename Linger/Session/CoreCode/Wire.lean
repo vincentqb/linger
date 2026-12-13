@@ -93,13 +93,6 @@ def outcomeBytes : Outcome → List UInt8
   | .signaled signal => [1, signal]
   | .unknown => [2, 0]
 
-/-- Total: a payload that is no ending this version knows reads as `unknown`, so a newer
-daemon's ending is never misreported as an exit code or a signal. -/
-def readOutcome : List UInt8 → Outcome
-  | 0 :: code :: _ => .exited code
-  | 1 :: signal :: _ => .signaled signal
-  | _ => .unknown
-
 /-- A message's frame payload: the raw bytes it carries, its sizes, exit status or count through
 `writeU32`, after an attach's mode byte, an ending's two bytes, a signal's number, or nothing.
 `decodeMsg` recovers a well-formed message from its tag and payload (`decodeMsg_roundtrip`). -/

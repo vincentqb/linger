@@ -1,6 +1,5 @@
 module
 
-public import Linger.App.CoreSpec.Commands
 import Linger.Session.CoreCode
 
 public section
@@ -25,24 +24,5 @@ an ending daemon's drain (`Session.drainTimeoutMs`) and its program's stop, the 
 signal of `Session.ending`, thirty seconds, which is more than the hang bound (`patient`), since an
 offline reader holds the name while it reads, which a loaded host slows and never changes. -/
 def heldNameMs : Nat := Linger.Session.drainTimeoutMs + (Linger.Session.ending.map (·.wait)).sum
-
-/-- What `wait` does after a look that heard `heard` at `now` on the monotonic clock, with an
-optional `deadline` on the same clock and `heldSince`, when the looks before this one first found
-the name held with no daemon answering. An ending, from the daemon or the end record, is what it
-found; so are a refusal and a name no session took. A held name is looked at again until it has
-been held for `heldNameMs`, and then `wait` could not find out; silence, and a name a daemon of
-another runtime directory holds, are looked at again; each of the three is late once the deadline
-has passed. -/
-def decide (deadline heldSince : Option Nat) (now : Nat) : Heard → Next
-  | .ended ending => .answer (.ended ending)
-  | .status status => .answer (.status status)
-  | .refused => .answer .refused
-  | .recorded none => .answer .missing
-  | .recorded (some ending) => .answer (.ended ending)
-  | .silent | .elsewhere => if deadline.any (· ≤ now) then .answer .late else .again none
-  | .held =>
-    let since := heldSince.getD now
-    if since + heldNameMs ≤ now then .answer .unknown
-    else if deadline.any (· ≤ now) then .answer .late else .again (some since)
 
 end Linger.App.Wait

@@ -748,7 +748,8 @@ private theorem answers_true_rejects_saved_unknown_parts :
           App.AnswersTrue Session.store Import.impl App.client Session.process Session.outcomeFields (fun (e : Ending) => Session.endingFields (if e = .saved 15 then .program .unknown else e)) afterSave := by
   intro h
   -- a reader that hears a saved session as one whose program's ending is unknown
-  have same := (h some (fun _ => rfl)).2.2.2.2.2.2.2 (.saved 15) (.program .unknown) (by simp)
+  have same := (h some (fun _ => rfl)).2.2.2.2.2.2.2.1 (.saved 15) (.program .unknown)
+    (by simp)
   cases same
 
 theorem answers_true_rejects_saved_unknown :
@@ -922,6 +923,29 @@ theorem answers_true_rejects_daemon_as_held :
   -- name a daemon holds while it starts or ends
   have k := ((h some (fun _ => rfl)).2.2.2.1 none none 0 .elsewhere).2.2.2 rfl
     (fun _ d => nomatch d)
+  revert k
+  decide +kernel
+
+theorem answers_true_rejects_looks_on :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.looksOn App.client)
+            Session.process Session.impl afterSave := by
+  intro h
+  -- a wait on a name no session took looks again, where the spec's answers that none has it
+  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 none none 0 (.recorded none)
+  revert k
+  decide +kernel
+
+theorem answers_true_rejects_visits_known :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.visitsKnown App.client)
+            Session.process Session.impl afterSave := by
+  intro h
+  -- a writable attach at a name whose end record holds bytes no record has, as a damaged one's,
+  -- resumes the session, where the wrong one takes no step
+  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2 false (some [])
   revert k
   decide +kernel
 

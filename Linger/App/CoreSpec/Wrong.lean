@@ -117,6 +117,19 @@ def Client.waitsOnSaved {V : Type} (K : Client.Policy V) : Client.Policy V :=
       | .recorded (some (.saved _)) => .again none
       | heard => K.wait deadline heldSince now heard }
 
+/-- A wrong client: one whose `wait` decides as `K`'s does only on an ending, from the daemon or
+the end record, and on a held name, and looks again at everything else, a refusal, an older
+daemon's status, a name no session took and silence past its deadline, so that a wait on a name
+no session took looks for ever, where linger's answers that no session has it. The headline that
+what linger says of an ending is what happened rejects it. -/
+@[expose]
+def Client.looksOn {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    wait := fun deadline heldSince now heard =>
+      match heard with
+      | .ended _ | .recorded (some _) | .held => K.wait deadline heldSince now heard
+      | _ => .again none }
+
 /-- A wrong client: one whose `wait` counts a held name's time from its latest look, not from the
 first that found it held, so that a name held across looks closer together than `K.heldNameMs`
 never fails, and the wait goes on until its deadline, or for ever; it otherwise decides as `K`'s
@@ -229,6 +242,18 @@ def Client.missingEnded {V : Type} (K : Client.Policy V) : Client.Policy V :=
       match record with
       | none => [.show, .tell .unknown, .discard]
       | some bytes => K.visit readOnly (some bytes) }
+
+/-- A wrong client: one whose attach takes no step at a name whose end record holds bytes no
+record has, as a damaged record's or a newer linger's, or a dismissal's record, and otherwise does
+what `K`'s does, so that the attach returns at once, as if detached, where linger's resumes the
+session. The headline that what linger says of an ending is what happened rejects it. -/
+@[expose]
+def Client.visitsKnown {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    visit := fun readOnly record =>
+      match record.map Session.Record.decode with
+      | some none | some (some .dismissed) => []
+      | _ => K.visit readOnly record }
 
 /-- A wrong client: one that runs every step of a plan in one hold of the name's locks. -/
 @[expose]

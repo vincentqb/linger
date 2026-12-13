@@ -21,9 +21,9 @@ namespace Linger.App
 @[simp]
 theorem client_heldNameMs : client.heldNameMs = Wait.heldNameMs := rfl
 
-/-- linger's `wait` does after a look what `Wait.decide` does. -/
+/-- linger's `wait` does after a look what `Wait.decide` does with `Wait.heldNameMs`. -/
 @[simp]
-theorem client_wait : client.wait = Wait.decide := rfl
+theorem client_wait : client.wait = Wait.decide Wait.heldNameMs := rfl
 
 /-- linger's `kill` does after a look what `Kill.decide` does. -/
 @[simp]

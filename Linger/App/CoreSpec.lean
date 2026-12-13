@@ -3334,7 +3334,11 @@ nothing was sent; and that it could not find out when it wrote what its daemon d
 with no drop told; and what it says of each is `Send.says`; a visit shows, tells and discards an
 ended session's record, and resumes, or shows when read-only, a saved or running session, or a
 name with no record; and the fields of a program's ending are its outcome's, distinct endings
-showing distinct fields. -/
+showing distinct fields. A wait decides after each look as the spec's does (`Wait.decide`), giving
+up on a held name once the whole stop sequence could be over, `P`'s drain and its ending's waits,
+and a visit does with a record's bytes what the spec's does (`Recovery.visit`), reading them as
+the spec reads them (`Session.Record.decode`), bytes no record has among them, as a damaged
+record's or a newer linger's. -/
 @[expose, reducible]
 def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Importer W)
     (K : Client.Policy V) (P : Session.Process)
@@ -3392,7 +3396,12 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
         K.send (.unconfirmed dropped why) = if dropped = 0 then .unknown else .refused) ∧
       ∀ name total heard, K.sendSays name total heard = Send.says name total heard) ∧
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
-    ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂
+    (∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂) ∧
+    (∀ (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard),
+      K.wait deadline heldSince now heard =
+        Wait.decide (P.drainTimeoutMs + (P.ending.map (·.wait)).sum) deadline heldSince now heard) ∧
+    ∀ (readOnly : Bool) (record : Option (List UInt8)),
+      K.visit readOnly record = Recovery.visit readOnly record
 
 /-! ## An attach begins one daemon at most -/
 

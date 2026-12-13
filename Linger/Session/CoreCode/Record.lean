@@ -45,14 +45,6 @@ def progressCode : Option Terminal.Mediation.Progress → UInt8
   | some .indeterminate => 3
   | some .paused => 4
 
-/-- Back from `progressCode`; any other number is no progress. -/
-def progressOfCode : UInt8 → Option Terminal.Mediation.Progress
-  | 1 => some .normal
-  | 2 => some .error
-  | 3 => some .indeterminate
-  | 4 => some .paused
-  | _ => none
-
 /-- The byte of what a daemon saw: 1 for a command running, plus 2 for new lines in the history,
 plus 4 for an ask, plus 8 times the declared progress's number. -/
 def seenByte (seen : Seen) : UInt8 :=
@@ -60,23 +52,12 @@ def seenByte (seen : Seen) : UInt8 :=
     (if seen.unseen then 2 else 0) +
     (if seen.asks then 4 else 0)
 
-/-- What a daemon saw, back from `seenByte`, with no start; `none` for a byte no answer has. -/
-def seenOfByte (flags : UInt8) : Option Seen :=
-  if flags < 40 then
-    some
-      { progress := progressOfCode (flags / 8), running := flags &&& 1 != 0,
-        unseen := flags &&& 2 != 0, asks := flags &&& 4 != 0 }
-  else none
-
 /-- A number's bytes, base 256, the most significant first, as few as hold it: one for a number
 below 256. `bytesNat` reads them back (`bytesNat_natBytes`). -/
 def natBytes (n : Nat) : List UInt8 :=
   if n < 256 then [n.toUInt8] else natBytes (n / 256) ++ [(n % 256).toUInt8]
 termination_by n
 decreasing_by omega
-
-/-- The number these bytes hold, base 256, the most significant first. -/
-def bytesNat (bytes : List UInt8) : Nat := bytes.foldl (fun n b => 256 * n + b.toNat) 0
 
 /-- The start a daemon publishes of the ask it sees at `now`, from what it last published of its
 ask, `before`: `none` for no ask, else `some` the start it gave it, itself `none` for an ask with
@@ -96,18 +77,6 @@ def encode : Record → List UInt8
   | .ended outcome => [0x4C, 0x4E, 0x47, 0x45, 1, 1] ++ Wire.outcomeBytes outcome
   | .saved signal => [0x4C, 0x4E, 0x47, 0x45, 1, 2, signal]
   | .dismissed => [0x4C, 0x4E, 0x47, 0x45, 1, 3]
-
-/-- The record these bytes hold, or `none` for bytes no version 1, 3 or 4 record has. -/
-def decode : List UInt8 → Option Record
-  | [0x4C, 0x4E, 0x47, 0x45, 1, 0] => some (.running none)
-  | [0x4C, 0x4E, 0x47, 0x45, 3, 0, flags] => (seenOfByte flags).map fun seen => .running (some seen)
-  | 0x4C :: 0x4E :: 0x47 :: 0x45 :: 4 :: 0 :: flags :: start =>
-    (seenOfByte flags).map fun seen =>
-      .running (some { seen with askedAt := some (bytesNat start) })
-  | [0x4C, 0x4E, 0x47, 0x45, 1, 1, kind, code] => some (.ended (Wire.readOutcome [kind, code]))
-  | [0x4C, 0x4E, 0x47, 0x45, 1, 2, signal] => some (.saved signal)
-  | [0x4C, 0x4E, 0x47, 0x45, 1, 3] => some .dismissed
-  | _ => none
 
 /-- What a running record says its daemon saw, for a reader that would otherwise ask the daemon:
 `none` for any other record, or for bytes that are no record, which leaves the reader to ask. -/

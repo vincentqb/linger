@@ -117,7 +117,7 @@ fields. -/
 theorem AnswersTrue.endingFields_injective
     (h : AnswersTrue store I K P outcomeFields endingFields afterSave) :
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
-      ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂ := ⟨h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2⟩
+      ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂ := ⟨h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.1⟩
 
 end Linger.App
 
@@ -134,7 +134,7 @@ theorem dismissal_answer (afterSave : List UInt8 → Option (List UInt8))
     Session.Record.answer (afterSave (Session.Record.encode Import.Resurrect.dismissal)) =
         some .dismissed ∧
       Wait.Next.told
-          (Wait.decide deadline heldSince now
+          (Wait.decide Wait.heldNameMs deadline heldSince now
             (.recorded
               (Session.Record.answer
                 (afterSave (Session.Record.encode Import.Resurrect.dismissal))))) =
@@ -152,22 +152,24 @@ exactly on an ending linger did not see or on a name held with no daemon answeri
 `heldNameMs`, looking again on a held name while it may and, until its deadline, on a name a
 daemon of another runtime directory holds. -/
 theorem wait_patient (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard) :
-    (Wait.Next.told (Wait.decide deadline heldSince now heard) = some .failed ↔
+    (Wait.Next.told (Wait.decide Wait.heldNameMs deadline heldSince now heard) = some .failed ↔
         heard = .ended (.program .unknown) ∨
           heard = .recorded (some (.program .unknown)) ∨
           heard = .held ∧ ∃ since, heldSince = some since ∧ since + Wait.heldNameMs ≤ now) ∧
       (heard = .held →
         (∀ due, deadline = some due → now < due) →
         (∀ since, heldSince = some since → now < since + Wait.heldNameMs) →
-        Wait.decide deadline heldSince now heard = .again (some (heldSince.getD now))) ∧
+        Wait.decide Wait.heldNameMs deadline heldSince now heard =
+          .again (some (heldSince.getD now))) ∧
       (heard = .held →
         ∀ since,
           heldSince = some since →
             now < since + (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) →
-            Wait.Next.told (Wait.decide deadline heldSince now heard) ≠ some .failed) ∧
+            Wait.Next.told (Wait.decide Wait.heldNameMs deadline heldSince now heard) ≠
+              some .failed) ∧
       (heard = .elsewhere →
         (∀ due, deadline = some due → now < due) →
-        Wait.decide deadline heldSince now heard = .again none) := by
+        Wait.decide Wait.heldNameMs deadline heldSince now heard = .again none) := by
   refine
     ⟨(Wait.wait_held deadline heldSince now heard).1,
       (Wait.wait_held deadline heldSince now heard).2, ?_, fun elsewhere early => by
@@ -183,6 +185,15 @@ theorem wait_patient (deadline heldSince : Option Nat) (now : Nat) (heard : Wait
     cases named'
     have := Wait.held_covers_ending
     omega
+
+/-- **A wait decides after each look as the spec's does**, giving up on a held name once the whole
+stop sequence could be over: an ending daemon's drain and the wait after each signal of its
+ending. -/
+theorem wait_decides (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard) :
+    Wait.decide Wait.heldNameMs deadline heldSince now heard =
+      Wait.decide (Session.drainTimeoutMs + (Session.ending.map (·.wait)).sum) deadline heldSince
+        now heard := by
+  rw [Wait.heldNameMs_whole_ending]
 
 /-- linger's answers are true, on a file system that keeps every record whole. -/
 theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
@@ -205,6 +216,7 @@ theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
         Kill.kill_patient taken now heard⟩,
       ⟨Send.decide_answers.1, Send.decide_answers.2.1, Send.decide_answers.2.2.1,
         Send.decide_answers.2.2.2, fun _ _ _ => rfl⟩,
-      Session.endingFields_program, fun _ _ h => Session.endingFields_injective h⟩
+      Session.endingFields_program, fun _ _ h => Session.endingFields_injective h, wait_decides,
+      fun _ _ => rfl⟩
 
 end Linger.App

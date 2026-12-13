@@ -3,7 +3,6 @@ module
 public import Linger.App.CoreSpec.Commands
 public import Terminal.CoreCode.Vt
 import Linger.Session.CoreCode.Checkpoint
-import Linger.Session.CoreCode.Record
 
 public section
 
@@ -38,14 +37,6 @@ def decide (create : Bool) :
     Option ByteArray → Recovery (Linger.Session.Checkpoint.Ckpt Terminal.Vt.Vt)
   | none => if create then .fresh else .refuse .notFound
   | some bytes => ((Linger.Session.Checkpoint.loadBytes bytes).map .resume).getD (.refuse .notDone)
-
-/-- What an attach does with a saved session, from the bytes of the name's end record, `none`
-when there is none: show the result of a program that ended, tell how it ended and discard it,
-in either mode; otherwise view the saved screen when `readOnly`, or resume the session. -/
-def visit (readOnly : Bool) (record : Option (List UInt8)) : List Visit.Step :=
-  match record.bind Linger.Session.Record.decode with
-  | some (.ended outcome) => [.show, .tell outcome, .discard]
-  | _ => if readOnly then [.show] else [.resume]
 
 /-- Whether a writable attach whose look at a name found no session begins a daemon for it: when it
 began none at an earlier look, so that one command begins one daemon at most for its name. -/

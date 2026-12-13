@@ -535,7 +535,56 @@ structure Codec where
   /-- A daemon's `info` answer, its fields read under this version's names. -/
   named : List (String × String) → List (String × String)
 
+/-- Total: a payload that is no ending this version knows reads as `unknown`, so a newer
+daemon's ending is never misreported as an exit code or a signal. -/
+@[expose]
+def readOutcome : List UInt8 → Outcome
+  | 0 :: code :: _ => .exited code
+  | 1 :: signal :: _ => .signaled signal
+  | _ => .unknown
+
 end Linger.Session.Wire
+
+/-! ## What the bytes of a name's end record hold -/
+
+namespace Linger.Session.Record
+
+/-- Back from `progressCode`; any other number is no progress. -/
+@[expose]
+def progressOfCode : UInt8 → Option Terminal.Mediation.Progress
+  | 1 => some .normal
+  | 2 => some .error
+  | 3 => some .indeterminate
+  | 4 => some .paused
+  | _ => none
+
+/-- What a daemon saw, back from `seenByte`, with no start; `none` for a byte no answer has. -/
+@[expose]
+def seenOfByte (flags : UInt8) : Option Seen :=
+  if flags < 40 then
+    some
+      { progress := progressOfCode (flags / 8), running := flags &&& 1 != 0,
+        unseen := flags &&& 2 != 0, asks := flags &&& 4 != 0 }
+  else none
+
+/-- The number these bytes hold, base 256, the most significant first. -/
+@[expose]
+def bytesNat (bytes : List UInt8) : Nat := bytes.foldl (fun n b => 256 * n + b.toNat) 0
+
+/-- The record these bytes hold, or `none` for bytes no version 1, 3 or 4 record has. -/
+@[expose]
+def decode : List UInt8 → Option Record
+  | [0x4C, 0x4E, 0x47, 0x45, 1, 0] => some (.running none)
+  | [0x4C, 0x4E, 0x47, 0x45, 3, 0, flags] => (seenOfByte flags).map fun seen => .running (some seen)
+  | 0x4C :: 0x4E :: 0x47 :: 0x45 :: 4 :: 0 :: flags :: start =>
+    (seenOfByte flags).map fun seen =>
+      .running (some { seen with askedAt := some (bytesNat start) })
+  | [0x4C, 0x4E, 0x47, 0x45, 1, 1, kind, code] => some (.ended (Wire.readOutcome [kind, code]))
+  | [0x4C, 0x4E, 0x47, 0x45, 1, 2, signal] => some (.saved signal)
+  | [0x4C, 0x4E, 0x47, 0x45, 1, 3] => some .dismissed
+  | _ => none
+
+end Linger.Session.Record
 
 namespace Linger.Session
 

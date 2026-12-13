@@ -26,11 +26,12 @@ namespace Linger.App
 
 /-- What linger's commands decide as a daemon answers them, the bundle `answers_true`,
 `starts_once`, `bounded`, `patient`, `upgrade_continues`, `resume_restores` and
-`crash_costs_last_save` state: each field is the function of its name, which the pure code calls by
-that name and the `WorldCode` modules through the bundle. -/
+`crash_costs_last_save` state: each field is the function of its name, `wait`'s given
+`heldNameMs`, which the pure code calls by that name and the `WorldCode` modules through the
+bundle. -/
 def client : Client.Policy Terminal.Vt.Vt where
   heldNameMs := Wait.heldNameMs
-  wait := Wait.decide
+  wait := Wait.decide Wait.heldNameMs
   kill := Kill.decide
   recover := Recovery.decide
   visit := Recovery.visit

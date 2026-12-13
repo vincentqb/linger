@@ -18,8 +18,9 @@ namespace Linger.App.Wait
 /-- **An ending is what `wait` finds**: how the session ended, from its daemon or the end
 record. -/
 theorem wait_ending (deadline heldSince : Option Nat) (now : Nat) (e : Linger.Session.Ending) :
-    decide deadline heldSince now (.ended e) = .answer (.ended e) ∧
-      decide deadline heldSince now (.recorded (some e)) = .answer (.ended e) := ⟨rfl, rfl⟩
+    decide heldNameMs deadline heldSince now (.ended e) = .answer (.ended e) ∧
+      decide heldNameMs deadline heldSince now (.recorded (some e)) = .answer (.ended e) :=
+  ⟨rfl, rfl⟩
 
 /-- A session a signal to its daemon saved answers `saved` with that signal, never a status of its
 program. -/
@@ -44,14 +45,14 @@ theorem ending_failed (e : Linger.Session.Ending) : e.answer = .failed ↔ e = .
 stayed held, with no daemon answering, for `heldNameMs` since the look that first found it so.
 Within that window and before the deadline it looks again, keeping when the window began. -/
 theorem wait_held (deadline heldSince : Option Nat) (now : Nat) (heard : Heard) :
-    ((decide deadline heldSince now heard).told = some .failed ↔
+    ((decide heldNameMs deadline heldSince now heard).told = some .failed ↔
         heard = .ended (.program .unknown) ∨
           heard = .recorded (some (.program .unknown)) ∨
           heard = .held ∧ ∃ since, heldSince = some since ∧ since + heldNameMs ≤ now) ∧
       (heard = .held →
         (∀ due, deadline = some due → now < due) →
         (∀ since, heldSince = some since → now < since + heldNameMs) →
-        decide deadline heldSince now heard = .again (some (heldSince.getD now))) := by
+        decide heldNameMs deadline heldSince now heard = .again (some (heldSince.getD now))) := by
   refine ⟨?_, ?_⟩
   · cases heard with
     | ended e => simp [decide, Next.told, Api.Found.answer, ending_failed]
@@ -94,7 +95,7 @@ deadline, keeping no time the name was held: that daemon holds the name for as l
 runs there, so the wait ends only when that session does, or at the deadline. -/
 theorem wait_elsewhere (deadline heldSince : Option Nat) (now : Nat)
     (early : ∀ due, deadline = some due → now < due) :
-    decide deadline heldSince now .elsewhere = .again none := by
+    decide heldNameMs deadline heldSince now .elsewhere = .again none := by
   have notDue : ¬deadline.any (· ≤ now) = true := by
     cases deadline with
     | none => simp
@@ -106,5 +107,10 @@ stops its program. -/
 theorem held_covers_ending :
     Linger.Session.drainTimeoutMs + (Linger.Session.ending.map (·.wait)).sum ≤ heldNameMs := by
   decide
+
+/-- **`wait`'s patience is a daemon's whole ending**: its drain and the wait after each signal of
+its ending, no more. -/
+theorem heldNameMs_whole_ending :
+    heldNameMs = Linger.Session.drainTimeoutMs + (Linger.Session.ending.map (·.wait)).sum := rfl
 
 end Linger.App.Wait

@@ -2951,6 +2951,22 @@ theorem answers_true_rejects_daemon_as_held :
             Session.process Session.impl afterSave := by
   sorry
 
+@[kills answers_true]
+theorem answers_true_rejects_looks_on :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.looksOn App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_visits_known :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.visitsKnown App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
 theorem starts_once : App.StartsOnce App.client := by sorry
 
 @[kills starts_once]
