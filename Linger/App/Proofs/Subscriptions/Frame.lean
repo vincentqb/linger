@@ -244,7 +244,7 @@ theorem SubscriptionsExact.untold_owns {extra : State → Event → List Effect}
     EffectsNamed json.reader State.told State.latest State.watching
       (addsUntold State.phase State.told extra step)
       (reach State.init (addsUntold State.phase State.told extra step) evs) ev :=
-    (h.2.2.2.2.1.2.2.2.2 evs ev).2
+    (h.2.2.2.2.1.2.2.2.2 evs ev).2.1
   rw [reach_states State.init (addsUntold_fst State.phase State.told extra step)] at held
   exact held
 

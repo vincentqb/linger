@@ -3202,6 +3202,78 @@ def EffectsNamed {σ D : Type} (reader : FromValue Method) (told latest : σ →
     (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ)
     (ev : Event) : Prop := ∀ e ∈ (step s ev).2, ev.Owns reader (told s) (latest s) (watching s) e
 
+/-- **What an effect is of**, which an event writes at most once (`EffectsCounted`): the line's
+response, the answer of a subscription's request, a notification of a subscription, or messages
+written on an attach's or a table's connection. -/
+inductive Effect.Subject where
+  /-- The line's response. -/
+  | response
+  /-- The answer of the request with this id that opened a subscription. -/
+  | answer (id : Id)
+  /-- A notification of the subscription its params name, or of none. -/
+  | notification (subscription : Option Value)
+  /-- Messages written on the connection of the attach or the table with this id. -/
+  | write (id : Id)
+  deriving DecidableEq, Repr
+
+/-- **The subject of an effect** (`Effect.Subject`): a response's is the line's response, an
+answer's the request it answers, a notification's the subscription its params name, and a relay's
+and a forward's the attach or the table it writes to; a performance and a control's answer have
+none, `performed` and `replies` counting them. -/
+@[expose]
+def Effect.subject? : Effect → Option Effect.Subject
+  | .respond _ => some .response
+  | .answer id _ => some (.answer id)
+  | .notify _ params => some (.notification (member? "subscription" params))
+  | .relay id .. | .forward id .. => some (.write id)
+  | .perform .. | .reply .. => none
+
+/-- **The requests effects perform**, in order: each performance's method, command line's request
+and standard input. -/
+@[expose]
+def performed (effects : List Effect) : List (String × Api.Request × List UInt8) :=
+  effects.filterMap fun
+    | .perform _ method request input _ => some (method, request, input)
+    | _ => none
+
+/-- **The controls effects answer**, in order: the id of each control's answer. -/
+@[expose]
+def replies (effects : List Effect) : List Id :=
+  effects.filterMap fun
+    | .reply id _ => some id
+    | _ => none
+
+/-- **The requests an event asks to perform**, of a connection whose calls `reader` reads and
+whose calls' requests `request?` gives: a line's, the method, the command line's request and the
+standard input of each of its calls whose request `request?` reads, in its calls' order; any
+other event's none. -/
+@[expose]
+def Event.requests (reader : FromValue Method)
+    (request? : Call → Except String (Api.Request × List UInt8)) :
+    Event → List (String × Api.Request × List UInt8)
+  | .received heard =>
+    (Calls reader heard).filterMap fun m =>
+      m.call?.bind fun call => (request? call).toOption.map fun r => (call.method, r.1, r.2)
+  | _ => []
+
+/-- **The effects' counts**, of the connection whose calls `reader` reads, whose calls' requests
+`request?` gives, whose states read as `watching` and whose transition is `step`, at `s` hearing
+`ev`: it writes each subject at most once (`Effect.subject?`); it performs only requests its calls
+ask for (`Event.requests`), each at most once and in their order; and it answers only controls the
+links of distinct watches `ev` names await (`Link.awaits`), each at most once and oldest first. -/
+@[expose]
+def EffectsCounted {σ D : Type} (reader : FromValue Method)
+    (request? : Call → Except String (Api.Request × List UInt8))
+    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ)
+    (ev : Event) : Prop :=
+  ((step s ev).2.filterMap Effect.subject?).Nodup ∧
+    (performed (step s ev).2).Sublist (ev.requests reader request?) ∧
+    ∃ ids : List Id,
+      ids.Nodup ∧
+        (∀ id ∈ ids, ev.Names reader id) ∧
+        (replies (step s ev).2).Sublist
+          (ids.flatMap fun id => (((watching s id).bind Watch.link?).map Link.awaits).getD [])
+
 /-- **Subscriptions are exact**, of what `serve` shows of a terminal, `Sc` (`Screener`), whose
 `render` gives the screens of the terminals `live` admits, as `capture` prints them
 (`screenText`), whose rows `rowCount` counts and `getRow` gives, whose cursor `cursorPos` places
@@ -3245,7 +3317,10 @@ the writer is free once it told records and holds the latest, and any other noti
 watch it names, at the watch's flush, end or read; a performance only at a line, and a
 subscription's only at its own request; a relay or a forward only at a line that is a control of
 the attach or the table, or at a read of its connection; and a control's answer only of one a
-watch's link awaits. A remote attach is relayed exactly (`Remote.Relays`); a table's projection is
+watch's link awaits. At every state it holds, an event also writes each subject at most once,
+performs only requests its calls ask for, each at most once and in their order, and answers only
+controls the links of distinct watches it names await, each at most once and oldest first
+(`EffectsCounted`). A remote attach is relayed exactly (`Remote.Relays`); a table's projection is
 serve-table 1's peer
 (`Table.Peer.Projects`); a log keeps its last entries, at most its cap, and counts the ones
 before them that it dropped; and the params of the `session/input` linger writes of keys typed
@@ -3329,7 +3404,8 @@ def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
         (fun s =>
           ∀ ev,
             WatchesKept J.reader M.watching M.step s ev ∧
-              EffectsNamed J.reader M.told M.latest M.watching M.step s ev)) ∧
+              EffectsNamed J.reader M.told M.latest M.watching M.step s ev ∧
+              EffectsCounted J.reader J.request? M.watching M.step s ev)) ∧
     (∀ id stream typed, Remote.Relays R.relay R.keys id stream typed) ∧
     Table.Peer.Projects P.start P.readOnly P.version P.ended P.reader P.step ∧
     (∀ {α : Type} (cap : Nat) (entries : List α),

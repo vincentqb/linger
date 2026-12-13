@@ -1872,6 +1872,57 @@ theorem subscriptions_exact_rejects_relays_free :
   sorry
 
 @[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_relays_twice :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.relaysTwice App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_answers_unsubscribe_twice :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.answersUnsubscribeTwice App.Serve.impl) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_settles_twice :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.settlesTwice App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_ends_asked_twice :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.endsAskedTwice App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_closes_twice :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.closesTwice App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_subscribes_twice :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.subscribesTwice App.Serve.impl)
+        App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_sends_twice :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.sendsTwice App.Serve.impl App.Serve.json.reader) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_performs_as :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops
+        (App.Serve.Machine.performsAs App.Serve.impl (.kill "b")) App.Serve.json App.cli
+        App.Serve.screen App.Serve.remote App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
 theorem subscriptions_exact_rejects_sampled_told :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.sampledTold App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by

@@ -6,6 +6,7 @@ import Linger.App.CoreCode.Peer
 import Linger.App.CoreCode.Serve
 import Linger.Os.CoreCode.Answer
 import all Linger.App.Proofs.Cli
+import all Linger.App.Proofs.Count
 import all Linger.App.Proofs.Frame
 import all Linger.App.Proofs.Hosts
 import all Linger.App.Proofs.Request
@@ -28,9 +29,10 @@ import all Init.Data.String.Legacy
 its table's grids, and, at every state a connection holds (`Serve.Reached`) once its handshake made
 it ready, how a history's log, an attach's stream, a screen's table, a table's frames and the
 sessions table follow what they watch, and what a control's answer means; what every event keeps of
-the sessions table (`TableKept`); the connection's first state, and the watches every event keeps
-and the effects it owns (`WatchesKept`, `EffectsNamed`, proved in Linger/App/Proofs/Frame.lean);
-how a remote attach is relayed, how a table's projection is serve-table 1's peer and how a log keeps
+the sessions table (`TableKept`); the connection's first state, and the watches every event keeps,
+the effects it owns and their counts (`WatchesKept`, `EffectsNamed`, proved in
+Linger/App/Proofs/Frame.lean, and `EffectsCounted`, in Linger/App/Proofs/Count.lean); how a remote
+attach is relayed, how a table's projection is serve-table 1's peer and how a log keeps
 its last entries, as `Linger.App.Serve.SubscriptionsExact`. The headlines it took the place of are
 derived here of any parts that meet it, at every state a connection holds where they were stated of
 every ready state, and it is proved of linger's own. -/
@@ -292,8 +294,10 @@ theorem subscriptions_exact_holds :
         let written := step_writable _ version id was now ready subscribed toldWas latestNow
         let quiet := table_converges _ version id was now ready subscribed toldWas latestNow
         ⟨written.1, written.2.1, written.2.2.1, written.2.2.2, quiet.1, quiet.2⟩⟩,
-      table_kept, ⟨rfl, rfl, rfl, fun _ => rfl, frame_reached⟩, Remote.relays, Table.Peer.projects,
-      log_bounded, rfl⟩
+      table_kept,
+      ⟨rfl, rfl, rfl, fun _ => rfl, fun evs ev =>
+        ⟨(frame_reached evs ev).1, (frame_reached evs ev).2, count_reached evs ev⟩⟩,
+      Remote.relays, Table.Peer.projects, log_bounded, rfl⟩
 
 /-! ## States a connection reaches, for the kills -/
 

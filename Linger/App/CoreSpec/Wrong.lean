@@ -1825,6 +1825,101 @@ def relaysFree {σ D : Type} (watching : σ → Id → Option (Watch D)) (s : σ
     else []
   | _ => []
 
+/-- A part of wrong parts: what `step` does at `s` hearing `ev`, and again the first of its
+effects `pick` picks. -/
+@[expose]
+def twice {σ : Type} (pick : σ → Event → Effect → Bool) (step : σ → Event → σ × List Effect) (s : σ)
+    (ev : Event) : σ × List Effect :=
+  ((step s ev).1, (step s ev).2 ++ ((step s ev).2.filter (pick s ev)).take 1)
+
+/-- Whether an event is a line that is `sessions/unsubscribe`, a message of its own. -/
+@[expose]
+def unsubscribing : Event → Bool
+  | .received (.ok v) => (ExactJSON.RPC.request? v).any fun r => r.2.1 == "sessions/unsubscribe"
+  | _ => false
+
+/-- A pick of `twice`: messages relayed for no control, at a line. -/
+@[expose]
+def relayedAlone {σ : Type} (_ : σ) : Event → Effect → Bool
+  | .received _, .relay _ none _ => true
+  | _, _ => false
+
+/-- A pick of `twice`: an answer to a subscription's request, at `sessions/unsubscribe`. -/
+@[expose]
+def answeredUnsubscribing {σ : Type} (_ : σ) (ev : Event) : Effect → Bool
+  | .answer .. => unsubscribing ev
+  | _ => false
+
+/-- A pick of `twice`: a control's answer, at `sessions/unsubscribe`. -/
+@[expose]
+def repliedUnsubscribing {σ : Type} (_ : σ) (ev : Event) : Effect → Bool
+  | .reply .. => unsubscribing ev
+  | _ => false
+
+/-- A pick of `twice`, of states read as `watching`: an answer to a subscription's request, at the
+end of a watch asked for. -/
+@[expose]
+def answeredAsked {σ D : Type} (watching : σ → Id → Option (Watch D)) (s : σ) :
+    Event → Effect → Bool
+  | .unwatched id .., .answer .. =>
+    match watching s id with
+    | some (.asked _) => true
+    | _ => false
+  | _, _ => false
+
+/-- A pick of `twice`, of states read as `watching`: a notification, at the end of a screen or a
+history open. -/
+@[expose]
+def closedOpen {σ D : Type} (watching : σ → Id → Option (Watch D)) (s : σ) : Event → Effect → Bool
+  | .unwatched id .., .notify .. =>
+    match watching s id with
+    | some (.screen ..) | some (.history _) => true
+    | _ => false
+  | _, _ => false
+
+/-- A pick of `twice`: `sessions/subscribe` performed, at a line. -/
+@[expose]
+def subscribedAgain {σ : Type} (_ : σ) : Event → Effect → Bool
+  | .received _, .perform (.stream _) method .. => method == "sessions/subscribe"
+  | _, _ => false
+
+/-- Whether every message of a batch is a notification: a request object without an id. -/
+@[expose]
+def notifies (items : List Value) : Bool :=
+  items.all fun item =>
+    match ExactJSON.RPC.request? item with
+    | some (none, _, _) => true
+    | _ => false
+
+/-- A pick of `twice`, of the transition `step` whose calls `reader` reads: `session/send`
+performed for a line's call, at a batch of notifications whose calls outnumber the requests the
+line performs. -/
+@[expose]
+def sentAgain {σ : Type} (reader : FromValue Method) (step : σ → Event → σ × List Effect) (s : σ) :
+    Event → Effect → Bool
+  | .received (.ok (.array items)), .perform (.call _) method .. =>
+    method == "session/send" && notifies items.toList &&
+      decide
+        ((tickets (step s (.received (.ok (.array items)))).2).length <
+          (Calls reader (.ok (.array items))).length)
+  | _, _ => false
+
+/-- An effect, with `request` as the request it performs, when it performs one. -/
+@[expose]
+def retarget (request : Api.Request) : Effect → Effect
+  | .perform asker method _ input client => .perform asker method request input client
+  | e => e
+
+/-- A wrong part: what `step` does, but at a batch each request it performs is `request`
+(`retarget`). -/
+@[expose]
+def performsAs {σ : Type} (request : Api.Request) (step : σ → Event → σ × List Effect) (s : σ) :
+    Event → σ × List Effect
+  | .received (.ok (.array items)) =>
+    ((step s (.received (.ok (.array items)))).1,
+      (step s (.received (.ok (.array items)))).2.map (retarget request))
+  | ev => step s ev
+
 /-! ## Wrong connections
 
 Each kill of a headline over `serve`'s connection changes its transition to a wrong part above. -/
@@ -2333,6 +2428,55 @@ def Machine.repliesFree (M : Machine W) : Machine W := M.withUntold (Serve.repli
 before it told its subscriber anything (`relaysFree`). -/
 @[expose]
 def Machine.relaysFree (M : Machine W) : Machine W := M.withUntold (Serve.relaysFree M.watching)
+
+/-- A wrong connection: one that relays again, at a line, the first messages it relays for no
+control (`relayedAlone`). -/
+@[expose]
+def Machine.relaysTwice (M : Machine W) : Machine W :=
+  { M with step := Serve.twice Serve.relayedAlone M.step }
+
+/-- A wrong connection: one that writes again, at `sessions/unsubscribe`, the first answer to a
+subscription's request it writes (`answeredUnsubscribing`). -/
+@[expose]
+def Machine.answersUnsubscribeTwice (M : Machine W) : Machine W :=
+  { M with step := Serve.twice Serve.answeredUnsubscribing M.step }
+
+/-- A wrong connection: one that answers again, at `sessions/unsubscribe`, the first control it
+answers (`repliedUnsubscribing`). -/
+@[expose]
+def Machine.settlesTwice (M : Machine W) : Machine W :=
+  { M with step := Serve.twice Serve.repliedUnsubscribing M.step }
+
+/-- A wrong connection: one that writes again, at the end of a watch asked for, the first answer
+it writes (`answeredAsked`). -/
+@[expose]
+def Machine.endsAskedTwice (M : Machine W) : Machine W :=
+  { M with step := Serve.twice (Serve.answeredAsked M.watching) M.step }
+
+/-- A wrong connection: one that sends again, at the end of a screen or a history open, the first
+notification it sends (`closedOpen`). -/
+@[expose]
+def Machine.closesTwice (M : Machine W) : Machine W :=
+  { M with step := Serve.twice (Serve.closedOpen M.watching) M.step }
+
+/-- A wrong connection: one that performs again, at a line, the first `sessions/subscribe` it
+performs (`subscribedAgain`). -/
+@[expose]
+def Machine.subscribesTwice (M : Machine W) : Machine W :=
+  { M with step := Serve.twice Serve.subscribedAgain M.step }
+
+/-- A wrong connection, whose calls `reader` reads: one that performs again the first
+`session/send` it performs for a batch of notifications whose calls outnumber the requests it
+performs (`sentAgain`). -/
+@[expose]
+def Machine.sendsTwice (M : Machine W) (reader : FromValue Method) : Machine W :=
+  { M with step := Serve.twice (Serve.sentAgain reader M.step) M.step }
+
+/-- A wrong connection: one that performs at a batch each request it performs as `request`
+(`performsAs`). -/
+@[expose]
+def Machine.performsAs (M : Machine W) (request : Api.Request) : Machine W :=
+  { M with step := Serve.performsAs request M.step }
 
 end
 
