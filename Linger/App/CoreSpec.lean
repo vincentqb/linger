@@ -3703,21 +3703,21 @@ def NamesOneToOne
 /-- **A session has at most one owner** (`one_owner`), given which lock attempts the operating
 system grants, a names directory (`Session.Names.Directory`), which tells how a process decides to
 enter a session's lease from the locks it holds and what it leaves of the lock files as it lets a
-name's locks go, the session's process (`P`), which tells how `start` plans a name and what its
-start comes to, how a daemon decides to run a request's program and to begin it and what the
-command that asked answers, and linger's import (`I`), which tells which panes of a tmux-resurrect
-save it offers, what an attach or a resume of a saved pane writes and the checkpoint it gives a
-pane: at every state the leases reach no two processes have entered leases that share a resource;
-`start` plans as `Session.Start.planOf` says and comes to what `Session.Start.expected` says, so a
-program starts only under a name no session holds; a command says the program started exactly when
-it runs, and only once a save on disk holds its session, at every state a request reaches, and at
-every state where the daemon holds the request's ticket undecided, its decision with a save on disk
-and a program that could start runs the program, so that linger starts what it is asked for; an
-import offers exactly the panes no record holds, in their order, and writes a pane's checkpoint
-only when no record holds its name; a release keeps every other name's locks and each of the
-name's that a record still holds (`Session.Locks.releaseOf`); and a process acts as a session's
-owner exactly when it holds both its locks (`Session.Claim.entersOf`), so that a start and an
-offline read go on once they hold them. -/
+name's locks go, the session's process (`P`), which tells what a start of a name comes to, how a
+daemon decides to run a request's program and to begin it and what the command that asked answers,
+and linger's import (`I`), which tells which panes of a tmux-resurrect save it offers, what an
+attach or a resume of a saved pane writes and the checkpoint it gives a pane: at every state the
+leases reach no two processes have entered leases that share a resource; a start of a name comes to
+what `Session.Start.expected` says, a session that holds the name keeping it, a live one before a
+saved one (`Session.Start.planOf`), so a program starts only under a name no session holds; a
+command says the program started exactly when it runs, and only once a save on disk holds its
+session, at every state a request reaches, and at every state where the daemon holds the request's
+ticket undecided, its decision with a save on disk and a program that could start runs the program,
+so that linger starts what it is asked for; an import offers exactly the panes no record holds, in
+their order, and writes a pane's checkpoint only when no record holds its name; a release keeps
+every other name's locks and each of the name's that a record still holds
+(`Session.Locks.releaseOf`); and a process acts as a session's owner exactly when it holds both its
+locks (`Session.Claim.entersOf`), so that a start and an offline read go on once they hold them. -/
 @[expose, reducible]
 def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
     (N : Session.Names.Directory) (P : Session.Process) (I : Import.Importer V) : Prop :=
@@ -3726,7 +3726,6 @@ def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
         ∀ (a b resource : Nat) (left right : Session.Claim.Lease),
           s.active a = some left →
             s.active b = some right → left.Uses resource → right.Uses resource → a = b) ∧
-    (∀ live saved, P.plan live saved = Session.Start.planOf live saved) ∧
     (∀ live saved fails, P.result live saved fails = Session.Start.expected live saved fails) ∧
     (∀ r,
       Session.Start.Reachable P.runs P.begins P.answer r →

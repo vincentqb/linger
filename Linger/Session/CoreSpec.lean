@@ -3022,8 +3022,8 @@ def listensOf (dir id : String) : List Os.Listen.Endpoint :=
 
 /-- How a session's daemon runs its program and itself, apart from its state machine: the signals
 its ending sends and how long it drains its connections, how long its poll waits and how it
-decides its off-loop writes; how `start` plans a name and what a start comes to, how a request's
-ticket decides whether its program runs and what the command that asked answers; the program,
+decides its off-loop writes; what a start of a name comes to, how a request's ticket decides
+whether its program runs and what the command that asked answers; the program,
 variables, reset, metadata and record fields a start gives and the status of a program that could
 not start; the descriptors an upgrade's exec keeps, whether a binary takes a handoff and whether
 an upgrade proceeds; and what a session's daemon listens on. -/
@@ -3042,8 +3042,6 @@ structure Process where
   ask : {R W : Type} → Offloop R W → W → Offloop R W × Option W
   /-- What a daemon does once its running off-loop write ends: which write starts now, if any. -/
   done : {R W : Type} → Offloop R W → Offloop R W × Option W
-  /-- What `start` does with a name, from whether a live session and a saved one hold it. -/
-  plan : (live saved : Bool) → Start.Plan
   /-- What a start of a name comes to, from whether a live session and a saved one hold it and how
   its program's start went, `none` when it started. -/
   result : Bool → Bool → Option Spawn.Failure → Start.Result

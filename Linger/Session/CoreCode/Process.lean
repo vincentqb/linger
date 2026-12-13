@@ -10,9 +10,9 @@ public section
 
 What the headlines state of a session's daemon apart from its state machine
 (`Linger.Session.Process`): the signals its ending sends, how long it drains its connections, how
-long its poll waits and how it decides its off-loop writes (`Linger.Session`); how `start` plans a
-name and what a start comes to, how a request's ticket and a save of its session decide whether
-its program runs and what the command that asked answers, and the program, variables, reset,
+long its poll waits and how it decides its off-loop writes (`Linger.Session`); what a start of a
+name comes to, how a request's ticket and a save of its session decide whether its program runs
+and what the command that asked answers, and the program, variables, reset,
 metadata, record fields and failure status a start gives (`Start`); the descriptors an upgrade's
 exec keeps, whether a binary takes a handoff and whether an upgrade proceeds (`Handoff.kept`,
 `Upgrade`); what a session's daemon listens on (`listens`); and how long a daemon waits for its
@@ -33,7 +33,6 @@ def process : Process where
   pollTimeout := pollTimeout
   ask := Offloop.ask
   done := Offloop.done
-  plan := Start.plan
   result := Start.result
   programOf := Start.programOf
   runs := Start.proceeds

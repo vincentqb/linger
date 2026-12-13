@@ -34,10 +34,6 @@ does. -/
 @[simp]
 theorem process_done {R W : Type} (o : Offloop R W) : process.done o = Offloop.done o := rfl
 
-/-- linger's session process plans a start as `Start.plan` does. -/
-@[simp]
-theorem process_plan : process.plan = Start.plan := rfl
-
 /-- linger's session process comes to what `Start.result` says of a start. -/
 @[simp]
 theorem process_result : process.result = Start.result := rfl

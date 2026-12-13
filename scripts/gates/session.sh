@@ -151,8 +151,9 @@ flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld 
 # `patient` holds to the hang bound, and then refuses.
 flat_has "$names_code" 'let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] Linger[.]Session[.]names[.]lockWaitMs let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode path while fd < 0 do unless ← Os[.]Shell[.]nap deadline 10 do break' \
   || fail "a rename waits for the names lock other than for Linger.Session.names.lockWaitMs"
-# A start takes a name only by the process's `result` (`start_one_owner`), as its `plan` says,
-# decided before the program's start, by the command and again by the daemon holding the name, and
+# A start takes a name only by the process's `result` (`start_one_owner`), a held name kept by
+# the session `Start.planOf` names, decided before the program's start, by the command and again
+# by the daemon holding the name, and
 # never loads a checkpoint; a resume runs only a saved session's program, by Start.resumePlan, or
 # nothing. Every other daemon starts from what the name's checkpoint holds as `Recovery.decide`
 # says (`resume_restores`), holding the name: a refusal starts nothing over a checkpoint that does

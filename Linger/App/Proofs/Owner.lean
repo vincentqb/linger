@@ -34,27 +34,29 @@ theorem OneOwner.one_owner (h : OneOwner grant N P I) {s : Session.Claim.State}
     (leftUses : left.Uses resource) (rightUses : right.Uses resource) : a = b :=
   h.1 s reached a b resource left right ha hb leftUses rightUses
 
-/-- **`start_plan`, which `one_owner` replaced**: of any parts that meet it, `start` takes a name
-exactly when no session holds it, and otherwise says which holds it, a live one first. -/
-theorem OneOwner.start_plan (h : OneOwner grant N P I) (live saved : Bool) :
-    (P.plan live saved = .take ↔ live = false ∧ saved = false) ∧
-      (P.plan live saved = .running ↔ live = true) ∧
-      (P.plan live saved = .saved ↔ live = false ∧ saved = true) := by
+/-- **`start_plan`, which `one_owner` replaced**: of any parts that meet it, a start takes a name
+exactly when no session holds it, and otherwise the session that holds it keeps it, a live one
+first. -/
+theorem OneOwner.start_plan (h : OneOwner grant N P I) (live saved : Bool)
+    (fails : Option Session.Spawn.Failure) :
+    ((∀ p, P.result live saved fails ≠ .held p) ↔ live = false ∧ saved = false) ∧
+      (P.result live saved fails = .held .running ↔ live = true) ∧
+      (P.result live saved fails = .held .saved ↔ live = false ∧ saved = true) := by
   rw [h.2.1]
-  cases live <;> cases saved <;> simp [Session.Start.planOf]
+  cases live <;> cases saved <;> cases fails <;> simp [Session.Start.expected, Session.Start.planOf]
 
 /-- **`start_one_owner`, which `one_owner` replaced**: of any parts that meet it, a start runs its
 program exactly when no session holds the name and the program starts, a session that holds the
-name keeps it, as the plan says which, and a program that cannot start fails for its own
-reason. -/
+name keeps it, as `Session.Start.planOf` says which, and a program that cannot start fails for
+its own reason. -/
 theorem OneOwner.start_one_owner (h : OneOwner grant N P I) (live saved : Bool)
     (fails : Option Session.Spawn.Failure) :
     (P.result live saved fails = .started ↔ live = false ∧ saved = false ∧ fails = none) ∧
-      (∀ p, P.result live saved fails = .held p ↔ P.plan live saved = p ∧ p ≠ .take) ∧
+      (∀ p, P.result live saved fails = .held p ↔ Session.Start.planOf live saved = p ∧ p ≠ .take) ∧
       ∀ why,
         P.result live saved fails = .failed why ↔
           live = false ∧ saved = false ∧ fails = some why := by
-  rw [h.2.2.1, h.2.1]
+  rw [h.2.1]
   cases live <;> cases saved <;> cases fails <;>
     simp [Session.Start.expected, Session.Start.planOf, eq_comm]
 
@@ -64,13 +66,13 @@ only when it does not. -/
 theorem OneOwner.start_answer_true (h : OneOwner grant N P I) (r : Session.Start.Request)
     (reached : Session.Start.Reachable P.runs P.begins P.answer r) :
     (r.answer = some .started → r.runs = true) ∧ (r.answer = some .notStarted → r.runs = false) :=
-  ⟨(h.2.2.2.1 r reached).1, (h.2.2.2.1 r reached).2.2.1⟩
+  ⟨(h.2.2.1 r reached).1, (h.2.2.1 r reached).2.2.1⟩
 
 /-- Of any parts that meet `one_owner`, at every state a request reaches, a command says its
 program started only once a save on disk holds its session. -/
 theorem OneOwner.start_saved (h : OneOwner grant N P I) (r : Session.Start.Request)
     (reached : Session.Start.Reachable P.runs P.begins P.answer r) :
-    r.answer = some .started → r.saved = true := (h.2.2.2.1 r reached).2.1
+    r.answer = some .started → r.saved = true := (h.2.2.1 r reached).2.1
 
 /-- Of any parts that meet `one_owner`, at every state a request reaches where the daemon holds its
 ticket undecided, the daemon's decision with a save on disk and a program that could start runs
@@ -79,7 +81,7 @@ theorem OneOwner.start_runs (h : OneOwner grant N P I) (r : Session.Start.Reques
     (reached : Session.Start.Reachable P.runs P.begins P.answer r) (held : r.taker = some .daemon)
     (fresh : r.settled = false) :
     ∃ s, Session.Start.Step P.runs P.begins P.answer r s ∧ s.saved = true ∧ s.runs = true :=
-  (h.2.2.2.1 r reached).2.2.2 held fresh
+  (h.2.2.1 r reached).2.2.2 held fresh
 
 /-- Of any parts that meet `one_owner`, a daemon that took a request's ticket decides to run its
 program, and decides to begin it when a save on disk holds its session. -/
@@ -111,8 +113,8 @@ theorem OneOwner.runs_pinned (h : OneOwner grant N P I) (took : Bool) : P.runs t
     have taken : Session.Start.Reachable P.runs P.begins P.answer _ :=
       .step .init (.commandTakes {} rfl rfl)
     have decided := Session.Start.Reachable.step taken (.daemonDecides _ rfl rfl true true)
-    obtain ⟨started, -, -, -⟩ := h.2.2.2.1 _ taken
-    obtain ⟨-, -, idle, -⟩ := h.2.2.2.1 _ decided
+    obtain ⟨started, -, -, -⟩ := h.2.2.1 _ taken
+    obtain ⟨-, -, idle, -⟩ := h.2.2.1 _ decided
     cases answered : P.answer true false with
     | started =>
       have ran := started (by simp [answered])
@@ -137,7 +139,7 @@ theorem OneOwner.begins_pinned (h : OneOwner grant N P I) (saved : Bool) :
       .step .init (.daemonTakes {} rfl)
     have decided := Session.Start.Reachable.step taken (.daemonDecides _ rfl rfl false true)
     have told := Session.Start.Reachable.step decided (.commandAnswers _ rfl rfl rfl)
-    obtain ⟨-, unsaved, idle, -⟩ := h.2.2.2.1 _ told
+    obtain ⟨-, unsaved, idle, -⟩ := h.2.2.1 _ told
     cases begun : P.begins false with
     | false => rfl
     | true =>
@@ -154,7 +156,7 @@ offers exactly the panes no record holds. -/
 theorem OneOwner.listed_unrecorded (h : OneOwner grant N P I) (records : Session.Records)
     (panes : List Import.Resurrect.Pane) (pane : Import.Resurrect.Pane) :
     pane ∈ I.listed records panes ↔ pane ∈ panes ∧ records.holds pane.name = false := by
-  rw [h.2.2.2.2.1]
+  rw [h.2.2.2.1]
   simp
 
 /-- **`adopt_exclusive`, which `one_owner` replaced**: of any parts that meet it, an attach or a
@@ -163,7 +165,7 @@ theorem OneOwner.adopt_exclusive (h : OneOwner grant N P I) (records : Session.R
     (pane : Import.Resurrect.Pane) (contents : Option String) :
     I.adopt records pane contents =
       if records.holds pane.name then none else some (I.checkpoint pane contents) :=
-  h.2.2.2.2.2.1 records pane contents
+  h.2.2.2.2.1 records pane contents
 
 /-- **`locks_named`, which `one_owner` replaced**: of any parts that meet it, a release of a
 name's locks, where every lock is the name's or one a record holds, keeps the records, every lock
@@ -176,7 +178,7 @@ theorem OneOwner.locks_named (h : OneOwner grant N P I) (records : Session.Recor
       (N.release records name).endings = records.endings ∧
       (∀ held ∈ records.locks, records.holds held = true → held ∈ (N.release records name).locks) ∧
       ∀ held ∈ (N.release records name).locks, (N.release records name).holds held = true := by
-  rw [h.2.2.2.2.2.2.1]
+  rw [h.2.2.2.2.2.1]
   refine ⟨rfl, rfl, rfl, rfl, fun held member holds => ?_, fun held member => ?_⟩
   · simp [Session.Locks.releaseOf, member, holds]
   · simp only [Session.Locks.releaseOf, List.mem_filter, Bool.or_eq_true, bne_iff_ne,
@@ -209,8 +211,8 @@ theorem one_owner_holds (grant : Session.Claim.State → Nat → Nat → Bool)
     (exclusive : Session.Claim.Exclusive grant) :
     OneOwner grant Session.names Session.process Import.impl :=
   ⟨fun _ reached _ _ _ _ _ ha hb leftUses rightUses =>
-    Session.Claim.at_most_one_owner exclusive reached ha hb leftUses rightUses, fun _ _ => rfl,
-    result_expected, fun _ reached =>
+    Session.Claim.at_most_one_owner exclusive reached ha hb leftUses rightUses, result_expected,
+    fun _ reached =>
       have ⟨runs, saved, idle⟩ := Session.Start.answer_true reached
       ⟨runs, saved, idle, Session.Start.daemon_runs⟩,
     fun _ _ => rfl, fun _ _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩

@@ -1019,11 +1019,6 @@ session's daemon listens on its two sockets rejects it. -/
 @[expose]
 def listensNothing (P : Process) : Process := { P with listens := fun _ _ => [] }
 
-/-- A wrong process: `start` takes every name, one a live or a saved session holds included. The
-headline that a session has at most one owner rejects it. -/
-@[expose]
-def takesHeld (P : Process) : Process := { P with plan := fun _ _ => .take }
-
 /-- A wrong process: a start comes to what `P`'s comes to as though no saved session held the
 name, so that it takes a saved session's name. The headline that a session has at most one owner
 rejects it. -/

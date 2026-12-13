@@ -2644,13 +2644,6 @@ theorem one_owner_rejects_socket :
   sorry
 
 @[kills one_owner]
-theorem one_owner_rejects_take :
-    ¬∀ (grant : Claim.State → Nat → Nat → Bool),
-        Claim.Exclusive grant →
-          App.OneOwner grant Session.names (Process.takesHeld Session.process) Import.impl := by
-  sorry
-
-@[kills one_owner]
 theorem one_owner_rejects_saved :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
