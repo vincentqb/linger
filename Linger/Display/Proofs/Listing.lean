@@ -715,15 +715,6 @@ theorem terminalListing_plain_printable (width : Option Nat)
 
 /-! ## Each part as the specification states it -/
 
-/-- **A row's program is the one the specification states**: its foreground program
-(`foreground`), unless the caption holds that program's command. -/
-theorem program_eq (info : List (String × String)) :
-    program info =
-      if (command (foreground info)).toList <:+: (caption info).toList then ""
-      else foreground info := by
-  unfold program
-  by_cases holds : (command (foreground info)).toList <:+: (caption info).toList <;> simp [holds]
-
 /-- `takeCols` is the specification's `fit` over a terminal's widths. -/
 theorem takeCols_eq_fit (room : Nat) (cs : List Char) :
     takeCols room cs = fit Terminal.Vt.charWidth room cs := by

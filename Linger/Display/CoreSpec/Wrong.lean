@@ -478,6 +478,77 @@ def Listings.blankCells (charWidth : Char → Nat) (L : Listings) : Listings :=
       (L.cells info).map fun cell =>
         String.ofList (List.replicate ((cell.toList.map charWidth).sum) ' ') }
 
+/-- The fields of `info` but those `keys` names. -/
+@[expose]
+def Listing.dropKeys (keys : List String) (info : List (String × String)) :
+    List (String × String) := info.filter fun field => !keys.contains field.1
+
+/-- `L`, but each row read without the fields `keys` names, in its text, its columns, its cells and
+a terminal listing alike, while its caption and its program are `L`'s. -/
+@[expose]
+def Listings.without (keys : List String) (L : Listings) : Listings :=
+  { L with
+    terminalListing := fun withColor width rows =>
+      L.terminalListing withColor width (rows.map (Listing.dropKeys keys))
+    rowText := fun width layout info => L.rowText width layout (Listing.dropKeys keys info)
+    columns := fun layout info => L.columns layout (Listing.dropKeys keys info)
+    cells := fun info => L.cells (Listing.dropKeys keys info) }
+
+/-- Wrong listings: `L`, but a row never shows the text of its program's last notification while
+the session asks, as a view that reads no `notice` shows it. The headline that a row's cells are
+its caption cell, its program, its directory cell, its age cell and its watchers cell, each of its
+own fields, is shown to reject them. -/
+@[expose]
+def Listings.unnoticed (L : Listings) : Listings := L.without ["notice"]
+
+/-- Wrong listings: `L`, but a row never shows the program in its terminal's foreground that the
+operating system reports, only a peer's command, as a view that reads no `fg` shows it. The
+headline that a row's cells are its caption cell, its program, its directory cell, its age cell and
+its watchers cell, each of its own fields, is shown to reject them. -/
+@[expose]
+def Listings.foregroundless (L : Listings) : Listings := L.without ["fg"]
+
+/-- Wrong listings: `L`, but a row never shows its foreground program's directory, as a view that
+reads no `fgdir` shows it. The headline that a row's cells are its caption cell, its program, its
+directory cell, its age cell and its watchers cell, each of its own fields, is shown to reject
+them. -/
+@[expose]
+def Listings.dirless (L : Listings) : Listings := L.without ["fgdir"]
+
+/-- Wrong listings: `L`, but a row never shows how long ago its session last printed, as a view
+that reads no `idle` shows it. The headline that a row's cells are its caption cell, its program,
+its directory cell, its age cell and its watchers cell, each of its own fields, is shown to reject
+them. -/
+@[expose]
+def Listings.ageless (L : Listings) : Listings := L.without ["idle"]
+
+/-- Wrong listings: `L`, but a row never shows its watchers, as a view that reads no `clients` shows
+it. The headline that a row's cells are its caption cell, its program, its directory cell, its age
+cell and its watchers cell, each of its own fields, is shown to reject them. -/
+@[expose]
+def Listings.unwatched (L : Listings) : Listings := L.without ["clients"]
+
+/-- Wrong listings: `L`, but a row's cells end with a sixth, empty one, which no view shows. The
+headline that a row's cells are its caption cell, its program, its directory cell, its age cell and
+its watchers cell is shown to reject them. -/
+@[expose]
+def Listings.extraCell (L : Listings) : Listings :=
+  { L with cells := fun info => L.cells info ++ [""] }
+
+/-- Wrong listings: `L`, but in a layout with no column after the name, a row's name column holds a
+blank after a name wider than it, each character as wide as `charWidth` says, which no view shows.
+The headline that a row's name column is its name padded to the column's width is shown to reject
+them. -/
+@[expose]
+def Listings.blankAfter (charWidth : Char → Nat) (L : Listings) : Listings :=
+  { L with
+    columns := fun layout info =>
+      if
+          layout.widths = [] ∧
+            layout.nameCol < (((info.lookup "name").getD "").toList.map charWidth).sum then
+        (L.columns layout info).set 2 ((L.columns layout info).getD 2 [] ++ [' '])
+      else L.columns layout info }
+
 /-- Wrong listings: `L`, but porcelain as tab-separated values (`Listing.tsv`). The headline that
 porcelain is the records, one JSON line each, is shown to reject them. -/
 @[expose]

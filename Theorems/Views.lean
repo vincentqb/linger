@@ -79,6 +79,7 @@ import all Linger.App.Proofs.Listing
 import all Terminal.Proofs.Render.Ends
 import all Linger.Selector.CoreCode.Picker
 import all Input.CoreCode
+import Std.Data.String.ToNat
 
 /-! # Part 11 of `Challenge.lean`, views: the proofs of its headline theorems and their kills
 
@@ -1399,8 +1400,7 @@ theorem listing_exact_rejects_described :
         Selector.impl Target.impl
         Import.impl := by
   intro h
-  have := (h.2.2.1 [("description", "d"), ("title", "t")]).1 (by simp [List.lookup])
-  simp [Display.Listings.described, List.lookup] at this
+  exact absurd (h.2.2.1 [("description", "d"), ("title", "t")]).1 (by decide)
 
 theorem listing_exact_rejects_overflow :
     ¬App.ListingExact
@@ -1530,7 +1530,7 @@ theorem listing_exact_rejects_unstatused :
         Selector.impl Target.impl Import.impl := by
   -- a caption that skips the status text shows nothing of a program that gives only that
   intro h
-  exact absurd ((h.2.2.1 [("status_text", "s")]).2.1 (by decide) (by decide)) (by decide)
+  exact absurd (h.2.2.1 [("status_text", "s")]).1 (by decide)
 
 theorem listing_exact_rejects_undescribed :
     ¬App.ListingExact (Display.Listings.undescribed Display.listing) Display.status
@@ -1538,7 +1538,7 @@ theorem listing_exact_rejects_undescribed :
         Selector.impl Target.impl Import.impl := by
   -- a caption that skips the description shows nothing of a session an older linger described
   intro h
-  exact absurd ((h.2.2.1 [("description", "d")]).2.2.1 (by decide) (by decide)) (by decide)
+  exact absurd (h.2.2.1 [("description", "d")]).1 (by decide)
 
 private theorem command_vim : Listing.command "vim" = "vim" := by
   unfold Listing.command String.splitOn
@@ -1550,7 +1550,7 @@ theorem listing_exact_rejects_repeated_program :
         Selector.impl Target.impl Import.impl := by
   -- `vim` beside a caption that already names it
   intro h
-  have repeated := (h.2.2.1 [("title", "vim"), ("fg", "vim")]).2.2.2
+  have repeated := (h.2.2.1 [("title", "vim"), ("fg", "vim")]).2
   have fg : Listing.foreground [("fg", "vim")] = "vim" := by decide
   have bare : Listing.caption [("fg", "vim")] = "" := by decide
   have named : Display.listing.caption [("title", "vim"), ("fg", "vim")] = "vim" := by decide
@@ -1718,9 +1718,9 @@ theorem listing_exact_rejects_programless :
   intro h
   have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("fg", "vim")]
   have fg : Listing.foreground [("fg", "vim")] = "vim" := by decide
-  have bare : (Display.Listings.programless Display.listing).caption [("fg", "vim")] = "" := by
-    decide
-  change "" = _ at shown
+  have bare : Listing.caption [("fg", "vim")] = "" := by decide
+  change "" = Listing.program [("fg", "vim")] at shown
+  unfold Listing.program at shown
   rw [fg, bare, command_vim] at shown
   revert shown
   decide
@@ -1745,8 +1745,116 @@ theorem listing_exact_rejects_blank_cells :
   -- a row `a` whose foreground program runs in `d` would show `d` as a blank
   intro h
   have shown :=
-    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 { nameCol := 1, widths := [0, 0, 1] }
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 1, widths := [0, 0, 1] }
       [("name", "a"), ("fgdir", "d")]
+  revert shown
+  decide +kernel
+
+theorem listing_exact_rejects_unnoticed :
+    ¬App.ListingExact (Display.Listings.unnoticed Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- a live session that asks with the notice `n` would not show it
+  intro h
+  have shown :=
+    congrArg (fun cells => cells[0]?)
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("attention", "asked"), ("notice", "n"), ("pid", "1")])
+  simp [Display.Listings.unnoticed, Display.Listings.without, Listing.cells, Listing.captionCell,
+    Listing.stateText, Listing.caption, Listing.notice, Listing.lastText, Listing.look,
+    Listing.only, Listing.cellSources, Listing.dropKeys, List.lookup, Display.Status.ofName,
+    Display.Status.ofAttentionName] at shown
+
+private theorem program_vim : Listing.program [("fg", "vim"), ("pid", "1")] = "vim" := by
+  have fg : Listing.foreground [("fg", "vim"), ("pid", "1")] = "vim" := by decide
+  have bare : Listing.caption [("fg", "vim"), ("pid", "1")] = "" := by decide
+  unfold Listing.program
+  rw [fg, bare, command_vim]
+  decide
+
+private theorem program_bare : Listing.program [("pid", "1")] = "" := by
+  unfold Listing.program
+  split <;> decide
+
+theorem listing_exact_rejects_foregroundless :
+    ¬App.ListingExact (Display.Listings.foregroundless Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- `vim` in the foreground of a live session would not show
+  intro h
+  have shown :=
+    congrArg (fun cells => cells[1]?)
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("fg", "vim"), ("pid", "1")])
+  have kept :
+      Listing.only (Listing.cellSources.getD 1 []) [("fg", "vim"), ("pid", "1")] =
+        [("fg", "vim"), ("pid", "1")] := by
+    decide
+  have dropped :
+      Listing.only (Listing.cellSources.getD 1 [])
+          (Listing.dropKeys ["fg"] [("fg", "vim"), ("pid", "1")]) =
+        [("pid", "1")] := by
+    decide
+  simp only [Display.Listings.foregroundless, Display.Listings.without, Display.listing_cells,
+    Display.listing_program, Listing.cells, List.getElem?_cons_succ, List.getElem?_cons_zero,
+    Option.some.injEq, kept, dropped, program_vim, program_bare] at shown
+  exact absurd shown (by decide)
+
+theorem listing_exact_rejects_dirless :
+    ¬App.ListingExact (Display.Listings.dirless Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- a foreground program that runs in `d` would not show `d`
+  intro h
+  have shown :=
+    congrArg (fun cells => cells[2]?)
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("fgdir", "d")])
+  revert shown
+  decide +kernel
+
+private theorem toNat?_empty : "".toNat? = none :=
+  String.toNat?_eq_none (Bool.eq_false_iff.mpr fun h => (String.isNat_iff.mp h).1 rfl)
+
+theorem listing_exact_rejects_ageless :
+    ¬App.ListingExact (Display.Listings.ageless Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- a session that last printed five seconds ago would not show `5s`
+  intro h
+  have shown :=
+    congrArg (fun cells => cells[3]?)
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("idle", Nat.repr 5)])
+  simp [Display.Listings.ageless, Display.Listings.without, Listing.cells, Listing.ageCell,
+    Listing.look, Listing.only, Listing.cellSources, Listing.dropKeys, List.lookup,
+    Nat.toNat?_repr, toNat?_empty, Listing.ago, Display.Status.ofName] at shown
+
+theorem listing_exact_rejects_unwatched :
+    ¬App.ListingExact (Display.Listings.unwatched Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- a session one client watches would not show `+1`
+  intro h
+  have shown :=
+    congrArg (fun cells => cells[4]?)
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("clients", "1")])
+  revert shown
+  decide +kernel
+
+theorem listing_exact_rejects_extra_cell :
+    ¬App.ListingExact (Display.Listings.extraCell Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  -- a sixth, empty cell after a row's five
+  intro h
+  have shown := congrArg List.length (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [])
+  revert shown
+  decide +kernel
+
+theorem listing_exact_rejects_blank_after :
+    ¬App.ListingExact (Display.Listings.blankAfter Terminal.Vt.charWidth Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  -- a name `ab` wider than its column, with no column after it, would end in a blank
+  intro h
+  have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 { nameCol := 1 } [("name", "ab")]
   revert shown
   decide +kernel
 

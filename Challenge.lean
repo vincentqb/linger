@@ -4889,6 +4889,55 @@ theorem listing_exact_rejects_blank_cells :
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   sorry
 
+@[kills listing_exact]
+theorem listing_exact_rejects_unnoticed :
+    ¬App.ListingExact (Display.Listings.unnoticed Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_foregroundless :
+    ¬App.ListingExact (Display.Listings.foregroundless Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_dirless :
+    ¬App.ListingExact (Display.Listings.dirless Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_ageless :
+    ¬App.ListingExact (Display.Listings.ageless Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_unwatched :
+    ¬App.ListingExact (Display.Listings.unwatched Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_extra_cell :
+    ¬App.ListingExact (Display.Listings.extraCell Display.listing) Display.status
+        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_blank_after :
+    ¬App.ListingExact (Display.Listings.blankAfter Terminal.Vt.charWidth Display.listing)
+        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+  sorry
+
 theorem chooser_explicit : Selector.Picker.Explicit Selector.impl Display.listing := by sorry
 
 @[kills chooser_explicit]

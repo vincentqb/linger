@@ -282,6 +282,113 @@ def ago (seconds : Nat) : String :=
     if seconds < 3600 then s!"{seconds / 60}m"
     else if seconds < 86400 then s!"{seconds / 3600}h" else s!"{seconds / 86400}d"
 
+/-- A field of a record, `""` when the record lacks it. -/
+@[expose]
+def look (info : List (String × String)) (key : String) : String := (info.lookup key).getD ""
+
+/-- The row's words: the title the program gave its window, else the status text it last gave
+through `sd_notify`, else a description an older linger saved, which shows where the program's
+words would while it gives none. The program's own words come first, its window's name before
+its status, and what linger kept last. -/
+@[expose]
+def caption (info : List (String × String)) : String :=
+  if (look info "title").isEmpty then
+    if (look info "status_text").isEmpty then look info "description" else look info "status_text"
+  else look info "title"
+
+/-- The text of the program's last notification since the session was last looked at, while the
+session asks, as `ofAttentionName` reads its attention; nothing for any other attention. -/
+@[expose]
+def notice (ofAttentionName : String → Status.Attention) (info : List (String × String)) :
+    String := if ofAttentionName (look info "attention") == .asked then look info "notice" else ""
+
+/-- How the last command that finished since the session was last looked at ended, as its
+shell's marks reported it: its command line and `exit` with its status, as `make test: exit 2`,
+or `ended` when its shell gave no status; the status alone when no command line reads; nothing
+when no command finished unseen. -/
+@[expose]
+def lastText (info : List (String × String)) : String :=
+  match info.lookup "lastcmd", info.lookup "lastexit" with
+  | some line, some code => s!"{line}: exit {code}"
+  | some line, none => s!"{line}: ended"
+  | none, some code => s!"exit {code}"
+  | none, none => ""
+
+/-- The program in the terminal's foreground, as its command line (`foreground`): nothing while
+that is the session's login shell itself, as at its prompt, or when the caption already names it.
+A row whose daemon reports no foreground but which has no `pid`, as a peer's, shows its command. -/
+@[expose]
+def program (info : List (String × String)) : String :=
+  if decide ((command (foreground info)).toList <:+: (caption info).toList) then ""
+  else foreground info
+
+/-- How a saved row's program ended, in the words a client prints when a session ends, from the
+`exit`, `signal` and `outcome` fields `Session.outcomeFields` writes: `none` for a row that
+carries none of them. -/
+@[expose]
+def endingText (info : List (String × String)) : Option String :=
+  match info.lookup "signal", info.lookup "outcome", info.lookup "exit" with
+  | some signal, _, _ => some s!"killed by signal {signal}"
+  | none, some "unknown", _ => some "outcome unknown"
+  | none, _, some code => some s!"status {code}"
+  | none, _, none => none
+
+/-- What a row says of a session that is not running: that it ended, and how, or that it is
+resumable, and which signal stopped its daemon when one saved it (the `saved` field
+`Session.endingFields` writes), or, for a row of a source linger only reads, which source saved
+it, as `(saved by tmux)`; `(busy)` for a local daemon that did not answer, which carries no `pid`
+and no `cmd`; and nothing for a running session. Its state is the one `ofName` reads of its
+status. -/
+@[expose]
+def stateText (ofName : String → Status.State) (info : List (String × String)) : String :=
+  let st := ofName (look info "status")
+  if look info "state" == "resumable" then
+    if st == .exitedOk || st == .exitedBad then
+      "ended" ++ ((endingText info).map (s!" ({·})")).getD ""
+    else
+      match info.lookup "saved", info.lookup "source" with
+      | some signal, _ => s!"(resumable, saved by signal {signal})"
+      | none, some source => s!"(saved by {source})"
+      | none, none => "(resumable)"
+  else
+    if st == .unknown && (look info "pid").isEmpty && (look info "cmd").isEmpty then "(busy)"
+    else ""
+
+/-- The fields of `info` that `keys` names, in their order: a cell built from them cannot read any
+other field. -/
+@[expose]
+def only (keys : List String) (info : List (String × String)) : List (String × String) :=
+  keys.filterMap fun key => (info.lookup key).map ((key, ·))
+
+/-- The caption cell: how a session that is not running stands, the caption, `caption`, the text
+of a notification while the session asks and how the last command that finished unseen ended, two
+spaces apart, its state and its attention as `ofName` and `ofAttentionName` read them. -/
+@[expose]
+def captionCell (ofName : String → Status.State) (ofAttentionName : String → Status.Attention)
+    (caption : String) (info : List (String × String)) : String :=
+  String.intercalate "  "
+    ([stateText ofName info, caption, notice ofAttentionName info, lastText info].filter
+      (!·.isEmpty))
+
+/-- The directory cell: the foreground program's directory, unless the caption, `caption`, holds
+it. -/
+@[expose]
+def dirCell (caption : String) (info : List (String × String)) : String :=
+  if decide ((look info "fgdir").toList <:+: caption.toList) then "" else look info "fgdir"
+
+/-- The age cell: how long ago the session last printed, unless it prints now, as `ofName` reads
+its status. -/
+@[expose]
+def ageCell (ofName : String → Status.State) (info : List (String × String)) : String :=
+  if ofName (look info "status") == .working then ""
+  else ((look info "idle").toNat?.map ago).getD ""
+
+/-- The watchers cell: `+N` watchers, or nothing for none. -/
+@[expose]
+def watchCell (info : List (String × String)) : String :=
+  if (look info "clients").isEmpty || look info "clients" == "0" then ""
+  else s!"+{look info "clients"}"
+
 /-! ## What `ls` prints and shows -/
 
 /-- The widest each column after the name grows within a terminal's width, in display columns:

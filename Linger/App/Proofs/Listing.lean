@@ -59,8 +59,13 @@ theorem ListingExact.caption_precedence
         (info.lookup "status_text").getD "" = "" →
         L.caption info = (info.lookup "description").getD "") ∧
       (L.program info = "" ∨
-        ¬(Display.Listing.command (L.program info)).toList <:+: (L.caption info).toList) :=
-  h.2.2.1 info
+        ¬(Display.Listing.command (L.program info)).toList <:+: (L.caption info).toList) := by
+  obtain ⟨caption, program⟩ := h.2.2.1 info
+  obtain ⟨titled, statused, described, -⟩ := Display.Listing.caption_precedence info
+  refine ⟨?_, ?_, ?_, program⟩ <;> rw [caption]
+  · exact titled
+  · exact statused
+  · exact described
 
 /-- **`rowText_fits`, which `listing_exact` replaced**: of any parts whose listings are exact, a
 row's text begins with its mark, its icon and its name, and is no wider than its width, or the four
@@ -188,8 +193,8 @@ theorem listing_exact_holds :
       Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   rw [ListingExact, Serve.json_records]
   exact
-    ⟨Display.Listing.rowFields_eq, Display.Listing.rowText_sources,
-      Display.Listing.caption_precedence, fun width layout info =>
+    ⟨Display.Listing.rowFields_eq, Display.Listing.rowText_sources, fun info =>
+      ⟨rfl, (Display.Listing.caption_precedence info).2.2.2⟩, fun width layout info =>
       ⟨Display.Listing.rowText_head width layout info, fun w chosen =>
         chosen ▸ Display.Listing.rowText_width w layout info⟩,
       Display.Listing.columns_aligned, Display.Listing.cells_sources, fun _ => ⟨rfl, rfl⟩,
@@ -199,6 +204,7 @@ theorem listing_exact_holds :
       exact ⟨sockets, checkpoints, rfl, rfl, endings, unlisted⟩, Display.Status.reachable,
       fun _ _ => rfl, Display.Listing.rowStatus_ofRow, fun width rows =>
       ⟨Display.terminalListing_printed width rows, Display.terminalListing_unstyled width rows⟩,
-      Display.Listing.program_eq, Display.Listing.rowText_within, Display.Listing.columns_cells⟩
+      fun _ => rfl, Display.Listing.rowText_within, Display.Listing.columns_cells, fun _ => rfl,
+      fun _ _ => rfl⟩
 
 end Linger.App
