@@ -1068,6 +1068,48 @@ def misasked {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (e
       | .relay key (some _) messages => .relay key (some key) messages
       | e => e)
 
+/-- A wrong part: a connection that performs no request under a ticket: a line whose step would
+perform one keeps the state and answers each of its calls, read by `reader`, refused as one past
+the requests a line performs, and otherwise steps as `step` does. -/
+@[expose]
+def asksNone {σ : Type} (reader : FromValue Method) (step : σ → Event → σ × List Effect) (s : σ) :
+    Event → σ × List Effect
+  | .received read =>
+    if tickets (step s (.received read)).2 = [] then step s (.received read)
+    else
+      (s,
+        (respondIn reader read
+              ((Calls reader read).map fun _ =>
+                .error (refused "a line performs at most 64 requests"))).toList.map
+          Effect.respond)
+  | ev => step s ev
+
+/-- A wrong part: a connection whose states read as `watching` that opens no watch: a request alone
+whose step would open a watch under its id keeps the state and is answered `refused`, its result
+`result`, as a request past `maxWatches` watches is, and otherwise steps as `step` does. -/
+@[expose]
+def watchesNone {σ D : Type} (result : Api.Found → Shows → Value)
+    (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ) :
+    Event → σ × List Effect
+  | .received (.ok v) =>
+    match ExactJSON.RPC.request? v with
+    | some (some id, _, _) =>
+      if (watching s id).isNone && (watching (step s (.received (.ok v))).1 id).isSome then
+        (s, [.respond (ExactJSON.RPC.response id (.ok (result .refused {})))])
+      else step s (.received (.ok v))
+    | _ => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- A wrong part: a connection whose states read as `phase` that is never ready: a step that would
+make a connection that negotiated its handshake ready, as the client's `initialized` does, keeps
+the state, and otherwise it steps as `step` does. -/
+@[expose]
+def neverReady {σ : Type} (phase : σ → Phase) (step : σ → Event → σ × List Effect) (s : σ)
+    (ev : Event) : σ × List Effect :=
+  match phase s, phase (step s ev).1 with
+  | .negotiated _, .ready _ => (s, (step s ev).2)
+  | _, _ => step s ev
+
 /-! ## Wrong watches
 
 The wrong parts of a watch's request, looks, flushes, reads, controls, partings, host's answers
@@ -1726,6 +1768,24 @@ def Machine.kept (M : Machine W) (result : Api.Found → Shows → Value) : Mach
 controls (`misasked`). -/
 @[expose]
 def Machine.misasked (M : Machine W) : Machine W := { M with step := Serve.misasked M.step }
+
+/-- A wrong connection: one that performs no request under a ticket, refusing each call of a line
+that would perform one, read by `reader` (`asksNone`). -/
+@[expose]
+def Machine.asksNone (M : Machine W) (reader : FromValue Method) : Machine W :=
+  { M with step := Serve.asksNone reader M.step }
+
+/-- A wrong connection: one that opens no watch, answering each request that would open one
+`refused`, its results `result` (`watchesNone`). -/
+@[expose]
+def Machine.watchesNone (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
+  { M with step := Serve.watchesNone result M.watching M.step }
+
+/-- A wrong connection: one that is never ready, ignoring the client's `initialized`
+(`neverReady`). -/
+@[expose]
+def Machine.neverReady (M : Machine W) : Machine W :=
+  { M with step := Serve.neverReady M.phase M.step }
 
 /-- A wrong connection: one that keeps its state on the occasion `o` of a watch of the kind `k`
 (`keepsOn`). -/

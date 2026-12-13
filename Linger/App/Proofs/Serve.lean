@@ -1313,6 +1313,62 @@ theorem Tables.retable {s : State} {key : Id} {readOnly : Bool} {version : Nat}
       exact ⟨dec, link, held⟩
     · exact ⟨d, g, h⟩
 
+/-- **No two watches a connection holds share an id**: the ids of its watches, in order, are
+distinct, so that it holds as many watches as ids it holds one under (`Keyed.counts`). -/
+def Keyed (s : State) : Prop := (s.watches.map Prod.fst).Nodup
+
+/-- A watch dropped from a connection whose watches are those of `s` leaves no two under one id,
+when `s` held none. -/
+theorem Keyed.drop {s s' : State} {key : Id} (same : s'.watches = s.watches) (keyed : Keyed s) :
+    Keyed (s'.dropWatch key) := by
+  unfold Keyed State.dropWatch
+  dsimp only
+  rw [same]
+  exact (List.filter_sublist.map Prod.fst).nodup keyed
+
+/-- A watch set keeps the ids of the connection's watches. -/
+theorem Keyed.set {s : State} {key : Id} {w : Watch Session.Wire.Decoder} (keyed : Keyed s) :
+    Keyed (s.setWatch key w) := by
+  unfold Keyed State.setWatch
+  dsimp only
+  rw [List.map_map]
+  have keys :
+      (Prod.fst ∘ fun entry : Id × Watch Session.Wire.Decoder =>
+          if entry.1 = key then (key, w) else entry) = Prod.fst := by
+    funext entry
+    simp only [Function.comp]
+    split
+    · rename_i same
+      exact same.symm
+    · rfl
+  rw [keys]
+  exact keyed
+
+/-- A watch asked for under an id the connection holds no watch under leaves no two under one id.
+-/
+theorem Keyed.asked {s : State} {key : Id} {w : Watch Session.Wire.Decoder} (keyed : Keyed s)
+    (fresh : s.watching key = none) : Keyed { s with watches := s.watches ++ [(key, w)] } := by
+  unfold Keyed
+  simp only [List.map_append, List.map_cons, List.map_nil]
+  refine List.nodup_append.mpr ⟨keyed, by simp, fun a held b other same => ?_⟩
+  rw [List.mem_singleton] at other
+  subst other
+  subst same
+  obtain ⟨p, mem, rfl⟩ := List.mem_map.mp held
+  have := List.lookup_eq_none_iff.mp fresh p mem
+  simp at this
+
+/-- **A connection holds as many watches as ids it holds one under**, when no two share an id: the
+ids of its watches are distinct, each held, and as many as its watches. -/
+theorem Keyed.counts {s : State} (keyed : Keyed s) :
+    (s.watches.map Prod.fst).Nodup ∧ (∀ i ∈ s.watches.map Prod.fst, (s.watching i).isSome) ∧
+      (s.watches.map Prod.fst).length = s.watches.length := by
+  refine ⟨keyed, fun i held => ?_, List.length_map _⟩
+  obtain ⟨p, mem, rfl⟩ := List.mem_map.mp held
+  change (s.watches.lookup p.1).isSome
+  rw [List.lookup_isSome_iff]
+  exact ⟨p, mem, by simp⟩
+
 /-- What a watch's request asks for is no table yet. -/
 theorem asking_other (method : String) (readOnly : Bool) (host : Option String) :
     ∀ r v t l d g, Watch.asking method readOnly host ≠ .table r v t l d g := by
@@ -1557,6 +1613,8 @@ structure Handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s s' : 
           Opens ctx s m id ["session/screen", "session/history", "session/attach", "session/table"]
   /-- The connection's tables are kept (`Tables`). -/
   tables : Tables s s'
+  /-- No two of its watches share an id after, when none did before (`Keyed`). -/
+  keyed : Keyed s → Keyed s'
   /-- The connection's links stay within (`Awaits`). -/
   awaits : Awaits s → Awaits s'
   /-- Before the connection is ready, it does nothing and refuses the call. -/
@@ -1579,6 +1637,7 @@ theorem Handled.idle {ctx : Option (Option Id)} {limit : Nat} {m : Method} {s : 
   opens := fun _ h => .inl h
   watches := fun _ h => .inl h
   tables := Tables.of rfl rfl
+  keyed := fun keyed => keyed
   awaits := Awaits.of rfl
   unready := fun h => ⟨rfl, by obtain ⟨e, rfl⟩ := unready h; exact ⟨e, rfl⟩⟩
 
@@ -1622,6 +1681,7 @@ theorem unsubscribe_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method
             · cases h
             · exact .inl h
           tables := Tables.drop rfl rfl
+          keyed := Keyed.drop rfl
           awaits := Awaits.drop rfl key
           unready := fun h => (ready_unready ready h).elim }
     · rw [ite_eq_right d]
@@ -1640,6 +1700,7 @@ theorem unsubscribe_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method
             · cases h
             · exact .inl h
           tables := Tables.drop rfl rfl
+          keyed := Keyed.drop rfl
           awaits := Awaits.drop rfl key
           unready := fun h => (ready_unready ready h).elim }
   · rw [ite_eq_right c]
@@ -1666,6 +1727,7 @@ theorem dropped_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s
     · cases h
     · exact .inl h
   tables := Tables.drop rfl rfl
+  keyed := Keyed.drop rfl
   awaits := Awaits.drop rfl key
   unready := fun h => (ready_unready ready h).elim
 
@@ -1686,6 +1748,7 @@ theorem told_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : 
   opens := fun _ h => .inl h
   watches := fun _ h => .inl h
   tables := Tables.of rfl rfl
+  keyed := fun keyed => keyed
   awaits := Awaits.of rfl
   unready := fun h => (ready_unready ready h).elim
 
@@ -1729,6 +1792,7 @@ theorem fence_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s :
                 exact .inl h
               · exact .inl h
             tables := Tables.withLink _ held
+            keyed := Keyed.set
             awaits :=
               Awaits.set
                 (w.withLink_within
@@ -1771,6 +1835,7 @@ theorem forward_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s
                 exact .inl h
               · exact .inl h
             tables := Tables.withLink _ held
+            keyed := Keyed.set
             awaits :=
               Awaits.set
                 (w.withLink_within
@@ -1865,11 +1930,13 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
               exact .inr ⟨rfl, ready, call, called, by simp [subscribe]⟩
             watches := fun id h => .inl h
             tables := Tables.of rfl rfl
+            keyed := fun keyed => keyed
             awaits := Awaits.of rfl
             unready := fun h => (ready_unready ready h).elim }
       · rename_i other
         split
-        · exact
+        · rename_i room
+          exact
             { stage := rfl, client := rfl, pending := rfl, tickets := rfl, next := rfl
               ticket := fun _ h => by cases h
               quiet := by simp [Quiet]
@@ -1902,6 +1969,7 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
                     · simp [h]
                   · simp at h
               tables := Tables.asked (asking_other _ _ _)
+              keyed := fun keyed => keyed.asked (Option.isNone_iff_eq_none.mp room.2.2)
               awaits := Awaits.asked (Watch.Within.unlinked (asking_unlinked _ _ _))
               unready := fun h => (ready_unready ready h).elim }
         · exact Handled.idle fun h => (ready_unready ready h).elim
@@ -1919,6 +1987,7 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
           opens := fun id h => .inl h
           watches := fun id h => .inl h
           tables := Tables.of rfl rfl
+          keyed := fun keyed => keyed
           awaits := Awaits.of rfl
           unready := fun h => (ready_unready ready h).elim }
     · exact Handled.idle fun h => (ready_unready ready h).elim
@@ -1955,6 +2024,47 @@ theorem readyCall_handled (ctx : Option (Option Id)) (limit : Nat) (s : State) (
     exact Handled.idle fun h => (ready_unready ready h).elim
   · rw [h]
     exact performs_handled ctx limit m s call called req bytes call.host ready
+
+/-- **A ready connection performs a call its method reads as**, as its command line's request with
+its input, when it reads as one. -/
+theorem readyCall_call {ctx : Option (Option Id)} {limit : Nat} {s : State} {m : Method} {c : Call}
+    (called : m.call? = some c) {req : Api.Request} {bytes : List UInt8}
+    (parsed : c.request? = .ok (req, bytes)) :
+    readyCall ctx limit s m = performs s ctx limit c.method req bytes c.host := by
+  unfold readyCall
+  split
+  all_goals first
+    | (simp [Method.call?] at called; done)
+    | (rw [called]; simp only [parsed])
+
+/-- A call's method opens a subscription exactly when the call does (`Call.subscribes`). -/
+theorem subscribes_method (c : Call) : subscribes c.method = c.subscribes := by
+  cases c <;> rfl
+
+/-- **A request that opens no subscription is performed under the next ticket**, when the line has
+performed none yet. -/
+theorem performs_ticket (s : State) (ctx : Option (Option Id)) (method : String)
+    (req : Api.Request) (bytes : List UInt8) (host : Option String)
+    (other : subscribes method = false) :
+    performs s ctx (s.nextTicket + maxAsks) method req bytes host =
+      ({ s with nextTicket := s.nextTicket + 1 },
+        [.perform (.call s.nextTicket) method req bytes s.client], .later s.nextTicket) := by
+  unfold performs
+  rw [ite_eq_right (by simp [other]), ite_eq_left (by unfold maxAsks; omega)]
+
+/-- **A watch's request, alone with its id, opens the watch**, when the connection holds fewer than
+`maxWatches` watches and no subscription and no watch under the id. -/
+theorem performs_watch (s : State) (id : Id) (limit : Nat) (method : String) (req : Api.Request)
+    (bytes : List UInt8) (host : Option String) (subscribing : subscribes method = true)
+    (notTable : method ≠ "sessions/subscribe") (room : s.watches.length < maxWatches)
+    (unopened : s.subscription ≠ some id) (unwatched : s.watching id = none) :
+    performs s (some (some id)) limit method req bytes host =
+      ({ s with watches := s.watches ++ [(id, Watch.asking method (readsOnly req) host)] },
+        [.perform (.stream id) method req bytes s.client], .stream) := by
+  unfold performs
+  rw [ite_eq_left subscribing]
+  simp only [notTable, ↓reduceIte]
+  rw [ite_eq_left ⟨room, unopened, by rw [unwatched]; rfl⟩]
 
 /-- **A call, handled.** -/
 theorem handleCall_handled (ctx : Option (Option Id)) (limit : Nat) (s : State) (m : Method) :
@@ -2008,6 +2118,8 @@ structure HandledAll (ctx : Option (Option Id)) (limit : Nat) (ms : List Method)
           ∃ m ∈ ms, Opens ctx s m id ["session/screen", "session/history", "session/attach", "session/table"]
   /-- The connection's tables are kept (`Tables`). -/
   tables : Tables s s'
+  /-- No two of its watches share an id after, when none did before (`Keyed`). -/
+  keyed : Keyed s → Keyed s'
   /-- The connection's bridges stay within the cap (`Awaits`). -/
   awaits : Awaits s → Awaits s'
   /-- Before the connection is ready, it does nothing and refuses every call. -/
@@ -2082,6 +2194,7 @@ theorem handleCalls_handled (ctx : Option (Option Id)) (limit : Nat) :
       opens := fun _ h => .inl h
       watches := fun _ h => .inl h
       tables := Tables.of rfl rfl
+      keyed := fun keyed => keyed
       awaits := Awaits.of rfl
       unready := fun _ => ⟨rfl, fun _ h => by cases h⟩ }
   | s, m :: ms => by
@@ -2157,6 +2270,7 @@ theorem handleCalls_handled (ctx : Option (Option Id)) (limit : Nat) :
             · exact .inr ⟨m, List.mem_cons.mpr (.inl rfl), o⟩
           · exact .inr ⟨m', List.mem_cons.mpr (.inr held), Opens.back first.stage o⟩
         tables := first.tables.trans rest.tables
+        keyed := fun keyed => rest.keyed (first.keyed keyed)
         awaits := fun a => rest.awaits (first.awaits a)
         unready := fun h => by
           obtain ⟨none1, e, he⟩ := first.unready h
@@ -2624,6 +2738,139 @@ theorem received_tables (s : State) (read : Except ExactJSON.ReadError Value) :
     · exact handled.tables
     · exact handled.tables.trans (Tables.of rfl rfl)
     · exact handled.tables
+
+/-- **A line keeps no two watches under one id**: the handshake's call changes no watch, and the
+calls of any other line keep them so (`Handled.keyed`). -/
+theorem received_keyed (s : State) (read : Except ExactJSON.ReadError Value) (keyed : Keyed s) :
+    Keyed (step s (.received read)).1 := by
+  rcases received_line s read with ⟨asked, m, -, -, -, h⟩ | h
+  · rw [h]
+    rcases greet_cases s asked m with ⟨_, _, _, _, -, -, -, -, -, g⟩ | ⟨_, -, -, -, g⟩ | ⟨_, g⟩ <;>
+      rw [g] <;>
+      exact keyed
+  · rw [h]
+    obtain ⟨s', effects, slots, handled, cases⟩ := handleLine_cases s read
+    rcases cases with ⟨-, h'⟩ | ⟨-, -, h'⟩ | ⟨-, -, h'⟩ <;> rw [h'] <;> exact handled.keyed keyed
+
+/-- A screen's or a history's look keeps no two watches under one id. -/
+theorem Keyed.watched {s : State} (keyed : Keyed s) (id : Id) (screen : Screen) (left : Log Line) :
+    Keyed (Serve.watched s id screen left).1 := by
+  unfold Serve.watched
+  split
+  all_goals
+    first
+    | exact keyed.set
+    | exact keyed
+
+/-- A table's look keeps no two watches under one id. -/
+theorem Keyed.tabled {s : State} (keyed : Keyed s) (id : Id) (grid : Table.Grid) :
+    Keyed (Serve.tabled s id grid).1 := by
+  unfold Serve.tabled
+  split
+  all_goals
+    first
+    | exact keyed.set
+    | exact keyed
+
+/-- A free writer's update keeps no two watches under one id. -/
+theorem Keyed.flushed {s : State} (keyed : Keyed s) (id : Id) : Keyed (Serve.flushed s id).1 := by
+  unfold Serve.flushed
+  split
+  all_goals
+    first
+    | exact keyed.set
+    | exact keyed
+    | split <;> first | exact keyed.set | exact keyed
+
+/-- A watch's end keeps no two watches under one id. -/
+theorem Keyed.unwatched {s : State} (keyed : Keyed s) (id : Id) (found : Api.Found)
+    (said : Log String) : Keyed (Serve.unwatched s id found said).1 := by
+  unfold Serve.unwatched
+  split
+  all_goals
+    first
+    | exact Keyed.drop rfl keyed
+    | exact keyed
+
+/-- A read of an attach's connection keeps no two watches under one id. -/
+theorem Keyed.streamed {s : State} (keyed : Keyed s) (id : Id) (readOnly : Bool) (link : Link)
+    (dec : Session.Wire.Decoder) (pending bytes : List UInt8) :
+    Keyed (Serve.streamed s id readOnly link dec pending bytes).1 := by
+  simp only [Serve.streamed]
+  split
+  · exact Keyed.drop rfl keyed
+  · split
+    · exact Keyed.drop rfl keyed
+    · exact keyed.set
+
+/-- A read of an attach's or a table's connection, as a connection takes it, keeps no two watches
+under one id. -/
+theorem Keyed.readAttach {s : State} (keyed : Keyed s) (id : Id) (bytes : List UInt8) :
+    Keyed (Serve.readAttach s id bytes).1 := by
+  unfold Serve.readAttach
+  split
+  · exact keyed.streamed _ _ _ _ _ _
+  · exact keyed.streamed _ _ _ _ _ _
+  · exact keyed.set
+  · split <;> exact keyed.set
+  · exact keyed
+
+/-- A conversation's parting keeps no two watches under one id. -/
+theorem Keyed.parted {s : State} (keyed : Keyed s) (id : Id) (last : Option Table.Grid) :
+    Keyed (Serve.parted s id last).1 := by
+  unfold Serve.parted
+  split
+  all_goals
+    first
+    | exact keyed.set
+    | exact keyed
+    | split <;> exact keyed.set
+
+/-- A host's answer keeps no two watches under one id. -/
+theorem Keyed.replied {s : State} (keyed : Keyed s) (id : Id)
+    (answer : Except ExactJSON.RPC.Error Value) : Keyed (Serve.replied s id answer).1 := by
+  unfold Serve.replied
+  split
+  · split
+    · exact keyed.set
+    · exact keyed
+  · exact keyed
+
+/-- **Every event keeps no two watches under one id.** -/
+theorem Keyed.step {s : State} (keyed : Keyed s) (ev : Event) : Keyed (Serve.step s ev).1 := by
+  cases ev with
+  | received read => exact received_keyed s read keyed
+  | answered asker found shows => cases asker <;> simp only [Serve.step] <;> split <;> exact keyed
+  | opened id records =>
+    simp only [Serve.step]
+    split
+    · split <;> exact keyed
+    · exact keyed
+  | sampled records =>
+    simp only [Serve.step]
+    split
+    · split <;> exact keyed
+    · exact keyed
+  | writable =>
+    simp only [Serve.step]
+    split <;> exact keyed
+  | watched id screen left => exact keyed.watched id screen left
+  | tabled id grid => exact keyed.tabled id grid
+  | flush id => exact keyed.flushed id
+  | unwatched id found said => exact keyed.unwatched id found said
+  | read id bytes => exact keyed.readAttach id bytes
+  | parted id last => exact keyed.parted id last
+  | replied id answer => exact keyed.replied id answer
+
+/-- **At every state a connection reaches, no two of its watches share an id**: a watch is asked
+for only under an id it holds none under. -/
+theorem keyed_reached : Reached State.init step Keyed := by
+  intro evs
+  suffices kept : ∀ s, Keyed s → Keyed (evs.foldl (fun s ev => (step s ev).1) s) from
+    kept State.init List.nodup_nil
+  induction evs with
+  | nil => exact fun _ keyed => keyed
+  | cons ev rest ih => exact fun s keyed => ih _ (keyed.step ev)
 
 /-- **A line keeps a connection's bridges within the cap**: the handshake's call changes no watch,
 and the calls of any other line keep them within it (`Handled.awaits`). -/
@@ -3805,6 +4052,35 @@ theorem line_one (s : State) (v : Value) (id : Id) (method : String) (params : V
   · exact ⟨rfl, rfl⟩
   · split <;> exact ⟨rfl, rfl⟩
 
+/-- A call of a command line's request is no handshake's. -/
+theorem greets_call {m : Method} {c : Call} (called : m.call? = some c) : m.greets = false := by
+  cases m <;> first | rfl | simp [Method.call?] at called
+
+/-- **A ready connection's request of its own that its call leaves unanswered**, streaming or
+waiting, of a call that is no handshake's, does what its call does and nothing more: the line
+writes no response yet. -/
+theorem line_alone (s : State) (v : Value) (id : Id) (method : String) (params : Value)
+    (m : Method) (asked : ExactJSON.RPC.request? v = some (some id, method, params))
+    (read : Method.reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (notGreet : m.greets = false) (version : String) (ready : s.phase = .ready version)
+    (unanswered :
+      (readyCall (some (some id)) (s.nextTicket + maxAsks) s m).2.2.streams = true ∨
+        (readyCall (some (some id)) (s.nextTicket + maxAsks) s m).2.2.waits = true) :
+    (step s (.received (.ok v))).2 =
+      (readyCall (some (some id)) (s.nextTicket + maxAsks) s m).2.1 := by
+  have hs := single_request asked
+  have hc : Calls Method.reader (.ok v) = [m] := by
+    rw [Calls_request Method.reader asked, read]
+  show (received s (.ok v)).2 = _
+  simp only [received, hs, hc, notGreet, Bool.false_eq_true, ↓reduceIte, handleLine, handleCalls,
+    handleCall_ready notGreet ready, List.append_nil, List.any_cons, List.any_nil, Bool.or_false]
+  split
+  · rfl
+  · rename_i notStreams
+    rcases unanswered with streams | waits
+    · exact absurd streams notStreams
+    · rw [ite_eq_left waits]
+
 /-- **A `sessions/subscribe` in a ready connection opens its subscription**, named by its id. -/
 theorem subscribe_opens (s : State) (id : Id) (version : String)
     (ready : s.phase = .ready version) :
@@ -3976,6 +4252,17 @@ theorem step_initialize (s : State) (id : Id) (asked : Initialize) (fresh : s.ph
               Session.Build.number)) := by
     simp only [greet, fresh, clean, spoken, ↓reduceIte, toValue_welcome, welcome]
   rw [greeted, respondIn_one (request?_initialize id asked) (read_initialize asked)]
+  rfl
+
+/-- **A connection that negotiated a version is ready in it once it hears `initialized`**, a
+notification of its own that its reader reads. -/
+theorem step_initialized (s : State) (version : String) (v : Value) (params : Value)
+    (agreed : s.phase = .negotiated version)
+    (asked : ExactJSON.RPC.request? v = some (none, "initialized", params))
+    (read : Method.reader.fromValue? (.table #[("initialized", params)]) = .ok .initialized) :
+    (step s (.received (.ok v))).1.phase = .ready version := by
+  rw [handshake_line s v none "initialized" params .initialized asked read rfl]
+  simp only [greet, agreed]
   rfl
 
 /-- **`initialize` with a name that is no `ClientName` is refused** with invalid params and its

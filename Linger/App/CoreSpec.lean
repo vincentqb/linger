@@ -590,6 +590,20 @@ def Method.call? : Method → Option Call
   | .«session/upgrade» name => some (.upgrade { name })
   | _ => none
 
+/-- **Whether a call opens a subscription**: `sessions/subscribe`, the sessions table's, or a
+watch's request (`Call.watches`); `serve` performs any other call under a ticket of its line. -/
+@[expose]
+def Call.subscribes : Call → Bool
+  | .subscribe _ | .screen _ | .history _ | .attach _ | .table _ => true
+  | _ => false
+
+/-- **Whether a call asks for a watch** of a session's terminal: `session/screen`,
+`session/history`, `session/attach` or `session/table`. -/
+@[expose]
+def Call.watches : Call → Bool
+  | .screen _ | .history _ | .attach _ | .table _ => true
+  | _ => false
+
 /-! ## The sessions table -/
 
 /-- A record of the sessions table: a session's record, as `ls --porcelain` gives it. -/
@@ -756,6 +770,10 @@ inductive Watch (D : Type) where
   |
   table (readOnly : Bool) (version : Nat) (told : Option Table.Grid) (latest : Table.Grid)
     (decoder : D) (link : Link)
+
+/-- The most watches a connection holds at once: a watch past them is refused. -/
+@[expose]
+def maxWatches : Nat := 16
 
 /-- **The host a target names**: what follows its first `@`, as `parseTarget` splits a target it
 takes; none for a target with no `@`, the name of a session of this host. -/
@@ -1749,9 +1767,10 @@ subscription and relays no control to await its daemon's confirmation, nor forwa
 gets, once the requests it performs answered, one
 at a time in any order, the response JSON-RPC gives it with an answer for each of its calls, the
 results of those requests among them, in order; it negotiates before it acts and notifies only
-subscriptions open (`Negotiated`); and before its handshake, `initialize`, a request of its own
+subscriptions open (`Negotiated`); before its handshake, `initialize`, a request of its own
 with a version it speaks and a clean client name, gets the welcome that names that version,
-linger's version and this build. -/
+linger's version and this build; and once it negotiated a version, `initialized`, a notification of
+its own that its reader reads, makes it ready in that version. -/
 @[expose, reducible]
 def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
     (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value) (M : Machine W)
@@ -1792,7 +1811,14 @@ def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
             (M.step s (.received (.ok (request id "initialize" asked.json)))).2 =
               [.respond
                   (ExactJSON.RPC.response id
-                    (.ok (welcome asked.protocolVersion versionNumber C.build)))])
+                    (.ok (welcome asked.protocolVersion versionNumber C.build)))]) ∧
+    Reached M.init M.step
+      (fun s =>
+        ∀ (version : String) (v : Value) (params : Value),
+          M.phase s = .negotiated version →
+            ExactJSON.RPC.request? v = some (none, "initialized", params) →
+            J.reader.fromValue? (.table #[("initialized", params)]) = .ok .initialized →
+            M.phase (M.step s (.received (.ok v))).1 = .ready version)
 
 /-- **A screen's table is exact**, of the connection whose states read as `watching`, whose
 transition is `step`, whose results are `result` and whose updates are `changes`, at `s` for the
@@ -2572,7 +2598,12 @@ none; the answer `done` or not done of a send is taken as no confirmation of exa
 host; the answers of a control's requests of keys are taken so of exactly a host whose `serve` is
 of a build before `Remote.keyCountBuild`, naming that build, whose `serve` answers keys `done`
 whatever its session's daemon dropped, and those of a size, which a daemon never drops, of none;
-and a transport runs `linger serve` after its command. -/
+a transport runs `linger serve` after its command; and at every state a ready connection holds, a
+request alone on its line, of a call it reads as a request with its input, is performed as that
+request, as its only effect: under a ticket, when the call opens no subscription
+(`Call.subscribes`), and under the request's id, opening its watch, when the call asks for a watch
+(`Call.watches`) and the connection holds no subscription and no watch under that id and fewer than
+`maxWatches` watches. -/
 @[expose, reducible]
 def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R : RemoteClient)
     (T : Linger.Target.Targets) : Prop :=
@@ -2629,7 +2660,28 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
     (∀ (keys : Bool) (messages : List Value) (build : Nat),
       R.keysUncounted keys messages = some build ↔
         keys = true ∧ Remote.Before messages build Remote.keyCountBuild) ∧
-    ∀ t : Linger.Target.Remote.Transport, T.argv t = t.command ++ ["linger", "serve"]
+    (∀ t : Linger.Target.Remote.Transport, T.argv t = t.command ++ ["linger", "serve"]) ∧
+    Reached M.init M.step
+      (fun s =>
+        ∀ (version : String) (v : Value) (id : Id) (params : Value) (m : Method) (c : Call)
+          (request : Api.Request) (bytes : List UInt8),
+          M.phase s = .ready version →
+            ExactJSON.RPC.request? v = some (some id, c.method, params) →
+            J.reader.fromValue? (.table #[(c.method, params)]) = .ok m →
+            m.call? = some c →
+            J.request? c = .ok (request, bytes) →
+            (c.subscribes = false →
+                ∃ ticket,
+                  (M.step s (.received (.ok v))).2 =
+                    [.perform (.call ticket) c.method request bytes (M.client s)]) ∧
+              (c.watches = true →
+                M.subscription s ≠ some id →
+                M.watching s id = none →
+                (∀ ids : List Id,
+                  ids.Nodup → (∀ i ∈ ids, (M.watching s i).isSome) → ids.length < maxWatches) →
+                (M.step s (.received (.ok v))).2 =
+                    [.perform (.stream id) c.method request bytes (M.client s)] ∧
+                  (M.watching (M.step s (.received (.ok v))).1 id).isSome))
 
 /-- The notification that carries an update of an attach's stream, `session/output`, with these
 params. -/

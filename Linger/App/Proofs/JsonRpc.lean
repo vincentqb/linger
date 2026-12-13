@@ -101,7 +101,7 @@ theorem IsJsonRpc.version_one_source (meaning : CliOneMeaning C versionNumber)
         [.respond
             (ExactJSON.RPC.response id
               (.ok (welcome asked.protocolVersion versionNumber C.build)))] :=
-  ⟨meaning.versionLine_eq, h.2.2.2.2.2 evs id asked fresh spoken named⟩
+  ⟨meaning.versionLine_eq, h.2.2.2.2.2.1 evs id asked fresh spoken named⟩
 
 end Linger.App.Serve
 
@@ -115,6 +115,7 @@ theorem is_jsonrpc_holds :
   rw [IsJsonRpc, cli_build, json_reader, json_readLine, json_result]
   exact
     ⟨Method.reader_lawful, funext readLine_eq, fun _ => refuses_unread _, fun _ => responds _,
-      fun evs => negotiated _ (awaits_bounded evs), fun _ => step_initialize _⟩
+      fun evs => negotiated _ (awaits_bounded evs), fun _ => step_initialize _, fun _ =>
+      step_initialized _⟩
 
 end Linger.App.Serve

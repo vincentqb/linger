@@ -495,9 +495,218 @@ theorem one_request_rejects_one_word :
         (Target.oneWord Target.impl) := by
   intro h
   -- a transport that runs its words as given would look for a program named `linger serve`
-  have := h.2.2.2.2.2.2.2.2.2 ⟨["ssh", "far"]⟩
+  have := h.2.2.2.2.2.2.2.2.2.1 ⟨["ssh", "far"]⟩
   revert this
   decide
+
+/-- Two steps that leave the same state on each of some events reach the same state on them. -/
+private theorem reach_agree {σ : Type} {f g : σ → App.Serve.Event → σ × List App.Serve.Effect} :
+    ∀ (init : σ) (evs : List App.Serve.Event),
+      (∀ s, ∀ ev ∈ evs, (f s ev).1 = (g s ev).1) →
+        App.Serve.reach init f evs = App.Serve.reach init g evs
+  | _, [], _ => rfl
+  | init, ev :: evs, agree => by
+    show App.Serve.reach (f init ev).1 f evs = App.Serve.reach (g init ev).1 g evs
+    rw [agree init ev (by simp)]
+    exact reach_agree _ evs fun s e mem => agree s e (by simp [mem])
+
+/-- Each line of leanvim's handshake performs nothing under a ticket and changes no watch. -/
+private theorem handshake_quiet (s : App.Serve.State) :
+    ∀ ev ∈ App.Serve.cleanHandshake,
+      App.Serve.tickets (App.Serve.step s ev).2 = [] ∧
+        (App.Serve.step s ev).1.watches = s.watches := by
+  intro ev mem
+  simp only [App.Serve.cleanHandshake, List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl
+  · rw [App.Serve.handshake_line _ _ _ _ _ _ (App.Serve.request?_initialize _ _)
+        (App.Serve.read_initialize _) rfl]
+    refine ⟨App.Serve.tickets_respond _, ?_⟩
+    rcases
+        App.Serve.greet_cases s (some (.integer 1))
+          (.initialize none { name := "leanvim", version? := none } App.Serve.protocolVersion) with
+        ⟨_, _, _, _, -, -, -, -, -, g⟩ | ⟨_, -, -, -, g⟩ | ⟨_, g⟩ <;>
+      rw [g]
+  · rw [App.Serve.handshake_line _ _ _ _ _ _ (request?_notification "initialized" #[])
+        (App.Serve.Method.reader_json .initialized) rfl]
+    refine ⟨App.Serve.tickets_respond _, ?_⟩
+    rcases App.Serve.greet_cases s none .initialized with ⟨_, _, _, _, -, -, -, -, -, g⟩ |
+        ⟨_, -, -, -, g⟩ | ⟨_, g⟩ <;>
+      rw [g]
+
+/-- `asksNone` steps leanvim's handshake as the step it wraps does. -/
+private theorem asksNone_handshake :
+    ∀ s,
+      ∀ ev ∈ App.Serve.cleanHandshake,
+        (App.Serve.asksNone App.Serve.json.reader App.Serve.step s ev).1 =
+          (App.Serve.step s ev).1 := by
+  intro s ev mem
+  have quiet := handshake_quiet s ev mem
+  simp only [App.Serve.cleanHandshake, List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl <;> simp only [App.Serve.asksNone, quiet.1, ↓reduceIte]
+
+/-- `watchesNone` steps leanvim's handshake as the step it wraps does. -/
+private theorem watchesNone_handshake :
+    ∀ s,
+      ∀ ev ∈ App.Serve.cleanHandshake,
+        (App.Serve.watchesNone (D := Session.wire.D) App.Serve.json.result App.Serve.State.watching
+              App.Serve.step s ev).1 =
+          (App.Serve.step s ev).1 := by
+  intro s ev mem
+  have quiet := handshake_quiet s ev mem
+  simp only [App.Serve.cleanHandshake, List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl
+  · have same :
+      ∀ id,
+        App.Serve.State.watching
+            (App.Serve.step s
+                (.received
+                  (.ok
+                    (App.Serve.request (.integer 1) "initialize"
+                      ({ capabilities? := none,
+                         clientInfo := { name := "leanvim", version? := none },
+                         protocolVersion := App.Serve.protocolVersion } :
+                          App.Serve.Initialize).json)))).1
+            id =
+          App.Serve.State.watching s id :=
+      fun id => by
+      unfold App.Serve.State.watching
+      rw [quiet.2]
+    simp only [App.Serve.watchesNone, App.Serve.request?_initialize, same]
+    split
+    · rename_i both
+      exfalso
+      revert both
+      cases App.Serve.State.watching s (.integer 1)
+      · exact fun h => by cases h
+      · exact fun h => by cases h
+    · rfl
+  · simp only [App.Serve.watchesNone, request?_notification]
+
+/-- A line's responses, as effects, are no other effect. -/
+private theorem responds_only {o : Option ExactJSON.Value} {e : App.Serve.Effect}
+    (other : ∀ v, e ≠ .respond v) : o.toList.map App.Serve.Effect.respond ≠ [e] := by
+  cases o with
+  | none => simp
+  | some v => simpa using (other v).symm
+
+theorem one_request_rejects_asks_none :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.asksNone App.Serve.impl App.Serve.json.reader) App.Serve.remote
+        Target.impl := by
+  intro h
+  -- once leanvim shook hands, its `sessions/list` would be refused, not performed
+  obtain ⟨req, bytes, parsed⟩ :
+    ∃ r b, App.Serve.Call.request? (.list { names? := none }) = .ok (r, b) := ⟨_, _, rfl⟩
+  have reached :
+    App.Serve.reach App.Serve.State.init (App.Serve.asksNone App.Serve.json.reader App.Serve.step)
+        App.Serve.cleanHandshake =
+      ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
+        App.Serve.StateRec) := by
+    rw [reach_agree _ _ asksNone_handshake, App.Serve.reach_cleanHandshake]
+  have asked := App.Serve.request?_request (.integer 2) "sessions/list" #[]
+  have read :
+    App.Serve.Method.reader.fromValue? (.table #[("sessions/list", .table #[])]) =
+      .ok (.«sessions/list» none) :=
+    App.Serve.Method.reader_json (.«sessions/list» none)
+  obtain ⟨t, lin⟩ :=
+    (App.Serve.ready_request
+          ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
+            App.Serve.StateRec)
+          List.nodup_nil App.Serve.protocolVersion _ (.integer 2) _ _ (.list { names? := none }) req
+          bytes rfl asked read rfl parsed).1
+      rfl
+  have k := h.2.2.2.2.2.2.2.2.2.2 App.Serve.cleanHandshake
+  simp only [App.Serve.Machine.asksNone, App.Serve.impl] at k
+  rw [reached, App.Serve.json_reader, App.Serve.json_request?] at k
+  obtain ⟨ticket, k⟩ :=
+    (k App.Serve.protocolVersion _ (.integer 2) _ _ (.list { names? := none }) req bytes rfl asked
+          read rfl parsed).1
+      rfl
+  have some :
+    App.Serve.tickets
+        (App.Serve.step
+            ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
+              App.Serve.StateRec)
+            (.received (.ok (App.Serve.request (.integer 2) "sessions/list" (.table #[]))))).2 ≠
+      [] := by
+    rw [lin]
+    simp [App.Serve.tickets]
+  simp only [App.Serve.asksNone, some, ↓reduceIte] at k
+  exact responds_only (fun _ h => by cases h) k
+
+theorem one_request_rejects_watches_none :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.watchesNone App.Serve.impl App.Serve.json.result) App.Serve.remote
+        Target.impl := by
+  intro h
+  -- once leanvim shook hands, its watch of a session's history would be refused, never opened
+  obtain ⟨req, bytes, parsed⟩ :
+    ∃ r b, App.Serve.Call.request? (.history { name := "a" }) = .ok (r, b) := ⟨_, _, rfl⟩
+  have reached :
+    App.Serve.reach App.Serve.State.init
+        (App.Serve.watchesNone (D := Session.wire.D) App.Serve.json.result App.Serve.State.watching
+          App.Serve.step)
+        App.Serve.cleanHandshake =
+      ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
+        App.Serve.StateRec) := by
+    rw [reach_agree _ _ watchesNone_handshake, App.Serve.reach_cleanHandshake]
+  have asked := App.Serve.request?_request (.integer 2) "session/history" #[("name", .string "a")]
+  have read :
+    App.Serve.Method.reader.fromValue?
+        (.table #[("session/history", .table #[("name", .string "a")])]) =
+      .ok (.«session/history» "a") :=
+    App.Serve.Method.reader_json (.«session/history» "a")
+  have unopened :
+    App.Serve.State.subscription
+        ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
+          App.Serve.StateRec) ≠
+      some (.integer 2) := by
+    simp [App.Serve.State.subscription]
+  have unwatched :
+    App.Serve.State.watching
+        ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
+          App.Serve.StateRec)
+        (.integer 2) =
+      none :=
+    rfl
+  have room :
+    ∀ ids : List App.Serve.Id,
+      ids.Nodup →
+        (∀ i ∈ ids,
+          (App.Serve.State.watching
+              ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
+                App.Serve.StateRec)
+              i).isSome) →
+        ids.length < App.Serve.maxWatches := by
+    intro ids _ held
+    cases ids with
+    | nil => decide
+    | cons i rest =>
+      have := held i (List.mem_cons_self ..)
+      simp [App.Serve.State.watching] at this
+  obtain ⟨-, after⟩ :=
+    (App.Serve.ready_request
+          ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
+            App.Serve.StateRec)
+          List.nodup_nil App.Serve.protocolVersion _ (.integer 2) _ _ (.history { name := "a" }) req
+          bytes rfl asked read rfl parsed).2
+      rfl unopened unwatched room
+  have k := h.2.2.2.2.2.2.2.2.2.2 App.Serve.cleanHandshake
+  simp only [App.Serve.Machine.watchesNone, App.Serve.impl] at k
+  rw [reached, App.Serve.json_reader, App.Serve.json_request?] at k
+  have k1 :=
+    ((k App.Serve.protocolVersion _ (.integer 2) _ _ (.history { name := "a" }) req bytes rfl asked
+            read rfl parsed).2
+        rfl unopened unwatched room).1
+  simp only [App.Serve.watchesNone, asked] at k1
+  split at k1
+  · simp at k1
+  · rename_i cond
+    exact
+      absurd
+        (by
+          simp only [Bool.and_eq_true]; exact ⟨rfl, after⟩)
+        cond
 
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
@@ -900,17 +1109,6 @@ theorem serve_is_jsonrpc_rejects_types_always :
     change some true = some false at read
     cases read
 
-/-- Two steps that leave the same state on each of some events reach the same state on them. -/
-private theorem reach_agree {σ : Type} {f g : σ → App.Serve.Event → σ × List App.Serve.Effect} :
-    ∀ (init : σ) (evs : List App.Serve.Event),
-      (∀ s, ∀ ev ∈ evs, (f s ev).1 = (g s ev).1) →
-        App.Serve.reach init f evs = App.Serve.reach init g evs
-  | _, [], _ => rfl
-  | init, ev :: evs, agree => by
-    show App.Serve.reach (f init ev).1 f evs = App.Serve.reach (g init ev).1 g evs
-    rw [agree init ev (by simp)]
-    exact reach_agree _ evs fun s e mem => agree s e (by simp [mem])
-
 /-- `nullId` of any method but `initialized` steps leanvim's handshake as the step it wraps does. -/
 private theorem nullId_handshake (method : String) (other : "initialized" ≠ method) :
     ∀ s,
@@ -1089,7 +1287,7 @@ theorem serve_is_jsonrpc_rejects_off_build :
   intro h
   -- the welcome names the build the binary was built at, not the command line's other one
   have k :=
-    h.2.2.2.2.2 [] (.integer 1)
+    h.2.2.2.2.2.1 [] (.integer 1)
       { capabilities? := none, clientInfo := { name := "leanvim", version? := none },
         protocolVersion := App.Serve.protocolVersion }
       App.Serve.init_phase (List.mem_singleton.mpr rfl) App.Serve.clientName_leanvim
@@ -1099,6 +1297,47 @@ theorem serve_is_jsonrpc_rejects_off_build :
   simp [App.Cli.offBuild, App.cli_build, App.Serve.welcome, App.Serve.Welcome.json,
     App.Serve.Welcome.of, App.Serve.Server.json, ExactJSON.RPC.response] at k
   omega
+
+theorem serve_is_jsonrpc_rejects_never_ready :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.neverReady App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+  intro h
+  -- once leanvim's `initialize` negotiated a version, its `initialized` would leave it unready
+  have init :
+    App.Serve.reach App.Serve.State.init (App.Serve.neverReady App.Serve.State.phase App.Serve.step)
+        [.received
+            (.ok
+              (App.Serve.request (.integer 1) "initialize"
+                ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
+                   protocolVersion := App.Serve.protocolVersion } :
+                    App.Serve.Initialize).json))] =
+      ({ stage := .negotiated App.Serve.protocolVersion, clientName := "leanvim" } :
+        App.Serve.StateRec) := by
+    simp only [App.Serve.reach, List.foldl_cons, List.foldl_nil, App.Serve.neverReady,
+      App.Serve.init_phase]
+    rw [step_leanvim]
+  have k :=
+    h.2.2.2.2.2.2
+      [.received
+          (.ok
+            (App.Serve.request (.integer 1) "initialize"
+              ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
+                 protocolVersion := App.Serve.protocolVersion } :
+                  App.Serve.Initialize).json))]
+  simp only [App.Serve.Machine.neverReady, App.Serve.impl] at k
+  rw [init, App.Serve.json_reader] at k
+  have line :=
+    App.Serve.handshake_line
+      ({ stage := .negotiated App.Serve.protocolVersion, clientName := "leanvim" } :
+        App.Serve.StateRec)
+      (App.Serve.notification "initialized" (.table #[])) none "initialized" (.table #[])
+      .initialized (request?_notification "initialized" #[])
+      (App.Serve.Method.reader_json .initialized) rfl
+  have k1 :=
+    k App.Serve.protocolVersion (App.Serve.notification "initialized" (.table #[])) (.table #[]) rfl
+      (request?_notification "initialized" #[]) (App.Serve.Method.reader_json .initialized)
+  simp only [App.Serve.neverReady, line, App.Serve.greet, App.Serve.State.phase] at k1
+  simp at k1
 
 theorem subscriptions_exact :
     App.Serve.SubscriptionsExact

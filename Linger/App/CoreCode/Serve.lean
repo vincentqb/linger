@@ -123,9 +123,6 @@ def cleanName (name : String) : Bool :=
       decide (0x20 ≤ c.toNat) && c.toNat != 0x7F &&
         !(decide (0x80 ≤ c.toNat) && decide (c.toNat < 0xA0))
 
-/-- The most watches a connection holds at once: a watch past them is refused. -/
-def maxWatches : Nat := 16
-
 /-- The connection with the watch under `id` set to `w`. -/
 def State.setWatch (s : State) (id : Id) (w : Watch Session.Wire.Decoder) : State :=
   { s with watches := s.watches.map fun entry => if entry.1 = id then (id, w) else entry }

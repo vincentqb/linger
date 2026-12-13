@@ -1004,6 +1004,20 @@ theorem one_request_rejects_one_word :
         (Target.oneWord Target.impl) := by
   sorry
 
+@[kills one_request]
+theorem one_request_rejects_asks_none :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.asksNone App.Serve.impl App.Serve.json.reader) App.Serve.remote
+        Target.impl := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_watches_none :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.watchesNone App.Serve.impl App.Serve.json.result) App.Serve.remote
+        Target.impl := by
+  sorry
+
 theorem serve_is_jsonrpc :
     App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
       Terminal.Mediation.versionNumber App.cli := by
@@ -1136,6 +1150,12 @@ theorem serve_is_jsonrpc_rejects_kept :
 theorem serve_is_jsonrpc_rejects_off_build :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
         Terminal.Mediation.versionNumber (App.Cli.offBuild App.cli) := by
+  sorry
+
+@[kills serve_is_jsonrpc]
+theorem serve_is_jsonrpc_rejects_never_ready :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.neverReady App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 theorem subscriptions_exact :

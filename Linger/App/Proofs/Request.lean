@@ -102,8 +102,8 @@ theorem OneRequest.remote_exact (h : OneRequest J C M R T) (request : Api.Reques
       T.argv t = t.command ++ ["linger", "serve"] ∧
       (carry (T.argv t) bytes = none ∨ carry (T.argv t) bytes = some bytes) := by
   refine
-    ⟨h.2.2.2.2.1 request name input messages status replied shows host, h.2.2.2.2.2.2.2.2.2 t, ?_⟩
-  rw [h.2.2.2.2.2.2.2.2.2 t]
+    ⟨h.2.2.2.2.1 request name input messages status replied shows host, h.2.2.2.2.2.2.2.2.2.1 t, ?_⟩
+  rw [h.2.2.2.2.2.2.2.2.2.1 t]
   exact delivers bytes
 
 end Linger.App.Serve
@@ -161,6 +161,75 @@ theorem reach_cleanHandshake :
   simp only [greet, State.phase]
   rfl
 
+/-- **A ready connection performs a request alone on its line as that request, as its only
+effect**: under the line's first ticket, when its call opens no subscription, and under the
+request's id, opening its watch, when the call asks for a watch and the connection holds no
+subscription and no watch under that id, and fewer than `maxWatches` watches, which no two of its
+watches sharing an id (`Keyed`) counts. -/
+theorem ready_request (s : State) (keyed : Keyed s) (version : String) (v : ExactJSON.Value)
+    (id : Id) (params : ExactJSON.Value) (m : Method) (c : Call) (req : Api.Request)
+    (bytes : List UInt8) (ready : s.phase = .ready version)
+    (asked : ExactJSON.RPC.request? v = some (some id, c.method, params))
+    (read : Method.reader.fromValue? (.table #[(c.method, params)]) = .ok m)
+    (called : m.call? = some c) (parsed : c.request? = .ok (req, bytes)) :
+    (c.subscribes = false →
+        ∃ ticket,
+          (step s (.received (.ok v))).2 = [.perform (.call ticket) c.method req bytes s.client]) ∧
+      (c.watches = true →
+        s.subscription ≠ some id →
+        s.watching id = none →
+        (∀ ids : List Id,
+          ids.Nodup → (∀ i ∈ ids, (s.watching i).isSome) → ids.length < maxWatches) →
+        (step s (.received (.ok v))).2 = [.perform (.stream id) c.method req bytes s.client] ∧
+          ((step s (.received (.ok v))).1.watching id).isSome) := by
+  have notGreet := greets_call called
+  have rc :
+    readyCall (some (some id)) (s.nextTicket + maxAsks) s m =
+      performs s (some (some id)) (s.nextTicket + maxAsks) c.method req bytes c.host :=
+    readyCall_call called parsed
+  refine ⟨fun other => ?_, fun watches unopened unwatched room => ?_⟩
+  · have hp :=
+      performs_ticket s (some (some id)) c.method req bytes c.host
+        (by
+          rw [subscribes_method]; exact other)
+    refine ⟨s.nextTicket, ?_⟩
+    rw [line_alone s v id c.method params m asked read notGreet version ready
+        (by
+          rw [rc, hp]; exact .inr rfl),
+      rc, hp]
+  · have subscribing : subscribes c.method = true := by
+      rw [subscribes_method]
+      cases c <;>
+        first
+        | rfl
+        | simp [Call.watches] at watches
+    have notTable : c.method ≠ "sessions/subscribe" := by
+      cases c <;>
+        first
+        | (simp [Call.watches] at watches; done)
+        | simp [Call.method]
+    have fewer : s.watches.length < maxWatches := by
+      obtain ⟨nodup, held, len⟩ := keyed.counts
+      rw [← len]
+      exact room _ nodup held
+    have hp :=
+      performs_watch s id (s.nextTicket + maxAsks) c.method req bytes c.host subscribing notTable
+        fewer unopened unwatched
+    refine
+      ⟨by
+        rw [line_alone s v id c.method params m asked read notGreet version ready
+            (by
+              rw [rc, hp]; exact .inl rfl),
+          rc, hp],
+        ?_⟩
+    change ((step s (.received (.ok v))).1.watches.lookup id).isSome
+    rw [(line_one s v id c.method params m asked read notGreet version ready).2, rc, hp]
+    change ((s.watches ++ [(id, _)]).lookup id).isSome
+    rw [lookup_append_one]
+    change ((s.watching id).or _).isSome
+    rw [unwatched]
+    simp
+
 /-- linger's calls name one request and get one answer. -/
 theorem one_request_holds : OneRequest json cli impl remote Linger.Target.impl := by
   rw [OneRequest, cli_parse, cli_answer, cli_code, json_request?, json_result, json_reader,
@@ -177,6 +246,9 @@ theorem one_request_holds : OneRequest json cli impl remote Linger.Target.impl :
         Remote.heard_answered messages status replied shows, Remote.heard_refused messages status,
         Remote.found_answer replied shows, Remote.said_eq host shows⟩,
       Remote.rows_exact, Remote.refusing_iff, Remote.sendUncounted_iff, Remote.keysUncounted_iff,
-      Linger.Target.Remote.argv_eq⟩
+      Linger.Target.Remote.argv_eq,
+      fun evs version v id params m c req bytes ready asked read called parsed =>
+      ready_request _ (keyed_reached evs) version v id params m c req bytes ready asked read called
+        parsed⟩
 
 end Linger.App.Serve
