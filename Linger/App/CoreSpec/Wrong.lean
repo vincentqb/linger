@@ -1,6 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.JsonRpc
 public import Linger.Os.CoreSpec.Wrong
 
 public section
@@ -1920,6 +1921,80 @@ def performsAs {σ : Type} (request : Api.Request) (step : σ → Event → σ �
       (step s (.received (.ok (.array items)))).2.map (retarget request))
   | ev => step s ev
 
+/-- Whether a call is `sessions/unsubscribe`. -/
+@[expose]
+def Method.unsubscribes : Method → Bool
+  | .«sessions/unsubscribe» _ => true
+  | _ => false
+
+/-- Whether a call is a control of an attach or a table (`Method.control?`). -/
+@[expose]
+def Method.controls (m : Method) : Bool := m.control?.isSome
+
+/-- Whether a call is a subscription's request (`Call.subscribes`). -/
+@[expose]
+def Method.subscribes (m : Method) : Bool := m.call?.any Call.subscribes
+
+/-- A part of wrong parts: what `step` does, but at a line whose one effect is its response, the
+response JSON-RPC gives the line, whose calls `reader` reads, with the answers `answers` gives at
+`s`, when it gives some. -/
+@[expose]
+def reanswered {σ : Type} (reader : FromValue Method)
+    (answers :
+      σ → Except ExactJSON.ReadError Value → Option (List (Except ExactJSON.RPC.Error Value)))
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received read =>
+    match (step s (.received read)).2, (answers s read).bind (respondIn reader read) with
+    | [.respond _], some response => ((step s (.received read)).1, [.respond response])
+    | _, _ => step s (.received read)
+  | ev => step s ev
+
+/-- A part of wrong parts, of the calls `reader` reads and of states read as `phase`: `answer` for
+each call of a batch at a ready connection, when each is one `each` picks. -/
+@[expose]
+def batchAnswered {σ : Type} (reader : FromValue Method) (phase : σ → Phase) (each : Method → Bool)
+    (answer : Except ExactJSON.RPC.Error Value) (s : σ) :
+    Except ExactJSON.ReadError Value → Option (List (Except ExactJSON.RPC.Error Value))
+  | .ok (.array items) =>
+    match phase s, Calls reader (.ok (.array items)) with
+    | .ready _, m :: ms => if (m :: ms).all each then some ((m :: ms).map fun _ => answer) else none
+    | _, _ => none
+  | _ => none
+
+/-- A part of wrong parts, of what `serve` reads and writes as JSON, `J`, and of states read as
+`phase`, `subscription` and `watching`: the answers of a batch's calls at a ready connection, each
+as the calls before it left the connection (`Line.calls`), the first two traded, when it has two. -/
+@[expose]
+def traded {σ D : Type} (J : Json) (phase : σ → Phase) (subscription : σ → Option Id)
+    (watching : σ → Id → Option (Watch D)) (s : σ) :
+    Except ExactJSON.ReadError Value → Option (List (Except ExactJSON.RPC.Error Value))
+  | .ok (.array items) =>
+    match phase s,
+      Line.answers J.result (fun _ => (.done, {}))
+        (Line.calls J (phase s) none
+          { subscription := subscription s, watching := watching s, performed := 0 }
+          (Calls J.reader (.ok (.array items))))
+        [] with
+    | .ready _, first :: second :: rest => some (second :: first :: rest)
+    | _, _ => none
+  | _ => none
+
+/-- Whether a line is `initialize`, a request of its own. -/
+@[expose]
+def initializing : Except ExactJSON.ReadError Value → Bool
+  | .ok v => (ExactJSON.RPC.request? v).any fun r => r.1.isSome && r.2.1 == "initialize"
+  | .error _ => false
+
+/-- A part of wrong parts, of the calls `reader` reads and of states read as `phase`: `unsupported`
+for `initialize`, a request of its own, at a ready connection. -/
+@[expose]
+def initializedAgain {σ : Type} (reader : FromValue Method) (phase : σ → Phase) (s : σ)
+    (read : Except ExactJSON.ReadError Value) : Option (List (Except ExactJSON.RPC.Error Value)) :=
+  match phase s with
+  | .ready _ =>
+    if initializing read then some ((Calls reader read).map fun _ => .error unsupported) else none
+  | _ => none
+
 /-! ## Wrong connections
 
 Each kill of a headline over `serve`'s connection changes its transition to a wrong part above. -/
@@ -2477,6 +2552,49 @@ def Machine.sendsTwice (M : Machine W) (reader : FromValue Method) : Machine W :
 @[expose]
 def Machine.performsAs (M : Machine W) (request : Api.Request) : Machine W :=
   { M with step := Serve.performsAs request M.step }
+
+/-- A wrong connection, of what `serve` reads and writes as JSON, `J`: one that answers each of
+the first two calls of a batch with the other's answer (`traded`). -/
+@[expose]
+def Machine.traded (M : Machine W) (J : Json) : Machine W :=
+  { M with
+    step := Serve.reanswered J.reader (Serve.traded J M.phase M.subscription M.watching) M.step }
+
+/-- A wrong connection, of what `serve` reads and writes as JSON, `J`: one that answers `done`
+each `sessions/unsubscribe` of a batch of them, whatever it names (`batchAnswered`). -/
+@[expose]
+def Machine.unsubscribedDone (M : Machine W) (J : Json) : Machine W :=
+  { M with
+    step :=
+      Serve.reanswered J.reader
+        (Serve.batchAnswered J.reader M.phase Method.unsubscribes (.ok (J.result .done {})))
+        M.step }
+
+/-- A wrong connection, of what `serve` reads and writes as JSON, `J`: one that answers `done`
+each control of a batch of them, which a batch may not hold (`batchAnswered`). -/
+@[expose]
+def Machine.controlsDone (M : Machine W) (J : Json) : Machine W :=
+  { M with
+    step :=
+      Serve.reanswered J.reader
+        (Serve.batchAnswered J.reader M.phase Method.controls (.ok (J.result .done {}))) M.step }
+
+/-- A wrong connection, whose calls `reader` reads: one that answers `initialize`, a request of
+its own, at a ready connection with `unsupported` (`initializedAgain`). -/
+@[expose]
+def Machine.unsupportedAgain (M : Machine W) (reader : FromValue Method) : Machine W :=
+  { M with step := Serve.reanswered reader (Serve.initializedAgain reader M.phase) M.step }
+
+/-- A wrong connection, of what `serve` reads and writes as JSON, `J`: one that answers each
+subscription's request of a batch of them with the `refused` result, as it answers one alone that
+opened nothing (`batchAnswered`). -/
+@[expose]
+def Machine.asAlone (M : Machine W) (J : Json) : Machine W :=
+  { M with
+    step :=
+      Serve.reanswered J.reader
+        (Serve.batchAnswered J.reader M.phase Method.subscribes (.ok (J.result .refused {})))
+        M.step }
 
 end
 

@@ -1,6 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
+public import Linger.App.CoreSpec.JsonRpc
 import ExactJSON.Read
 import Linger.App.CoreCode.Serve
 import Linger.Session.CoreCode.Build
@@ -11,6 +12,7 @@ import all Linger.App.Proofs.Serve
 import all Linger.App.Proofs.Table
 import Linger.App.CoreCode.Json
 import all Linger.App.Proofs.Json
+import all Linger.App.Proofs.Line
 
 /-! # `serve` speaks JSON-RPC 2.0
 
@@ -53,7 +55,10 @@ theorem IsJsonRpc.serve_refuses_unread (h : IsJsonRpc J valueRead M versionNumbe
 /-- **`serve_responds`, which `serve_is_jsonrpc` replaced**: of any connection that speaks JSON-RPC,
 at every state it holds, a line that opens no subscription and hands no control on to await its
 daemon's or its host's answer gets, once the requests it performs answered, the response JSON-RPC
-gives it with an answer for each of its calls, the results of those requests among them. -/
+gives it with an answer for each of its calls, the results of those requests among them, in ticket
+order: each call's answer at its own place (`Line.answers`), of which there is one for each slot,
+one for each call (`Line.slots_length`), and a request performed for each ticket, so that each
+ticket's result is the answer of a call that performs (`Line.answers_sublist`). -/
 theorem IsJsonRpc.serve_responds (h : IsJsonRpc J valueRead M versionNumber C) (evs : List Event)
     (read : Except ExactJSON.ReadError Value) (results : Nat → Api.Found × Shows) (order : List Nat)
     (asks :
@@ -74,8 +79,13 @@ theorem IsJsonRpc.serve_responds (h : IsJsonRpc J valueRead M versionNumber C) (
                 Except ExactJSON.RPC.Error Value)).Sublist
           answers ∧
         Responses M.step (reach M.init M.step evs) read results order =
-          (respondIn J.reader read answers).toList :=
-  h.2.2.2.1 evs read results order asks forwards answering
+          (respondIn J.reader read answers).toList := by
+  obtain ⟨asked, same⟩ := h.2.2.2.1 evs read results order asks forwards answering
+  refine ⟨_, ?_, ?_, same⟩
+  · rw [Line.answers_length, Line.slots_length]
+  · refine Line.answers_sublist _ _ _ _ ?_
+    rw [← asked]
+    exact tickets_length_le _
 
 /-- **`serve_negotiated`, which `serve_is_jsonrpc` replaced**: of any connection that speaks
 JSON-RPC, at every state it holds, it negotiates before it acts and notifies only subscriptions
@@ -114,7 +124,7 @@ theorem is_jsonrpc_holds :
     IsJsonRpc json ExactJSON.Value.read impl Terminal.Mediation.versionNumber cli := by
   rw [IsJsonRpc, cli_build, json_reader, json_readLine, json_result]
   exact
-    ⟨Method.reader_lawful, funext readLine_eq, fun _ => refuses_unread _, fun _ => responds _,
+    ⟨Method.reader_lawful, funext readLine_eq, fun _ => refuses_unread _, fun _ => responds_line _,
       fun evs => negotiated _ (awaits_bounded evs), fun _ => step_initialize _, fun _ =>
       step_initialized _, fun _ => step_answered_stream _⟩
 

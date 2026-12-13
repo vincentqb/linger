@@ -482,7 +482,7 @@ call whose words its command line does not take, or whose `data` is no base64, w
 def Call.request? (call : Call) : Except String (Api.Request × List UInt8) :=
   match Api.parse call.words, call.input with
   | some request, some bytes => .ok (request, bytes)
-  | some _, none => .error "data is no base64"
+  | some _, none => .error notBase64
   | none, _ => .error "params its command line does not take"
 
 /-- An answer's result: its name and its code, and what `shows` shows. -/
@@ -493,23 +493,6 @@ def answered (answer : Os.Answer) (shows : Shows) : Result :=
 found (`Api.answer`), its name and its code, then what it shows. -/
 def result (found : Api.Found) (shows : Shows) : ExactJSON.Value :=
   ExactJSON.toValue (answered (Api.answer found) shows)
-
-/-- The most requests one line performs: a call past them is refused. -/
-def maxAsks : Nat := 64
-
-/-- Why a call past the `maxAsks` requests its line performed is refused. -/
-def tooMany : String := "a line performs at most 64 requests"
-
-/-- The error of `initialize` in a version `serve` does not speak. -/
-def unsupported : ExactJSON.RPC.Error :=
-  ExactJSON.RPC.invalidParams
-    s!"unsupported protocol version: serve speaks {String.intercalate ", " versions}"
-
-/-- How a line holds its call: alone, as a request with this id or a notification (`none`), or not
-alone, in a batch (`none`). -/
-def single : Except ExactJSON.ReadError ExactJSON.Value → Option (Option Id)
-  | .ok v => (ExactJSON.RPC.request? v).map (·.1)
-  | .error _ => none
 
 /-- `sessions/unsubscribe` of the subscription `key` names: the sessions table's, a watch's, or both
 when they share the id, each closed; a watch, an attach or a table not answered yet is answered
@@ -675,7 +658,7 @@ def converse (s : State) (ctx : Option (Option Id)) (key : Id) (detach : Bool)
 def keyFrames (data : String) : Except String (List Session.Wire.Msg) :=
   match Base64.decode data.toList with
   | some bytes => .ok (Session.Wire.inputFrames bytes)
-  | none => .error "data is no base64"
+  | none => .error notBase64
 
 /-- `session/resize`'s size of an attach's terminal, one the emulator keeps as it is, as `resize`
 takes it, or why not. -/
@@ -683,10 +666,6 @@ def sizeFrames (cols rows : Nat) : Except String (List Session.Wire.Msg) :=
   if Terminal.Vt.clampDim cols = cols ∧ Terminal.Vt.clampDim rows = rows then
     .ok [.resize cols.toUInt32 rows.toUInt32]
   else .error sizeRange
-
-/-- Why `session/detach` or `session/resize` naming both a session and a subscription, or neither,
-is refused. -/
-def oneTarget : String := "the params name either a session or a subscription"
 
 /-- What a ready connection does with a call: `sessions/unsubscribe`, the requests of an attach's
 conversation, which name the attach by its subscription (`converse`), and each method `methods`
@@ -708,11 +687,6 @@ def readyCall (ctx : Option (Option Id)) (limit : Nat) (s : State) :
       | .error why => (s, [], .now (.error (ExactJSON.RPC.invalidParams why)))
     | none => (s, [], .now (.error notInitialized))
 
-/-- Whether a call is the handshake's: `initialize` or `initialized`. -/
-def Method.greets : Method → Bool
-  | .initialize .. | .initialized => true
-  | _ => false
-
 /-- **The handshake**, a call of a message of its own, a request with an id (`some`) or a
 notification (`none`), as `asked` says: `initialize`, a request, before anything else, keeps the
 name its client gave, when it is clean text, and chooses the version it asked for, when `serve`
@@ -733,7 +707,7 @@ def greet (s : State) (asked : Option Id) :
                   Linger.Session.Build.number)))
         else (s, .error unsupported)
       else (s, .error (ExactJSON.RPC.invalidParams unclean))
-    | some _, _ => (s, .error (refused "already initialized"))
+    | some _, _ => (s, .error (refused alreadyInitialized))
     | none, _ => (s, .error (refused alone))
   | .initialized =>
     match asked, s.phase with

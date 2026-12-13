@@ -2500,51 +2500,6 @@ theorem settle_quiet (results : Nat → Api.Found × Shows) :
     | now a => rfl
     | stream => rfl
 
-theorem answers_length (results : Nat → Api.Found × Shows) :
-    ∀ slots : List Slot,
-      slots.any Slot.streams = false →
-        ((slots.map (Slot.settle results)).filterMap Slot.answer?).length = slots.length
-  | [] => fun _ => rfl
-  | slot :: slots => fun h => by
-    simp only [List.any_cons, Bool.or_eq_false_iff] at h
-    obtain ⟨here, rest⟩ := h
-    have ih := answers_length results slots rest
-    cases slot with
-    | later t =>
-      simp only [List.map_cons, Slot.settle, List.filterMap_cons, Slot.answer?, List.length_cons, ih]
-    | now a =>
-      obtain ⟨found, shows⟩ | e := a
-      · simp only [List.map_cons, Slot.settle, List.filterMap_cons, Slot.answer?, List.length_cons,
-          ih]
-      · simp only [List.map_cons, Slot.settle, List.filterMap_cons, Slot.answer?, List.length_cons,
-          ih]
-    | stream => simp [Slot.streams] at here
-
-theorem settle_sublist (results : Nat → Api.Found × Shows) :
-    ∀ slots : List Slot,
-      slots.any Slot.streams = false →
-        ((slots.filterMap Slot.ticket?).map fun t =>
-              (.ok (result (results t).1 (results t).2) :
-                Except ExactJSON.RPC.Error Value)).Sublist
-          ((slots.map (Slot.settle results)).filterMap Slot.answer?)
-  | [] => fun _ => List.Sublist.slnil
-  | slot :: slots => fun h => by
-    simp only [List.any_cons, Bool.or_eq_false_iff] at h
-    obtain ⟨here, rest⟩ := h
-    have ih := settle_sublist results slots rest
-    cases slot with
-    | later t =>
-      simp only [List.map_cons, Slot.settle, List.filterMap_cons, Slot.answer?, Slot.ticket?,
-        List.map_cons]
-      exact ih.cons_cons _
-    | now a =>
-      obtain ⟨found, shows⟩ | e := a
-      · simp only [List.map_cons, Slot.settle, List.filterMap_cons, Slot.answer?, Slot.ticket?]
-        exact ih.cons _
-      · simp only [List.map_cons, Slot.settle, List.filterMap_cons, Slot.answer?, Slot.ticket?]
-        exact ih.cons _
-    | stream => simp [Slot.streams] at here
-
 theorem holds_of_ticket {t : Nat} {read : Except ExactJSON.ReadError Value} {slots : List Slot}
     (h : t ∈ slots.filterMap Slot.ticket?) : Pending.holds t { read, slots } = true := by
   simp only [Pending.holds, List.any_eq_true]
@@ -2627,95 +2582,6 @@ theorem fold_answers (results : Nat → Api.Found × Shows) (read : Except Exact
       simp only [List.foldl_nil, responses_respond, Pending.response]
       rw [← settle_quiet results _ wt, settled]
 
-/-- **The responses a connection writes to a line**, the line's own and those of the steps that
-hear its requests answer: the one JSON-RPC gives the line, each call answered in turn, a request's
-with what it found and shows. -/
-theorem responds (s : State) (read : Except ExactJSON.ReadError Value)
-    (results : Nat → Api.Found × Shows) (order : List Nat)
-    (asks :
-      ∀ (id : Id) (method : String) (request : Api.Request) (input : List UInt8) (client : String),
-        Effect.perform (.stream id) method request input client ∉ (step s (.received read)).2)
-    (forwards :
-      ∀ (key asker : Id) (messages : List Session.Wire.Msg),
-        Effect.relay key (some asker) messages ∉ (step s (.received read)).2 ∧
-          Effect.forward key (some asker) messages ∉ (step s (.received read)).2)
-    (answering : order.Perm (tickets (step s (.received read)).2)) :
-    ∃ answers : List (Except ExactJSON.RPC.Error Value),
-      answers.length = (Calls Method.reader read).length ∧
-        ((tickets (step s (.received read)).2).map fun ticket =>
-              (.ok (result (results ticket).1 (results ticket).2) :
-                Except ExactJSON.RPC.Error Value)).Sublist
-          answers ∧
-        Responses step s read results order = (respondIn Method.reader read answers).toList := by
-  unfold Responses
-  rcases received_line s read with ⟨asked, m, hs, hc, hg, hstep⟩ | hstep
-  · have nt : tickets (step s (.received read)).2 = [] := by
-      rw [hstep]
-      exact tickets_respond _
-    rw [nt] at answering ⊢
-    obtain rfl := List.Perm.eq_nil answering
-    refine ⟨[(greet s asked m).2], by rw [hc]; rfl, List.nil_sublist _, ?_⟩
-    rw [List.foldl_nil, hstep]
-    exact responses_respond _
-  · obtain ⟨s', effects, slots, facts, form⟩ := handleLine_cases s read
-    rw [hstep] at asks forwards answering ⊢
-    rcases form with ⟨st, h⟩ | ⟨st, wt, h⟩ | ⟨st, wt, h⟩
-    · rw [h] at asks forwards
-      rcases facts.streams st with ⟨id, method, request, input, client, held⟩ |
-        ⟨key, asker, messages, held | held⟩
-      · exact absurd held (asks id method request input client)
-      · exact absurd held (forwards key asker messages).1
-      · exact absurd held (forwards key asker messages).2
-    · rw [h] at answering ⊢
-      have ready : ∃ version, s.stage = .ready version := by
-        cases hst : s.stage with
-        | ready version => exact ⟨version, rfl⟩
-        | fresh =>
-          obtain ⟨-, all⟩ := facts.unready fun v h => by rw [hst] at h; cases h
-          exact absurd wt (by
-            simp only [List.any_eq_true, not_exists, not_and, Bool.not_eq_true]
-            intro slot held
-            obtain ⟨e, rfl⟩ := all slot held
-            rfl)
-        | negotiated version =>
-          obtain ⟨-, all⟩ := facts.unready fun v h => by rw [hst] at h; cases h
-          exact absurd wt (by
-            simp only [List.any_eq_true, not_exists, not_and, Bool.not_eq_true]
-            intro slot held
-            obtain ⟨e, rfl⟩ := all slot held
-            rfl)
-      refine
-        ⟨(slots.map (Slot.settle results)).filterMap Slot.answer?, ?_, ?_, ?_⟩
-      · rw [answers_length results slots st, facts.length]
-      · rw [facts.tickets]
-        exact settle_sublist results slots st
-      · dsimp only
-        rw [responses_quiet facts.quiet]
-        obtain ⟨version, hv⟩ := ready
-        rw [facts.tickets] at answering
-        have more :=
-          fold_answers results read s'.pending order
-            { s' with pending := { read, slots } :: s'.pending } slots []
-            ⟨version, by rw [← hv]; exact facts.stage⟩ rfl answering
-            (fun h => by
-              subst h
-              exact (waits_tickets slots).mp wt (List.Perm.nil_eq answering).symm)
-            st (by rw [facts.range]; exact List.nodup_range')
-        rw [more, List.nil_append]
-    · rw [h] at answering ⊢
-      have nt : tickets (effects ++ (respondIn Method.reader read
-          (slots.filterMap Slot.answer?)).toList.map Effect.respond) = [] := by
-        rw [tickets_append, tickets_respond, List.append_nil, facts.tickets]
-        exact no_tickets slots wt
-      rw [nt] at answering ⊢
-      obtain rfl := List.Perm.eq_nil answering
-      refine ⟨(slots.map (Slot.settle results)).filterMap Slot.answer?, ?_, List.nil_sublist _, ?_⟩
-      · rw [answers_length results slots st, facts.length]
-      · rw [List.foldl_nil]
-        dsimp only
-        rw [responses_append, responses_quiet facts.quiet, responses_respond, List.nil_append,
-          settle_quiet results slots wt]
-
 /-- **A line performs at most `maxAsks` requests.** -/
 theorem received_asks (s : State) (read : Except ExactJSON.ReadError Value) :
     (tickets (step s (.received read)).2).length ≤ maxAsks := by
@@ -2768,9 +2634,9 @@ theorem greet_cases (s : State) (asked : Option Id) (m : Method) :
         · exact .inr (.inr ⟨ExactJSON.RPC.invalidParams unclean, by
             simp only [greet, State.phase, stage, clean, Bool.false_eq_true, ↓reduceIte]⟩)
       | negotiated v =>
-        exact .inr (.inr ⟨refused "already initialized", by simp only [greet, State.phase, stage]⟩)
+        exact .inr (.inr ⟨refused alreadyInitialized, by simp only [greet, State.phase, stage]⟩)
       | ready v =>
-        exact .inr (.inr ⟨refused "already initialized", by simp only [greet, State.phase, stage]⟩)
+        exact .inr (.inr ⟨refused alreadyInitialized, by simp only [greet, State.phase, stage]⟩)
   case initialized =>
     cases asked with
     | some id => exact .inr (.inr ⟨refused alone, rfl⟩)

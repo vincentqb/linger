@@ -1792,77 +1792,45 @@ def Negotiated {σ D : Type} (reader : FromValue Method) (init : σ) (phase : σ
         ev = .received (.ok (request other "sessions/unsubscribe" (Subscription.json ⟨id⟩))) →
         watching (step s ev).1 id = none
 
-/-- **`serve` speaks JSON-RPC 2.0**, given what it reads and writes as JSON, `J`, whose `reader`
-reads a method's call, whose `readLine` reads a line and whose `result` gives its results, JSON's
-reader of any spelling, nested at most a depth deep, its connection, `M` (`Machine`), its first
-state, how its states read as a phase, a subscription and watches, and its transition, linger's
-version and the command line `C`, whose build is this binary's: it reads methods lawfully
-(`ExactJSON.LawfulValue`); it reads a line's JSON text in any spelling, nested at most
-`Listing.depth` deep; and at every state it holds (`Reached`), a line that holds no call it reads
-gets the response JSON-RPC gives it (`respondIn`) and changes nothing; a line that opens no
-subscription and relays no control to await its daemon's confirmation, nor forwards one to a host,
-gets, once the requests it performs answered, one
-at a time in any order, the response JSON-RPC gives it with an answer for each of its calls, the
-results of those requests among them, in order; it negotiates before it acts and notifies only
-subscriptions open (`Negotiated`); before its handshake, `initialize`, a request of its own
-with a version it speaks and a clean client name, gets the welcome that names that version,
-linger's version and this build; once it negotiated a version, `initialized`, a notification of its
-own that its reader reads, makes it ready in that version; and once it is ready, the reply of a
-request performed for a subscription answers the request that opened it, with its results
-(`J.result`), and nothing else. -/
-@[expose, reducible]
-def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
-    (valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value) (M : Machine W)
-    (versionNumber : String) (C : Cli) : Prop :=
-  @ExactJSON.LawfulValue Method ⟨Method.json⟩ J.reader ∧
-    J.readLine = valueRead Linger.Display.Listing.depth ∧
-    Reached M.init M.step
-      (fun s =>
-        ∀ read,
-          Calls J.reader read = [] →
-            M.step s (.received read) =
-              (s, (respondIn J.reader read []).toList.map Effect.respond)) ∧
-    Reached M.init M.step
-      (fun s =>
-        ∀ read (results : Nat → Api.Found × Shows) (order : List Nat),
-          (∀ id method request input client,
-              Effect.perform (.stream id) method request input client ∉
-                (M.step s (.received read)).2) →
-            (∀ key asker messages,
-              Effect.relay key (some asker) messages ∉ (M.step s (.received read)).2 ∧
-                Effect.forward key (some asker) messages ∉ (M.step s (.received read)).2) →
-            order.Perm (tickets (M.step s (.received read)).2) →
-            ∃ answers : List (Except ExactJSON.RPC.Error Value),
-              answers.length = (Calls J.reader read).length ∧
-                ((tickets (M.step s (.received read)).2).map fun ticket =>
-                      (.ok (J.result (results ticket).1 (results ticket).2) :
-                        Except ExactJSON.RPC.Error Value)).Sublist
-                  answers ∧
-                Responses M.step s read results order = (respondIn J.reader read answers).toList) ∧
-    Reached M.init M.step
-      (fun s => ∀ ev, Negotiated J.reader M.init M.phase M.subscription M.watching M.step s ev) ∧
-    Reached M.init M.step
-      (fun s =>
-        ∀ id (asked : Initialize),
-          M.phase s = .fresh →
-            asked.protocolVersion ∈ versions →
-            ClientName asked.clientInfo.name →
-            (M.step s (.received (.ok (request id "initialize" asked.json)))).2 =
-              [.respond
-                  (ExactJSON.RPC.response id
-                    (.ok (welcome asked.protocolVersion versionNumber C.build)))]) ∧
-    Reached M.init M.step
-      (fun s =>
-        ∀ (version : String) (v : Value) (params : Value),
-          M.phase s = .negotiated version →
-            ExactJSON.RPC.request? v = some (none, "initialized", params) →
-            J.reader.fromValue? (.table #[("initialized", params)]) = .ok .initialized →
-            M.phase (M.step s (.received (.ok v))).1 = .ready version) ∧
-    Reached M.init M.step
-      (fun s =>
-        ∀ (version : String) (id : Id) (found : Api.Found) (shows : Shows),
-          M.phase s = .ready version →
-            (M.step s (.answered (.stream id) found shows)).2 = [.answer id (J.result found shows)])
+/-- The most requests one line performs: a call past them is refused. -/
+@[expose]
+def maxAsks : Nat := 64
+
+/-- Why a call past the `maxAsks` requests its line performed is refused. -/
+@[expose]
+def tooMany : String := "a line performs at most 64 requests"
+
+/-- The error of `initialize` in a version `serve` does not speak. -/
+@[expose]
+def unsupported : ExactJSON.RPC.Error :=
+  ExactJSON.RPC.invalidParams
+    s!"unsupported protocol version: serve speaks {String.intercalate ", " versions}"
+
+/-- Why `serve` refuses `initialize` once one was answered. -/
+@[expose]
+def alreadyInitialized : String := "already initialized"
+
+/-- Why `serve` refuses `session/input` whose `data` is no base64. -/
+@[expose]
+def notBase64 : String := "data is no base64"
+
+/-- How a line holds its call: alone, as a request with this id or a notification (`none`), or not
+alone, in a batch (`none`). -/
+@[expose]
+def single : Except ExactJSON.ReadError ExactJSON.Value → Option (Option Id)
+  | .ok v => (ExactJSON.RPC.request? v).map (·.1)
+  | .error _ => none
+
+/-- Whether a call is the handshake's: `initialize` or `initialized`. -/
+@[expose]
+def Method.greets : Method → Bool
+  | .initialize .. | .initialized => true
+  | _ => false
+
+/-- Why `session/detach` or `session/resize` naming both a session and a subscription, or neither,
+is refused. -/
+@[expose]
+def oneTarget : String := "the params name either a session or a subscription"
 
 /-- **A screen's table is exact**, of the connection whose states read as `watching`, whose
 transition is `step`, whose results are `result` and whose updates are `changes`, at `s` for the

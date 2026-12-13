@@ -21,6 +21,7 @@ public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Cli
 import all Linger.App.Proofs.JsonRpc
+import all Linger.App.Proofs.JsonRpc.Lines
 import all Linger.App.Proofs.Request
 import all Linger.App.Proofs.Subscriptions
 import all Linger.App.Proofs.Subscriptions.Screens
@@ -918,7 +919,7 @@ theorem serve_is_jsonrpc_rejects_one_by_one :
         [.respond (ExactJSON.RPC.response .null (.error ExactJSON.RPC.invalidRequest)),
           .respond (ExactJSON.RPC.response .null (.error ExactJSON.RPC.invalidRequest))]) := by
     simp [App.Serve.oneByOne, one]
-  have responds := h.2.2.2.1 []
+  have responds := App.Serve.IsJsonRpc.serve_responds h []
   simp only [App.Serve.Machine.oneByOne, App.Serve.impl, App.Serve.reach,
     List.foldl_nil] at responds
   obtain ⟨answers, -, -, same⟩ :=
@@ -1482,6 +1483,31 @@ theorem serve_is_jsonrpc_rejects_unanswered :
   rw [reached] at k
   have k1 := k App.Serve.protocolVersion (.integer 2) .done {} rfl
   simp [App.Serve.unanswered] at k1
+
+theorem serve_is_jsonrpc_rejects_traded :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.traded App.Serve.impl App.Serve.json) Terminal.Mediation.versionNumber
+        App.cli := App.Serve.IsJsonRpc.rejects_traded
+
+theorem serve_is_jsonrpc_rejects_unsubscribed_done :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.unsubscribedDone App.Serve.impl App.Serve.json)
+        Terminal.Mediation.versionNumber App.cli := App.Serve.IsJsonRpc.rejects_unsubscribedDone
+
+theorem serve_is_jsonrpc_rejects_controls_done :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.controlsDone App.Serve.impl App.Serve.json)
+        Terminal.Mediation.versionNumber App.cli := App.Serve.IsJsonRpc.rejects_controlsDone
+
+theorem serve_is_jsonrpc_rejects_unsupported_again :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.unsupportedAgain App.Serve.impl App.Serve.json.reader)
+        Terminal.Mediation.versionNumber App.cli := App.Serve.IsJsonRpc.rejects_unsupportedAgain
+
+theorem serve_is_jsonrpc_rejects_as_alone :
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+        (App.Serve.Machine.asAlone App.Serve.impl App.Serve.json) Terminal.Mediation.versionNumber
+        App.cli := App.Serve.IsJsonRpc.rejects_asAlone
 
 theorem subscriptions_exact :
     App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli

@@ -4,7 +4,6 @@ public import Verify.Harness
 public import Linger.App.CoreSpec
 
 import Linger.App.CoreCode.Codec
-import Linger.App.CoreCode.Serve
 import Linger.App.WorldCode.Serve
 
 import Linger.Selector.CoreCode.Picker
