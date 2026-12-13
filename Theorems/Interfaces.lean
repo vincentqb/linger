@@ -1599,7 +1599,7 @@ theorem subscriptions_exact_rejects_keep_all :
         (App.Serve.Screener.keepAll App.Serve.screen) App.Serve.remote App.Serve.peer := by
   intro h
   -- a log that keeps every entry keeps one past a cap of none
-  have := (h.2.2.2.2.2.2.2 (α := Unit) 0 [()]).1
+  have := (h.2.2.2.2.2.2.2.1 (α := Unit) 0 [()]).1
   simp [App.Serve.Screener.keepAll, App.Serve.Log.keepAll] at this
 
 theorem subscriptions_exact_rejects_undecoded :
@@ -2020,11 +2020,17 @@ theorem subscriptions_exact_rejects_text_keys :
   intro h
   exact App.Serve.Remote.relays_rejects_textKeys h.2.2.2.2.2.1
 
+theorem subscriptions_exact_rejects_doubled :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen (App.Serve.RemoteClient.doubled App.Serve.remote) App.Serve.peer := by
+  intro h
+  exact App.Serve.Remote.keys_rejects_doubled h.2.2.2.2.2.2.2.2
+
 theorem subscriptions_exact_rejects_uncounted_log :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         (App.Serve.Screener.uncountedLog App.Serve.screen) App.Serve.remote App.Serve.peer := by
   intro h
-  exact App.Serve.Log.rejects_uncounted (h.2.2.2.2.2.2.2 (α := Unit) 0 [()]).2.1
+  exact App.Serve.Log.rejects_uncounted (h.2.2.2.2.2.2.2.1 (α := Unit) 0 [()]).2.1
 
 theorem subscriptions_exact_rejects_history_shown :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops

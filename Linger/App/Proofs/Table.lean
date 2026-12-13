@@ -5,7 +5,6 @@ public import Linger.App.CoreSpec.Wrong
 import all Linger.App.CoreSpec
 import all Linger.App.CoreCode.Serve
 import all Linger.App.CoreCode.Peer
-import Linger.App.CoreCode.Base64
 import all Linger.App.Proofs.Serve
 import all Linger.App.Proofs.Stream
 import all Terminal.CoreCode.Vt

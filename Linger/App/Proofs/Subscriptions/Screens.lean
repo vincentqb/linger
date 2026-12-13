@@ -375,7 +375,7 @@ theorem Remote.relays_rejects_unnamed :
         Remote.Relays Remote.relay (Remote.unnamed Remote.keys) id stream typed := by
   intro h
   have := (h (.integer 2) [] []).2.2.1
-  simp [Remote.unnamed, Remote.keys, toValue_keys, Keys.json, member?, List.lookup,
+  simp [Remote.unnamed, Remote.keys, Keys.json, member?, List.lookup,
     ExactJSON.RPC.RequestId.value] at this
 
 /-- Keys written as text, a character of each byte, carry no base64 of the key `a`. -/
@@ -388,6 +388,13 @@ theorem Remote.relays_rejects_textKeys :
   subst data
   revert decoded
   decide
+
+/-- Keys written with a second `data` member are not written as the spec writes them: the spec's
+params of the key `0` to the attach `2` hold two members, and the doubled ones three. -/
+theorem Remote.keys_rejects_doubled : Remote.doubled ≠ Remote.keys := by
+  intro h
+  have same := congrFun (congrFun h (.integer 2)) [0]
+  simp [Remote.doubled, Remote.keys, Keys.json] at same
 
 /-! ## A log -/
 

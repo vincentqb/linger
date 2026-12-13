@@ -1,7 +1,6 @@
 module
 
 public import Linger.App.CoreSpec
-import Linger.App.CoreCode.Base64
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Api
 import Linger.Os.CoreCode.Answer
@@ -1584,11 +1583,6 @@ def Remote.relay (id : Id) (message : ExactJSON.Value) : List Linger.Session.Wir
                 1024).copy.toUTF8.toList]
     else []
 
-/-- **The params of the `session/input` that carries keys** to the attach `id`: the keys in
-base64, and its subscription. -/
-def Remote.keys (id : Id) (bytes : List UInt8) : ExactJSON.Value :=
-  ExactJSON.toValue ({ data := Base64.encode bytes, subscription := id } : Keys)
-
 /-- The params of `session/resize` of the attach `id` to a terminal's size, the emulator's, at most
 1000 either way (`Vt.clampDim`). -/
 def Remote.size (id : Id) (cols rows : UInt32) : ExactJSON.Value :=
@@ -1609,10 +1603,12 @@ def Remote.control (fenced : Bool) (next : Nat) (method : String) (params : Exac
 
 /-- What linger writes the host's `serve` of the keys and the size an attach client sends the
 attach or the table `id`, to a host that is `fenced` or not, `next` the id of the next request:
-the keys as `session/input` and a size its terminal has as `session/resize` (`Remote.size`), each
-a control that awaits no answer (`Remote.control`); and nothing of any other message. -/
-def Remote.noted (id : Id) (fenced : Bool) (next : Nat) : Linger.Session.Wire.Msg → List String
-  | .input bytes => [Remote.control fenced next "session/input" (Remote.keys id bytes)]
+the keys as `session/input`, with the params `keys` writes of them, and a size its terminal has as
+`session/resize` (`Remote.size`), each a control that awaits no answer (`Remote.control`); and
+nothing of any other message. -/
+def Remote.noted (keys : Id → List UInt8 → ExactJSON.Value) (id : Id) (fenced : Bool) (next : Nat) :
+    Linger.Session.Wire.Msg → List String
+  | .input bytes => [Remote.control fenced next "session/input" (keys id bytes)]
   | .resize cols rows =>
     if cols == 0 || rows == 0 then []
     else [Remote.control fenced next "session/resize" (Remote.size id cols rows)]
@@ -1621,14 +1617,16 @@ def Remote.noted (id : Id) (fenced : Bool) (next : Nat) : Linger.Session.Wire.Ms
 /-- What linger writes the host's `serve` of a message an attach client sends the attach `id`, to a
 host that is `fenced` or not, `next` the id of the next request: `session/attach` of the session
 `name`, with its mode and its command, request 2, then, for a writable attach whose terminal has a
-size, that size; and the keys and the size the client sends then (`Remote.noted`). -/
-def Remote.up (id : Id) (name : String) (command : List String) (fenced : Bool) (next : Nat) :
-    Linger.Session.Wire.Msg → List String
+size, that size; and the keys, with the params `keys` writes of them, and the size the client sends
+then (`Remote.noted`). -/
+def Remote.up (keys : Id → List UInt8 → ExactJSON.Value) (id : Id) (name : String)
+    (command : List String) (fenced : Bool) (next : Nat) : Linger.Session.Wire.Msg → List String
   | .attach mode cols rows =>
     let readOnly := mode == .readOnly
     let attached := Remote.request 2 "session/attach" (Remote.attaching name readOnly command)
-    if readOnly then [attached] else attached :: Remote.noted id fenced next (.resize cols rows)
-  | message => Remote.noted id fenced next message
+    if readOnly then [attached]
+    else attached :: Remote.noted keys id fenced next (.resize cols rows)
+  | message => Remote.noted keys id fenced next message
 
 /-- What linger writes the host's `serve` when the attach `id`'s client leaves: `session/detach`
 of it, the session running on. -/
@@ -1668,15 +1666,16 @@ def Remote.tableRelay (id : Id) (grid : Option Table.Grid) (message : ExactJSON.
 /-! ## A control forwarded to a host -/
 
 /-- What linger writes a host's `serve` of a message a control of `serve`'s attach or table `id`
-forwards to it (`Effect.forward`), `next` the id of the next request: its keys as `session/input`
-and its size as `session/resize`, as an attach's (`Remote.up`), each a request with that id when
-the control awaits the host's answers (`asks`), and otherwise a notification, which the host
-answers nothing; nothing of any other message. -/
-def Remote.forwarded (id : Id) (asks : Bool) (next : Nat) : Linger.Session.Wire.Msg → Option String
+forwards to it (`Effect.forward`), `next` the id of the next request: its keys as `session/input`,
+with the params `keys` writes of them, and its size as `session/resize`, as an attach's
+(`Remote.up`), each a request with that id when the control awaits the host's answers (`asks`), and
+otherwise a notification, which the host answers nothing; nothing of any other message. -/
+def Remote.forwarded (keys : Id → List UInt8 → ExactJSON.Value) (id : Id) (asks : Bool)
+    (next : Nat) : Linger.Session.Wire.Msg → Option String
   | .input bytes =>
     some
-      (if asks then Remote.request next "session/input" (Remote.keys id bytes)
-      else Remote.notification "session/input" (Remote.keys id bytes))
+      (if asks then Remote.request next "session/input" (keys id bytes)
+      else Remote.notification "session/input" (keys id bytes))
   | .resize cols rows =>
     some
       (if asks then Remote.request next "session/resize" (Remote.size id cols rows)

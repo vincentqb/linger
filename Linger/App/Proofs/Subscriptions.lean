@@ -293,7 +293,7 @@ theorem subscriptions_exact_holds :
         let quiet := table_converges _ version id was now ready subscribed toldWas latestNow
         ⟨written.1, written.2.1, written.2.2.1, written.2.2.2, quiet.1, quiet.2⟩⟩,
       table_kept, ⟨rfl, rfl, rfl, fun _ => rfl, frame_reached⟩, Remote.relays, Table.Peer.projects,
-      log_bounded⟩
+      log_bounded, rfl⟩
 
 /-! ## States a connection reaches, for the kills -/
 

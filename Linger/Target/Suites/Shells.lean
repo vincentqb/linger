@@ -2,7 +2,6 @@ module
 
 public import Verify.Harness
 import Linger.App.CoreCode.Serve
-import Linger.App.CoreCode.Base64
 import ExactJSON.Read
 import Linger.Target.WorldCode.Checks
 

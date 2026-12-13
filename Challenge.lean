@@ -1581,6 +1581,12 @@ theorem subscriptions_exact_rejects_text_keys :
   sorry
 
 @[kills subscriptions_exact]
+theorem subscriptions_exact_rejects_doubled :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
+        App.Serve.screen (App.Serve.RemoteClient.doubled App.Serve.remote) App.Serve.peer := by
+  sorry
+
+@[kills subscriptions_exact]
 theorem subscriptions_exact_rejects_uncounted_log :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         (App.Serve.Screener.uncountedLog App.Serve.screen) App.Serve.remote App.Serve.peer := by

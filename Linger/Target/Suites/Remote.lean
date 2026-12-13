@@ -8,7 +8,6 @@ import Linger.Target.CoreCode.Remote
 import Linger.Session.WorldCode.Client
 import Linger.Session.CoreCode.Checkpoint
 import Linger.App.CoreCode.Api
-import Linger.App.CoreCode.Base64
 import Linger.App.CoreCode.Serve
 import Linger.App.Suites.Serve
 import Linger.Session.CoreCode.Build

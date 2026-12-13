@@ -2494,6 +2494,18 @@ def Remote.textKeys (id : Id) (bytes : List UInt8) : Value :=
 @[expose]
 def RemoteClient.textKeys (R : RemoteClient) : RemoteClient := { R with keys := Remote.textKeys }
 
+/-- A wrong part: the params of keys typed into an attach that carry them in base64, but with a
+second `data` member, null, after the first, which ExactJSON's grammar refuses, as a host's
+`serve` does. -/
+@[expose]
+def Remote.doubled (id : Id) (bytes : List UInt8) : Value :=
+  .table #[("data", .string (Base64.encode bytes)), ("data", .null), ("subscription", id.value)]
+
+/-- A wrong remote client: one that writes the keys typed into an attach with a second `data`
+member (`Remote.doubled`). -/
+@[expose]
+def RemoteClient.doubled (R : RemoteClient) : RemoteClient := { R with keys := Remote.doubled }
+
 namespace Table
 
 /-- A wrong part: a start that writes a frame, of an empty grid, before the hello, and otherwise

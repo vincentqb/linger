@@ -2,7 +2,6 @@ module
 
 public import Linger.App.CoreSpec
 public import Linger.App.CoreCode.Codec
-import Linger.App.CoreCode.Base64
 import Linger.Os.CoreCode.Answer
 
 public section

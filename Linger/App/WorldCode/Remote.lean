@@ -3,7 +3,6 @@ module
 public import Linger.App.CoreSpec
 public import Linger.Target.CoreSpec
 import Linger.App.CoreCode.Serve
-import Linger.App.CoreCode.Base64
 import Linger.App.CoreCode.Codec
 import Linger.Target.CoreCode.Remote
 public import Linger.Session.CoreCode.Wire -- shake: keep (the compiler unfolds `wire.D` publicly)
@@ -318,7 +317,8 @@ private def relayUp (talk : Command.Talk) (lock : Std.Mutex Unit) (ours : UInt32
           asks.kinds.modifyGet fun
               | kind :: rest => (kind, rest)
               | [] => (false, [])
-        if let some line := Serve.Remote.forwarded id request next message then
+        if let some line :=
+            Serve.Remote.forwarded Linger.App.Serve.remote.keys id request next message then
           if request then
             awaited.modify (· ++ [(next, message matches .input _)])
           discard <| talk.say line
@@ -410,7 +410,7 @@ def bridge (transport : Linger.Target.Remote.Transport) (terminal : Bool)
     IO (Except Asked Bridge) :=
   bridgeWith transport terminal client host [] "session/output"
     (fun message => pure (Linger.App.Serve.remote.relay (.integer 2) message))
-    (Serve.Remote.up (.integer 2) name command) readOnly asks
+    (Serve.Remote.up Linger.App.Serve.remote.keys (.integer 2) name command) readOnly asks
 
 /-- **Bridge a table to a host's `session/table`** of the session `name` of `host`, for the client
 `client`, read-only on request: once the host's `serve` has shaken hands, it asks for the table
@@ -433,6 +433,6 @@ def tableBridge (transport : Linger.Target.Remote.Transport) (terminal : Bool)
           held.set (some grid)
           grids grid
         return frames)
-      (Serve.Remote.noted (.integer 2)) readOnly asks
+      (Serve.Remote.noted Linger.App.Serve.remote.keys (.integer 2)) readOnly asks
 
 end Linger.App.Remote

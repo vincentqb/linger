@@ -25,6 +25,11 @@ namespace Linger.App.Serve
 
 open ExactJSON (Value ToValue FromValue toValue)
 
+/-! ## Base64
+
+`serve` carries bytes, an attach's stream, a capture's screen and `send`'s input, as padded base64
+text (RFC 4648, section 4), which `Base64.decode` reads back. -/
+
 /-- The value of a base64 digit, in RFC 4648's alphabet: `A`–`Z`, `a`–`z`, `0`–`9`, `+` and `/`. -/
 @[expose]
 def Base64.digit (c : Char) : Option Nat :=
@@ -59,6 +64,38 @@ def Base64.decode : List Char → Option (List UInt8)
         (UInt8.ofNat (w * 4 + x / 16) ::
           UInt8.ofNat (x % 16 * 16 + y / 4) :: UInt8.ofNat (y % 4 * 64 + z) :: tail)
   | _ => none
+
+/-- The base64 digit of a value below 64 (RFC 4648, section 4). -/
+@[expose]
+def Base64.char (n : Nat) : Char :=
+  if n < 26 then Char.ofNat (65 + n)
+  else
+    if n < 52 then Char.ofNat (71 + n)
+    else if n < 62 then Char.ofNat (n - 4) else if n = 62 then '+' else '/'
+
+/-- `out` and the padded base64 of `bytes`. -/
+@[expose]
+def Base64.encodeTo (out : String) : List UInt8 → String
+  | a :: b :: c :: rest =>
+    Base64.encodeTo
+      ((((out.push (Base64.char (a.toNat / 4))).push
+                (Base64.char (a.toNat % 4 * 16 + b.toNat / 16))).push
+            (Base64.char (b.toNat % 16 * 4 + c.toNat / 64))).push
+        (Base64.char (c.toNat % 64)))
+      rest
+  | [a, b] =>
+    (((out.push (Base64.char (a.toNat / 4))).push
+              (Base64.char (a.toNat % 4 * 16 + b.toNat / 16))).push
+          (Base64.char (b.toNat % 16 * 4))).push
+      '='
+  | [a] =>
+    (((out.push (Base64.char (a.toNat / 4))).push (Base64.char (a.toNat % 4 * 16))).push '=').push
+      '='
+  | [] => out
+
+/-- The padded base64 of `bytes` (RFC 4648, section 4), which `Base64.decode` reads back. -/
+@[expose]
+def Base64.encode (bytes : List UInt8) : String := Base64.encodeTo "" bytes
 
 /-- The name an answer goes by, beside its code: its constructor's. -/
 @[expose]
@@ -2741,6 +2778,12 @@ params. -/
 def Remote.output (params : Value) : Value :=
   .table #[("jsonrpc", .string "2.0"), ("method", .string "session/output"), ("params", params)]
 
+/-- **The params of the `session/input` that carries keys** to the attach `id`: the keys in
+base64, and its subscription. -/
+@[expose]
+def Remote.keys (id : Id) (bytes : List UInt8) : Value :=
+  Keys.json { data := Base64.encode bytes, subscription := id }
+
 /-- **A remote attach shows exactly the bytes the host's `session/attach` sends, and sends it
 exactly the keys typed**, of what linger relays to its attach client of each line a host's `serve`
 writes for the attach `id`, `relay`, and the params of the `session/input` linger writes for keys,
@@ -3204,8 +3247,10 @@ subscription's only at its own request; a relay or a forward only at a line that
 the attach or the table, or at a read of its connection; and a control's answer only of one a
 watch's link awaits. A remote attach is relayed exactly (`Remote.Relays`); a table's projection is
 serve-table 1's peer
-(`Table.Peer.Projects`); and a log keeps its last entries, at most its cap, and counts the ones
-before them that it dropped. -/
+(`Table.Peer.Projects`); a log keeps its last entries, at most its cap, and counts the ones
+before them that it dropped; and the params of the `session/input` linger writes of keys typed
+into a remote attach are the spec's (`Remote.keys`): the keys in base64, then the attach's
+subscription, and no other member. -/
 @[expose]
 def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
     (screenText : V → List UInt8) (rowCount : V → Nat) (getRow : V → Nat → Terminal.Vt.Row)
@@ -3287,11 +3332,12 @@ def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
               EffectsNamed J.reader M.told M.latest M.watching M.step s ev)) ∧
     (∀ id stream typed, Remote.Relays R.relay R.keys id stream typed) ∧
     Table.Peer.Projects P.start P.readOnly P.version P.ended P.reader P.step ∧
-    ∀ {α : Type} (cap : Nat) (entries : List α),
+    (∀ {α : Type} (cap : Nat) (entries : List α),
       (entries.foldl (Sc.push cap) {}).tail = entries.drop (entries.length - cap) ∧
         (entries.foldl (Sc.push cap) {}).dropped = entries.length - cap ∧
         (entries.foldl (Sc.push cap) {}).tail.length + (entries.foldl (Sc.push cap) {}).dropped =
-          entries.length
+          entries.length) ∧
+    R.keys = Remote.keys
 
 end Linger.App.Serve
 

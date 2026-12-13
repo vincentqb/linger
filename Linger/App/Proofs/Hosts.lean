@@ -7,7 +7,6 @@ import all Linger.App.CoreCode.Serve
 import all Linger.Os.CoreCode.Answer
 import all Linger.App.CoreCode.Api
 import all Linger.App.CoreCode.Commands
-import all Linger.App.CoreCode.Base64
 import all Linger.App.CoreCode.Codec
 import all Linger.Display.CoreCode.Listing
 import all Linger.Display.Proofs.Listing
@@ -563,7 +562,7 @@ theorem Remote.relays (id : Id) (stream : List (Value × List UInt8)) (typed : L
     simp only [Remote.relay, method, given, named, Option.bind_some, Id.of_value, ↓reduceIte, found]
     simp
   · refine ⟨?_, Base64.encode typed, ?_, Base64.decode_encode typed⟩ <;>
-      simp [Remote.keys, toValue_keys, Keys.json, member?, List.lookup]
+      simp [Remote.keys, Keys.json, member?, List.lookup]
 
 /-- A relay that writes base64 undecoded shows its text, not the bytes it carries. -/
 theorem Remote.relays_rejects_undecoded :
@@ -577,7 +576,7 @@ theorem Remote.relays_rejects_undecoded :
         (fun update member => by
           simp at member; subst member; exact carried)
         (by simp)).2
-  simp [Remote.undecoded, Remote.keys, toValue_keys, Keys.json, Remote.output, member?, List.lookup,
+  simp [Remote.undecoded, Remote.keys, Keys.json, Remote.output, member?, List.lookup,
     Base64.encode, Base64.encodeTo, ExactJSON.RPC.RequestId.value, Session.Wire.shown] at shown
 
 /-- **The host an attach or a table reaches is the one the command line reaches**: of a target

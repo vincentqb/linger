@@ -1,13 +1,11 @@
 module
 
-import Linger.App.CoreCode.Base64
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Serve
 import Linger.Display.CoreCode.Listing
 meta import Lean.Compiler.IR.CompilerM
 meta import Lean.Compiler.IR.EmitUtil
 meta import Lean.Elab.Command
-meta import Linger.App.CoreCode.Base64
 meta import Linger.App.CoreCode.Codec
 meta import Linger.App.CoreCode.Serve
 meta import Linger.Display.CoreCode.Listing

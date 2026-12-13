@@ -3,7 +3,6 @@ module
 public import Linger.App.WorldCode.Api
 public import Linger.App.CoreCode.Serve -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.App.CoreCode.Json
-import Linger.App.CoreCode.Base64
 public import Linger.App.CoreCode.Peer -- shake: keep (the compiler unfolds `peer.State` publicly)
 import Terminal.CoreCode.Vt
 import Os.WorldCode
