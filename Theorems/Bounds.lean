@@ -86,7 +86,7 @@ theorem bounded : App.Bounded.of Session.impl Session.process App.client Import.
   ⟨Session.bounds_holds Handoff.load fun _ _ _ loaded => (Handoff.load_valid loaded).1,
     Offloop.coalesces_holds, fun _ _ => Offloop.ask_askOf, by
     rw [App.client_phases, App.client_capture]; exact App.Capture.locks_to_read_holds,
-    Session.pollTimeout_timeoutOf, Import.Resurrect.captureBytes_bounded, rfl⟩
+    Session.pollTimeout_timeoutOf, Import.Resurrect.captureBytes_bounded, rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem bounded_rejects_crowded_parts :
     ¬App.Bounded State.boot Handoff.load Session.step
@@ -300,12 +300,71 @@ private theorem bounded_rejects_keeps_nothing_parts :
         State.nextTick Session.process App.client (Import.Importer.keepsNothing Import.impl) := by
   intro h
   -- an import that keeps no byte of any pane's capture
-  exact absurd h.2.2.2.2.2.2 (by decide)
+  exact absurd h.2.2.2.2.2.2.1 (by decide)
 
 theorem bounded_rejects_keeps_nothing :
     ¬App.Bounded.of Session.impl Session.process App.client
         (Import.Importer.keepsNothing Import.impl) :=
   bounded_rejects_keeps_nothing_parts
+
+private theorem bounded_rejects_reads_no_handed_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+        State.nextTick (Process.readsNoHanded Session.process) App.client Import.impl := by
+  intro h
+  -- a daemon that reads no byte of the environment handed to it
+  exact absurd h.2.2.2.2.2.2.2.1 (by decide)
+
+theorem bounded_rejects_reads_no_handed :
+    ¬App.Bounded.of Session.impl (Process.readsNoHanded Session.process) App.client Import.impl :=
+  bounded_rejects_reads_no_handed_parts
+
+private theorem bounded_rejects_holds_no_answer_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+        State.nextTick (Process.holdsNoAnswer Session.process) App.client Import.impl := by
+  intro h
+  -- a daemon that holds no byte of a probe's answer
+  exact absurd h.2.2.2.2.2.2.2.2.1 (by decide)
+
+theorem bounded_rejects_holds_no_answer :
+    ¬App.Bounded.of Session.impl (Process.holdsNoAnswer Session.process) App.client Import.impl :=
+  bounded_rejects_holds_no_answer_parts
+
+private theorem bounded_rejects_reads_no_answer_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+        State.nextTick (Process.readsNoAnswer Session.process) App.client Import.impl := by
+  intro h
+  -- the first read of a probe's answer, which the wrong daemon asks no byte of
+  have first := congrFun h.2.2.2.2.2.2.2.2.2.1 ByteArray.empty
+  exact absurd first (by decide)
+
+theorem bounded_rejects_reads_no_answer :
+    ¬App.Bounded.of Session.impl (Process.readsNoAnswer Session.process) App.client Import.impl :=
+  bounded_rejects_reads_no_answer_parts
+
+private theorem bounded_rejects_drops_answer_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+        State.nextTick (Process.dropsAnswer Session.process) App.client Import.impl := by
+  intro h
+  -- a probe's first byte, which the wrong daemon does not keep
+  have kept := congrArg (Option.map ByteArray.size)
+    (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 ByteArray.empty) ⟨#[54]⟩)
+  simp [Process.dropsAnswer, Upgrade.gather, Upgrade.answerCap, ByteArray.size] at kept
+
+theorem bounded_rejects_drops_answer :
+    ¬App.Bounded.of Session.impl (Process.dropsAnswer Session.process) App.client Import.impl :=
+  bounded_rejects_drops_answer_parts
+
+private theorem bounded_rejects_gathers_all_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+        State.nextTick (Process.gathersAll Session.process) App.client Import.impl := by
+  intro h
+  -- a byte past a full answer, which the wrong daemon holds
+  have held := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2 ⟨Array.replicate 4096 0⟩) ⟨#[0]⟩
+  simp [Process.gathersAll, Upgrade.gather, Upgrade.answerCap, ByteArray.size] at held
+
+theorem bounded_rejects_gathers_all :
+    ¬App.Bounded.of Session.impl (Process.gathersAll Session.process) App.client Import.impl :=
+  bounded_rejects_gathers_all_parts
 
 theorem patient :
     App.Patient Session.process Session.names App.client Import.impl Display.listing := by

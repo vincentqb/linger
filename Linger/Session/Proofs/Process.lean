@@ -72,6 +72,21 @@ as `Start.fromCommand` does. -/
 @[simp]
 theorem process_fromCommand : process.fromCommand = Start.fromCommand := rfl
 
+/-- linger's session process hands a command's environment to its daemon as
+`Start.handEnvironment` writes it. -/
+@[simp]
+theorem process_handEnvironment : process.handEnvironment = Start.handEnvironment := rfl
+
+/-- linger's session process reads the environment handed to its daemon as `Start.takeEnvironment`
+does. -/
+@[simp]
+theorem process_takeEnvironment : process.takeEnvironment = Start.takeEnvironment := rfl
+
+/-- linger's session process reads at most `Start.handedCap` bytes of the environment handed to its
+daemon. -/
+@[simp]
+theorem process_handedCap : process.handedCap = Start.handedCap := rfl
+
 /-- linger's session process resets what `Start.reset` resets. -/
 @[simp]
 theorem process_reset : process.reset = Start.reset := rfl
@@ -99,6 +114,34 @@ theorem process_takes : process.takes = Upgrade.takes := rfl
 /-- linger's session process proceeds with an upgrade as `Upgrade.proceeds` decides. -/
 @[simp]
 theorem process_proceeds : process.proceeds = Upgrade.proceeds := rfl
+
+/-- linger's session process prints the formats it reads as `Upgrade.formatsText` does. -/
+@[simp]
+theorem process_formatsText : process.formatsText = Upgrade.formatsText := rfl
+
+/-- linger's session process reads the formats a probe printed as `Upgrade.readFormats` does. -/
+@[simp]
+theorem process_readFormats : process.readFormats = Upgrade.readFormats := rfl
+
+/-- linger's session process prints whether it takes a handoff as `Upgrade.takesLine` does. -/
+@[simp]
+theorem process_takesLine : process.takesLine = Upgrade.takesLine := rfl
+
+/-- linger's session process reads whether a binary takes a handoff as `Upgrade.readTakes` does. -/
+@[simp]
+theorem process_readTakes : process.readTakes = Upgrade.readTakes := rfl
+
+/-- linger's session process holds at most `Upgrade.answerCap` bytes of a probe's answer. -/
+@[simp]
+theorem process_answerCap : process.answerCap = Upgrade.answerCap := rfl
+
+/-- linger's session process reads a probe's answer a read of `Upgrade.room` at a time. -/
+@[simp]
+theorem process_room : process.room = Upgrade.room := rfl
+
+/-- linger's session process holds a probe's answer as `Upgrade.gather` does. -/
+@[simp]
+theorem process_gather : process.gather = Upgrade.gather := rfl
 
 /-- linger's session process listens on what `listens` lists. -/
 @[simp]

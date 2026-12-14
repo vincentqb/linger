@@ -14,10 +14,13 @@ import all Linger.Session.Proofs.Handoff
 
 A daemon saves a handoff exactly when it loses nothing, the new image loads the very state the
 old one saved and so goes on as it would on every later trace, the probes answer by the binary's
-own load, the exec keeps every descriptor the handoff names, and an attach hands a daemon over
-exactly when it may (`App.UpgradeContinues`). `upgrade_continues` takes the place of the
-headlines that stated the probes, the exec and an attach's plan alone, which are derived here of
-any parts that meet it. -/
+own load, the exec keeps every descriptor the handoff names, an attach hands a daemon over
+exactly when it may, and the probes print and a daemon reads them as the spec's do
+(`App.UpgradeContinues`). `upgrade_continues` takes the place of the headlines that stated the
+probes, the exec and an attach's plan alone, which are derived here of any parts that meet it, as
+is that a daemon upgrades to a binary of its own build exactly when that build's load resumes the
+handoff; and of any parts that meet `bounded`, that a daemon holds no more of a probe's answer
+than the cap (`App.Bounded`). -/
 
 public section
 
@@ -38,7 +41,8 @@ theorem upgrade_continues_holds {exec : Nat → List Nat → List Nat → Nat ×
   refine
     ⟨fun o pre w => Handoff.saveAt_isSome o pre w, fun o live pre rest w => ?_, Upgrade.takes_eq,
       Upgrade.proceeds_iff, fun pid w => ?_, fun mode b info took =>
-      ⟨Handover.plan_eq_handOver mode b info, Handover.after_plan mode b info took⟩⟩
+      ⟨Handover.plan_eq_handOver mode b info, Handover.after_plan mode b info took⟩, rfl, rfl, rfl,
+      rfl⟩
   · have boots :
       ∀ vt fields metadata, o = .boot vt fields metadata → Terminal.Vt.LiveReachableVt vt := by
       intro vt fields metadata booted
@@ -52,6 +56,22 @@ theorem upgrade_continues_holds {exec : Nat → List Nat → List Nat → Nat ×
       simp only [Option.map_some, loaded, effects, states, and_self]
   · rw [keeps]
     exact List.all_eq_true.mpr fun fd mem => List.contains_iff_mem.mpr (Handoff.fds_kept w fd mem)
+
+/-- **A daemon holds no more of a probe's answer than the cap, and reads it a byte past the cap at
+most**, of any parts that meet `bounded`: what it holds once it has read a chunk is at most
+`Q.answerCap` bytes, and what it reads next of an answer that fits the cap reaches a byte past it
+and no further. -/
+theorem Bounded.answer_held {V S H Pl : Type}
+    {boot : V → List (String × String) → List (String × String) → S}
+    {load : List UInt8 → Option (S × H)} {step : S → Event → S × List (Effect Pl)}
+    {peers : S → List Peer} {fields : S → List (String × String)} {nextTick : S → Option Nat}
+    {Q : Process} {K : Client.Policy V} {I : Import.Importer V}
+    (h : Bounded boot load step peers fields nextTick Q K I) :
+    (∀ held chunk next, Q.gather held chunk = some next → next.size ≤ Q.answerCap) ∧
+      ∀ held : ByteArray, held.size ≤ Q.answerCap → held.size + Q.room held = Q.answerCap + 1 := by
+  obtain ⟨-, -, -, -, -, -, -, -, answerCap, room, gather⟩ := h
+  rw [answerCap, room, gather]
+  exact ⟨Upgrade.gather_size, Upgrade.room_add⟩
 
 variable {V S F : Type} {init : Nat → Nat → V} {feed : V → List UInt8 → V}
   {resize : V → Nat → Nat → V} {quiesce : V → V} {decodable : V → Prop} {quiet : V → Bool}
@@ -109,6 +129,26 @@ theorem UpgradeContinues.attach_upgrades
           K.handover mode b info = .handOver ∧
             took = false ∧
             Handover.after (K.handover mode b info) took (Handover.Daemon.ofInfo info) b =
-              (Handover.Daemon.ofInfo info).build) := h.2.2.2.2.2 mode b info took
+              (Handover.Daemon.ofInfo info).build) := h.2.2.2.2.2.1 mode b info took
+
+/-- **A daemon upgrades to a binary of its own build exactly when that build's load resumes the
+handoff**, of any parts that meet `upgrade_continues`: a binary whose probes print what `P`'s
+print, the line of the formats it reads and the line of whether it takes the handoff `bytes`,
+which the daemon reads in their UTF-8, is one the daemon hands its session to exactly when `load`
+resumes a session from `bytes`. -/
+theorem UpgradeContinues.same_build_proceeds
+    (h :
+      UpgradeContinues init feed resize quiesce decodable quiet boot load step save terminal
+        fieldList infoFields seen roster nextTick scanner P K exec)
+    (bytes : List UInt8) :
+    P.proceeds (P.readFormats (P.formatsText ++ "\n").toUTF8)
+        (P.readTakes (P.takesLine (P.takes bytes)).toUTF8) =
+      (load bytes).isSome := by
+  obtain ⟨-, -, takes, proceeds, -, -, formatsText, readFormats, takesLine, readTakes⟩ := h
+  rw [formatsText, readFormats, takesLine, readTakes, Upgrade.readFormats_formatsText,
+    Upgrade.readTakes_takesLine, takes bytes]
+  apply Bool.eq_iff_iff.mpr
+  rw [proceeds]
+  simp [Handoff.formats, Handoff.version]
 
 end Linger.App

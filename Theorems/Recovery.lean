@@ -320,6 +320,132 @@ theorem upgrade_continues_rejects_credulous :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl (Process.takesAll Session.process) App.client exec :=
   upgrade_continues_rejects_credulous_parts
 
+private theorem upgrade_continues_rejects_names_no_format_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.namesNoFormat Session.process) App.client exec := by
+  -- a binary that prints no format, where linger's prints the formats it reads
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have printed := parts.2.2.2.2.2.2.1
+  simp only [Process.namesNoFormat, Upgrade.formatsText_eq] at printed
+  exact absurd printed (by decide)
+
+theorem upgrade_continues_rejects_names_no_format :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.namesNoFormat Session.process) App.client exec :=
+  upgrade_continues_rejects_names_no_format_parts
+
+private theorem upgrade_continues_rejects_reads_no_format_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.readsNoFormat Session.process) App.client exec := by
+  -- the line of the formats linger's binary reads, in which the wrong daemon reads none
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have read := congrFun parts.2.2.2.2.2.2.2.1 (Upgrade.formatsText ++ "\n").toUTF8
+  rw [Upgrade.readFormats_formatsText] at read
+  simp [Process.readsNoFormat] at read
+
+theorem upgrade_continues_rejects_reads_no_format :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.readsNoFormat Session.process) App.client exec :=
+  upgrade_continues_rejects_reads_no_format_parts
+
+private theorem upgrade_continues_rejects_answers_nothing_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.answersNothing Session.process) App.client exec := by
+  -- a binary that takes the handoff and prints nothing for it
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have said := congrFun parts.2.2.2.2.2.2.2.2.1 true
+  simp only [Process.answersNothing, Upgrade.takesLine] at said
+  exact absurd said (by decide)
+
+theorem upgrade_continues_rejects_answers_nothing :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.answersNothing Session.process) App.client exec :=
+  upgrade_continues_rejects_answers_nothing_parts
+
+private theorem upgrade_continues_rejects_says_yes_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.saysYes Session.process) App.client exec := by
+  -- a binary whose load refuses the handoff, which the wrong binary says it takes
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have said := congrFun parts.2.2.2.2.2.2.2.2.1 false
+  simp only [Process.saysYes, Upgrade.takesLine] at said
+  exact absurd said (by decide)
+
+theorem upgrade_continues_rejects_says_yes :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.saysYes Session.process) App.client exec :=
+  upgrade_continues_rejects_says_yes_parts
+
+private theorem upgrade_continues_rejects_hears_nothing_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.hearsNothing Session.process) App.client exec := by
+  -- the yes of a binary that takes the handoff, in which the wrong daemon reads no answer
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have read := congrFun parts.2.2.2.2.2.2.2.2.2 (Upgrade.takesLine true).toUTF8
+  rw [Upgrade.readTakes_takesLine] at read
+  simp [Process.hearsNothing] at read
+
+theorem upgrade_continues_rejects_hears_nothing :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.hearsNothing Session.process) App.client exec :=
+  upgrade_continues_rejects_hears_nothing_parts
+
+private theorem upgrade_continues_rejects_hears_yes_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
+            (Process.hearsYes Session.process) App.client exec := by
+  -- the no of a binary whose load refuses the handoff, in which the wrong daemon reads a yes
+  intro h
+  have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
+  have read := congrFun parts.2.2.2.2.2.2.2.2.2 (Upgrade.takesLine false).toUTF8
+  rw [Upgrade.readTakes_takesLine] at read
+  simp [Process.hearsYes] at read
+
+theorem upgrade_continues_rejects_hears_yes :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            Vt.Vt.quiet Session.impl (Process.hearsYes Session.process) App.client exec :=
+  upgrade_continues_rejects_hears_yes_parts
+
 /-- What a daemon of this version answers of its handoff and its build, when it reports build `n`:
 the format it writes, which this version reads. -/
 private theorem reported (n : Nat) :
@@ -338,7 +464,7 @@ private theorem upgrade_continues_rejects_kept_parts :
   intro h
   -- a daemon of build 0 that hands its session over to this version is left running
   have kept :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2 .writable 1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1 .writable 1
           [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 0)] true).1.mpr
       ⟨rfl, by
         rw [reported]; decide, by
@@ -359,7 +485,7 @@ private theorem upgrade_continues_rejects_equal_parts :
   intro h
   -- a daemon of the attaching binary's own build would be handed over to it
   have equal :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2 .writable 1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1 .writable 1
           [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 1)] true).1.mp
       (by
         simp only [App.Client.anyBuild, App.Handover.anyBuild, reported]; decide)
@@ -381,7 +507,7 @@ private theorem upgrade_continues_rejects_watcher_parts :
   intro h
   -- a read-only attach would hand an older daemon over
   have watched :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2 .readOnly 1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1 .readOnly 1
           [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 0)] true).1.mp
       (by
         simp only [App.Client.anyMode, App.Handover.anyMode, reported]; decide)

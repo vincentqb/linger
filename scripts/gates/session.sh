@@ -197,20 +197,26 @@ code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]M[.]load ·[.]to
   || fail "a program module encodes a handoff itself: write the one the session machine's save, Handoff.save, gives, which refuses a session the handoff would lose part of"
 # A daemon writes only the handoff `Handoff.save` gives, which refuses a session it would lose
 # part of, and replaces its image only with a binary that takes the handoff written for it
-# (`upgrade_continues`): `upgradeTo` writes the handoff, runs the binary as `__handoff-takes PATH`,
-# decides by the process's `proceeds` on both probes' answers and, on any answer but yes, removes
-# the handoff and keeps its image, all before its one exec, which keeps the process's `kept`; the
-# route answers by the binary's own load (the process's `takes`). Linger.Session.Suites.Upgrade
-# refuses a target that declines and one that does not know the question.
+# (`upgrade_continues`): `upgradeTo` reads the formats the binary prints as the process's
+# `readFormats` does and refuses before its saves as the process's `proceeds` does on them alone,
+# writes the handoff, runs the binary as `__handoff-takes PATH`, reads its answer as the process's
+# `readTakes` does, decides by the process's `proceeds` on both probes' answers and, on any answer
+# but yes, removes the handoff and keeps its image, all before its one exec, which keeps the
+# process's `kept`; the routes print the process's `formatsText` and answer by the binary's own load
+# (the process's `takes`) in the process's `takesLine`. Linger.Session.Suites.Upgrade refuses a
+# target that declines and one that does not know the question.
 for tie in \
-  'let handoff ← match M[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)] try Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk handoff[.]toArray[)] catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]Upgrade[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
+  '[|] [.]ok answer => match Linger[.]Session[.]process[.]readFormats answer with [|] some formats => pure formats' \
+  'unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] [(]some true[)] do' \
+  'let handoff ← match M[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)] try Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk handoff[.]toArray[)] catch err => return [(]rt, s!"writing the handoff failed: [{]err[}], so the session keeps running"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]process[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do try IO[.]FS[.]removeFile path catch _ => pure [(][)] return [(]rt, s!"[{]exe[}] [{]untaken asked taken[}], so the session keeps running"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a daemon execs a new image before that binary takes the handoff written for it: $tie"
 done
 [ "$(code_count '(^|[^[:alnum:]_])execImage([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*')" -eq 1 ] \
   || fail "a program module execs an image other than where an upgrade asks the binary first"
 for tie in \
-  '[|] [[]"__handoff-takes", path[]] => let bytes := [(]← IO[.]FS[.]readBinFile path[)][.]toList IO[.]print [(]Linger[.]Session[.]Upgrade[.]takesLine [(]Linger[.]Session[.]process[.]takes bytes[)][)] return [.]done'; do
+  '[|] [[]"__handoff-takes", path[]] => let bytes := [(]← IO[.]FS[.]readBinFile path[)][.]toList IO[.]print [(]Linger[.]Session[.]process[.]takesLine [(]Linger[.]Session[.]process[.]takes bytes[)][)] return [.]done' \
+  '[|] [[]"__handoff-formats"[]] => IO[.]println Linger[.]Session[.]process[.]formatsText return [.]done'; do
   flat_has "$cli_code" "$tie" \
     || fail "a binary answers whether it takes a handoff other than by its own load: $tie"
 done
@@ -268,7 +274,7 @@ done
 # command's (`Daemon.handedEnvironment`) and its own only when begun otherwise, as the suites begin
 # some: what its program reads rests on it (`start_runs`), and the agent suite checks it.
 for tie in \
-  'spawnDetached Linger[.]Os[.]Env[.]fileMode env[.]exe [(]"__handed" :: [(]← Paths[.]childArgs[)] [+][+] args[)][.]toArray log [(]some [(]Linger[.]Session[.]Start[.]handEnvironment [(]← environment[)][.]toList[)][)]' \
+  'spawnDetached Linger[.]Os[.]Env[.]fileMode env[.]exe [(]"__handed" :: [(]← Paths[.]childArgs[)] [+][+] args[)][.]toArray log [(]some [(]Linger[.]Session[.]process[.]handEnvironment [(]← environment[)][.]toList[)][)]' \
   'beginDaemon env [(]← Paths[.]logPath s[.]id[)] [(][[]"__daemon", s[.]id, s[.]name, cwd, env[.]client[]] [+][+] cmd[)]' \
   '[|] "__handed" :: rest => main source server peer rest [(]some [(]← Linger[.]Session[.]Shell[.]Daemon[.]handedEnvironment[)][)]' \
   '[|] "__dirs" :: sockets :: state :: rest => Paths[.]withDirs [{] sockets, state [}] [(]main source server peer rest handed[)]' \
@@ -278,6 +284,8 @@ for tie in \
   flat_has "$cli_code" "$tie" \
     || fail "a command begins a daemon without handing it its environment, or a daemon reads it unasked or drops it: $tie"
 done
+flat_has "$daemon_code" 'match Linger[.]Session[.]process[.]takeEnvironment [(]← takeHanded Linger[.]Session[.]process[.]handedCap[)] with' \
+  || fail "a daemon reads the environment handed to it other than as the process's takeEnvironment does, within its handedCap"
 [ "$(code_count 'spawnDetached' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   && [ "$(code_count 'handedEnvironment' 'Linger/*.lean')" -eq 2 ] \
   && [ "$(code_count '[(]handed := handed[)]' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
@@ -288,6 +296,14 @@ done
 # lets start.
 ! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.](ending|listens|Offloop[.](ask|done))|((Linger[.])?Session[.])?(drainTimeoutMs|claimWaitMs|probeMs|replyMs|pollTimeout|Start[.](plan|result|programOf|proceeds|begins|answer|environment|fromCommand|reset|failureStatus|metadata|started)|Handoff[.]kept|Upgrade[.](takes|proceeds)))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of the session's process by its name: call it through Linger.Session.process, the process the headlines state"
+# The program names the spec's handoff of an environment, what a binary's probes print and how a
+# daemon reads it, and the bounds of both reads, only in the bundle, which `runs_what_was_asked`,
+# `upgrade_continues` and `bounded` hold to the spec's: a command hands its environment, a daemon
+# reads it and a probe's answer, and a binary prints its answers, only as the process does.
+[ -z "$(code_grep '(^|[^[:alnum:]_.])(handEnvironment|takeEnvironment|handedCap|handedHeader|formatsText|answerText|readFormats|takesLine|readTakes|answerCap)([^[:alnum:]_]|$)|(Start|Upgrade)[.](handEnvironment|takeEnvironment|handedCap|handedHeader|formatsText|answerText|readFormats|takesLine|readTakes|answerCap|room|gather)([^[:alnum:]_]|$)' \
+      'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/WorldCode.lean' \
+      'Linger/*/WorldCode/*.lean' ':!Linger/Session/CoreCode/Process.lean')" ] \
+  || fail "the program hands or reads an environment, prints or reads a probe's answer, or bounds either read outside Linger.Session.process, whose parts runs_what_was_asked, upgrade_continues and bounded state"
 # The runtime calls each part of the session machine through the bundle the headlines state,
 # `Linger.Session.impl`, which the Lean API hands the daemon and its checkpoint hooks, as the ties
 # above and below pin, and none by the name the bundle is built of: not by its qualified name, not

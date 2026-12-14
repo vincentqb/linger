@@ -1021,16 +1021,20 @@ def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
 /-! ## What linger bounds -/
 
 /-- **What linger bounds**, given how a session boots, loads a handoff and steps, its observations,
-the session's process (`Q`), which tells how its daemon polls and decides its off-loop writes,
-linger's client (`K`), whose `capture` and `phases` say how a capture of a saved session runs, and
-linger's import (`I`), which captures a tmux pane: every state a daemon runs keeps the session's
-bounds (`Session.Bounds`); the daemon's off-loop writes coalesce (`Session.Offloop.Coalesces`),
-and a write it asks for starts at once while none runs, and otherwise waits in place of any that
-waited (`Session.Offloop.askOf`), so that a checkpoint and an end record reach the disk; a capture
-holds the name's locks only to read (`Capture.LocksToRead`); the daemon's poll waits until its
-earliest deadline (`Session.Poll.timeoutOf`); a pane's capture is at most
-`2 * I.captureLimit` bytes, a newline becoming two; and the most of a pane's capture an import
-keeps is `Import.Resurrect.captureLimit`, 8 MiB. -/
+the session's process (`Q`), which tells how its daemon polls and decides its off-loop writes, how
+much of the environment a command handed it the daemon reads, and how much of a probe's answer it
+reads at a time and holds, linger's client (`K`), whose `capture` and `phases` say how a capture of
+a saved session runs, and linger's import (`I`), which captures a tmux pane: every state a daemon
+runs keeps the session's bounds (`Session.Bounds`); the daemon's off-loop writes coalesce
+(`Session.Offloop.Coalesces`), and a write it asks for starts at once while none runs, and otherwise
+waits in place of any that waited (`Session.Offloop.askOf`), so that a checkpoint and an end record
+reach the disk; a capture holds the name's locks only to read (`Capture.LocksToRead`); the daemon's
+poll waits until its earliest deadline (`Session.Poll.timeoutOf`); a pane's capture is at most
+`2 * I.captureLimit` bytes, a newline becoming two; the most of a pane's capture an import keeps is
+`Import.Resurrect.captureLimit`, 8 MiB; the most a daemon reads of the environment a command handed
+it is `Session.Start.handedCap`, 8 MiB; and a daemon reads a probe's answer a read of
+`Session.Upgrade.room` at a time and holds it as `Session.Upgrade.gather` does, never more of it
+than `Session.Upgrade.answerCap`, 4096 bytes. -/
 @[expose, reducible]
 def Bounded {V S H P : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
@@ -1043,7 +1047,10 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
     Capture.LocksToRead K.phases K.capture ∧
     (∀ now deadlines, Q.pollTimeout now deadlines = Session.Poll.timeoutOf now deadlines) ∧
     (∀ contents, (I.captureBytes contents).length ≤ 2 * I.captureLimit) ∧
-    I.captureLimit = Import.Resurrect.captureLimit
+    I.captureLimit = Import.Resurrect.captureLimit ∧
+    Q.handedCap = Session.Start.handedCap ∧
+    Q.answerCap = Session.Upgrade.answerCap ∧
+    Q.room = Session.Upgrade.room ∧ Q.gather = Session.Upgrade.gather
 
 /-! ## What linger waits for -/
 
@@ -1327,17 +1334,20 @@ given the terminal's operations, the states its decoder's door admits (`decodabl
 its parser holds no partial sequence (`quiet`), how a session boots, loads a handoff, steps and
 saves a handoff, what a session shows (its terminal, its record fields, its `info` answer, the
 status it has seen, its connections, when it asks to be woken and its scanner), the session's
-process (`P`), which tells whether a binary takes a handoff, whether an upgrade proceeds and the
-descriptors an upgrade's exec keeps, linger's client (`K`), whose `handover` plans what an attach
-does with a daemon, and how an exec treats the descriptors it keeps (`exec`): a daemon saves a
-handoff exactly when the handoff loses nothing, the session unended, its terminal quiet and no
-input owed to its program; from a boot whose terminal a live session can hold, or from a handoff,
-the bytes it saves load back to the world it saved, and the new image then asks for the effects
-the old one would ask for on every later trace of events and shows after it what the old one would
-show; a binary takes a handoff exactly when its own load resumes a session from it; an upgrade
-proceeds exactly when the binary names the format this version writes and answers that it takes
-the handoff; the exec keeps every descriptor the handoff names; and an attach hands a daemon over
-exactly when it may (`Handover.Exact`). -/
+process (`P`), which tells whether a binary takes a handoff, whether an upgrade proceeds, the
+descriptors an upgrade's exec keeps, and what a binary's probes print and how a daemon reads what
+they printed, linger's client (`K`), whose `handover` plans what an attach does with a daemon, and
+how an exec treats the descriptors it keeps (`exec`): a daemon saves a handoff exactly when the
+handoff loses nothing, the session unended, its terminal quiet and no input owed to its program;
+from a boot whose terminal a live session can hold, or from a handoff, the bytes it saves load back
+to the world it saved, and the new image then asks for the effects the old one would ask for on
+every later trace of events and shows after it what the old one would show; a binary takes a
+handoff exactly when its own load resumes a session from it; an upgrade proceeds exactly when the
+binary names the format this version writes and answers that it takes the handoff; the exec keeps
+every descriptor the handoff names; an attach hands a daemon over exactly when it may
+(`Handover.Exact`); and a binary prints the formats it reads and whether it takes a handoff as
+`Session.Upgrade.formatsText` and `Session.Upgrade.takesLine` do, and a daemon reads what a binary
+printed as `Session.Upgrade.readFormats` and `Session.Upgrade.readTakes` do. -/
 @[expose, reducible]
 def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop) (quiet : V → Bool)
@@ -1379,7 +1389,10 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
           taken = some true) ∧
     (∀ (pid : Nat) (w : Session.Handoff.World),
       w.fds.all (exec pid [w.childPid] (P.kept w)).2.2.contains = true) ∧
-    Handover.Exact K.handover
+    Handover.Exact K.handover ∧
+    P.formatsText = Session.Upgrade.formatsText ∧
+    P.readFormats = Session.Upgrade.readFormats ∧
+    P.takesLine = Session.Upgrade.takesLine ∧ P.readTakes = Session.Upgrade.readTakes
 
 /-! ## What each listing shows -/
 

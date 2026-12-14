@@ -435,40 +435,4 @@ handoff (`proceeds_iff`). -/
 def proceeds (reported : Option (List Nat)) (taken : Option Bool) : Bool :=
   reported.any (·.contains Handoff.version) && taken == some true
 
-/-- What a binary's probe prints: the formats it reads, in order, separated by spaces. -/
-def formatsText : String := " ".intercalate (Handoff.formats.map toString)
-
-/-- The formats a probe printed: its words, each a number, or `none` for an answer with no word
-or another word. -/
-def readFormats (text : String) : Option (List Nat) :=
-  let words := (text.split Char.isWhitespace).toStringList.filter (!·.isEmpty)
-  if words.isEmpty then none else words.mapM String.toNat?
-
-/-- What a binary asked whether it takes a handoff prints for its answer `took`: the line `yes`
-or the line `no`. -/
-def takesLine (took : Bool) : String := if took then "yes\n" else "no\n"
-
-/-- The answer a binary asked whether it takes a handoff printed: `some true` for exactly the line
-`yes`, `some false` for exactly the line `no`, and `none` for any other text
-(`readTakes_takesLine`). -/
-def readTakes (text : String) : Option Bool :=
-  if text = takesLine true then some true else if text = takesLine false then some false else none
-
-/-- The most bytes a probe's answer holds. Every answer a build has given fits: the longest, the
-formats `1 2 3 4 5 6` and a newline, takes twelve bytes, and a list of formats fits until it names a
-thousand of three digits. A daemon refuses a binary whose probe prints more, and kills it and its
-process group as soon as its output passes the cap. -/
-def answerCap : Nat := 4096
-
-/-- How many bytes a daemon reads next of a probe's answer, having gathered `held`: what the cap
-leaves room for and a byte more, which an answer that passes the cap fills, so that a read asks
-for at least a byte and the daemon holds at most a byte past the cap (`room_add`). -/
-def room (held : ByteArray) : Nat := answerCap + 1 - held.size
-
-/-- What a daemon holds of a probe's answer once it has read `chunk` after `held`: the two joined,
-while they fit the cap, or `none` once they pass it, when the daemon refuses the binary
-(`gather_eq_some`), so that it holds no more of an answer than the cap (`gather_size`). -/
-def gather (held chunk : ByteArray) : Option ByteArray :=
-  if held.size + chunk.size ≤ answerCap then some (held ++ chunk) else none
-
 end Linger.Session.Upgrade

@@ -1,10 +1,12 @@
 module
 
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Wrong
 public import Linger.Session.WorldSpec
 import Linger.Session.CoreCode.Process
 import all Linger.Session.CoreCode.Start
 import all Linger.Session.Proofs.Start
+import all Init.Data.String.Legacy
 
 /-! # A start runs what was asked
 
@@ -277,8 +279,54 @@ theorem metadata_metadataOf (name pid created cmd dir : String) (saved : Option 
     · simp [same]
     · simp [same, Option.filter]
 
+/-! ## The wrong readers of a handed environment
+
+What each wrong part a kill of `runs_what_was_asked` puts in place of linger's reader of the
+environment a command hands its daemon does where it differs from the spec: the handoff of no
+variable, `linger-env 1 0` and a NUL, which `handEnvironment` writes of an empty environment, and
+that handoff cut short of the variable its header counts, `linger-env 1 1` and a NUL. -/
+
+theorem decoded (text : String) : String.fromUTF8? text.toByteArray = some text := by
+  simp only [String.fromUTF8?, text.isValidUTF8, dite_true]
+  rfl
+
+theorem header_zero : handedHeader 0 = "linger-env 1 0" := by
+  rw [← String.toList_inj]
+  simp [handedHeader, Nat.repr_of_lt, toString]
+
+theorem split_none : "linger-env 1 0\x00".splitOn "\x00" = ["linger-env 1 0", ""] := by
+  unfold String.splitOn
+  repeat (rw [String.splitOnAux.eq_1]; simp +decide only [↓reduceIte])
+
+theorem split_cut : "linger-env 1 1\x00".splitOn "\x00" = ["linger-env 1 1", ""] := by
+  unfold String.splitOn
+  repeat (rw [String.splitOnAux.eq_1]; simp +decide only [↓reduceIte])
+
+theorem split_empty : "".splitOn "\x00" = [""] := by
+  unfold String.splitOn
+  repeat (rw [String.splitOnAux.eq_1]; simp +decide only)
+
+/-- A daemon reads the handoff of no variable as an environment of none. -/
+theorem takeEnvironment_none : takeEnvironment "linger-env 1 0\x00".toUTF8 = some [] := by
+  simp [takeEnvironment, decoded, split_none, header_zero, guard]
+
+/-- A daemon refuses a handoff cut short of the variable its header counts. -/
+theorem takeEnvironment_cut : takeEnvironment "linger-env 1 1\x00".toUTF8 = none := by
+  simp [takeEnvironment, decoded, split_cut, header_zero, guard]
+
+/-- A daemon refuses no bytes at all. -/
+theorem takeEnvironment_empty : takeEnvironment ByteArray.empty = none := by
+  have nothing : String.fromUTF8? ByteArray.empty = some "" := by decide
+  simp [takeEnvironment, nothing, split_empty, guard]
+
+/-- The reader that skips the header's count reads the handoff cut short as an environment of
+none. -/
+theorem headless_cut : headless "linger-env 1 1\x00".toUTF8 = some [] := by
+  simp [headless, decoded, split_cut, guard]
+
 /-- linger's start runs what was asked. -/
 theorem runs_what_was_asked_holds : RunsWhatWasAsked Terminal.Mediation.versionNumber process :=
-  ⟨programOf_exact, environment_envOf, fromCommand_lookup, rfl, metadata_metadataOf, fun _ => rfl⟩
+  ⟨programOf_exact, environment_envOf, fromCommand_lookup, rfl, metadata_metadataOf, fun _ => rfl,
+    rfl, rfl⟩
 
 end Linger.Session.Start

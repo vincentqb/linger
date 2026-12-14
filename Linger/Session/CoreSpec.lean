@@ -2086,6 +2086,41 @@ def metadataOf (name pid created cmd dir : String) (saved : Option String) :
   [("name", name), ("pid", pid), ("created", created), ("cmd", cmd), ("start_dir", dir)] ++
     ((saved.filter (· != dir)).map fun d => ("saved_dir", d)).toList
 
+/-! ### How a command hands its environment to its daemon -/
+
+/-- The words that begin the bytes in which a command hands its environment to the daemon it
+begins (`handEnvironment`): the format's name and version, and how many variables follow. -/
+@[expose]
+def handedHeader (count : Nat) : String := s!"linger-env 1 {count}"
+
+/-- The most bytes a daemon reads of the environment handed to it, more than an exec takes of
+words and environment together: at most 6 MiB on Linux and 1 MiB on macOS. -/
+@[expose]
+def handedCap : Nat := 8 * 1024 * 1024
+
+/-- The bytes in which a command hands its environment, `vars`, to the daemon it begins, which
+reads them on its descriptor 3: the header (`handedHeader`) and then each variable as
+`NAME=VALUE`, each followed by NUL. `takeEnvironment` reads them back. -/
+@[expose]
+def handEnvironment (vars : List (String × String)) : ByteArray :=
+  vars.foldl (fun bytes (key, value) => (bytes ++ s!"{key}={value}".toUTF8).push 0)
+    ((handedHeader vars.length).toUTF8.push 0)
+
+/-- The environment `handEnvironment` handed in `bytes`, its variables in order, `none` for bytes
+it did not write: UTF-8 that NUL ends, in parts that NUL separates, the first the header, which
+counts the others, and each other a name of at least one character, `=`, and its value. -/
+@[expose]
+def takeEnvironment (bytes : ByteArray) : Option (List (String × String)) := do
+  let header :: rest := (← String.fromUTF8? bytes).splitOn "\x00" | none
+  guard (rest.getLast? == some "")
+  let entries := rest.dropLast
+  guard (header == handedHeader entries.length)
+  entries.mapM fun entry =>
+      match entry.splitOn "=" with
+      | key :: first :: more =>
+        if key.isEmpty then none else some (key, "=".intercalate (first :: more))
+      | _ => none
+
 /-! ### Who a start leaves owning a name -/
 
 /-- What `start` does with a name, from whether a live session and a saved one hold it: a live
@@ -2394,6 +2429,67 @@ def header (v : Nat) : List UInt8 := magic ++ [UInt8.ofNat v]
 def headed (v : Nat) (bytes : List UInt8) : Bool := bytes.take (header v).length == header v
 
 end Linger.Session.Handoff
+
+namespace Linger.Session.Upgrade
+
+/-! ## What an upgrade's probes print and how a daemon reads them
+
+Before a daemon replaces its image with the binary an upgrade names, it runs that binary as
+`__handoff-formats`, which prints the formats it reads, and as `__handoff-takes PATH`, which prints
+whether it takes the handoff written for it, and reads what each printed, holding no more of it than
+the cap. -/
+
+/-- What a binary's probe prints: the formats it reads, in order, separated by spaces. -/
+@[expose]
+def formatsText : String := " ".intercalate (Handoff.formats.map toString)
+
+/-- The text a daemon reads in what a probe printed, `bytes`: their UTF-8, or the empty text, which
+neither reader takes, for bytes that are no UTF-8. -/
+@[expose]
+def answerText (bytes : ByteArray) : String := (String.fromUTF8? bytes).getD ""
+
+/-- The formats a probe printed, `bytes`: the words of its text (`answerText`), each a number, or
+`none` for an answer with no word or another word. -/
+@[expose]
+def readFormats (bytes : ByteArray) : Option (List Nat) :=
+  let text := answerText bytes
+  let words := (text.split Char.isWhitespace).toStringList.filter (!·.isEmpty)
+  if words.isEmpty then none else words.mapM String.toNat?
+
+/-- What a binary asked whether it takes a handoff prints for its answer `took`: the line `yes`
+or the line `no`. -/
+@[expose]
+def takesLine (took : Bool) : String := if took then "yes\n" else "no\n"
+
+/-- The answer a binary asked whether it takes a handoff printed, `bytes`: `some true` for exactly
+the line `yes`, `some false` for exactly the line `no`, and `none` for any other text
+(`answerText`, `readTakes_takesLine`). -/
+@[expose]
+def readTakes (bytes : ByteArray) : Option Bool :=
+  let text := answerText bytes
+  if text = takesLine true then some true else if text = takesLine false then some false else none
+
+/-- The most bytes a probe's answer holds. Every answer a build has given fits: the longest, the
+formats `1 2 3 4 5 6` and a newline, takes twelve bytes, and a list of formats fits until it names a
+thousand of three digits. A daemon refuses a binary whose probe prints more, and kills it and its
+process group as soon as its output passes the cap. -/
+@[expose]
+def answerCap : Nat := 4096
+
+/-- How many bytes a daemon reads next of a probe's answer, having gathered `held`: what the cap
+leaves room for and a byte more, which an answer that passes the cap fills, so that a read asks
+for at least a byte and the daemon holds at most a byte past the cap (`room_add`). -/
+@[expose]
+def room (held : ByteArray) : Nat := answerCap + 1 - held.size
+
+/-- What a daemon holds of a probe's answer once it has read `chunk` after `held`: the two joined,
+while they fit the cap, or `none` once they pass it, when the daemon refuses the binary
+(`gather_eq_some`), so that it holds no more of an answer than the cap (`gather_size`). -/
+@[expose]
+def gather (held chunk : ByteArray) : Option ByteArray :=
+  if held.size + chunk.size ≤ answerCap then some (held ++ chunk) else none
+
+end Linger.Session.Upgrade
 
 namespace Linger.Session
 
@@ -3059,9 +3155,11 @@ its ending sends and how long it drains its connections, how long its poll waits
 the signals its signal pipe carried and what it does at the end of a poll round, and how it decides
 its off-loop writes; what a start of a name comes to, how a request's ticket decides whether its
 program runs and what the command that asked answers; the program, variables, reset, metadata and
-record fields a start gives and the status of a program that could not start; the descriptors an
-upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade proceeds; and what a
-session's daemon listens on. -/
+record fields a start gives and the status of a program that could not start; how a command hands
+its environment to the daemon it begins and how much of it, and how, the daemon reads; the
+descriptors an upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade
+proceeds, what a binary's probes print and how a daemon reads them, and how much of a probe's answer
+it reads and holds; and what a session's daemon listens on. -/
 structure Process where
   /-- The signals a session's ending sends its processes, in order, each to the program alone or
   to its whole group and with the time it then waits for them to end. -/
@@ -3110,6 +3208,14 @@ structure Process where
   that asked for the session had them, of its daemon's environment and the command's, each a
   list of names with their values: each name with its value, `none` for one it unsets. -/
   fromCommand : List (String × String) → List (String × String) → List (String × Option String)
+  /-- The bytes in which a command hands its environment, its variables' names and values, to the
+  daemon it begins. -/
+  handEnvironment : List (String × String) → ByteArray
+  /-- The environment a daemon reads in the bytes a command handed it, its variables' names and
+  values in order, `none` for bytes that hold none. -/
+  takeEnvironment : ByteArray → Option (List (String × String))
+  /-- The most bytes a daemon reads of the environment a command handed it. -/
+  handedCap : Nat
   /-- What a program's start resets of the process state it would otherwise inherit. -/
   reset : Spawn.Reset
   /-- The status `start` returns for a program that could not start, from why. -/
@@ -3129,6 +3235,23 @@ structure Process where
   /-- Whether a daemon hands its session to a binary whose probes answered the formats it reads
   and whether it takes the handoff written for it, each `none` when it gave no such answer. -/
   proceeds : Option (List Nat) → Option Bool → Bool
+  /-- What this binary prints when a daemon asks which handoff formats it reads. -/
+  formatsText : String
+  /-- The formats a daemon reads in what a binary printed when asked which it reads, `none` for an
+  answer that names none. -/
+  readFormats : ByteArray → Option (List Nat)
+  /-- What this binary prints when a daemon asks whether it takes a handoff, of its answer. -/
+  takesLine : Bool → String
+  /-- The answer a daemon reads in what a binary printed when asked whether it takes a handoff,
+  `none` for any other text. -/
+  readTakes : ByteArray → Option Bool
+  /-- The most bytes a daemon holds of what a probe printed. -/
+  answerCap : Nat
+  /-- How many bytes a daemon reads next of what a probe printed, of what it holds of it. -/
+  room : ByteArray → Nat
+  /-- What a daemon holds of what a probe printed once it has read a chunk after what it held,
+  `none` once that passes the cap. -/
+  gather : ByteArray → ByteArray → Option ByteArray
   /-- What the daemon of the session of an ID listens on or is bound to in a directory. -/
   listens : String → String → List Os.Listen.Endpoint
   /-- How long, in milliseconds, a starting daemon waits for its name's locks, which another
@@ -3149,13 +3272,15 @@ namespace Linger.Session.Start
 /-- **A start runs what was asked** (`runs_what_was_asked`), given, of a linger of version
 `version`, the session's process (`Process`), which tells the program and words a start asks the
 operating system for, the variables it sets and unsets, what it resets, the metadata its `info`
-reports and the fields its record holds from its start: the program is the command's first word
+reports, the fields its record holds from its start, and how a command hands its environment to the
+daemon it begins and the daemon reads it: the program is the command's first word
 and its words the rest, verbatim and with no shell between, or without a command the shell, alone;
 the variables are `envOf`'s, the last pair of a name counting; of a daemon whose environment is
 `own`, those it sets and unsets for the command's environment, `command`, leave each variable as
 `command` has it, the first pair of a name counting, whatever `own` holds; the start resets as
-`cleanReset` does; the metadata is `metadataOf`'s; and the record's fields name who started the
-session, and nothing else. -/
+`cleanReset` does; the metadata is `metadataOf`'s; the record's fields name who started the
+session, and nothing else; and a command hands its environment to the daemon it begins as
+`handEnvironment` writes it, and the daemon reads it as `takeEnvironment` does. -/
 @[expose, reducible]
 def RunsWhatWasAsked (version : String) (P : Process) : Prop :=
   (∀ shell argv, P.programOf shell argv = (argv.headD shell, (argv.drop 1).toArray)) ∧
@@ -3166,7 +3291,8 @@ def RunsWhatWasAsked (version : String) (P : Process) : Prop :=
     P.reset = cleanReset ∧
     (∀ name pid created cmd dir saved,
       P.metadata name pid created cmd dir saved = metadataOf name pid created cmd dir saved) ∧
-    ∀ who, P.started who = [("started_by", who)]
+    (∀ who, P.started who = [("started_by", who)]) ∧
+    P.handEnvironment = handEnvironment ∧ P.takeEnvironment = takeEnvironment
 
 end Linger.Session.Start
 

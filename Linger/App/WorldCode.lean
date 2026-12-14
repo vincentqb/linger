@@ -186,11 +186,11 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
     | none =>
       return .usage
   | ["__handoff-formats"] =>
-    IO.println Linger.Session.Upgrade.formatsText
+    IO.println Linger.Session.process.formatsText
     return .done
   | ["__handoff-takes", path] =>
     let bytes := (← IO.FS.readBinFile path).toList
-    IO.print (Linger.Session.Upgrade.takesLine (Linger.Session.process.takes bytes))
+    IO.print (Linger.Session.process.takesLine (Linger.Session.process.takes bytes))
     return .done
   | args =>
     if args.isEmpty || args == [Linger.App.Commands.helpOption] then

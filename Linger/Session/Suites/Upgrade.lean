@@ -2,7 +2,6 @@ module
 
 public import Verify.Harness
 import Linger.Session.CoreCode.Build
-import Linger.Session.CoreCode.Handoff
 import Linger.Session.CoreCode.Process
 import Linger.Session.CoreCode.Wire
 import Linger.Session.WorldCode.Daemon
@@ -508,7 +507,7 @@ private def upgradeChecks (e : Env) (next : String) : IO Unit := do
   -- has passed, and killed with its group, the child ending with it, whether it is asked which
   -- formats it reads or, naming this one, whether it takes the handoff, which the daemon then
   -- removes; the program runs on
-  let cap := Linger.Session.Upgrade.answerCap
+  let cap := Linger.Session.process.answerCap
   let floods (formats takes : String) : String :=
     "#!/bin/sh\ncase \" $* \" in\n" ++ s!"*' __handoff-formats '*) {formats} ;;\n" ++
       s!"*' __handoff-takes '*) {takes} ;;\n" ++

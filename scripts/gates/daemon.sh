@@ -317,13 +317,19 @@ code_grep '^[[:space:]]+Linger[.]Session[.]queue[.]offer infoReplyCap acc [(]Byt
 
 # A probe of the binary an upgrade names is read until its output ends or passes the cap, a read
 # at a time of what the cap leaves room for and a byte more, through the step that refuses an
-# answer past it (`Upgrade.gather_size`, `Upgrade.room_add`), so that the daemon holds no more of
-# a probe's output than the cap and a byte; the daemon reads no stream whole.
-# Linger.Session.Suites.Upgrade refuses a probe that prints past the cap and kills its group.
-flat_has "$daemon_code" 'let chunk ← child[.]stdout[.]read [(]Linger[.]Session[.]Upgrade[.]room held[)][.]toUSize if chunk[.]isEmpty then break let some more := Linger[.]Session[.]Upgrade[.]gather held chunk [|] return none held := more' \
-  || fail "a probe of the binary an upgrade names is read other than through the capped gather, Upgrade.gather"
+# answer past it, as the process's `room` and `gather` do, which `bounded` holds to the spec's
+# (`Upgrade.gather_size`, `Upgrade.room_add`), so that the daemon holds no more of a probe's output
+# than the cap and a byte, and hands the process's readers the bytes whole, which they decode
+# (`upgrade_continues`); the daemon reads no stream whole. Linger.Session.Suites.Upgrade refuses a
+# probe that prints past the cap and kills its group.
+for tie in \
+  'let chunk ← child[.]stdout[.]read [(]Linger[.]Session[.]process[.]room held[)][.]toUSize if chunk[.]isEmpty then break let some more := Linger[.]Session[.]process[.]gather held chunk [|] return none held := more' \
+  'let answer := match ← IO[.]wait printed with [|] [.]ok [(]some bytes[)] => bytes [|] _ => ByteArray[.]empty match ended with [|] [.]exited 0 => return [.]ok answer'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a probe of the binary an upgrade names is read other than through the capped gather, Linger.Session.process.gather, or its bytes reach the readers other than whole: $tie"
+done
 ! code_grep '(^|[^[:alnum:]_])read(Bin)?ToEnd([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon.lean' \
-  || fail "the daemon reads a stream whole: read a probe's answer through the capped gather, Upgrade.gather"
+  || fail "the daemon reads a stream whole: read a probe's answer through the capped gather, Linger.Session.process.gather"
 
 # A daemon runs no tool (`Os.Lack`): `Tool.run` runs one, and `getcwdOf` runs lsof where there is
 # no /proc, so among linger's program modules only the export (`Linger/Import/WorldCode.lean`),

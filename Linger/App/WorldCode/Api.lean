@@ -200,7 +200,7 @@ output appended to `log`, and hand it this process's environment, which it reads
 handed one. Returns the daemon's pid once that program has started. -/
 private def beginDaemon (env : Env) (log : String) (args : List String) : IO UInt32 := do
   spawnDetached Linger.Os.Env.fileMode env.exe ("__handed" :: (← Paths.childArgs) ++ args).toArray
-      log (some (Linger.Session.Start.handEnvironment (← environment).toList))
+      log (some (Linger.Session.process.handEnvironment (← environment).toList))
 
 /-- Start `name`'s daemon detached, running `Env.exe` as `__daemon id name cwd client cmd...`, with
 its output appended to `Paths.logPath`, for the client `Env.client` (`beginDaemon`). Returns the

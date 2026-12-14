@@ -531,7 +531,40 @@ theorem runs_what_was_asked_rejects_cli_only :
     ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.cliOnly Session.process) := by
   -- a session an editor's request started, whose record the wrong start says the command line did
   intro h
-  have said := h.2.2.2.2.2 "editor"
+  have said := h.2.2.2.2.2.1 "editor"
   simp [Process.cliOnly] at said
+
+theorem runs_what_was_asked_rejects_hands_nothing :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.handsNothing Session.process) := by
+  -- an empty environment, which linger hands as its header and a NUL
+  intro h
+  have handed := congrArg ByteArray.size (congrFun h.2.2.2.2.2.2.1 [])
+  simp [Process.handsNothing, Start.handEnvironment] at handed
+
+theorem runs_what_was_asked_rejects_refuses_handed :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.refusesHanded Session.process) := by
+  -- the handoff of an empty environment, which the wrong daemon refuses
+  intro h
+  have read := congrFun h.2.2.2.2.2.2.2 "linger-env 1 0\x00".toUTF8
+  rw [Start.takeEnvironment_none] at read
+  simp [Process.refusesHanded] at read
+
+theorem runs_what_was_asked_rejects_empties_handed :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.emptiesHanded Session.process) := by
+  -- no bytes, which the wrong daemon reads as an environment of no variable
+  intro h
+  have read := congrFun h.2.2.2.2.2.2.2 ByteArray.empty
+  rw [Start.takeEnvironment_empty] at read
+  simp [Process.emptiesHanded] at read
+
+theorem runs_what_was_asked_rejects_headless :
+    ¬Start.RunsWhatWasAsked Mediation.versionNumber (Process.headless Session.process) := by
+  -- a handoff cut short of the variable its header counts, which the wrong daemon reads as none
+  intro h
+  have read := congrFun h.2.2.2.2.2.2.2 "linger-env 1 1\x00".toUTF8
+  rw [Start.takeEnvironment_cut] at read
+  dsimp only [Process.headless] at read
+  rw [Start.headless_cut] at read
+  simp at read
 
 end Linger

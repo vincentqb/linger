@@ -772,6 +772,23 @@ end Framing
 
 end Linger.Session
 
+namespace Linger.Session.Start
+
+/-- A wrong reader of a handed environment: `takeEnvironment` without its check of the header's
+count, so that bytes a command cut short read as the variables before the cut. The headline that a
+start runs what was asked is shown to reject it. -/
+@[expose]
+def headless (bytes : ByteArray) : Option (List (String × String)) := do
+  let _ :: rest := (← String.fromUTF8? bytes).splitOn "\x00" | none
+  guard (rest.getLast? == some "")
+  rest.dropLast.mapM fun entry =>
+      match entry.splitOn "=" with
+      | key :: first :: more =>
+        if key.isEmpty then none else some (key, "=".intercalate (first :: more))
+      | _ => none
+
+end Linger.Session.Start
+
 namespace Linger.Session.Upgrade
 
 /-- A wrong answer to whether a binary takes a handoff: yes to any bytes, those no image loads
@@ -1263,6 +1280,86 @@ stop signal nor its program's end, so that a session outlives its program and ev
 headline that every signal means what its standard says rejects it. -/
 @[expose]
 def tellsNothing (P : Process) : Process := { P with endOfRound := fun _ _ => (false, []) }
+
+/-- A wrong process: a command hands the daemon it begins no byte of its environment. The headline
+that a start runs what was asked rejects it. -/
+@[expose]
+def handsNothing (P : Process) : Process := { P with handEnvironment := fun _ => ByteArray.empty }
+
+/-- A wrong process: its daemon reads no environment in the bytes a command handed it, so that no
+command begins one. The headline that a start runs what was asked rejects it. -/
+@[expose]
+def refusesHanded (P : Process) : Process := { P with takeEnvironment := fun _ => none }
+
+/-- A wrong process: its daemon reads any bytes a command handed it as an environment with no
+variable, so that its program runs with none of the command's. The headline that a start runs what
+was asked rejects it. -/
+@[expose]
+def emptiesHanded (P : Process) : Process := { P with takeEnvironment := fun _ => some [] }
+
+/-- A wrong process: its daemon reads the variables a command handed it whatever the header counts
+(`Start.headless`), so that bytes cut short read as the variables before the cut. The headline that
+a start runs what was asked rejects it. -/
+@[expose]
+def headless (P : Process) : Process := { P with takeEnvironment := Start.headless }
+
+/-- A wrong process: its daemon reads no byte of the environment a command handed it. The headline
+of what linger bounds rejects it. -/
+@[expose]
+def readsNoHanded (P : Process) : Process := { P with handedCap := 0 }
+
+/-- A wrong process: this binary prints no format when a daemon asks which it reads, so that no
+daemon upgrades to it. The headline that an upgrade carries the session over rejects it. -/
+@[expose]
+def namesNoFormat (P : Process) : Process := { P with formatsText := "" }
+
+/-- A wrong process: its daemon reads no format in what any probe printed, so that it refuses every
+upgrade. The headline that an upgrade carries the session over rejects it. -/
+@[expose]
+def readsNoFormat (P : Process) : Process := { P with readFormats := fun _ => none }
+
+/-- A wrong process: this binary prints nothing when a daemon asks whether it takes a handoff, so
+that no daemon upgrades to it. The headline that an upgrade carries the session over rejects it. -/
+@[expose]
+def answersNothing (P : Process) : Process := { P with takesLine := fun _ => "" }
+
+/-- A wrong process: this binary answers yes when a daemon asks whether it takes a handoff, a
+handoff its load refuses included. The headline that an upgrade carries the session over rejects
+it. -/
+@[expose]
+def saysYes (P : Process) : Process := { P with takesLine := fun _ => "yes\n" }
+
+/-- A wrong process: its daemon reads no answer in what a binary printed when asked whether it takes
+a handoff, so that it refuses every upgrade. The headline that an upgrade carries the session over
+rejects it. -/
+@[expose]
+def hearsNothing (P : Process) : Process := { P with readTakes := fun _ => none }
+
+/-- A wrong process: its daemon reads a yes in whatever a binary printed when asked whether it takes
+a handoff, a no included. The headline that an upgrade carries the session over rejects it. -/
+@[expose]
+def hearsYes (P : Process) : Process := { P with readTakes := fun _ => some true }
+
+/-- A wrong process: its daemon holds no byte of a probe's answer, so that it refuses every
+upgrade. The headline of what linger bounds rejects it. -/
+@[expose]
+def holdsNoAnswer (P : Process) : Process := { P with answerCap := 0 }
+
+/-- A wrong process: its daemon asks for no byte of a probe's answer, so that its first read ends
+the answer, which then names nothing. The headline of what linger bounds rejects it. -/
+@[expose]
+def readsNoAnswer (P : Process) : Process := { P with room := fun _ => 0 }
+
+/-- A wrong process: its daemon keeps none of what it reads of a probe's answer. The headline of
+what linger bounds rejects it. -/
+@[expose]
+def dropsAnswer (P : Process) : Process := { P with gather := fun held _ => some held }
+
+/-- A wrong process: its daemon holds a probe's answer however long it grows. The headline of what
+linger bounds rejects it. -/
+@[expose]
+def gathersAll (P : Process) : Process :=
+  { P with gather := fun held chunk => some (held ++ chunk) }
 
 end Process
 

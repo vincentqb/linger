@@ -7,6 +7,7 @@ import all Linger.Session.Proofs.Session
 import all Terminal.Proofs.Vt
 import all Linger.Session.Proofs.Ending
 import Linger.Session.Proofs.Machine
+import Std.Data.String.ToNat
 public import Linger.Session.CoreSpec
 
 /-! # The handoff round trip
@@ -448,9 +449,52 @@ theorem proceeds_iff (reported : Option (List Nat)) (taken : Option Bool) :
       (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧ taken = some true := by
   cases reported <;> cases taken <;> simp [proceeds]
 
+/-- **A daemon reads the text a probe printed as the probe gave it**: the UTF-8 of a text spells
+that text. -/
+theorem answerText_toUTF8 (text : String) : answerText text.toUTF8 = text := by
+  have decoded : String.fromUTF8? text.toByteArray = some text := by
+    simp only [String.fromUTF8?, text.isValidUTF8, dite_true]
+    rfl
+  simp [answerText, decoded]
+
 /-- A daemon reads the answer a binary printed as the binary gave it. -/
-theorem readTakes_takesLine (took : Bool) : readTakes (takesLine took) = some took := by
-  cases took <;> simp [readTakes, takesLine]
+theorem readTakes_takesLine (took : Bool) : readTakes (takesLine took).toUTF8 = some took := by
+  simp only [readTakes, answerText_toUTF8]
+  cases took <;> simp [takesLine]
+
+/-- What this binary prints when asked which formats it reads, `Handoff.formats`, separated by
+spaces. -/
+theorem formatsText_eq : formatsText = "1 2 3 4 5 6" := by
+  rw [← String.toList_inj]
+  simp [formatsText, Handoff.formats, Nat.repr_of_lt, toString]
+
+/-- The words of the line this binary prints when asked which formats it reads. -/
+theorem formats_words :
+    ((formatsText ++ "\n").split Char.isWhitespace).toStringList =
+      ["1", "2", "3", "4", "5", "6", ""] := by
+  rw [formatsText_eq]
+  simp [String.toList_split_bool, List.splitOnP_cons_eq_ite_splitOnPPrepend,
+    List.splitOnPPrepend_cons_eq_ite]
+
+/-- A word of one decimal digit reads as its number. -/
+theorem digit_toNat? (n : Nat) (word : String) (small : n < 10)
+    (spelled : word.toList = [Nat.digitChar n]) : word.toNat? = some n := by
+  have single : word = String.singleton (Nat.digitChar n) := by
+    rw [← String.toList_inj]
+    simp [spelled]
+  rw [single, ← Nat.repr_of_lt small]
+  exact Nat.toNat?_repr n
+
+/-- **A daemon reads the formats this binary prints as the formats it reads**: the line it prints
+when asked, `formatsText` and a newline, names `Handoff.formats`. -/
+theorem readFormats_formatsText :
+    readFormats (formatsText ++ "\n").toUTF8 = some Handoff.formats := by
+  simp only [readFormats]
+  rw [answerText_toUTF8, formats_words]
+  simp [Handoff.formats, digit_toNat? 1 "1" (by decide) (by simp),
+    digit_toNat? 2 "2" (by decide) (by simp), digit_toNat? 3 "3" (by decide) (by simp),
+    digit_toNat? 4 "4" (by decide) (by simp), digit_toNat? 5 "5" (by decide) (by simp),
+    digit_toNat? 6 "6" (by decide) (by simp)]
 
 /-- A daemon holds what it has read of a probe's answer, all of it, exactly while it fits the cap,
 and refuses the binary once it passes it. -/

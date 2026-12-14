@@ -1113,10 +1113,11 @@ private def refuse (rt : Rt M) (id : Nat) (why : String) : IO (Rt M) := do
   let (rt, events) ← runEffect rt (.send id (.err why.toUTF8.toList))
   pump rt events
 
-/-- What the binary at `exe`, run with `args` and no input, printed, when it ended with status 0 and
-its output ended within the process's `probeMs`, the hang bound (`patient`), since a loaded host
-slows a probe's answer and never changes it, or why it gave no answer: it cannot be run, it printed
-more than an answer holds (`Upgrade.answerCap`), it did not answer in time, or it failed. The binary
+/-- The bytes the binary at `exe`, run with `args` and no input, printed, which the process's
+readers read (`Upgrade.readFormats`, `Upgrade.readTakes`), when it ended with status 0 and its
+output ended within the process's `probeMs`, the hang bound (`patient`), since a loaded host slows
+a probe's answer and never changes it, or why it gave no answer: it cannot be run, it printed more
+than an answer holds (`Upgrade.answerCap`), it did not answer in time, or it failed. The binary
 runs in a session and process group of its own, and the daemon reaps it only once it has answered,
 so that its pid stays its group's id: its answer ends when it has ended and its group has closed its
 output, which a child it left in the background holds open as long as it runs. The daemon reads that
@@ -1126,7 +1127,7 @@ once `probeMs` has passed and it has not answered, the probe is killed with its 
 reaped within `probeMs` more (`within`), so that the daemon's loop never waits for a probe longer: a
 process that left the probe's group is not reached, and the probe's output is read until that
 process closes it or it passes the cap, which the daemon no longer waits for. -/
-private def probe (exe : String) (args : Array String) : IO (Except String String) := do
+private def probe (exe : String) (args : Array String) : IO (Except String ByteArray) := do
   let child ←
     try
       IO.Process.spawn
@@ -1139,10 +1140,10 @@ private def probe (exe : String) (args : Array String) : IO (Except String Strin
         (do
           let mut held := ByteArray.empty
           repeat
-            let chunk ← child.stdout.read (Linger.Session.Upgrade.room held).toUSize
+            let chunk ← child.stdout.read (Linger.Session.process.room held).toUSize
             if chunk.isEmpty then
               break
-            let some more := Linger.Session.Upgrade.gather held chunk | return none
+            let some more := Linger.Session.process.gather held chunk | return none
             held := more
           return some held)
         Task.Priority.dedicated
@@ -1166,16 +1167,16 @@ private def probe (exe : String) (args : Array String) : IO (Except String Strin
         within Linger.Session.process.probeMs 10 do
           return (← reapNohang child.pid) != .running
     if passed then
-      return .error s!"printed more than {Linger.Session.Upgrade.answerCap} bytes"
+      return .error s!"printed more than {Linger.Session.process.answerCap} bytes"
     return .error s!"did not answer within {Linger.Session.process.probeMs} ms"
   discard <| reapNohang child.pid
-  let text :=
+  let answer :=
     match ← IO.wait printed with
-    | .ok (some bytes) => (String.fromUTF8? bytes).getD ""
-    | _ => ""
+    | .ok (some bytes) => bytes
+    | _ => ByteArray.empty
   match ended with
   | .exited 0 =>
-    return .ok text
+    return .ok answer
   | .exited code =>
     return .error s!"answered with status {code}"
   | .signaled signal =>
@@ -1186,7 +1187,7 @@ private def probe (exe : String) (args : Array String) : IO (Except String Strin
 /-- Why the binary an upgrade names does not get the session, asked whether it takes the handoff
 written for it: its answer `asked`, which the daemon read as `taken`, was no, was neither yes nor
 no, or was none. -/
-private def untaken (asked : Except String String) (taken : Option Bool) : String :=
+private def untaken (asked : Except String ByteArray) (taken : Option Bool) : String :=
   match asked, taken with
   | .error why, _ => s!"{why} when asked whether it takes the session's handoff"
   | .ok _, some false => "does not take the session's handoff"
@@ -1232,17 +1233,16 @@ private def upgradeBlocked (rt : Rt M) : Option String :=
 
 /-- Replace this daemon's image with the binary at `exe`, which carries the session over, for
 connection `asker`, as `Effect.upgrade` asks. The binary must name the handoff format this one
-writes when run as `__handoff-formats` (`Upgrade.readFormats`). The daemon then waits for its
-saves and its record write, saves its checkpoint, which a new image that still cannot take the
-handoff leaves to resume, and writes the handoff `Handoff.save` gives, which refuses a session
-the handoff would lose part of. It then asks the binary, run as `__handoff-takes handoff`,
-whether it takes the handoff, which the binary judges by its own load (`Upgrade.takes`): the
-very bytes it would resume from, since the daemon steps nothing before the exec. On any answer
-but yes within `probeMs` it removes the handoff and keeps its image (`Upgrade.proceeds`); on a
-yes it execs the binary as `__upgraded id handoff pid`, keeping its listener, its pty, its signal
-pipe, its locks and every connection open (`Os.Shell.execImage`). It closes nothing first. It
-returns only when it does not replace its image, with why, and the daemon carries on from the
-state it kept. -/
+writes when run as `__handoff-formats` (`Upgrade.readFormats`, `Upgrade.proceeds`). The daemon then
+waits for its saves and its record write, saves its checkpoint, which a new image that still cannot
+take the handoff leaves to resume, and writes the handoff `Handoff.save` gives, which refuses a
+session the handoff would lose part of. It then asks the binary, run as `__handoff-takes handoff`,
+whether it takes the handoff, which the binary judges by its own load (`Upgrade.takes`): the very
+bytes it would resume from, since the daemon steps nothing before the exec. On any answer but yes
+within `probeMs` it removes the handoff and keeps its image (`Upgrade.proceeds`); on a yes it execs
+the binary as `__upgraded id handoff pid`, keeping its listener, its pty, its signal pipe, its locks
+and every connection open (`Os.Shell.execImage`). It closes nothing first. It returns only when it
+does not replace its image, with why, and the daemon carries on from the state it kept. -/
 private def upgradeTo (id : String) (login : Bool) (rt : Rt M) (asker : Nat) (exe : List UInt8) :
     IO (Rt M × String) := do
   let some exe :=
@@ -1258,14 +1258,16 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt M) (asker : Nat) (ex
     match ← probe exe #["__handoff-formats"] with
     | .error why =>
       return (rt, s!"{exe} {why}, so the session keeps running")
-    | .ok text =>
-      match Linger.Session.Upgrade.readFormats text with
+    | .ok answer =>
+      match Linger.Session.process.readFormats answer with
       | some formats =>
         pure formats
       | none =>
         return (rt, s!"{exe} names no handoff format, so the session keeps running")
-  -- the first refusal, which spares the saves and the handoff
-  unless formats.contains Linger.Session.Handoff.version do
+  -- the first refusal, which spares the saves and the handoff: the process's decision on the
+  -- formats alone, as though the binary took the handoff, which refuses what the decision on both
+  -- answers would
+  unless Linger.Session.process.proceeds (some formats) (some true) do
     let why :=
       s!"{exe} reads handoff formats {formats}, not format {Linger.Session.Handoff.version}, so \
         the session keeps running"
@@ -1298,7 +1300,7 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt M) (asker : Nat) (ex
   catch err =>
     return (rt, s!"writing the handoff failed: {err}, so the session keeps running")
   let asked ← probe exe #["__handoff-takes", path]
-  let taken := asked.toOption.bind Linger.Session.Upgrade.readTakes
+  let taken := asked.toOption.bind Linger.Session.process.readTakes
   unless Linger.Session.process.proceeds (some formats) taken do
     try
       IO.FS.removeFile path
@@ -1594,7 +1596,7 @@ descriptor 3 (`Start.handEnvironment`, `Os.Shell.takeHanded`), as the word `__ha
 daemon's own words says it did: each variable's name and value, in its order. Bytes that are no such
 environment throw, as bytes cut short by a command that ended before it had handed them all. -/
 def handedEnvironment : IO (List (String × String)) := do
-  match Linger.Session.Start.takeEnvironment (← takeHanded Linger.Session.Start.handedCap) with
+  match Linger.Session.process.takeEnvironment (← takeHanded Linger.Session.process.handedCap) with
   | some vars =>
     return vars
   | none =>
