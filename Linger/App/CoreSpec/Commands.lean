@@ -599,6 +599,12 @@ def Found.answer : Found → Os.Answer
   | .heard answer => answer
   | .stopped signal => .stopped signal
 
+/-- **The worse of two findings** of one command's requests, as its exit status tells them: the
+one whose answer's standard status is the higher (`Os.Answer.standard`), and of two of one status
+the first. -/
+@[expose]
+def Found.worse (a b : Found) : Found := if a.answer.standard < b.answer.standard then b else a
+
 /-- One thing a command says about its request as it goes, which the command line writes to
 standard error and a Lean caller reads as it likes. -/
 structure Said where
@@ -634,7 +640,8 @@ namespace Linger.App
 names, a command's line in help, help's lines, the version line, the request a session command
 line makes, the transition a request takes, the answer to what a command found, what the command
 line writes for what a command says, the fields a session's record holds, each answer's exit
-status and this binary's build. -/
+status, this binary's build, the worse of two findings of a command's requests and the answer an
+exit status read back gives. -/
 structure Cli where
   /-- Where a command line goes: interactive selection or the session CLI. -/
   route : List String → Entry.Route
@@ -666,6 +673,10 @@ structure Cli where
   code : Os.Answer → UInt32
   /-- This binary's build. -/
   build : Nat
+  /-- The finding a command of several requests answers, of two of their findings. -/
+  worse : Api.Found → Api.Found → Api.Found
+  /-- The answer an exit status gives when that status is all a command has. -/
+  ofCode : UInt32 → Os.Answer
 
 end Linger.App
 

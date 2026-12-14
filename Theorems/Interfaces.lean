@@ -240,9 +240,23 @@ theorem cli_one_meaning_rejects_uncomplaining :
   intro h
   -- a read-only attach given a command would be told only its usage line
   have said :=
-    congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2 .attach) ["--read-only", "--", "a", "b"]
+    congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 .attach) ["--read-only", "--", "a", "b"]
   simp [App.Cli.uncomplaining, App.Api.complaint, Linger.Target.Remote.impl_targetArgs,
     Linger.Target.Remote.targetArgs_separated] at said
+
+theorem cli_one_meaning_rejects_first_found :
+    ¬App.CliOneMeaning (App.Cli.firstFound App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
+  intro h
+  -- `ls a b` with `b` missing would answer the first finding, done, where the worse is missing
+  exact absurd (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 .done) .missing) (by decide)
+
+theorem cli_one_meaning_rejects_last_found :
+    ¬App.CliOneMeaning (App.Cli.lastFound App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
+  intro h
+  -- `ls a b` with `a` missing would answer the last finding, done, where the worse is missing
+  exact absurd (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 .missing) .done) (by decide)
 
 theorem one_request :
     App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl

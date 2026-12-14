@@ -253,7 +253,19 @@ theorem signals_standard_rejects_shared :
 theorem signals_standard_rejects_gone :
     ¬App.Signals.Standard App.cli Session.process (Os.Env.goneResume Os.env) := by
   intro h
-  have gone := congrFun (congrFun (congrFun h.2.2.2.2.2.2 none) "") false
+  have gone := congrFun (congrFun (congrFun h.2.2.2.2.2.2.1 none) "") false
   simp [Os.Env.goneResume, Os.Env.resumeOf] at gone
+
+theorem signals_standard_rejects_program_statuses :
+    ¬App.Signals.Standard (App.Cli.programStatuses App.cli) Session.process Os.env := by
+  intro h
+  -- the status 1 reads back as linger's refused or failed, not as a program's
+  exact absurd (congrFun h.2.2.2.2.2.2.2 1) (by decide)
+
+theorem signals_standard_rejects_signal_statuses :
+    ¬App.Signals.Standard (App.Cli.signalStatuses App.cli) Session.process Os.env := by
+  intro h
+  -- SIGKILL's status, 137, reads back as a program's, not as the signal, which `main` would raise
+  exact absurd (congrFun h.2.2.2.2.2.2.2 137) (by decide)
 
 end Linger

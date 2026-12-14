@@ -16,8 +16,9 @@ What the command line is, as the headlines state it: where a command line goes (
 the command table, its help and its usage errors (`Commands`), the requests a session command line
 makes, the transitions they take, what a command answers and what it says, and why a command's
 words make no request, of the targets linger reads (`Api`), the fields a session's record holds
-(`Fields.table`), each answer's exit status (`Linger.Os.Answer.code`) and this binary's build
-(`Linger.Session.Build.number`). -/
+(`Fields.table`), each answer's exit status (`Linger.Os.Answer.code`), this binary's build
+(`Linger.Session.Build.number`), and the spec's worse of two findings (`Api.Found.worse`) and
+answer of a status read back (`Linger.Os.Answer.ofCode`). -/
 
 namespace Linger.App
 
@@ -41,5 +42,7 @@ def cli : Cli where
   fields := Fields.table
   code := Linger.Os.Answer.code
   build := Linger.Session.Build.number
+  worse := Api.Found.worse
+  ofCode := Linger.Os.Answer.ofCode
 
 end Linger.App

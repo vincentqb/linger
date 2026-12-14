@@ -102,6 +102,36 @@ for tie in \
 done
 ! code_grep '^[[:space:]]*[|] [[]?"[a-z][a-z-]*"' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean \
   || fail "a command word is matched outside the command table (Commands.lookup)"
+# A command of several requests, `ls` and `upgrade` of several names, answers the worse of their
+# findings (`cli_one_meaning`), and a status read back, of a daemon's report of a program that did
+# not start or of a listing that failed, gives the answer `signals_standard` states: each fold of
+# `cmdListNamed` and `cmdUpgrade` takes the worse through the command line's bundle
+# (`Linger.App.cli.worse`), each read of `startStatus` and `resumeStatus` reads through it
+# (`Linger.App.cli.ofCode`), the selector reads a failed listing's status with the reader `main`
+# hands it, the bundle's, as roles.sh holds `main`, and the program names the spec's
+# `Api.Found.worse` and `Os.Answer.ofCode` only in the bundle.
+for tie in \
+  'found := Linger[.]App[.]cli[.]worse found remote[.]found else match rows[.]find[?] [(]·[.]lookup "name" == some target[.]name[)] with' \
+  '[|] none => found := Linger[.]App[.]cli[.]worse found [(]← noSession env target[.]name[)] [|] some [(][.]recorded [(]some ending[)][)] =>' \
+  '[|] none => found := Linger[.]App[.]cli[.]worse found [(]← noSession env target[.]name[)] [|] some [(][.]held why[)] =>' \
+  'found := Linger[.]App[.]cli[.]worse found [.]refused return [{] found, shown := [.]rows porcelain shown [}]' \
+  'found := Linger[.]App[.]cli[.]worse found one[.]found return [{] found, shown := [.]upgraded upgraded [}]' \
+  'did not start: [{]Client[.]replyText "no reason" why[}]" return if Linger[.]App[.]cli[.]ofCode status[.]toUInt32 == [.]notDone then [.]refused else [.]unstarted status' \
+  '[|] [.]notStarted, [.]told [(]some [(][.]failed status why[)][)] => if Linger[.]App[.]cli[.]ofCode status[.]toUInt32 == [.]notFound then noSession env s[.]name else do' \
+  'did not resume: [{]Client[.]replyText "no reason" why[}]" return if Linger[.]App[.]cli[.]ofCode status[.]toUInt32 == [.]notDone then [.]refused else [.]unstarted status'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "a command's findings or a status read back bypass Linger.App.cli's worse and ofCode, which cli_one_meaning and signals_standard state: $tie"
+done
+for tie in \
+  'def run [(]executable : String[)] [(]nameOf : Lookup[)] [(]ofCode : UInt32 → Linger[.]Os[.]Answer[)] [(]readOnly : Bool := false[)] : IO Linger[.]Os[.]Answer :=' \
+  'if !stderr[.]isEmpty then IO[.]eprint stderr return ofCode status'; do
+  flat_has "$picker_code" "$tie" \
+    || fail "the selector reads a failed listing's status other than with the reader main hands it, Linger.App.cli.ofCode: $tie"
+done
+[ -z "$(code_grep '(^|[^[:alnum:]_])(Found[.]worse|Answer[.]ofCode)([^[:alnum:]_]|$)' \
+      'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/WorldCode.lean' \
+      'Linger/*/WorldCode/*.lean' ':!Linger/App/CoreCode/Cli.lean')" ] \
+  || fail "the program folds a command's findings or reads a status back outside Linger.App.cli, whose worse and ofCode cli_one_meaning and signals_standard state"
 for tie in \
   'match Linger[.]Target[.]Remote[.]parseTarget target with [|] none => return [{] found := ← invalidTarget env [}] [|] some parsed =>' \
   'match parsed[.]host with [|] none => localAction parsed[.]name [|] some host => remoteRequest env request parsed[.]name host' \

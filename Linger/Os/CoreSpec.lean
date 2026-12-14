@@ -9,7 +9,8 @@ signal that stopped it or the session it attached to or waited for, or the statu
 the command waited for. An exit status is the operating system's, and the selector answers as
 the session commands do, so the answers sit in the bottom layer, where
 every component that answers can name them; the statuses and the environment variables' meanings
-their standards give, which `signals_standard` holds linger's parts to; and what an environment
+their standards give, and the answer a status read back gives, which `signals_standard` holds
+linger's parts to; and what an environment
 policy holds (`Env.Policy`), the variables' meanings and the modes of what linger keeps. The codes
 linger gave before a status said which signal it stood for, and the wrong policies, which the
 kills put in place of linger's, are in `Linger.Os.CoreSpec.Wrong`. -/
@@ -76,6 +77,18 @@ def Answer.standard : Answer → UInt32
   | .stopped signal => 128 + signal.toUInt32
   | .saved signal => 128 + signal.toUInt32
   | .program status => status
+
+/-- linger's own answers, in the order `linger --help` lists them. -/
+@[expose]
+def Answer.listed : List Answer :=
+  [.done, .notDone, .usage, .timedOut, .failed, .cannotRun, .notFound, .cancelled]
+
+/-- The answer an exit status gives when that status is all linger has, as for a daemon's report
+of a program that could not start or a listing that failed: the listed answer whose standard
+status it is (`Answer.standard`), and otherwise a program's status. -/
+@[expose]
+def Answer.ofCode (status : UInt32) : Answer :=
+  (listed.find? (·.standard == status)).getD (.program status)
 
 /-- The program a session starts without a command, as SHELL names it: its value, when it is set
 and not empty, and `sh` otherwise, since an empty word names no program. -/

@@ -2,6 +2,7 @@ module
 
 import Linger.Os.CoreCode.Answer
 import Linger.App.CoreCode.Commands
+import Linger.App.CoreCode.Cli
 import Linger.App.CoreSpec
 import Linger.Selector.WorldCode
 import Linger.Selector.CoreCode.Picker
@@ -290,7 +291,9 @@ def probe (args : List String) : IO UInt32 := do
     | "launch" :: manager :: mode :: rest =>
       launch root manager mode rest
     | ["picker", executable] =>
-      return (← Linger.Selector.Shell.run executable Linger.Session.Shell.Names.nameOf).code
+      let answer ←
+        Linger.Selector.Shell.run executable Linger.Session.Shell.Names.nameOf Linger.App.cli.ofCode
+      return answer.code
     | ["session-program"] =>
       sessionProgram root
     | _ =>

@@ -10,7 +10,7 @@ public section
 session commands and the selector alike: each of linger's own answers has
 one code, the one `linger --help` lists for it (`legend`), a signal's status says which signal, as
 a shell reports it, and a program's status passes through. Help lists each of linger's answers
-once (`listed`). -/
+once (`listed`, which the spec holds with the answer a status read back gives, `ofCode`). -/
 
 namespace Linger.Os.Answer
 
@@ -29,10 +29,6 @@ def code : Answer → UInt32
   | .stopped signal => 128 + signal.toUInt32
   | .saved signal => 128 + signal.toUInt32
   | .program status => status
-
-/-- linger's own answers, in the order `linger --help` lists them. -/
-def listed : List Answer :=
-  [.done, .notDone, .usage, .timedOut, .failed, .cannotRun, .notFound, .cancelled]
 
 /-- What an answer means, in the words `linger --help` gives it. -/
 def meaning : Answer → String
@@ -54,10 +50,5 @@ def legend : List String :=
   listed.map fun answer =>
     let shown := toString answer.code
     shown.pushn ' ' (5 - shown.length) ++ answer.meaning
-
-/-- The answer an exit status gives when that status is all linger has, as for a daemon's report
-of a program that could not start or a listing that failed: the listed answer with that code,
-and otherwise a program's status. Its code is the status (`code_ofCode`). -/
-def ofCode (status : UInt32) : Answer := (listed.find? (·.code == status)).getD (.program status)
 
 end Linger.Os.Answer

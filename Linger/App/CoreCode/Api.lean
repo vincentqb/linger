@@ -2,7 +2,6 @@ module
 
 public import Linger.App.CoreSpec.Commands
 import Linger.App.CoreCode.Commands
-import Linger.Os.CoreCode.Answer
 import Linger.Target.CoreCode.Remote
 import Terminal.CoreSpec
 
@@ -120,10 +119,6 @@ def plan (request : Request) : Act := request.act
 /-- What a command answers, whose code is its exit status, for what it found: the answer true of
 it, `Found.answer`, the one definition of it. -/
 def answer (found : Found) : Os.Answer := found.answer
-
-/-- The worse of two findings of one command's requests, as its exit status should tell: the one
-whose answer has the higher code. -/
-def worse (a b : Found) : Found := if (answer a).code < (answer b).code then b else a
 
 /-- What the command line writes to standard error for what a command says: `linger: ` and the
 text on a line of its own. -/

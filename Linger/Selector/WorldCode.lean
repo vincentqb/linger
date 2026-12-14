@@ -2,7 +2,6 @@ module
 
 public import Linger.Selector.CoreSpec
 public import Linger.Os.CoreSpec
-import Linger.Os.CoreCode.Answer
 import Linger.Selector.CoreCode.Picker
 import Os.WorldCode
 import Terminal.CoreCode.Title
@@ -243,12 +242,14 @@ exit returns to a fresh listing, which shows the view the visit left, the sessio
 selected, as the first visit selects the session whose ID `LINGER_SESSION` holds, by the name
 `nameOf` gives that ID now; cancellation ends the manager, answering `cancelled`. The
 caller supplies one frozen absolute executable for all listing and attach children. A listing
-that fails ends the manager with the answer its exit status gives (`Answer.ofCode`). A signal of
+that fails ends the manager with the answer its exit status gives, as `ofCode` reads it: the
+command line's (`Linger.App.cli.ofCode`), which `signals_standard` holds to the spec's. A signal of
 `handbackSignals` ends the manager as a cancellation does, answering `stopped` with the first that
 came, even one that came while a visit handed the terminal back (`watching`): a visit hands the
 terminal back first, and an attach, which owns the terminal while it runs and hears the signals
 its terminal sends, first ends. -/
-def run (executable : String) (nameOf : Lookup) (readOnly : Bool := false) : IO Linger.Os.Answer :=
+def run (executable : String) (nameOf : Lookup) (ofCode : UInt32 → Linger.Os.Answer)
+    (readOnly : Bool := false) : IO Linger.Os.Answer :=
   watching handbackSignals Linger.Os.Answer.stopped fun stops => do
     let mut left : List String := []
     let mut focus ← (Linger.Os.Env.inSession (← IO.getEnv "LINGER_SESSION")).bindM nameOf
@@ -265,7 +266,7 @@ def run (executable : String) (nameOf : Lookup) (readOnly : Bool := false) : IO 
         IO.eprintln s!"linger: could not list sessions (exit {status})"
         if !stderr.isEmpty then
           IO.eprint stderr
-        return Linger.Os.Answer.ofCode status
+        return ofCode status
       | .attach target displayed =>
         left := displayed.candidates
         focus := some target

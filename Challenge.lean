@@ -946,6 +946,18 @@ theorem cli_one_meaning_rejects_uncomplaining :
         Terminal.Mediation.versionNumber := by
   sorry
 
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_first_found :
+    ¬App.CliOneMeaning (App.Cli.firstFound App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
+  sorry
+
+@[kills cli_one_meaning]
+theorem cli_one_meaning_rejects_last_found :
+    ¬App.CliOneMeaning (App.Cli.lastFound App.cli) Target.impl
+        Terminal.Mediation.versionNumber := by
+  sorry
+
 theorem one_request :
     App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl
       Display.status := by
@@ -3842,6 +3854,14 @@ theorem signals_standard_rejects_shared :
 @[kills signals_standard]
 theorem signals_standard_rejects_gone :
     ¬App.Signals.Standard App.cli Session.process (Os.Env.goneResume Os.env) := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_program_statuses :
+    ¬App.Signals.Standard (App.Cli.programStatuses App.cli) Session.process Os.env := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_signal_statuses :
+    ¬App.Signals.Standard (App.Cli.signalStatuses App.cli) Session.process Os.env := by sorry
 
 theorem crash_costs_last_save (afterCrash : Option ByteArray → ByteArray → Bool → Option ByteArray)
     (durable : Disk.Durable afterCrash) :

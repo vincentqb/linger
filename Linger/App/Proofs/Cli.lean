@@ -150,6 +150,14 @@ theorem cli_code : cli.code = Linger.Os.Answer.code := rfl
 @[simp]
 theorem cli_build : cli.build = Linger.Session.Build.number := rfl
 
+/-- linger's command line answers the worse of two findings as the spec's `Api.Found.worse` does. -/
+@[simp]
+theorem cli_worse : cli.worse = Api.Found.worse := rfl
+
+/-- linger's command line reads a status back as the spec's `Linger.Os.Answer.ofCode` does. -/
+@[simp]
+theorem cli_ofCode : cli.ofCode = Linger.Os.Answer.ofCode := rfl
+
 /-- linger's command line means one thing, of linger's targets. -/
 theorem cli_one_meaning_holds :
     CliOneMeaning cli Linger.Target.impl Terminal.Mediation.versionNumber :=
@@ -157,6 +165,6 @@ theorem cli_one_meaning_holds :
     funext Api.answer_eq, fun _ => rfl, Commands.one_spelling, Commands.table_ops,
     Commands.helpLines_eq, fun command member =>
     ⟨Commands.lookup_word command member, Commands.helpLine_word command⟩, Commands.versionLine_eq,
-    Api.parse_argv, rfl, rfl, rfl, rfl⟩
+    Api.parse_argv, rfl, rfl, rfl, rfl, rfl⟩
 
 end Linger.App

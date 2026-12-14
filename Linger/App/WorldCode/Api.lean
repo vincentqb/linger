@@ -12,12 +12,10 @@ import Linger.Target.CoreCode.Name
 import Terminal.CoreCode.Render
 import Linger.Display.CoreCode.Alert
 import Linger.Display.CoreCode.Listing
-import Linger.Os.CoreCode.Answer
 import Linger.Os.CoreCode.Env
 public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec
 public import Linger.App.CoreSpec
-import Linger.App.CoreCode.Api
 import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Client
 import Linger.App.CoreCode.Serve
@@ -447,7 +445,8 @@ private def startStatus (env : Env) (s : Names.Ref) (log : String) (waited : Wai
   | .notStarted, .told (some (.failed status why)) =>
     do
       say env s!"session '{s.name}' did not start: {Client.replyText "no reason" why}"
-      return if Answer.ofCode status.toUInt32 == .notDone then .refused else .unstarted status
+      return if Linger.App.cli.ofCode status.toUInt32 == .notDone then .refused
+        else .unstarted status
   | .notStarted, .told none =>
     do
       say env s!"session '{s.name}' did not start: the daemon's report is unreadable"
@@ -538,12 +537,13 @@ private def resumeStatus (env : Env) (s : Names.Ref) (log : String) (waited : Wa
   | .started, _ =>
     return .done
   | .notStarted, .told (some (.failed status why)) =>
-    if Answer.ofCode status.toUInt32 == .notFound then
+    if Linger.App.cli.ofCode status.toUInt32 == .notFound then
       noSession env s.name
     else
       do
         say env s!"session '{s.name}' did not resume: {Client.replyText "no reason" why}"
-        return if Answer.ofCode status.toUInt32 == .notDone then .refused else .unstarted status
+        return if Linger.App.cli.ofCode status.toUInt32 == .notDone then .refused
+          else .unstarted status
   | .notStarted, .told _ =>
     do
       say env s!"session '{s.name}' did not resume: the daemon's report is unreadable"
@@ -2367,7 +2367,7 @@ private def cmdListNamed (env : Env) (porcelain : Bool) (names : List String) : 
       let remote ← remoteRequest env (.list (.named porcelain names)) target.name host
       if let .rows _ rows := remote.shown then
         shown := shown ++ rows
-      found := worse found remote.found
+      found := Linger.App.cli.worse found remote.found
     else
       match rows.find? (·.lookup "name" == some target.name) with
       | some row =>
@@ -2376,7 +2376,7 @@ private def cmdListNamed (env : Env) (porcelain : Bool) (names : List String) : 
         let deadline := (← monotonicMs) + Linger.App.client.heldNameMs
         match ← (← Names.find target.name).mapM (unanswered ·.id (some deadline)) with
         | none =>
-          found := worse found (← noSession env target.name)
+          found := Linger.App.cli.worse found (← noSession env target.name)
         | some (.recorded (some ending)) =>
           shown := shown ++ [("name", target.name) :: Linger.Session.impl.endingFields ending]
         | some (.recorded none) =>
@@ -2384,7 +2384,7 @@ private def cmdListNamed (env : Env) (porcelain : Bool) (names : List String) : 
           | some row =>
             shown := shown ++ [row]
           | none =>
-            found := worse found (← noSession env target.name)
+            found := Linger.App.cli.worse found (← noSession env target.name)
         | some (.held why) =>
           -- the look ends once a daemon answers for the name, as one that came up meanwhile does:
           -- its row is the name's
@@ -2394,7 +2394,7 @@ private def cmdListNamed (env : Env) (porcelain : Bool) (names : List String) : 
             shown := shown ++ [row]
           | none =>
             say env s!"no answer for '{target.name}': {why}"
-            found := worse found .refused
+            found := Linger.App.cli.worse found .refused
   return { found, shown := .rows porcelain shown }
 
 /-- `upgrade` of one live session: ask its daemon to replace its image with `Env.exe`, which
@@ -2439,7 +2439,7 @@ private def cmdUpgrade (env : Env) (names : List String) : IO Reply := do
     | _ =>
       if one.found == .done then
         upgraded := upgraded ++ [name]
-    found := worse found one.found
+    found := Linger.App.cli.worse found one.found
   return { found, shown := .upgraded upgraded }
 
 /-- `ls`: the attention counts, the sessions as a tmux-resurrect save, or a listing of every

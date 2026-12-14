@@ -3642,4 +3642,28 @@ which signal it stood for (`Os.Answer.lumped`). -/
 @[expose]
 def Cli.lumped (C : Cli) : Cli := { C with code := Os.Answer.lumped }
 
+/-- A wrong command line: one whose command of several requests answers its first request's
+finding, and so, folding from done, exits 0 whatever its later requests found. -/
+@[expose]
+def Cli.firstFound (C : Cli) : Cli := { C with worse := fun a _ => a }
+
+/-- A wrong command line: one whose command of several requests answers its last request's
+finding, whatever an earlier one found. -/
+@[expose]
+def Cli.lastFound (C : Cli) : Cli := { C with worse := fun _ b => b }
+
+/-- A wrong command line: one that reads every status back as a program's, linger's own answers'
+too, whose code is still the status. -/
+@[expose]
+def Cli.programStatuses (C : Cli) : Cli := { C with ofCode := .program }
+
+/-- A wrong command line: one that reads a status of 129 to 255 back as the signal whose status it
+is, which `main` would raise, where a program that signal ended gave the status. -/
+@[expose]
+def Cli.signalStatuses (C : Cli) : Cli :=
+  { C with
+    ofCode := fun status =>
+      if 128 < status ∧ status < 256 then .stopped (status - 128).toUInt8
+      else Os.Answer.ofCode status }
+
 end Linger.App

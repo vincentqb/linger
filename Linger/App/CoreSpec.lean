@@ -3647,7 +3647,9 @@ line in help (`Commands.helpLine`): its word and its arguments, then its summary
 prints when its words make no request (`Commands.usageLine`), its word and its arguments, and why
 it says they make none when that line alone does not (`Api.complaint`, of the operands `T` reads,
 `Target.Targets.targetArgs`): that a read-only attach takes no command, or that a size is outside
-1 to 1000. -/
+1 to 1000; and a command of several requests, as `ls` and `upgrade` of several names, answers the
+worse of their findings (`Api.Found.worse`), the one whose answer's standard status is the
+higher. -/
 @[expose, reducible]
 def CliOneMeaning (C : Cli) (T : Target.Targets) (versionNumber : String) : Prop :=
   C.route = Entry.Route.of ∧
@@ -3673,7 +3675,8 @@ def CliOneMeaning (C : Cli) (T : Target.Targets) (versionNumber : String) : Prop
     (∀ request, Api.Request.Spelled request → C.parse request.argv = some request) ∧
     C.table = Commands.table ∧
     C.helpLine = Commands.helpLine ∧
-    C.usageLine = Commands.usageLine ∧ C.complaint = Api.complaint T.targetArgs
+    C.usageLine = Commands.usageLine ∧
+    C.complaint = Api.complaint T.targetArgs ∧ C.worse = Api.Found.worse
 
 end Linger.App
 
@@ -3693,7 +3696,9 @@ each answer's code on the command line `C` (`Os.Answer.standard`), the status of
 could not start in the session's process `P` (`startStatus`), and in the environment policy `E`,
 NO_COLOR and TERM (`Os.Env.colorOf`), SHELL (`Os.Env.shellPolicy`), LINGER_NO_DETACH_KEY
 (`Os.Env.detachPolicy`), and HOME, for the remote hosts file (`Os.Env.remotesOf`) and for where a
-resume runs (`Os.Env.resumeOf`). -/
+resume runs (`Os.Env.resumeOf`); and a status read back on `C`, when it is all linger has, gives
+linger's own answer whose standard status it is, and otherwise the program's
+(`Os.Answer.ofCode`). -/
 @[expose, reducible]
 def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
   C.code = Os.Answer.standard ∧
@@ -3701,7 +3706,7 @@ def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
     E.withColor = Os.Env.colorOf ∧
     E.shellOf = Os.Env.shellPolicy ∧
     E.detachEnabled = Os.Env.detachPolicy ∧
-    E.remotesFile = Os.Env.remotesOf ∧ E.resumeDir = Os.Env.resumeOf
+    E.remotesFile = Os.Env.remotesOf ∧ E.resumeDir = Os.Env.resumeOf ∧ C.ofCode = Os.Answer.ofCode
 
 end Linger.App.Signals
 

@@ -63,16 +63,17 @@ role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/Worl
 # keep its dispatch on the proved route; Linger.App.Suites.Manager,
 # Linger.Import.Suites.Recipes and Linger.Import.Suites.Interop exercise it in subprocesses.
 # Every route gives an answer, which `main` binds as one `Linger.Os.Answer`, so each executor
-# returns one, and the process exits only with that answer's code (`code_documented`), but for
-# an answer a signal stopped, which ends the process by that signal, once its executor has handed
-# the terminal back, as a program that does not catch the signal ends (`Os.Shell.raiseSignal`),
-# and exits with the code only if the signal does not end it.
+# returns one, the selector reading a failed listing's status with the command line's reader
+# (`Linger.App.cli.ofCode`), and the process exits only with that answer's code
+# (`code_documented`), but for an answer a signal stopped, which ends the process by that signal,
+# once its executor has handed the terminal back, as a program that does not catch the signal
+# ends (`Os.Shell.raiseSignal`), and exits with the code only if the signal does not end it.
 # Fold layout whitespace for `main`'s small dispatch. Reuse the backtick-aware
 # matcher below, so quoted prose cannot stand in for these call sites.
 entry_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Main.lean)"
 for tie in \
   'def main [(]args : List String[)] : IO UInt32 := do let answer : Linger[.]Os[.]Answer ← try match Linger[.]App[.]cli[.]route args with' \
-  '[|] [.]selector readOnly => Linger[.]Selector[.]Shell[.]run [(]← IO[.]appPath[)][.]toString Linger[.]Session[.]Shell[.]Names[.]nameOf readOnly' \
+  '[|] [.]selector readOnly => Linger[.]Selector[.]Shell[.]run [(]← IO[.]appPath[)][.]toString Linger[.]Session[.]Shell[.]Names[.]nameOf Linger[.]App[.]cli[.]ofCode readOnly' \
   '[|] [.]session argv => Linger[.]App[.]Shell[.]main source Linger[.]App[.]Serve[.]Shell[.]run Linger[.]App[.]Serve[.]Shell[.]table argv' \
   'catch e => IO[.]eprintln s!"linger: [{]e[}]" pure [.]notDone if let [.]stopped signal := answer then try Os[.]Shell[.]raiseSignal signal catch _ => pure [(][)] return Linger[.]App[.]cli[.]code answer'; do
   flat_has "$entry_code" "$tie" \
@@ -120,8 +121,10 @@ shell_paths="$(git ls-files -- 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')
 [ -n "$shell_paths" ] || fail "no command shells found"
 # shellcheck disable=SC2086  # one tracked path per word
 status_lines="$(awk "$STATUS_AWK" $shell_paths /dev/null)"
-# The reader must find what `main` and the executor below the command line yield.
-for entry in 'Linger/App/WorldCode/Main.lean:^def main ' 'Linger/Selector/WorldCode.lean:^def run '; do
+# The reader must find what `main` and the executor below the command line yield, at the line
+# that ends each one's header.
+for entry in 'Linger/App/WorldCode/Main.lean:^def main ' \
+    'Linger/Selector/WorldCode.lean:^    [(]readOnly : Bool := false[)] : IO Linger[.]Os[.]Answer :=$'; do
   entry_line="$(grep -n "${entry#*:}" "${entry%%:*}" | cut -d: -f1)"
   printf '%s\n' "$status_lines" | grep -qx "${entry%%:*}:${entry_line:-none}" \
     || fail "the reader of the shell headers no longer finds the process status that ${entry%%:*} yields"

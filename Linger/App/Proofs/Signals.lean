@@ -4,6 +4,7 @@ public import Linger.App.CoreSpec
 import all Linger.App.Proofs.Cli
 import all Linger.Os.CoreCode.Answer
 import all Linger.Os.CoreCode.Env
+import all Linger.Os.Proofs.Answer
 import all Linger.Os.Proofs.Env
 import Linger.Session.CoreCode.Process
 import all Linger.Session.CoreCode.Start
@@ -70,7 +71,7 @@ theorem Standard.env_defaults (h : Standard C P E) (home flag : Option String)
       E.resumeDir home saved true = some saved ∧
       E.resumeDir (some dir) saved false = some dir ∧
       E.resumeDir none saved false = none ∧ E.resumeDir (some "") saved false = none := by
-  obtain ⟨-, -, -, shellOf, detachEnabled, remotesFile, resumeDir⟩ := h
+  obtain ⟨-, -, -, shellOf, detachEnabled, remotesFile, resumeDir, -⟩ := h
   rw [shellOf, detachEnabled, remotesFile, resumeDir]
   refine ⟨⟨?_, rfl, ?_⟩, ?_, ⟨?_, ?_⟩, rfl, ?_, rfl, ?_⟩
   · simp [Os.Env.shellPolicy, Option.filter, named]
@@ -94,6 +95,15 @@ theorem Standard.withColor_iff (h : Standard C P E) (terminal : Bool)
   rw [withColor]
   exact Os.Env.colorOf_iff terminal noColor term
 
+/-- **A status read back gives an answer with that status**: of any parts that meet the standard,
+the answer a status read back gives exits with that status, as `Os.Answer.code_ofCode` states of
+linger's own. -/
+theorem Standard.code_ofCode (h : Standard C P E) (status : UInt32) :
+    C.code (C.ofCode status) = status := by
+  obtain ⟨codes, -, -, -, -, -, -, ofCode⟩ := h
+  rw [codes, ofCode]
+  exact Os.Answer.standard_ofCode status
+
 end Linger.App.Signals
 
 end
@@ -102,7 +112,7 @@ namespace Linger.App.Signals
 
 /-- linger's exit statuses and environment policy are the standard's. -/
 theorem standard_holds : Standard cli Session.process Os.env := by
-  refine ⟨?_, ?_, ?_, ?_, rfl, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, rfl, ?_, ?_, rfl⟩
   · rw [cli_code]
     funext answer
     cases answer <;> rfl

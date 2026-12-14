@@ -36,12 +36,19 @@ theorem listed_once : listed.Nodup ∧ ∀ a, a ∈ listed ↔ a.Own := by
 /-- linger's own answers have distinct codes, so a listed code names one answer. -/
 theorem listed_codes_nodup : (listed.map code).Nodup := by decide
 
-/-- An exit status read back gives an answer with that status. -/
-theorem code_ofCode (status : UInt32) : (ofCode status).code = status := by
+/-- Each answer's code is the status its standard gives it (`Answer.standard`). -/
+theorem code_eq_standard (a : Answer) : a.code = a.standard := by cases a <;> rfl
+
+/-- An exit status read back gives an answer whose standard status it is. -/
+theorem standard_ofCode (status : UInt32) : (ofCode status).standard = status := by
   unfold ofCode
-  cases h : listed.find? (·.code == status) with
+  cases h : listed.find? (·.standard == status) with
   | none => rfl
   | some a => simpa using List.find?_some h
+
+/-- An exit status read back gives an answer with that status. -/
+theorem code_ofCode (status : UInt32) : (ofCode status).code = status := by
+  rw [code_eq_standard, standard_ofCode]
 
 /-- The code of one of linger's answers reads back as that answer. -/
 theorem ofCode_code (a : Answer) (own : a.Own) : ofCode a.code = a := by
