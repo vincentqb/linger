@@ -31,8 +31,10 @@ and, while a subscription is open, its sampler's deadline: once standard input e
 the requests it read, writes what waits and ends, finding `done`, or `refused` when its output was
 closed.
 
-A watch of a session's terminal, `session/screen` or `session/history`, attaches to the session
-read-only on a thread of its own, as `attach --read-only` does once its daemon has said it speaks
+A watch, an attach or a table a line opens is followed as the watch the step opened is
+(`Machine.watching`), the one its call opens (`Call.watch?`), never by its method's name. A watch of
+a session's terminal, `session/screen` or `session/history`, attaches to the session read-only on a
+thread of its own, as `attach --read-only` does once its daemon has said it speaks
 this version's protocol (`Api.watch`), and keeps a mirror of the terminal with linger's own
 emulator, fed what the daemon sends the watcher: the repaint, up to its closing `Render.syncEnd`,
 then the output as it comes, with the history emptied as it goes, the lines that leave the top kept
@@ -232,7 +234,7 @@ followed under the next number, and one it closed is followed no more, nor are t
 follow registered its own (`Shared.followed`), so that nothing a follow that is ending hands the
 step, nor a relay, reaches a later watch, attach or table with the same id (`holds`). -/
 private def stepShared (wake : Std.Condvar) (ev : Event) :
-    Std.AtomicT Shared IO (List (Asker × String × Api.Request × List UInt8 × String)) := do
+    Std.AtomicT Shared IO (List (Asker × Api.Request × List UInt8 × String)) := do
   let shared ← get
   let (state, effects) := Linger.App.Serve.impl.step shared.state ev
   let sent : List ExactJSON.Value := effects.filterMap Effect.line?
@@ -267,7 +269,7 @@ private def stepShared (wake : Std.Condvar) (ev : Event) :
             followed := s.followed ++ [(key, s.follows, kinds)], follows := s.follows + 1 }
   return effects.filterMap fun (effect : Effect) =>
       match effect with
-      | .perform asker method request bytes client => some (asker, method, request, bytes, client)
+      | .perform asker _ request bytes client => some (asker, request, bytes, client)
       | _ => none
 
 /-- What a result shows of what a request shows, of how a session it found ended (`endingRecord`)
@@ -563,12 +565,12 @@ private def follow (conn : Std.Mutex Shared) (id : Id) (number : Nat) (history :
       return found
   return .refused
 
-/-- Follow a watch, `session/screen` or `session/history`, of the session its request names, as
-the follow numbered `number`, as `attach --read-only` connects to it (`Api.watch`), with what it
+/-- Follow a watch of a screen, or of a history when `history`, of the session its request names,
+as the follow numbered `number`, as `attach --read-only` connects to it (`Api.watch`), with what it
 says kept for its result, then, while the follow holds the watch (`holds`), tell the step how it
 ended (`Event.unwatched`). -/
 private def followWatch (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
-    (number : Nat) (method : String) (request : Api.Request) : IO Unit := do
+    (number : Nat) (history : Bool) (request : Api.Request) : IO Unit := do
   conn.atomically (modify fun s => { s with following := s.following + 1 })
   let said ← IO.mkRef ({} : Log String)
   let opened ← IO.mkRef false
@@ -580,8 +582,7 @@ private def followWatch (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Co
     | _ => ""
   let found ←
     try
-      Api.watch env target
-          (follow conn id number (method = "session/history") (look conn wake id number opened))
+      Api.watch env target (follow conn id number history (look conn wake id number opened))
     catch _ =>
       pure .unknown
   let wasOpened ← opened.get
@@ -959,23 +960,28 @@ starts records as its starter (`Api.Env.client`), with `bytes` for its standard 
 says kept for its result, and hand the step its result, for what `asker` names: the answer it found,
 what it shows, how a session it found ended, and what it said. A watch's and an attach's requests,
 and a table's, are followed instead, under the number the step that opened the watch gave its
-follow, `followed` (`Shared.followed`), their subscriptions answering them. A `sessions/subscribe`'s
-listing is the table its subscriber first holds, and starts the sampler when none runs. -/
+follow, as the watch it opened is (`followed`: the follow's number, the kinds of what it forwards
+and the watch, `Shared.followed`, `Machine.watching`), their subscriptions answering them. A
+`sessions/subscribe`'s listing is the table its subscriber first holds, and starts the sampler when
+none runs. -/
 private def answer (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (asker : Asker)
-    (method : String) (request : Api.Request) (bytes : List UInt8) (client : String)
-    (followed : Option (Nat × IO.Ref (List Bool))) : IO Unit := do
+    (request : Api.Request) (bytes : List UInt8) (client : String)
+    (followed : Option (Nat × IO.Ref (List Bool) × Watch Session.wire.D)) : IO Unit := do
   let env := { env with client }
   if let .stream id := asker then
-    if let some (number, kinds) := followed then
-      if method = "session/screen" ∨ method = "session/history" then
-        followWatch env conn wake id number method request
+    if let some (number, kinds, watch) := followed then
+      match watch with
+      | .asked history =>
+        followWatch env conn wake id number history request
         return
-      if method = "session/attach" then
+      | .attaching .. =>
         followAttach env conn wake id number kinds request
         return
-      if method = "session/table" then
+      | .tabling .. =>
         followTable env conn wake id number kinds request
         return
+      | _ =>
+        pure ()
   let said ← IO.mkRef ({} : Log String)
   let env :=
     { env with
@@ -1044,17 +1050,19 @@ private def Machine.hear (env : Api.Env) (m : Machine)
           let performs ← stepShared m.wake (.received read)
           reroom m.wake (·.perform performs.length)
           -- a watch, an attach or a table the line opened is followed under the number the step
-          -- gave its follow
-          let followed := (← get).followed
-          return performs.map fun (asker, method, request, bytes, client) =>
-              (asker, method, request, bytes, client,
+          -- gave its follow, as the watch it opened is
+          let s ← get
+          return performs.map fun (asker, request, bytes, client) =>
+              (asker, request, bytes, client,
                 match asker with
-                | .stream id => followed.lookup id
+                | .stream id =>
+                  match s.followed.lookup id, Linger.App.Serve.impl.watching s.state id with
+                  | some (number, kinds), some watch => some (number, kinds, watch)
+                  | _, _ => none
                 | .call _ => none))
   m.wake.notifyAll
-  for (asker, method, request, bytes, client, follow) in performs do
-    discard <|
-        IO.asTask (answer env m.conn m.wake asker method request bytes client follow) .dedicated
+  for (asker, request, bytes, client, follow) in performs do
+    discard <| IO.asTask (answer env m.conn m.wake asker request bytes client follow) .dedicated
 
 /-- Whether the machine's writing failed. -/
 private def Machine.broken (m : Machine) : IO Bool := m.conn.atomically (return (← get).room.broken)

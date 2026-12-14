@@ -383,7 +383,9 @@ theorem performs_counted (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
   split
   · split
     · split
-      · exact one _ _
+      · split
+        · exact one _ _
+        · exact Counted.quiet
       · split
         · exact one _ _
         · exact Counted.quiet

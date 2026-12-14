@@ -21,18 +21,20 @@ are canonical; `ls --porcelain`'s records, whose flags are JSON booleans and cou
 control's keys, which go on as input frames and await their daemon's confirmation as keys; an
 `info`'s answer to the controls it confirms, `done` to those of keys only when their daemon told no
 more of their keys dropped than at its last answer, and else how many it dropped since, a count
-split from its `done` kept for it, and `done` to those of no keys, sizes, whatever it told; the
-writer's turns, first come, first served: the update that came due first goes first, though its
-watch is the younger, another look keeps a waiting turn's place, a turn taken leaves the one that
-waited longest, and a younger watch's update goes within two turns though an older one has another
-due at each, the sessions table taking its turn as a watch does; a table's turn, which each look
-queues whether or not it found another grid, so that the writer reads no grid, and whose flush
-sends nothing when the table's two grids are one; a table's look, which draws anew only the rows
-its terminal changed and whose grid is the one `Table.render` draws whole; a table's colours, pens,
-cells, rows and grids compared with direct calls, each one exactly when its derived equality finds
-them one; and the compiled code of those calls, which makes and applies no closure, allocates no
-cell and changes no reference count, and through which a frame and its flush compare rows and
-grids, calling no derived equality. -/
+split from its `done` kept for it, and `done` to those of no keys, sizes, whatever it told; what a
+subscribe and each watch's call open, the watch of its kind, and when each is refused: a subscribe
+while a subscription is open or under a watch's id, and a watch under the id of either or past
+`maxWatches`, each answered `refused` and changing nothing; the writer's turns, first come, first
+served: the update that came due first goes first, though its watch is the younger, another look
+keeps a waiting turn's place, a turn taken leaves the one that waited longest, and a younger watch's
+update goes within two turns though an older one has another due at each, the sessions table taking
+its turn as a watch does; a table's turn, which each look queues whether or not it found another
+grid, so that the writer reads no grid, and whose flush sends nothing when the table's two grids are
+one; a table's look, which draws anew only the rows its terminal changed and whose grid is the one
+`Table.render` draws whole; a table's colours, pens, cells, rows and grids compared with direct
+calls, each one exactly when its derived equality finds them one; and the compiled code of those
+calls, which makes and applies no closure, allocates no cell and changes no reference count, and
+through which a frame and its flush compare rows and grids, calling no derived equality. -/
 
 namespace Linger.App.Tests.Serve
 
@@ -525,6 +527,97 @@ def errorLine (n : Int) (e : ExactJSON.RPC.Error) : String :=
       ("{\"jsonrpc\":\"2.0\",\"method\":\"session/resize\",\"params\":" ++
         "{\"cols\":80,\"rows\":24,\"subscription\":1}}") ==
     [(false, [.resize 80 24])]
+
+/-- What a connection at `s` comes to when it reads `text` as a line. -/
+def after (s : State) (text : String) : State := (step s (.received (json.readLine text.toUTF8))).1
+
+/-- `sessions/subscribe`, as the request `n`. -/
+def subscribing (n : Nat) : String :=
+  "{\"id\":" ++ toString n ++ ",\"jsonrpc\":\"2.0\",\"method\":\"sessions/subscribe\"}"
+
+/-- `sessions/unsubscribe` of the subscription `key`, as the request `n`. -/
+def unsubscribing (n key : Nat) : String :=
+  "{\"id\":" ++ toString n ++ ",\"jsonrpc\":\"2.0\",\"method\":\"sessions/unsubscribe\"," ++
+    "\"params\":{\"subscription\":" ++
+    toString key ++
+    "}}"
+
+/-- A request `n` of the method `method` for the session `target`, read-only when `readOnly`. -/
+def asking (n : Nat) (method target : String) (readOnly : Bool := false) : String :=
+  "{\"id\":" ++ toString n ++ ",\"jsonrpc\":\"2.0\",\"method\":\"" ++ method ++
+    "\",\"params\":{\"name\":\"" ++
+    target ++
+    "\"" ++
+    (if readOnly then ",\"readOnly\":true}}" else "}}")
+
+/-- The line that answers the request `n` `refused`. -/
+def refusedLine (n : Int) : String :=
+  ExactJSON.Value.render (ExactJSON.RPC.response (.integer n) (.ok (result .refused {})))
+
+/-- What a connection at `s` holds, as its machine reads it: its subscription, the ids of its
+watches, its turns, its next ticket and how many lines wait for their responses. -/
+def holding (s : State) : Option Id × List Id × List Turn × Nat × Nat :=
+  (impl.subscription s, s.watches.map (·.1), impl.turns s, s.nextTicket, s.pending.length)
+
+/-- The watch a connection at `s` holds under `n`, while it is asked for: a screen's or a
+history's, or an attach or a table, read-only or not, of which host; `open` once it is open. -/
+def kindAt (s : State) (n : Int) : Option String :=
+  (impl.watching s (.integer n)).map fun
+    | .asked history => s!"asked {history}"
+    | .attaching readOnly host => s!"attaching {readOnly} {host}"
+    | .tabling readOnly host _ => s!"tabling {readOnly} {host}"
+    | _ => "open"
+
+/-- A ready connection with the subscription 5 open. -/
+def subscribed : State := after ready (subscribing 5)
+
+/-- A ready connection that asked for a screen watch under the id 6. -/
+def screening : State := after ready (asking 6 "session/screen" "a")
+
+-- a subscribe opens the sessions table under its id, and asks for its listing
+#guard performed ready (subscribing 5) == ["sessions/subscribe"]
+
+#guard impl.subscription subscribed == some (.integer 5)
+
+-- a subscribe while a subscription is open, under another id or its own, and one under a watch's
+-- id are answered `refused`, perform nothing and change nothing: the subscription and the watches
+-- stay as they were
+#guard
+  [(subscribed, 6), (subscribed, 5), (screening, 6)].all fun (s, n) =>
+    answers s (subscribing n) == [refusedLine n] && performed s (subscribing n) == [] &&
+      holding (after s (subscribing n)) == holding s
+
+-- once the subscription closed, a subscribe under the id refused opens
+#guard
+  impl.subscription (after (after subscribed (unsubscribing 7 5)) (subscribing 6)) ==
+    some (.integer 6)
+
+-- each watch's call opens the watch of its kind, under its id: a screen's and a history's asked
+-- for, and an attach and a table, read-only as the request is, of the host its target names
+#guard
+  [("session/screen", "a", false, "asked false"), ("session/history", "a", false, "asked true"),
+        ("session/attach", "a", true, "attaching true none"),
+        ("session/attach", "a@h", false, "attaching false (some h)"),
+        ("session/table", "a@h", true, "tabling true (some h)")].all
+    fun (method, target, readOnly, kind) =>
+    kindAt (after ready (asking 2 method target readOnly)) 2 == some kind &&
+      performed ready (asking 2 method target readOnly) == [method]
+
+-- a watch under the subscription's id or a watch's is answered `refused`, performs nothing and
+-- changes nothing
+#guard
+  [(subscribed, 5), (screening, 6)].all fun (s, n) =>
+    answers s (asking n "session/history" "a") == [refusedLine n] &&
+      performed s (asking n "session/history" "a") == [] &&
+      holding (after s (asking n "session/history" "a")) == holding s
+
+-- a connection holds at most `maxWatches` watches: past them, a watch is refused
+#guard
+  let full :=
+    (List.range maxWatches).foldl (fun s k => after s (asking (k + 10) "session/screen" "a")) ready
+  full.watches.length == maxWatches &&
+    answers full (asking 2 "session/screen" "a") == [refusedLine 2] &&
+    performed full (asking 2 "session/screen" "a") == []
 
 /-- A terminal of 4 columns and 3 rows after `text`. -/
 def term (text : String) : Terminal.Vt.Vt := (Terminal.Vt.Vt.init 4 3).observe text.toUTF8.toList

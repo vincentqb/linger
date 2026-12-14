@@ -512,7 +512,11 @@ theorem performs_agrees {start : Nat} (ctx : Option (Option Id)) {s : State}
         dsimp only
         by_cases table : call.method = "sessions/subscribe"
         · rw [ite_eq_left table]
-          exact .inl (.inl ⟨n, _, _, _, _, List.mem_singleton.mpr rfl⟩)
+          by_cases fresh : s.subscription = none ∧ (s.watching n).isNone
+          · rw [ite_eq_left fresh]
+            exact .inl (.inl ⟨n, _, _, _, _, List.mem_singleton.mpr rfl⟩)
+          · rw [ite_eq_right fresh]
+            exact .inr ⟨hold, .ok _ _, rfl⟩
         · rw [ite_eq_right table]
           by_cases room :
             s.watches.length < maxWatches ∧ s.subscription ≠ some n ∧ (s.watching n).isNone

@@ -23,6 +23,7 @@ import all Linger.App.Proofs.Cli
 import all Linger.App.Proofs.JsonRpc
 import all Linger.App.Proofs.JsonRpc.Lines
 import all Linger.App.Proofs.Request
+import all Linger.App.Proofs.Request.Counts
 import all Linger.App.Proofs.Subscriptions
 import all Linger.App.Proofs.Subscriptions.Screens
 import all Linger.App.Proofs.Subscriptions.Watches
@@ -424,7 +425,7 @@ theorem one_request_rejects_cli :
       (by
         simp only [App.Serve.Machine.asCli, App.Serve.impl]
         rw [App.Serve.reach_asCli, App.Serve.reach_cleanHandshake, App.Serve.asCli,
-          App.Serve.subscribe_effects _ (.integer 1) App.Serve.protocolVersion rfl]
+          App.Serve.subscribe_effects _ (.integer 1) App.Serve.protocolVersion rfl rfl rfl]
         simp)
   simp only [App.Serve.Machine.asCli, App.Serve.impl] at k
   rw [App.Serve.reach_asCli, App.Serve.reach_cleanHandshake] at k
@@ -813,7 +814,7 @@ theorem one_request_rejects_asks_none :
           ⟨List.nodup_nil, Nat.zero_le _⟩ App.Serve.protocolVersion _ (.integer 2) _ _
           (.list { names? := none }) req bytes rfl asked read rfl parsed).1
       rfl
-  have k := h.2.2.2.2.2.2.2.2.2.2.1 App.Serve.cleanHandshake
+  have k := (h.2.2.2.2.2.2.2.2.2.2.1 App.Serve.cleanHandshake).2.2
   simp only [App.Serve.Machine.asksNone, App.Serve.impl] at k
   rw [reached, App.Serve.json_reader, App.Serve.json_request?] at k
   obtain ⟨ticket, k⟩ :=
@@ -887,14 +888,14 @@ theorem one_request_rejects_watches_none :
           ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
             App.Serve.StateRec)
           ⟨List.nodup_nil, Nat.zero_le _⟩ App.Serve.protocolVersion _ (.integer 2) _ _
-          (.history { name := "a" }) req bytes rfl asked read rfl parsed).2
+          (.history { name := "a" }) req bytes rfl asked read rfl parsed).2.2.2.1
       rfl unopened unwatched room
-  have k := h.2.2.2.2.2.2.2.2.2.2.1 App.Serve.cleanHandshake
+  have k := (h.2.2.2.2.2.2.2.2.2.2.1 App.Serve.cleanHandshake).2.2
   simp only [App.Serve.Machine.watchesNone, App.Serve.impl] at k
   rw [reached, App.Serve.json_reader, App.Serve.json_request?] at k
   have k1 :=
     ((k App.Serve.protocolVersion _ (.integer 2) _ _ (.history { name := "a" }) req bytes rfl asked
-            read rfl parsed).2
+            read rfl parsed).2.2.2.1
         rfl unopened unwatched room).1
   simp only [App.Serve.watchesNone, asked] at k1
   split at k1
@@ -903,8 +904,76 @@ theorem one_request_rejects_watches_none :
     exact
       absurd
         (by
-          simp only [Bool.and_eq_true]; exact ⟨rfl, after⟩)
+          simp only [Bool.and_eq_true]
+          exact
+            ⟨rfl, by
+              rw [after]
+              rfl⟩)
         cond
+
+theorem one_request_rejects_unbounded :
+    ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.unbounded App.Serve.impl)
+        App.Serve.remote Target.impl Display.status := by
+  exact App.Serve.OneRequest.rejects_unbounded
+
+theorem one_request_rejects_overdue :
+    ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.overdue App.Serve.impl)
+        App.Serve.remote Target.impl Display.status := by
+  exact App.Serve.OneRequest.rejects_overdue
+
+theorem one_request_rejects_unasked :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.unasked App.Serve.impl App.Serve.json) App.Serve.remote Target.impl
+        Display.status := by
+  exact App.Serve.OneRequest.rejects_unasked
+
+theorem one_request_rejects_overflowing :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.overflowing App.Serve.impl App.Serve.json) App.Serve.remote Target.impl
+        Display.status := by
+  exact App.Serve.OneRequest.rejects_overflowing
+
+theorem one_request_rejects_rewatching :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.rewatching App.Serve.impl App.Serve.json) App.Serve.remote Target.impl
+        Display.status := by
+  exact App.Serve.OneRequest.rejects_rewatching
+
+theorem one_request_rejects_shadowing :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.shadowing App.Serve.impl App.Serve.json) App.Serve.remote Target.impl
+        Display.status := by
+  exact App.Serve.OneRequest.rejects_shadowing
+
+theorem one_request_rejects_subscribing_over_watch :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.subscribingOverWatch App.Serve.impl App.Serve.json) App.Serve.remote
+        Target.impl Display.status := by
+  exact App.Serve.OneRequest.rejects_subscribingOverWatch
+
+theorem one_request_rejects_resubscribing :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.resubscribing App.Serve.impl App.Serve.json) App.Serve.remote Target.impl
+        Display.status := by
+  exact App.Serve.OneRequest.rejects_resubscribing
+
+theorem one_request_rejects_screen_as_history :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.screenAsHistory App.Serve.impl App.Serve.json) App.Serve.remote
+        Target.impl Display.status := by
+  exact App.Serve.OneRequest.rejects_screenAsHistory
+
+theorem one_request_rejects_escalating :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.escalating App.Serve.impl App.Serve.json) App.Serve.remote Target.impl
+        Display.status := by
+  exact App.Serve.OneRequest.rejects_escalating
+
+theorem one_request_rejects_deescalating :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.deescalating App.Serve.impl App.Serve.json) App.Serve.remote Target.impl
+        Display.status := by
+  exact App.Serve.OneRequest.rejects_deescalating
 
 theorem one_request_rejects_name_only :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
@@ -1573,8 +1642,8 @@ theorem serve_is_jsonrpc_rejects_null_subscribe :
   unfold App.Serve.Negotiated at heard
   have opened := heard.2.2.2.2.2.2.2.1 .null
   simp only [App.Serve.nullId, request?_notification, ↓reduceIte] at opened
-  rcases opened (App.Serve.subscribe_opens _ .null App.Serve.protocolVersion rfl) with held |
-    ⟨v, _, _, _, same, asked⟩
+  rcases opened (App.Serve.subscribe_opens _ .null App.Serve.protocolVersion rfl rfl rfl) with
+    held | ⟨v, _, _, _, same, asked⟩
   · simp [App.Serve.State.subscription] at held
   · simp only [App.Serve.Event.received.injEq, Except.ok.injEq] at same
     subst same
@@ -1602,7 +1671,7 @@ theorem serve_is_jsonrpc_rejects_list_once :
   simp only [App.Serve.Machine.listOnce, App.Serve.impl] at heard
   rw [reach_agree _ _ listOnce_handshake, App.Serve.reach_cleanHandshake] at heard
   unfold App.Serve.Negotiated at heard
-  have opens := heard.2.2.2.2.2.2.2.2.1 (.integer 2) App.Serve.protocolVersion rfl rfl
+  have opens := heard.2.2.2.2.2.2.2.2.1 (.integer 2) App.Serve.protocolVersion rfl rfl rfl rfl
   simp only [App.Serve.subscribeLine, App.Serve.listOnce, App.Serve.request?_request] at opens
   rcases App.Serve.opens_subscription _ _ _ opens with held | ⟨v, _, _, _, same, asked⟩
   · simp [App.Serve.State.subscription] at held
@@ -2867,11 +2936,11 @@ theorem subscriptions_exact_rejects_latest_at_start :
   intro h
   exact App.Serve.SubscriptionsExact.rejects_latestAtStart h
 
-theorem subscriptions_exact_rejects_keeps_told :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.keepsTold App.Serve.impl)
+theorem subscriptions_exact_rejects_told_on_open :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.toldOnOpen App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
   intro h
-  exact App.Serve.SubscriptionsExact.rejects_keepsTold h
+  exact App.Serve.SubscriptionsExact.rejects_toldOnOpen h
 
 theorem subscriptions_exact_rejects_writes_untold :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.writesUntold App.Serve.impl)

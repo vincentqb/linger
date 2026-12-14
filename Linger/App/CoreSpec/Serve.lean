@@ -666,6 +666,25 @@ def targetHost (target : String) : Option String :=
   if (target.splitOn "@").tail.isEmpty then none
   else some (String.intercalate "@" (target.splitOn "@").tail)
 
+/-- Whether a request asks to attach read-only: an attach's, as `attach --read-only` does. -/
+@[expose]
+def readsOnly : Api.Request → Bool
+  | .attach readOnly _ _ => readOnly
+  | _ => false
+
+/-- **The watch a call opens**, of its command line's request, `request`, and the start of a
+connection's decoder, `start`: `session/screen` a screen's asked for and `session/history` a
+history's, and `session/attach` an attach and `session/table` a table, each read-only as `request`
+is (`readsOnly`) and of the session of the host its target names (`targetHost`), the table with
+its decoder at its start; any other call opens none. -/
+@[expose]
+def Call.watch? {D : Type} (start : D) : Call → Api.Request → Option (Watch D)
+  | .screen _, _ => some (.asked false)
+  | .history _, _ => some (.asked true)
+  | .attach p, request => some (.attaching (readsOnly request) (targetHost p.name))
+  | .table p, request => some (.tabling (readsOnly request) (targetHost p.name) start)
+  | _, _ => none
+
 /-- The host of the session an attach or a table watches, when its target names one; none for any
 other watch. -/
 @[expose]
@@ -1648,8 +1667,9 @@ notification of its own, after `initialize` was answered; `initialize`'s result 
 answers or performs every request of its own; each notification names a subscription open, of its
 kind; it relays or forwards messages only to an attach or a table open and writable, so that a
 read-only one types nothing; the sessions table opens only by its
-`sessions/subscribe`, a request of its own, which opens it in a ready connection, and a watch only
-by its request of its own; and `sessions/unsubscribe` closes the subscription it names. -/
+`sessions/subscribe`, a request of its own, which opens it in a ready connection that holds no
+subscription and no watch under its id, and a watch only by its request of its own; and
+`sessions/unsubscribe` closes the subscription it names. -/
 @[expose]
 def Negotiated {σ D : Type} (reader : FromValue Method) (init : σ) (phase : σ → Phase)
     (subscription : σ → Option Id) (watching : σ → Id → Option (Watch D))
@@ -1708,6 +1728,8 @@ def Negotiated {σ D : Type} (reader : FromValue Method) (init : σ) (phase : σ
               ExactJSON.RPC.request? v = some (some id, "sessions/subscribe", params)) ∧
     (∀ id version,
       phase s = .ready version →
+        subscription s = none →
+        watching s id = none →
         ev = .received (.ok (request id "sessions/subscribe" (.table #[]))) →
         subscription (step s ev).1 = some id) ∧
     (∀ id other version,
@@ -2669,6 +2691,13 @@ has yet to confirm, or those its host has yet to answer whole. -/
 def Link.awaits : Link → List Id
   | .near pending => (pending.fenced ++ pending.waiting).map (·.asker)
   | .far bridge => bridge.awaiting.map (·.asker)
+
+/-- **What a link awaits is bounded**: its daemon has yet to confirm at most `awaitCap` controls,
+or its host to answer at most `awaitCap` of the requests its controls became. -/
+@[expose]
+def Link.Bounded : Link → Prop
+  | .near pending => (pending.fenced ++ pending.waiting).length ≤ awaitCap
+  | .far bridge => (bridge.awaiting.map (·.owed)).sum ≤ awaitCap
 
 /-- **The watches an event names**, of a connection whose calls `reader` reads: a line names the
 watch a request of its own asks for under its id, `session/screen`, `session/history`,

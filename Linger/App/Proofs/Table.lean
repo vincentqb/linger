@@ -524,9 +524,12 @@ theorem performs_asking (s : State) (ctx : Option (Option Id)) (limit : Nat) (me
   split at opened
   · split at opened
     · split at opened
-      · change s.watching n = some w at opened
-        rw [fresh] at opened
-        cases opened
+      · split at opened
+        · change s.watching n = some w at opened
+          rw [fresh] at opened
+          cases opened
+        · rw [fresh] at opened
+          cases opened
       · split at opened
         · change (s.watches ++ _).lookup n = some w at opened
           rw [lookup_append_one] at opened

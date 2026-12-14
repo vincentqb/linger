@@ -1133,6 +1133,81 @@ theorem one_request_rejects_watches_none :
   sorry
 
 @[kills one_request]
+theorem one_request_rejects_unbounded :
+    ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.unbounded App.Serve.impl)
+        App.Serve.remote Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_overdue :
+    ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.overdue App.Serve.impl)
+        App.Serve.remote Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_unasked :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.unasked App.Serve.impl App.Serve.json) App.Serve.remote Target.impl
+        Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_overflowing :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.overflowing App.Serve.impl App.Serve.json) App.Serve.remote Target.impl
+        Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_rewatching :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.rewatching App.Serve.impl App.Serve.json) App.Serve.remote Target.impl
+        Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_shadowing :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.shadowing App.Serve.impl App.Serve.json) App.Serve.remote Target.impl
+        Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_subscribing_over_watch :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.subscribingOverWatch App.Serve.impl App.Serve.json) App.Serve.remote
+        Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_resubscribing :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.resubscribing App.Serve.impl App.Serve.json) App.Serve.remote Target.impl
+        Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_screen_as_history :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.screenAsHistory App.Serve.impl App.Serve.json) App.Serve.remote
+        Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_escalating :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.escalating App.Serve.impl App.Serve.json) App.Serve.remote Target.impl
+        Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_deescalating :
+    ¬App.Serve.OneRequest App.Serve.json App.cli
+        (App.Serve.Machine.deescalating App.Serve.impl App.Serve.json) App.Serve.remote Target.impl
+        Display.status := by
+  sorry
+
+@[kills one_request]
 theorem one_request_rejects_name_only :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.nameOnly App.Serve.remote) Target.impl Display.status := by
@@ -2140,8 +2215,8 @@ theorem subscriptions_exact_rejects_latest_at_start :
   sorry
 
 @[kills subscriptions_exact]
-theorem subscriptions_exact_rejects_keeps_told :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.keepsTold App.Serve.impl)
+theorem subscriptions_exact_rejects_told_on_open :
+    ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.toldOnOpen App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer := by
   sorry
 

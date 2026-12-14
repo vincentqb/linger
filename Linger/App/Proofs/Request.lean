@@ -11,6 +11,7 @@ import Linger.Target.Proofs.Remote
 import all Linger.App.Proofs.Cli
 import all Linger.App.Proofs.Hosts
 import all Linger.App.Proofs.Serve
+import all Linger.App.Proofs.Table
 import Linger.App.CoreCode.Json
 import all Linger.App.Proofs.Json
 import Linger.App.CoreCode.RemoteClient
@@ -172,11 +173,75 @@ theorem reach_cleanHandshake :
   simp only [greet, State.phase]
   rfl
 
+/-- **What a watch's request asks for is the watch its call opens** (`Call.watch?`), of the
+command line's request it reads as. -/
+theorem asking_watch? {c : Call} (watches : c.watches = true) (req : Api.Request) :
+    some (Watch.asking c.method (readsOnly req) c.host) = c.watch? {} req := by
+  cases c <;>
+    first
+    | (simp [Call.watches] at watches; done)
+    | rfl
+
+/-- **The ids of the watches a connection holds, distinct, are at most as many as its watches.** -/
+theorem held_length {s : State} {ids : List Id} (nodup : ids.Nodup)
+    (held : ∀ i ∈ ids, (s.watching i).isSome) : ids.length ≤ s.watches.length := by
+  have within : ids ⊆ s.watches.map Prod.fst := fun i mem => by
+    have h := held i mem
+    change (s.watches.lookup i).isSome at h
+    obtain ⟨p, pmem, same⟩ := List.lookup_isSome_iff.mp h
+    exact List.mem_map.mpr ⟨p, pmem, (beq_iff_eq.mp same).symm⟩
+  have le := nodup.length_le_of_subset within
+  rwa [List.length_map] at le
+
+/-- **A connection holds at most `maxWatches` watches**, when no two share an id (`Keyed`): no list
+of distinct ids it holds a watch under is longer. -/
+theorem Keyed.bounded {s : State} (keyed : Keyed s) (ids : List Id) (nodup : ids.Nodup)
+    (held : ∀ i ∈ ids, (s.watching i).isSome) : ids.length ≤ maxWatches :=
+  Nat.le_trans (held_length nodup held) keyed.2
+
+/-- **Every link of a connection is bounded, and a read-only one awaits nothing**, as
+`Link.Bounded` and `Link.awaits` say it, when it is so as `Awaits` says it. -/
+theorem Awaits.bounded {s : State} (awaits : Awaits s) (id : Id) (w : Watch Session.Wire.Decoder)
+    (link : Link) (held : s.watching id = some w) (linked : w.link? = some link) :
+    link.Bounded ∧ (w.converses = some true → link.awaits = []) := by
+  obtain ⟨within, quiet⟩ := awaits id w held link linked
+  refine ⟨by cases link <;> exact within, fun readOnly => ?_⟩
+  have settled := quiet readOnly
+  cases link with
+  | near pending =>
+    simp only [Link.settle, List.map_eq_nil_iff] at settled
+    simp [Link.awaits, settled]
+  | far bridge =>
+    simp only [Link.settle, Far.lost, List.map_eq_nil_iff] at settled
+    simp [Link.awaits, settled]
+
+/-- `sessions/subscribe` is the one call that opens a subscription and asks for no watch. -/
+theorem subscribe_call_method {c : Call} (subscribing : c.subscribes = true)
+    (unwatched : c.watches = false) : c.method = "sessions/subscribe" := by
+  cases c <;> simp_all [Call.subscribes, Call.watches, Call.method]
+
+/-- A watch's request opens a subscription, by a method other than `sessions/subscribe`. -/
+theorem watch_call_method {c : Call} (watches : c.watches = true) :
+    subscribes c.method = true ∧ c.method ≠ "sessions/subscribe" := by
+  refine ⟨?_, ?_⟩
+  · rw [subscribes_method]
+    cases c <;>
+      first
+      | rfl
+      | simp [Call.watches] at watches
+  · cases c <;>
+      first
+      | (simp [Call.watches] at watches; done)
+      | simp [Call.method]
+
 /-- **A ready connection performs a request alone on its line as that request, as its only
-effect**: under the line's first ticket, when its call opens no subscription, and under the
-request's id, opening its watch, when the call asks for a watch and the connection holds no
-subscription and no watch under that id, and fewer than `maxWatches` watches, which no two of its
-watches sharing an id (`Keyed`) counts. -/
+effect, or refuses it, changing nothing**: under the line's first ticket, when its call opens no
+subscription; `sessions/subscribe` under the request's id, opening the sessions table under it,
+when the connection holds no subscription and no watch under that id, and otherwise answered
+`refused`; and a watch's request under the request's id, opening the watch its call asks for, when
+the connection holds no subscription and no watch under that id, and fewer than `maxWatches`
+watches, which no two of its watches sharing an id (`Keyed`) counts, and otherwise answered
+`refused`. -/
 theorem ready_request (s : State) (keyed : Keyed s) (version : String) (v : ExactJSON.Value)
     (id : Id) (params : ExactJSON.Value) (m : Method) (c : Call) (req : Api.Request)
     (bytes : List UInt8) (ready : s.phase = .ready version)
@@ -186,19 +251,41 @@ theorem ready_request (s : State) (keyed : Keyed s) (version : String) (v : Exac
     (c.subscribes = false →
         ∃ ticket,
           (step s (.received (.ok v))).2 = [.perform (.call ticket) c.method req bytes s.client]) ∧
+      (c.subscribes = true →
+        c.watches = false →
+        s.subscription = none →
+        s.watching id = none →
+        (step s (.received (.ok v))).2 = [.perform (.stream id) c.method req bytes s.client] ∧
+          (step s (.received (.ok v))).1.subscription = some id ∧
+          (step s (.received (.ok v))).1.watching = s.watching) ∧
+      (c.subscribes = true →
+        c.watches = false →
+        (s.subscription ≠ none ∨ (s.watching id).isSome) →
+        step s (.received (.ok v)) =
+          (s, [.respond (ExactJSON.RPC.response id (.ok (result .refused {})))])) ∧
       (c.watches = true →
         s.subscription ≠ some id →
         s.watching id = none →
         (∀ ids : List Id,
           ids.Nodup → (∀ i ∈ ids, (s.watching i).isSome) → ids.length < maxWatches) →
         (step s (.received (.ok v))).2 = [.perform (.stream id) c.method req bytes s.client] ∧
-          ((step s (.received (.ok v))).1.watching id).isSome) := by
+          (step s (.received (.ok v))).1.watching id = c.watch? {} req) ∧
+      (c.watches = true →
+        (s.subscription = some id ∨
+          (s.watching id).isSome ∨
+          ∃ ids : List Id,
+            ids.Nodup ∧ (∀ i ∈ ids, (s.watching i).isSome) ∧ maxWatches ≤ ids.length) →
+        step s (.received (.ok v)) =
+          (s, [.respond (ExactJSON.RPC.response id (.ok (result .refused {})))])) := by
   have notGreet := greets_call called
   have rc :
     readyCall (some (some id)) (s.nextTicket + maxAsks) s m =
       performs s (some (some id)) (s.nextTicket + maxAsks) c.method req bytes c.host :=
     readyCall_call called parsed
-  refine ⟨fun other => ?_, fun watches unopened unwatched room => ?_⟩
+  refine
+    ⟨fun other => ?_, fun subscribing unwatching unopened unwatched => ?_,
+      fun subscribing unwatching held => ?_, fun watches unopened unwatched room => ?_,
+      fun watches full => ?_⟩
   · have hp :=
       performs_ticket s (some (some id)) c.method req bytes c.host
         (by
@@ -208,17 +295,28 @@ theorem ready_request (s : State) (keyed : Keyed s) (version : String) (v : Exac
         (by
           rw [rc, hp]; exact .inr rfl),
       rc, hp]
-  · have subscribing : subscribes c.method = true := by
-      rw [subscribes_method]
-      cases c <;>
-        first
-        | rfl
-        | simp [Call.watches] at watches
-    have notTable : c.method ≠ "sessions/subscribe" := by
-      cases c <;>
-        first
-        | (simp [Call.watches] at watches; done)
-        | simp [Call.method]
+  · have named := subscribe_call_method subscribing unwatching
+    have hp := performs_subscribe s id (s.nextTicket + maxAsks) req bytes c.host unopened unwatched
+    rw [← named] at hp
+    have line := line_one s v id c.method params m asked read notGreet version ready
+    refine
+      ⟨by
+        rw [line_alone s v id c.method params m asked read notGreet version ready
+            (by
+              rw [rc, hp]; exact .inl rfl),
+          rc, hp],
+        ?_, ?_⟩
+    · change (step s (.received (.ok v))).1.open? = some id
+      rw [line.1, rc, hp]
+    · funext key
+      change (step s (.received (.ok v))).1.watches.lookup key = s.watches.lookup key
+      rw [line.2, rc, hp]
+  · have named := subscribe_call_method subscribing unwatching
+    have hp := performs_subscribe_refused s id (s.nextTicket + maxAsks) req bytes c.host held
+    rw [← named] at hp
+    exact
+      line_now s v id c.method params m asked read notGreet version ready .refused {} (rc.trans hp)
+  · obtain ⟨subscribing, notTable⟩ := watch_call_method watches
     have fewer : s.watches.length < maxWatches := by
       obtain ⟨nodup, held, len⟩ := keyed.counts
       rw [← len]
@@ -233,13 +331,28 @@ theorem ready_request (s : State) (keyed : Keyed s) (version : String) (v : Exac
               rw [rc, hp]; exact .inl rfl),
           rc, hp],
         ?_⟩
-    change ((step s (.received (.ok v))).1.watches.lookup id).isSome
+    change (step s (.received (.ok v))).1.watches.lookup id = _
     rw [(line_one s v id c.method params m asked read notGreet version ready).2, rc, hp]
-    change ((s.watches ++ [(id, _)]).lookup id).isSome
+    change (s.watches ++ [(id, _)]).lookup id = _
     rw [lookup_append_one]
-    change ((s.watching id).or _).isSome
+    change (s.watching id).or _ = _
     rw [unwatched]
-    simp
+    simpa using asking_watch? watches req
+  · obtain ⟨subscribing, notTable⟩ := watch_call_method watches
+    have refused :
+      ¬(s.watches.length < maxWatches ∧ s.subscription ≠ some id ∧ (s.watching id).isNone) := by
+      rintro ⟨fewer, unopened, unwatched⟩
+      rcases full with opened | held | ⟨ids, nodup, held, many⟩
+      · exact unopened opened
+      · rw [Option.isSome_iff_ne_none] at held
+        exact held (Option.isNone_iff_eq_none.mp unwatched)
+      · have := held_length nodup held
+        omega
+    have hp :=
+      performs_watch_refused s id (s.nextTicket + maxAsks) c.method req bytes c.host subscribing
+        notTable refused
+    exact
+      line_now s v id c.method params m asked read notGreet version ready .refused {} (rc.trans hp)
 
 /-- linger's calls name one request and get one answer. -/
 theorem one_request_holds :
@@ -261,10 +374,11 @@ theorem one_request_holds :
         Remote.heard_answered messages status replied shows, Remote.heard_refused messages status,
         Remote.found_answer replied shows, Remote.said_eq host shows⟩,
       Remote.rows_exact, Remote.refusing_iff, Remote.sendUncounted_iff, Remote.keysUncounted_iff,
-      Linger.Target.Remote.argv_eq,
-      fun evs version v id params m c req bytes ready asked read called parsed =>
-      ready_request _ (keyed_reached evs) version v id params m c req bytes ready asked read called
-        parsed,
+      Linger.Target.Remote.argv_eq, fun evs =>
+      ⟨Keyed.bounded (keyed_reached evs), Awaits.bounded (awaits_bounded evs),
+        fun version v id params m c req bytes ready asked read called parsed =>
+        ready_request _ (keyed_reached evs) version v id params m c req bytes ready asked read
+          called parsed⟩,
       Linger.Target.Remote.scrub_spec, Linger.Target.Remote.checkHosts_spec,
       Linger.Target.Remote.config_spec, Linger.Target.Remote.transportFor_spec, rfl, rfl, rfl, rfl,
       rfl, rfl, rfl, rfl, rfl⟩

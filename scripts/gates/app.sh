@@ -67,8 +67,17 @@ for tie in \
   flat_has "$serve_code" "$tie" \
     || fail "serve's executor starts or steps its connection other than through Serve.impl: $tie"
 done
-[ "$(code_count 'Linger[.]App[.]Serve[.]impl[.](watching|subscription) ' Linger/App/WorldCode/Serve.lean)" -eq 10 ] \
+[ "$(code_count 'Linger[.]App[.]Serve[.]impl[.](watching|subscription) ' Linger/App/WorldCode/Serve.lean)" -eq 11 ] \
   || fail "serve's executor reads its connection's watches or subscription other than through Serve.impl"
+# serve's executor follows a watch, an attach or a table as the watch the step opened is
+# (`Machine.watching`), the watch `one_request` states the call opens (`Call.watch?`), and never by
+# its method's name; it performs each request the step performs on a thread of its own, once, and
+# that thread hands the step the request's answer once, unless it follows a watch, whose ending
+# answers it (`Event.unwatched`), so that each ticket the step gave is answered once.
+! code_grep '"session/(screen|history|attach|table)"' Linger/App/WorldCode/Serve.lean >/dev/null \
+  && [ "$(code_count 'stepShared wake [(][.]answered ' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  && [ "$(code_count 'IO[.]asTask [(]answer ' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  || fail "serve's executor follows a watch by its method's name, or answers a request other than once"
 # serve's writer wakes when its connection has a turn and takes the first, at its event, as the turns
 # `updates_in_turn` states, and reads the turns nowhere else.
 for tie in \
@@ -150,7 +159,7 @@ for tie in \
   'tablePart conn wake id number opened [(]some [(]Linger[.]App[.]Serve[.]screen[.]grid vt[)][)] if hold then' \
   'discard <[|] stepShared wake [(][.]tabled id grid[)]' \
   'discard <[|] stepShared wake [(][.]parted id last[)]' \
-  'if method = "session/table" then followTable env conn wake id number kinds request return' \
+  '[|] [.]tabling [.][.] => followTable env conn wake id number kinds request return' \
   '[{] attach := fun _ fd mode mirror => tableOn conn wake id number opened gate fd mode mirror view := fun _ vt hold => tableShow conn wake id number opened vt hold grids := some fun grid => gate[.]atomically do if [(]← get[)][.]1 then tableLook conn wake id number opened grid else set [(]false, some grid[)] [}]' \
   'let [(]state, started[)] := Linger[.]App[.]Serve[.]peer[.]start target readOnly' \
   'let tell [(]effects : List Table[.]Peer[.]Effect[)] : Std[.]AtomicT Table[.]Peer[.]State IO Unit := do for line in Table[.]Peer[.]writes effects do if ![(]← lost[.]get[)] then try emit line catch _ => lost[.]set true wakeLoop' \
@@ -221,8 +230,9 @@ for tie in \
   'private def holds [(]id : Id[)] [(]number : Nat[)] : Std[.]AtomicT Shared IO Bool := do return [(][(]← get[)][.]followed[.]lookup id[)][.]map [(]fun [(]entry : Nat × IO[.]Ref [(]List Bool[)][)] => entry[.]1[)] == some number' \
   'private def watchClosed [(]id : Id[)] [(]number : Nat[)] : Std[.]AtomicT Shared IO Bool := do let s ← get return ![(]← holds id number[)] [|][|] s[.]ended [|][|] s[.]room[.]broken' \
   'for [(]key, _[)] in shared[.]state[.]watches do if [(]Linger[.]App[.]Serve[.]impl[.]watching state key[)][.]isNone then wakeWatch wake key modify fun s => [{] s with followed := s[.]followed[.]filter fun [(]entry : Id × Nat × IO[.]Ref [(]List Bool[)][)] => entry[.]1 != key watchers := s[.]watchers[.]filter fun [(]entry : Id × UInt32 × Bool[)] => entry[.]1 != key attached := s[.]attached[.]filter fun [(]entry : Id × UInt32[)] => entry[.]1 != key [}] for [(]key, _[)] in state[.]watches do if [(]Linger[.]App[.]Serve[.]impl[.]watching shared[.]state key[)][.]isNone then let kinds ← IO[.]mkRef [(][[][]] : List Bool[)] modify fun s => [{] s with followed := s[.]followed [+][+] [[][(]key, s[.]follows, kinds[)][]], follows := s[.]follows [+] 1 [}] return' \
-  'let followed := [(]← get[)][.]followed return performs[.]map fun [(]asker, method, request, bytes, client[)] => [(]asker, method, request, bytes, client, match asker with [|] [.]stream id => followed[.]lookup id [|] [.]call _ => none[)][)]' \
-  'if let [.]stream id := asker then if let some [(]number, kinds[)] := followed then if method = "session/screen" ∨ method = "session/history" then followWatch env conn wake id number method request return if method = "session/attach" then followAttach env conn wake id number kinds request return' \
+  'let s ← get return performs[.]map fun [(]asker, request, bytes, client[)] => [(]asker, request, bytes, client, match asker with [|] [.]stream id => match s[.]followed[.]lookup id, Linger[.]App[.]Serve[.]impl[.]watching s[.]state id with [|] some [(]number, kinds[)], some watch => some [(]number, kinds, watch[)] [|] _, _ => none [|] [.]call _ => none[)][)]' \
+  'if let [.]stream id := asker then if let some [(]number, kinds, watch[)] := followed then match watch with [|] [.]asked history => followWatch env conn wake id number history request return [|] [.]attaching [.][.] => followAttach env conn wake id number kinds request return [|] [.]tabling [.][.] => followTable env conn wake id number kinds request return [|] _ => pure [(][)]' \
+  'IO[.]asTask [(]answer env m[.]conn m[.]wake asker request bytes client follow[)] [.]dedicated' \
   'let held ← conn[.]atomically do let held ← holds id number if held then modify fun s => [{] s with watchers := s[.]watchers[.]filter [(]·[.]1 != id[)] [+][+] [[][(]id, fd, false[)][]] [}] return held unless held do return [.]closed' \
   'if entry[.]1 = id ∧ entry[.]2[.]1 = fd then [(]id, fd, false[)] else entry [}] watchClosed id number' \
   'conn[.]atomically do if ← holds id number then askWatcher id dirty := false' \

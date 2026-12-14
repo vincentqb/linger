@@ -14,10 +14,10 @@ import all Linger.App.Proofs.Table
 
 The refutations behind the kills of `subscriptions_exact` whose wrong part is linger's connection
 with its first state or the frame of an event made wrong (`Machine`): a subscription, a watch, told
-records or latest records in its first state; a new subscription's opening of the records the open
-one told; a watch a request's answer ends; an effect, written at the writer's being free or at a
-listing before the subscriber was told anything, that the event does not own; and an answer or a
-notification of a watch at an event that takes none of its kind: an open screen's answer at its
+records or latest records in its first state; a subscription's opening with told records before its
+listing has come; a watch a request's answer ends; an effect, written at the writer's being free or
+at a listing before the subscriber was told anything, that the event does not own; and an answer or
+a notification of a watch at an event that takes none of its kind: an open screen's answer at its
 end, an attach's asked for at a screen's look, a history's update at a read and a screen's answer
 asked for at its `session/detach`. Each holds of the wrong connection's first state, or of a state
 linger's connection reaches from a clean handshake and what followed it, which the wrong connection
@@ -30,41 +30,60 @@ open Terminal
 
 /-! ## Runs a wrong connection steps as linger's -/
 
-/-- **A connection that takes the records the open subscription told as a new one's steps as
-linger's** from a state that told none. -/
-theorem keepsTold_untold (s : State) (untold : s.toldRecords = none) (ev : Event) :
-    keepsTold State.subscription State.told step s ev = step s ev := by
+/-- **A connection that opens a subscription with what its listing's opening of no records leaves
+steps as linger's** at an event that opens no subscription where none was open. -/
+theorem toldOnOpen_unopened (s : State) (ev : Event)
+    (unopened : s.subscription = none → (step s ev).1.subscription = none) :
+    toldOnOpen State.subscription step s ev = step s ev := by
   cases ev <;> try rfl
-  dsimp only [keepsTold]
-  rw [show State.told s = none from untold]
-  cases State.subscription s <;> rfl
+  dsimp only [toldOnOpen]
+  cases held : State.subscription s with
+  | none => rw [show State.subscription (step s _).1 = none from unopened held]
+  | some id => rfl
 
-/-- **Over lines, from a state that told none, a connection that takes the records the open
-subscription told as a new one's reaches linger's states**, none of which told anything. -/
-theorem reach_keepsTold (evs : List Event) (lines : ∀ ev ∈ evs, ∃ r, ev = .received r) :
-    ∀ s : State,
-      s.toldRecords = none →
-        reach s (keepsTold State.subscription State.told step) evs = reach s step evs ∧
-          (reach s step evs).toldRecords = none := by
-  induction evs with
-  | nil =>
-    intro s untold; exact ⟨rfl, untold⟩
-  | cons ev evs ih =>
-    intro s untold
-    obtain ⟨r, rfl⟩ := lines ev List.mem_cons_self
-    have next : (step s (.received r)).1.toldRecords = none := by
-      rcases line_table s r with ⟨-, kept, -⟩ | ⟨cleared, -, -⟩
-      · rw [kept]
-        exact untold
-      · exact cleared
-    have rest := ih (fun e he => lines e (List.mem_cons_of_mem _ he)) _ next
-    show
-      reach (keepsTold State.subscription State.told step s (.received r)).1
-            (keepsTold State.subscription State.told step) evs =
-          reach (step s (.received r)).1 step evs ∧
-        _
-    rw [keepsTold_untold s untold]
-    exact rest
+/-- **A connection that opens a subscription with what its listing's opening of no records leaves
+holds that state** at a line that opens one where none was open, writing what linger's does. -/
+theorem toldOnOpen_opens (s : State) (r : Except ExactJSON.ReadError Value)
+    (unopened : s.subscription = none) (id : Id)
+    (opens : (step s (.received r)).1.subscription = some id) :
+    toldOnOpen State.subscription step s (.received r) =
+      ((step (step s (.received r)).1 (.opened id [])).1, (step s (.received r)).2) := by
+  dsimp only [toldOnOpen]
+  rw [show State.subscription s = none from unopened,
+    show State.subscription (step s (.received r)).1 = some id from opens]
+
+/-- **A line that is no `sessions/subscribe` opens no subscription** where none was open. -/
+theorem line_unsubscribing (s : State) (v : Value)
+    (other : ∀ id params, ExactJSON.RPC.request? v ≠ some (some id, "sessions/subscribe", params))
+    (unopened : s.subscription = none) : (step s (.received (.ok v))).1.subscription = none := by
+  rcases line_table s (.ok v) with ⟨kept, -, -⟩ |
+    ⟨-, -, ⟨w, id, params, -, -, same, asked, -⟩ | ⟨id, -, -, opened, -⟩⟩
+  · exact kept.trans unopened
+  · cases same
+    exact absurd asked (other id params)
+  · exact absurd (opened.symm.trans unopened) (Option.some_ne_none _)
+
+/-- **A connection that opens a subscription with what its listing's opening of no records leaves
+steps through a clean handshake as linger's**, which opens no subscription. -/
+theorem reach_toldOnOpen_handshake :
+    reach State.init (toldOnOpen State.subscription step) cleanHandshake =
+      reach State.init step cleanHandshake := by
+  have initialized :
+    ExactJSON.RPC.request? (notification "initialized" (.table #[])) =
+      some (none, "initialized", .table #[]) := by
+    simp [ExactJSON.RPC.request?, notification, List.lookup, ExactJSON.RPC.params?,
+      ExactJSON.RPC.id?]
+  simp only [reach, cleanHandshake, List.foldl_cons, List.foldl_nil]
+  rw [toldOnOpen_unopened _ _
+      (line_unsubscribing _ _
+        (fun _ _ asked => by
+          rw [initialized] at asked
+          simp at asked))]
+  rw [toldOnOpen_unopened _ _
+      (line_unsubscribing _ _
+        (fun _ _ asked => by
+          rw [request?_initialize] at asked
+          simp at asked))]
 
 /-- **A connection that writes more where its subscriber was told nothing holds the states the
 connection it wraps holds.** -/
@@ -102,79 +121,34 @@ theorem reach_historyShown :
     reach_append, reach_history]
   simp [reach, step, watched, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
 
-/-- `sessions/subscribe`, as the request 3. -/
-def subscribeThree : Event :=
-  .received (.ok (request (.integer 3) "sessions/subscribe" (.table #[])))
-
 /-- The state `reach_opened` names: the subscription 2, which told no records. -/
 def openedTwo : State :=
   ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 2),
      toldRecords := some [], latestRecords := some [] } :
     StateRec)
 
-/-- `openedTwo` after `subscribeThree`, as linger steps it: the subscription 3, which told
-nothing. -/
-def subscribedThree : State :=
-  ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 3) } :
-    StateRec)
-
-/-- `openedTwo` after `subscribeThree`, as a connection that takes the records the open
-subscription told as a new one's steps it: the subscription 3, which told no records. -/
-def keptThree : State :=
-  ({ stage := .ready protocolVersion, clientName := "leanvim", open? := some (.integer 3),
-     toldRecords := some [], latestRecords := some [] } :
-    StateRec)
-
-/-- **A connection that takes the records the open subscription told as a new one's opens the
-sessions table as linger's does** from a clean handshake, `sessions/subscribe` and its listing. -/
-theorem reach_keptOpened :
-    reach State.init (keepsTold State.subscription State.told step)
-        (cleanHandshake ++ [subscribeLine, .opened (.integer 2) []]) =
+/-- **`sessions/subscribe` after a clean handshake opens the subscription 2 having told no records**
+in a connection that opens a subscription with what its listing's opening of no records leaves. -/
+theorem toldOnOpen_subscribeLine :
+    (toldOnOpen State.subscription step (reach State.init step cleanHandshake) subscribeLine).1 =
       openedTwo := by
-  rw [show
-      cleanHandshake ++ [subscribeLine, .opened (.integer 2) []] =
-        (cleanHandshake ++ [subscribeLine]) ++ [.opened (.integer 2) []]
-      from rfl,
-    reach_append]
-  have lines : ∀ ev ∈ cleanHandshake ++ [subscribeLine], ∃ r, ev = .received r := by
-    intro ev he
-    simp only [cleanHandshake, subscribeLine, List.cons_append, List.nil_append, List.mem_cons,
-      List.not_mem_nil, or_false] at he
-    rcases he with rfl | rfl | rfl <;> exact ⟨_, rfl⟩
-  rw [(reach_keepsTold _ lines State.init rfl).1]
-  show _ = openedTwo
-  rw [show
-      openedTwo = reach State.init step (cleanHandshake ++ [subscribeLine, .opened (.integer 2) []])
-      from reach_opened.symm,
-    reach_append]
-  rfl
-
-/-- **`sessions/subscribe` of 3 after the subscription 2 opens 3** in linger's connection, which has
-told it nothing. -/
-theorem step_subscribeThree : (step openedTwo subscribeThree).1 = subscribedThree := by
-  have read :
-    Method.reader.fromValue? (.table #[("sessions/subscribe", .table #[])]) =
-      .ok .«sessions/subscribe» :=
-    Method.reader_json .«sessions/subscribe»
-  unfold subscribeThree
-  rw [stream_line openedTwo (request (.integer 3) "sessions/subscribe" (.table #[])) (.integer 3)
-      "sessions/subscribe" (.table #[]) .«sessions/subscribe» (request?_request _ _ _) read rfl
-      protocolVersion rfl (by rfl)]
-  rfl
-
-/-- **`sessions/subscribe` of 3 after the subscription 2 opens 3 having told the records 2 told**
-in a connection that takes the records the open subscription told as a new one's. -/
-theorem keepsTold_subscribeThree :
-    (keepsTold State.subscription State.told step openedTwo subscribeThree).1 = keptThree := by
-  have opened := step_subscribeThree
-  have two : State.subscription openedTwo = some (.integer 2) := rfl
-  have told : State.told openedTwo = some [] := rfl
-  have three : State.subscription subscribedThree = some (.integer 3) := rfl
-  have listed : (step subscribedThree (.opened (.integer 3) [])).1 = keptThree := rfl
-  have other : (ExactJSON.RPC.RequestId.integer 3 = ExactJSON.RPC.RequestId.integer 2) = False := by
-    simp
-  unfold subscribeThree at opened
-  simp only [keepsTold, subscribeThree, two, told, opened, three, other, ite_false, listed]
+  have unopened : (reach State.init step cleanHandshake).subscription = none := by
+    rw [reach_cleanHandshake]
+    rfl
+  have subscribed :
+    (step (reach State.init step cleanHandshake) subscribeLine).1 =
+      reach State.init step (cleanHandshake ++ [subscribeLine]) := by
+    rw [reach_append]
+    rfl
+  have two :
+    (step (reach State.init step cleanHandshake) subscribeLine).1.subscription =
+      some (.integer 2) := by
+    rw [subscribed, reach_subscribed]
+    rfl
+  unfold subscribeLine at subscribed two ⊢
+  rw [toldOnOpen_opens _ _ unopened _ two, subscribed]
+  show reach State.init step ((cleanHandshake ++ [subscribeLine]) ++ [.opened (.integer 2) []]) = _
+  exact reach_opened
 
 /-! ## The kills -/
 
@@ -218,23 +192,22 @@ theorem SubscriptionsExact.rejects_latestAtStart :
   intro h
   exact Option.some_ne_none _ h.2.2.2.2.1.2.2.1
 
-/-- **A connection that takes the records the open subscription told as a new one's** has told
-records once a line opens another subscription, where it should have told nothing. -/
-theorem SubscriptionsExact.rejects_keepsTold :
+/-- **A connection that opens a subscription with what its listing's opening of no records leaves**
+has told records once a line opens a subscription, before its listing has come, where it should
+have told nothing. -/
+theorem SubscriptionsExact.rejects_toldOnOpen :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText (Machine.keepsTold impl) json C Sc R colCount utf8s trim P := by
+        rowText (Machine.toldOnOpen impl) json C Sc R colCount utf8s trim P := by
   intro h
   have held :
     TableKept json.reader State.phase State.subscription State.told State.latest
-      (keepsTold State.subscription State.told step)
-      (reach State.init (keepsTold State.subscription State.told step)
-        (cleanHandshake ++ [subscribeLine, .opened (.integer 2) []]))
-      subscribeThree :=
-    h.2.2.2.1 (cleanHandshake ++ [subscribeLine, .opened (.integer 2) []]) subscribeThree
-  rw [reach_keptOpened] at held
+      (toldOnOpen State.subscription step)
+      (reach State.init (toldOnOpen State.subscription step) cleanHandshake) subscribeLine :=
+    h.2.2.2.1 cleanHandshake subscribeLine
+  rw [reach_toldOnOpen_handshake] at held
   unfold TableKept at held
-  rw [keepsTold_subscribeThree] at held
-  simp [subscribeThree, openedTwo, keptThree, State.subscription, State.told, State.latest] at held
+  rw [toldOnOpen_subscribeLine, reach_cleanHandshake] at held
+  simp [openedTwo, State.subscription, State.told, State.latest] at held
 
 /-- **A connection that ends the watch 2 each time a request performed for a line's call answers**
 ends a screen's watch at an answer, an event that names no watch. -/

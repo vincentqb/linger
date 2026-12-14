@@ -495,11 +495,6 @@ def unsubscribe (s : State) (key : Id) : State × List Effect × Slot :=
       .now (.ok (.done, {})))
   else (s, [], .now (.error noSuchSubscription))
 
-/-- Whether a request asks to attach read-only: an attach's, as `attach --read-only` does. -/
-def readsOnly : Api.Request → Bool
-  | .attach readOnly _ _ => readOnly
-  | _ => false
-
 /-- What a watch's request asks for, read-only or not, of a session on `host` or on this one: an
 attach for `session/attach`, a table for `session/table`, and otherwise a watch of a history, for
 `session/history`, or of a screen. -/
@@ -529,20 +524,23 @@ def subscribes (method : String) : Bool :=
 /-- What a connection does with a call of a method `methods` lists, the command line's request
 `req` with the standard input `bytes`, of a session on `host` or on this one, which it performs as
 its client: a subscription's request, alone with its id (`ctx`), opens the sessions table, which
-has told nothing and has no turn yet, or asks for a watch or an attach under the id, unless the
-connection holds `maxWatches` or a subscription under the id already, when it is refused; any other
-call is performed under the next ticket, unless the line has performed as many as `limit` allows
-already, when it is refused. -/
+has told nothing and has no turn yet, when the connection holds no subscription and no watch under
+the id, or asks for a watch or an attach under the id, when it holds fewer than `maxWatches`
+watches and no subscription and no watch under the id, and is refused otherwise; any other call is
+performed under the next ticket, unless the line has performed as many as `limit` allows already,
+when it is refused. -/
 def performs (s : State) (ctx : Option (Option Id)) (limit : Nat) (method : String)
     (req : Api.Request) (bytes : List UInt8) (host : Option String) : State × List Effect × Slot :=
   if subscribes method then
     match ctx with
     | some (some id) =>
       if method = "sessions/subscribe" then
-        ({ s with
-            open? := some id, toldRecords := none, latestRecords := none,
-            queue := s.queue.filter (· != .table) },
-          [.perform (.stream id) method req bytes s.client], .stream)
+        if s.subscription = none ∧ (s.watching id).isNone then
+          ({ s with
+              open? := some id, toldRecords := none, latestRecords := none,
+              queue := s.queue.filter (· != .table) },
+            [.perform (.stream id) method req bytes s.client], .stream)
+        else (s, [], .now (.ok (.refused, {})))
       else
         if s.watches.length < maxWatches ∧ s.subscription ≠ some id ∧ (s.watching id).isNone then
           ({ s with watches := s.watches ++ [(id, Watch.asking method (readsOnly req) host)] },

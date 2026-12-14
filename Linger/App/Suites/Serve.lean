@@ -6,6 +6,7 @@ public import Linger.App.CoreSpec
 import Linger.App.CoreCode.Codec
 import Linger.App.WorldCode.Serve
 
+import Linger.Os.CoreCode.Answer
 import Linger.Selector.CoreCode.Picker
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Build
@@ -64,7 +65,9 @@ every line `serve` writes is canonical JSON; and `ls --porcelain` prints exactly
 integer. A session `session/start` or a `session/attach` starts records the name the client gave as
 its `started_by`, and one the command line starts `cli`; another client's attach and detach, and a
 resume of the checkpoint a signal saved, keep it; the record names its daemon's wire level `wire`;
-and a screen watch asked for again after `sessions/unsubscribe` answers with every row. A client
+and a screen watch asked for again after `sessions/unsubscribe` answers with every row. A
+connection holds one subscription to the sessions table at a time, never under a watch's id: while
+one is open, another `sessions/subscribe` is answered `notDone` and changes nothing. A client
 that reads slowly, while the session of the older of two screen watches prints without end, gets
 the younger watch's update once it is due within the writer's next turns. Once its standard input
 ends, `serve` exits 0. -/
@@ -1843,6 +1846,78 @@ private def reuseChecks (e : Env) (p : Peer) : IO Unit := do
       catch _ =>
         pure ()
 
+/-- A connection holds one subscription to the sessions table at a time, never under a watch's id:
+while one is open, a `sessions/subscribe` under another id or its own is answered `notDone`, and so
+is one under the id of an open screen watch, each changing nothing, so that nothing opens under the
+other id and every `sessions/changed` names the open subscription: the one that tells it a session
+started, which the check waits for before it kills the session, since a session that starts and
+ends between two of the sampler's listings changes nothing the subscriber was told, and, once the
+session is killed, the one that tells it the session went; once `sessions/unsubscribe` closed it, a
+`sessions/subscribe` under the id refused before opens. -/
+private def subscribeOnce (e : Env) (p : Peer) : IO Unit := do
+  let refused := some (answerName Api.Found.refused.answer, toString Api.Found.refused.answer.code)
+  let done := some ("done", "0")
+  let before := (← p.changes).length
+  p.say (request 3801 "sessions/subscribe" (.obj []))
+  let opened ← p.answer 3801
+  p.say
+      (request 3802 "session/start"
+        (.obj
+          [("name", .str "once"), ("program", .str "/bin/sh"),
+            ("args", .arr [.str "-c", .str "printf 'once-ready'; read line"])]))
+  let started ← p.answer 3802
+  let _ ← captureUntil p "once" "once-ready" 38000
+  let told ←
+    await "a sessions/changed to tell once's record" do
+        return ((← p.changes).drop before).any fun message => (recordsOf message).contains "once"
+  p.say (request 3803 "session/screen" (named "once"))
+  let watched ← p.answer 3803
+  p.say (request 3804 "sessions/subscribe" (.obj []))
+  p.say (request 3801 "sessions/subscribe" (.obj []))
+  p.say (request 3803 "sessions/subscribe" (.obj []))
+  let heard ←
+    await "the subscriptions asked for again to be answered" do
+        return (← p.answersTo [3801, 3803, 3804]).length == 5
+  let again :=
+    ((← p.answersTo [3801, 3803, 3804]).drop 2).map fun (id, message) => (id, answerOf message)
+  p.say (request 3805 "sessions/unsubscribe" (.obj [("subscription", .int 3804)]))
+  let unopened ← p.answer 3805
+  let killing ← Os.Shell.monotonicMs
+  p.say (request 3806 "session/kill" (named "once"))
+  let killed ← p.answer 3806
+  let gone ←
+    await "a sessions/changed to remove once" do
+        return ((← p.changes).drop before).any fun message =>
+            match at? message ["params", "removed"] with
+            | some (.arr keys) => keys.any (fieldText · == some "once")
+            | _ => false
+  let goneMs := (← Os.Shell.monotonicMs) - killing
+  let since := (← p.changes).drop before
+  let allNamed := since.all fun message => textAt? message ["params", "subscription"] == some "3801"
+  p.say (request 3807 "sessions/unsubscribe" (.obj [("subscription", .int 3801)]))
+  let closed ← p.answer 3807
+  p.say (request 3804 "sessions/subscribe" (.obj []))
+  let reopened ←
+    await "the subscription under the id 3804 again to be answered" do
+        return (← p.answersTo [3804]).length == 2
+  let later := ((← p.answersTo [3804]).drop 1).head?.map (·.2)
+  p.say (request 3808 "sessions/unsubscribe" (.obj [("subscription", .int 3804)]))
+  let last ← p.answer 3808
+  expect
+      (answerOf opened == done && answerOf started == done && told && answerOf watched == done &&
+        heard &&
+        again == [(3804, refused), (3801, refused), (3803, refused)] &&
+        errorText unopened == rendered noSuchSubscription &&
+        answerOf killed == done &&
+        gone &&
+        allNamed &&
+        answerOf closed == done &&
+        reopened &&
+        answerOf later == done &&
+        answerOf last == done)
+      s!"while a subscription is open, a sessions/subscribe under another id, its own or an open screen watch's is answered notDone and opens nothing, every sessions/changed naming the open one, which tells a session's start and, once it is killed, its end, and once it closed, one under the id refused opens ({answerOf opened}, {told}, {answerOf watched}, {again}, {errorText unopened}, {answerOf killed}, {gone} in {goneMs} ms, {since.length} sessions/changed, {allNamed}, {answerOf later})"
+  e.killAll #["once"]
+
 /-- `serve` reads its input again once an attach's relayer wrote what waited, though the attach's
 daemon answers nothing. The daemon is the fence's (`fenceDaemon`), which reads nothing while a
 burst of keys arrives, as notifications, which await no answer: first a key larger than its
@@ -2121,6 +2196,7 @@ private def peerChecks (e : Env) : IO Unit := do
     previousChecks e p
     fenceChecks e p
     reuseChecks e p
+    subscribeOnce e p
     roomChecks e
     dropChecks e p
     turnsChecks e

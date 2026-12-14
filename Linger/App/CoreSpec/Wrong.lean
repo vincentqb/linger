@@ -1990,19 +1990,18 @@ def atReady {σ : Type} (phase : σ → Phase) (extra : Event) (step : σ → Ev
   | _, .ready _ => ((step (step s ev).1 extra).1, (step s ev).2)
   | _, _ => step s ev
 
-/-- A wrong part: a connection, of states read as `subscription` and the records it told
-(`told`), that, when a line opens a subscription other than the open one, which told records, also
-holds the state the new one's listing's opening of those records leaves (`Event.opened`), sending
-nothing of it, and otherwise steps as `step` does. -/
+/-- A wrong part: a connection, of states read as `subscription`, that, when a line opens a
+subscription while none is open, also holds the state the new one's listing's opening of no records
+leaves (`Event.opened`), before its listing has come, sending nothing of it, and otherwise steps as
+`step` does. -/
 @[expose]
-def keepsTold {σ : Type} (subscription : σ → Option Id) (told : σ → Option (List Record))
-    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+def toldOnOpen {σ : Type} (subscription : σ → Option Id) (step : σ → Event → σ × List Effect)
+    (s : σ) : Event → σ × List Effect
   | .received read =>
-    match subscription s, told s, subscription (step s (.received read)).1 with
-    | some old, some was, some new =>
-      if new = old then step s (.received read)
-      else ((step (step s (.received read)).1 (.opened new was)).1, (step s (.received read)).2)
-    | _, _, _ => step s (.received read)
+    match subscription s, subscription (step s (.received read)).1 with
+    | none, some new =>
+      ((step (step s (.received read)).1 (.opened new [])).1, (step s (.received read)).2)
+    | _, _ => step s (.received read)
   | ev => step s ev
 
 /-- A wrong part: a connection that, each time a request performed for a line's call answers, also
@@ -2340,6 +2339,112 @@ def initializedAgain {σ : Type} (reader : FromValue Method) (phase : σ → Pha
     if initializing read then some ((Calls reader read).map fun _ => .error unsupported) else none
   | _ => none
 
+/-! ## Wrong openings
+
+The wrong parts of what a subscription's request opens and of what a connection holds: a request
+performed where `serve` refuses it and refused where it performs it, a watch of another kind or
+mode than its call asks for, and a connection that holds more than it takes. -/
+
+/-- **The request alone on a line**, of what `J` reads: its id, its call, and the command line's
+request and standard input the call reads as, when the line is a request with an id whose method
+and params `J` reads as a call of the command line; none for any other line. -/
+@[expose]
+def loneCall? (J : Json) (v : Value) : Option (Id × Call × Api.Request × List UInt8) :=
+  match ExactJSON.RPC.request? v with
+  | some (some id, method, params) =>
+    match J.reader.fromValue? (.table #[(method, params)]) with
+    | .ok m =>
+      match m.call? with
+      | some c =>
+        match J.request? c with
+        | .ok (request, bytes) => some (id, c, request, bytes)
+        | .error _ => none
+      | none => none
+    | .error _ => none
+  | _ => none
+
+/-- A part of wrong parts: what `step` does at `s` hearing `ev`, writing instead what `alt` gives
+there, when it gives something. -/
+@[expose]
+def rewrites {σ : Type} (alt : σ → Event → Option (List Effect))
+    (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) : σ × List Effect :=
+  ((step s ev).1, (alt s ev).getD (step s ev).2)
+
+/-- A part of wrong parts, of a connection whose calls `J` reads and whose states read as
+`phase`: `sessions/subscribe` alone on its line in a ready connection, answered `refused`, its
+results `J.result`. -/
+@[expose]
+def unaskedAt (J : Json) {σ : Type} (phase : σ → Phase) (s : σ) : Event → Option (List Effect)
+  | .received (.ok v) =>
+    match phase s, loneCall? J v with
+    | .ready _, some (id, .subscribe _, _, _) =>
+      some [.respond (ExactJSON.RPC.response id (.ok (J.result .refused {})))]
+    | _, _ => none
+  | _ => none
+
+/-- A part of wrong parts, of a connection whose calls `J` reads, whose states read as `phase` and
+whose client is `client`: a request alone on its line in a ready connection, of a call `asks`
+picks, performed under its id as its client, when `held` holds of the state and the id. -/
+@[expose]
+def performedAt (J : Json) {σ : Type} (phase : σ → Phase) (client : σ → String) (asks : Call → Bool)
+    (held : σ → Id → Bool) (s : σ) : Event → Option (List Effect)
+  | .received (.ok v) =>
+    match phase s, loneCall? J v with
+    | .ready _, some (id, c, request, bytes) =>
+      if asks c && held s id then some [.perform (.stream id) c.method request bytes (client s)]
+      else none
+    | _, _ => none
+  | _ => none
+
+/-- A part of wrong parts, of a connection whose calls `J` reads: hearing a request alone on its
+line whose call `alter` rewrites as a method and its params, it holds the state `step` holds of
+that request, under the same id, and writes what `step` writes of the line it heard; it steps any
+other event as `step` does. -/
+@[expose]
+def retold (J : Json) {σ : Type} (alter : Call → Option (String × Value))
+    (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
+  | .received (.ok v) =>
+    match loneCall? J v with
+    | some (id, c, _, _) =>
+      match alter c with
+      | some (method, params) =>
+        ((step s (.received (.ok (request id method params)))).1, (step s (.received (.ok v))).2)
+      | none => step s (.received (.ok v))
+    | none => step s (.received (.ok v))
+  | ev => step s ev
+
+/-- A rewrite of `retold`: `session/screen` as `session/history` of the same session. -/
+@[expose]
+def Call.historyOfScreen : Call → Option (String × Value)
+  | .screen p => some ("session/history", p.json)
+  | _ => none
+
+/-- A rewrite of `retold`: a read-only `session/attach` as a writable one of the same session and
+command. -/
+@[expose]
+def Call.writableOfReadOnly : Call → Option (String × Value)
+  | .attach p =>
+    if p.readOnly?.getD false then
+      some ("session/attach", Attaching.json { p with readOnly? := none })
+    else none
+  | _ => none
+
+/-- A rewrite of `retold`: a writable `session/attach` as a read-only one of the same session and
+command. -/
+@[expose]
+def Call.readOnlyOfWritable : Call → Option (String × Value)
+  | .attach p =>
+    if p.readOnly?.getD false then none
+    else some ("session/attach", Attaching.json { p with readOnly? := some true })
+  | _ => none
+
+/-- A part of wrong parts: the watch `w` with its link, when it has one, one whose daemon has yet to
+confirm one control more than a link takes, `awaitCap`, each of the request 0. -/
+@[expose]
+def Watch.overdue {D : Type} (w : Watch D) : Watch D :=
+  w.withLink
+    (.near { waiting := List.replicate (awaitCap + 1) { asker := .integer 0, keys := false } })
+
 /-! ## Wrong connections
 
 Each kill of a headline over `serve`'s connection changes its transition to a wrong part above. -/
@@ -2519,6 +2624,100 @@ def Machine.asksNone (M : Machine W) (reader : FromValue Method) : Machine W :=
 @[expose]
 def Machine.watchesNone (M : Machine W) (result : Api.Found → Shows → Value) : Machine W :=
   { M with step := Serve.watchesNone result M.watching M.step }
+
+/-- A wrong connection: one that holds a watch of a screen, asked for, under every id, more than
+`maxWatches`. -/
+@[expose]
+def Machine.unbounded (M : Machine W) : Machine W :=
+  { M with watching := fun _ _ => some (.asked false) }
+
+/-- A wrong connection: one whose every attach or table open awaits its daemon's confirmation of
+one control more than its link takes (`Watch.overdue`). -/
+@[expose]
+def Machine.overdue (M : Machine W) : Machine W :=
+  { M with watching := fun s id => (M.watching s id).map Watch.overdue }
+
+/-- A wrong connection: one that answers `sessions/subscribe` alone on its line in a ready
+connection `refused`, of what `J` reads, though it holds the state `M` holds (`unaskedAt`). -/
+@[expose]
+def Machine.unasked (M : Machine W) (J : Json) : Machine W :=
+  { M with step := rewrites (unaskedAt J M.phase) M.step }
+
+/-- A wrong connection: one that performs a watch's request alone on its line in a ready
+connection that holds no subscription and no watch under its id, of what `J` reads, past
+`maxWatches` too, though it holds the state `M` holds (`performedAt`). -/
+@[expose]
+def Machine.overflowing (M : Machine W) (J : Json) : Machine W :=
+  { M with
+    step :=
+      rewrites
+        (performedAt J M.phase M.client Call.watches fun s id =>
+          decide (M.subscription s ≠ some id) && (M.watching s id).isNone)
+        M.step }
+
+/-- A wrong connection: one that performs a watch's request alone on its line in a ready
+connection under the id of a watch it holds, of what `J` reads, though it holds the state `M`
+holds (`performedAt`). -/
+@[expose]
+def Machine.rewatching (M : Machine W) (J : Json) : Machine W :=
+  { M with
+    step :=
+      rewrites
+        (performedAt J M.phase M.client Call.watches fun s id => (M.watching s id).isSome)
+        M.step }
+
+/-- A wrong connection: one that performs a watch's request alone on its line in a ready
+connection under the id of the subscription it holds, of what `J` reads, though it holds the state
+`M` holds (`performedAt`). -/
+@[expose]
+def Machine.shadowing (M : Machine W) (J : Json) : Machine W :=
+  { M with
+    step :=
+      rewrites
+        (performedAt J M.phase M.client Call.watches fun s id =>
+          decide (M.subscription s = some id))
+        M.step }
+
+/-- A wrong connection: one that performs `sessions/subscribe` alone on its line in a ready
+connection under the id of a watch it holds, of what `J` reads, though it holds the state `M` holds
+(`performedAt`). -/
+@[expose]
+def Machine.subscribingOverWatch (M : Machine W) (J : Json) : Machine W :=
+  { M with
+    step :=
+      rewrites
+        (performedAt J M.phase M.client (· == .subscribe {}) fun s id => (M.watching s id).isSome)
+        M.step }
+
+/-- A wrong connection: one that performs `sessions/subscribe` alone on its line in a ready
+connection while it holds a subscription, of what `J` reads, though it holds the state `M` holds
+(`performedAt`). -/
+@[expose]
+def Machine.resubscribing (M : Machine W) (J : Json) : Machine W :=
+  { M with
+    step :=
+      rewrites
+        (performedAt J M.phase M.client (· == .subscribe {}) fun s _ => (M.subscription s).isSome)
+        M.step }
+
+/-- A wrong connection: one whose `session/screen` opens a watch of the session's history, of what
+`J` reads, writing what `M` writes of the screen's request (`retold`). -/
+@[expose]
+def Machine.screenAsHistory (M : Machine W) (J : Json) : Machine W :=
+  { M with step := retold J Call.historyOfScreen M.step }
+
+/-- A wrong connection: one whose read-only `session/attach` opens a writable attach, of what `J`
+reads, so that keys typed into it reach the session's program, writing what `M` writes of the
+read-only request (`retold`). -/
+@[expose]
+def Machine.escalating (M : Machine W) (J : Json) : Machine W :=
+  { M with step := retold J Call.writableOfReadOnly M.step }
+
+/-- A wrong connection: one whose writable `session/attach` opens a read-only attach, of what `J`
+reads, writing what `M` writes of the writable request (`retold`). -/
+@[expose]
+def Machine.deescalating (M : Machine W) (J : Json) : Machine W :=
+  { M with step := retold J Call.readOnlyOfWritable M.step }
 
 /-- A wrong connection: one that is never ready, ignoring the client's `initialized`
 (`neverReady`). -/
@@ -2790,11 +2989,11 @@ until its subscription first changes (`Machine.flagged`). -/
 @[expose]
 def Machine.latestAtStart (M : Machine W) : Machine W := M.flagged false true
 
-/-- A wrong connection: one that, opening a subscription other than the one open, takes the records
-the one open told as the new one's listing's (`keepsTold`). -/
+/-- A wrong connection: one that, opening a subscription, takes it as having told no records before
+its listing has come (`toldOnOpen`). -/
 @[expose]
-def Machine.keepsTold (M : Machine W) : Machine W :=
-  { M with step := Serve.keepsTold M.subscription M.told M.step }
+def Machine.toldOnOpen (M : Machine W) : Machine W :=
+  { M with step := Serve.toldOnOpen M.subscription M.step }
 
 /-- A wrong connection: one that ends the watch 2 each time a request performed for a line's call
 answers, sending nothing of it (`dropsOnAnswer`). -/

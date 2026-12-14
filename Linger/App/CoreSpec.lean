@@ -333,21 +333,25 @@ that build (`Remote.Before`), whose `send` answers `done` whatever its session's
 no other answer or request of any host; the answers of a control's requests of keys are taken so of
 exactly a host whose `serve` is of a build before `Remote.keyCountBuild`, naming that build, whose
 `serve` answers keys `done` whatever its session's daemon dropped, and those of a size, which a
-daemon never drops, of none; a transport runs `linger serve` after its command; and at every state a
-ready connection holds, a request alone on its line, of a call it reads as a request with its input,
-is performed as that request, as its only effect: under a ticket, when the call opens no
-subscription (`Call.subscribes`), and under the request's id, opening its watch, when the call asks
-for a watch (`Call.watches`) and the connection holds no subscription and no watch under that id and
-fewer than `maxWatches` watches; and linger's targets make text clean by dropping its control
-characters (`Target.Remote.dropControls`), check a list of hosts as `Target.Remote.exactHosts` does,
-naming the first mistake, read the remotes file as `Target.Remote.configOf` reads it with that check
-and that cleaning, and give a host the transport the file gives it, or ssh
-(`Target.Remote.transportIn`); and linger writes a host's `serve` its handshake, a request's line,
-a call's lines, an attach's, a table's and a forwarded control's lines, its leaving and a table's
-request as `Remote.handshake`, `Remote.request`, `Remote.lines`, `Remote.up`, `Remote.noted`,
-`Remote.forwarded`, `Remote.leave` and `Remote.tabling` write them in ExactJSON's canonical text
-(`ExactJSON.write`), the keys as `R.keys` writes them, and a call's method and params as
-`Remote.call` writes them. -/
+daemon never drops, of none; a transport runs `linger serve` after its command; at every state a
+connection holds, it holds at most `maxWatches` watches, and the link of each attach or table open
+awaits at most `awaitCap` answers (`Link.Bounded`), a read-only one's none; at every state a ready
+connection holds, a request alone on its line, of a call it reads as a request with its input, is
+performed as that request, as its only effect: under a ticket, when the call opens no subscription
+(`Call.subscribes`), and under the request's id, when it opens one, `sessions/subscribe` opening the
+sessions table under that id and no watch, when the connection holds no subscription and no watch
+under that id, and a watch's request (`Call.watches`) opening the watch its call asks for
+(`Call.watch?`), when the connection holds no subscription and no watch under that id and fewer than
+`maxWatches` watches, either otherwise answered `refused` and changing nothing; linger's targets
+make text clean by dropping its control characters (`Target.Remote.dropControls`), check a list of
+hosts as `Target.Remote.exactHosts` does, naming the first mistake, read the remotes file as
+`Target.Remote.configOf` reads it with that check and that cleaning, and give a host the transport
+the file gives it, or ssh (`Target.Remote.transportIn`); and linger writes a host's `serve` its
+handshake, a request's line, a call's lines, an attach's, a table's and a forwarded control's lines,
+its leaving and a table's request as `Remote.handshake`, `Remote.request`, `Remote.lines`,
+`Remote.up`, `Remote.noted`, `Remote.forwarded`, `Remote.leave` and `Remote.tabling` write them in
+ExactJSON's canonical text (`ExactJSON.write`), the keys as `R.keys` writes them, and a call's
+method and params as `Remote.call` writes them. -/
 @[expose, reducible]
 def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R : RemoteClient)
     (T : Linger.Target.Targets) (S : Linger.Display.Statuses) : Prop :=
@@ -406,25 +410,50 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
     (∀ t : Linger.Target.Remote.Transport, T.argv t = t.command ++ ["linger", "serve"]) ∧
     Reached M.init M.step
       (fun s =>
-        ∀ (version : String) (v : Value) (id : Id) (params : Value) (m : Method) (c : Call)
-          (request : Api.Request) (bytes : List UInt8),
-          M.phase s = .ready version →
-            ExactJSON.RPC.request? v = some (some id, c.method, params) →
-            J.reader.fromValue? (.table #[(c.method, params)]) = .ok m →
-            m.call? = some c →
-            J.request? c = .ok (request, bytes) →
-            (c.subscribes = false →
-                ∃ ticket,
+        (∀ ids : List Id,
+            ids.Nodup → (∀ i ∈ ids, (M.watching s i).isSome) → ids.length ≤ maxWatches) ∧
+          (∀ (id : Id) (w : Watch W.D) (link : Link),
+            M.watching s id = some w →
+              w.link? = some link → link.Bounded ∧ (w.converses = some true → link.awaits = [])) ∧
+          ∀ (version : String) (v : Value) (id : Id) (params : Value) (m : Method) (c : Call)
+            (request : Api.Request) (bytes : List UInt8),
+            M.phase s = .ready version →
+              ExactJSON.RPC.request? v = some (some id, c.method, params) →
+              J.reader.fromValue? (.table #[(c.method, params)]) = .ok m →
+              m.call? = some c →
+              J.request? c = .ok (request, bytes) →
+              (c.subscribes = false →
+                  ∃ ticket,
+                    (M.step s (.received (.ok v))).2 =
+                      [.perform (.call ticket) c.method request bytes (M.client s)]) ∧
+                (c.subscribes = true →
+                  c.watches = false →
+                  M.subscription s = none →
+                  M.watching s id = none →
                   (M.step s (.received (.ok v))).2 =
-                    [.perform (.call ticket) c.method request bytes (M.client s)]) ∧
-              (c.watches = true →
-                M.subscription s ≠ some id →
-                M.watching s id = none →
-                (∀ ids : List Id,
-                  ids.Nodup → (∀ i ∈ ids, (M.watching s i).isSome) → ids.length < maxWatches) →
-                (M.step s (.received (.ok v))).2 =
-                    [.perform (.stream id) c.method request bytes (M.client s)] ∧
-                  (M.watching (M.step s (.received (.ok v))).1 id).isSome)) ∧
+                      [.perform (.stream id) c.method request bytes (M.client s)] ∧
+                    M.subscription (M.step s (.received (.ok v))).1 = some id ∧
+                    M.watching (M.step s (.received (.ok v))).1 = M.watching s) ∧
+                (c.subscribes = true →
+                  c.watches = false →
+                  (M.subscription s ≠ none ∨ (M.watching s id).isSome) →
+                  M.step s (.received (.ok v)) =
+                    (s, [.respond (ExactJSON.RPC.response id (.ok (J.result .refused {})))])) ∧
+                (c.watches = true →
+                  M.subscription s ≠ some id →
+                  M.watching s id = none →
+                  (∀ ids : List Id,
+                    ids.Nodup → (∀ i ∈ ids, (M.watching s i).isSome) → ids.length < maxWatches) →
+                  (M.step s (.received (.ok v))).2 =
+                      [.perform (.stream id) c.method request bytes (M.client s)] ∧
+                    M.watching (M.step s (.received (.ok v))).1 id = c.watch? W.start request) ∧
+                (c.watches = true →
+                  (M.subscription s = some id ∨
+                    (M.watching s id).isSome ∨
+                    ∃ ids : List Id,
+                      ids.Nodup ∧ (∀ i ∈ ids, (M.watching s i).isSome) ∧ maxWatches ≤ ids.length) →
+                  M.step s (.received (.ok v)) =
+                    (s, [.respond (ExactJSON.RPC.response id (.ok (J.result .refused {})))]))) ∧
     (∀ s, T.scrub s = Linger.Target.Remote.dropControls s) ∧
     (∀ hosts, T.checkHosts hosts = Linger.Target.Remote.exactHosts hosts) ∧
     (∀ lines, T.config lines = Linger.Target.Remote.configOf T.checkHosts T.scrub lines) ∧

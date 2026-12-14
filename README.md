@@ -202,10 +202,12 @@ last listing ended, and whenever its records differ from what the client was las
 without `idle` and `lastout`, the clock's readings, sends `sessions/changed` with that id, the
 records that differ and the names that
 went, the latest when the client reads late, never a backlog; `sessions/unsubscribe`
-(`subscription`) closes it. A result carries the answer the command would exit with, as
-`{"answer":"done","code":0}`, with what it shows: a listing's `records`, a capture's bytes in
-base64 as `data`, how a session ended as `ending`, and what the command said as `said`, its last
-32 lines, with `saidDropped` counting the rest.
+(`subscription`) closes it. A connection holds one at a time, under an id no other subscription
+holds: `sessions/subscribe` while one is open, or under the id of a watch, an attach or a table the
+connection holds, gets the answer `notDone` and changes nothing. A result carries the answer the
+command would exit with, as `{"answer":"done","code":0}`, with what it shows: a listing's `records`,
+a capture's bytes in base64 as `data`, how a session ended as `ending`, and what the command said as
+`said`, its last 32 lines, with `saidDropped` counting the rest.
 `ls --porcelain` prints exactly the records `sessions/list` sends, one canonical JSON object a line,
 each flag, such as `running`, a JSON boolean, each count, such as `pid` or `wire`, the wire
 protocol level the session's daemon speaks, a JSON integer, every other field a string, and each
@@ -235,9 +237,10 @@ changed, the latest when the client reads late, never a backlog. `session/histor
 update, in the same form, and how many it `dropped` before them, at most 1000 between two
 updates. Each update names its subscription, the id of the request that opened it, and the last,
 when the session ends, carries `closed` with the answer its ending gives; `sessions/unsubscribe`
-closes either, and a connection holds at most 16. Updates go first come, first served: one that
-comes due waits behind at most one update of each other subscription, however much their sessions
-print and however slowly the client reads.
+closes either. A connection holds at most 16 watches, attaches and tables, each under an id no other
+subscription holds: one past them, or under such an id, gets the answer `notDone` and changes
+nothing. Updates go first come, first served: one that comes due waits behind at most one update of
+each other subscription, however much their sessions print and however slowly the client reads.
 
 A client that is a terminal attaches to a session as `linger attach` does. `session/attach`
 (`name`, optional `readOnly` and `command`) attaches, writable unless `readOnly`, starting the

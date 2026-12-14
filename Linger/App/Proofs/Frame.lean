@@ -353,9 +353,11 @@ theorem performs_framed (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s
     split
     · rename_i id
       split
-      · exact
-          ⟨fun _ => .inl rfl, fun e held => by
-            rw [List.mem_singleton.mp held]; trivial⟩
+      · split
+        · exact
+            ⟨fun _ => .inl rfl, fun e held => by
+              rw [List.mem_singleton.mp held]; trivial⟩
+        · exact Framed.idle
       · rename_i other
         split
         · refine

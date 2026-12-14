@@ -2185,23 +2185,25 @@ theorem performs_handled (ctx : Option (Option Id)) (limit : Nat) (m : Method) (
     · rename_i id
       split
       · rename_i subscribe
-        exact
-          { stage := rfl, client := rfl, pending := rfl, tickets := rfl, next := rfl
-            ticket := fun _ h => by cases h
-            quiet := by simp [Quiet]
-            streams := fun _ => .inl ⟨_, _, _, _, _, List.mem_singleton_self _⟩
-            streaming := fun _ h => h
-            opens := fun id' h => by
-              simp only [Option.some.injEq] at h
-              subst h
-              exact .inr ⟨rfl, ready, call, called, by simp [subscribe]⟩
-            records :=
-              .inr ⟨rfl, rfl, .inl ⟨id, rfl, rfl, ready, call, called, by simp [subscribe]⟩⟩
-            watches := fun id h => .inl h
-            turns := Turned.subscribed s id
-            keyed := fun keyed => keyed
-            awaits := Awaits.of rfl
-            unready := fun h => (ready_unready ready h).elim }
+        split
+        · exact
+            { stage := rfl, client := rfl, pending := rfl, tickets := rfl, next := rfl
+              ticket := fun _ h => by cases h
+              quiet := by simp [Quiet]
+              streams := fun _ => .inl ⟨_, _, _, _, _, List.mem_singleton_self _⟩
+              streaming := fun _ h => h
+              opens := fun id' h => by
+                simp only [Option.some.injEq] at h
+                subst h
+                exact .inr ⟨rfl, ready, call, called, by simp [subscribe]⟩
+              records :=
+                .inr ⟨rfl, rfl, .inl ⟨id, rfl, rfl, ready, call, called, by simp [subscribe]⟩⟩
+              watches := fun id h => .inl h
+              turns := Turned.subscribed s id
+              keyed := fun keyed => keyed
+              awaits := Awaits.of rfl
+              unready := fun h => (ready_unready ready h).elim }
+        · exact Handled.idle fun h => (ready_unready ready h).elim
       · rename_i other
         split
         · rename_i room
@@ -2336,6 +2338,52 @@ theorem performs_watch (s : State) (id : Id) (limit : Nat) (method : String) (re
   rw [ite_eq_left subscribing]
   simp only [notTable, ↓reduceIte]
   rw [ite_eq_left ⟨room, unopened, by rw [unwatched]; rfl⟩]
+
+/-- **A watch's request, alone with its id, is refused, changing nothing**, when the connection
+holds `maxWatches` watches, or a subscription or a watch under the id. -/
+theorem performs_watch_refused (s : State) (id : Id) (limit : Nat) (method : String)
+    (req : Api.Request) (bytes : List UInt8) (host : Option String)
+    (subscribing : subscribes method = true) (notTable : method ≠ "sessions/subscribe")
+    (full :
+      ¬(s.watches.length < maxWatches ∧ s.subscription ≠ some id ∧ (s.watching id).isNone)) :
+    performs s (some (some id)) limit method req bytes host = (s, [], .now (.ok (.refused, {}))) := by
+  unfold performs
+  rw [ite_eq_left subscribing]
+  simp only [notTable, ↓reduceIte]
+  rw [ite_eq_right full]
+
+/-- **`sessions/subscribe`, alone with its id, opens the sessions table under the id**, when the
+connection holds no subscription and no watch under the id. -/
+theorem performs_subscribe (s : State) (id : Id) (limit : Nat) (req : Api.Request)
+    (bytes : List UInt8) (host : Option String) (unopened : s.subscription = none)
+    (unwatched : s.watching id = none) :
+    performs s (some (some id)) limit "sessions/subscribe" req bytes host =
+      ({ s with
+          open? := some id, toldRecords := none, latestRecords := none,
+          queue := s.queue.filter (· != .table) },
+        [.perform (.stream id) "sessions/subscribe" req bytes s.client], .stream) := by
+  have opens : subscribes "sessions/subscribe" = true := rfl
+  unfold performs
+  rw [ite_eq_left opens]
+  simp only [↓reduceIte]
+  rw [ite_eq_left ⟨unopened, by rw [unwatched]; rfl⟩]
+
+/-- **`sessions/subscribe`, alone with its id, is refused, changing nothing**, when the connection
+holds a subscription, or a watch under the id. -/
+theorem performs_subscribe_refused (s : State) (id : Id) (limit : Nat) (req : Api.Request)
+    (bytes : List UInt8) (host : Option String)
+    (held : s.subscription ≠ none ∨ (s.watching id).isSome) :
+    performs s (some (some id)) limit "sessions/subscribe" req bytes host =
+      (s, [], .now (.ok (.refused, {}))) := by
+  have opens : subscribes "sessions/subscribe" = true := rfl
+  unfold performs
+  rw [ite_eq_left opens]
+  simp only [↓reduceIte]
+  refine ite_eq_right fun fresh => ?_
+  rcases held with opened | watched
+  · exact opened fresh.1
+  · rw [Option.isSome_iff_ne_none] at watched
+    exact watched (Option.isNone_iff_eq_none.mp fresh.2)
 
 /-- **A call, handled.** -/
 theorem handleCall_handled (ctx : Option (Option Id)) (limit : Nat) (s : State) (m : Method) :
@@ -4470,6 +4518,30 @@ theorem line_one (s : State) (v : Value) (id : Id) (method : String) (params : V
   · exact ⟨rfl, rfl⟩
   · split <;> exact ⟨rfl, rfl⟩
 
+/-- **A ready connection's request of its own that its call answers at once, keeping the
+state**, of a call that is no handshake's: the line writes the call's answer, with its id, and
+nothing more. -/
+theorem line_now (s : State) (v : Value) (id : Id) (method : String) (params : Value) (m : Method)
+    (asked : ExactJSON.RPC.request? v = some (some id, method, params))
+    (read : Method.reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (notGreet : m.greets = false) (version : String) (ready : s.phase = .ready version)
+    (found : Api.Found) (shows : Shows)
+    (now :
+      readyCall (some (some id)) (s.nextTicket + maxAsks) s m =
+        (s, [], .now (.ok (found, shows)))) :
+    step s (.received (.ok v)) =
+      (s, [.respond (ExactJSON.RPC.response id (.ok (result found shows)))]) := by
+  have hs := single_request asked
+  have hc : Calls Method.reader (.ok v) = [m] := by
+    rw [Calls_request Method.reader asked, read]
+  show received s (.ok v) = _
+  simp only [received, hs, hc, notGreet, Bool.false_eq_true, ↓reduceIte, handleLine, handleCalls,
+    handleCall_ready notGreet ready, now, List.append_nil, List.any_cons, List.any_nil,
+    Slot.streams, Slot.waits, Bool.or_false, List.filterMap_cons, List.filterMap_nil, Slot.answer?,
+    List.nil_append]
+  rw [respondIn_request Method.reader asked, call_read Method.reader read]
+  rfl
+
 /-- A call of a command line's request is no handshake's. -/
 theorem greets_call {m : Method} {c : Call} (called : m.call? = some c) : m.greets = false := by
   cases m <;> first | rfl | simp [Method.call?] at called
@@ -4499,9 +4571,11 @@ theorem line_alone (s : State) (v : Value) (id : Id) (method : String) (params :
     · exact absurd streams notStreams
     · rw [ite_eq_left waits]
 
-/-- **A `sessions/subscribe` in a ready connection opens its subscription**, named by its id. -/
+/-- **A `sessions/subscribe` in a ready connection that holds no subscription and no watch under
+its id opens its subscription**, named by its id. -/
 theorem subscribe_opens (s : State) (id : Id) (version : String)
-    (ready : s.phase = .ready version) :
+    (ready : s.phase = .ready version) (unopened : s.subscription = none)
+    (unwatched : s.watching id = none) :
     (step s (.received (.ok (request id "sessions/subscribe" (.table #[]))))).1.subscription =
       some id := by
   have asked := request?_request id "sessions/subscribe" #[]
@@ -4514,10 +4588,11 @@ theorem subscribe_opens (s : State) (id : Id) (version : String)
   have input : (Call.subscribe {}).input = some [] := rfl
   have method : (Call.subscribe {}).method = "sessions/subscribe" := rfl
   have opens : subscribes "sessions/subscribe" = true := rfl
+  have fresh : s.subscription = none ∧ (s.watching id).isNone := ⟨unopened, by rw [unwatched]; rfl⟩
   show (step s _).1.open? = some id
   rw [(line_one s _ id _ _ _ asked read rfl version ready).1]
   simp only [readyCall, Method.call?, Call.request?, Call.requestOf, parsed, input, method, opens,
-    performs, ↓reduceIte]
+    performs, fresh, and_self, ↓reduceIte]
 
 /-- `sessions/unsubscribe`'s params read as the call. -/
 theorem read_unsubscribe (id : Id) :
@@ -4574,9 +4649,9 @@ theorem negotiated (s : State) (awaits : Awaits s) (ev : Event) :
       subst happened
       exact request_answered s v id method params asked,
     notify_open s ev, relay_streams s awaits ev, opens_subscription s ev,
-    fun id version ready happened => by
+    fun id version ready unopened unwatched happened => by
       subst happened
-      exact subscribe_opens s id version ready,
+      exact subscribe_opens s id version ready unopened unwatched,
     fun id other version ready subscribed happened => by
       subst happened
       exact unsubscribe_closes s id other version ready subscribed,
@@ -4802,10 +4877,11 @@ theorem refuses_unread (s : State) (read : Except ExactJSON.ReadError Value)
     simp only [handleLine, none, handleCalls, List.any_nil, Bool.false_eq_true, ↓reduceIte,
       List.filterMap_nil, List.nil_append]
 
-/-- A subscription's request in a ready connection performs it as the connection's client and
-writes nothing else. -/
+/-- A subscription's request in a ready connection that holds no subscription and no watch under
+its id performs it as the connection's client and writes nothing else. -/
 theorem subscribe_effects (s : State) (id : Id) (version : String)
-    (ready : s.phase = .ready version) :
+    (ready : s.phase = .ready version) (unopened : s.subscription = none)
+    (unwatched : s.watching id = none) :
     (step s (.received (.ok (request id "sessions/subscribe" (.table #[]))))).2 =
       [.perform (.stream id) "sessions/subscribe" (.list (.every true false)) [] s.client] := by
   have asked := request?_request id "sessions/subscribe" #[]
@@ -4822,10 +4898,11 @@ theorem subscribe_effects (s : State) (id : Id) (version : String)
   have hc : Calls Method.reader (.ok (request id "sessions/subscribe" (.table #[]))) =
       [.«sessions/subscribe»] := by
     rw [Calls_request Method.reader asked, read]
+  have fresh : s.subscription = none ∧ (s.watching id).isNone := ⟨unopened, by rw [unwatched]; rfl⟩
   show (received s _).2 = _
   simp only [received, hs, hc, Method.greets, Bool.false_eq_true, ↓reduceIte, handleLine,
     handleCalls, handleCall_ready (m := .«sessions/subscribe») rfl ready, List.append_nil,
     readyCall, Method.call?, Call.request?, Call.requestOf, parsed, input, method, opens, performs,
-    List.any_cons, Slot.streams, List.any_nil, Bool.or_false]
+    fresh, and_self, List.any_cons, Slot.streams, List.any_nil, Bool.or_false]
 
 end Linger.App.Serve
