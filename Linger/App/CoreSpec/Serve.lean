@@ -419,25 +419,25 @@ def Call.method : Call → String
   | .resize _ => "session/resize"
   | .wait _ => "session/wait"
 
-/-- The words of a call's command line after its command's: its options from its params and its
-target last, after `--` where the command reads one, so that a name that starts with `-` stays a
-name. `session/send` is `send NAME -`, whose standard input is `input`'s, a watch is
-`attach --read-only -- NAME` and an attach `attach -- NAME`, read-only on request, its command after
-the name, and a table an attach with no command. -/
+/-- The words of a call's command line after its command's: its options from its params, then `--`,
+which every command takes before its operands (`Commands.Line.ended`), so that a name that starts
+with `-` stays a name, then its operands. `session/send` is `send -- NAME -`, whose standard input
+is `input`'s, a watch is `attach --read-only -- NAME` and an attach `attach -- NAME`, read-only on
+request, its command after the name, and a table an attach with no command. -/
 @[expose]
 def Call.operands : Call → List String
   | .list p => ["--porcelain", "--"] ++ p.names?.getD []
-  | .subscribe _ => ["--porcelain"]
+  | .subscribe _ => ["--porcelain", "--"]
   | .screen p | .history p => ["--read-only", "--", p.name]
   | .attach p =>
     (if p.readOnly?.getD false then ["--read-only"] else []) ++ ["--", p.name] ++ p.command?.getD []
   | .table p => (if p.readOnly?.getD false then ["--read-only"] else []) ++ ["--", p.name]
-  | .start p => [p.name, p.program] ++ p.args?.getD []
-  | .resume p | .detach p | .kill p | .wait p => [p.name]
-  | .send p => [p.name, "-"]
-  | .rename p => [p.name, p.new]
+  | .start p => ["--", p.name, p.program] ++ p.args?.getD []
+  | .resume p | .detach p | .kill p | .wait p => ["--", p.name]
+  | .send p => ["--", p.name, "-"]
+  | .rename p => ["--", p.name, p.new]
   | .capture p => (if p.history?.getD false then ["--history"] else []) ++ ["--", p.name]
-  | .resize p => [p.name, toString p.cols, toString p.rows]
+  | .resize p => ["--", p.name, toString p.cols, toString p.rows]
 
 /-- **The command line a call is**: its method's command word (`methods`), then its operands. -/
 @[expose]

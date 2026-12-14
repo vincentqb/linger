@@ -3,6 +3,7 @@ module
 public import Linger.App.CoreSpec
 public import Linger.App.CoreSpec.Wrong
 import all Linger.App.CoreSpec
+import all Linger.App.CoreSpec.Commands
 import all Linger.App.CoreCode.Serve
 import all Linger.Os.CoreCode.Answer
 import all Linger.App.CoreCode.Api
@@ -13,6 +14,8 @@ import all Linger.Display.Proofs.Listing
 import all Linger.Display.Proofs.Status
 import all Linger.App.Proofs.Stream
 import all Linger.App.Proofs.Serve
+import all Linger.App.Proofs.Api
+import all Linger.App.Proofs.Commands
 import all Linger.Session.Proofs.Wire
 import all Linger.Session.CoreCode.Wire
 import all Linger.Target.CoreCode.Remote
@@ -378,11 +381,52 @@ theorem reader_wait (p : Named) :
       .ok (Method.«session/wait» p.name) := reader_object rfl
 
 attribute [local simp] Remote.named Remote.attaching List.lookup Api.parse Commands.lookup
-  Commands.table Api.parseOp Call.words Call.operands Call.input Call.method Remote.call
-  Call.request? Call.requestOf Method.call? Except.toOption Remote.asked Api.flagged
-  Linger.Target.Remote.targetArgs Linger.Target.impl Linger.Target.Remote.operand toValue_named
-  toValue_listed toValue_attaching toValue_starting toValue_sending toValue_renaming
-  toValue_capturing toValue_resizing
+  Commands.table Api.readLine Api.readOptions Api.endOptions Api.splitNames Api.ofLine Api.listView
+  Call.words Call.operands Call.input Call.method Remote.call Call.request? Call.requestOf
+  Method.call? Except.toOption Remote.asked toValue_named toValue_listed toValue_attaching
+  toValue_starting toValue_sending toValue_renaming toValue_capturing toValue_resizing
+
+/-- **The host reads linger's call of an attach as exactly the attach it performs**, read-only
+on request, with its command, and none for a read-only attach given a command. -/
+theorem Remote.attach_performed (readOnly : Bool) (t : String) (command : List String)
+    (name : String) (input : List UInt8) :
+    (Remote.call (.attach readOnly t command) name input).bind
+        (fun called =>
+          ((Method.reader.fromValue? (.table #[called])).toOption.bind Method.call?).bind
+            fun read => read.request?.toOption) =
+      Remote.asked (.attach readOnly t command) name input := by
+  cases command with
+  | nil => cases readOnly <;> simp (config := { decide := true }) [reader_attach, methods]
+  | cons word words =>
+    have bound : 0 < Commands.table.length := by simp [Commands.table]
+    have row : Commands.lookup "attach" = some Commands.table[0] :=
+      Commands.lookup_word _ (List.getElem_mem bound)
+    have attach : Commands.table[0].op = .attach := by simp [Commands.table]
+    have flags := Api.table_flags _ (List.getElem_mem bound)
+    have fits : Commands.table[0].named.Fits [name] (word :: words) := by
+      simp [Commands.table, Commands.Named.Fits]
+    cases readOnly
+    · have read :
+        Api.readLine Commands.table[0] ("--" :: name :: word :: words) =
+          some ⟨"attach", [], [name], word :: words⟩ :=
+        (Api.readLine_line (line := ⟨"attach", [], [name], word :: words⟩)
+            (by simp [Commands.table]) (by simp) flags fits (by simp)).2
+      have parsed :
+        Api.parse ("attach" :: "--" :: name :: word :: words) =
+          some (.attach false name (word :: words)) := by
+        simp only [Api.parse, row, Option.bind_some, read, attach]
+        rfl
+      simp (config := { decide := true }) [reader_attach, methods, parsed, -Api.parse]
+    · have read :
+        Api.readLine Commands.table[0] ("--read-only" :: "--" :: name :: word :: words) =
+          some ⟨"attach", ["--read-only"], [name], word :: words⟩ :=
+        (Api.readLine_line (line := ⟨"attach", ["--read-only"], [name], word :: words⟩)
+            (by simp [Commands.table]) (by simp [Commands.table]) flags fits (by simp)).2
+      have unparsed :
+        Api.parse ("attach" :: "--read-only" :: "--" :: name :: word :: words) = none := by
+        simp only [Api.parse, row, Option.bind_some, read, attach]
+        rfl
+      simp (config := { decide := true }) [reader_attach, methods, unparsed, -Api.parse]
 
 /-- **The host reads linger's call as exactly the request it performs for the session**: the
 request of the command line's call it reads. -/
@@ -399,16 +443,11 @@ theorem Remote.call_performed (request : Api.Request) (name : String) (input : L
   | rename t new => simp (config := { decide := true }) [reader_rename, methods]
   | serve => simp
   | serveTable readOnly t => simp
-  | wait ts =>
-    simp (config := { decide := true }) [reader_wait, methods]
-    by_cases dash : ['-'] <+: name.toList <;> simp [dash]
+  | wait ts => simp (config := { decide := true }) [reader_wait, methods]
   | start t program args => simp (config := { decide := true }) [reader_start, methods]
   | capture history t =>
     cases history <;> simp (config := { decide := true }) [reader_capture, methods]
-  | list view =>
-    cases view <;>
-      simp (config := { decide := true }) [reader_list, methods, Api.parseView, Api.parseLs,
-        Api.parseLs.go]
+  | list view => cases view <;> simp (config := { decide := true }) [reader_list, methods]
   | resize t cols
     rows =>
     simp (config := { decide := true }) [reader_resize, methods, Api.parseSize, Nat.toNat?_repr]
@@ -417,9 +456,7 @@ theorem Remote.call_performed (request : Api.Request) (name : String) (input : L
       simp [c, r]
   | send t input =>
     cases input <;> simp (config := { decide := true }) [reader_send, methods, Base64.decode_encode]
-  | attach readOnly t command =>
-    cases readOnly <;> cases command <;>
-      simp (config := { decide := true }) [reader_attach, methods]
+  | attach readOnly t command => exact Remote.attach_performed readOnly t command name input
 
 /-- **A host's rows are its records whose names a target takes, each named `name@host`.** -/
 theorem Remote.rows_keys (host : String) (records : List Record) :

@@ -435,10 +435,8 @@ def Remote.call (request : Api.Request) (name : String) (input : List UInt8) :
   | .start _ program args =>
     some ("session/start", Starting.json { args? := some args, name, program })
   | .resume _ => some ("session/resume", Remote.named name)
-  | .send _ (.text words) =>
-    some
-      ("session/send",
-        Sending.json { data := Base64.encode (String.intercalate " " words).toUTF8.toList, name })
+  | .send _ (.text text) =>
+    some ("session/send", Sending.json { data := Base64.encode text.toUTF8.toList, name })
   | .send _ .stdin => some ("session/send", Sending.json { data := Base64.encode input, name })
   | .detach _ => some ("session/detach", Remote.named name)
   | .kill _ => some ("session/kill", Remote.named name)

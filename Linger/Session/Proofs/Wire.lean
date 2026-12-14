@@ -669,6 +669,33 @@ theorem toUTF8_length (s : String) : s.toUTF8.toList.length = s.utf8ByteSize := 
     fun_induction ByteArray.toList.loop bs i r with simp_all <;> omega
   simpa [ByteArray.toList] using loop s.toUTF8 0 []
 
+/-- `ByteArray.toList`'s loop lists the bytes from `i` on after the ones it holds. -/
+theorem toList_loop (bs : ByteArray) (i : Nat) (r : List UInt8) :
+    ByteArray.toList.loop bs i r = r.reverse ++ bs.data.toList.drop i := by
+  fun_induction ByteArray.toList.loop bs i r with
+  | case1 i r lt
+    ih =>
+    rw [ih, List.reverse_cons, List.append_assoc, List.singleton_append]
+    congr 1
+    have lt' : i < bs.data.toList.length := by simpa using lt
+    rw [List.drop_eq_getElem_cons lt']
+    congr 1
+    show bs.data[i]! = bs.data.toList[i]
+    simp [getElem!_pos bs.data i (by simpa using lt)]
+  | case2 i r ge =>
+    have : bs.data.toList.length ≤ i := by simpa using ge
+    simp [List.drop_eq_nil_of_le this]
+
+/-- Two byte arrays that list the same bytes are one. -/
+theorem toList_inj {a b : ByteArray} (same : a.toList = b.toList) : a = b := by
+  simp only [ByteArray.toList, toList_loop, List.reverse_nil, List.nil_append,
+    List.drop_zero] at same
+  exact ByteArray.ext (Array.toList_inj.mp same)
+
+/-- Two texts whose UTF-8 bytes are the same are one. -/
+theorem text_inj {a b : String} (same : a.toUTF8.toList = b.toUTF8.toList) : a = b :=
+  String.toByteArray_inj.mp (by simpa using toList_inj same)
+
 end Linger.Session.Wire
 
 namespace Linger.Session

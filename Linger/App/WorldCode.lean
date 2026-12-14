@@ -137,21 +137,38 @@ private def render (request : Linger.App.Api.Request) : Linger.App.Api.Shown →
         IO.println text
     | _ => IO.print text
 
-/-- `--version`: print what linger is (`Commands.versionLine`), its version, which sessions also see
-as `TERM_PROGRAM_VERSION`, its build and the protocol version `serve` speaks, then the socket and
-state directories this environment resolves. -/
-private def cmdVersion : IO Answer := do
-  IO.println Linger.App.cli.versionLine
-  IO.println s!"sockets: {← Paths.socketDir}"
-  IO.println s!"state:   {← Paths.stateDir}"
-  return .done
+/-- What `--version` prints: what linger is (`Commands.versionLine`), its version, which sessions
+also see as `TERM_PROGRAM_VERSION`, its build and the protocol version `serve` speaks, then the
+socket and state directories this environment resolves. -/
+private def versionText : IO String := do
+  return s!"{Linger.App.cli.versionLine}\nsockets: {← Paths.socketDir}\nstate:   {← Paths.stateDir}"
 
-/-- Run one session command and give its answer, whose code is its exit status: the program's two
-options, `--help` and `--version`, stand alone; any other command line is a request (`Api.parse`),
+/-- What a usage error prints: why the words make no request, when the usage line of the command
+the first of them names alone does not say it (`cli.complaint`), and that line (`cli.usageLine`),
+or the command table when they name no command. -/
+private def usageText (args : List String) : Option Linger.App.Commands.Command → String
+  | some command =>
+    let why :=
+      match Linger.App.cli.complaint command.op args.tail with
+      | some why => s!"linger: {why}\n"
+      | none => ""
+    why ++ Linger.App.cli.usageLine command
+  | none => usage
+
+/-- Write `text` and a newline to the standard stream `Entry.Top.told` names. -/
+private def tellOn : Linger.App.Entry.Stream → String → IO Unit
+  | .out, text => IO.println text
+  | .err, text => IO.eprintln text
+
+/-- Run one session command and give its answer, whose code is its exit status: a command line is
+what `cli.top` says (`Entry.top`, `cli_orthogonal`), and help, the version and a usage error write
+where `Entry.Top.told` says and answer what it says: the program's two options, `--help` and
+`--version`, stand alone, on standard output; any other command line is a request (`Api.parse`),
 which `Api.perform` performs in the namespace the environment names, rendering what it says, what it
-shows and, as the answer, what it found (`Api.answer`), or a usage error, saying why when its
-command's usage line alone does not (`cli.complaint`) and quoting that line (`cli.usageLine`) when
-its first word names one, and the command table otherwise.
+shows and, as the answer, what it found (`Api.answer`), or a usage error, on standard error, saying
+why when its command's usage line alone does not (`cli.complaint`) and quoting that line
+(`cli.usageLine`) when its first word names one, and the command table otherwise. The route makes
+bare invocation help (`Entry.Route.of`).
 `serve` performs its requests through `server`, and `serve-table` speaks serve-table 1 through
 `peer`, which `main` passes, with this command line's namespace and its remote hosts, whose
 transports reach no terminal: the one `serve` may have is its client's, and `serve-table`'s its
@@ -199,13 +216,9 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
     IO.print (Linger.Session.process.takesLine (Linger.Session.process.takes bytes))
     return .done
   | args =>
-    if args.isEmpty || args == [Linger.App.Commands.helpOption] then
-      IO.println (usage ++ "\n" ++ helpFooter)
-      return .done
-    if args == [Linger.App.Commands.versionOption] then
-      return ← cmdVersion
-    match Linger.App.cli.parse args with
-    | some request =>
+    let top := Linger.App.cli.top args
+    match top, top.told with
+    | .request request, _ =>
       let env : Linger.App.Api.Env :=
         { dirs := ← Paths.dirs, client := "cli", exe := (← IO.appPath).toString, source,
           remote := some { config := remoteConfig, terminal := true },
@@ -222,14 +235,18 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
       let reply ← Linger.App.Api.perform env request
       render request reply.shown
       return Linger.App.cli.answer reply.found
-    | none =>
-      match Linger.App.cli.lookup (args.headD "") with
-      | some command =>
-        if let some why := Linger.App.cli.complaint command.op args.tail then
-          IO.eprintln s!"linger: {why}"
-        IO.eprintln (Linger.App.cli.usageLine command)
-      | none =>
-        IO.eprintln usage
+    | .help, some (stream, answer) =>
+      tellOn stream (usage ++ "\n" ++ helpFooter)
+      return answer
+    | .version, some (stream, answer) =>
+      tellOn stream (← versionText)
+      return answer
+    | .usage command, some (stream, answer) =>
+      tellOn stream (usageText args command)
+      return answer
+    | _, _ =>
+      -- one of linger's own entries, whose words no person types, malformed
+      IO.eprintln usage
       return .usage
 
 end Linger.App.Shell

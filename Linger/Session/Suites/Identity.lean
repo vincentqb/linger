@@ -30,7 +30,7 @@ private def splitEnv (e : Env) (runtime : Nat) : Array (String × Option String)
 listing in which its daemon answered (`Env.reading`), or no fields when it lists none. -/
 private def workRecord (e : Env) (extra : Array (String × Option String)) :
     IO (List (String × String)) := do
-  return (← e.reading "work" #["ls", "work", "--porcelain"] extra).record.getD []
+  return (← e.reading "work" #["ls", "--porcelain", "work"] extra).record.getD []
 
 /-- A third runtime directory with its own state directory. -/
 def isolatedEnv (e : Env) : Array (String × Option String) :=
@@ -356,7 +356,7 @@ files of names nothing names, but not one another process holds. -/
 private def lockChecks (e : Env) : IO Unit := do
   let mut left : List String := []
   for args in
-    [#["ls", "ghost", "--porcelain"], #["kill", "ghost"], #["resume", "ghost"],
+    [#["ls", "--porcelain", "ghost"], #["kill", "ghost"], #["resume", "ghost"],
       #["capture", "ghost"], #["capture", "--history", "ghost"], #["send", "ghost", "x"],
       #["detach", "ghost"], #["resize", "ghost", "80", "24"], #["wait", "ghost"],
       #["attach", "--read-only", "ghost"]] do
@@ -367,7 +367,7 @@ private def lockChecks (e : Env) : IO Unit := do
   let ck : Linger.Session.Checkpoint.Ckpt Terminal.Vt.Vt :=
     { vt := Terminal.Vt.Vt.init 20 5, cwd := e.dir, fields := [] }
   IO.FS.writeBinFile s!"{e.dir}/orphan.ckpt" (Linger.Session.Checkpoint.saveBytes ck)
-  let (_, listed, _) ← e.cli #["ls", "orphan", "--porcelain"]
+  let (_, listed, _) ← e.cli #["ls", "--porcelain", "orphan"]
   let kept := !(← locksGone e "orphan")
   let (killRc, _, _) ← e.cli #["kill", "orphan"]
   expect
@@ -474,9 +474,9 @@ private def targetChecks (e : Env) : IO Unit := do
   let _ ← e.typeIn "a_b" #["true"]
   let pid ← e.info "a_b" "pid"
   for name in ["", "   ", "a\tb", "a\u009bb", String.ofList (List.replicate 121 'a')] do
-    let (rc, _, _) ← e.cli #["ls", name, "--porcelain"]
+    let (rc, _, _) ← e.cli #["ls", "--porcelain", name]
     expect (rc == 2) s!"invalid target {repr name} is a usage error"
-  let (prefixRc, _, _) ← e.cli #["ls", "a", "--porcelain"]
+  let (prefixRc, _, _) ← e.cli #["ls", "--porcelain", "a"]
   expect (prefixRc != 0) "command lookup never selects a name by prefix"
   let (killRc, _, _) ← e.cli #["kill", "a b"]
   expect (killRc == Linger.Os.Answer.code .notFound && (← e.info "a_b" "pid") == pid && pid.isSome)
@@ -499,7 +499,7 @@ private def targetChecks (e : Env) : IO Unit := do
       ((← IO.FS.readBinFile path).toList == bytes.toList &&
         !(← System.FilePath.pathExists s!"{e.dir}/saved.sock"))
       "offline reads preserve the checkpoint and do not start a daemon"
-  let (caseLiveRc, _, _) ← e.cli #["ls", "A_B", "--porcelain"]
+  let (caseLiveRc, _, _) ← e.cli #["ls", "--porcelain", "A_B"]
   let (caseSavedRc, caseSavedOut, _) ← e.cli #["capture", "--history", "SAVED"]
   expect (caseLiveRc != 0 && caseSavedRc != 0 && caseSavedOut.isEmpty)
       "case variants never resolve to an existing live or saved session"

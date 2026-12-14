@@ -4509,7 +4509,8 @@ theorem subscribe_opens (s : State) (id : Id) (version : String)
       Method.reader.fromValue? (.table #[("sessions/subscribe", .table #[])]) =
         .ok .«sessions/subscribe» :=
     Method.reader_json .«sessions/subscribe»
-  have parsed : Api.parse (Call.subscribe {}).words = some (.list (.every true none)) := rfl
+  have parsed : Api.parse (Call.subscribe {}).words = some (.list (.every true false)) :=
+    (Api.parse_iff _ _).mpr ⟨trivial, Or.inr rfl⟩
   have input : (Call.subscribe {}).input = some [] := rfl
   have method : (Call.subscribe {}).method = "sessions/subscribe" := rfl
   have opens : subscribes "sessions/subscribe" = true := rfl
@@ -4806,13 +4807,14 @@ writes nothing else. -/
 theorem subscribe_effects (s : State) (id : Id) (version : String)
     (ready : s.phase = .ready version) :
     (step s (.received (.ok (request id "sessions/subscribe" (.table #[]))))).2 =
-      [.perform (.stream id) "sessions/subscribe" (.list (.every true none)) [] s.client] := by
+      [.perform (.stream id) "sessions/subscribe" (.list (.every true false)) [] s.client] := by
   have asked := request?_request id "sessions/subscribe" #[]
   have read :
       Method.reader.fromValue? (.table #[("sessions/subscribe", .table #[])]) =
         .ok .«sessions/subscribe» :=
     Method.reader_json .«sessions/subscribe»
-  have parsed : Api.parse (Call.subscribe {}).words = some (.list (.every true none)) := rfl
+  have parsed : Api.parse (Call.subscribe {}).words = some (.list (.every true false)) :=
+    (Api.parse_iff _ _).mpr ⟨trivial, Or.inr rfl⟩
   have input : (Call.subscribe {}).input = some [] := rfl
   have method : (Call.subscribe {}).method = "sessions/subscribe" := rfl
   have opens : subscribes "sessions/subscribe" = true := rfl

@@ -28,14 +28,14 @@ def aliased : List Command :=
         ("d", .detach), ("kill", .kill), ("k", .kill), ("info", .list), ("i", .list),
         ("capture", .capture), ("c", .capture), ("resize", .resize), ("wait", .wait), ("w", .wait),
         ("get", .list), ("g", .list), ("rename", .rename)].map
-    fun (word, op) => { word, op, args := "", summary := "" }
+    fun (word, op) => { word, op, options := [], named := .all, operands := "", summary := "" }
 
-/-- A command's row with no arguments and no summary, a part of a wrong table: its word and its
-operation alone. -/
+/-- A command's row with no options, no operands and no summary, a part of a wrong table: its word,
+its operation and how many names it reads alone. -/
 @[expose]
-def Command.wordOnly (command : Command) :
-    Command := { command with
-    args := "", summary := "" }
+def Command.wordOnly (command : Command) : Command :=
+  { command with
+    options := [], operands := "", summary := "" }
 
 end Linger.App.Commands
 
@@ -3058,7 +3058,7 @@ answers `done` whatever its session's daemon dropped, as no confirmation, as of 
 def RemoteClient.doubting (R : RemoteClient) : RemoteClient :=
   { R with
     sendUncounted := fun _ messages answer =>
-      R.sendUncounted (.send "" (.text [])) messages answer }
+      R.sendUncounted (.send "" (.text "")) messages answer }
 
 /-- A wrong remote client: one that takes a host's answers of a control's keys as the host gave
 them, of a host of any build, as linger did before it read whether a host's `serve` tells what its
@@ -4093,7 +4093,9 @@ def Cli.staleHelp (C : Cli) : Cli := { C with helpLines := C.helpLines.dropLast 
 its table gives it. -/
 @[expose]
 def Cli.argless (C : Cli) : Cli :=
-  { C with lookup := fun word => (C.lookup word).map fun command => { command with args := "" } }
+  { C with
+    lookup := fun word =>
+      (C.lookup word).map fun command => { command with options := [], operands := "" } }
 
 /-- A wrong command line: one whose help indents each command's line by two spaces, so that the line
 does not begin with the command's word. -/
@@ -4138,6 +4140,107 @@ would. -/
 @[expose]
 def Cli.refusesOneWord (C : Cli) : Cli :=
   { C with parse := fun argv => if argv.length ≤ 1 then none else C.parse argv }
+
+/-- A wrong command line: one that also reads `kill` of a name that starts with `-` with no `--`
+before it, as linger did before every command took `--`, so that `kill -x` names a session where
+it reads as an option. -/
+@[expose]
+def Cli.dashless (C : Cli) : Cli :=
+  { C with
+    parse := fun argv =>
+      (C.parse argv).orElse fun _ =>
+        match argv with
+        | ["kill", target] => some (.kill target)
+        | _ => none }
+
+/-- A wrong command line: one that also reads a size as `String.toNat?` reads it, as linger did, so
+that `resize x 080 24` and `resize x 80 24` spell one request. -/
+@[expose]
+def Cli.padded (C : Cli) : Cli :=
+  { C with
+    parse := fun argv =>
+      (C.parse argv).orElse fun _ =>
+        match argv with
+        | ["resize", target, cols, rows] =>
+          match cols.toNat?, rows.toNat? with
+          | some cols, some rows =>
+            if Terminal.Vt.clampDim cols = cols ∧ Terminal.Vt.clampDim rows = rows then
+              some (.resize target cols rows)
+            else none
+          | _, _ => none
+        | _ => none }
+
+/-- A wrong command line: one that refuses `--` before a first operand that does not start with
+`-`, as linger's `kill`, `resume` and `wait` did, so that a line ended as POSIX lets every command
+line end its options makes no request. -/
+@[expose]
+def Cli.unended (C : Cli) : Cli :=
+  { C with
+    parse := fun argv =>
+      if argv.getD 1 "" = "--" ∧ (argv.getD 2 "").startsWith "-" = false then none
+      else C.parse argv }
+
+/-- A wrong command line: one that also reads a line whose words repeat as the line with each word
+once, as linger's `ls` read an option given twice, so that `ls --porcelain --porcelain` lists as
+`ls --porcelain` does. -/
+@[expose]
+def Cli.repeats (C : Cli) : Cli :=
+  { C with parse := fun argv => (C.parse argv).orElse fun _ => C.parse argv.eraseDups }
+
+/-- A wrong command line: one on which `capture --history` takes `capture`'s transition, reading the
+screen, so that two command lines do one thing. -/
+@[expose]
+def Cli.historyIgnored (C : Cli) : Cli :=
+  { C with
+    plan := fun request =>
+      match request with
+      | .capture _ target => C.plan (.capture false target)
+      | request => C.plan request }
+
+/-- A wrong command line: one on which `serve-table` takes an attach's transition with no command,
+as linger's did, so that a pane's attach and a terminal's are one transition. -/
+@[expose]
+def Cli.tableAsAttach (C : Cli) : Cli :=
+  { C with
+    plan := fun request =>
+      match request with
+      | .serveTable readOnly target => C.plan (.attach readOnly target [])
+      | request => C.plan request }
+
+/-- A wrong command line: one whose table gives `kill` an option no line of it gives, `--force`,
+which help would show and nothing reads. -/
+@[expose]
+def Cli.deadOption (C : Cli) : Cli :=
+  { C with
+    table := C.table.map fun command =>
+      if command.op = .kill then { command with options := command.options ++ ["--force"] }
+      else command }
+
+/-- A wrong command line: one whose table leaves `--resurrect` out of `ls`'s options, which its
+lines still give, so that help does not show it. -/
+@[expose]
+def Cli.undocumented (C : Cli) : Cli :=
+  { C with
+    table := C.table.map fun command =>
+      if command.op = .list then { command with options := command.options.erase "--resurrect" }
+      else command }
+
+/-- A wrong command line: one that reads `--help` as a usage error, which writes on standard error
+and answers usage. -/
+@[expose]
+def Cli.helpAsUsage (C : Cli) : Cli :=
+  { C with top := fun args => if args = ["--help"] then .usage none else C.top args }
+
+/-- A wrong command line: one that answers a line that makes no request with help, as a command
+line that printed its help for any mistake would, so that a usage error writes on standard output
+and answers done. -/
+@[expose]
+def Cli.unparsedHelp (C : Cli) : Cli :=
+  { C with
+    top := fun args =>
+      match C.top args with
+      | .usage _ => .help
+      | top => top }
 
 /-- A wrong command line: one whose build is the one after this binary's. -/
 @[expose]

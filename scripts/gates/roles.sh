@@ -64,7 +64,8 @@ role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/Worl
 # Linger.Import.Suites.Recipes and Linger.Import.Suites.Interop exercise it in subprocesses.
 # Every route gives an answer, which `main` binds as one `Linger.Os.Answer`, so each executor
 # returns one, the selector reading a failed listing's status with the command line's reader
-# (`Linger.App.cli.ofCode`), and the process exits only with that answer's code
+# (`Linger.App.cli.ofCode`) and running the listing and the attach the command line writes
+# (`Linger.App.Commands.chooserList`, `chooserAttach`), and the process exits only with that answer's code
 # (`code_documented`), but for an answer a signal stopped, which ends the process by that signal,
 # once its executor has handed the terminal back, as a program that does not catch the signal
 # ends (`Os.Shell.raiseSignal`), and exits with the code only if the signal does not end it.
@@ -73,7 +74,7 @@ role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/Worl
 entry_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Main.lean)"
 for tie in \
   'def main [(]args : List String[)] : IO UInt32 := do let answer : Linger[.]Os[.]Answer ← try match Linger[.]App[.]cli[.]route args with' \
-  '[|] [.]selector readOnly => Linger[.]Selector[.]Shell[.]run [(]← IO[.]appPath[)][.]toString Linger[.]Session[.]Shell[.]Names[.]nameOf Linger[.]App[.]cli[.]ofCode readOnly' \
+  '[|] [.]selector readOnly => Linger[.]Selector[.]Shell[.]run [(]← IO[.]appPath[)][.]toString Linger[.]Session[.]Shell[.]Names[.]nameOf Linger[.]App[.]cli[.]ofCode Linger[.]App[.]Commands[.]chooserList Linger[.]App[.]Commands[.]chooserAttach readOnly' \
   '[|] [.]session argv => Linger[.]App[.]Shell[.]main source Linger[.]App[.]Serve[.]Shell[.]run Linger[.]App[.]Serve[.]Shell[.]table argv' \
   'catch e => IO[.]eprintln s!"linger: [{]e[}]" pure [.]notDone if let [.]stopped signal := answer then try Os[.]Shell[.]raiseSignal signal catch _ => pure [(][)] return Linger[.]App[.]cli[.]code answer'; do
   flat_has "$entry_code" "$tie" \

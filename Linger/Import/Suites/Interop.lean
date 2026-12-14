@@ -114,7 +114,7 @@ private def Fixture.own (f : Fixture) (name : String) : IO Unit :=
 (`readThrough`, `recordsLate`); `none` when the listing fails. -/
 private def Fixture.info (f : Fixture) (name field : String) : IO (Option String) := do
   let ((code, out, _), _) ←
-    readThrough [name] (f.cli #["ls", name, "--porcelain"]) (recordsLate [name] ·.2.1)
+    readThrough [name] (f.cli #["ls", "--porcelain", name]) (recordsLate [name] ·.2.1)
   return if code != 0 then none else (records out |>.find? (·.1 == field)).map (·.2)
 
 private def Fixture.pid (f : Fixture) (name : String) : IO (Option UInt32) := do
@@ -442,7 +442,7 @@ private def sourceReadOnly (f : Fixture) : IO Bool := do
   let marker := f.root / "saved-command-marker"
   IO.FS.writeFile marker "UNTOUCHED\n"
   f.seed "native.only" (f.root / "home").toString
-  let before ← f.cli #["ls", "native.only", "--porcelain"]
+  let before ← f.cli #["ls", "--porcelain", "native.only"]
   let checkpoint ← readBytes (System.FilePath.mk f.env.dir / "native.only.ckpt")
   let entries ← namesIn (System.FilePath.mk f.env.dir)
   let command := s!"printf EXECUTED > '{marker}'"
@@ -457,7 +457,7 @@ private def sourceReadOnly (f : Fixture) : IO Bool := do
   -- waited for or holding its output, has ended, and a session a listing started answered
   -- before the listing returned, so its socket is among the entries compared below
   let (humanRc, human, humanErr) ← f.cli #["ls"]
-  let after ← f.cli #["ls", "native.only", "--porcelain"]
+  let after ← f.cli #["ls", "--porcelain", "native.only"]
   return rc == 0 && err.isEmpty && f.rowsMatch text out ["Original_title"] && humanRc == 0 &&
       humanErr.isEmpty &&
       before.1 == 0 &&
@@ -486,8 +486,8 @@ private def listedUnrecorded (f : Fixture) : IO Bool := do
       paneLine "fresh" "0" "0" home ""
   f.writeSave text
   let (rc, out, err) ← f.cli #["ls", "--porcelain"]
-  let (namedRc, named, _) ← f.cli #["ls", "fresh-w0-p0", "--porcelain"]
-  let (endedRc, ended, _) ← f.cli #["ls", "ended-w0-p0", "--porcelain"]
+  let (namedRc, named, _) ← f.cli #["ls", "--porcelain", "fresh-w0-p0"]
+  let (endedRc, ended, _) ← f.cli #["ls", "--porcelain", "ended-w0-p0"]
   return killed == 0 && rc == 0 && err.isEmpty && sourceNames out == ["fresh-w0-p0"] &&
       namedRc == 0 &&
       sourceNames named == ["fresh-w0-p0"] &&

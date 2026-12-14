@@ -293,6 +293,7 @@ def probe (args : List String) : IO UInt32 := do
     | ["picker", executable] =>
       let answer ←
         Linger.Selector.Shell.run executable Linger.Session.Shell.Names.nameOf Linger.App.cli.ofCode
+            Linger.App.Commands.chooserList Linger.App.Commands.chooserAttach
       return answer.code
     | ["session-program"] =>
       sessionProgram root
@@ -836,11 +837,11 @@ private def usageChecks (e : Env) : IO Unit := do
       let (twoRc, _, _) ← f.piped #["start", "named-two", "/bin/cat"]
       let titled ←
         await "named-one's title to be first one" do
-            return has (← f.piped #["ls", "named-one", "--porcelain"]).2.1 "\"title\":\"first one\""
+            return has (← f.piped #["ls", "--porcelain", "named-one"]).2.1 "\"title\":\"first one\""
       -- each listing read from one in which the daemons it reads answered (`readThrough`)
       let both := ["named-two", "named-one"]
       let ((rc, out, err), _) ←
-        readThrough both (f.piped #["ls", "named-two", "named-one", "--porcelain"])
+        readThrough both (f.piped #["ls", "--porcelain", "named-two", "named-one"])
             (recordsLate both ·.2.1)
       let ((allRc, all, _), _) ←
         readThrough both (f.piped #["ls", "--porcelain"]) (recordsLate both ·.2.1)
@@ -861,7 +862,7 @@ private def usageChecks (e : Env) : IO Unit := do
             (fun key => field row key == field full key)
         | none => false
       let (killRc, _, _) ← f.piped #["kill", "named-one"]
-      let (endedRc, ended, _) ← f.piped #["ls", "named-one", "--porcelain"]
+      let (endedRc, ended, _) ← f.piped #["ls", "--porcelain", "named-one"]
       let (twoKilled, _, _) ← f.piped #["kill", "named-two"]
       let endedRow := records ended
       return oneRc == 0 && twoRc == 0 && titled && rc == 0 && allRc == 0 && err.isEmpty &&
@@ -894,20 +895,22 @@ private def usageChecks (e : Env) : IO Unit := do
           #["ls", "--summary", "work"], #["ls", "work", "--summary"], #["ls", "--unknown"],
           #["select"], #["status"], #["--summary"], #["watch", "work"], #["history", "work"],
           #["hi", "work"], #["run", "work", "true"], #["r", "work"], #["attach", "--unknown"],
-          #["attach", "--"], #["attach", "--read-only", "work", "/bin/sh"],
-          #["capture", "--unknown"], #["capture", "--"], #["capture", "--history"],
-          #["capture", "--history", "work", "extra"], #["capture", "work", "--history"],
-          #["ls", "--summary", "--porcelain"], #["ls", "--porcelain", "--summary"],
-          #["ls", "--summary", "-r"], #["ls", "-r", "--summary"], #["ls", "--summary", "extra"],
-          #["select", ""], #["select", "work"], #["select", "--help"], #["select", "-h"],
-          #["select", "one", "two"], #["--loop", ""], #["--loop", "one", "two"],
-          #["import-resurrect"], #["import", ""], #["import", "--unknown"], #["import", "--help"],
-          #["import", "-h"], #["import", "-save"], #["import", "one", "two"], #["import"],
-          #["export", "save"], #["tmux", "select", ""], #["tmux", "select", "-save"],
-          #["tmux", "select", "one", "two"], #["tmux", "select", "--unknown"], #["tmux"],
-          #["tmux", "ls"], #["tmux", "export", "save"], #["ls", "--resurrect", "extra"],
-          #["ls", "--resurrect", "--porcelain"], #["ls", "--porcelain", "--resurrect"],
-          #["ls", "work", "--resurrect"]] do
+          #["attach", "--read-only", "work", "/bin/sh"], #["kill", "-x"],
+          #["ls", "work", "--porcelain"], #["ls", "--porcelain", "--porcelain"],
+          #["ls", "-r", "host"], #["resize", "work", "080", "24"], #["send", "work", "a", "b"],
+          #["start", "--"], #["capture", "--unknown"], #["capture", "--"],
+          #["capture", "--history"], #["capture", "--history", "work", "extra"],
+          #["capture", "work", "--history"], #["ls", "--summary", "--porcelain"],
+          #["ls", "--porcelain", "--summary"], #["ls", "--summary", "-r"],
+          #["ls", "-r", "--summary"], #["ls", "--summary", "extra"], #["select", ""],
+          #["select", "work"], #["select", "--help"], #["select", "-h"], #["select", "one", "two"],
+          #["--loop", ""], #["--loop", "one", "two"], #["import-resurrect"], #["import", ""],
+          #["import", "--unknown"], #["import", "--help"], #["import", "-h"], #["import", "-save"],
+          #["import", "one", "two"], #["import"], #["export", "save"], #["tmux", "select", ""],
+          #["tmux", "select", "-save"], #["tmux", "select", "one", "two"],
+          #["tmux", "select", "--unknown"], #["tmux"], #["tmux", "ls"], #["tmux", "export", "save"],
+          #["ls", "--resurrect", "extra"], #["ls", "--resurrect", "--porcelain"],
+          #["ls", "--porcelain", "--resurrect"], #["ls", "work", "--resurrect"]] do
         let (rc, _, _) ← f.piped args
         appendText (f.root / "usage-results") s!"{repr args}: {rc}\n"
         ok := ok && rc == 2
@@ -994,6 +997,23 @@ private def usageChecks (e : Env) : IO Unit := do
       IO.FS.writeFile (f.root / "stderr") err
       return rc == 1 && out.isEmpty && has err "terminal input and output" && !has err "\x1b" &&
           !(← state.pathExists)
+  check e "select-ended" "linger attach -- and attach --read-only -- choose, as attach does"
+      fun f => do
+      let state := f.root / "absent"
+      let f := { f with env := f.env.push ("LINGER_DIR", some state.toString) }
+      let mut ok := true
+      for args in [#["attach", "--"], #["attach", "--read-only", "--"]] do
+        let (rc, out, err) ← f.piped args
+        appendText (f.root / "stderr") s!"{repr args}: {rc} {err}\n"
+        ok := ok && rc == 1 && out.isEmpty && has err "terminal input and output"
+      return ok && !(← state.pathExists)
+  check e "fresh-dash" "linger start -- -x refuses a new name that starts with - and starts nothing"
+      fun f => do
+      let before ← withLaunchLock (e.out #["ls", "--porcelain"])
+      let (rc, out, err) ← f.piped #["start", "--", "-x", "/bin/sh"]
+      IO.FS.writeFile (f.root / "stderr") err
+      return rc == 2 && out.isEmpty && has err "invalid session name" &&
+          (← withLaunchLock (e.out #["ls", "--porcelain"])) == before
   for mode in ["stdin-only", "stdout-only"] do
     check e s!"select-{mode}"
         s!"linger attach rejects redirection before listing or terminal entry ({mode})" fun f => do

@@ -53,7 +53,9 @@ private def statusesOf (snapshot : Linger.Selector.Picker.Snapshot) :
 
 /-- Own raw mode and at most one listing for one selection visit. Keys always
 act on the displayed snapshot, which is returned on acceptance; a completed
-replacement is applied afterward and rendered before polling again.
+replacement is applied afterward and rendered before polling again. A listing runs the words
+`list` gives, of every session as records, the remote hosts' too when it is given true: the
+command line's own (`Linger.App.Commands.chooserList`), which `main` hands it.
 A read-only visit has no creation choice. The first listing is cancellable too.
 A native visit queries remote hosts only when remote rows are due (`fetch_follows_events`): when
 it opens, and at once after the refresh key, or once the listing running then ends. Its other
@@ -71,11 +73,11 @@ the view it returns from, `left`, where they were, and the cursor on `focus`, th
 returns from or the one it was opened inside, while the listing has it (`Picker.enter`). Native listings get a cooperative stop so they can
 retire the transports' isolated groups. Once `heard` says which watched signal came, the visit
 ends on the cancellation's path, as `stopped` with that signal. -/
-def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option UInt8) := pure none)
-    (left : List String := []) (focus : Option String := none) : IO Choice := do
+def choose (executable : String) (list : Bool → Array String) (readOnly : Bool := false)
+    (heard : IO (Option UInt8) := pure none) (left : List String := [])
+    (focus : Option String := none) : IO Choice := do
   unless (← stdinIsTty) && (← (← IO.getStdout).isTty) do
     throw (IO.userError "the picker needs terminal input and output")
-  let fullArgs := #["ls", "-r", "--porcelain"]
   let pending ← IO.mkRef (none : Option Os.Shell.Command.Job)
   let withColor :=
     Linger.Os.Env.withColor (← (← IO.getStdout).isTty) (← IO.getEnv "NO_COLOR") (← IO.getEnv "TERM")
@@ -211,7 +213,7 @@ def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option 
       if (← pending.get).isNone && (remoteDue || (← monotonicMs) ≥ nextListing) then
         full := remoteDue
         remoteDue := Linger.Selector.impl.fetch remoteDue .list
-        let args := if full then fullArgs else #["ls", "--porcelain"]
+        let args := list full
         started ← monotonicMs
         sorting := sortNext
         sortNext := false
@@ -227,11 +229,6 @@ def choose (executable : String) (readOnly : Bool := false) (heard : IO (Option 
     finally
       Os.Shell.Command.stop pending 1000
 
-/-- The exact attach argv for a chosen target: its options, then `--` and the target, which the
-attach parser reads back as exactly `target`, whatever it starts with (`names_round_trip`). -/
-def attachArgs (target : String) (readOnly : Bool := false) : Array String :=
-  ("attach" :: (if readOnly then ["--read-only"] else []) ++ ["--", target]).toArray
-
 /-- The name the session with an ID shows now, if any: how the chooser reads the ID that
 `LINGER_SESSION` holds. -/
 abbrev Lookup : Type := String → IO (Option String)
@@ -240,7 +237,10 @@ abbrev Lookup : Type := String → IO (Option String)
 exit returns to a fresh listing, which shows the view the visit left, the session attached to
 selected, as the first visit selects the session whose ID `LINGER_SESSION` holds, by the name
 `nameOf` gives that ID now; cancellation ends the manager, answering `cancelled`. The
-caller supplies one frozen absolute executable for all listing and attach children. A listing
+caller supplies one frozen absolute executable for all listing and attach children, and the words
+each runs, the command line's own, which `main` hands it: `list`'s listings
+(`Linger.App.Commands.chooserList`) and `attach`'s attach of the chosen target, read-only on request
+(`Linger.App.Commands.chooserAttach`), which reads back as exactly that target. A listing
 that fails ends the manager with the answer its exit status gives, as `ofCode` reads it: the
 command line's (`Linger.App.cli.ofCode`), which `signals_standard` holds to the spec's. A signal of
 `handbackSignals` ends the manager as a cancellation does, answering `stopped` with the first that
@@ -248,6 +248,7 @@ came, even one that came while a visit handed the terminal back (`watching`): a 
 terminal back first, and an attach, which owns the terminal while it runs and hears the signals
 its terminal sends, first ends. -/
 def run (executable : String) (nameOf : Lookup) (ofCode : UInt32 → Linger.Os.Answer)
+    (list : Bool → Array String) (attach : String → Bool → Array String)
     (readOnly : Bool := false) : IO Linger.Os.Answer :=
   watching handbackSignals Linger.Os.Answer.stopped fun stops => do
     let mut left : List String := []
@@ -255,8 +256,8 @@ def run (executable : String) (nameOf : Lookup) (ofCode : UInt32 → Linger.Os.A
     while true do
       match
         ←
-          choose executable (readOnly := readOnly) (heard := stops.came) (left := left) (focus :=
-              focus) with
+          choose executable list (readOnly := readOnly) (heard := stops.came) (left := left)
+              (focus := focus) with
       | .cancel =>
         return .cancelled
       | .stopped signal =>
@@ -269,7 +270,7 @@ def run (executable : String) (nameOf : Lookup) (ofCode : UInt32 → Linger.Os.A
       | .attach target displayed =>
         left := displayed.candidates
         focus := some target
-        let child ← IO.Process.spawn { cmd := executable, args := attachArgs target readOnly }
+        let child ← IO.Process.spawn { cmd := executable, args := attach target readOnly }
         discard child.wait
         if let some signal← stops.came then
           return .stopped signal

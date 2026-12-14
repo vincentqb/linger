@@ -18,18 +18,22 @@ theorem route_bare_help : route [] = .session ["--help"] := by
 
 theorem route_selector_iff (args : List String) (readOnly : Bool) :
     route args = .selector readOnly ↔
-      args = "attach" :: (if readOnly then ["--read-only"] else []) := by
+      args = "attach" :: (if readOnly then ["--read-only"] else []) ∨
+        args = "attach" :: ((if readOnly then ["--read-only"] else []) ++ ["--"]) := by
   cases readOnly <;> unfold route <;> split <;> simp_all
 
 theorem route_session_argv (command : String) (rest : List String)
-    (hAttach : command ≠ "attach" ∨ (rest ≠ [] ∧ rest ≠ ["--read-only"])) :
+    (hAttach :
+      command ≠ "attach" ∨
+        (rest ≠ [] ∧ rest ≠ ["--"] ∧ rest ≠ ["--read-only"] ∧ rest ≠ ["--read-only", "--"])) :
     route (command :: rest) = .session (command :: rest) := by
   unfold route
   split <;> simp_all
 
-theorem route_attach_operands (rest : List String) (h : rest ≠ [])
-    (hReadOnly : rest ≠ ["--read-only"]) : route ("attach" :: rest) = .session ("attach" :: rest) :=
-  route_session_argv "attach" rest (.inr ⟨h, hReadOnly⟩)
+theorem route_attach_operands (rest : List String) (h : rest ≠ []) (hEnded : rest ≠ ["--"])
+    (hReadOnly : rest ≠ ["--read-only"]) (hBoth : rest ≠ ["--read-only", "--"]) :
+    route ("attach" :: rest) = .session ("attach" :: rest) :=
+  route_session_argv "attach" rest (.inr ⟨h, hEnded, hReadOnly, hBoth⟩)
 
 theorem route_select_argv (rest : List String) :
     route ("select" :: rest) = .session ("select" :: rest) :=

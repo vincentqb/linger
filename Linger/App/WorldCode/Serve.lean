@@ -345,7 +345,7 @@ private def sampler (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condva
       sampling := false
       wake.notifyAll
     else
-      let reply ← Api.perform env (.list (.every true none))
+      let reply ← Api.perform env (.list (.every true false))
       if let .rows _ rows := reply.shown then
         discard <| conn.atomically (stepShared wake (.sampled (Linger.App.Serve.json.records rows)))
         wake.notifyAll

@@ -344,6 +344,9 @@ theorem impl_check : impl.check = check := rfl
 /-- The program's `accept` is linger's targets' `accept`. -/
 theorem impl_accept : impl.accept = accept := rfl
 
+/-- The program's `fresh` is linger's targets' `fresh`. -/
+theorem impl_fresh : impl.fresh = fresh := rfl
+
 end Linger.Target.Name
 
 namespace Linger.Target
@@ -353,6 +356,9 @@ private theorem impl_check : impl.check = Name.exactKey := rfl
 
 /-- linger's targets accept a name as `Name.exactName` does. -/
 private theorem impl_accept : impl.accept = Name.exactName := rfl
+
+/-- linger's targets accept a new session's name as `Name.freshName` does. -/
+private theorem impl_fresh : impl.fresh = Name.freshName := rfl
 
 /-- linger's targets read a command's target as `Remote.operand` does. -/
 private theorem impl_targetArgs : impl.targetArgs = Remote.operand := rfl
@@ -371,5 +377,10 @@ private theorem impl_targetValid : impl.targetValid = Remote.isTarget := rfl
 
 /-- linger's targets give a host the transport `Remote.transportIn` gives it. -/
 private theorem impl_transportFor : impl.transportFor = Remote.transportIn := rfl
+
+/-- **linger's targets give a new session a name exactly as it is, when it is clean text**
+(`Name.Usable`), so that no new name starts with `-`. -/
+theorem impl_fresh_iff (s name : String) : impl.fresh s = some name ↔ name = s ∧ Name.Usable s :=
+  Name.freshName_eq_some_iff s name
 
 end Linger.Target

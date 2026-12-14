@@ -154,6 +154,16 @@ theorem accept_eq_some_iff (s result : String) :
     have ok : (usable result || (check result).isSome) = true := by simpa using h
     simp only [ok, ↓reduceIte]
 
+/-- **A new session takes a name exactly as it is, when it is clean text** (`Usable`), so that no
+new name starts with `-`. -/
+theorem freshName_eq_some_iff (s result : String) :
+    freshName s = some result ↔ result = s ∧ Usable s := by
+  unfold freshName
+  rw [← usable_iff]
+  by_cases clean : usable s = true
+  · simp [clean, eq_comm]
+  · simp [clean]
+
 /-- **A command takes a name as the spec says** (`accepting`): itself when a command takes it, and
 none otherwise. -/
 theorem accept_eq_accepting : accept = accepting := by

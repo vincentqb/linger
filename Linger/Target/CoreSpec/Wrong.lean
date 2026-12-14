@@ -57,6 +57,12 @@ that a name with a space or a letter beyond ASCII is refused: `names_one_to_one`
 @[expose]
 def keysOnly (T : Targets) : Targets := { T with accept := Name.keyed }
 
+/-- Targets that give a new session any name a command takes (`accept`), as linger's `start` did,
+so that a key an older linger could keep, `-x`, which starts with `-`, names a new session:
+`cli_orthogonal` rejects them. -/
+@[expose]
+def freshAccepts (T : Targets) : Targets := { T with fresh := T.accept }
+
 /-- Targets whose reader of a command's words takes no `--`, so that it refuses a name that follows
 one, as a key an older linger kept that starts with `-` must: `names_one_to_one` rejects them. -/
 @[expose]

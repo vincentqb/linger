@@ -291,7 +291,7 @@ def admissionPressure (e : Env) : IO Unit := do
     owned.set #[control]
     let recovered ←
       await "a new connection to list the pressure session" do
-          let reply ← pressure.cliTimeout #["ls", "pressure", "--porcelain"]
+          let reply ← pressure.cliTimeout #["ls", "--porcelain", "pressure"]
           return reply.any fun (rc, text, _) => rc == 0 && (records text).contains ("pid", pidText)
     expect recovered "new connections recover after descriptor pressure clears"
   finally

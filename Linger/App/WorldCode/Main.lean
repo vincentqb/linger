@@ -35,7 +35,8 @@ def main (args : List String) : IO UInt32 := do
       match Linger.App.cli.route args with
       | .selector readOnly =>
         Linger.Selector.Shell.run (← IO.appPath).toString Linger.Session.Shell.Names.nameOf
-            Linger.App.cli.ofCode readOnly
+            Linger.App.cli.ofCode Linger.App.Commands.chooserList Linger.App.Commands.chooserAttach
+            readOnly
       | .session argv =>
         Linger.App.Shell.main source Linger.App.Serve.Shell.run Linger.App.Serve.Shell.table argv
     catch e =>

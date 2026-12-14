@@ -1231,7 +1231,7 @@ def stubbornKillRun (e : Env) : IO StubbornKill := do
   let start ← Os.Shell.monotonicMs
   let (killRc, _, _) ← e.cli #["kill", name]
   let ms := (← Os.Shell.monotonicMs) - start
-  let (_, record, _) ← e.cli #["ls", name, "--porcelain"]
+  let (_, record, _) ← e.cli #["ls", "--porcelain", name]
   return { killed := trapped && killRc == 0 && has record "\"signal\":9", ms }
 
 /-- A kill returns once its session has ended, however the program treats SIGHUP: one that ignores
@@ -1241,7 +1241,7 @@ private def stubbornKillChecks (e : Env) : IO Unit := do
   let _ ← e.typeIn "w7" #[s!"exec sh -c \"trap '' HUP; : > {trapFile}; while :; do sleep 1; done\""]
   let trapped ← awaitPath trapFile
   let (stubbornRc, _, _) ← e.cli #["kill", "w7"]
-  let (_, stubbornInfo, _) ← e.cli #["ls", "w7", "--porcelain"]
+  let (_, stubbornInfo, _) ← e.cli #["ls", "--porcelain", "w7"]
   expect (trapped && stubbornRc == 0 && has stubbornInfo "\"signal\":9")
       "kill ends a program that ignores SIGHUP"
 
@@ -1287,7 +1287,7 @@ private def waitChecks (e : Env) : IO Unit := do
     await "w5 to be listed as ended with status 37" do
         return (← e.state "w5") == .exitedBad && (← e.field "w5" "exit") == some "37"
   let (lateRc, _, _) ← e.cli #["wait", "w5"]
-  let (infoRc, lateInfo, _) ← e.cli #["ls", "w5", "--porcelain"]
+  let (infoRc, lateInfo, _) ← e.cli #["ls", "--porcelain", "w5"]
   expect (ended && lateRc == 37 && infoRc == 0 && has lateInfo "\"exit\":37")
       s!"an ended session's record answers wait and info (rc={lateRc})"
   let (neverRc, _, neverErr) ← e.cli #["wait", "w-never"]
@@ -1321,7 +1321,7 @@ private def waitChecks (e : Env) : IO Unit := do
       s!"timeout's SIGTERM stops a wait at once and leaves the session running (rc={limitRc})"
   -- kill returns once the session has ended, and the record says how: by its hangup.
   let (killRc, _, _) ← e.cli #["kill", "w6"]
-  let (_, killedInfo, _) ← e.cli #["ls", "w6", "--porcelain"]
+  let (_, killedInfo, _) ← e.cli #["ls", "--porcelain", "w6"]
   expect (killRc == 0 && has killedInfo "\"signal\":1")
       s!"kill returns once the session has ended (rc={killRc})"
   -- Nothing of the session's terminal session outlives it: not a background job of a shell

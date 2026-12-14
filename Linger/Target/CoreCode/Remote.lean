@@ -55,8 +55,8 @@ The bundle the headlines state, and each of its fields under the name the progra
 
 namespace Linger.Target
 
-/-- linger's targets: how it checks a key (`Name.exactKey`) and accepts a name
-(`Name.exactName`), reads a command's target (`Remote.operand`), runs a host's `serve`
+/-- linger's targets: how it checks a key (`Name.exactKey`), accepts a name (`Name.exactName`)
+and a new session's (`Name.freshName`), reads a command's target (`Remote.operand`), runs a host's `serve`
 (`Remote.serveArgv`), makes untrusted text clean (`Remote.dropControls`), checks a list of hosts
 (`Remote.exactHosts`), tells a target (`Remote.isTarget`), reads the remotes file with that check
 and that cleaning (`Remote.configOf`), gives a host the transport the file gives it
@@ -64,6 +64,7 @@ and that cleaning (`Remote.configOf`), gives a host the transport the file gives
 def impl : Targets where
   check := Name.exactKey
   accept := Name.exactName
+  fresh := Name.freshName
   targetArgs := Remote.operand
   argv := Remote.serveArgv
   scrub := Remote.dropControls
@@ -86,6 +87,11 @@ def check : String → Option String := impl.check
 linger kept (`Accepted`). Validation must never select a different name. -/
 @[expose]
 def accept : String → Option String := impl.accept
+
+/-- Accept a new session's name (`impl`'s `fresh`): clean text (`Usable`), so that no new name
+starts with `-`. Validation must never select a different name. -/
+@[expose]
+def fresh : String → Option String := impl.fresh
 
 end Linger.Target.Name
 

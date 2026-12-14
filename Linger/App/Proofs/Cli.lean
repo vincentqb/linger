@@ -8,19 +8,25 @@ import Linger.App.CoreCode.Entry
 import Linger.Os.CoreCode.Answer
 import Linger.Session.CoreCode.Build
 import Linger.Target.CoreCode.Remote
+import Linger.Target.Proofs.Remote
 import Terminal.CoreCode.Mediation
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Commands
 import all Linger.App.Proofs.Entry
 
-/-! # The command line's one meaning
+/-! # The command line's one meaning, minimal and orthogonal
 
 `cli_one_meaning` states where a command line goes, what its request means and does, what a
 command answers and says, the command table and its help, the version line, the request the
 command line help spells makes, and the usage error of words that make none and why, once, as
 `Linger.App.CliOneMeaning`. The headlines it took the place of are derived here of any command
 line that meets it, and it is proved of linger's own, `Linger.App.cli`, whose fields simp reads as
-the functions of their names, with linger's targets (`Linger.Target.impl`). -/
+the functions of their names, with linger's targets (`Linger.Target.impl`). `cli_orthogonal`,
+`Linger.App.CliOrthogonal`, is proved of them too: a command line makes a request exactly when it
+is that request's line, as written or with `--` (`Api.parse_iff`), no two requests take one
+transition of the same sessions (`Api.act_inj`), the table holds no option nothing reads and each
+request's line is its row's (`Api.options_read`, `Api.line_fits`), a session command line is what
+`Entry.top` says, and a new session's name is clean text. -/
 
 public section
 
@@ -158,6 +164,11 @@ theorem cli_worse : cli.worse = Api.Found.worse := rfl
 @[simp]
 theorem cli_ofCode : cli.ofCode = Linger.Os.Answer.ofCode := rfl
 
+/-- linger's command line reads what a session command line is as `Entry.top` reads it, of its
+parse and lookup. -/
+@[simp]
+theorem cli_top : cli.top = Entry.top Api.parse Commands.lookup := rfl
+
 /-- linger's command line means one thing, of linger's targets. -/
 theorem cli_one_meaning_holds :
     CliOneMeaning cli Linger.Target.impl Terminal.Mediation.versionNumber :=
@@ -166,5 +177,11 @@ theorem cli_one_meaning_holds :
     Commands.helpLines_eq, fun command member =>
     ⟨Commands.lookup_word command member, Commands.helpLine_word command⟩, Commands.versionLine_eq,
     Api.parse_argv, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- linger's command line is minimal and orthogonal, of linger's targets. -/
+theorem cli_orthogonal_holds : CliOrthogonal cli Linger.Target.impl :=
+  ⟨Api.parse_iff, fun _ _ spelled spelled' same targets =>
+    Api.act_inj spelled spelled' same targets, Api.options_read, Api.line_fits, rfl,
+    Linger.Target.impl_fresh_iff⟩
 
 end Linger.App

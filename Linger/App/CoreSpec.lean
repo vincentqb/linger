@@ -49,7 +49,7 @@ listing's as records (`--porcelain`), and `send`'s input as the bytes it deliver
 `session/send` carries; none for a request no method performs on one session, `ls` of every
 session, its counts or a save, `serve`, and `serve-table`, whose table reaches a host's session
 through the host's `session/table`, and for one no command line is: a read-only attach with
-a command, a size `resize` does not take and a `wait` of a name that starts with `-`. -/
+a command and a size `resize` does not take. -/
 @[expose]
 def Remote.asked (request : Api.Request) (name : String) (input : List UInt8) :
     Option (Api.Request × List UInt8) :=
@@ -60,7 +60,7 @@ def Remote.asked (request : Api.Request) (name : String) (input : List UInt8) :
   | .list _ => none
   | .start _ program args => some (.start name program args, [])
   | .resume _ => some (.resume name, [])
-  | .send _ (.text words) => some (.send name .stdin, (String.intercalate " " words).toUTF8.toList)
+  | .send _ (.text text) => some (.send name .stdin, text.toUTF8.toList)
   | .send _ .stdin => some (.send name .stdin, input)
   | .detach _ => some (.detach name, [])
   | .kill _ => some (.kill name, [])
@@ -70,7 +70,7 @@ def Remote.asked (request : Api.Request) (name : String) (input : List UInt8) :
     if Terminal.Vt.clampDim cols = cols ∧ Terminal.Vt.clampDim rows = rows then
       some (.resize name cols rows, [])
     else none
-  | .wait _ => if name.startsWith "-" = true then none else some (.wait [name], [])
+  | .wait _ => some (.wait [name], [])
   | .serve | .serveTable .. => none
 
 /-- The member `key` of the first message among `messages` whose `id` is the integer `n`, and that
@@ -1316,6 +1316,44 @@ def CliOneMeaning (C : Cli) (T : Target.Targets) (versionNumber : String) : Prop
     C.helpLine = Commands.helpLine ∧
     C.usageLine = Commands.usageLine ∧
     C.complaint = Api.complaint T.targetArgs ∧ C.worse = Api.Found.worse
+
+/-- **The command line is minimal and orthogonal**, of the command line `C` and linger's targets
+`T`, in POSIX's utility syntax (XBD 12.2, `Commands.Line`): a session command line makes a request
+exactly when it is that request's line as it is written (`Api.Request.argv`), or that line with
+`--` before its operands, which every command takes (guideline 10), so that each request has one
+spelling up to that `--`: its options in its row's order, each once, before its operands, a name
+that starts with `-` after `--`, a size in plain decimal, and no line making a request another line
+makes; no two requests take one transition of the same sessions, so that no two command lines do
+one thing; each option a row lists is in some request's line, so that the table holds no option
+nothing reads, and each request's line is its row's word, options its row lists, in its row's
+order, which help shows (`Commands.Command.args`), and as many names as its row says; a session
+command line is help, the version, a request, a usage error or one of linger's own entries as
+`Entry.top` says, which `Entry.Top.told` says where it writes and what it answers: help and the
+version on standard output, answering done, and a usage error on standard error, answering usage;
+and a new session's name is clean text (`Target.Name.Usable`), so that no new name starts with
+`-`. -/
+@[expose, reducible]
+def CliOrthogonal (C : Cli) (T : Target.Targets) : Prop :=
+  (∀ argv request,
+      C.parse argv = some request ↔
+        Api.Request.Spelled request ∧ (argv = request.argv ∨ argv = request.line.ended)) ∧
+    (∀ request other,
+      Api.Request.Spelled request →
+        Api.Request.Spelled other →
+        C.plan request = C.plan other → request.targets = other.targets → request = other) ∧
+    (∀ command ∈ C.table,
+      ∀ option ∈ command.options,
+        ∃ request,
+          Api.Request.Spelled request ∧ request.op = command.op ∧ option ∈ request.line.options) ∧
+    (∀ request,
+      Api.Request.Spelled request →
+        ∃ command ∈ C.table,
+          command.op = request.op ∧
+            command.word = request.line.word ∧
+            request.line.options.Sublist command.options ∧
+            command.named.Fits request.line.names request.line.words) ∧
+    C.top = Entry.top C.parse C.lookup ∧
+    ∀ s name, T.fresh s = some name ↔ name = s ∧ Target.Name.Usable s
 
 end Linger.App
 

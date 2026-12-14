@@ -9,7 +9,6 @@ public import Linger.Session.WorldCode.Client
 import Linger.Session.WorldCode.Inventory
 import Linger.Session.WorldCode.Takeover
 import Linger.Target.CoreCode.Remote
-import Linger.Target.CoreCode.Name
 import Terminal.CoreCode.Render
 import Linger.Display.CoreCode.Alert
 import Linger.Display.CoreCode.Listing
@@ -694,29 +693,18 @@ abbrev remoteQueryLimit : Nat := 4
 /-- All remote overview commands share this polling window. -/
 abbrev remoteQueryTimeoutMs : Nat := 3000
 
-/-- Remote hosts for `-r`, each with its transport: the explicit flag list, each host with the
-transport the remotes file gives it or else ssh, or, for `-r` with no list, the file's hosts
-(`Remote.config`). Duplicates are a hard error (`Remote.checkHosts`). `none` means no `-r` (local
-only); `some []` means `-r` with no arg (read the file). With no `Env.remote`, `-r` is refused. -/
-private def resolveRemotes (env : Env) (flag : Option (List String)) :
+/-- Remote hosts for `-r`, each with its transport: the remotes file's hosts (`Remote.config`), or
+none without `-r`, local only. With no `Env.remote`, `-r` is refused. -/
+private def resolveRemotes (env : Env) (remote : Bool) :
     IO (Option (List (String × Linger.Target.Remote.Transport))) := do
-  match flag, env.remote with
-  | none, _ =>
+  if !remote then
     return some []
-  | some _, none =>
+  match env.remote with
+  | none =>
     say env "no transport reaches a remote host: this caller runs none"
     return none
-  | some given, some remote =>
-    let config ← remote.config
-    if given.isEmpty then
-      return some config
-    let hosts :=
-      (given.map (·.trimAscii.toString)).filter (fun h => !h.isEmpty && !h.startsWith "#")
-    match Linger.Target.Remote.checkHosts hosts with
-    | .ok l =>
-      return some (l.map fun host => (host, Linger.Target.Remote.transportFor config host))
-    | .error e =>
-      throw (IO.userError e)
+  | some remote =>
+    return some (← remote.config)
 
 /-- What a host answered `ls -r`: the records its `serve` listed (`Serve.Remote.heard`), or that it
 refused `serve`, as a linger without it does. -/
@@ -1784,12 +1772,41 @@ private def withSession (env : Env) (request : Request) (target : String)
     | none =>
       return { found := ← noSession env name }
 
+/-- Whether the session `s` is there: its daemon answers, or it left a checkpoint, an end record
+or a final screen, or the latest tmux-resurrect save has a pane of its name that no record names
+(`Source.row`). -/
+private def present (env : Env) (s : Names.Ref) : IO Bool := do
+  if let some fd← Client.connect s.id then
+    close fd
+    return true
+  for path in [← Paths.ckptPath s.id, ← Paths.recordPath s.id, ← Paths.finalPath s.id] do
+    if ← System.FilePath.pathExists path then
+      return true
+  return (← env.source.row s.name).isSome
+
 /-- `withTarget` for a command that may create a session, its local action given the ID the name
-leads to, or a fresh one with an entry for the name when it leads nowhere (`Names.claim`). -/
+leads to, or, when it leads nowhere, a fresh one with an entry for the name (`Names.claim`). A new
+session's name is clean text (`Linger.Target.Name.fresh`, `cli_orthogonal`): any other name, as a
+key an older linger kept that starts with `-`, leads only to a session that is there (`present`),
+and to no new one, which is `invalid`. -/
 private def withNew (env : Env) (request : Request) (target : String)
     (localAction : Names.Ref → IO Reply) : IO Reply :=
   withTarget env request target fun name => do
-    localAction (← Names.claim name)
+    if (Linger.Target.Name.fresh name).isNone then
+      match ← Names.find name with
+      | some s =>
+        if ← present env s then
+          localAction s
+        else
+          return { found := ← invalidTarget env }
+      | none =>
+        return { found := ← invalidTarget env }
+    else
+      match ← Names.find name with
+      | some s =>
+        localAction s
+      | none =>
+        localAction (← Names.claim name)
 
 /-- A reply that shows nothing, once `action` has found what it found. -/
 private def reply (action : IO Found) : IO Reply := do
@@ -2524,8 +2541,9 @@ while it reads being tried again for up to `Wait.heldNameMs`; a start that place
 and the rename then refuses. A rename that takes a name an ended session had removes the final
 screen its program left, as a start that takes the name does. -/
 private def cmdRename (env : Env) (new old : String) : IO Found := do
-  -- a new name is clean text; an older key that starts with `-` stays reachable, but is no new name
-  let valid := Linger.Target.Name.usable new
+  -- a new name is clean text (`cli_orthogonal`); an older key that starts with `-` stays
+  -- reachable, but is no new name
+  let valid := (Linger.Target.Name.fresh new).isSome
   -- what the rename says when it refuses the session's daemon for its wire level
   let refusal ← IO.mkRef (none : Option String)
   let outcome ←
@@ -2666,8 +2684,8 @@ private def cmdView (env : Env) : View → IO Reply
     return { found := .done, shown := .text (← summaryText) }
   | .resurrect => do
     return { found := .done, shown := .text (← env.source.save) }
-  | .every porcelain hosts => do
-    match ← resolveRemotes env hosts with
+  | .every porcelain remote => do
+    match ← resolveRemotes env remote with
     | some remotes =>
       cmdList env porcelain remotes
     | none =>
@@ -2723,7 +2741,7 @@ def perform (env : Env) (request : Request) (deadline : Option Nat := none) : IO
         | none =>
           say env "serve needs its caller's server, which the command line passes"
           return { found := .refused }
-      | .serveTable _ target, .attach mode _ =>
+      | .serveTable _ target, .table mode =>
         match env.table with
         | some peer =>
           reply (peer target (mode == .readOnly))

@@ -11,7 +11,8 @@ files are keyed by its ID, never by its name. A key, a name that can be its sess
 every name an older linger kept was, is nonempty, at most `maxLen` characters, made only of
 `okChar`s, and does not begin with a dot (`Valid`), so it cannot name a path outside the socket
 directory; a command takes either (`Accepted`), so every name an older linger kept stays reachable,
-and a new name is clean text.
+and a new name, which `start`, an attach that creates a session and `rename` give, is clean text, so
+no new name starts with `-`.
 
 A remote command runs through a transport, a command that runs linger elsewhere: ssh, or a
 command such as `docker exec`. Every remote command runs `linger serve` there, through the host's
@@ -217,6 +218,8 @@ structure Targets where
   check : String → Option String
   /-- A name as a command takes it, exactly when it takes it. -/
   accept : String → Option String
+  /-- A name as a new session takes it, exactly when a session can have it. -/
+  fresh : String → Option String
   /-- A command's target, read from its words after its options, and the words after it. -/
   targetArgs : List String → Option (String × List String)
   /-- The words that run a host's `serve` through its transport. -/

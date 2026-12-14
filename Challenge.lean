@@ -958,6 +958,52 @@ theorem cli_one_meaning_rejects_last_found :
         Terminal.Mediation.versionNumber := by
   sorry
 
+theorem cli_orthogonal : App.CliOrthogonal App.cli Target.impl := by sorry
+
+@[kills cli_orthogonal]
+theorem cli_orthogonal_rejects_dashless :
+    ¬App.CliOrthogonal (App.Cli.dashless App.cli) Target.impl := by sorry
+
+@[kills cli_orthogonal]
+theorem cli_orthogonal_rejects_padded :
+    ¬App.CliOrthogonal (App.Cli.padded App.cli) Target.impl := by sorry
+
+@[kills cli_orthogonal]
+theorem cli_orthogonal_rejects_unended :
+    ¬App.CliOrthogonal (App.Cli.unended App.cli) Target.impl := by sorry
+
+@[kills cli_orthogonal]
+theorem cli_orthogonal_rejects_repeats :
+    ¬App.CliOrthogonal (App.Cli.repeats App.cli) Target.impl := by sorry
+
+@[kills cli_orthogonal]
+theorem cli_orthogonal_rejects_history_ignored :
+    ¬App.CliOrthogonal (App.Cli.historyIgnored App.cli) Target.impl := by sorry
+
+@[kills cli_orthogonal]
+theorem cli_orthogonal_rejects_table_as_attach :
+    ¬App.CliOrthogonal (App.Cli.tableAsAttach App.cli) Target.impl := by sorry
+
+@[kills cli_orthogonal]
+theorem cli_orthogonal_rejects_dead_option :
+    ¬App.CliOrthogonal (App.Cli.deadOption App.cli) Target.impl := by sorry
+
+@[kills cli_orthogonal]
+theorem cli_orthogonal_rejects_undocumented :
+    ¬App.CliOrthogonal (App.Cli.undocumented App.cli) Target.impl := by sorry
+
+@[kills cli_orthogonal]
+theorem cli_orthogonal_rejects_help_as_usage :
+    ¬App.CliOrthogonal (App.Cli.helpAsUsage App.cli) Target.impl := by sorry
+
+@[kills cli_orthogonal]
+theorem cli_orthogonal_rejects_unparsed_help :
+    ¬App.CliOrthogonal (App.Cli.unparsedHelp App.cli) Target.impl := by sorry
+
+@[kills cli_orthogonal]
+theorem cli_orthogonal_rejects_fresh_accepts :
+    ¬App.CliOrthogonal App.cli (Target.freshAccepts Target.impl) := by sorry
+
 theorem one_request :
     App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl
       Display.status := by

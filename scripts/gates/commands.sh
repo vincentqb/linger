@@ -14,8 +14,15 @@ code_grep '^[[:space:]]+Linger[.]Target[.]Remote[.]targetValid target = true ∧
   || fail "selector creation and command arguments no longer share the target grammar"
 # `withSession` and `withNew` are `withTarget`, their local action given the session the name
 # leads to (`Names.find`, `Names.claim`), and every verb on a target goes through one of them, its
-# request with it, which a remote target's host performs (`remoteRequest`).
+# request with it, which a remote target's host performs (`remoteRequest`). A new session's name is
+# clean text (`Linger.Target.Name.fresh`, cli_orthogonal): `withNew` claims an ID, its one
+# `Names.claim`, for no other name, and leads one only to a session that is there (`present`), and
+# a rename takes no other name as its new one.
+[ "$(code_count 'Names[.]claim' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
+  || fail "a session is given an ID outside withNew, which gives one only to a fresh name"
 for tie in \
+  'withTarget env request target fun name => do if [(]Linger[.]Target[.]Name[.]fresh name[)][.]isNone then match ← Names[.]find name with [|] some s => if ← present env s then localAction s else return [{] found := ← invalidTarget env [}] [|] none => return [{] found := ← invalidTarget env [}] else match ← Names[.]find name with [|] some s => localAction s [|] none => localAction [(]← Names[.]claim name[)]' \
+  'let valid := [(]Linger[.]Target[.]Name[.]fresh new[)][.]isSome' \
   '[|] [.]attach _ target _, [.]attach mode command => if mode == [.]readOnly then withSession env request target fun s => reply [(]cmdAttach env s mode command[)] else withNew env request target fun s => reply [(]cmdAttach env s mode command[)]' \
   '[|] [.]start target _ _, [.]start program args => withNew env request target fun s => reply [(]cmdStart env s [(]program :: args[)][)]' \
   '[|] [.]resume target, [.]resume => withSession env request target fun s => reply [(]cmdResume env s[)]' \
@@ -91,14 +98,17 @@ done
   && [ "$(code_count 'Client[.]writeWithin' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
   || fail "a send writes on a connection whose daemon's level it did not ask first (reachOn)"
 # A command line reaches its operation only through its request (`cli_one_meaning`): the session CLI
-# parses it with `Api.parse`, which looks up its first word in the command table and reads the rest
-# as that row's `Op`'s request, `Api.perform` takes the transition `Api.plan` gives the request, and
+# reads it as `cli.top` says (`Entry.top`, cli_orthogonal), the request `Api.parse` makes of it or
+# help, the version or a usage error; `Api.parse` looks up its first word in the command table and
+# reads the rest as that row's command line, its options in the row's order and each at most once,
+# then its operands, after `--` or not (`Api.readLine`), and that line as its `Op`'s request
+# (`Api.ofLine`), `Api.perform` takes the transition `Api.plan` gives the request, and
 # the exit status is `Api.answer`'s, each through the command line's bundle, `Linger.App.cli`; no
 # pattern of its own names a command word, which would be a second spelling no headline sees.
 for tie in \
-  'match Linger[.]App[.]cli[.]parse args with [|] some request =>' \
+  'let top := Linger[.]App[.]cli[.]top args match top, top[.]told with [|] [.]request request, _ =>' \
   'let reply ← Linger[.]App[.]Api[.]perform env request render request reply[.]shown return Linger[.]App[.]cli[.]answer reply[.]found' \
-  'def parse : List String → Option Request [|] word :: args => [(]Commands[.]lookup word[)][.]bind fun command => parseOp command[.]op args [|] [[][]] => none' \
+  'def parse : List String → Option Request [|] word :: args => [(]Commands[.]lookup word[)][.]bind fun command => [(]readLine command args[)][.]bind fun line => ofLine command[.]op line [|] [[][]] => none' \
   'Paths[.]withDirs env[.]dirs do try match request, Linger[.]App[.]cli[.]plan request with'; do
   flat_has "$cli_code" "$tie" \
     || fail "the session CLI no longer reaches its operation through Linger.App.cli's parse and plan and Api.perform: $tie"
@@ -125,7 +135,7 @@ for tie in \
     || fail "a command's findings or a status read back bypass Linger.App.cli's worse and ofCode, which cli_one_meaning and signals_standard state: $tie"
 done
 for tie in \
-  'def run [(]executable : String[)] [(]nameOf : Lookup[)] [(]ofCode : UInt32 → Linger[.]Os[.]Answer[)] [(]readOnly : Bool := false[)] : IO Linger[.]Os[.]Answer :=' \
+  'def run [(]executable : String[)] [(]nameOf : Lookup[)] [(]ofCode : UInt32 → Linger[.]Os[.]Answer[)] [(]list : Bool → Array String[)] [(]attach : String → Bool → Array String[)] [(]readOnly : Bool := false[)] : IO Linger[.]Os[.]Answer :=' \
   'if !stderr[.]isEmpty then IO[.]eprint stderr return ofCode status'; do
   flat_has "$picker_code" "$tie" \
     || fail "the selector reads a failed listing's status other than with the reader main hands it, Linger.App.cli.ofCode: $tie"
@@ -153,11 +163,7 @@ for tie in \
   'match env[.]tty with [|] some tty => tty[.]attach target bridge[.]fd mode none [|] none => Client[.]attach target bridge[.]fd [(]attentionSample target[)] readOnly catch err => discard bridge[.]join throw err let asked ← bridge[.]join' \
   'remote := some [{] config := remoteConfig, terminal := true [}],' \
   'let served := [{] env with remote := some [{] config := remoteConfig [}], argv := none [}] let env := [{] env with serve := some [(]server served[)], table := some [(]peer served[)] [}]' \
-  'if args[.]head[?] = some flag then [(]true, Linger[.]Target[.]Remote[.]targetArgs args[.]tail[)] else [(]false, Linger[.]Target[.]Remote[.]targetArgs args[)]' \
-  'match flagged "--read-only" args with [|] [(]true, some [(]target, [[][]][)][)] => some [(][.]attach true target [[][]][)] [|] [(]false, some [(]target, command[)][)] => some [(][.]attach false target command[)]' \
-  'match flagged "--history" args with [|] [(]history, some [(]target, [[][]][)][)] => some [(][.]capture history target[)]' \
-  'match flagged "--read-only" args with [|] [(]readOnly, some [(]target, [[][]][)][)] => some [(][.]serveTable readOnly target[)]' \
-  '[|] [.]serveTable _ target, [.]attach mode _ => match env[.]table with [|] some peer => reply [(]peer target [(]mode == [.]readOnly[)][)]'; do
+  '[|] [.]serveTable _ target, [.]table mode => match env[.]table with [|] some peer => reply [(]peer target [(]mode == [.]readOnly[)][)]'; do
   flat_has "$cli_code" "$tie" \
     || fail "command transport lost exact targets, its call, stdin or terminal ownership: $tie"
 done

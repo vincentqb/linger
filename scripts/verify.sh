@@ -297,7 +297,7 @@ cleanup_sentinel() {
 }
 trap cleanup_sentinel EXIT HUP TERM
 LINGER_DIR="$sentinel_dir" ./.lake/build/bin/linger start "$sentinel_name" sleep 600
-LINGER_DIR="$sentinel_dir" ./.lake/build/bin/linger ls "$sentinel_name" --porcelain \
+LINGER_DIR="$sentinel_dir" ./.lake/build/bin/linger ls --porcelain "$sentinel_name" \
   | grep -q '"state":"live"' || fail "sentinel session did not start"
 # A suite changes only the directories it creates, never one a plain `linger` here uses, which
 # holds the user's own sessions, whose lock files only their holder removes. linger names those
@@ -356,7 +356,7 @@ else
 fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
-  manager:162 delivery:51 attach:112 agent:75:$agent_skips \
+  manager:164 delivery:51 attach:112 agent:75:$agent_skips \
   resume:46:$resume_skips watch:52 title:18:$title_skips graphics:9 robust:47:$robust_skips \
   interop:75:$interop_skips recipes:35 status:51 terminal:38 overview:32:$overview_skips \
   remote:82 shells:3 identity:41 \
@@ -371,7 +371,7 @@ if [ "$defaults_after" != "$defaults_before" ]; then
   fail "the live suites changed a directory a plain linger uses (diff above); a suite may change only what it creates"
 fi
 
-LINGER_DIR="$sentinel_dir" ./.lake/build/bin/linger ls "$sentinel_name" --porcelain \
+LINGER_DIR="$sentinel_dir" ./.lake/build/bin/linger ls --porcelain "$sentinel_name" \
   | grep -q '"state":"live"' || fail "a suite terminated the unrelated sentinel session"
 cleanup_sentinel
 trap - EXIT HUP TERM

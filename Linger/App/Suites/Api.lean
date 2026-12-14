@@ -71,7 +71,7 @@ def probe (args : List String) : IO UInt32 := do
         (((rows.find? (·.lookup "name" == some "api")).bind (·.lookup "started_by")).getD "none")
   | _ =>
     tell report "starter" "no rows"
-  tell report "send" (reprStr (← Linger.App.Api.send env "api" (.text ["hello\r"])))
+  tell report "send" (reprStr (← Linger.App.Api.send env "api" (.text "hello\r")))
   let captured ← IO.mkRef ""
   let got ←
     waitFor hangMs do
@@ -132,7 +132,7 @@ private def apiChecks (e : Env) : IO Unit := do
   expect (rc == 0 && out.isEmpty && err.isEmpty)
       s!"the API writes nothing to standard output or standard error (rc={rc}, {out.length} and \
         {err.length} bytes)"
-  let (lsRc, ls, _) ← e.cli #["ls", "api", "--porcelain"]
+  let (lsRc, ls, _) ← e.cli #["ls", "--porcelain", "api"]
   expect
       (said "start" == some "Linger.App.Api.Found.done" && said "ready" == some "true" &&
         lsRc == 0 &&

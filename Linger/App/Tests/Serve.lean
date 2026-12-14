@@ -193,7 +193,7 @@ def called (method : String) (params : String) : Option String :=
   | .error _ => none
 
 -- a method's params read as its codec reads them: its members, in any order, each of its type
-#guard called "session/kill" "{\"name\":\"x\"}" == some "kill x"
+#guard called "session/kill" "{\"name\":\"x\"}" == some "kill -- x"
 
 #guard
   called "session/attach" "{\"command\":[\"vi\"],\"name\":\"x\",\"readOnly\":true}" ==
@@ -205,7 +205,7 @@ def called (method : String) (params : String) : Option String :=
 
 #guard called "sessions/list" "{}" == some "ls --porcelain --"
 
-#guard called "session/kill" "{\"force\":true,\"name\":\"x\"}" == some "kill x"
+#guard called "session/kill" "{\"force\":true,\"name\":\"x\"}" == some "kill -- x"
 
 -- `null` for a member left out and a member of another type are no params of the method; a
 -- detach by subscription is no command line's

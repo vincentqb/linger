@@ -1357,10 +1357,11 @@ def Env.crashDaemon (e : Env) (name : String) : IO Bool := do
     -- `alive` lie the way it would for one of our own unreaped children
     await s!"the daemon of '{name}', killed, to be gone" (return !(← alive dpid))
 
-/-- Kill every session named here, ignoring "no such session". -/
+/-- Kill every session named here, ignoring "no such session": each after `--`, which ends the
+options, so that a name that starts with `-` is a name. -/
 def Env.killAll (e : Env) (names : Array String) : IO Unit := do
   for n in names do
-    let _ ← e.cli #["kill", n]
+    let _ ← e.cli #["kill", "--", n]
     pure ()
 
 /-- Every entry below `dir`, at any depth, each with its type, never through a symbolic link: a

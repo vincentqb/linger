@@ -41,4 +41,9 @@ def usable (s : String) : Bool :=
 def exactName (s : String) : Option String :=
   if usable s || (exactKey s).isSome then some s else none
 
+/-- A name exactly as it is when a new session can have it, clean text (`usable`), and none for
+any other word, a key an older linger kept that starts with `-` included: the `fresh` of linger's
+targets (`Linger.Target.impl`). -/
+def freshName (s : String) : Option String := if usable s then some s else none
+
 end Linger.Target.Name

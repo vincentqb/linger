@@ -29,15 +29,18 @@ inductive Route where
   | session (args : List String)
   deriving BEq, Repr
 
-/-- Where a command line goes: bare invocation explains the CLI, as `--help` does, `attach` alone
-opens the selector, read-only on request, and every other command line reaches the session CLI
-with its exact words. -/
+/-- Where a command line goes: bare invocation explains the CLI, as `--help` does, `attach` with no
+operand, after `--` or not, opens the selector, read-only on request, and every other command line
+reaches the session CLI with its exact words. -/
 @[expose]
 def Route.of (args : List String) : Route :=
   if args = [] then .session ["--help"]
   else
-    if args = ["attach"] then .selector false
-    else if args = ["attach", "--read-only"] then .selector true else .session args
+    if args = ["attach"] ∨ args = ["attach", "--"] then .selector false
+    else
+      if args = ["attach", "--read-only"] ∨ args = ["attach", "--read-only", "--"] then
+        .selector true
+      else .session args
 
 end Linger.App.Entry
 
@@ -98,53 +101,84 @@ def Op.writes : Op → List String
   | .rename => ["name"]
   | _ => []
 
+/-- How many of a command's operands, from the first, it reads as session names: so many, or all
+of them. The operands after its names it reads as they are. -/
+inductive Named where
+  /-- The first `count` operands. -/
+  | first (count : Nat)
+  /-- Every operand. -/
+  | all
+  deriving Repr, DecidableEq
+
+/-- Whether a command line's names and the operands after them are as many as `Named` says: `count`
+names, or every operand a name and none after them. -/
+@[expose]
+def Named.Fits : Named → List String → List String → Prop
+  | .first count, names, _ => names.length = count
+  | .all, _, words => words = []
+
 /-- One row of the command table: the one command of an operation. -/
 structure Command where
   /-- The word that names the command, its only spelling. -/
   word : String
   /-- The operation it performs. -/
   op : Op
-  /-- The arguments it takes, as help and its usage error show them. -/
-  args : String
+  /-- The options it takes, each a flag that takes no argument, in the order a command line gives
+  them. -/
+  options : List String
+  /-- How many of its operands are session names. -/
+  named : Named
+  /-- Its operands, as help and its usage error show them. -/
+  operands : String
   /-- What it does, in a few words. -/
   summary : String
   deriving Repr, DecidableEq
 
+/-- **A command's arguments, as help and its usage error show them**: each option it takes, in its
+row's order, in brackets, since a command line may leave each out, then its operands. -/
+@[expose]
+def Command.args (command : Command) : String :=
+  String.intercalate " "
+    (command.options.map (fun option => "[" ++ option ++ "]") ++
+      if command.operands = "" then [] else [command.operands])
+
 /-- The command table, in the order `linger --help` lists it: one row for each `Op`. -/
 @[expose]
 def table : List Command :=
-  [{ word := "attach", op := .attach, args := "[--read-only] [name] [command...]",
-     summary := "Choose, create or attach to a session" },
-    { word := "ls", op := .list, args := "[-r [hosts] | name...] [--porcelain]",
-      summary := "List sessions and tmux panes; or --summary, --resurrect" },
-    { word := "start", op := .start, args := "<name> <program> [args...]",
+  [{ word := "attach", op := .attach, options := ["--read-only"], named := .first 1,
+     operands := "[name] [command...]", summary := "Choose, create or attach to a session" },
+    { word := "ls", op := .list, options := ["-r", "--porcelain", "--summary", "--resurrect"],
+      named := .all, operands := "[name...]", summary := "List sessions and tmux panes" },
+    { word := "start", op := .start, options := [], named := .first 1,
+      operands := "<name> <program> [args...]",
       summary := "Start a program, exactly, in a new session" },
-    { word := "resume", op := .resume, args := "<name>",
+    { word := "resume", op := .resume, options := [], named := .first 1, operands := "<name>",
       summary := "Run a saved or ended session's program again" },
-    { word := "send", op := .send, args := "<name> <text...|->",
+    { word := "send", op := .send, options := [], named := .first 1, operands := "<name> <text|->",
       summary := "Send raw input; - reads stdin" },
-    { word := "detach", op := .detach, args := "<name>",
+    { word := "detach", op := .detach, options := [], named := .first 1, operands := "<name>",
       summary := "Detach all clients from a session" },
-    { word := "kill", op := .kill, args := "<name>",
+    { word := "kill", op := .kill, options := [], named := .first 1, operands := "<name>",
       summary := "End a session, or discard a saved one or tmux pane" },
-    { word := "rename", op := .rename, args := "<name> <new-name>",
-      summary := "Give a session a new name" },
-    { word := "capture", op := .capture, args := "[--history] <name>",
-      summary := "Print the live or saved screen" },
-    { word := "resize", op := .resize, args := "<name> <cols> <rows>",
-      summary := "Resize a detached session" },
-    { word := "wait", op := .wait, args := "<name>...", summary := "Wait for programs to end" },
-    { word := "serve", op := .serve, args := "",
+    { word := "rename", op := .rename, options := [], named := .first 2,
+      operands := "<name> <new-name>", summary := "Give a session a new name" },
+    { word := "capture", op := .capture, options := ["--history"], named := .first 1,
+      operands := "<name>", summary := "Print the live or saved screen" },
+    { word := "resize", op := .resize, options := [], named := .first 1,
+      operands := "<name> <cols> <rows>", summary := "Resize a detached session" },
+    { word := "wait", op := .wait, options := [], named := .all, operands := "<name>...",
+      summary := "Wait for programs to end" },
+    { word := "serve", op := .serve, options := [], named := .first 0, operands := "",
       summary := "Answer JSON-RPC 2.0 on stdin and stdout, a message a line" },
-    { word := "serve-table", op := .serveTable, args := "[--read-only] <name>",
-      summary := "Serve a session's screen to a pane as serve-table 1" }]
+    { word := "serve-table", op := .serveTable, options := ["--read-only"], named := .first 1,
+      operands := "<name>", summary := "Serve a session's screen to a pane as serve-table 1" }]
 
 /-- The column help starts each summary at. -/
 @[expose]
 def summaryColumn : Nat := 42
 
-/-- A command's line in `linger --help`: its word and arguments, then its summary from
-`summaryColumn` on, at least two spaces after them. -/
+/-- A command's line in `linger --help`: its word and arguments (`Command.args`), then its summary
+from `summaryColumn` on, at least two spaces after them. -/
 @[expose]
 def helpLine (command : Command) : String :=
   command.word ++ " " ++
@@ -157,6 +191,45 @@ def helpLine (command : Command) : String :=
 def usageLine (command : Command) : String :=
   if command.args.isEmpty then s!"usage: linger {command.word}"
   else s!"usage: linger {command.word} {command.args}"
+
+/-! ## A command line
+
+linger's command lines are POSIX utility syntax (XBD 12.2): after its command's word, a line gives
+the options it takes, each a flag of its row's that takes no argument (guideline 7), so that no
+option-argument is optional, each at most once and in its row's order, then its operands
+(guideline 9). Its operands are the session names its command reads, as many as its row's `named`
+says, then the words it reads as they are. A command takes `--` before its operands (guideline 10)
+and writes it exactly when one of its names starts with `-`, so that the name reads as a name and
+not as an option; no word after the first operand reads as an option, so the words after the names
+need none. A command line has one spelling and the `--` the standard lets it give
+(`CliOrthogonal`). -/
+
+/-- **A command line**, after `linger`: its command's word, the options it gives, the session names
+it gives, and the words after them. -/
+structure Line where
+  /-- Its command's word. -/
+  word : String
+  /-- The options it gives, in its row's order. -/
+  options : List String
+  /-- The session names it gives. -/
+  names : List String
+  /-- The operands after its names, as they are. -/
+  words : List String
+  deriving Repr, DecidableEq
+
+/-- **How a command line is written**: its word, its options, then `--` exactly when one of its
+names starts with `-`, then its names and the words after them. -/
+@[expose]
+def Line.render (line : Line) : List String :=
+  line.word ::
+    (line.options ++
+      ((if line.names.any (·.startsWith "-") then ["--"] else []) ++ (line.names ++ line.words)))
+
+/-- **A command line that ends its options with `--`**, which every command takes, whatever its
+operands begin with (guideline 10). -/
+@[expose]
+def Line.ended (line : Line) : List String :=
+  line.word :: (line.options ++ ("--" :: (line.names ++ line.words)))
 
 end Linger.App.Commands
 
@@ -344,17 +417,16 @@ inductive View where
   /-- The local sessions' names and directories as a tmux-resurrect save, `--resurrect`. -/
   | resurrect
   /-- Every local session, with the panes of the latest tmux-resurrect save no record names, and
-  with `-r` the remote hosts' too: those named, `some []` for the remotes file's, `none` for
-  none; as records with `--porcelain`. -/
-  | every (porcelain : Bool) (hosts : Option (List String))
+  with `-r` the remotes file's hosts' too; as records with `--porcelain`. -/
+  | every (porcelain remote : Bool)
   /-- The named sessions, in the order named; as records with `--porcelain`. -/
   | named (porcelain : Bool) (names : List String)
   deriving Repr, DecidableEq
 
 /-- What `send` delivers to a session's program. -/
 inductive Input where
-  /-- These words, joined by spaces, as one input. -/
-  | text (words : List String)
+  /-- This text, one operand, as one input. -/
+  | text (text : String)
   /-- Standard input's bytes, exactly, as they arrive, until it ends: `-`. -/
   | stdin
   deriving Repr, DecidableEq
@@ -410,73 +482,64 @@ def Request.op : Request → Commands.Op
   | .serve => .serve
   | .serveTable .. => .serveTable
 
-/-- **A target as a command reads it after its options** (`Target.Remote.targetArgs`): as it is,
-or after `--` when it starts with `-`, so that it stays a name. -/
+/-- **The command line of a request**, after `linger`, as help spells its command
+(`Commands.Command.args`): its command's word, each option the request takes, in its row's order,
+the session names it gives, and then its other operands: `ls`'s `-r`, then `--porcelain`, with the
+names it lists; `send`'s text, or `-` for standard input; and a size in decimal. -/
 @[expose]
-def targetWords (target : String) : List String :=
-  if target.startsWith "-" then ["--", target] else [target]
-
-/-- **The command line that makes a request**, after `linger`, as help spells its command
-(`Commands.Command.args`): its word, then each option the request takes, then its operands, a
-target that the command reads after its options as `targetWords` writes it; `ls` with `-r` and its
-hosts joined by commas, or with the names, then `--porcelain`, in help's order, or, when a name
-starts with `-`, with `--porcelain` and the names after `--`; `send`'s standard input as `-`; and a
-size in decimal. -/
-@[expose]
-def Request.argv : Request → List String
+def Request.line : Request → Commands.Line
   | .attach readOnly target command =>
-    "attach" :: ((if readOnly then ["--read-only"] else []) ++ targetWords target ++ command)
-  | .list .summary => ["ls", "--summary"]
-  | .list .resurrect => ["ls", "--resurrect"]
-  | .list (.every porcelain hosts) =>
-    "ls" ::
-      ((match hosts with
-        | none => []
-        | some [] => ["-r"]
-        | some hosts => ["-r", String.intercalate "," hosts]) ++
-        (if porcelain then ["--porcelain"] else []))
-  | .list (.named porcelain names) =>
-    "ls" ::
-      if names.any (·.startsWith "-") then
-        (if porcelain then ["--porcelain"] else []) ++ "--" :: names
-      else names ++ (if porcelain then ["--porcelain"] else [])
-  | .start target program args => "start" :: target :: program :: args
-  | .resume target => ["resume", target]
-  | .send target .stdin => ["send", target, "-"]
-  | .send target (.text words) => "send" :: target :: words
-  | .detach target => ["detach", target]
-  | .kill target => ["kill", target]
-  | .rename target new => ["rename", target, new]
-  | .capture history target =>
-    "capture" :: ((if history then ["--history"] else []) ++ targetWords target)
-  | .resize target cols rows => ["resize", target, toString cols, toString rows]
-  | .wait targets => "wait" :: targets
-  | .serve => ["serve"]
+    ⟨"attach", if readOnly then ["--read-only"] else [], [target], command⟩
+  | .list .summary => ⟨"ls", ["--summary"], [], []⟩
+  | .list .resurrect => ⟨"ls", ["--resurrect"], [], []⟩
+  | .list (.every porcelain remote) =>
+    ⟨"ls", (if remote then ["-r"] else []) ++ if porcelain then ["--porcelain"] else [], [], []⟩
+  | .list (.named porcelain names) => ⟨"ls", if porcelain then ["--porcelain"] else [], names, []⟩
+  | .start target program args => ⟨"start", [], [target], program :: args⟩
+  | .resume target => ⟨"resume", [], [target], []⟩
+  | .send target .stdin => ⟨"send", [], [target], ["-"]⟩
+  | .send target (.text text) => ⟨"send", [], [target], [text]⟩
+  | .detach target => ⟨"detach", [], [target], []⟩
+  | .kill target => ⟨"kill", [], [target], []⟩
+  | .rename target new => ⟨"rename", [], [target, new], []⟩
+  | .capture history target => ⟨"capture", if history then ["--history"] else [], [target], []⟩
+  | .resize target cols rows => ⟨"resize", [], [target], [toString cols, toString rows]⟩
+  | .wait targets => ⟨"wait", [], targets, []⟩
+  | .serve => ⟨"serve", [], [], []⟩
   | .serveTable readOnly target =>
-    "serve-table" :: ((if readOnly then ["--read-only"] else []) ++ targetWords target)
+    ⟨"serve-table", if readOnly then ["--read-only"] else [], [target], []⟩
 
-/-- **The requests `Request.argv` writes as they are**: every request but a read-only attach given
-a command, which `attach --read-only` does not take; a listing of remote hosts whose names, joined
-by commas, do not split back into them, as a name with a comma does not, or start with `-`, as an
-option does; a listing of named sessions that names none, which `ls --` reads as every session's;
-text of no words, or of the one word `-`, which `send` reads as standard input; a size the
-emulator would clamp (`Terminal.Vt.clampDim`); and a wait for no session, or for a name that
-starts with `-`. -/
+/-- **The command line that makes a request**, as it is written (`Commands.Line.render`): `--`
+before its names exactly when one of them starts with `-`. -/
+@[expose]
+def Request.argv (request : Request) : List String := request.line.render
+
+/-- **The requests a command line makes**: every request but a read-only attach given a command,
+which `attach --read-only` does not take; a listing of named sessions that names none, which `ls`
+reads as every session's; the text `-`, which `send` reads as standard input; a size the emulator
+would clamp (`Terminal.Vt.clampDim`); and a wait for no session. -/
 @[expose]
 def Request.Spelled : Request → Prop
   | .attach readOnly _ command => readOnly = true → command = []
-  | .list (.every _ (some hosts)) =>
-    hosts = [] ∨
-      (String.intercalate "," hosts).splitOn "," = hosts ∧
-        (String.intercalate "," hosts).startsWith "-" = false
   | .list (.named _ names) => names ≠ []
-  | .send _ (.text words) => words ≠ [] ∧ words ≠ ["-"]
+  | .send _ (.text text) => text ≠ "-"
   | .resize _ cols rows => Terminal.Vt.clampDim cols = cols ∧ Terminal.Vt.clampDim rows = rows
-  | .wait targets => targets ≠ [] ∧ ∀ target ∈ targets, target.startsWith "-" = false
+  | .wait targets => targets ≠ []
   | _ => True
 
+/-- **The sessions a request names**: its target, a wait's targets, and none for a listing, whose
+view says what it lists, and for `serve`. -/
+@[expose]
+def Request.targets : Request → List String
+  | .attach _ target _ | .start target .. | .resume target | .send target _ | .detach target |
+    .kill target | .rename target _ | .capture _ target | .resize target .. |
+    .serveTable _ target => [target]
+  | .wait targets => targets
+  | .list _ | .serve => []
+
 /-- Why the words after an operation's command name no request, when its usage line alone does
-not say it: a read-only attach given a command, or a size the emulator would clamp. -/
+not say it: a read-only attach given a command, or a size that is a number but one the emulator
+would clamp or one not written in plain decimal, as `080` and `1_000` are not. -/
 @[expose]
 def complaint (targetArgs : List String → Option (String × List String)) :
     Commands.Op → List String → Option String
@@ -484,10 +547,14 @@ def complaint (targetArgs : List String → Option (String × List String)) :
     match targetArgs args with
     | some (_, _ :: _) => some "read-only attach does not accept a command"
     | _ => none
-  | .resize, [_, cols, rows] =>
-    match cols.toNat?, rows.toNat? with
-    | some _, some _ => some "size must be 1..1000 (the emulator clamps at 1000)"
-    | _, _ => none
+  | .resize, args =>
+    match targetArgs args with
+    | some (_, [cols, rows]) =>
+      match cols.toNat?, rows.toNat? with
+      | some _, some _ =>
+        some "size must be 1..1000, in plain decimal (the emulator clamps at 1000)"
+      | _, _ => none
+    | _ => none
   | _, _ => none
 
 /-- What a request does to the sessions it names, as the session model reads it: the message it
@@ -518,17 +585,21 @@ inductive Act where
   /-- Read JSON-RPC requests from standard input until it ends, and take each one's transition as
   its method's command line would (`Serve.words`), answering on standard output. -/
   | serve
+  /-- Connect as a client in this mode, as an attach with no command does, `Wire.Msg.attach`, whose
+  terminal is a pane on standard input and output that speaks serve-table 1 (`Serve.Table.Peer`):
+  its frames show the session's screen, and its controls carry the pane's keys and its size. -/
+  | table (mode : Session.Mode)
   deriving Repr, DecidableEq
 
-/-- **What each request means**: the transition its operation takes; `serve-table`'s is that of an
-attach with no command, whose terminal is the pane. -/
+/-- **What each request means**: the transition its operation takes, each operation's its own;
+`serve-table`'s is a pane's attach, `Act.table`. -/
 @[expose]
 def Request.act : Request → Act
   | .attach readOnly _ command => .attach (if readOnly then .readOnly else .writable) command
   | .list view => .list view
   | .start _ program args => .start program args
   | .resume _ => .resume
-  | .send _ (.text words) => .deliver (String.intercalate " " words).toUTF8.toList
+  | .send _ (.text text) => .deliver text.toUTF8.toList
   | .send _ .stdin => .pipe
   | .detach _ => .ask .detachAll
   | .kill _ => .ask .kill
@@ -537,17 +608,17 @@ def Request.act : Request → Act
   | .resize _ cols rows => .ask (.resize cols.toUInt32 rows.toUInt32)
   | .wait _ => .ask .wait
   | .serve => .serve
-  | .serveTable readOnly _ => .attach (if readOnly then .readOnly else .writable) []
+  | .serveTable readOnly _ => .table (if readOnly then .readOnly else .writable)
 
 /-- **Whether a transition must speak this linger's wire to the session's daemon**, beyond the
-`info` and `kill` frames every level reads alike: an attach, in either mode, a delivery, a pipe and
-a rename, which hand a daemon of an older build over to this binary first, when it can hand its
-session over (`Handover.plan`), and go on only with a daemon that speaks this linger's wire level
-(`Handover.Reach`); a listing, a request a daemon answers as it is (`ask`), a start, a resume and
-`serve`, whose methods take their own requests' transitions, do not. -/
+`info` and `kill` frames every level reads alike: an attach, in either mode, a pane's, a delivery, a
+pipe and a rename, which hand a daemon of an older build over to this binary first, when it can
+hand its session over (`Handover.plan`), and go on only with a daemon that speaks this linger's
+wire level (`Handover.Reach`); a listing, a request a daemon answers as it is (`ask`), a start, a
+resume and `serve`, whose methods take their own requests' transitions, do not. -/
 @[expose]
 def Act.needsWire : Act → Bool
-  | .attach .. | .deliver _ | .pipe | .rename _ => true
+  | .attach .. | .table _ | .deliver _ | .pipe | .rename _ => true
   | .list _ | .start .. | .resume | .ask _ | .serve => false
 
 /-- What a command found, each the condition of the answer it gives (`Found.answer`). -/
@@ -634,14 +705,77 @@ def Op.finds : Op → Api.Found → Bool
 
 end Linger.App.Commands
 
+namespace Linger.App.Entry
+
+/-! ## What a session command line is -/
+
+/-- The first words of linger's own entries, a daemon and the steps of its start, resume, upgrade
+and handover, which linger writes for itself and no person types. -/
+@[expose]
+def internal : List String :=
+  ["__handed", "__dirs", "__daemon", "__start", "__resume", "__upgraded", "__handoff-formats",
+    "__handoff-takes"]
+
+/-- What a session command line is (`top`). -/
+inductive Top where
+  /-- `--help`: what the command line is. -/
+  | help
+  /-- `--version`: what linger is. -/
+  | version
+  /-- A request, which its command performs. -/
+  | request (request : Api.Request)
+  /-- Words that make no request, of the command the first of them names, if any. -/
+  | usage (command : Option Commands.Command)
+  /-- One of linger's own entries (`internal`). -/
+  | internal
+  deriving Repr, DecidableEq
+
+/-- **What a session command line is**: `--help` alone is help and `--version` alone the version,
+as GNU's coding standards spell them; a line whose first word is one of linger's own entries'
+(`internal`) is that entry; and any other line is the request it makes (`parse`), or a usage error
+of the command its first word names (`lookup`), if it names one. -/
+@[expose]
+def top (parse : List String → Option Api.Request) (lookup : String → Option Commands.Command)
+    (args : List String) : Top :=
+  if args = ["--help"] then .help
+  else
+    if args = ["--version"] then .version
+    else
+      if internal.contains (args.headD "") then .internal
+      else
+        match parse args with
+        | some request => .request request
+        | none => .usage (lookup (args.headD ""))
+
+/-- A standard stream linger writes. -/
+inductive Stream where
+  /-- Standard output. -/
+  | out
+  /-- Standard error. -/
+  | err
+  deriving Repr, DecidableEq
+
+/-- **Where a command line that makes no request writes, and what it answers**: help and the
+version on standard output, answering done, as GNU's coding standards say; a usage error on
+standard error, answering usage, exit status 2; none for a request, whose command writes what it
+shows on standard output and what it says on standard error and answers what it found, and none for
+one of linger's own entries. -/
+@[expose]
+def Top.told : Top → Option (Stream × Os.Answer)
+  | .help | .version => some (.out, .done)
+  | .usage _ => some (.err, .usage)
+  | .request _ | .internal => none
+
+end Linger.App.Entry
+
 namespace Linger.App
 
 /-- **linger's command line**: where a command line goes, the command table, the command a word
 names, a command's line in help, help's lines, the version line, the request a session command
 line makes, the transition a request takes, the answer to what a command found, what the command
 line writes for what a command says, the fields a session's record holds, each answer's exit
-status, this binary's build, the worse of two findings of a command's requests and the answer an
-exit status read back gives. -/
+status, this binary's build, the worse of two findings of a command's requests, the answer an
+exit status read back gives, and what a session command line is. -/
 structure Cli where
   /-- Where a command line goes: interactive selection or the session CLI. -/
   route : List String → Entry.Route
@@ -677,6 +811,9 @@ structure Cli where
   worse : Api.Found → Api.Found → Api.Found
   /-- The answer an exit status gives when that status is all a command has. -/
   ofCode : UInt32 → Os.Answer
+  /-- What a session command line is: help, the version, a request, a usage error or one of
+  linger's own entries. -/
+  top : List String → Entry.Top
 
 end Linger.App
 
@@ -1092,14 +1229,15 @@ def oldName (name : String) : Bool :=
 
 /-- **Whether every older linger reads the words `argv` as this one does, of the session with ID
 `id`**: as a writable attach of it, with any command, an attach that makes a session only when
-none holds the name in every linger; or as a send of words to it, other than `-` alone, which an
+none holds the name in every linger; or as a send of one text to it, other than `-`, which an
 older linger sent as it is; its ID a name an older linger reads as one (`oldName`). A read-only
 attach, which an older linger read as a session named `--read-only`, a target after `--`, a send
-of standard input and a rename, which no older linger had, are read otherwise. -/
+of standard input, a send of more than one word, which an older linger joined and this one refuses
+(`Input.text`), and a rename, which no older linger had, are read otherwise. -/
 @[expose]
 def sameAct (id : String) : List String → Bool
   | "attach" :: target :: _ => target == id && oldName id
-  | "send" :: target :: words => target == id && oldName id && !words.isEmpty && words != ["-"]
+  | ["send", target, text] => target == id && oldName id && text != "-"
   | _ => false
 
 /-- **Whether a command runs the image of a session's daemon in its own place**, the words it was

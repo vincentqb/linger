@@ -15,6 +15,10 @@ linger attach work
 
 Press **Ctrl-\\** to detach; run the same command to reattach.
 `linger --help` lists commands, the statuses a session shows and the exit codes.
+A command takes its options before its operands, each at most once and none with an argument, and
+`--` ends them, so a session name that starts with `-` follows it, as `linger kill -- -x`; a new
+session's name never starts with `-`, and a size is written in plain decimal. Help and the version
+go to standard output and exit 0, and a usage error goes to standard error and exits 2.
 `linger --version` prints, on its first line, what linger is, as `linger 0.1.0 build N serve 1`:
 its version, its build, the step of linger's history it was built at, and the protocol version
 its `serve` speaks; then the socket and state directories it uses. linger keeps them its user's
@@ -26,7 +30,7 @@ umask, and a session's daemon listens on two Unix sockets in the socket director
 
 A shell that marks its prompts and commands with OSC 133 reports each command's ending: until
 you look, `linger ls` shows the command and its status, as `make test: exit 2`, and
-`linger ls NAME --porcelain` reports them as `lastcmd` and `lastexit`. fish marks them by itself;
+`linger ls --porcelain NAME` reports them as `lastcmd` and `lastexit`. fish marks them by itself;
 for zsh, add to `~/.zshrc`:
 
 ```zsh
@@ -92,7 +96,7 @@ as live with its status `?`.
 
 ## Sending
 
-`linger send NAME TEXT...` types its words, joined by spaces, into a session, and
+`linger send NAME TEXT` types its text into a session, and
 `linger send NAME -` its standard input, byte for byte, until that input ends. It exits 0 when the
 session's daemon took all it was given, 1 when it knows that not all was taken, 124 when the daemon
 answered nothing in time and nothing was sent, and 125 when it cannot tell. A send first asks the
@@ -340,7 +344,7 @@ among them, and the lines that left the screen.
 
 A command that must speak a session's wire, an attach in either mode, a send and a rename, first
 moves the session onto the linger that runs it, saying nothing, when the session's daemon was
-built at an earlier step, as `ls NAME --porcelain` reports in `build`, or reports no build, and
+built at an earlier step, as `ls --porcelain NAME` reports in `build`, or reports no build, and
 can hand its session over: the daemon replaces its own image with that binary, keeping its
 process, its program, its terminal and every connection, so the program and attached clients see
 nothing happen. `linger attach NAME`, read-only or not, `linger serve-table NAME`, `linger send`,
@@ -361,7 +365,7 @@ or one a newer linger started, is refused by every command that must speak its w
 saying which linger started it, at which wire level, and to use that linger or end the session
 with `linger kill NAME`, unless the linger that started it reads the command line as this one
 does: of a newer linger any command line, and of an older one `linger attach NAME` and
-`linger send NAME TEXT...`, which then run that linger in this one's place, with the same words.
+`linger send NAME TEXT`, which then run that linger in this one's place, with the same words.
 Its record's `reach` is `older` or `newer`, and its row in `ls` says `(older linger)` or
 `(newer linger)`. A daemon this linger speaks to has `reach` `this`, and one that a command would
 move first `handover`. A takeover needs Linux 5.6 or later, with Yama's `ptrace_scope` at 0 where

@@ -71,6 +71,7 @@ import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
 import all Linger.Session.Proofs.Driver
 import ExactJSON.Write
+import Std.Data.String.ToNat
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Start
@@ -198,7 +199,7 @@ theorem cli_one_meaning_rejects_one_word :
         Terminal.Mediation.versionNumber := by
   intro h
   -- `linger ls`, which lists every session, would be a usage error
-  have := h.2.2.2.2.2.2.2.2.2.2.1 (.list (.every false none)) trivial
+  have := h.2.2.2.2.2.2.2.2.2.2.1 (.list (.every false false)) trivial
   revert this
   decide
 
@@ -206,8 +207,8 @@ theorem cli_one_meaning_rejects_bare_help :
     ¬App.CliOneMeaning (App.Cli.bareHelp App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
   -- a command's line in help would be its word and a space alone, with no summary
-  have line := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨"attach", .attach, "", "s"⟩
-  change "attach" ++ " " = App.Commands.helpLine ⟨"attach", .attach, "", "s"⟩ at line
+  have line := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨"attach", .attach, [], .all, "", "s"⟩
+  change "attach" ++ " " = App.Commands.helpLine ⟨"attach", .attach, [], .all, "", "s"⟩ at line
   unfold App.Commands.helpLine at line
   conv at line =>
     lhs; rw [← @String.append_empty ("attach" ++ " ")]
@@ -230,8 +231,11 @@ theorem cli_one_meaning_rejects_bare_usage :
         Terminal.Mediation.versionNumber := by
   intro h
   -- a usage error would quote a command's word alone, without its arguments
-  have line := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨"a", .attach, "b", ""⟩
-  change "usage: linger " ++ "a" = App.Commands.usageLine ⟨"a", .attach, "b", ""⟩ at line
+  have line := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨"a", .attach, [], .all, "b", ""⟩
+  change "usage: linger " ++ "a" = App.Commands.usageLine ⟨"a", .attach, [], .all, "b", ""⟩ at line
+  have args : App.Commands.Command.args ⟨"a", .attach, [], .all, "b", ""⟩ = "b" := by
+    simp [App.Commands.Command.args, String.intercalate_singleton]
+  simp only [App.Commands.usageLine, args] at line
   revert line
   decide
 
@@ -258,6 +262,131 @@ theorem cli_one_meaning_rejects_last_found :
   intro h
   -- `ls a b` with `a` missing would answer the last finding, done, where the worse is missing
   exact absurd (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 .missing) .done) (by decide)
+
+theorem cli_orthogonal : App.CliOrthogonal App.cli Target.impl := App.cli_orthogonal_holds
+
+theorem cli_orthogonal_rejects_dashless :
+    ¬App.CliOrthogonal (App.Cli.dashless App.cli) Target.impl := by
+  intro h
+  -- `kill -x` would kill the session `-x`, whose line writes `--` before it
+  have parsed : (App.Cli.dashless App.cli).parse ["kill", "-x"] = some (.kill "-x") := by
+    simp [App.Cli.dashless, App.Api.parse, App.Commands.lookup, App.Commands.table,
+      App.Api.readLine, App.Api.readOptions, App.Api.endOptions, App.Api.splitNames, App.Api.ofLine]
+  obtain ⟨-, written | ended⟩ := (h.1 _ _).mp parsed
+  · revert written
+    simp [App.Api.Request.argv, App.Api.Request.line, App.Commands.Line.render]
+  · revert ended
+    simp [App.Api.Request.line, App.Commands.Line.ended]
+
+theorem cli_orthogonal_rejects_padded :
+    ¬App.CliOrthogonal (App.Cli.padded App.cli) Target.impl := by
+  intro h
+  -- `resize x 080 24` would size `x` as `resize x 80 24` does
+  have padded : "080".toNat? = some 80 := by
+    rw [String.toNat?_eq_some_ofDigitChars (String.isNat_of_isDigit (by decide) (by decide))]
+    simp [Nat.ofDigitChars_cons]
+  have rows : "24".toNat? = some 24 := by
+    rw [String.toNat?_eq_some_ofDigitChars (String.isNat_of_isDigit (by decide) (by decide))]
+    simp [Nat.ofDigitChars_cons]
+  have short : Nat.repr 80 ≠ "080" := by
+    intro same
+    have := (Nat.length_repr_le_iff (n := 80) (k := 2) (by decide)).mpr (by decide)
+    rw [same] at this
+    revert this
+    decide
+  have parsed :
+    (App.Cli.padded App.cli).parse ["resize", "x", "080", "24"] = some (.resize "x" 80 24) := by
+    simp [App.Cli.padded, App.Api.parse, App.Commands.lookup, App.Commands.table, App.Api.readLine,
+      App.Api.readOptions, App.Api.endOptions, App.Api.splitNames, App.Api.ofLine,
+      App.Api.parseSize, padded, rows, short, Terminal.Vt.clampDim]
+  obtain ⟨-, written | ended⟩ := (h.1 _ _).mp parsed
+  · revert written
+    simp [App.Api.Request.argv, App.Api.Request.line, App.Commands.Line.render, Ne.symm short]
+  · revert ended
+    simp [App.Api.Request.line, App.Commands.Line.ended]
+
+theorem cli_orthogonal_rejects_unended :
+    ¬App.CliOrthogonal (App.Cli.unended App.cli) Target.impl := by
+  intro h
+  -- `kill -- x`, which POSIX lets every command line write, would make no request
+  have := (h.1 ["kill", "--", "x"] (.kill "x")).mpr ⟨trivial, Or.inr rfl⟩
+  simp [App.Cli.unended] at this
+
+theorem cli_orthogonal_rejects_repeats :
+    ¬App.CliOrthogonal (App.Cli.repeats App.cli) Target.impl := by
+  intro h
+  -- `ls --porcelain --porcelain` would list as `ls --porcelain` does
+  have parsed :
+    (App.Cli.repeats App.cli).parse ["ls", "--porcelain", "--porcelain"] =
+      some (.list (.every true false)) := by
+    simp [App.Cli.repeats, App.Api.parse, App.Commands.lookup, App.Commands.table, App.Api.readLine,
+      App.Api.readOptions, App.Api.endOptions, App.Api.splitNames, App.Api.ofLine, App.Api.listView,
+      List.eraseDups_cons]
+  obtain ⟨-, written | ended⟩ := (h.1 _ _).mp parsed
+  · revert written
+    simp [App.Api.Request.argv, App.Api.Request.line, App.Commands.Line.render]
+  · revert ended
+    simp [App.Api.Request.line, App.Commands.Line.ended]
+
+theorem cli_orthogonal_rejects_history_ignored :
+    ¬App.CliOrthogonal (App.Cli.historyIgnored App.cli) Target.impl := by
+  intro h
+  -- `capture --history x` would read the screen, as `capture x` does
+  have := h.2.1 (.capture true "x") (.capture false "x") trivial trivial rfl rfl
+  simp at this
+
+theorem cli_orthogonal_rejects_table_as_attach :
+    ¬App.CliOrthogonal (App.Cli.tableAsAttach App.cli) Target.impl := by
+  intro h
+  -- `serve-table x` would take `attach x`'s transition
+  have := h.2.1 (.serveTable false "x") (.attach false "x" []) trivial (fun _ => rfl) rfl rfl
+  simp at this
+
+theorem cli_orthogonal_rejects_dead_option :
+    ¬App.CliOrthogonal (App.Cli.deadOption App.cli) Target.impl := by
+  intro h
+  -- `kill`'s row would list `--force`, which no line of `kill` gives
+  obtain ⟨request, -, op, given⟩ :=
+    h.2.2.1 { App.Commands.table[6] with options := ["--force"] } (by decide) "--force" (by simp)
+  cases request <;> simp_all [App.Api.Request.op, App.Api.Request.line, App.Commands.table]
+
+theorem cli_orthogonal_rejects_undocumented :
+    ¬App.CliOrthogonal (App.Cli.undocumented App.cli) Target.impl := by
+  intro h
+  -- `ls --resurrect`'s line would give an option its row does not list
+  obtain ⟨command, member, op, -, sub, -⟩ := h.2.2.2.1 (.list .resurrect) trivial
+  have unlisted :
+    ∀ command ∈ (App.Cli.undocumented App.cli).table,
+      command.op = .list → ¬["--resurrect"].Sublist command.options := by
+    decide
+  exact unlisted command member op sub
+
+theorem cli_orthogonal_rejects_help_as_usage :
+    ¬App.CliOrthogonal (App.Cli.helpAsUsage App.cli) Target.impl := by
+  intro h
+  -- `--help` would be a usage error, on standard error
+  have := congrFun h.2.2.2.2.1 ["--help"]
+  simp [App.Cli.helpAsUsage, App.Entry.top] at this
+
+theorem cli_orthogonal_rejects_unparsed_help :
+    ¬App.CliOrthogonal (App.Cli.unparsedHelp App.cli) Target.impl := by
+  intro h
+  -- `kill` with no name would print help, on standard output, and answer done
+  have := congrFun h.2.2.2.2.1 ["kill"]
+  revert this
+  decide
+
+theorem cli_orthogonal_rejects_fresh_accepts :
+    ¬App.CliOrthogonal App.cli (Target.freshAccepts Target.impl) := by
+  intro h
+  -- a new session could take the name `-x`, a key an older linger kept, which starts with `-`
+  have kept : (Target.freshAccepts Target.impl).fresh "-x" = some "-x" :=
+    (Name.accept_eq_some_iff "-x" "-x").mpr
+      ⟨rfl,
+        .inr
+          (by
+            unfold Name.Valid; decide)⟩
+  exact ((h.2.2.2.2.2 "-x" "-x").mp kept).2.2.2.2 (by decide)
 
 theorem one_request :
     App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote Target.impl
@@ -291,7 +420,7 @@ theorem one_request_rejects_cli :
   have k :=
     (h.2.2.2.1 App.Serve.cleanHandshake
           (.received (.ok (App.Serve.request (.integer 1) "sessions/subscribe" (.table #[]))))).1
-      (.stream (.integer 1)) "sessions/subscribe" (.list (.every true none)) [] "cli"
+      (.stream (.integer 1)) "sessions/subscribe" (.list (.every true false)) [] "cli"
       (by
         simp only [App.Serve.Machine.asCli, App.Serve.impl]
         rw [App.Serve.reach_asCli, App.Serve.reach_cleanHandshake, App.Serve.asCli,
@@ -388,7 +517,7 @@ theorem one_request_rejects_trusting :
   -- a client that takes every host's send as its own takes one of a host before the count so
   obtain ⟨messages, before⟩ := hello_before 0 App.Serve.Remote.sendCountBuild (by decide)
   have taken :=
-    (h.2.2.2.2.2.2.2.1 (.send "x" (.text [])) messages .done 0).mpr ⟨rfl, .inl rfl, before⟩
+    (h.2.2.2.2.2.2.2.1 (.send "x" (.text "")) messages .done 0).mpr ⟨rfl, .inl rfl, before⟩
   simp [App.Serve.RemoteClient.trusting] at taken
 
 theorem one_request_rejects_doubting :

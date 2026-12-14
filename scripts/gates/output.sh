@@ -75,13 +75,23 @@ api_streams="$(code_grep '(stdoutFd|stderrFd|IO[.]e?print|getStdout|getStderr|ge
   || fail "a stream write could reach standard output: write files through Os.Shell.replaceFile or Os.Shell.writeFile"
 # One command table: help prints the command line's lines of it (`cli.helpLines`), and a usage
 # error the command line's complaint (`cli.complaint`) and usage line (`cli.usageLine`) of its
-# command's row, so no usage text is written anywhere else.
+# command's row, so no usage text is written anywhere else. Help, the version and a usage error
+# each go to the standard stream `cli.top` tells (`Entry.Top.told`, cli_orthogonal) and answer
+# what it tells: help and the version to standard output, a usage error to standard error.
 ! code_grep '"usage: linger' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean \
   || fail "a usage error bypasses the command table (cli.usageLine)"
 printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)" \
-  | CG_RE='(^|[[:space:]])if let some why := Linger[.]App[.]cli[.]complaint command[.]op args[.]tail then IO[.]eprintln s!"linger: [{]why[}]" IO[.]eprintln [(]Linger[.]App[.]cli[.]usageLine command[)]([[:space:]]|$)' \
+  | CG_RE='(^|[[:space:]])private def usageText [(]args : List String[)] : Option Linger[.]App[.]Commands[.]Command → String [|] some command => let why := match Linger[.]App[.]cli[.]complaint command[.]op args[.]tail with [|] some why => s!"linger: [{]why[}][\\]n" [|] none => "" why [+][+] Linger[.]App[.]cli[.]usageLine command [|] none => usage([[:space:]]|$)' \
     awk "$CODE_AWK" >/dev/null \
   || fail "a usage error no longer says the command line's complaint and usage line (cli.complaint, cli.usageLine)"
+for tie in \
+  '[|] [.]help, some [(]stream, answer[)] => tellOn stream [(]usage [+][+] "[\\]n" [+][+] helpFooter[)] return answer' \
+  '[|] [.]version, some [(]stream, answer[)] => tellOn stream [(]← versionText[)] return answer' \
+  '[|] [.]usage command, some [(]stream, answer[)] => tellOn stream [(]usageText args command[)] return answer' \
+  'private def tellOn : Linger[.]App[.]Entry[.]Stream → String → IO Unit [|] [.]out, text => IO[.]println text [|] [.]err, text => IO[.]eprintln text'; do
+  flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)" "$tie" \
+    || fail "help, the version or a usage error is written other than where cli.top tells: $tie"
+done
 printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)" \
   | CG_RE='(^|[[:space:]])private def usage : String := String[.]intercalate "[\\]n" Linger[.]App[.]cli[.]helpLines([[:space:]]|$)' \
     awk "$CODE_AWK" >/dev/null \

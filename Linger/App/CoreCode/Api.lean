@@ -2,7 +2,6 @@ module
 
 public import Linger.App.CoreSpec.Commands
 import Linger.App.CoreCode.Commands
-import Linger.Target.CoreCode.Remote
 import Terminal.CoreSpec
 
 public section
@@ -10,105 +9,107 @@ public section
 /-! # Linger.App.Api — a command line as a request, and a request as what it does
 
 **The model is the interface.** A command line names its operation by its command's word, the
-row `Commands.lookup` finds, and `parse` reads the words after it as that operation's typed
-`Request`, or as no request, a usage error; `plan` gives the transition the request takes, the
-message it sends each session's daemon or the pure step it runs, which the command line's shell
-and the Lean API execute and no other path does; and `answer` gives what the command exits with,
-from what it found (`cli_one_meaning`). -/
+row `Commands.lookup` finds, and `parse` reads the words after it as its command line, in POSIX's
+utility syntax, and that line as that operation's typed `Request`, or as no request, a usage error;
+`plan` gives the transition the request takes, the message it sends each session's daemon or the
+pure step it runs, which the command line's shell and the Lean API execute and no other path does;
+and `answer` gives what the command exits with, from what it found (`cli_one_meaning`,
+`cli_orthogonal`). -/
 
 namespace Linger.App.Api
 
-/-- The listing's options: an optional `--porcelain`, and either `-r` with its hosts or the names
-of the sessions to list, in any order, every word after `--` a name, as one that starts with `-`
-follows it. `-r` followed by a `-`-prefixed token (or nothing) means "use the
-file"; `-r hosts` is an explicit comma list. `none` on any other option, and on names with
-`-r`. -/
-def parseLs (args : List String) : Option (Bool × Option (List String) × List String) :=
-  let rec go : List String → Option (Bool × Option (List String) × List String)
-    | [] => some (false, none, [])
-    | "--" :: names => some (false, none, names)
-    | "--porcelain" :: rest => (go rest).map fun (_, r, n) => (true, r, n)
-    | "-r" :: rest =>
-      match rest with
-      | h :: more =>
-        if h.startsWith "-" then (go (h :: more)).map fun (p, _, n) => (p, some [], n)
-        else (go more).map fun (p, _, n) => (p, some (h.splitOn ","), n)
-      | [] => some (false, some [], [])
-    | word :: rest =>
-      if word.startsWith "-" then none else (go rest).map fun (p, r, n) => (p, r, word :: n)
-  match go args with
-  | some (_, some _, _ :: _) => none
-  | parsed => parsed
+/-- **The options a command line gives before its operands**, of the options its row takes
+(`allowed`), each a flag, and the words after them: each word that is one of `allowed` an option,
+each a later one than the one before it, so that each is given once and in its row's order, up to
+`--`, the first word that does not start with `-` or the end; `none` at any other word that starts
+with `-`, `-` alone included. -/
+def readOptions (allowed : List String) : List String → Option (List String × List String)
+  | [] => some ([], [])
+  | word :: rest =>
+    match allowed.dropWhile (· ≠ word) with
+    | _ :: later =>
+      (readOptions later rest).map fun (options, operands) => (word :: options, operands)
+    | [] => if word = "--" ∨ word.startsWith "-" = false then some ([], word :: rest) else none
 
-/-- What `ls` reports for its options (`parseLs`): `--summary` or `--resurrect` alone, or a
-listing of every session or of the named ones. -/
-def parseView (args : List String) : Option View :=
-  if args = ["--summary"] then some .summary
-  else
-    if args = ["--resurrect"] then some .resurrect
-    else
-      match parseLs args with
-      | some (porcelain, hosts, []) => some (.every porcelain hosts)
-      | some (porcelain, _, names) => some (.named porcelain names)
-      | none => none
+/-- The operands after a command line's options: those after `--`, which ends them, or the words
+as they are, and whether `--` ended them. -/
+def endOptions : List String → Bool × List String
+  | "--" :: operands => (true, operands)
+  | operands => (false, operands)
 
-/-- A size the emulator keeps as it is, 1 to 1000, so that the pty cannot disagree with it. -/
+/-- A command line's operands as its names and the words after them, as many names as its row
+reads (`Commands.Named`), or `none` when there are fewer operands. -/
+def splitNames : Commands.Named → List String → Option (List String × List String)
+  | .first count, operands =>
+    if count ≤ operands.length then some (operands.take count, operands.drop count) else none
+  | .all, operands => some (operands, [])
+
+/-- **A command's words as its command line** (`Commands.Line`): the options it gives
+(`readOptions`), its operands after `--` or not (`endOptions`), and of them its names and the words
+after them (`splitNames`); `none` for a name that starts with `-` with no `--` before it, which
+would read as an option. -/
+def readLine (command : Commands.Command) (args : List String) : Option Commands.Line :=
+  match readOptions command.options args with
+  | none => none
+  | some (options, rest) =>
+    match splitNames command.named (endOptions rest).2 with
+    | none => none
+    | some (names, words) =>
+      if (endOptions rest).1 = false ∧ names.any (·.startsWith "-") = true then none
+      else some ⟨command.word, options, names, words⟩
+
+/-- A size the emulator keeps as it is, 1 to 1000, so that the pty cannot disagree with it, in plain
+decimal, its one spelling, as `toString` writes it. -/
 def parseSize (text : String) : Option Nat :=
   match text.toNat? with
-  | some n => if Terminal.Vt.clampDim n = n then some n else none
+  | some n => if toString n = text ∧ Terminal.Vt.clampDim n = n then some n else none
   | none => none
 
-/-- An optional `flag`, then a target as `Remote.targetArgs` reads it, and the words after it. -/
-def flagged (flag : String) (args : List String) : Bool × Option (String × List String) :=
-  if args.head? = some flag then (true, Linger.Target.Remote.targetArgs args.tail)
-  else (false, Linger.Target.Remote.targetArgs args)
+/-- What `ls` reports for its options and names: `--summary` or `--resurrect` alone, a listing of
+every session, the remotes file's hosts' too with `-r`, or of the named ones. -/
+def listView : List String → List String → Option View
+  | ["--summary"], [] => some .summary
+  | ["--resurrect"], [] => some .resurrect
+  | [], [] => some (.every false false)
+  | ["--porcelain"], [] => some (.every true false)
+  | ["-r"], [] => some (.every false true)
+  | ["-r", "--porcelain"], [] => some (.every true true)
+  | [], names@(_ :: _) => some (.named false names)
+  | ["--porcelain"], names@(_ :: _) => some (.named true names)
+  | _, _ => none
 
-/-- The words after an operation's command, read as that operation's request, or `none` for words
-it does not take. -/
-def parseOp : Commands.Op → List String → Option Request
-  | .attach, args =>
-    match flagged "--read-only" args with
-    | (true, some (target, [])) => some (.attach true target [])
-    | (false, some (target, command)) => some (.attach false target command)
-    | _ => none
-  | .list, args => (parseView args).map .list
-  | .start, target :: program :: args => some (.start target program args)
-  | .start, _ => none
-  | .resume, [target] => some (.resume target)
-  | .resume, _ => none
-  | .send, target :: words =>
-    if words = ["-"] then some (.send target .stdin)
-    else if words = [] then none else some (.send target (.text words))
-  | .send, [] => none
-  | .detach, [target] => some (.detach target)
-  | .detach, _ => none
-  | .kill, [target] => some (.kill target)
-  | .kill, _ => none
-  | .rename, [target, new] => some (.rename target new)
-  | .rename, _ => none
-  | .capture, args =>
-    match flagged "--history" args with
-    | (history, some (target, [])) => some (.capture history target)
-    | _ => none
-  | .resize, [target, cols, rows] =>
+/-- **A command line as its operation's request**, or `none` for a line it does not take. -/
+def ofLine : Commands.Op → Commands.Line → Option Request
+  | .attach, ⟨_, [], [target], command⟩ => some (.attach false target command)
+  | .attach, ⟨_, ["--read-only"], [target], []⟩ => some (.attach true target [])
+  | .list, ⟨_, options, names, []⟩ => (listView options names).map .list
+  | .start, ⟨_, [], [target], program :: args⟩ => some (.start target program args)
+  | .resume, ⟨_, [], [target], []⟩ => some (.resume target)
+  | .send, ⟨_, [], [target], [text]⟩ =>
+    some (.send target (if text = "-" then .stdin else .text text))
+  | .detach, ⟨_, [], [target], []⟩ => some (.detach target)
+  | .kill, ⟨_, [], [target], []⟩ => some (.kill target)
+  | .rename, ⟨_, [], [target, new], []⟩ => some (.rename target new)
+  | .capture, ⟨_, [], [target], []⟩ => some (.capture false target)
+  | .capture, ⟨_, ["--history"], [target], []⟩ => some (.capture true target)
+  | .resize, ⟨_, [], [target], [cols, rows]⟩ =>
     match parseSize cols, parseSize rows with
     | some cols, some rows => some (.resize target cols rows)
     | _, _ => none
-  | .resize, _ => none
-  | .wait, targets =>
-    if targets = [] ∨ targets.any (·.startsWith "-") then none else some (.wait targets)
-  | .serve, [] => some .serve
-  | .serve, _ => none
-  | .serveTable, args =>
-    match flagged "--read-only" args with
-    | (readOnly, some (target, [])) => some (.serveTable readOnly target)
-    | _ => none
+  | .wait, ⟨_, [], targets@(_ :: _), []⟩ => some (.wait targets)
+  | .serve, ⟨_, [], [], []⟩ => some .serve
+  | .serveTable, ⟨_, [], [target], []⟩ => some (.serveTable false target)
+  | .serveTable, ⟨_, ["--read-only"], [target], []⟩ => some (.serveTable true target)
+  | _, _ => none
 
 /-- The request a session command line makes: its first word's command (`Commands.lookup`), and
-the rest as that command's operation reads it (`parseOp`), so that the line help spells for a
-request makes it (`cli_one_meaning`). -/
+the rest as that command's line (`readLine`) its operation reads (`ofLine`), so that a line makes a
+request exactly when it is the request's line, as it is written or with `--` before its operands
+(`cli_orthogonal`). -/
 def parse : List String → Option Request
-  | word :: args => (Commands.lookup word).bind fun command => parseOp command.op args
+  | word :: args =>
+    (Commands.lookup word).bind fun command =>
+      (readLine command args).bind fun line => ofLine command.op line
   | [] => none
 
 /-- The transition a request takes: what its operation means, `Request.act`, the one definition

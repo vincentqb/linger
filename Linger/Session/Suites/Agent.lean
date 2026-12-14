@@ -208,7 +208,7 @@ private def checkInfo (e : Env) (mode : String) (failed : Bool) : IO Unit := do
   try
     unless (← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath)) do
       throw (IO.userError s!"{mode} info server did not become ready")
-    let (rc, out, err) := (← e.cliTimeout #["ls", name, "--porcelain"]).getD (1, "", "hung")
+    let (rc, out, err) := (← e.cliTimeout #["ls", "--porcelain", name]).getD (1, "", "hung")
     let (lrc, listing, _) := (← e.cliTimeout #["ls", "--porcelain"]).getD (1, "", "hung")
     let serverRc ← awaitProcess server s!"the {mode} info server to end"
     let recs := records listing
@@ -472,7 +472,7 @@ private def startChecks (e : Env) : IO Unit := do
   let (runRc, _, runErr) ← e.cli #["run", "st-run", "true"]
   let (shortRc, _, shortErr) ← e.cli #["r", "st-run"]
   let (_, _, unknown) ← e.cli #["no-such-word"]
-  let (infoRc, _, _) ← e.cli #["ls", "st-run", "--porcelain"]
+  let (infoRc, _, _) ← e.cli #["ls", "--porcelain", "st-run"]
   expect
       (runRc == 2 && shortRc == 2 && runErr == unknown && shortErr == unknown &&
         !has runErr "removed" &&
@@ -784,7 +784,7 @@ def run : IO UInt32 :=
         "info reflects the attached terminal size"
     cl.bye -- detach, close, reap
     -- info against a missing session fails cleanly, quoting the name it looked for.
-    let (irc, _, ierr) ← e.cli #["ls", "nosuch", "--porcelain"]
+    let (irc, _, ierr) ← e.cli #["ls", "--porcelain", "nosuch"]
     expect (irc == 127 && has ierr "no session 'nosuch'")
         "ls on a missing session exits 127 with a message"
     -- A malformed daemon response must also fail. The fake server is this suite
@@ -920,8 +920,8 @@ def run : IO UInt32 :=
         s!"send - of what ends the session's program is done once stdin ends, though the session \
           ended first{exitWhy}"
     e.killAll #["ag"]
-    -- Text longer than one frame may carry: three words of 100 KiB, each within an argument's
-    -- 128 KiB limit, to a program that copies its raw input to a file.
+    -- Text longer than one frame may carry: one text, three runs of 40000 bytes between spaces,
+    -- within an argument's 128 KiB limit, to a program that copies its raw input to a file.
     let bulkFile := s!"{e.dir}/bulk.input"
     let _ ←
       e.cli
@@ -929,15 +929,18 @@ def run : IO UInt32 :=
             "sh", bulkFile]
     let bulkReady ←
       await "a capture of bulk to show ready" (return has (← e.out #["capture", "bulk"]) "ready")
-    let bulkWords := ['a', 'b', 'c'].map fun c => String.ofList (List.replicate 102400 c)
-    let bulk := (String.intercalate " " bulkWords).toUTF8
-    let (bulkRc, _, bulkErr) ← e.cli (#["send", "bulk"] ++ bulkWords.toArray)
+    let bulkText :=
+      String.intercalate " " (['a', 'b', 'c'].map fun c => String.ofList (List.replicate 40000 c))
+    let bulk := bulkText.toUTF8
+    let (bulkRc, _, bulkErr) ← e.cli #["send", "bulk", bulkText]
     let readBulk : IO ByteArray := do
       return ((← (IO.FS.readBinFile bulkFile).toBaseIO).toOption).getD ByteArray.empty
     let arrived ←
       await s!"the program of bulk to read {bulk.size} bytes" (return (← readBulk).size ≥ bulk.size)
     let bulkWhy := if bulkErr.isEmpty then "" else s!", {bulkErr.trimAscii}"
-    expect (bulkReady && bulkRc == 0 && arrived && (← readBulk) == bulk)
+    expect
+        (bulk.size > Linger.Session.Wire.inputChunk && bulkReady && bulkRc == 0 && arrived &&
+          (← readBulk) == bulk)
         s!"send of {bulk.size} bytes, more than one frame carries, reaches the program whole and \
           in order ({bulkRc}, {(← readBulk).size} bytes{bulkWhy})"
     e.killAll #["bulk"]

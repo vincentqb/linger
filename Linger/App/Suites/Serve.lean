@@ -284,7 +284,7 @@ private def handshake (e : Env) (p : Peer) : IO Unit := do
   let between ← p.answer 4
   expect (errorOf between == some "-32002")
       s!"a request between initialize and initialized gets -32002 ({errorOf between})"
-  let (rc, _, _) ← e.cli #["ls", "early", "--porcelain"]
+  let (rc, _, _) ← e.cli #["ls", "--porcelain", "early"]
   expect (rc == 127)
       s!"the requests refused before the handshake changed nothing: no session early (ls exit {rc})"
 
@@ -607,7 +607,7 @@ private def refusals (e : Env) (p : Peer) : IO Unit := do
   let unread ← p.unparsed before
   let unreadWhy := unread.bind (textAt? · ["error", "data", "message"])
   let unreadAt := unread.bind (textAt? · ["error", "data", "offset"])
-  let (rc, _, _) ← e.cli #["ls", "unread", "--porcelain"]
+  let (rc, _, _) ← e.cli #["ls", "--porcelain", "unread"]
   expect
       (unread.bind (at? · ["id"]) matches some .null &&
         unread.bind (textAt? · ["error", "message"]) == some "Parse error" &&
